@@ -17,6 +17,7 @@ use co_callers::{
     Bounds,
     Build,
     Changed,
+    CompileError,
     Index,
     Reaches,
     Whose,
@@ -26,6 +27,7 @@ use co_core::{
     Done,
     RunError,
     SANDBOX,
+    Sha,
     System,
 };
 use co_fixtures::github::Repo as _;
@@ -527,6 +529,18 @@ impl Program {
             // As GitHub's machines have it.
             .env("CARGO_TERM_COLOR", "always");
         compile
+    }
+
+    /// Why the build of `commit` gives nothing.
+    fn refused(&self, commit: &Sha) -> CompileError {
+        let build = Build {
+            clone: self.clone.path(),
+            folder: self.kept.path(),
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            whose: Whose::Ours,
+        };
+        let made = build.run(commit, &System::default()).map(drop);
+        made.expect_err("it does not compile")
     }
 
     fn index(&self) -> std::path::PathBuf {
@@ -1221,15 +1235,10 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     program.lock()?;
     fs::remove_dir_all(program.clone.path().join("aside"))?;
     let commit = program.clone.path().commit_all("a gap").parse()?;
-    let build = Build {
-        clone: program.clone.path(),
-        folder: program.kept.path(),
-        program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
-        whose: Whose::Ours,
-    };
-    let refused = build.run(&commit, &System::default()).map(drop);
+    let refused = program.refused(&commit);
+    assert!(!refused.lies_in_commit(), "a package may come back");
     assert_eq!(
-        refused.expect_err("a package is gone").sentence(),
+        refused.sentence(),
         "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
     );
     Ok(())
@@ -1260,15 +1269,17 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     why("holds no Rust code")
 }
 
-/// Break: write an index of nothing where the outermost workspace does not compile.
+/// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
 #[test]
 fn the_outermost_workspace_has_to_compile() -> Outcome {
     let program = Program::new()?;
     program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
-    let done = program.compile(&program.clone.path().commit_all("a fault"))?;
+    let commit = program.clone.path().commit_all("a fault");
+    let done = program.compile(&commit)?;
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(!done.status.success() && said.contains("E0425"), "{said}");
     assert!(!program.index().exists());
+    assert!(program.refused(&commit.parse()?).lies_in_commit());
     Ok(())
 }
 

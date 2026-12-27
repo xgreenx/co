@@ -106,6 +106,16 @@ impl CompileError {
         };
         why.lines().next().unwrap_or_default().to_owned()
     }
+
+    /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
+    /// nothing to compile. Anything else may pass, such as a network that fails or a bound of the fence.
+    pub fn lies_in_commit(&self) -> bool {
+        match self {
+            CompileError::Run(refused) => refused.names_a_place(),
+            CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
+            _ => false,
+        }
+    }
 }
 
 /// What cargo says of a crate that it built or found built, among the lines of its messages.
@@ -577,6 +587,9 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
 trait FirstError {
     /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
     fn first_error(&self) -> String;
+
+    /// Whether that error has a place in the code.
+    fn names_a_place(&self) -> bool;
 }
 
 impl FirstError for RunError {
@@ -584,13 +597,11 @@ impl FirstError for RunError {
         let RunError::Failed { stderr, .. } = self else {
             return self.to_string();
         };
-        let mut lines = stderr.lines().skip_while(|line| !line.starts_with("error"));
+        let mut lines = stderr.since_first_error();
         let Some(error) = lines.next() else {
             return self.to_string();
         };
-        let after = lines.next();
-        if let Some(place) = after.and_then(|line| line.trim_start().strip_prefix("--> "))
-        {
+        if let Some(place) = stderr.place() {
             return format!("{error}, at {place}");
         }
         // Cargo tells each cause below the one before, from the outermost to what went wrong.
@@ -611,6 +622,32 @@ impl FirstError for RunError {
             Some(cause) => format!("{error}: {}", cause.trim()),
             None => error.to_owned(),
         }
+    }
+
+    fn names_a_place(&self) -> bool {
+        matches!(self, RunError::Failed { stderr, .. } if stderr.place().is_some())
+    }
+}
+
+/// What the compiler or cargo wrote to standard error.
+trait Said {
+    /// Its lines from the first error on.
+    fn since_first_error(&self) -> impl Iterator<Item = &str>;
+
+    /// The place in the code that the first error names.
+    fn place(&self) -> Option<&str>;
+}
+
+impl Said for str {
+    fn since_first_error(&self) -> impl Iterator<Item = &str> {
+        self.lines().skip_while(|line| !line.starts_with("error"))
+    }
+
+    fn place(&self) -> Option<&str> {
+        self.since_first_error()
+            .nth(1)?
+            .trim_start()
+            .strip_prefix("--> ")
     }
 }
 

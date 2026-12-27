@@ -90,7 +90,7 @@ pub struct Missing {
     pub at: Timestamp,
     /// Why, in one sentence.
     pub why: String,
-    /// The version of `co` whose try gave none; none where nobody tried.
+    /// The version of `co` that found the cause in the commit itself; none where it may pass.
     #[serde(default)]
     pub tried: Option<String>,
     /// Whether the repository holds no code that an index is made of, which is no fault of it.

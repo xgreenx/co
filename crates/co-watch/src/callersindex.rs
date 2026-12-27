@@ -71,7 +71,7 @@ use crate::{
 
 /// How often the main branch of each repository is looked at, and so the least time between two builds of one.
 const EVERY: Duration = Duration::from_secs(10 * 60);
-/// How long a commit is left alone whose build did not begin.
+/// How long a commit is left alone whose build failed for a cause that may pass.
 const AGAIN: Duration = Duration::from_secs(60 * 60);
 /// How long a build waits for the runs of the queue before it goes beside them.
 const WAITS: Duration = Duration::from_secs(60 * 60);
@@ -118,12 +118,12 @@ impl Reviewed for OpenRequests {
 /// Why a compiler made no index, in one sentence.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum Unmade {
-    /// The machine let no build begin.
+    /// The commit gives none, whenever it is tried.
     #[error("{0}")]
-    NotBegun(String),
-    /// The build of this commit gives none.
+    ByCommit(String),
+    /// Something else stood in the way, which may pass.
     #[error("{0}")]
-    Failed(String),
+    ForNow(String),
 }
 
 /// Makes the index of a commit on this machine.
@@ -470,7 +470,7 @@ impl<G: GitHub> Watched<'_, G> {
                     commit: Some(commit.clone()),
                     at: now,
                     why: why.to_string(),
-                    tried: matches!(why, Unmade::Failed(_))
+                    tried: matches!(why, Unmade::ByCommit(_))
                         .then(|| self.duty.version.clone()),
                     no_code: false,
                 })?;
