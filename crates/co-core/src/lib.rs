@@ -47,6 +47,7 @@ mod row_id;
 mod scope;
 mod scoped;
 mod seen;
+mod settings_stamp;
 mod sha;
 mod staff;
 mod subject;
@@ -305,6 +306,7 @@ pub use seen::{
     AsSeen,
     WrittenOut,
 };
+pub use settings_stamp::SettingsStamp;
 pub use sha::{
     NotASha,
     ORIGIN_MAIN,

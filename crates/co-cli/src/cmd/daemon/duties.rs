@@ -32,6 +32,7 @@ mod lost_entries;
 mod note_sources;
 mod offers;
 mod old_rehearsals;
+mod old_settings;
 mod openers;
 mod overtime;
 mod own_login;
@@ -291,6 +292,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["stuck"],
         start: |starting| starting.stuck(),
+    },
+    Timed {
+        names: &["old-settings"],
+        start: |starting| starting.old_settings(),
     },
     Timed {
         names: &["toolless"],
