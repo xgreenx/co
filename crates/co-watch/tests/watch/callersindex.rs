@@ -978,11 +978,11 @@ fn a_stranger_s_head_is_built_once_though_its_base_fails() {
 #[test]
 fn a_stranger_s_request_that_does_not_come_keeps_no_other_back() {
     let mut yard = Yard::new();
-    let gone = UnderReview {
-        base: "gone".to_owned(),
-        ..yard.request(2, 2)
+    let missing = UnderReview {
+        pr: "https://github.com/o/r/pull/2".parse().expect("a request"),
+        ..yard.request(3, 3)
     };
-    let open = [gone, yard.request(3, 3)];
+    let open = [missing, yard.request(3, 3)];
     yard.duty.reviewed = Arc::new(Open(open.to_vec()));
     let told = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
     assert!(told.is_err(), "it does not come");
@@ -1074,6 +1074,28 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         desk.compiler.asked(),
         [("p/q".to_owned(), there.to_string())]
     );
+}
+
+/// Break: fail where the base of a request is gone, as it is once a merge deleted it, in place of comparing with main.
+#[test]
+fn a_request_whose_base_is_gone_is_compared_with_main() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    let stacked = UnderReview {
+        base: "gone".to_owned(),
+        ..desk.request(&head)
+    };
+    duty.reviewed = Arc::new(Open(vec![stacked]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let kept = desk
+        .shelf()
+        .note(&head)
+        .expect("a look")
+        .expect("it is read");
+    assert!(kept.base.is_some(), "a commit of main");
+    let traces = TraceShelf::of(desk.state.path(), &desk.pr());
+    assert!(traces.holds(&head).expect("a look"));
 }
 
 /// Two repositories whose main branches have no index, each with one request.
