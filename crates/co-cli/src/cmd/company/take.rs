@@ -171,6 +171,9 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        for row in [row].into_iter().chain(&took.joined) {
+            out.print(co.put_points(&id, row.id(), place)?)?;
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
         let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -185,7 +188,6 @@ impl Command for TakeArgs {
             decided: &co.decided_for_all(task),
         })?;
         for row in [row].into_iter().chain(&took.joined) {
-            out.print(co.put_points(&id, row.id(), place)?)?;
             let row = Subtask {
                 task: id.clone(),
                 row: row.id().to_owned(),
