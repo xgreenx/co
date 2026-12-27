@@ -106,6 +106,7 @@ impl WritesCompiled for Whose {
             clippy: &compiler.clippy_beside(&program),
             compiler,
             whose: self,
+            submodules: &[],
         };
         let runner = System::default();
         let compiled = build.run(&commit, &runner)?;

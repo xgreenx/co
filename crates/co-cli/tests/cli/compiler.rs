@@ -4,9 +4,13 @@ use std::{
     error::Error,
     fs::{
         self,
+        File,
         Permissions,
     },
-    io::Write as _,
+    io::{
+        self,
+        Write as _,
+    },
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
@@ -15,16 +19,32 @@ use std::{
     process::Command,
     sync::Mutex,
     thread,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
-use co_cli::cmd::daemon::compiler::{
-    Carried,
-    OwnCompiler,
+use co_cli::cmd::daemon::{
+    compiler::{
+        Carried,
+        OwnCompiler,
+    },
+    submodules::{
+        LARGEST,
+        Submodules,
+    },
 };
 use co_core::{
     Build,
     Env,
     Home,
+    Sha,
+};
+use co_fixtures::github::Repo as _;
+use co_github::{
+    FetchLogin,
+    Source,
 };
 use co_watch::callersindex::{
     Compiles as _,
@@ -53,6 +73,15 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
+        submodules: Submodules {
+            folder: world.join("submodules"),
+            source: Source {
+                address: format!("file://{}/", world.join("github").display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
+            largest: LARGEST,
+        },
         laying: Mutex::default(),
     })
 }
@@ -473,8 +502,6 @@ fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Ou
 fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
     use std::os::unix::process::CommandExt as _;
 
-    use co_fixtures::github::Repo as _;
-
     let world = tempfile::tempdir()?;
     let clone = world.path().join("station");
     fs::create_dir_all(clone.join("src"))?;
@@ -550,8 +577,6 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
 #[cfg(target_os = "macos")]
 #[test]
 fn this_program_compiles_the_index_of_a_commit() -> Outcome {
-    use co_fixtures::github::Repo as _;
-
     let world = tempfile::tempdir()?;
     let clone = world.path().join("station");
     fs::create_dir_all(clone.join("src"))?;
@@ -615,5 +640,131 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     assert_eq!(why, Unmade::ByCommit(ours.to_owned()), "a stranger's");
     let own = compiler.folder.join("acme/station/7/target");
     assert!(own.exists(), "it began as a copy of main's");
+    Ok(())
+}
+
+/// A repository `station` in `world` whose commit names `named` by commits of repositories below `github`, and that commit.
+fn station(world: &Path, named: &[(&str, &str, &Sha)]) -> Result<Sha, Box<dyn Error>> {
+    let station = world.join("station");
+    if !station.exists() {
+        fs::create_dir_all(&station)?;
+        station.init("main");
+    }
+    let lines = named.iter().map(|(path, address, _)| {
+        format!("[submodule \"{path}\"]\n\tpath = {path}\n\turl = {address}\n")
+    });
+    fs::write(station.join(".gitmodules"), lines.collect::<String>())?;
+    for (path, _, commit) in named {
+        let link = format!("160000,{commit},{path}");
+        station.run(&["update-index", "--add", "--cacheinfo", &link]);
+    }
+    station.run(&["add", ".gitmodules"]);
+    station.run(&["commit", "--quiet", "-m", "names them"]);
+    Ok(station.head().parse()?)
+}
+
+/// Breaks: fetch for a stranger's build, or give it what a member's brought alone; fetch again what is there; take an
+/// address of another form; hide what a build lacked; keep what no
+/// build uses; or take one of any size.
+#[test]
+fn a_build_gets_the_submodules_that_its_commit_names() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let library = world.path().join("github/acme/library.git");
+    fs::create_dir_all(&library)?;
+    library.init("main");
+    fs::write(library.join("lib.sol"), "one")?;
+    let first: Sha = library.commit_all("one").parse()?;
+    fs::write(library.join("lib.sol"), "two")?;
+    let second: Sha = library.commit_all("two").parse()?;
+    // It says what it is given.
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\nshift 5\necho \"$@\"\nexit 3\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &[])?
+    };
+    let copy = world.path().join("station");
+    let made = |place, commit: &Sha| -> Result<Unmade, Box<dyn Error>> {
+        let at = (place, Pace::AtLeisure);
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, commit);
+        Ok(made.expect_err("no index"))
+    };
+    let held = |commit: &Sha| {
+        let folder = compiler.submodules.folder.join("acme/library");
+        let folder = folder.join(commit.as_str());
+        format!("--submodule={commit}\nlib/one\n{}", folder.display())
+    };
+    let address = "https://github.com/Acme/library.git";
+    let (ours, theirs) = (Place::Request(7), Place::Stranger(8));
+
+    let commit = station(world.path(), &[("lib/one", address, &first)])?;
+    assert_eq!(made(Place::Main, &commit)?, Unmade::ByCommit(held(&first)));
+    fs::rename(&library, library.with_extension("gone"))?;
+    // What is there needs no repository any more.
+    for place in [ours, theirs] {
+        let given = made(place, &commit)?.to_string();
+        assert!(given.ends_with(&held(&first)), "{place:?}: {given}");
+    }
+    let commit = station(world.path(), &[("lib/one", address, &second)])?;
+    let why = made(ours, &commit)?;
+    assert!(
+        matches!(&why, Unmade::ForNow(why) if why.contains("the submodule lib/one")),
+        "{why}"
+    );
+    fs::rename(library.with_extension("gone"), &library)?;
+    let why = made(theirs, &commit)?;
+    assert_eq!(why, Unmade::ByCommit("--others\nIt was built without a submodule is not one that the main branch names".to_owned()));
+    assert_eq!(made(ours, &commit)?, Unmade::ByCommit(held(&second)));
+    assert!(!made(theirs, &commit)?.to_string().contains("--submodule"));
+    made(Place::Main, &commit)?;
+    let given = format!("--others {}", held(&second));
+    assert_eq!(made(theirs, &commit)?, Unmade::ByCommit(given));
+
+    for address in [
+        "https://github.com.evil/acme/library",
+        "https://me@github.com/acme/library",
+        "https://github.com/-acme/library",
+        "https://github.com/acme/library/more",
+        "git@github.com:acme/library",
+        "ext::sh -c whoami",
+        "../library",
+    ] {
+        let commit = station(world.path(), &[("lib/one", address, &first)])?;
+        let why = made(Place::Main, &commit)?;
+        let Unmade::ByCommit(why) = why else {
+            return Err(format!("{address}: {why:?}").into());
+        };
+        assert!(why.contains("its address is not"), "{address}: {why}");
+    }
+
+    // A build of a main branch lets those go that none used for long.
+    let kept = compiler.submodules.folder.join("acme/library");
+    let old = SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+    let used = File::options()
+        .write(true)
+        .open(kept.join(first.as_str()).join("used"))?;
+    used.set_modified(old)?;
+    made(ours, &commit)?;
+    assert!(kept.join(first.as_str()).exists());
+    made(Place::Main, &commit)?;
+    let left: Vec<_> = fs::read_dir(&kept)?
+        .map(|one| Ok(one?.file_name()))
+        .collect::<io::Result<_>>()?;
+    assert_eq!(left, [second.as_str()]);
+
+    let compiler = OwnCompiler {
+        submodules: Submodules {
+            largest: 10,
+            ..compiler.submodules.clone()
+        },
+        ..compiler
+    };
+    let commit = station(world.path(), &[("lib/one", address, &first)])?;
+    let at = (Place::Main, Pace::AtLeisure);
+    let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+    let why = made.expect_err("no index").to_string();
+    assert!(why.contains("more than the"), "{why}");
+    assert_eq!(fs::read_dir(&kept)?.count(), 1);
     Ok(())
 }

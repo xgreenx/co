@@ -30,12 +30,14 @@ use std::{
     },
 };
 
+use super::submodules::Submodules;
 use co_callers::{
     CLIPPY,
     Compiler,
     Index,
     LeftIn,
     STOP,
+    Submodule,
 };
 use co_core::{
     Build,
@@ -133,6 +135,8 @@ pub struct OwnCompiler {
     pub build: Build,
     /// The environment of this program.
     pub env: Env,
+    /// What the commits name of other repositories.
+    pub submodules: Submodules,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
 }
@@ -235,6 +239,7 @@ impl Compiles for OwnCompiler {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
+        let brought = self.submodules.of(copy, commit, place).map_err(for_now)?;
         if matches!(place, Place::Stranger(_) | Place::StrangersBase(_)) {
             let is_others = matches!(place, Place::Stranger(_));
             let strangers = StrangerFolder {
@@ -245,11 +250,11 @@ impl Compiles for OwnCompiler {
                 self.has_room()?;
                 self.begin(&folder, &main)?;
                 site.build(&folder, |at| {
-                    self.make((at, starts), copy, (commit, is_others))
+                    self.make((at, starts), copy, (commit, is_others), &brought.held)
                 })
             });
             drop(turn);
-            return made;
+            return made.map_err(|why| brought.told(why));
         }
         // What the last build left may be what the disk lacks for this one.
         give_back();
@@ -257,12 +262,14 @@ impl Compiles for OwnCompiler {
             .has_room()
             .and_then(|()| self.begin(&folder, &main))
             .and_then(|()| {
-                site.build(&folder, |at| self.make((at, starts), copy, (commit, false)))
+                site.build(&folder, |at| {
+                    self.make((at, starts), copy, (commit, false), &brought.held)
+                })
             })
             .unwrap_or_else(|error| Err(for_now(error)));
         give_back();
         drop(turn);
-        made
+        made.map_err(|why| brought.told(why))
     }
 
     fn stop(&self, repo: &Repo, number: u64) {
@@ -508,6 +515,7 @@ impl OwnCompiler {
         (folder, starts): (&Path, &[&str]),
         copy: &Path,
         (commit, is_others): (&Sha, bool),
+        submodules: &[Submodule],
     ) -> Result<Result<Index, Unmade>, Refusal> {
         let failed = |error: io::Error| folder.refused()(error);
         let began = Instant::now();
@@ -521,6 +529,8 @@ impl OwnCompiler {
             file.display().to_string(),
         ]);
         let words = words.chain(is_others.then(|| "--others".to_owned()));
+        let laid = submodules.iter().map(|one| format!("--submodule={one}"));
+        let words = words.chain(laid);
         let mut env = self.env();
         let laying = self.laying.lock().whole();
         let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;

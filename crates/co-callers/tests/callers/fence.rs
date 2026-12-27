@@ -127,6 +127,7 @@ impl Project {
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             whose,
+            submodules: &[],
         };
         Ok(build.run(&commit.parse()?, runner))
     }
@@ -319,6 +320,7 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
             processes: 256,
             folder: Bytes(12 * Bytes::GB),
         }),
+        submodules: &[],
     };
     let index = build.index(&clone.head().parse()?, &System::default())?;
     let size = Bytes(Size::of(slice::from_ref(&kept))?);

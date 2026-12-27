@@ -40,6 +40,7 @@ use co_callers::{
     Shelf,
     Source,
     Step,
+    Submodule,
     Trace,
     Way,
     Whose,
@@ -155,6 +156,9 @@ pub struct MakeArgs {
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
+    /// A submodule to lay among its files: its commit, its folder there and a git folder that holds it, a line each.
+    #[arg(long = "submodule")]
+    submodules: Vec<Submodule>,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -413,6 +417,7 @@ impl MakeArgs {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
             },
+            submodules: &self.submodules,
         };
         let index = match build.index(&self.commit, &System::default()) {
             Ok(index) => index,
