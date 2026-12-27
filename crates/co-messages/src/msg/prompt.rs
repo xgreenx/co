@@ -55,6 +55,7 @@ use crate::{
         },
         reads::Reading,
         shown::Shown,
+        stamps::Stamps,
         wait::Hearing,
         window::Window,
     },
@@ -90,6 +91,8 @@ pub struct Prompting {
     pub decisions: Arc<dyn Decisions>,
     /// What hears of the runs their commands start.
     pub starts: Arc<dyn Starts>,
+    /// Which settings their sessions run with.
+    pub stamps: Arc<Stamps>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -290,6 +293,8 @@ impl Answer<PostRoute> for Prompting {
         if !ask.runs.is_empty() {
             self.starts.started(&asking.name, &ask.runs);
         }
+        self.stamps
+            .hear(&asking.name, ask.settings.clone(), self.clock.now());
         let posted = self.post(asking, &ask, &mut parts);
         parts.log(asking, &posted);
         posted
