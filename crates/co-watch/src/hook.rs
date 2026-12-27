@@ -67,6 +67,7 @@ pub use reports::{
     IssueWatch,
     READINGS,
     Reports,
+    WatchedIssues,
 };
 pub use requests::Reviews;
 pub use secret::{

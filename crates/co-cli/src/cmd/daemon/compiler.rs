@@ -15,9 +15,12 @@ use std::{
         OpenOptions,
     },
     io,
-    os::unix::fs::{
-        OpenOptionsExt as _,
-        symlink,
+    os::unix::{
+        fs::{
+            OpenOptionsExt as _,
+            symlink,
+        },
+        process::ExitStatusExt as _,
     },
     path::{
         Path,
@@ -626,10 +629,8 @@ impl OwnCompiler {
             .map_err(self.program.refused())?;
         let ended = child.ends_within(LONGEST).map_err(failed)?;
         let said = beside.log();
-        for line in said
-            .lines()
-            .filter(|line| line.contains(" INFO co_callers"))
-        {
+        let is_step = |line: &&str| line.contains(" INFO co_callers");
+        for line in said.lines().filter(is_step) {
             tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
         }
         if let Some(made) = beside.take(asked)? {
@@ -640,14 +641,17 @@ impl OwnCompiler {
         }
         beside.let_go().map_err(failed)?;
         // Its log may stand before what it says at its end.
-        let last = said.lines().rfind(|line| !line.trim().is_empty());
-        let without = format!("the build ended without a word: {ended}");
-        let why = last.unwrap_or(&without);
+        let mut lines = said.lines().filter(|line| !is_step(line));
+        let last = lines.rfind(|line| !line.trim().is_empty());
+        let why = match ended.signal() {
+            Some(signal) => format!("signal {signal} ended the build"),
+            None => last.unwrap_or("the build ended without a word").to_owned(),
+        };
         if asked.others {
             // Another try may end this program the same way.
-            return Ok(Err(Unmade::ByCommit(why.to_owned())));
+            return Ok(Err(Unmade::ByCommit(why)));
         }
-        Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(why)))
+        Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(&why)))
     }
 
     /// The clippy that a build compiles with, laid down where this program carries one.
@@ -699,31 +703,55 @@ impl OwnCompiler {
         Ok(left)
     }
 
-    /// Removes what the build in `folder` left where it is too much, and what each left where the queue's runs need the
-    /// room.
+    /// Removes what the build in `folder` left where it is too much, and where the queue's runs need the room as much as
+    /// they lack.
     fn give_back(&self, folder: &Path) -> Result<(), Refusal> {
         if !self.folder.exists() {
             return Ok(());
         }
         let failed = |error: io::Error| folder.refused()(error);
-        if self.folder.free_space().map_err(failed)? / GB < self.least()? {
-            for (_, of_repo) in self.left().map_err(failed)? {
-                let own = folder.parent() == Some(&of_repo);
-                let site = Site::of(of_repo);
-                // Its build goes on and needs the room itself.
-                let free = site.free()?;
-                if own || free.is_some() {
-                    fs::remove_dir_all(&site.of_repo)
-                        .if_there()
-                        .map_err(failed)?;
-                }
-                drop(free);
-            }
-        } else if folder.exists() {
+        let least = self.least()?;
+        self.give_until(folder, || Ok(self.folder.free_space()? / GB >= least))
+            .map_err(failed)?;
+        if folder.exists() {
             let left =
                 Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
             if left / GB >= MOST_GB {
                 fs::remove_dir_all(folder).if_there().map_err(failed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
+    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next` goes last, and
+    /// one that builds now stays.
+    pub fn give_until(
+        &self,
+        next: &Path,
+        mut enough: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        if enough()? {
+            return Ok(());
+        }
+        let mut folders = Vec::new();
+        for (_, of_repo) in self.left()? {
+            for folder in Folders::of(&of_repo)? {
+                if folder.file_name() == Some(SITE.as_ref()) {
+                    continue;
+                }
+                // Each build begins with a new folder in it.
+                let used = fs::metadata(&folder)?.modified()?;
+                let is_main = folder.file_name() == Some(MAIN.as_ref());
+                folders.push((folder == next, is_main, used, folder));
+            }
+        }
+        folders.sort();
+        for (.., folder) in folders {
+            tracing::warn!(folder = %folder.display(), "the disk lacks room, so what a build left goes");
+            folder.let_go();
+            if enough()? {
+                break;
             }
         }
         Ok(())

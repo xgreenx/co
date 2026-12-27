@@ -31,6 +31,7 @@ use std::{
 };
 
 use co_core::{
+    Live,
     NotASha,
     PullRequestRef,
     Refuses,
@@ -524,7 +525,7 @@ pub struct KeptCarry {
     read: Arc<Read>,
     /// When the last read ahead began. Its lock is held through that read.
     ahead: Mutex<Option<Duration>>,
-    second_look: SecondLook,
+    second_look: Live<SecondLook>,
 }
 
 impl KeptCarry {
@@ -540,17 +541,17 @@ impl KeptCarry {
             clock,
             read: Arc::default(),
             ahead: Mutex::default(),
-            second_look: SecondLook::default(),
+            second_look: Live::default(),
         }
     }
 
     /// Who reads a request again after a push.
-    pub fn second_look(&self) -> &SecondLook {
-        &self.second_look
+    pub fn second_look(&self) -> Arc<SecondLook> {
+        self.second_look.now()
     }
 
-    /// The same, whose carries call a reviewer again as `second_look` says.
-    pub fn looking(self, second_look: SecondLook) -> KeptCarry {
+    /// The same, whose carries call a reviewer again as `second_look` says when each begins.
+    pub fn looking(self, second_look: Live<SecondLook>) -> KeptCarry {
         KeptCarry {
             second_look,
             ..self
@@ -577,7 +578,7 @@ impl KeptCarry {
             held: false,
             begun: Duration::ZERO,
             since: Duration::ZERO,
-            second_look: self.second_look.clone(),
+            second_look: SecondLook::clone(&self.second_look.now()),
         }
     }
 

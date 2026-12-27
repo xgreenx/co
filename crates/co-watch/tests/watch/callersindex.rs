@@ -350,6 +350,7 @@ impl Desk {
             base: "trunk".to_owned(),
             ours: true,
             draft: false,
+            pushed: None,
         }
     }
 
@@ -1061,6 +1062,7 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         base: "trunk".to_owned(),
         ours: true,
         draft: false,
+        pushed: None,
     };
     let mut duty = CallersIndex {
         reviewed: Arc::new(Open(vec![request("o/r"), request("p/q")])),
@@ -1136,32 +1138,65 @@ fn a_request_goes_before_every_main_branch() {
     );
 }
 
-/// Break: take all of one repository before the first of the next.
+/// Break: have those that are due together join the line by their repository's name.
 #[test]
-fn requests_due_together_come_from_each_repository_in_turn() {
+fn requests_due_together_go_by_their_last_push() {
     let two = Two::new();
     let origin = two.desk.state.path().join("origin/a/b.git");
-    let first = UnderReview {
+    let unknown = UnderReview {
         ours: true,
         draft: false,
         ..two.draft.clone()
     };
     let head = Desk::head(&origin, 3);
     origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
-    origin.run(&["update-ref", "refs/pull/7/head", first.head.as_str()]);
-    let second = UnderReview {
+    origin.run(&["update-ref", "refs/pull/7/head", unknown.head.as_str()]);
+    let earlier = UnderReview {
         pr: "https://github.com/a/b/pull/8".parse().expect("a request"),
         head,
-        ..first.clone()
+        pushed: Some(Desk::at(1)),
+        ..unknown.clone()
+    };
+    let newest = UnderReview {
+        pushed: Some(Desk::at(2)),
+        ..two.ours.clone()
     };
     let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(Open(vec![first.clone(), second.clone(), two.ours.clone()]));
-    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    duty.reviewed =
+        Arc::new(Open(vec![unknown.clone(), earlier.clone(), newest.clone()]));
+    duty.pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
     let heads: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
-    let [of_first, of_second] = two.mains.clone().map(|main| main.to_string());
-    let [first, second, ours] =
-        [&first, &second, &two.ours].map(|one| one.head.to_string());
-    assert_eq!(heads, [of_first, first, of_second, ours, second]);
+    let [of_first, of_second] = two.mains.map(|main| main.to_string());
+    let [unknown, earlier, newest] =
+        [&unknown, &earlier, &newest].map(|one| one.head.to_string());
+    assert_eq!(heads, [of_second, newest, of_first, earlier, unknown]);
+}
+
+/// Breaks, each in turn: have the main branches join the line by name; keep a repository in it that is followed no more.
+#[test]
+fn main_branches_go_by_the_last_push_to_a_request() {
+    let two = Two::new();
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        pushed: Some(Desk::at(1)),
+        ..two.ours.clone()
+    };
+    let pass = |open: Vec<UnderReview>, minutes| {
+        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(open));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    };
+    let repos = || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
+    pass(vec![two.draft.clone(), theirs], 2);
+    assert_eq!(repos(), ["p/q", "a/b"]);
+
+    let origin = two.desk.state.path().join("origin/p/q.git");
+    let trunk = Desk::head(&origin, 5);
+    origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+    pass(vec![two.draft.clone()], 200);
+    assert_eq!(repos(), ["p/q", "a/b"]);
 }
 
 /// Break: look for requests at the start of a pass alone.

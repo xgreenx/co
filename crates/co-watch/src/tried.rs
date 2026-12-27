@@ -144,9 +144,8 @@ impl Failing {
     }
 }
 
-/// The daemon's parts by whether their settings read as it started. One that didn't stays off until the next start, and
-/// a team lead hears of it as of any duty that fails.
-#[derive(Debug, Clone, Default)]
+/// The daemon's parts by whether their settings read. A team lead hears of one that didn't as of any duty that fails.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Starts(Vec<Tried>);
 
 impl Starts {
@@ -162,13 +161,21 @@ impl Starts {
             tracing::error!(%error, "co daemon: {off}");
         }
         self.0.push(Tried {
-            what: format!(
-                "the daemon's settings, so {off} until it starts anew with them mended"
-            ),
+            what: format!("the daemon's settings, so {off}"),
             to: TEAM_LEAD.to_owned(),
             failed,
         });
         read.unwrap_or_default()
+    }
+
+    /// Why the first of them that did not read did not.
+    pub fn failed(&self) -> Option<&str> {
+        self.0.iter().find_map(|one| one.failed.as_deref())
+    }
+
+    /// These and `others`.
+    pub fn with(&self, others: &Starts) -> Starts {
+        Starts(self.0.iter().chain(&others.0).cloned().collect())
     }
 }
 

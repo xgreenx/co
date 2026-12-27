@@ -152,7 +152,7 @@ struct AlertsFile {
 }
 
 /// The alerts read from each cluster, the address told of them, and when the daily line goes to the managers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlertSource {
     clusters: Vec<Cluster>,
     names: Vec<String>,

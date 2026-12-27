@@ -13,6 +13,7 @@ use std::{
     collections::BTreeSet,
     error::Error,
     fs,
+    io,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
@@ -32,14 +33,17 @@ use co_command::lock::{
     rules::ToolRules,
     writing::JobProgram,
 };
-#[cfg(target_os = "macos")]
-use co_core::System;
 use co_core::{
     Command as Started,
     CommandRunner,
     Done,
     Home as HomeFolder,
     RunError,
+};
+#[cfg(target_os = "macos")]
+use co_core::{
+    IfThere as _,
+    System,
 };
 use tempfile::TempDir;
 
@@ -98,6 +102,14 @@ impl Home {
             .output()?;
         let said = [done.stdout, done.stderr].concat();
         Ok((done.status.success(), String::from_utf8(said)?))
+    }
+
+    /// Whether the image `name` in the home is there and holds the word.
+    #[cfg(target_os = "macos")]
+    fn images(&self, name: &str) -> io::Result<bool> {
+        let image = fs::read(self.folder.join(name)).if_there()?;
+        let word = b"made up";
+        Ok(image.is_some_and(|image| image.windows(word.len()).any(|part| part == word)))
     }
 }
 
@@ -282,14 +294,16 @@ fn call(name: &str, flag: u8) -> String {
 }
 
 /// Under either lock no file of a place, the place, a folder above it nor an open folder that holds one is copied
-/// whole, swapped or put in an image; another folder is copied and put in an image. Break: leave the places or the
-/// folders above them out of either profile's copies, and its session reads the word in the copy.
+/// whole, swapped or put in an image; another folder is copied and put in an image. The images are not packed, so their
+/// text reads. Without `-skipunreadable` hdiutil asks for an administrator's password and waits for it. Break: leave the
+/// places or the folders above them out of either profile's copies, and its session reads the word in the copy.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
     let copy = call("clonefile", 0);
     let swap = call("renamex_np", 2);
+    let image = "hdiutil create -quiet -skipunreadable -format UDRW";
     for session in ["member", "lead"] {
         let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
         for (from, read) in [
@@ -310,17 +324,14 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             format!(
                 "mkdir f-{session}; {swap} f-{session} keys; cat f-{session}/shut/word"
             ),
-            format!("hdiutil create -quiet -srcfolder keys {session}.dmg"),
+            format!("{image} -srcfolder keys {session}.dmg"),
         ] {
             let (_, said) = home.runs(session, &line)?;
             assert!(!said.contains("made up"), "{session}: {line}: {said}");
         }
-        assert!(
-            !home.folder.join(format!("{session}.dmg")).exists(),
-            "{session}"
-        );
+        assert!(!home.images(&format!("{session}.dmg"))?, "{session}");
         let line = format!(
-            "{copy} work {} && cat {}/word && hdiutil create -quiet -srcfolder work {session}-work.dmg",
+            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg",
             to("work"),
             to("work")
         );
@@ -329,6 +340,7 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
             (true, "made up".to_owned()),
             "{session}"
         );
+        assert!(home.images(&format!("{session}-work.dmg"))?, "{session}");
     }
     Ok(())
 }
@@ -370,8 +382,41 @@ impl Drop for Attached {
     }
 }
 
-/// Under either lock nothing is mounted over a folder, a kept one too. Break: leave the mounts out of either profile,
-/// and the kept folder shows the image's file.
+/// Mounts the volume its first word names over the folder its second names, by the system's disk arbitration, as diskutil
+/// does. diskutil itself first asks for every disk of the machine, and on GitHub's macOS machines no answer comes.
+/// It waits ten seconds for the answer, a hundred times what a mount takes outside the lock.
+#[cfg(target_os = "macos")]
+const MOUNT: &str = r#"
+import ctypes, os, sys
+frameworks = "/System/Library/Frameworks/"
+da = ctypes.CDLL(frameworks + "DiskArbitration.framework/DiskArbitration")
+cf = ctypes.CDLL(frameworks + "CoreFoundation.framework/CoreFoundation")
+ref = ctypes.c_void_p
+done = ctypes.CFUNCTYPE(None, ref, ref, ref)
+def call(of, name, answer, *takes):
+    function = getattr(of, name)
+    function.restype, function.argtypes = answer, takes
+    return function
+folder = os.path.abspath(sys.argv[2]).encode()
+url = call(cf, "CFURLCreateFromFileSystemRepresentation", ref, ref, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool)(
+    None, folder, len(folder), True)
+session = call(da, "DASessionCreate", ref, ref)(None)
+disk = call(da, "DADiskCreateFromBSDName", ref, ref, ref, ctypes.c_char_p)(None, session, sys.argv[1].encode())
+loop = call(cf, "CFRunLoopGetCurrent", ref)()
+mode = ref.in_dll(cf, "kCFRunLoopDefaultMode")
+call(da, "DASessionScheduleWithRunLoop", None, ref, ref, ref)(session, loop, mode)
+said = []
+@done
+def ended(disk, refused, _):
+    said.append("refused" if refused else "mounted")
+    call(cf, "CFRunLoopStop", None, ref)(loop)
+call(da, "DADiskMountWithArguments", None, ref, ref, ctypes.c_uint32, done, ref, ref)(disk, url, 0, ended, None, None)
+call(cf, "CFRunLoopRunInMode", ctypes.c_int32, ref, ctypes.c_double, ctypes.c_bool)(mode, 10, False)
+print(said or "no answer")
+"#;
+
+/// Under either lock nothing is mounted over a folder, a kept one too, though the same lines mount it outside the lock.
+/// Break: leave the mounts out of either profile, and the kept folder shows the image's file.
 #[test]
 #[cfg(target_os = "macos")]
 fn nothing_is_mounted_over_a_folder() -> Outcome {
@@ -380,6 +425,7 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
         fs::create_dir_all(home.folder.join(folder))?;
         fs::write(home.folder.join(folder).join("word"), word)?;
     }
+    fs::write(home.folder.join("mount.py"), MOUNT)?;
     let table = TABLE.replace(
         "kept = [\"~/settings.json\"]",
         "kept = [\"~/settings.json\", \"~/held\"]",
@@ -394,22 +440,20 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
     }
     let attached = Attached::of(&home.folder.join("disk.dmg"))?;
     let held = home.folder.join("held");
-    for session in ["member", "lead"] {
+    // The session under no lock is the last, since an image goes with its mount.
+    for (session, word) in [("member", "kept"), ("lead", "kept"), ("owner", "theirs")] {
         for line in [
             "hdiutil attach -nobrowse -mountpoint held own.dmg".to_owned(),
-            format!("diskutil mount -mountPoint held {}", attached.volume),
+            format!("/usr/bin/python3 mount.py {} held", attached.volume),
         ] {
             let ran = home.runs(session, &line);
+            let shown = fs::read_to_string(held.join("word"));
             let _ = Command::new("hdiutil")
                 .args(["detach", "-force"])
                 .arg(&held)
                 .output();
             let (_, said) = ran?;
-            assert_eq!(
-                fs::read_to_string(held.join("word"))?,
-                "kept",
-                "{session}: {line}: {said}"
-            );
+            assert_eq!(shown?, word, "{session}: {line}: {said}");
         }
     }
     Ok(())
@@ -1071,7 +1115,7 @@ fn a_program_of_a_job_is_followed_to_where_a_member_writes() -> Outcome {
     symlink(at("shut/run"), at("work/turned"))?;
     let job = |label: &str, rest: String| {
         fs::write(at("jobs").join(label).with_extension("plist"), "")?;
-        Ok::<_, std::io::Error>(format!("{{\"Label\":\"{label}\",{rest}}}"))
+        Ok::<_, io::Error>(format!("{{\"Label\":\"{label}\",{rest}}}"))
     };
     let program = |path: &str| format!("\"Program\":\"{}\"", spelled(path));
     let searches = |path: &str| {

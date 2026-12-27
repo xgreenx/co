@@ -6,7 +6,11 @@ use std::{
     path::Path,
 };
 
-use co_cli::cmd::daemon::parts::Parts;
+use co_cli::cmd::daemon::parts::{
+    Parts,
+    PartsOf,
+    PartsRead,
+};
 use co_core::Build;
 use co_fixtures::logs::Warnings;
 use co_watch::diskspace::Room;
@@ -30,7 +34,7 @@ const FILES: [(&str, &str); 7] = [
 #[test]
 fn a_company_without_the_optional_files_starts_with_no_error() {
     let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/build");
-    let (_, log) = Warnings::during(|| Parts::of(&Build::at(sample)));
+    let (_, log) = Warnings::during(|| Parts::of(PartsOf::Rehearsal(Build::at(sample))));
     assert!(!log.contains("ERROR"), "{log}");
     let off: Vec<&str> = log.lines().filter(|line| line.contains("INFO")).collect();
     assert_eq!(off.len(), 1, "{log}");
@@ -46,7 +50,7 @@ fn an_optional_file_that_does_not_read_is_an_error() -> Result<(), Box<dyn Error
     for (file, off) in FILES {
         let folder = tempfile::tempdir()?;
         fs::write(folder.path().join(file), "no = [toml")?;
-        let (_, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+        let (_, log) = Warnings::during(|| PartsRead::of(&Build::at(folder.path())));
         let told = |line: &&str| {
             line.contains("ERROR") && line.contains(off) && line.contains(file)
         };
@@ -68,7 +72,7 @@ fn a_company_with_an_app_hears_which_of_its_files_does_not_read()
     let folder = tempfile::tempdir()?;
     let of = || {
         let build = Build::at(folder.path());
-        Warnings::during(|| Parts::of(&build).with_app(&build))
+        Warnings::during(|| PartsRead::of(&build).with_app(&build))
     };
     for file in ["app.toml", "reviews.toml"] {
         fs::write(folder.path().join(file), "no = [toml")?;
@@ -90,7 +94,7 @@ fn watched_issues_without_a_reader_are_an_error() -> Result<(), Box<dyn Error>> 
         Build::compiled().path().join("issues.toml"),
         folder.path().join("issues.toml"),
     )?;
-    let (parts, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+    let (parts, log) = Warnings::during(|| PartsRead::of(&Build::at(folder.path())));
     assert!(parts.issues.is_none());
     let told = |line: &str| line.contains("ERROR") && line.contains("reader.toml");
     assert!(log.lines().any(told), "{log}");
@@ -106,7 +110,7 @@ fn days_are_read_where_the_settings_say_how() -> Result<(), Box<dyn Error>> {
     let of = |text: String| -> Result<_, Box<dyn Error>> {
         fs::write(folder.path().join("reader.toml"), text)?;
         Ok(Warnings::during(|| {
-            Parts::of(&Build::at(folder.path())).days
+            PartsRead::of(&Build::at(folder.path())).days
         }))
     };
     assert_eq!(of(model.to_owned())?.0, None);
@@ -133,7 +137,7 @@ fn a_room_that_does_not_read_watches_the_disk_by_the_defaults()
         folder.path().join("checks.toml"),
         "[room]\nmarks_gb = [20, 40, 48, 54]\n",
     )?;
-    let (parts, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+    let (parts, log) = Warnings::during(|| PartsRead::of(&Build::at(folder.path())));
     assert_eq!(parts.room, Room::default());
     let told = |line: &str| line.contains("ERROR") && line.contains("the default room");
     assert!(log.lines().any(told), "{log}");

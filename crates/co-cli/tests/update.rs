@@ -140,7 +140,6 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
-    SET_FILES,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -209,12 +208,9 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_watch::{
-    train::{
-        End,
-        LastCall,
-    },
-    watched::WatchedRows,
+use co_watch::train::{
+    End,
+    LastCall,
 };
 use co_web::Served;
 use jiff::{
@@ -2369,12 +2365,15 @@ fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
     Ok(())
 }
 
-/// The daemon reads docs/org.md by a path that goes up from the settings. Break: ask git for that path as it is, and every
-/// merge restarts the daemon.
+/// The daemon reads files of docs/ by paths that go up from the settings, and docs/org.md at each use. Breaks: ask git for
+/// such a path as it is, and every merge restarts the daemon; or take docs/org.md for one it read at its start.
 #[test]
 fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_alone() {
     let checkout = Checkout::open();
-    checkout.reading(Job::Daemon, &["build/../docs/org.md"]);
+    checkout.reading(
+        Job::Daemon,
+        &["build/../docs/org.md", "build/../docs/start.md"],
+    );
     let docs = checkout.root.join("docs");
     fs::create_dir(&docs).expect("docs");
     let merge = |file: &str, text: &str| {
@@ -2383,6 +2382,7 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_alone() {
         checkout.merged();
     };
     merge("org.md", "one");
+    merge("start.md", "one");
     checkout.update(&[("LOADED", "1")]);
     let kicks = checkout.kicks().len();
 
@@ -2392,6 +2392,10 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_alone() {
     assert_eq!(checkout.kicks().len(), kicks);
 
     merge("org.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("start.md", "three");
     checkout.update(&[("LOADED", "1")]);
     assert_eq!(checkout.kicks()[kicks..], [Job::Daemon.kickstart()]);
 }
@@ -2479,14 +2483,14 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.push("build/limits.toml");
+    read.extend(["build/expected.toml", "build/limits.toml"]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
     checkout.reading(Job::Daemon, &read);
     checkout.reading(Job::Page, &["build/questions.toml"]);
     checkout.started(EVERY_JOB);
-    for file in &files {
+    for file in read.iter().filter(|file| **file != "build/limits.toml") {
         fs::write(checkout.root.join(file), "new").expect("a setting");
     }
     checkout.root.commit_paths(&["build"], "new");
@@ -2947,6 +2951,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "fresh.toml",
             "harness.toml",
             "lanes.toml",
             "lints.toml",
@@ -2964,22 +2969,10 @@ fn only_the_files_the_services_read_once_restart_them() {
             "slack.toml",
             "tests.toml",
             "times.toml",
-            "triggers.toml"
+            "triggers.toml",
+            "wake.toml"
         ]
     );
-}
-
-/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
-/// `AsItRuns` that it does not take, and its change counts only from the next start, though the update calls it taken.
-#[test]
-fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
-    let taken = Setting::ALL
-        .into_iter()
-        .filter(|setting| setting.when_read() == Read::AsItRuns)
-        .map(Setting::file);
-    let set = SET_FILES.into_iter().chain([WatchedRows::FILE]);
-    let set = set.filter(|file| *file != Setting::Roles.file());
-    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the

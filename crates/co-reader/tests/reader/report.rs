@@ -70,12 +70,11 @@ fn read(comment: &str, fields: &str) -> Result<String, ReportError> {
             ..Claude::default()
         }),
         program: PathBuf::from("claude"),
-        model: "a-model".to_owned(),
         env: Env::default(),
         folder: PathBuf::from("/"),
     };
     reader
-        .read(&told, &lists)
+        .read(&told, &lists, "a-model")
         .map(|summary| summary.to_string())
 }
 
@@ -248,7 +247,6 @@ fn the_session_has_no_tool_and_no_settings() -> Result<(), ReportError> {
     let reader = ReportReader {
         runner: claude.clone(),
         program: PathBuf::from("claude"),
-        model: "a-model".to_owned(),
         env: Env::default(),
         folder: PathBuf::from("/"),
     };
@@ -257,7 +255,7 @@ fn the_session_has_no_tool_and_no_settings() -> Result<(), ReportError> {
         comment: None,
     };
 
-    reader.read(&told, &[])?;
+    reader.read(&told, &[], "a-model")?;
 
     let seen = claude.seen.lock().expect("an unpoisoned list");
     let given = |flag: &str| {
@@ -286,7 +284,6 @@ fn a_reports_at_sign_is_escaped() -> Result<(), Box<dyn Error>> {
     let reader = ReportReader {
         runner: Arc::new(System::default()),
         program: claude.program(),
-        model: "a-model".to_owned(),
         env: claude.env(),
         folder: PathBuf::from("/"),
     };
@@ -295,7 +292,7 @@ fn a_reports_at_sign_is_escaped() -> Result<(), Box<dyn Error>> {
         comment: Some("ask @ada".to_owned()),
     };
 
-    reader.read(&told, &[])?;
+    reader.read(&told, &[], "a-model")?;
 
     claude.escaped("ada")?;
     Ok(())
