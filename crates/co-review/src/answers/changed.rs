@@ -20,7 +20,6 @@ use co_messages::question::{
 };
 use co_store::{
     raised::Answer,
-    spec::FeatureName,
     store::{
         ReadStore,
         Store,
@@ -189,18 +188,17 @@ impl Company<'_, Store> {
         Ok(new)
     }
 
-    /// The row of the request at `at` that builds `point`.
+    /// The row of the request at `at` that builds `point`; its first where a row of another task names the feature.
     fn about(&self, at: AskedAt<'_>, point: &OwnerPoint) -> Result<About, CompanyError> {
         let task = self.store.load(at.task_id)?;
         let plan = self.store.plan(at.task_id)?;
         let rows = task.rows_of(at.pr);
-        let row = plan.every().iter().find(|row| {
-            let builds =
-                |feature: &FeatureName| feature.qualified(at.task_id) == point.feature();
-            rows.iter().any(|one| one == row.id()) && row.features.iter().any(builds)
-        });
-        let about = match row {
-            Some(row) => format!("{}/{}", at.task_id, row.id()),
+        let builds = |row: &&String| {
+            plan.features_of(at.task_id, slice::from_ref(*row))
+                .contains(point.feature())
+        };
+        let about = match rows.iter().find(builds).or_else(|| rows.first()) {
+            Some(row) => format!("{}/{row}", at.task_id),
             None => at.task_id.to_owned(),
         };
         let about: Result<About, AboutError> = about.parse();
