@@ -2417,21 +2417,22 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
 fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
-    let writer = desk.folder.store().load(&desk.task)?.names["local_manager"].clone();
-    let rows = format!("{ROWS}| **D.** the key | {writer} | acme/widgets | open |\n");
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
-    let garden = desk.folder.create("The garden", &manager).id;
-    let developer = Assigned {
-        role: "developer".into(),
-        member: "local_developer".into(),
-        name: "dry-developer".into(),
+    let on = |role: &str| Assigned {
+        role: role.to_owned(),
+        member: format!("local_{role}"),
+        name: format!("dry-{role}"),
         repo: None,
         reviews: String::new(),
     };
+    desk.folder
+        .append(&desk.task, &manager, on("manager").into(), None)?;
+    let rows = format!("{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
+    let garden = desk.folder.create("The garden", &manager).id;
     let repos = ReposAdded {
         repos: vec!["acme/garden".to_owned()],
     };
-    for body in [developer.into(), repos.into()] {
+    for body in [on("developer").into(), repos.into()] {
         desk.folder.append(&garden, &manager, body, None)?;
     }
     fs::write(desk.folder.root().join(&garden).join("plan.md"), ROWS)?;
