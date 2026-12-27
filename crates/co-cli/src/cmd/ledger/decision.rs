@@ -23,6 +23,7 @@ use clap::{
 };
 use co_core::{
     DecisionId,
+    MANAGER,
     NoteId,
     OneLine as _,
     Refusal,
@@ -83,7 +84,10 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
-    roster::Roster,
+    roster::{
+        Directory,
+        Roster,
+    },
     store::Write,
     task::Tasks as _,
 };
@@ -763,6 +767,17 @@ impl Office<'_> {
             .lead(&roster.fired)
             .filter(|lead| Some(*lead) != task.member_of(self.session));
         Ok(lead.map(str::to_owned))
+    }
+
+    /// The sessions of the managers but the caller, those of an open task among them.
+    fn other_managers(&self) -> Result<Vec<String>, Refusal> {
+        let directory = Directory::load(self.store)?;
+        let me = directory.member(self.session);
+        let managers = directory.holders(MANAGER).into_iter();
+        Ok(managers
+            .filter(|manager| Some(*manager) != me)
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.

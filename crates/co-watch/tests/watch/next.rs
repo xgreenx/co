@@ -953,6 +953,42 @@ fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
     assert_eq!(seen(&rows), [none(), none(), none()]);
 }
 
+/// A line that the manager of a task without a team lead said to hold no decision waits for each other manager, off
+/// the task too, who sees none of its lines that nobody spoke of. Breaks: show it to the task's own managers alone; or show a manager off the
+/// task every line that no decision holds.
+#[test]
+fn a_line_marked_in_a_task_without_a_lead_waits_for_a_manager_off_it() {
+    let desk = Desk::open();
+    let task = desk.folder.create("No lead", &session("local_manager")).id;
+    desk.folder.create("Another", &session("local_second"));
+    let intake = format!(
+        "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Can it wait?\"\n\
+         - **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build it.\"\n"
+    );
+    std::fs::write(desk.folder.root().join(&task).join("intake.md"), intake)
+        .expect("the intake");
+    let source = format!(".tasks/{task}/intake.md:1");
+    let row = format!(
+        r#"{{"v":1,"kind":"plain","source":"{source}","because":"question","by":"local_manager","at":"{AT}"}}"#
+    );
+    let log = desk.folder.root().join("decisions");
+    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    std::fs::write(log.join("events.jsonl"), row + "\n").expect("the ledger");
+
+    let next = desk.next("second", None, &mut NoCarry).expect("the moves");
+    let marked = Marked {
+        task,
+        source,
+        words: "Can it wait?".to_owned(),
+        mark: Mark {
+            because: Because::Question,
+            by: "local_manager".to_owned(),
+        },
+        beside: None,
+    };
+    assert_eq!((next.marked, next.undecided), (vec![marked], Vec::new()));
+}
+
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
 /// account's billing, do not. Break: call any FAILURE red, and every PR reads red under a billing stop.
 #[test]

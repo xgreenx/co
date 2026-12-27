@@ -419,17 +419,19 @@ struct Second<'s> {
     leads: bool,
     /// Whether the member manages the task.
     manages: bool,
+    /// Whether the member is a manager: the standing one, or of any open task.
+    manager: bool,
 }
 
 impl Second<'_> {
     /// Whether the member confirms the word of `by`, none in a line older than the recorder: as the task's lead what
-    /// somebody else said; as one of its managers what the lead said, or what another said where the task has no lead.
+    /// somebody else said; as a manager what the lead said, or what another said where the task has no lead.
     fn confirms(self, by: Option<&str>) -> bool {
         by != Some(self.name)
             && match (self.leads, self.lead) {
                 (true, _) => true,
-                (false, Some(lead)) => self.manages && by == Some(lead),
-                (false, None) => self.manages && by.is_some(),
+                (false, Some(lead)) => self.manager && by == Some(lead),
+                (false, None) => self.manager && by.is_some(),
             }
     }
 }
@@ -678,7 +680,10 @@ impl Reads<'_> {
         second: Second<'_>,
         next: &mut Next,
     ) -> Result<(), NextError> {
-        let Some(ledger) = self.ledger.filter(|_| second.leads || second.manages) else {
+        let reads = |ledger: &&Ledger| {
+            second.manages || (second.leads || second.manager) && ledger.waits(&task.id)
+        };
+        let Some(ledger) = self.ledger.filter(reads) else {
             return Ok(());
         };
         let sayings = Saying::all(&self.store.text(&task.id, TaskFile::Intake)?);
@@ -755,6 +760,11 @@ impl Next {
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
+        let manager = around
+            .roster
+            .by_session(member)
+            .is_some_and(|one| one.role == MANAGER)
+            || open.iter().any(|task| task.managed_by(member));
         let mut carry = reads.told.map(Told::carried);
         let staffing = around.roster.staffing();
         let merging = Merging::read(reads, member, staffing.gone, &tasks, &mut carry);
@@ -812,6 +822,7 @@ impl Next {
                 lead: lead.map(name),
                 leads: lead == Some(member),
                 manages: managed,
+                manager,
             };
             next.unconfirmed.extend(reads.unconfirmed(task, second));
             reads.undecided(task, second, &mut next)?;
