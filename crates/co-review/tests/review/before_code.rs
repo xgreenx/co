@@ -31,7 +31,6 @@ use crate::{
     fixture::{
         LATER,
         Outcome,
-        Refused as _,
         question,
         unanswered,
     },
@@ -300,7 +299,8 @@ fn a_draft_of_a_design_answers_each_point_of_its_row() -> Outcome {
         "{told}"
     );
     let first = "One table.\n- `P-0001.1=changed: a count; why: a list is long`";
-    let why = points.answered_in(first).refused();
+    let why = points.answered_in(first).err().ok_or("a refusal")?;
+    let why = why.to_string();
     assert!(why.contains("- P-0002.1 "), "{why}");
     assert!(!why.contains("- P-0001.1 "), "{why}");
     points.answered_in(&format!("{first}\nP-0002.1=as asked"))?;
