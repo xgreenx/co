@@ -5289,12 +5289,13 @@ fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
 /// with that request before an answer; let it merge as it was tried; open a second one.
 #[test]
 fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
-    let versions = Versions::watched(
+    let mut versions = Versions::watched(
         "2s",
         "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
     );
     versions.go("0.3.0").expect_err("a new fault");
-    let head = || versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let origin = versions.origin.clone();
+    let head = || origin.run(&["rev-parse", "co-0.4.0"]);
     let before = head();
 
     versions.go("back").expect("a request");
@@ -5310,7 +5311,9 @@ fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
         early,
         format!("{before} was tried over another version than main names now")
     );
-    let anew = versions.done("0.4.0 mends it").expect("a trial");
+    versions.done("0.4.0 mends it").expect("an answer");
+    versions.by_itself = true;
+    let anew = versions.go("next").expect("a trial");
     assert!(anew.contains("it is tried anew"), "{anew}");
     assert!(
         matches!(versions.told(), Some(End::Opened(opened))
