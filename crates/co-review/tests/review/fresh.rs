@@ -687,8 +687,7 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     );
     desk.co("dev-row").take(desk.id(), "A")?;
     assert_eq!(due("dev-row", cold)?, None, "it writes row A");
-    let began = (now + SignedDuration::from_mins(1)).to_string();
-    desk.begins("dev-row", "c-2", &began, false)?;
+    desk.begins("dev-row", "c-2", CLEARED, false)?;
     assert_eq!(due("dev-row", cold)?, None, "it took A before this one");
     Ok(())
 }
