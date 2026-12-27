@@ -30,6 +30,7 @@ use co_github::{
     ReviewDecision,
     RollupState,
     Settlement,
+    Size,
     Title,
 };
 use co_messages::{
@@ -92,6 +93,11 @@ fn titled(mut github: FakeGitHub) -> Outcome<FakeGitHub> {
         branch: "feature".to_owned(),
         fork: false,
         head: commit_id(""),
+        size: Size {
+            files: 1,
+            added: 1,
+            removed: 0,
+        },
         commit: None,
     };
     github.settled = BTreeMap::from([(URL.to_owned(), settled)]);

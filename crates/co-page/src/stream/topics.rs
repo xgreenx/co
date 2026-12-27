@@ -237,8 +237,9 @@ impl Topical for RunsRoute {
 
 impl Topical for MergesRoute {
     const TOPIC: Topic = Topic::Merges;
-    /// Which requests settled, and the settings.
-    const PARTS: &'static [Part] = &[Part::Store];
+    /// Which requests settled, and the settings. The size of an open one comes with a look at GitHub, that of a settled
+    /// one with its title.
+    const PARTS: &'static [Part] = &[Part::Store, Part::Looks, Part::Prs];
     const MAIL: FromMail = FromMail::All;
 
     fn entries(merges: Merges) -> Vec<Entry> {
@@ -278,9 +279,14 @@ impl Topical for MembersRoute {
 
 impl Topical for WaitsRoute {
     const TOPIC: Topic = Topic::Waits;
-    /// A blocker and a decision stand in the store.
-    const PARTS: &'static [Part] =
-        &[Part::Store, Part::Buttons, Part::Conflicts, Part::Answers];
+    /// A blocker and a decision stand in the store, and a look at GitHub tells the requests' sizes.
+    const PARTS: &'static [Part] = &[
+        Part::Store,
+        Part::Buttons,
+        Part::Conflicts,
+        Part::Answers,
+        Part::Looks,
+    ];
     const MAIL: FromMail = FromMail::List;
 
     fn entries(waits: OnOwner) -> Vec<Entry> {

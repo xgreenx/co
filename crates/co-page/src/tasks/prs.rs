@@ -5,6 +5,7 @@ use co_core::{
     MemberName,
     Repo,
 };
+use co_github::Size;
 use co_store::task::{
     NoCarry,
     Task,
@@ -16,7 +17,11 @@ use serde::{
 };
 
 use crate::{
-    link::PrLink,
+    link::{
+        PrLink,
+        SizedPr,
+        Sizes,
+    },
     reader::Reader,
 };
 
@@ -29,6 +34,9 @@ pub struct OpenPr {
     pub repo: String,
     /// Its number.
     pub number: u64,
+    /// How much it changes; none where GitHub has not told it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Size>,
     /// The member that linked it, who need not be its author.
     pub registered_by: Option<MemberName>,
     /// Whose move it is.
@@ -67,8 +75,13 @@ impl Next {
 }
 
 impl Reader {
-    /// The open pull requests of `task`, in the order linked.
-    pub(crate) fn prs(&self, task: &Task, repos: &[Repo]) -> Vec<OpenPr> {
+    /// The open pull requests of `task`, in the order linked, each with what `sizes` knows of it.
+    pub(crate) fn prs(
+        &self,
+        task: &Task,
+        repos: &[Repo],
+        sizes: &dyn Sizes,
+    ) -> Vec<OpenPr> {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
@@ -92,17 +105,22 @@ impl Reader {
             {
                 continue;
             }
-            let PrLink {
-                owner,
-                repo,
-                number,
-            } = PrLink::from(pr.clone());
+            let SizedPr {
+                pr:
+                    PrLink {
+                        owner,
+                        repo,
+                        number,
+                    },
+                size,
+            } = SizedPr::of(pr.clone(), sizes);
             let rows = task.rows_of(pr).iter();
             let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,
                 repo,
                 number,
+                size,
                 registered_by,
                 next,
                 since: None,

@@ -28,6 +28,7 @@ use co_fixtures::{
         step,
     },
 };
+use co_github::Size;
 use co_ledger::decisions::{
     Draft,
     Ends,
@@ -303,6 +304,7 @@ impl Page {
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Now),
             build: Build::at(self.home.path().join("build")),
+            sizes: self.sizes.clone(),
         }
     }
 }
@@ -343,6 +345,41 @@ fn an_item_comes_whole_with_who_asks() {
     let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
     assert_eq!(read, Some(details("Close it again.")));
     assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Breaks: leave out a request that the item's words or acts link, name one twice, or one that a reason alone links; or
+/// say a size before GitHub told it, or of an earlier head.
+#[test]
+fn an_item_lists_each_request_it_asks_about_with_its_size() {
+    let link = |number: u64| format!("https://github.com/acme/shop/pull/{number}");
+    let asked = |details| Awaited {
+        details: Some(details),
+        link: Some(link(9).parse().expect("a link")),
+        ..item(1, &format!("Merge {} and {}", link(9), link(10)))
+    };
+    let page = Page::open();
+    let told = || {
+        let details = Details {
+            why: format!("{} came first", link(12)),
+            act: vec![format!("Then merge {}", link(11))],
+            ..details("Close it again.")
+        };
+        let waits = page.waits(vec![asked(details)]);
+        let requests = waits.items[0].requests.iter();
+        requests
+            .map(|one| (one.pr.number, one.size.map(|size| size.files)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(), [(9, None), (10, None), (11, None)]);
+    let size = |files| Size {
+        files,
+        added: 1,
+        removed: 0,
+    };
+    page.sizes.tells(&link(10), size(4));
+    assert_eq!(told(), [(9, None), (10, Some(4)), (11, None)]);
+    page.sizes.tells(&link(10), size(5));
+    assert_eq!(told(), [(9, None), (10, Some(5)), (11, None)]);
 }
 
 /// Breaks: leave out what an answer ends, or what that one kept for the owner; say of every answer that it does.

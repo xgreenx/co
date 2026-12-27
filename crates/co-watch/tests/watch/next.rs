@@ -1994,7 +1994,8 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
             head: commit_id(HEAD),
         }),
     };
-    room.add(vec![Record::Awaited(item)]).expect("the item");
+    room.add(vec![Record::Awaited(item.clone())])
+        .expect("the item");
     assert_ne!(standings.changes(), before);
     assert!(look());
     standings.list(&looks, &KeptFiles::default(), standings.changes());
@@ -2037,6 +2038,15 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     };
     room.add(vec![Record::AwaitedDone(gone)]).expect("its end");
     assert!(!look());
+
+    let asks = Awaited {
+        n: 2,
+        what: format!("Merge {ASIDE}"),
+        button: None,
+        ..item
+    };
+    room.add(vec![Record::Awaited(asks)]).expect("the question");
+    assert!(look(), "a request that the words of an item link");
 }
 
 /// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in

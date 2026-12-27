@@ -16,13 +16,17 @@ use co_core::{
     PullRequestRef,
     Refusal,
 };
-use co_github::Gh;
+use co_github::{
+    Gh,
+    Size,
+};
 use co_messages::msg::{
     buttons::KeptButtons,
     notices::WakeNotices,
     traffic::Carried,
 };
 use co_page::{
+    link::Sizes,
     mail::Unread,
     members::Crews,
     merges::{
@@ -90,7 +94,7 @@ use crate::{
     main_head::MainSettings,
 };
 
-/// The titles that the board's kept requests hold.
+/// The titles and sizes that the board's kept requests hold.
 struct OwnTitles(Arc<Prs<Gh>>);
 
 impl Titles for OwnTitles {
@@ -102,8 +106,14 @@ impl Titles for OwnTitles {
     }
 }
 
+impl Sizes for OwnTitles {
+    fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        self.0.size(pr)
+    }
+}
+
 /// The checks that the daemon's own reads of GitHub last told of.
-struct LastChecks(Arc<HeadChecks<Gh>>);
+pub(crate) struct LastChecks(pub(crate) Arc<HeadChecks<Gh>>);
 
 impl KnownChecks for LastChecks {
     fn told(&self, since: At) -> Vec<ToldChecks> {
@@ -114,6 +124,12 @@ impl KnownChecks for LastChecks {
             read: read.into(),
         })
         .collect()
+    }
+}
+
+impl Sizes for LastChecks {
+    fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        self.0.size(pr)
     }
 }
 
@@ -236,9 +252,10 @@ impl Common<'_> {
             hears,
             arrived,
         };
+        let requests = Arc::new(OwnTitles(prs.clone()));
         let titles = ListedTitles {
-            merges: Arc::new(self.request_merges()),
-            titles: Arc::new(OwnTitles(prs.clone())),
+            merges: Arc::new(self.request_merges(requests.clone())),
+            titles: requests.clone(),
         };
         let runs = Arc::new(runs);
         let crews = Arc::new(self.crews(Arc::clone(&runs)));
@@ -258,7 +275,7 @@ impl Common<'_> {
             Arc::new(work),
             crews.clone(),
             runs,
-            Arc::new(self.request_merges()),
+            Arc::new(self.request_merges(requests)),
             Arc::new(mail),
         ];
         sources.extend(beside);
@@ -351,8 +368,8 @@ impl Common<'_> {
         }
     }
 
-    /// The list of the requests on hold and of those that merged by themselves.
-    fn request_merges(&self) -> RequestMerges {
+    /// The list of the requests on hold and of those that merged by themselves, each with its size of `sizes`.
+    fn request_merges(&self, sizes: Arc<dyn Sizes>) -> RequestMerges {
         RequestMerges {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -363,6 +380,7 @@ impl Common<'_> {
             )),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
+            sizes,
         }
     }
 }

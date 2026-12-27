@@ -16,6 +16,7 @@ use co_github::{
     Answers,
     Ci,
     Gh,
+    Size,
 };
 use co_messages::messages::room::{
     Part,
@@ -161,6 +162,36 @@ fn the_last_answer_is_told_without_a_read() {
     assert_eq!((asked.reads(), asked.room.moves(Part::Runs)), (1, 1));
     let later = Timestamp::UNIX_EPOCH + SignedDuration::from_secs(1);
     assert!(asked.checks.told(later).is_empty());
+}
+
+/// The size stands with the head it was told of, also once an event moved it, and the next read brings that of the new
+/// one. Break: keep the first size; or tell one that GitHub did not.
+#[test]
+fn a_new_head_brings_its_size() {
+    let pushed = RUNNING
+        .replace(HEAD, "89abcdef0123456789abcdef0123456789abcdef")
+        .replace("\"changedFiles\": 3", "\"changedFiles\": 5")
+        .replace("\"additions\": 10", "\"additions\": 523");
+    let asked = Asked::of(&[Answer::ok(RUNNING), Answer::ok(pushed)]);
+    let pr = PR.parse().expect("a PR link");
+    let first = Size {
+        files: 3,
+        added: 10,
+        removed: 2,
+    };
+    assert_eq!(asked.checks.size(&pr), None);
+    asked.running();
+    assert_eq!(asked.checks.size(&pr), Some(first));
+    asked.hears(Kind::PullRequest, false);
+    assert_eq!(asked.checks.size(&pr), Some(first));
+    asked.running();
+    let second = Size {
+        files: 5,
+        added: 523,
+        removed: 2,
+    };
+    assert_eq!(asked.checks.size(&pr), Some(second));
+    assert_eq!(asked.reads(), 2);
 }
 
 /// A read that failed is no answer: the next who asks has GitHub read. Break: keep the PR as read.

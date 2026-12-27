@@ -28,7 +28,10 @@ use co_core::{
 };
 use co_disk::KindName;
 use co_fixtures::clock::Hands;
-use co_github::Part as Costs;
+use co_github::{
+    Part as Costs,
+    Size,
+};
 use co_ledger::{
     gripes::Minutes,
     stages::Stages,
@@ -74,7 +77,10 @@ use co_page::{
         ShownGripe,
         Stands,
     },
-    link::PrLink,
+    link::{
+        PrLink,
+        SizedPr,
+    },
     mail::{
         Mail,
         MailRoute,
@@ -1262,7 +1268,10 @@ fn a_write_to_the_store_tells_the_tests_and_the_counts_too() {
 #[test]
 fn a_hold_and_its_end_send_one_entry_each() {
     let hold = |by: &str| HeldRequest {
-        pr: link(1),
+        pr: SizedPr {
+            pr: link(1),
+            size: None,
+        },
         by: Some(by.parse().expect("a name")),
         since: at(4),
         reason: None,
@@ -1283,6 +1292,59 @@ fn a_hold_and_its_end_send_one_entry_each() {
 
     let over = company.news(Part::Store, |company| company.merges.is(holds(&["bo"])));
     assert_eq!((over.keys(), over.gone), (vec![], vec![key("ada")]));
+}
+
+/// Breaks: hear of no look at GitHub or of no read of a title, and the size waits for the next change of the store; or
+/// take a request with another size for another hold, and its line goes and comes.
+#[test]
+fn a_size_that_comes_sends_its_hold_anew() {
+    let holds = |files: Option<u64>| {
+        let size = files.map(|files| Size {
+            files,
+            added: 523,
+            removed: 160,
+        });
+        let hold = HeldRequest {
+            pr: SizedPr { pr: link(1), size },
+            by: None,
+            since: at(4),
+            reason: None,
+        };
+        Ok(Merges {
+            holds: vec![hold],
+            ..no_merges()
+        })
+    };
+    let company = Company::of(&[]);
+    company.merges.is(holds(None));
+    for (part, files) in [(Part::Looks, 4), (Part::Prs, 5)] {
+        let sized = company.news(part, |company| company.merges.is(holds(Some(files))));
+        assert_eq!(
+            (sized.keys(), sized.gone),
+            (vec![Key::Hold(link(1), at(4), None)], vec![]),
+            "{part:?}"
+        );
+    }
+}
+
+/// Break: hear of no look at GitHub, and the size of an item's request waits for the next change of the list.
+#[test]
+fn a_look_at_github_brings_an_item_the_size_of_its_request() {
+    let asks = |size: Option<Size>| {
+        let mut waits =
+            Waits::open().waits_with(vec![item(1, "Pick a name").into()], None);
+        waits.items[0].requests = vec![SizedPr { pr: link(1), size }];
+        Ok(waits)
+    };
+    let company = Company::of(&[]);
+    company.waits.is(asks(None));
+    let size = Size {
+        files: 4,
+        added: 523,
+        removed: 160,
+    };
+    let sized = company.news(Part::Looks, |company| company.waits.is(asks(Some(size))));
+    assert_eq!(sized.keys(), [Key::Item(1)]);
 }
 
 /// Breaks: send the counts of the other tasks with one that moved; or leave the count of a task that is read.

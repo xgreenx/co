@@ -49,7 +49,7 @@ fn settled(title: &str, association: &str) -> String {
         r#"{{"pullRequest": {{"state": "OPEN", "title": "{title}", "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "mergedAt": null, "mergedBy": null, "closedAt": null,
             "headRefName": "b", "isCrossRepository": false, "headRefOid": "cccccccccccccccccccccccccccccccccccccccc",
-            "mergeCommit": null}}}}"#
+            "changedFiles": 3, "additions": 10, "deletions": 2, "mergeCommit": null}}}}"#
     )
 }
 
@@ -211,7 +211,7 @@ fn checks_are_read_on_the_login_gh_holds() {
 /// Break: take a refused part for an empty one, and a head whose checks GitHub refuses reads as one without any.
 #[test]
 fn a_pr_a_part_of_which_github_refuses_is_not_read() {
-    let pr = r#"{"pullRequest": {"title": "Keep a deal", "headRefName": "b", "baseRefName": "main", "baseRef": null, "isCrossRepository": false,
+    let pr = r#"{"pullRequest": {"title": "Keep a deal", "changedFiles": 3, "additions": 10, "deletions": 2, "headRefName": "b", "baseRefName": "main", "baseRef": null, "isCrossRepository": false,
         "author": null, "isDraft": false, "head": {"nodes": [{"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc", "statusCheckRollup": null}}]}}}"#;
     let answer = |errors: &str| Answer {
         code: 1,
@@ -375,7 +375,7 @@ fn a_read_of_which_nothing_was_told_fails() {
 fn checks_without_a_failed_run_are_told_though_the_limit_is_used_up_after_them() {
     let told = |state: &str, runs: &str| {
         format!(
-            r#"{{"pullRequest": {{"title": "t", "headRefName": "b", "baseRefName": "main", "isCrossRepository": false,
+            r#"{{"pullRequest": {{"title": "t", "changedFiles": 3, "additions": 10, "deletions": 2, "headRefName": "b", "baseRefName": "main", "isCrossRepository": false,
                 "author": null, "isDraft": false, "head": {{"nodes": [{{"commit": {{
                 "oid": "cccccccccccccccccccccccccccccccccccccccc",
                 "statusCheckRollup": {{"state": "{state}", "contexts": {{"nodes": [{runs}]}}}}}}}}]}}}}}}"#

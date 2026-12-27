@@ -60,6 +60,7 @@ use co_page::{
         DiskLooker,
         DiskLooks,
     },
+    link::Sizes,
     tasks::OpenTasks,
 };
 use co_watch::hook::Misses;
@@ -116,7 +117,13 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
             written: Arc::clone(&self.written),
             ledger: Arc::clone(&self.ledger),
+            sizes: self.sizes(),
         }
+    }
+
+    /// How much the open requests change.
+    fn sizes(&self) -> Arc<dyn Sizes> {
+        Arc::new(events::LastChecks(self.checks.clone()))
     }
 
     /// What carries out the owner's words and sends them to who reads them; `wakes` tells what tends to them.

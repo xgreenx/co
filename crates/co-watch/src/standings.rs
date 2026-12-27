@@ -58,6 +58,7 @@ use co_github::{
 use co_messages::{
     messages::{
         mailroom::Mailroom,
+        record::Awaited,
         room::{
             Part,
             Room,
@@ -274,7 +275,7 @@ pub struct Standing {
     listed: Option<Arc<FilesAt>>,
     /// Since when it stands as it does.
     since: Option<Timestamp>,
-    /// Whether a button or an open press is about it.
+    /// Whether an item of the owner's list or an open press is about it.
     named: bool,
     /// The head at which GitHub last did not list its files, and when.
     refused: Option<(Sha, Timestamp)>,
@@ -438,7 +439,7 @@ impl Told {
         self.at
     }
 
-    /// How `pr` stands; none for one that neither an open task links nor a button or an open press is about, or not
+    /// How `pr` stands; none for one that neither an open task links nor an item of the owner's list or an open press is about, or not
     /// yet.
     pub fn of(&self, pr: &PullRequestRef) -> Option<&Standing> {
         self.requests.get(pr)
@@ -1179,15 +1180,13 @@ impl OpenRequests {
         ]
     }
 
-    /// The requests that a button of the owner's list or an open press in `mailroom` is about.
+    /// The requests that an item of the owner's list or an open press in `mailroom` is about.
     fn named(mailroom: &Mailroom) -> BTreeSet<PullRequestRef> {
-        let buttons = mailroom
-            .awaited_items()
-            .filter_map(|item| item.button.as_ref()?.pr().cloned());
+        let items = mailroom.awaited_items().flat_map(Awaited::requests);
         let presses = mailroom
             .open_presses()
             .filter_map(|press| press.act()?.pr().cloned());
-        buttons.chain(presses).collect()
+        items.chain(presses).collect()
     }
 }
 

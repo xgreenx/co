@@ -254,6 +254,23 @@ impl Awaited {
             (None, None) => None,
         }
     }
+
+    /// The pull requests that it merges or asks about, each once: what its button is about and what ends it, then those
+    /// that its words or the owner's part in it link. One that only its reasons link is none of them.
+    pub fn requests(&self) -> Vec<PullRequestRef> {
+        let own = self.button.as_ref().and_then(Act::pr).into_iter();
+        let own = own.chain(&self.link).cloned();
+        let acts = self.details.iter().flat_map(|details| &details.act);
+        let words = [&self.what].into_iter().chain(acts);
+        let linked = words.flat_map(|text| PullRequestRef::linked(text));
+        let mut requests = Vec::new();
+        for pr in own.chain(linked) {
+            if !requests.contains(&pr) {
+                requests.push(pr);
+            }
+        }
+        requests
+    }
 }
 
 /// The owner's list as one JSON line: its version, then its items in the order added.

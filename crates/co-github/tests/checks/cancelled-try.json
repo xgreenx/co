@@ -3,6 +3,9 @@
         "p0": {
             "pullRequest": {
                 "headRefName": "bo/two-machines",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "baseRef": {
                     "rules": {

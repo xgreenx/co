@@ -67,6 +67,7 @@ use co_github::{
     Known,
     RollupState,
     Settlement,
+    Size,
     Title,
 };
 use co_ledger::{
@@ -354,6 +355,11 @@ impl MergesOne for FakeGitHub {
             branch: "oven".to_owned(),
             fork: false,
             head: commit_id(HEAD),
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 0,
+            },
             commit: Some(commit_id(MERGE)),
         };
         self.settled.insert(url.to_owned(), settlement);

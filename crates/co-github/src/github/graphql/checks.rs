@@ -22,6 +22,7 @@ use crate::github::{
         Fragment,
         Nodes,
         PR_BATCH,
+        SizeRaw,
     },
     login::Login,
     pull_request::{
@@ -46,6 +47,8 @@ use rollup::{
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChecksRaw {
     title: String,
+    #[serde(flatten)]
+    size: SizeRaw,
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
@@ -241,6 +244,7 @@ impl Ci {
         };
         Some(Self {
             head: commit.oid,
+            size: raw.size.into(),
             draft: raw.is_draft,
             state,
             failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),

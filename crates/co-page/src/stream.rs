@@ -619,8 +619,10 @@ impl Entry {
             Entry::Tested(tested) => Key::Tested(tested.pr.clone()),
             Entry::Run(run) => Key::Run(run.id),
             Entry::Merges(_) => Key::Merges,
-            Entry::Hold(held) => Key::Hold(held.pr.clone(), held.since, held.by.clone()),
-            Entry::Merged(merged) => Key::Merged(merged.pr.clone(), merged.at),
+            Entry::Hold(held) => {
+                Key::Hold(held.pr.pr.clone(), held.since, held.by.clone())
+            }
+            Entry::Merged(merged) => Key::Merged(merged.pr.pr.clone(), merged.at),
             Entry::Mail(mail) => Key::Mail(mail.task.clone()),
             Entry::Ask(ask) => Key::Ask(ask.id, ask.to.clone()),
             Entry::Waits(_) => Key::Waits,

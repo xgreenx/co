@@ -233,7 +233,7 @@ fn checks(head: &str, state: Option<&str>, required: &[&str]) -> Answer {
         .map(|name| format!(r#"{{"context":"{name}"}}"#))
         .collect();
     Answer::ok(format!(
-        r#"{{"data":{{"p0":{{"pullRequest":{{"url":"{PR}","headRefName":"new","baseRefName":"main","title":"A deal",
+        r#"{{"data":{{"p0":{{"pullRequest":{{"url":"{PR}","headRefName":"new","baseRefName":"main","title":"A deal","changedFiles":3,"additions":10,"deletions":2,
             "baseRef":{{"rules":{{"nodes":[{{"parameters":{{"requiredStatusChecks":[{}]}}}}]}}}},
             "isCrossRepository":false,"author":null,"isDraft":false,
             "head":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{rollup}}}}}]}}}}}}}}}}"#,

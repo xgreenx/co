@@ -1313,6 +1313,11 @@ fn settlement(state: PrState) -> Settlement {
         branch: BRANCH.into(),
         fork: false,
         head: commit_id(HEAD),
+        size: Size {
+            files: 1,
+            added: 1,
+            removed: 0,
+        },
         commit: (state == PrState::Merged).then(|| commit_id(MERGE)),
     }
 }

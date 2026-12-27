@@ -90,6 +90,7 @@ use crate::{
         Told,
         Unread,
     },
+    link::Sizes,
     plans::ids,
     reader::{
         Links as _,
@@ -318,6 +319,8 @@ pub struct OpenTasks {
     pub written: Arc<Written>,
     /// The decisions.
     pub ledger: Arc<KeptLedger>,
+    /// How much the tasks' requests change.
+    pub sizes: Arc<dyn Sizes>,
 }
 
 impl Serves for OpenTasks {
@@ -342,7 +345,7 @@ impl Serves for OpenTasks {
             open.sort_by(|a, b| orders.by_task(a, b));
             let heads: Vec<Head> = open
                 .into_iter()
-                .filter_map(|task| Head::of(task, &questions, &reader))
+                .filter_map(|task| Head::of(task, &questions, &reader, &*self.sizes))
                 .collect();
             (
                 heads,
@@ -512,7 +515,12 @@ struct Numbered<'r> {
 }
 
 impl Head {
-    fn of(task: &Task, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
+    fn of(
+        task: &Task,
+        questions: &TaskQuestions,
+        reader: &Reader,
+        sizes: &dyn Sizes,
+    ) -> Option<Head> {
         let repos = task.repos();
         Some(Head {
             id: task.id.parse().ok()?,
@@ -521,7 +529,7 @@ impl Head {
             place: task.place(),
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
-            prs: reader.prs(task, &repos),
+            prs: reader.prs(task, &repos, sizes),
             blockers: reader.blockers(task, questions, &repos),
             takes: task.row_takes.clone(),
             last: task.events.last()?.at,

@@ -4,6 +4,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/61",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -73,6 +76,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/62",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -164,6 +170,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/63",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -267,6 +276,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/64",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -364,6 +376,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/65",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -467,6 +482,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/66",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,
@@ -507,6 +525,9 @@
             "pullRequest": {
                 "url": "https://github.com/acme/site/pull/68",
                 "headRefName": "bo/search-page",
+                "changedFiles": 3,
+                "additions": 10,
+                "deletions": 2,
                 "baseRefName": "main",
                 "title": "Keep a deal",
                 "isCrossRepository": false,

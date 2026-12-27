@@ -26,6 +26,7 @@ use co_fixtures::{
 };
 use co_github::{
     Settlement,
+    Size,
     Title,
 };
 use co_review::{
@@ -117,6 +118,11 @@ impl Case {
             branch: "design".to_owned(),
             fork: false,
             head: commit_id("ee"),
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 0,
+            },
             commit: Some(commit_id(letters)),
         };
         self.github.settled.insert(url.to_owned(), settled);

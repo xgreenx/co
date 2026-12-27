@@ -30,6 +30,7 @@ use co_github::{
     Act,
     MergeMethod,
     Seen,
+    Size,
 };
 use co_messages::{
     messages::record::{
@@ -91,6 +92,7 @@ impl Page {
             alone: Arc::new(alone),
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Stopped),
+            sizes: self.sizes.clone(),
         }
     }
 
@@ -208,6 +210,37 @@ fn a_hold_ends_with_its_request() {
     assert_eq!(holds(after), 0);
 }
 
+/// Breaks: leave the size out of a hold or of a merge; or show the size of an earlier head.
+#[test]
+fn each_listed_request_has_the_size_github_last_told() {
+    let page = Page::open();
+    let merged = "https://github.com/acme/shop/pull/12";
+    let mut records = vec![hold(OPEN, 10, "Wait.")];
+    records.extend(alone(
+        merged,
+        AT,
+        Seen::Done {
+            link: None,
+            by: None,
+        },
+    ));
+    let sizes = || {
+        let Merges { holds, merged, .. } = page.alone_says(records.clone(), Alone(None));
+        (holds[0].pr.size, merged[0].pr.size)
+    };
+    assert_eq!(sizes(), (None, None));
+    let size = |files| Size {
+        files,
+        added: 523,
+        removed: 160,
+    };
+    page.sizes.tells(OPEN, size(4));
+    page.sizes.tells(merged, size(5));
+    assert_eq!(sizes(), (Some(size(4)), Some(size(5))));
+    page.sizes.tells(OPEN, size(6));
+    assert_eq!(sizes(), (Some(size(6)), Some(size(5))));
+}
+
 /// Breaks: name a request that the page never shows; or drop it from the count.
 #[test]
 fn a_hold_names_its_request_unless_the_page_never_shows_it() {
@@ -229,7 +262,7 @@ fn a_hold_names_its_request_unless_the_page_never_shows_it() {
         panic!("one is shown: {holds:?}");
     };
     let shown = PrLink::from(OPEN.parse::<PullRequestRef>().expect("a link"));
-    assert_eq!((pr, by, *since), (&shown, &None, at(30)));
+    assert_eq!((&pr.pr, by, *since), (&shown, &None, at(30)));
     let reason = reason.as_ref().map(ToString::to_string);
     assert_eq!(reason.as_deref(), Some("The menu is missing."));
     assert_eq!(hidden, 1);

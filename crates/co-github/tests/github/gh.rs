@@ -35,6 +35,7 @@ use co_github::{
     PullRequest,
     PushKind,
     SearchKind,
+    Size,
 };
 
 use crate::{
@@ -615,7 +616,7 @@ mod times {
     #[test]
     fn a_merged_prs_settlement_holds_githubs_merge_time() {
         let answer = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "changedFiles": 3, "additions": 10, "deletions": 2, "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
@@ -637,6 +638,11 @@ mod times {
                 branch: "t1".into(),
                 fork: true,
                 head: commit_id(HEAD),
+                size: Size {
+                    files: 3,
+                    added: 10,
+                    removed: 2,
+                },
                 commit: Some(commit_id(MERGE)),
             })
         );

@@ -295,6 +295,11 @@ fn full() -> FakeGitHub {
             branch: "b/c".to_owned(),
             fork: false,
             head: sha(HEAD),
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 0,
+            },
             commit: Some(sha(OLDER)),
         },
     );

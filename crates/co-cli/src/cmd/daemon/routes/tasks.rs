@@ -32,6 +32,7 @@ impl Common<'_> {
             screens: self.screens.clone(),
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
+            sizes: self.sizes(),
         }
     }
 

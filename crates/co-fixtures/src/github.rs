@@ -87,6 +87,7 @@ use co_github::{
     SearchKind,
     Seen,
     Settlement,
+    Size,
     TakenBack,
     Tips,
     Touched,
@@ -156,6 +157,11 @@ pub fn ci_at(
 ) -> Ci {
     Ci {
         head: commit_id(head.as_ref()),
+        size: Size {
+            files: 0,
+            added: 0,
+            removed: 0,
+        },
         draft: false,
         state,
         failing: Vec::new(),

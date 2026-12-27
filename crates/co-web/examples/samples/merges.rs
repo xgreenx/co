@@ -38,6 +38,7 @@ use co_shown::Line;
 
 use crate::{
     Company,
+    Counted,
     Hand,
     LEAD,
     MEMBERS,
@@ -151,6 +152,7 @@ impl Company {
             }))
         };
         Ok(RequestMerges {
+            sizes: Arc::new(Counted),
             room: self.room(vec![
                 Record::SelfMergeOn(Switch {
                     by: LEAD.into(),

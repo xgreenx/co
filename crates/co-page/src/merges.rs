@@ -51,7 +51,11 @@ use serde::{
 };
 
 use crate::{
-    link::PrLink,
+    link::{
+        PrLink,
+        SizedPr,
+        Sizes,
+    },
     reader::Reader,
 };
 
@@ -115,7 +119,7 @@ pub enum By {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeldRequest {
     /// It.
-    pub pr: PrLink,
+    pub pr: SizedPr,
     /// The member; none for one the staff has no name for.
     pub by: Option<MemberName>,
     /// Since when.
@@ -128,7 +132,7 @@ pub struct HeldRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergedRequest {
     /// It.
-    pub pr: PrLink,
+    pub pr: SizedPr,
     /// When the merge ended, or started where its end is not known.
     pub at: At,
     /// How it ended.
@@ -176,6 +180,8 @@ pub struct RequestMerges {
     pub screens: Arc<dyn Screens>,
     /// The clock that says which merges are of the last days.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// How much the requests change.
+    pub sizes: Arc<dyn Sizes>,
 }
 
 impl Serves for RequestMerges {
@@ -207,12 +213,12 @@ impl Serves for RequestMerges {
         let all = open.len();
         let holds: Vec<HeldRequest> = open
             .into_iter()
-            .filter_map(|hold| reader.held(hold))
+            .filter_map(|hold| reader.held(hold, &*self.sizes))
             .collect();
         let tried = started.len();
         let mut merged: Vec<MergedRequest> = started
             .iter()
-            .filter_map(|merge| reader.merged(merge))
+            .filter_map(|merge| reader.merged(merge, &*self.sizes))
             .collect();
         let merged_hidden = tried - merged.len();
         let mut done = 0;
@@ -291,7 +297,9 @@ impl Serves for ListedTitles {
     fn serve(&self, (): ()) -> Result<MergeTitles, Refusal> {
         let Merges { holds, merged, .. } = self.merges.serve(())?;
         let held = holds.iter().map(|hold| &hold.pr);
-        let listed = held.chain(merged.iter().map(|merge| &merge.pr));
+        let listed = held
+            .chain(merged.iter().map(|merge| &merge.pr))
+            .map(|sized| &sized.pr);
         let prs: BTreeSet<PullRequestRef> =
             listed.map(PrLink::request).collect::<Result<_, _>>()?;
         let titles = self.titles.titles(&Vec::from_iter(prs))?;
@@ -313,12 +321,13 @@ impl Reader {
             .names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
     }
 
-    /// `hold` as the page shows it; none where it never shows the request.
+    /// `hold` as the page shows it, its request with what `sizes` knows of it; none where it never shows the request.
     fn held(
         &self,
         PrHold {
             pr, by, at, reason, ..
         }: PrHold,
+        sizes: &dyn Sizes,
     ) -> Option<HeldRequest> {
         if !self.may_link(&pr) {
             return None;
@@ -328,12 +337,12 @@ impl Reader {
             by: self.member(&by),
             since: at,
             reason: self.line(&reason, repos),
-            pr: pr.into(),
+            pr: SizedPr::of(pr, sizes),
         })
     }
 
-    /// `merge` as the page shows it; none where it never shows the request.
-    fn merged(&self, merge: &StartedMerge) -> Option<MergedRequest> {
+    /// `merge` as the page shows it, its request with what `sizes` knows of it; none where it never shows the request.
+    fn merged(&self, merge: &StartedMerge, sizes: &dyn Sizes) -> Option<MergedRequest> {
         let StartedMerge {
             start,
             ended,
@@ -361,7 +370,7 @@ impl Reader {
                 .iter()
                 .filter_map(|by| self.line(by, repos))
                 .collect(),
-            pr: pr.into(),
+            pr: SizedPr::of(pr, sizes),
         })
     }
 

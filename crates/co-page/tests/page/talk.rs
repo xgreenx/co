@@ -285,6 +285,7 @@ impl Said {
             screens: Arc::clone(&self.page.days.screens),
             clock: Arc::new(SystemClock),
             build: Build::compiled(),
+            sizes: self.page.sizes.clone(),
         };
         let items = route.serve(()).expect("what waits").items;
         items

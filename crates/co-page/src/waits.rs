@@ -72,6 +72,10 @@ use serde::{
 
 use crate::{
     decisions::Places,
+    link::{
+        SizedPr,
+        Sizes,
+    },
     reader::{
         Links as _,
         Reader,
@@ -129,6 +133,9 @@ pub struct WaitingItem {
     /// What ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Link>,
+    /// The pull requests that it merges or asks about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<SizedPr>,
     /// When it was added.
     pub since: At,
     /// What the owner needs to decide on it; none on an item older than the details.
@@ -314,6 +321,8 @@ pub struct OwnerWaits {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The build, for the repositories of the projects a decision holds for.
     pub build: Build,
+    /// How much the items' requests change.
+    pub sizes: Arc<dyn Sizes>,
 }
 
 /// The decisions that an answer ends, or that keep a question for the owner.
@@ -446,7 +455,7 @@ impl Serves for OwnerWaits {
                     Some(task) => task.repos(),
                     None => index.tasks().flat_map(Task::repos).collect(),
                 };
-                reader.awaited(marked, repos, &ended)
+                reader.awaited(marked, repos, &ended, &*self.sizes)
             };
             let waiting = awaited
                 .iter()
@@ -586,12 +595,13 @@ impl Reader {
     }
 
     /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
-    /// its button is about.
+    /// its button is about. Its requests come with what `sizes` knows of them.
     fn awaited(
         &self,
         marked: &Marked,
         mut repos: Vec<Repo>,
         ended: &Named,
+        sizes: &dyn Sizes,
     ) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
@@ -620,6 +630,12 @@ impl Reader {
             what: self.shows(&item.what, &repos)?,
             recommend: self.shows(item.recommend.as_str(), &repos)?,
             link,
+            requests: item
+                .requests()
+                .into_iter()
+                .filter(|pr| self.may_link(pr))
+                .map(|pr| SizedPr::of(pr, sizes))
+                .collect(),
             since: item.at,
             details: details.transpose()?,
             mark: mark.clone(),

@@ -30,6 +30,7 @@ mod open;
 mod paths;
 mod release;
 mod settled;
+mod size;
 mod squash;
 mod state;
 mod tips;
@@ -70,6 +71,7 @@ pub(crate) use release::{
     ReleaseAt,
 };
 pub(crate) use settled::SettledRaw;
+pub(crate) use size::SizeRaw;
 pub(crate) use squash::{
     SQUASH,
     SquashAt,

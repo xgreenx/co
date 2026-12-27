@@ -27,6 +27,7 @@ use co_core::{
     Orbit,
     PrSettled,
     PrState,
+    PullRequestRef,
     Refusal,
     ReposAdded,
     Resolved,
@@ -47,14 +48,18 @@ use co_fixtures::tasks::{
     step,
     subject,
 };
+use co_github::Size;
 use co_messages::members::KeptStaff;
-use co_page::day::{
-    Ask,
-    Day,
-    DayRoute,
-    Days,
-    Did,
-    Happened,
+use co_page::{
+    day::{
+        Ask,
+        Day,
+        DayRoute,
+        Days,
+        Did,
+        Happened,
+    },
+    link::Sizes,
 };
 use co_shown::{
     Line,
@@ -134,6 +139,25 @@ pub(crate) struct Page {
     pub(crate) home: TempDir,
     pub(crate) questions: Arc<Asked>,
     pub(crate) days: Days,
+    pub(crate) sizes: Arc<Counted>,
+}
+
+/// How much requests change, as a test has GitHub tell it.
+#[derive(Default)]
+pub(crate) struct Counted(Mutex<BTreeMap<PullRequestRef, Size>>);
+
+impl Counted {
+    /// Has GitHub tell that the request at `url` changes `size`.
+    pub(crate) fn tells(&self, url: &str, size: Size) {
+        let pr = url.parse().expect("a link");
+        self.0.lock().expect("an unpoisoned map").insert(pr, size);
+    }
+}
+
+impl Sizes for Counted {
+    fn size(&self, pr: &PullRequestRef) -> Option<Size> {
+        self.0.lock().expect("an unpoisoned map").get(pr).copied()
+    }
 }
 
 impl Page {
@@ -159,6 +183,7 @@ impl Page {
             },
             home,
             questions: Arc::default(),
+            sizes: Arc::default(),
         };
         for task in ["T-0001", "T-0008"] {
             page.log(task, 0, "local_manager", created());

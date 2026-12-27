@@ -15,13 +15,13 @@ use crate::github::{
         Fragment,
         Nodes,
         PR_BATCH,
+        SizeRaw,
     },
     login::Login,
     pull_request::{
         Asked,
         Association,
         Head,
-        Size,
     },
     stamp::Stamp,
 };
@@ -31,9 +31,8 @@ use crate::github::{
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HeadRaw {
     head_ref_oid: Sha,
-    additions: u64,
-    deletions: u64,
-    changed_files: u64,
+    #[serde(flatten)]
+    size: SizeRaw,
     state: PrState,
     is_draft: bool,
     is_cross_repository: bool,
@@ -100,11 +99,7 @@ impl From<HeadRaw> for Head {
             .collect();
         Self {
             sha: raw.head_ref_oid,
-            size: Size {
-                files: raw.changed_files,
-                added: raw.additions,
-                removed: raw.deletions,
-            },
+            size: raw.size.into(),
             state: raw.state,
             draft: raw.is_draft,
             fork: raw.is_cross_repository,
