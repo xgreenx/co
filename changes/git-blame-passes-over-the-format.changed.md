@@ -1,1 +1,0 @@
-- **`git blame` passes over the reformat** once a clone has `git config blame.ignoreRevsFile .git-blame-ignore-revs`.

@@ -1,1 +1,0 @@
-- **`page.stream` tells each open ask between members once, when it changes,** in its topic `mail`.
