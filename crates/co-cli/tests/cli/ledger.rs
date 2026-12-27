@@ -101,6 +101,7 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     member_name,
+    staff::hired,
     tasks::{
         TaskFolder,
         URL,
@@ -1357,6 +1358,49 @@ fn a_line_marked_in_a_task_without_a_lead_goes_to_the_other_managers() -> Outcom
         .map(|notice| notice.address)
         .collect();
     assert_eq!(told, ["local_second"]);
+    Ok(())
+}
+
+/// In a task without a lead a manager never confirms their own word, on a line or on a decision, and another manager
+/// does. Break: take any manager for the second person.
+#[test]
+fn a_manager_s_own_word_waits_for_another_manager() -> Outcome {
+    let desk = Desk::open();
+    let staff = desk.folder.root().join("staff");
+    fs::create_dir_all(&staff)?;
+    let hires = ["ada", "bea"]
+        .map(|name| hired(NOW, &format!("local_{name}"), name, "manager"))
+        .join("\n");
+    fs::write(staff.join("events.jsonl"), hires + "\n")?;
+    let task = desk.folder.create("No lead", &session("local_ada")).id;
+    let intake = format!("- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n");
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)?;
+
+    let line = format!(".tasks/{task}/intake.md:1");
+    let none = DecisionNone {
+        source: line.parse()?,
+        because: "question".parse()?,
+    };
+    desk.by("ada", |pen| none.run(pen))?;
+    let nothing = DecisionAdd {
+        task: Some(task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let id = desk.recorded("ada", nothing)?.decision.id;
+
+    for what in [line.parse()?, ToConfirm::Decision(id)] {
+        let confirm = |key: &str| {
+            let what = what.clone();
+            desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+        };
+        let own = confirm("ada").expect_err("their own word").to_string();
+        assert!(
+            own.contains("on the word of ada; a second person confirms it: manager"),
+            "{own}"
+        );
+        assert!(confirm("bea")?.contains("confirmed"));
+    }
     Ok(())
 }
 
