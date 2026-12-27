@@ -33,6 +33,7 @@ use co_cli::cmd::{
         TellsNeeds,
         decision::{
             Added,
+            Called,
             DecisionAdd,
             DecisionConfirm,
             DecisionEnd,
@@ -45,6 +46,7 @@ use co_cli::cmd::{
             ReachFlags,
             Recorded,
             Replaces,
+            ToConfirm,
             Worked,
         },
         gripes::{
@@ -910,7 +912,14 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         ..decision("Be brief")
     };
     let id = desk.recorded("manager", none)?.decision.id;
-    let confirm = |key: &str, id| desk.by(key, |pen| DecisionConfirm { id }.run(pen));
+    let confirm = |key: &str, id| {
+        desk.by(key, |pen| {
+            DecisionConfirm {
+                what: ToConfirm::Decision(id),
+            }
+            .run(pen)
+        })
+    };
     for key in ["manager", "developer"] {
         let refused = confirm(key, id).expect_err("the lead confirms").to_string();
         assert!(
@@ -1231,6 +1240,7 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
     };
     let run = |key: &str, none: DecisionNone| {
         desk.by(key, |pen| none.run(pen))
+            .map(|called| called.to_string())
             .map_err(|refusal| refusal.to_string())
     };
     assert_eq!(
@@ -1249,7 +1259,10 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
 
     assert_eq!(
         run("manager", none(&line(1))?),
-        Ok(format!("{}: question: it holds no decision\n", line(1)))
+        Ok(format!(
+            "{}: question: it holds no decision, once a second person confirms it\n",
+            line(1)
+        ))
     );
     let log = desk.log("decisions")?;
     let rows: Vec<&str> = log.lines().collect();
@@ -1257,6 +1270,67 @@ fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome 
         matches!(rows.as_slice(), [row] if row.contains(r#""kind": "plain""#)),
         "{log}"
     );
+    Ok(())
+}
+
+/// The word that a line holds no decision goes to the task's lead, beside the words of the decision that the line is
+/// said to confirm, and only the lead confirms the manager's. The words of a decision that holds for another task alone
+/// are not in it. Breaks: let the one who said it confirm it; or quote any decision's words.
+#[test]
+fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
+    let desk = Desk::open();
+    let intake = format!(
+        "- **{OWNER}, 2026-11-26, chat:** \"Yes, do it.\"\n- **{OWNER}, 2026-11-26, chat:** \"And that.\"\n"
+    );
+    fs::write(
+        desk.folder.root().join(&desk.task).join("intake.md"),
+        intake,
+    )?;
+    let company = desk.recorded("manager", decision("Be brief"))?.decision.id;
+    let other = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Keep it closed")
+    };
+    let other = desk.recorded("manager", other)?.decision.id;
+    let elsewhere = desk.log("decisions")?.replace(&desk.task, "T-0999");
+    fs::write(
+        desk.folder.root().join("decisions").join("events.jsonl"),
+        elsewhere,
+    )?;
+    let mark = |line: usize, id| -> Result<Called, Box<dyn Error>> {
+        let none = DecisionNone {
+            source: format!(".tasks/{}/intake.md:{line}", desk.task).parse()?,
+            because: format!("confirms {id}").parse()?,
+        };
+        Ok(desk.by("manager", |pen| none.run(pen))?)
+    };
+    let called = mark(1, company)?;
+    let notice = called.notice().ok_or("the lead hears of it")?;
+    assert_eq!(notice.address, "local_team-lead");
+    assert_eq!(called.words, "Yes, do it.");
+    assert_eq!(called.beside.as_deref(), Some("Be brief"));
+    assert_eq!(mark(2, other)?.beside, None);
+
+    let source = called.source.to_string();
+    let confirm = |key: &str| {
+        let what = source.parse().expect("a line");
+        desk.by(key, |pen| DecisionConfirm { what }.run(pen))
+            .map_err(|refusal| refusal.to_string())
+    };
+    for key in ["manager", "developer"] {
+        let refused = confirm(key).expect_err("the lead confirms");
+        assert!(
+            refused.contains("a second person confirms it: dry-team-lead"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        confirm("team-lead"),
+        Ok(format!("{source}: confirmed: it holds no decision\n"))
+    );
+    let twice = confirm("team-lead").expect_err("confirmed already");
+    assert!(twice.contains("waits for no confirmation"), "{twice}");
     Ok(())
 }
 

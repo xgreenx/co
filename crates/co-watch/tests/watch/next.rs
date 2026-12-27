@@ -89,8 +89,10 @@ use co_github::{
     carry::FRESH,
 };
 use co_ledger::decisions::{
+    Because,
     KeptLedger,
     Ledger,
+    Mark,
 };
 use co_messages::{
     answer::{
@@ -160,6 +162,7 @@ use co_watch::{
     next::{
         Behind,
         Halted,
+        Marked,
         Move,
         Next,
         NextError,
@@ -523,6 +526,20 @@ fn hold(pr: &str) -> HeldPr {
     }
 }
 
+/// Line `line` of the intake of T-0071, said by ada to hold no decision.
+fn marked(line: usize, words: &str, because: &str, beside: Option<&str>) -> Marked {
+    Marked {
+        task: "T-0071".to_owned(),
+        source: format!(".tasks/T-0071/intake.md:{line}"),
+        words: words.to_owned(),
+        mark: Mark {
+            because: because.parse().expect("a reason"),
+            by: "ada".to_owned(),
+        },
+        beside: beside.map(str::to_owned),
+    }
+}
+
 fn every() -> Next {
     Next {
         questions: Vec::new(),
@@ -565,6 +582,10 @@ fn every() -> Next {
                 task: "T-0071".to_owned(),
                 source: ".tasks/T-0071/intake.md:4".to_owned(),
                 words: "Can the menu wait?".to_owned(),
+                mark: Some(Mark {
+                    because: Because::Question,
+                    by: "ada".to_owned(),
+                }),
             },
             Undecided {
                 task: "T-0071".to_owned(),
@@ -572,7 +593,12 @@ fn every() -> Next {
                 words: "The menu opens at once, the pictures load after it, and nobody waits for the list of files before \
                         the first page shows"
                     .to_owned(),
+                mark: None,
             },
+        ],
+        marked: vec![
+            marked(3, "Yes, in place.", "confirms P-0007", Some("Open them in place.")),
+            marked(5, "Do that.", "confirms P-0009", None),
         ],
         unread: vec![
             Unread {
@@ -646,7 +672,12 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
          taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
-         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\"\n\
+         confirm: T-0071: .tasks/T-0071/intake.md:3: \"Yes, in place.\": said by ada to hold no decision: confirms \
+         P-0007, \"Open them in place.\"; co decision confirm .tasks/T-0071/intake.md:3, or tell ada what it decides\n\
+         confirm: T-0071: .tasks/T-0071/intake.md:5: \"Do that.\": said by ada to hold no decision: confirms P-0009, \
+         co decision show P-0009; co decision confirm .tasks/T-0071/intake.md:5, or tell ada what it decides\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\": said by ada to hold no decision: \
+         question; it waits for a second person\n\
          undecided: T-0071: .tasks/T-0071/intake.md:9: \"The menu opens at once, the pictures load after it, and \
          nobody waits for the list of files before…\"\n\
          undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, confirms \
@@ -694,6 +725,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         unsaid: Vec::new(),
         unconfirmed: Vec::new(),
         undecided: Vec::new(),
+        marked: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
@@ -853,9 +885,72 @@ fn the_manager_sees_the_owners_lines_no_decision_holds() {
         task: desk.task.clone(),
         source: format!(".tasks/{}/intake.md:2", desk.task),
         words: "Build each branch.".to_owned(),
+        mark: None,
     };
     assert_eq!(manager.undecided, [undecided]);
     assert_eq!(lead.undecided, []);
+}
+
+/// A line said to hold no decision waits for the task's lead, with its words beside those of the decision it is said to
+/// confirm, and stays with the manager until the lead confirms it. Breaks: take it off the manager's list at the first
+/// word; show it to a developer; or leave out the words of the decision.
+#[test]
+fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
+    let desk = Desk::open();
+    let intake = format!("- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Yes, do it.\"\n");
+    let own = desk.folder.root().join(&desk.task);
+    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    let source = format!(".tasks/{}/intake.md:1", desk.task);
+    let rows = [
+        format!(
+            r#"{{"v":1,"kind":"added","id":"P-0001","at":"{AT}","said":"2026-12-16","words":"Open them in place.","settles":"Pictures open","task":"{}","source":"chat:1","supersedes":""}}"#,
+            desk.task
+        ),
+        format!(
+            r#"{{"v":1,"kind":"plain","source":"{source}","because":"confirms P-0001","by":"ada","at":"{AT}"}}"#
+        ),
+        format!(
+            r#"{{"v":1,"kind":"agreed","source":"{source}","by":"bea","at":"{AT}"}}"#
+        ),
+    ];
+    let log = desk.folder.root().join("decisions");
+    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    let seen = |rows: &[String]| {
+        std::fs::write(log.join("events.jsonl"), rows.join("\n") + "\n")
+            .expect("the ledger");
+        ["team-lead", "manager", "developer"].map(|key| {
+            let next = desk.next(key, None, &mut NoCarry).expect("the moves");
+            (next.marked, next.undecided)
+        })
+    };
+
+    let mark = Mark {
+        because: "confirms P-0001".parse().expect("a reason"),
+        by: "ada".to_owned(),
+    };
+    let marked = Marked {
+        task: desk.task.clone(),
+        source: source.clone(),
+        words: "Yes, do it.".to_owned(),
+        mark: mark.clone(),
+        beside: Some("Open them in place.".to_owned()),
+    };
+    let waits = Undecided {
+        task: desk.task.clone(),
+        source,
+        words: "Yes, do it.".to_owned(),
+        mark: Some(mark),
+    };
+    let none = || (Vec::new(), Vec::new());
+    assert_eq!(
+        seen(&rows[..2]),
+        [
+            (vec![marked], Vec::new()),
+            (Vec::new(), vec![waits]),
+            none()
+        ]
+    );
+    assert_eq!(seen(&rows), [none(), none(), none()]);
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
