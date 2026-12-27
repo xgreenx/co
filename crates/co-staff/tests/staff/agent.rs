@@ -445,6 +445,22 @@ fn an_answered_job_is_recorded_with_its_model_its_tokens_its_searches_and_their_
 }
 
 #[test]
+fn a_job_that_claude_ended_says_why() {
+    let desk = Desk::new();
+    desk.prints(
+        r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget ($1.5)"]}"#,
+        "",
+        1,
+    );
+
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
+
+    assert_eq!(refused.to_string(), "claude: Reached maximum budget ($1.5)");
+}
+
+#[test]
 fn an_error_with_no_result_says_so() {
     let desk = Desk::new();
     desk.prints(
