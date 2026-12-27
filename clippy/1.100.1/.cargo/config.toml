@@ -1,0 +1,3 @@
+# The compiler gives its own libraries to nobody without it.
+[env]
+RUSTC_BOOTSTRAP = "1"
