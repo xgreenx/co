@@ -7,6 +7,11 @@ use crate::{
     NoPart,
     Reader,
     Whose,
+    fence::{
+        Fence,
+        May,
+    },
+    index::Cut as _,
     lints::Lints,
     script::holds_code,
     typescript::TypeScript,
@@ -34,7 +39,10 @@ use std::{
         Path,
         PathBuf,
     },
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// The script.
@@ -43,6 +51,10 @@ const SCRIPT: &str = include_str!("scripts.mjs");
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 /// The lint whose place may stand in a file that the change leaves alone: the last use went from another one.
 const UNUSED: &str = "unused-code";
+/// The most bytes that the script may tell.
+const MOST_TOLD: u64 = 64 << 20;
+/// Where Homebrew keeps its packages.
+const HOMEBREW: [&str; 2] = ["/opt/homebrew/Cellar", "/opt/homebrew/opt"];
 /// The variable that names the folder of the programs.
 const PLACE: &str = "CO_TYPESCRIPT";
 
@@ -104,6 +116,20 @@ impl ScriptPrograms {
             script,
         })
     }
+
+    /// What starts: `node`, and TypeScript's own program, which stands in a package for each kind of machine.
+    fn started(&self) -> Result<Vec<PathBuf>, NoPart> {
+        let beside = self.typescript.with_file_name("@typescript");
+        let beside = beside.canonicalize().map_err(|error| {
+            NoPart::NotInstalled(format!("{}: {error}", beside.display()))
+        })?;
+        let mut starts = vec![self.node.clone(), beside];
+        // Homebrew's `node` has its libraries in other packages.
+        if self.node.starts_with(HOMEBREW[0]) {
+            starts.extend(HOMEBREW.map(PathBuf::from));
+        }
+        Ok(starts)
+    }
 }
 
 /// Of a path, what its error hinders now.
@@ -129,19 +155,18 @@ impl Reader for ScriptLints<'_> {
     }
 
     fn index(&self, at: &Files<'_>) -> Result<Index, NoPart> {
-        if self.whose.is_others() {
-            // The fence holds the toolchain of Rust alone.
-            return Err(NoPart::InCommit(
-                "no fence is there for the scripts of other people".to_owned(),
-            ));
-        }
-        let programs = ScriptPrograms::of(self.place, self.folder)?;
-        let code = self.folder.join("code");
+        let folder = self.folder.canonicalize().map_err(failed(self.folder))?;
+        let programs = ScriptPrograms::of(self.place, &folder)?;
+        let code = folder.join("code");
         at.lay(&code, self.whose)
             .map_err(|error| NoPart::ForNow(error.to_string()))?;
         let paths = at.paths()?;
-        let facts = self.folder.join("scripts.json");
-        fs::remove_file(&facts).if_there().map_err(failed(&facts))?;
+        let told = folder.join("told");
+        fs::remove_dir_all(&told)
+            .if_there()
+            .map_err(failed(&told))?;
+        fs::create_dir(&told).map_err(failed(&told))?;
+        let facts = told.join("scripts.json");
         let words = [
             &programs.node,
             &programs.script,
@@ -152,8 +177,28 @@ impl Reader for ScriptLints<'_> {
         let words = words.map(|word| word.display().to_string());
         let given = serde_json::to_vec(&paths)
             .map_err(|error| NoPart::ForNow(format!("the paths: {error}")))?;
-        let command = Command::new(words, LONGEST).cwd(self.folder).input(given);
-        let ended = at.runner.run(&command).map_err(|error| match error {
+        let command = Command::new(words, LONGEST).cwd(&folder).input(given);
+        let ran = match self.whose.bounds() {
+            None => at.runner.run(&command),
+            Some(bounds) => {
+                let reads = vec![
+                    programs.typescript.clone(),
+                    programs.script.clone(),
+                    code.clone(),
+                ];
+                let within = (bounds, Instant::now());
+                let fence = Fence::around(&folder, reads, within, at.runner)
+                    .map_err(|error| NoPart::ForNow(error.to_string()))?;
+                let may = May {
+                    starts: programs.started()?,
+                    writes: vec![told],
+                    ..May::default()
+                };
+                let command = command.env(fence.env(&[]));
+                fence.lets(may, at.runner).run(&command)
+            }
+        };
+        let ended = ran.map_err(|error| match error {
             RunError::Spawn { .. } => NoPart::ForNow(error.to_string()),
             // It took too long, and would again.
             error => NoPart::InCommit(error.to_string()),
@@ -166,13 +211,28 @@ impl Reader for ScriptLints<'_> {
             // `node` prints the place in the script before the error.
             let mut lines = said.lines();
             let why = lines.find(|line| line.contains("Error"));
+            let mut why = why.unwrap_or("`node` ended without a word").to_owned();
+            if self.whose.is_others() {
+                why.cut();
+            }
+            return Err(NoPart::InCommit(why));
+        }
+        // A link would have a file of ours read in its place.
+        let is_told = fs::symlink_metadata(&facts)
+            .is_ok_and(|facts| facts.is_file() && facts.len() <= MOST_TOLD);
+        if !is_told {
             return Err(NoPart::InCommit(
-                why.unwrap_or("`node` ended without a word").to_owned(),
+                "the script told nothing, or too much".to_owned(),
             ));
         }
         let text = fs::read(&facts).map_err(failed(&facts))?;
-        let told: Told = serde_json::from_slice(&text)
-            .map_err(|error| NoPart::ForNow(format!("{}: {error}", facts.display())))?;
+        let told: Told = serde_json::from_slice(&text).map_err(|error| {
+            let error = format!("{}: {error}", facts.display());
+            match self.whose.is_others() {
+                true => NoPart::InCommit("the script told another form".to_owned()),
+                false => NoPart::ForNow(error),
+            }
+        })?;
         Ok(Index::of_lints(
             at.commit.clone(),
             Lints::of_scripts(Scripts::of(told, &paths)),

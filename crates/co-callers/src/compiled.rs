@@ -326,7 +326,7 @@ pub enum Whose {
 
 impl Whose {
     /// The bounds of its fence; none where it needs none.
-    fn bounds(self) -> Option<Bounds> {
+    pub(crate) fn bounds(self) -> Option<Bounds> {
         match self {
             Whose::Ours => None,
             Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
