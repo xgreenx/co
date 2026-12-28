@@ -251,11 +251,12 @@ impl Guard {
                 refusing: &refusing,
                 files: &files,
                 project,
+                limits,
                 within: String::new(),
                 conditions: Vec::new(),
                 guards: &mut guards,
             };
-            walk.declared(&unit.nodes, None);
+            walk.declared(&unit.nodes, None)?;
         }
         Ok(guards)
     }
@@ -517,6 +518,7 @@ struct Walk<'t, 'g> {
     /// The path of each file, by the number that a place gives.
     files: &'g HashMap<i64, &'t str>,
     project: &'t Project,
+    limits: &'g Limits<'g>,
     /// The function it is in: `Escrow.deposit`.
     within: String,
     /// The condition of each `if` around the statement, with the branch it stands in.
@@ -525,22 +527,31 @@ struct Walk<'t, 'g> {
 }
 
 impl<'t> Walk<'t, '_> {
-    fn declared(&mut self, nodes: &'t [Declared], contract: Option<&Contract>) {
+    fn declared(
+        &mut self,
+        nodes: &'t [Declared],
+        contract: Option<&Contract>,
+    ) -> Result<(), NoPart> {
         for node in nodes {
             match node {
                 Declared::ContractDefinition(contract) => {
-                    self.declared(&contract.nodes, Some(contract));
+                    self.declared(&contract.nodes, Some(contract))?;
                 }
                 Declared::FunctionDefinition(function)
                 | Declared::ModifierDefinition(function) => {
-                    self.function(function, contract);
+                    self.function(function, contract)?;
                 }
                 _ => {}
             }
         }
+        Ok(())
     }
 
-    fn function(&mut self, function: &'t Function, contract: Option<&Contract>) {
+    fn function(
+        &mut self,
+        function: &'t Function,
+        contract: Option<&Contract>,
+    ) -> Result<(), NoPart> {
         let name = match (function.name.as_str(), function.kind) {
             ("", Some(kind)) => kind.word(),
             (name, _) => name,
@@ -550,7 +561,7 @@ impl<'t> Walk<'t, '_> {
             None => name.to_owned(),
         };
         for named in &function.modifiers {
-            self.named(named, contract);
+            self.named(named, contract)?;
         }
         // solc asks that each way to the end sets such a value, and one past a guard that is off may not.
         let mut returned = function.return_parameters.parameters.iter();
@@ -558,21 +569,27 @@ impl<'t> Walk<'t, '_> {
             matches!(value.storage_location, Located::Calldata | Located::Storage)
         });
         if let Some(body) = function.body.as_ref().filter(|_| !has_to_be_set) {
-            self.all(&body.statements, Below::None);
+            self.all(&body.statements, Below::None)?;
         }
+        Ok(())
     }
 
     /// A modifier that a function of `contract` names is a guard where it checks and does nothing else. The twin of one
     /// from a library goes into `contract`, where what a call names is known too.
-    fn named(&mut self, named: &Invocation, contract: Option<&Contract>) {
+    fn named(
+        &mut self,
+        named: &Invocation,
+        contract: Option<&Contract>,
+    ) -> Result<(), NoPart> {
+        self.limits.hold(0)?;
         let id = named.modifier_name.referenced_declaration;
         let (Some(modifier), Some(contract)) = (self.modifiers.get(&id), contract) else {
-            return;
+            return Ok(());
         };
         let whole = modifier.src;
         let path = self.files.get(&whole.source).copied().unwrap_or_default();
         let Some(text) = self.project.texts.get(path) else {
-            return;
+            return Ok(());
         };
         let foreign = !self.project.own.contains(path);
         let statements = modifier.body.iter().flat_map(|body| &body.statements);
@@ -583,8 +600,13 @@ impl<'t> Walk<'t, '_> {
             && checks.peek().is_some()
             && checks
                 .all(|check| self.only_checks(check) && (!foreign || check.only_calls()));
-        let Some(twin) = Twin::of(text, whole).filter(|_| is_guard) else {
-            return;
+        if !is_guard {
+            return Ok(());
+        }
+        // Its checks stand in the twin, and in what decides.
+        self.limits.quote(2 * whole.length)?;
+        let Some(twin) = Twin::of(text, whole) else {
+            return Ok(());
         };
         let (into, stands, brace) = match foreign {
             true => (self.file, contract.src, 1),
@@ -603,23 +625,28 @@ impl<'t> Walk<'t, '_> {
             twin,
             into: (into, stands.start + stands.length - brace),
         };
-        self.add(start, &modifier.name, &decides, off);
+        self.add(start, &modifier.name, &decides, off)
     }
 
-    fn all(&mut self, statements: &'t [Statement], below: Below) {
+    fn all(&mut self, statements: &'t [Statement], below: Below) -> Result<(), NoPart> {
         for statement in statements {
-            self.statement(statement, below);
+            self.statement(statement, below)?;
         }
+        Ok(())
     }
 
-    fn statement(&mut self, statement: &'t Statement, below: Below) {
+    fn statement(
+        &mut self,
+        statement: &'t Statement,
+        below: Below,
+    ) -> Result<(), NoPart> {
         match statement {
             Statement::Block(block) | Statement::UncheckedBlock(block) => {
                 let below = match below {
                     Below::None => Below::None,
                     Below::Branch | Below::BeforeElse => Below::Branch,
                 };
-                self.all(&block.statements, below);
+                self.all(&block.statements, below)?;
             }
             Statement::If {
                 condition,
@@ -640,20 +667,20 @@ impl<'t> Walk<'t, '_> {
                     None => last,
                 };
                 self.conditions.push(format!("if({condition})"));
-                self.statement(true_body, first);
+                self.statement(true_body, first)?;
                 self.conditions.pop();
                 if let Some(other) = false_body {
                     self.conditions.push(format!("else({condition})"));
-                    self.statement(other, last);
+                    self.statement(other, last)?;
                     self.conditions.pop();
                 }
             }
             Statement::For { body, .. }
             | Statement::While { body, .. }
-            | Statement::DoWhile { body, .. } => self.statement(body, below),
+            | Statement::DoWhile { body, .. } => self.statement(body, below)?,
             Statement::Try { clauses, .. } => {
                 for clause in clauses {
-                    self.all(&clause.block.statements, Below::None);
+                    self.all(&clause.block.statements, Below::None)?;
                 }
             }
             Statement::Revert {
@@ -662,7 +689,7 @@ impl<'t> Walk<'t, '_> {
                 let before = self.text.get(..call.src.start).unwrap_or_default();
                 if let Some(before) = before.trim_end().strip_suffix("revert") {
                     let start = before.len();
-                    self.call(start, call, Off::Statement(start));
+                    self.call(start, call, Off::Statement(start))?;
                 }
             }
             Statement::Expression {
@@ -673,14 +700,15 @@ impl<'t> Walk<'t, '_> {
                 if kind.calls("require") {
                     let condition = call.arguments.first();
                     if let Some(place) = condition.and_then(Expression::place) {
-                        self.call(start, call, Off::Condition(place.start, place.end()));
+                        self.call(start, call, Off::Condition(place.start, place.end()))?;
                     }
                 } else if below == Below::Branch && self.refusing.refuses(call) {
-                    self.call(start, call, Off::Statement(start));
+                    self.call(start, call, Off::Statement(start))?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Whether `statement` refuses the call or does nothing.
@@ -701,18 +729,28 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// The guard that begins at `start` and ends with `call`.
-    fn call(&mut self, start: usize, call: &Call, off: Off) {
+    fn call(&mut self, start: usize, call: &Call, off: Off) -> Result<(), NoPart> {
         let words = self
             .text
             .get(start..call.src.start + call.src.length)
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.add(start, &words, &self.conditions.concat(), off);
+        let around = self.conditions.iter().map(String::len).sum::<usize>();
+        self.limits.quote(around + words.len())?;
+        self.add(start, &words, &self.conditions.concat(), off)
     }
 
-    fn add(&mut self, start: usize, words: &str, decides: &str, off: Off) {
+    fn add(
+        &mut self,
+        start: usize,
+        words: &str,
+        decides: &str,
+        off: Off,
+    ) -> Result<(), NoPart> {
         let before = self.text.get(..start).unwrap_or_default();
         let folder = &self.project.folder;
+        self.limits
+            .quote(folder.len() + self.file.len() + self.within.len())?;
         self.guards.push(Guard {
             folder: folder.clone(),
             file: format!("{folder}{}", self.file),
@@ -722,6 +760,7 @@ impl<'t> Walk<'t, '_> {
             decides: decides.split_whitespace().collect(),
             off,
         });
+        Ok(())
     }
 }
 

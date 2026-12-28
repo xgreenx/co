@@ -446,6 +446,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
     (
+        "design-asks",
+        "it starts a claude for each request that waits for an answer",
+    ),
+    (
         "disk-clean",
         "it reads the disk's folders, whatever tasks there are",
     ),

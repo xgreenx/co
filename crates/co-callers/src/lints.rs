@@ -17,11 +17,9 @@ use self::{
     uncalled::Uncalled,
 };
 use crate::{
+    compiled::Compiled,
     contracts::Guard,
-    facts::{
-        Crates,
-        Target,
-    },
+    facts::Crates,
     index::{
         Cut as _,
         Index,
@@ -30,7 +28,6 @@ use crate::{
     testcode::TestCode,
 };
 use co_facts::{
-    Facts,
     Find,
     Stored,
 };
@@ -39,7 +36,6 @@ use serde::{
     Serialize,
 };
 use std::collections::{
-    BTreeMap,
     BTreeSet,
     HashMap,
     HashSet,
@@ -65,6 +61,9 @@ pub(crate) struct Lints {
     /// The same of contracts; none too in an index that an older version made.
     #[serde(default)]
     contracts: Option<Places>,
+    /// The files of the build scripts, which a compiler read for them alone.
+    #[serde(default)]
+    built: BTreeSet<String>,
     /// The checks of the contracts that refuse a call.
     #[serde(default)]
     guards: Vec<Guard>,
@@ -88,24 +87,26 @@ impl Index {
 }
 
 impl Lints {
-    /// Those of a repository's crates, whose joined `items` tell who calls each and stand in the packages of a program where
-    /// `served` says so.
+    /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
+    /// program where `served` says so.
     pub(crate) fn of(
-        crates: &BTreeMap<Target, Vec<Facts>>,
+        compiled: &Compiled,
         known: &Crates<'_>,
         items: &[Item],
         served: &[bool],
     ) -> Lints {
-        let all = || crates.values().flatten();
+        let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
             .flat_map(|facts| &facts.items)
             .filter(|item| item.handed)
             .map(|item| (item.file.as_str(), item.line))
             .collect();
+        let with_scripts = || all().chain(&compiled.scripts);
         // A crate is compiled once more with its own tests.
-        let finds: BTreeSet<&Find> = all().flat_map(|facts| &facts.finds).collect();
+        let finds: BTreeSet<&Find> =
+            with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
-        let asks = Asks::of(crates, known);
+        let asks = Asks::of(&compiled.facts, known);
         finds.extend(asks.in_loops());
         finds.extend(asks.starts());
         finds.sort_unstable();
@@ -119,15 +120,20 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = all().flat_map(|facts| &facts.stored);
+        let stored = with_scripts().flat_map(|facts| &facts.stored);
         let stored: BTreeSet<&Stored> =
             stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
-        let runs: BTreeSet<_> = all().flat_map(|facts| &facts.runs).collect();
+        let runs: BTreeSet<_> = with_scripts().flat_map(|facts| &facts.runs).collect();
         Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among(items, served, &handed),
+            built: compiled
+                .scripts
+                .iter()
+                .flat_map(|facts| facts.files.iter().cloned())
+                .collect(),
             ..Lints::default()
         }
     }
@@ -149,10 +155,10 @@ impl Lints {
         }
     }
 
-    /// Whether a compiler read the script or the contracts in `file` for them.
+    /// Whether a compiler read the script, the build script or the contracts in `file` for them.
     pub(crate) fn has_read(&self, file: &str) -> bool {
         let mut all = self.scripts.iter().chain(&self.contracts);
-        all.any(|places| places.has_read(file))
+        self.built.contains(file) || all.any(|places| places.has_read(file))
     }
 
     /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
@@ -168,6 +174,7 @@ impl Lints {
         self.uncalled.extend(more.uncalled);
         self.scripts = self.scripts.take().or(more.scripts);
         self.contracts = self.contracts.take().or(more.contracts);
+        self.built.extend(more.built);
         self.guards.extend(more.guards);
     }
 

@@ -42,3 +42,5 @@ function step37() pure { step38(); step38(); }
 function step38() pure { step39(); step39(); }
 function step39() pure { step40(); step40(); }
 function step40() pure {}
+
+function many(uint256 by) pure { if (by > 5) { require(by > 6); } }

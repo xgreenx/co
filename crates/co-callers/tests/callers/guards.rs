@@ -1,12 +1,16 @@
 //! The switches at the guards of a contract, from the tree that solc printed of `guards/`.
 
-use crate::contracts::Clone;
+use crate::{
+    compiled::Written as _,
+    contracts::Clone,
+};
 use co_callers::{
     Asked,
     Shelf,
     Switched,
 };
 use co_core::System;
+use co_fixtures::github::Repo as _;
 use std::fs;
 
 const VAULT: &str = include_str!("guards/Vault.sol");
@@ -104,6 +108,10 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "87 Ways.often: revert()",
             "89 Ways.go: require(by < 9)",
             "89 Ways.go: require(by > 3)",
+            "91 Ways.end: _ends(by)",
+            "92 Ways._ends: _none()",
+            "92 Ways._ends: _last(by)",
+            "93 Ways._last: _none()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
@@ -214,12 +222,72 @@ fn a_guard_that_went_to_the_other_branch_is_new() {
     assert_eq!(keys, ["Vault._both: _late(by)", "Vault._both: _zero()"]);
 }
 
-/// Break: ask each call anew whether it comes back: with forty functions of two calls each that has no end.
+/// Breaks: ask each call anew whether it comes back, and forty functions of two calls each have no end; or follow the calls
+/// by calls of our own, and a long chain takes the whole stack.
 #[test]
 fn a_long_chain_of_helpers_is_read() {
-    let clone = Clone::printing(DEEP_TREES);
-    let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
-    clone.read(&commit).expect("an index");
+    let read = |trees: &str| {
+        let clone = Clone::printing(trees);
+        let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
+        let index = clone.read(&commit).expect("an index");
+        // Whether the call that `start` makes below its `if` is a guard.
+        format!("{index:?}").contains(r#""step1()""#)
+    };
+    assert!(!read(DEEP_TREES), "it comes back");
+
+    // Copies of `step39`, whose ids are 395 to 404, each of which calls the next. The last one reverts.
+    let at = |node: &str| DEEP_TREES.find(node).expect(node);
+    let nodes = at(r#"{"body":{"id":403,"#)..at(r#",{"body":{"id":407,"#);
+    let (count, node) = (20_000, &DEEP_TREES[nodes.clone()]);
+    let copies = (0..count).map(|copy| {
+        let ids = 1000 + 2 * copy;
+        let copied = node
+            .replace(r#""id":39"#, &format!(r#""id":{ids}"#))
+            .replace(r#""id":40"#, &format!(r#""id":{}"#, ids + 1))
+            .replace(":408,", &format!(":{}4,", ids + 3));
+        match copy + 1 == count {
+            true => copied
+                .replace("step40", "revert")
+                .replace("t_function_internal", "t_function_revert"),
+            false => copied,
+        }
+    });
+    let copies = copies.collect::<Vec<_>>().join(",");
+    let trees = [
+        &DEEP_TREES[..nodes.start],
+        &copies,
+        &DEEP_TREES[nodes.end..],
+    ];
+    let trees = trees.concat().replace(":404,", ":10014,");
+    assert!(read(&trees), "each way through it ends in a refusal");
+}
+
+/// Break: keep the condition around each guard whatever its length, so that a small contract fills the memory.
+#[test]
+fn guards_that_repeat_too_much_are_not_read() {
+    let part = |from: &str, to: &str| {
+        let start = DEEP_TREES.find(from).expect(from);
+        let length = DEEP_TREES[start..].find(to).expect(to) + to.len();
+        &DEEP_TREES[start..start + length]
+    };
+    // Two hundred of its one guard, below a condition of a hundred thousand bytes.
+    let guard = part(
+        r#"{"expression":{"arguments":[{"commonType":{"typeIdentifier":"t_uint256","typeString":"uint256"},"id":419,"#,
+        r#""nodeType":"ExpressionStatement","src":"1996:15:0"}"#,
+    );
+    let guards = vec![guard; 200].join(",");
+    let trees = DEEP_TREES
+        .replace(guard, &guards)
+        .replace(r#""src":"1986:6:0""#, r#""src":"1986:100000:0""#);
+    let clone = Clone::printing(&trees);
+    let long = format!("{DEEP}{}", " ".repeat(100_000));
+    let commit = clone.holding(&[("src/Deep.sol", &long)]);
+    let index = clone.read(&commit).expect("who calls whom is known");
+    let index = format!("{index:?}");
+    assert!(
+        index.contains("the guards of the contracts repeat more than"),
+        "{index}"
+    );
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
@@ -229,4 +297,29 @@ fn a_guard_that_may_have_stood_unread_gets_no_switch() {
     // One that is read: without any there is no index.
     let read = ("src/Read.sol", "contract Read {}");
     assert!(looked(&[("src/Vault.sol", &unread), read]).is_none());
+}
+
+/// Breaks: say of a commit without a project that its contracts were not read, though its contract is a text of a test; or
+/// say of one whose project has no index yet that it adds no guard.
+#[test]
+fn only_a_project_of_contracts_can_have_guards_unread() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
+    let added = |file: &str| {
+        let base = folder.commit_all("before").parse().expect("a commit");
+        folder.put(file, VAULT).expect("written");
+        let asked = Asked {
+            clone: folder,
+            base,
+            head: folder.commit_all("after").parse().expect("a commit"),
+        };
+        let switched = shelf.switched(&asked, &System::default());
+        switched.expect("an answer").map(|all| all.len())
+    };
+    folder.put("README.md", "Vaults.\n").expect("written");
+    assert_eq!(added("tests/texts/Vault.sol"), Some(0));
+    folder.put("chain/foundry.toml", "").expect("written");
+    assert_eq!(added("chain/src/Vault.sol"), None);
 }

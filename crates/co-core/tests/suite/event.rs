@@ -58,6 +58,7 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
         let asked = ShapeAsked {
             row: "Core".into(),
             pr: None,
+            head: None,
             answer: answer.map(str::to_owned),
             failed: None,
             seconds: 90,
