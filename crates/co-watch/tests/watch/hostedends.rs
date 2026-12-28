@@ -97,6 +97,7 @@ impl Desk {
             clone: PathBuf::from("/work/engine"),
             folder: PathBuf::new(),
             commit: None,
+            of_commit: false,
             tree: None,
             command: NAMED.split(' ').map(str::to_owned).collect(),
             lane: Lane::Away,

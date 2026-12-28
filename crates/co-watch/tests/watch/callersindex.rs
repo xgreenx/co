@@ -469,6 +469,7 @@ impl Desk {
             clone: PathBuf::from("/work/clone"),
             folder: PathBuf::new(),
             commit: None,
+            of_commit: false,
             tree: None,
             command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Away,

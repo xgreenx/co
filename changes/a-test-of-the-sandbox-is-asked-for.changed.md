@@ -1,5 +1,6 @@
 - **`co run add` sends no test to a Mac of GitHub's any more.** Where a test starts a sandbox, it queues nothing and prints a
   message to the manager, ready to send, with the clone, the commit and the command that runs it on this machine:
-  `--commit <sha> --mac macos`. A run of `--commit` takes the files of that commit from git's objects and none from the
-  folder. A test that macOS alone runs is known by its module `sandbox` too, not only by the words of the settings.
+  `--commit <sha> --mac macos`. A run of `--commit` has git fetch that commit from the clone and takes nothing from
+  the folder. It goes over a copy of its own, emptied before and after it, without the compiler's cache, so it builds
+  everything. A test that macOS alone runs is known by its module `sandbox` too, not only by the words of the settings.
   Files that are not committed are committed first. Runs that wait for GitHub's Mac at the update end there.

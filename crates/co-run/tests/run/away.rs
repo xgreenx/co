@@ -282,6 +282,7 @@ impl Bench {
             clone: self.clone.clone(),
             folder: PathBuf::new(),
             commit: Some(self.head()?),
+            of_commit: false,
             tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,

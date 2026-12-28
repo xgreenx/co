@@ -163,7 +163,7 @@ impl<'lock> Command<'lock> {
 
     /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks and takes
     /// no object that it names in the place of another.
-    pub(super) fn steadied(&self) -> Command<'lock> {
+    pub(crate) fn steadied(&self) -> Command<'lock> {
         let mut steady = self.clone();
         if steady.argv.first().is_some_and(|program| program == "git") {
             let switches = Command::STEADY.map(str::to_owned);

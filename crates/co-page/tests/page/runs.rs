@@ -152,6 +152,7 @@ fn run(
         clone: "/work/shop".into(),
         folder: "".into(),
         commit: None,
+        of_commit: false,
         tree: None,
         command: vec!["cargo".into(), "test".into()],
         lane: Lane::Main,

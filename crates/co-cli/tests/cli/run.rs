@@ -272,6 +272,22 @@ impl Case {
         fs::write(&lanes, format!("{settings}\n{more}")).expect("the settings");
     }
 
+    /// Has `clone` name `program` for the fetch of what it lacks; gives the file that stands once that started.
+    fn names_a_fetcher(&self, clone: &Path) -> PathBuf {
+        let started = self.path("started");
+        let program = self.path("program");
+        let script = format!("#!/bin/sh\necho up >> '{}'\nexec cat\n", started.display());
+        program.script(&script).expect("a script");
+        for (key, value) in [
+            ("remote.near.promisor", "true"),
+            ("remote.near.uploadpack", &program.display().to_string()),
+            ("remote.near.url", &clone.display().to_string()),
+        ] {
+            clone.run(&["config", key, value]);
+        }
+        started
+    }
+
     /// The folder of a lane's copy, `lane` with its place.
     fn copy(&self, lane: &str) -> PathBuf {
         Home::at(self.home.path()).work().join("copies").join(lane)
@@ -824,20 +840,13 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     fs::write(clone.join("more.rs"), "as it is now\n").expect("a file");
     let other = clone.commit_all("another change");
     clone.run(&["replace", commit, other.trim()]);
-    let started = case.path("started");
-    let program = case.path("program");
-    let script = format!("#!/bin/sh\necho up >> '{}'\nexec cat\n", started.display());
-    program.script(&script).expect("a script");
-    let program = program.display().to_string();
-    let near = clone.display().to_string();
+    let started = case.names_a_fetcher(&clone);
+    let program = case.path("program").display().to_string();
     for (key, value) in [
         ("core.fsmonitor", program.as_str()),
         ("filter.odd.clean", &program),
         ("filter.odd.smudge", &program),
         ("diff.external", &program),
-        ("remote.near.promisor", "true"),
-        ("remote.near.uploadpack", &program),
-        ("remote.near.url", &near),
     ] {
         clone.run(&["config", key, value]);
     }
@@ -866,6 +875,98 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
     fs::write(&lanes, settings).expect("the settings");
     let said = case.refused("ada", &[&["add", "--commit", commit], &test[..]].concat());
     assert!(said.contains("starts over a copy"), "{said}");
+}
+
+/// Breaks: run it over the copy of the lane's other runs; leave what lies in its own copy before it, or after it; or let the
+/// compiler's cache answer it.
+#[test]
+fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
+    let script = "echo \"$(cat read.rs), $(ls ../../../target 2>/dev/null || true), ${RUSTC_WRAPPER-any}\" >> \"$HOME/journal\"\n\
+                  git update-index --skip-worktree read.rs\necho changed > read.rs\n\
+                  mkdir -p ../../../target\necho left > ../../../target/left";
+    let (_company, case) = Case::copied(script);
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    case.passes("ada", &[&["add"], &test[..]].concat());
+    case.ended(1);
+    let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+    case.passes("ada", &of_commit);
+    case.ended(2);
+    let own = case.copy("main-commit");
+    let left = |folder: &Path| fs::read_dir(folder).expect("a folder").count();
+    assert_eq!(left(&own), 0);
+    // A run that was killed clears nothing.
+    case.copy("main").copy_to(&own);
+    assert!(own.join("target/left").exists());
+    case.passes("ada", &of_commit);
+    case.ended(3);
+    let journal = case.journal();
+    let runs: Vec<&str> = journal.lines().skip(1).collect();
+    assert_eq!(runs, ["as it was read, , "; 2], "{journal}");
+}
+
+/// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git
+/// fetch what the clone lacks, by the program that its settings name.
+#[test]
+fn a_run_of_a_commit_starts_on_no_file_that_is_not_the_commit_s() {
+    for is_forged in [true, false] {
+        let (_company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+        let clone = case.path("clone");
+        fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+        let commit = clone.commit_all("a change");
+        let started = case.names_a_fetcher(&clone);
+        let object = |id: &str| {
+            let (folder, rest) = id.trim().split_at(2);
+            clone.join(".git/objects").join(folder).join(rest)
+        };
+        let read = object(&clone.run(&["rev-parse", "HEAD:read.rs"]));
+        fs::remove_file(&read).expect("it goes");
+        if is_forged {
+            fs::write(case.path("other"), "another file\n").expect("a file");
+            let other = case.path("other").display().to_string();
+            let other = object(&clone.run(&["hash-object", "-w", &other]));
+            fs::copy(other, &read).expect("under its id");
+        }
+        let test = [
+            "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+        ];
+        let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
+        case.passes("ada", &of_commit);
+        case.ended(1);
+        assert_eq!(case.journal(), "", "{is_forged}");
+        assert!(!started.exists(), "a program of the clone's settings ran");
+    }
+}
+
+/// Break: let git fetch what the clone lacks by now, by the program that its settings name.
+#[test]
+fn a_tree_that_went_while_its_run_waited_is_fetched_by_no_program_of_the_clone() {
+    let (_company, case) =
+        Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    fs::write(other.join("read.rs"), "one more\n").expect("a file");
+    other.commit_all("a change");
+    let started = case.names_a_fetcher(&other);
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    let tree = other.run(&["rev-parse", "HEAD^{tree}"]);
+    let (folder, rest) = tree.trim().split_at(2);
+    fs::remove_file(other.join(".git/objects").join(folder).join(rest)).expect("it goes");
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+    assert!(!started.exists(), "a program of the clone's settings ran");
 }
 
 /// Break: let GitHub's Linux jobs answer a test that macOS alone runs, where the words pick one of Linux too.
