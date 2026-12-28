@@ -879,6 +879,26 @@ fn a_row_that_ends_by_hand_has_its_look() -> Outcome {
     Ok(())
 }
 
+/// The end and the look that it opens stand in one write. Breaks, each in turn: ask the row alone whether it ended;
+/// or take the look about the linked requests alone.
+#[test]
+fn the_daemon_takes_the_look_that_the_end_of_a_row_opens() -> Outcome {
+    let mut failed = desk("free (developer)")?;
+    failed.looks(Found::Fails("the gate is shut".into()))?;
+    failed.co("dev-9").take(failed.id(), alone("A"))?;
+    failed.applied_for("local_dev-9")?;
+    failed.ends_gate("dev-9", &[ONE.parse()?])?;
+    assert_eq!(failed.looked_at()?, named(&[ONE]));
+
+    let mut more = desk("free (developer)")?;
+    more.co("dev-9").look_later(more.id(), "A", "the bell")?;
+    more.merges_gate(NEXT)?;
+    more.applied_for("local_dev-9")?;
+    more.ends_gate("dev-9", &[NEXT.parse()?])?;
+    assert_eq!(more.looked_at()?, named(&[ONE, NEXT]));
+    Ok(())
+}
+
 /// Breaks: open a look at a row that was given up.
 #[test]
 fn a_row_that_is_given_up_has_no_look() -> Outcome {

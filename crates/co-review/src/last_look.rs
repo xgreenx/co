@@ -20,6 +20,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    NamesChange as _,
     PartEnd,
     PrLook,
     PullRequestRef,
@@ -518,26 +519,35 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-            let opened = Company::once_more(&task, &row)?;
+            let opened = Company::once_more(&task, &row, None)?;
             let task = self.append(write, task_id.as_str(), opened.into(), None)?;
             Ok((task, row))
         })
     }
 
-    /// What opens the look at the done `row` of `task` once more; refused as [`Company::look_again`] tells.
-    pub(crate) fn once_more(task: &Task, row: &Row) -> Result<LookOpened, Refusal> {
+    /// What opens the look at the done `row` of `task` once more; refused as [`Company::look_again`] tells. A row that the
+    /// same write ends by `end` is done too, and its look is also about each request that this end names.
+    pub(crate) fn once_more(
+        task: &Task,
+        row: &Row,
+        end: Option<&Finished>,
+    ) -> Result<LookOpened, Refusal> {
         let refused =
             |why: &str| Refusal::new(format!("row {} of {} {why}", row.id(), task.id));
         if row.dropped() {
             return Err(refused("was given up, so nobody looks at it."));
         }
-        if !row.ended() {
+        if !row.ended() && end.is_none() {
             return Err(refused("is open: its last merge opens its look."));
         }
         if task.open_look(row.id()).is_some() {
             return Err(refused("has an open look already."));
         }
-        task.opens_again(row.id(), task.merged_for(row.id()))
+        let mut requests = task.merged_for(row.id());
+        let named = end.into_iter().flat_map(|end| &end.results);
+        let named = named.flat_map(|text| PullRequestRef::linked(text));
+        requests.extend(named.filter_map(|pr| task.first_name(&pr.subject()).change()));
+        task.opens_again(row.id(), requests)
             .ok_or_else(|| refused("has no merged request to look at."))
     }
 

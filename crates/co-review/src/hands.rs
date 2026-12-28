@@ -374,7 +374,7 @@ impl Giver<'_> {
             return self.may_said(folder, path, line);
         }
         if name == CURRENT {
-            return self.may_event(folder, path, line);
+            return self.may_event(handed, (folder, path), line);
         }
         if name == TaskFile::Steps.name() {
             return self.may_step(handed, path, line);
@@ -392,7 +392,12 @@ impl Giver<'_> {
         }
     }
 
-    fn may_event(&self, task: &str, path: &str, line: &str) -> Result<(), NotHanded> {
+    fn may_event(
+        &self,
+        handed: &Handed,
+        (task, path): (&str, &str),
+        line: &str,
+    ) -> Result<(), NotHanded> {
         let event =
             Event::from_json(line).map_err(|error| NotHanded::unread(path, error))?;
         let event = event.ok_or_else(|| NotHanded::unknown(path))?;
@@ -423,7 +428,9 @@ impl Giver<'_> {
             }
             Body::Finished(finished) => self.may_end(task, path, &finished.row)?,
             Body::Left(left) => self.may_end(task, path, &left.row)?,
-            Body::LookOpened(look) => self.may_look_again(task, path, look)?,
+            Body::LookOpened(look) => {
+                self.may_look_again(handed, (task, path), look)?;
+            }
             Body::LookEnded(look) => self.may_end(task, path, &look.row)?,
             Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
             Body::Resolved(resolved) => {
@@ -502,11 +509,12 @@ impl Giver<'_> {
         }
     }
 
-    /// Refused where `co look again` would not write `opened` into the log of `task` now.
+    /// Refused where neither `co look again` nor the end of its row by hand, which stands in the same write `handed`, would
+    /// write `opened` into the log of `task` now. Whether a request that the end names is merged, no line tells.
     fn may_look_again(
         &self,
-        task: &str,
-        path: &str,
+        handed: &Handed,
+        (task, path): (&str, &str),
         opened: &LookOpened,
     ) -> Result<(), NotHanded> {
         let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
@@ -515,13 +523,26 @@ impl Giver<'_> {
         let named = Row::id_of(&opened.row);
         let row = plan.rows().into_iter().find(|one| one.id() == named);
         let row = row.ok_or_else(|| self.theirs(&task, format!("row {named}")))?;
-        let own = Company::once_more(&task, &row);
+        let beside = handed.lines().filter(|(at, _)| *at == path);
+        let end = beside
+            .filter_map(|(_, line)| Event::from_json(line).ok().flatten())
+            .find_map(|event| match event.body {
+                Body::Finished(end) if end.row == named && end.dropped.is_none() => {
+                    Some(end)
+                }
+                _ => None,
+            });
+        let own = Company::once_more(&task, &row, end.as_deref());
         let own = own.map_err(|why| NotHanded::Look(why.to_string()))?;
         let about = |look: &LookOpened| -> BTreeSet<ChangeName> {
             let names = look.requests.of(&*task);
             names.map(|name| name.first().into_owned()).collect()
         };
-        match about(opened) == about(&own) {
+        let opened = about(opened);
+        let whole = !opened.is_empty()
+            && opened.is_superset(&task.merged_for(named))
+            && opened.is_subset(&about(&own));
+        match whole {
             true => Ok(()),
             false => Err(NotHanded::Look(format!(
                 "a look at row {named} of {} is about its merged requests.",
