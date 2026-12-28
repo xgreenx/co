@@ -4,7 +4,9 @@
 
 use std::{
     collections::BTreeSet,
+    error::Error,
     fs,
+    path::Path,
     sync::Arc,
 };
 
@@ -35,6 +37,8 @@ use co_core::{
 };
 use co_fixtures::{
     AnySystem,
+    Folder,
+    Prepared,
     clock::StoppedAt,
     cost::{
         Cost,
@@ -57,6 +61,7 @@ use co_fixtures::{
     tasks::{
         HEAD,
         REPO,
+        TaskFolder,
         URL,
         commit_id,
         linked,
@@ -371,18 +376,108 @@ impl Tells for FakeGitHub {
     }
 }
 
+/// How the request of each task of a [`Company`] stands.
+#[derive(Clone, Copy)]
+enum Requests {
+    /// Open, and nobody approved it.
+    Open,
+    /// Open, with the approves it requires, at its head.
+    Approved,
+    /// Open, with its author's approve and its reviewer's at its head: it waits for its lead.
+    WaitsForLead,
+    Merged,
+}
+
+impl Requests {
+    fn state(self) -> PrState {
+        match self {
+            Requests::Open | Requests::Approved | Requests::WaitsForLead => PrState::Open,
+            Requests::Merged => PrState::Merged,
+        }
+    }
+
+    /// Who approved each, one in a position.
+    fn approvers(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Requests::Open | Requests::Merged => &[],
+            Requests::Approved => &[
+                ("local_second", "developer"),
+                ("local_team-lead", "team-lead"),
+            ],
+            Requests::WaitsForLead => {
+                &[(MEMBER, "developer"), ("local_second", "developer")]
+            }
+        }
+    }
+
+    /// The tasks of a company of each size, in a folder named by it.
+    fn tasks(self) -> &'static Prepared {
+        static OPEN: Prepared =
+            Prepared::new("costs-open", |root| Requests::Open.fill(root));
+        static APPROVED: Prepared =
+            Prepared::new("costs-approved", |root| Requests::Approved.fill(root));
+        static WAITS: Prepared =
+            Prepared::new("costs-waits", |root| Requests::WaitsForLead.fill(root));
+        static MERGED: Prepared =
+            Prepared::new("costs-merged", |root| Requests::Merged.fill(root));
+        match self {
+            Requests::Open => &OPEN,
+            Requests::Approved => &APPROVED,
+            Requests::WaitsForLead => &WAITS,
+            Requests::Merged => &MERGED,
+        }
+    }
+
+    fn fill(self, root: &Path) -> Result<(), Box<dyn Error>> {
+        for size in [FEW, MANY] {
+            let company = Company::made(size, self);
+            Folder(company.desk.tasks.root()).copy(&root.join(size.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
 impl Company {
-    /// One with `size` tasks, whose requests stand as `state`.
-    fn of(size: usize, state: PrState) -> Company {
-        let desk = Desk::planned(&[]);
+    /// One with `size` tasks, [`FEW`] or [`MANY`], whose requests stand as `requests`.
+    fn of(size: usize, requests: Requests) -> Company {
+        let tasks = TaskFolder::copied(requests.tasks(), &size.to_string());
+        Company::over(Desk::of(tasks), size, requests.state())
+    }
+
+    /// The company over the tasks `desk` has, and their requests at GitHub.
+    fn over(desk: Desk, size: usize, state: PrState) -> Company {
         desk.at(NOW);
-        desk.hire(MEMBER, "dry-peer", "developer");
         let mut github = FakeGitHub::new();
-        let (manager, member) = (session("local_manager"), session(MEMBER));
         github.tell(URL, HEAD, state);
         for number in 0..size {
-            let url = format!("https://github.com/{REPO}/pull/{}", 100 + number);
+            let url = Company::request(number);
             github.tell(&url, &format!("{:x}", 0xa000 + number), state);
+        }
+        let open = (0..size).map(|number| OpenPull {
+            pr: pull(&Company::request(number)),
+            // Its number is the second at which it opened.
+            ..crowded::open(number as u64 % 60, "docs/menu.md")
+        });
+        github.open_in.insert(REPO.to_owned(), open.collect());
+        Company {
+            desk,
+            github: Arc::new(github),
+        }
+    }
+
+    /// The link of the request of the task `number`.
+    fn request(number: usize) -> String {
+        format!("https://github.com/{REPO}/pull/{}", 100 + number)
+    }
+
+    /// The company of [`Company::of`], each of its events written.
+    fn made(size: usize, requests: Requests) -> Company {
+        let state = requests.state();
+        let desk = Desk::planned(&[]);
+        desk.hire(MEMBER, "dry-peer", "developer");
+        let (manager, member) = (session("local_manager"), session(MEMBER));
+        for number in 0..size {
+            let url = Company::request(number);
             let task = desk.tasks.create("A page", &manager).id;
             let plan = "| task | owner | state |\n|---|---|---|\n| Menu: the page | dry-peer (took) | open |\n";
             fs::write(desk.tasks.root().join(&task).join("plan.md"), plan).unwrap();
@@ -392,6 +487,7 @@ impl Company {
                 name: "dry-peer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                word: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -418,27 +514,9 @@ impl Company {
                 desk.tasks.append(&task, &member, body, None).unwrap();
             }
         }
-        let open = (0..size as u64).map(|number| OpenPull {
-            pr: pull(&format!("https://github.com/{REPO}/pull/{}", 100 + number)),
-            // Its number is the second at which it opened.
-            ..crowded::open(number % 60, "docs/menu.md")
-        });
-        github.open_in.insert(REPO.to_owned(), open.collect());
-        let github = Arc::new(github);
-        Company { desk, github }
-    }
-
-    /// Each request has the approves it requires, at its head.
-    fn approves(&self) {
-        self.approved_by(&[
-            ("local_second", "developer"),
-            ("local_team-lead", "team-lead"),
-        ]);
-    }
-
-    /// Each request has its author's approve and its reviewer's at its head, and waits for its lead.
-    fn waits_for_leads(&self) {
-        self.approved_by(&[(MEMBER, "developer"), ("local_second", "developer")]);
+        let company = Company::over(desk, size, state);
+        company.approved_by(requests.approvers());
+        company
     }
 
     /// Each request has an approve of each of `members`, one in a position, at its head.
@@ -814,8 +892,7 @@ impl Company {
 /// and have each approve they need.
 fn holds<D: Duty>(duty: impl Fn(&Company) -> D) {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.approves();
+        let company = Company::of(size, Requests::Approved);
         company.turns(duty(&company))
     });
     line(D::NAME).holds_costs(&few, &many);
@@ -825,8 +902,7 @@ fn holds<D: Duty>(duty: impl Fn(&Company) -> D) {
 #[test]
 fn the_approved_duty_asks_for_all_requests_at_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.approves();
+        let company = Company::of(size, Requests::Approved);
         company.turns(company.approved())
     });
     line(Approved::<FakeGitHub>::NAME).holds_costs(&few, &many);
@@ -836,7 +912,7 @@ fn the_approved_duty_asks_for_all_requests_at_once() {
 #[test]
 fn the_last_merge_duty_asks_for_all_merges_at_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Merged);
+        let company = Company::of(size, Requests::Merged);
         company.turns(company.last_merge())
     });
     line(LastMerge::<FakeGitHub, NoLooks>::NAME).holds_costs(&few, &many);
@@ -848,7 +924,7 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
 #[test]
 fn an_event_asks_only_about_the_request_at_its_commit() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
+        let company = Company::of(size, Requests::Open);
         let first = company.look(&Told::default(), &MovedRepos::default());
         let mut moved = MovedRepos::default();
         moved.hear(&GitHubEvent {
@@ -874,8 +950,7 @@ fn an_event_asks_only_about_the_request_at_its_commit() {
 #[test]
 fn the_lead_last_duty_asks_for_all_requests_at_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.waits_for_leads();
+        let company = Company::of(size, Requests::WaitsForLead);
         company.turns(company.lead_last())
     });
     line(LeadLast::<FakeGitHub>::NAME).holds_costs(&few, &many);
@@ -884,8 +959,7 @@ fn the_lead_last_duty_asks_for_all_requests_at_once() {
 #[test]
 fn the_authorless_duty_asks_for_all_requests_at_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.approves();
+        let company = Company::of(size, Requests::Approved);
         company.desk.fire("dry-peer");
         company.turns(company.authorless())
     });
@@ -895,7 +969,7 @@ fn the_authorless_duty_asks_for_all_requests_at_once() {
 #[test]
 fn the_leadless_duty_reads_an_unchanged_store_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
+        let company = Company::of(size, Requests::Open);
         company.turns(company.desk.leadless())
     });
     line(Leadless::NAME).holds_costs(&few, &many);
@@ -904,7 +978,7 @@ fn the_leadless_duty_reads_an_unchanged_store_once() {
 #[test]
 fn the_left_rows_duty_reads_an_unchanged_store_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
+        let company = Company::of(size, Requests::Open);
         company.turns(company.left_rows())
     });
     line(LeftRows::NAME).holds_costs(&few, &many);
@@ -913,7 +987,7 @@ fn the_left_rows_duty_reads_an_unchanged_store_once() {
 #[test]
 fn the_reminders_duty_reads_an_unchanged_store_once() {
     let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
+        let company = Company::of(size, Requests::Open);
         company.turns(company.reminders())
     });
     line(DueReminders::NAME).holds_costs(&few, &many);

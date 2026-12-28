@@ -58,8 +58,8 @@ pub enum Never {
 pub enum Work<'a> {
     /// A message to the role. One that links a pull request counts as a review of it.
     Message(&'a str),
-    /// A review seat on a pull request.
-    Seat(&'a PullRequestRef),
+    /// A review seat on a change of this repository.
+    Seat(&'a Repo),
     /// A plan row that works in these repositories, as its task names them.
     Row(&'a [String]),
 }
@@ -109,7 +109,7 @@ impl Never {
             (Never::Repos(repos), Work::Message(text)) => {
                 repos.iter().any(|repo| repo.named_in(text))
             }
-            (Never::Repos(repos), Work::Seat(pr)) => repos.contains(&pr.repo),
+            (Never::Repos(repos), Work::Seat(repo)) => repos.contains(repo),
             (Never::Repos(repos), Work::Row(works)) => repos.iter().any(|repo| {
                 works
                     .iter()

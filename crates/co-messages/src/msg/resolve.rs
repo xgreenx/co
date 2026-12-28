@@ -403,7 +403,7 @@ impl Sending {
                     asking.name,
                     reason.trim()
                 );
-                WatcherNotice::to_member(&asker, text, at, Wake::Now)
+                WatcherNotice::to_member(&asker, text, at, Wake::Ride)
             });
             let mut records = mailroom.numbered(told.into_iter());
             records.push(Record::from(Parked {

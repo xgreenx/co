@@ -90,13 +90,18 @@ impl Renamed {
     /// The company without a repository on GitHub: its settings name none.
     pub fn alone() -> io::Result<Renamed> {
         let company = Renamed::open()?;
-        let file = company.at("bin/co.toml");
+        company.leaves_github()?;
+        Ok(company)
+    }
+
+    /// Takes the repository on GitHub out of the settings that its program goes by.
+    pub fn leaves_github(&self) -> io::Result<()> {
+        let file = self.at("bin/co.toml");
         let settings = fs::read_to_string(&file)?;
         let left = |line: &&str| !line.starts_with("repository = ");
         let alone: Vec<&str> = settings.lines().filter(left).collect();
         assert_eq!(alone.len() + 1, settings.lines().count(), "{settings}");
-        fs::write(&file, alone.join("\n"))?;
-        Ok(company)
+        fs::write(&file, alone.join("\n"))
     }
 
     /// `name` in the company's folder.

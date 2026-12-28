@@ -220,7 +220,10 @@ fn a_role_hands_in_one_draft_whoever_has_its_seat() {
         }
     }
     let author = followed.author.clone();
-    board.show([(pull(URL), followed)].into(), [(pull(URL), author)].into());
+    board.show(
+        [(pull(URL).into(), followed)].into(),
+        [(pull(URL), author)].into(),
+    );
 
     let refused = seats.hand_in(SECOND, draft(THEIRS)).unwrap_err();
 

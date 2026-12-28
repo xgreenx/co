@@ -399,7 +399,7 @@ impl Case {
     /// read of the whole change.
     fn since_refusal(&self, diff_bytes: u64) -> Option<String> {
         let read = SinceSize {
-            pr: &pull(URL),
+            pr: &pull(URL).into(),
             member: "local_peer",
             role: &"developer".into(),
             diff_bytes,

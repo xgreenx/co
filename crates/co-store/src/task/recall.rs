@@ -8,7 +8,7 @@ use std::{
 use co_core::{
     DEVELOPER,
     Decision,
-    PullRequestRef,
+    NamesChange,
     Sha,
     Subject,
     TEAM_LEAD,
@@ -193,11 +193,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// of whom GitHub does not show what changed since. `until` as in [`Turns::ballots`].
     pub fn looks(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: &Sha,
         until: Option<usize>,
     ) -> Result<Vec<Look<'t>>, C::Error> {
-        let subject = Subject::from(pr);
+        let subject = pr.subject();
         let tally = self.tally(&subject, Some(sha), until)?;
         Ok(self.recalls(&tally, (&subject, Some(sha)), until).looks())
     }
@@ -209,7 +209,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         until: Option<usize>,
     ) -> Recalls<'a, 't> {
         let task = self.task;
-        let author = subject.pull_request().and_then(|pr| task.self_reviewer(pr));
+        let author = subject
+            .change()
+            .and_then(|change| task.self_reviewer(&change));
         let thread = task.thread(subject);
         let entries = thread.iter().take(until.unwrap_or(usize::MAX));
         let mut given: Vec<(Seat<'t>, &'t Verdict)> = Vec::new();

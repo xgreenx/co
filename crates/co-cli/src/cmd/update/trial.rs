@@ -1,6 +1,6 @@
-//! The trial of a program on a store of its own, before anybody is served by it: a manager and two members send, wait,
-//! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
-//! ticks. It starts no claude and reaches neither GitHub nor the company's store.
+//! The trial of a program on a store of its own, before anybody is served by it: the gate holds a take and the end of a
+//! turn, a request is linked and gets its verdict, the ringer ticks, and a manager and two members send, wait, read and
+//! answer. It starts no claude and reaches neither GitHub nor the company's store.
 
 use std::{
     collections::BTreeSet,
@@ -47,7 +47,10 @@ use co_core::{
     IfThere as _,
     Refusal,
     System,
-    company::Settings,
+    company::{
+        Settings,
+        main_ref,
+    },
 };
 use co_store::{
     log::LogRow as _,
@@ -390,15 +393,16 @@ impl Place<'_> {
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
         let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
-        self.wait().map_err(|why| in_step("wait", why))?;
         self.gate().map_err(|why| in_step("gate", why))?;
         self.verdict().map_err(|why| in_step("verdict", why))?;
         self.ringer().map_err(|why| in_step("ringer", why))?;
+        // Last: its answer takes five seconds, which the failure of another step need not wait for.
+        self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
         Ok(())
     }
 
-    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on origin's main as
+    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on the company's main as
     /// the checkout that holds the program has it: that commit, for a task is pinned to a merged one.
     fn first_commit(&self) -> Result<String, Refusal> {
         let git = |folder: &Path, args: &[&str]| {
@@ -413,7 +417,7 @@ impl Place<'_> {
         git(&store, &["add", "--all"])?;
         git(&store, &["commit", "--quiet", "--message", "staff"])?;
         let checkout = self.program.parent().unwrap_or(&self.program);
-        let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
+        let base = git(checkout, &["rev-parse", main_ref()])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
         let text = self.folder.join("gh.sh");

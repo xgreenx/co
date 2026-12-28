@@ -20,10 +20,12 @@ use co_page::{
         Engine,
         ErrorName,
         Pressed,
+        Says,
         Spot,
         Stumble,
         StumbleRoute,
         Stumbled,
+        Why,
     },
 };
 use co_web::WebPage;
@@ -89,7 +91,8 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
             {{"kind":"error","name":"TypeError","at":{{"file":"{file}","line":210,"column":7}},"times":3}},
             {{"kind":"promise","times":1}},
             {{"kind":"picture","times":2}},
-            {{"kind":"slow","press":"take_back","ms":2400,"times":2}}]}}"#
+            {{"kind":"slow","press":"take_back","ms":2400,"times":2}},
+            {{"kind":"unanswered","press":"ask","says":"assign","why":"unfit","times":1}}]}}"#
         )
     };
     let answer = page.post("/stumble", &headers(), &named(&sum, "main.js"));
@@ -119,6 +122,12 @@ fn a_fault_reaches_the_daemon_with_the_commit_and_the_engine() {
                 press: Pressed::TakeBack,
                 ms: 2400,
                 times: times(2),
+            },
+            Stumble::Unanswered {
+                press: Pressed::Ask,
+                says: Some(Says::Assign),
+                why: Why::Unfit,
+                times: times(1),
             },
         ],
     };
@@ -172,36 +181,26 @@ fn what_does_not_fit_is_refused_whole() {
         (&own, at("stranger.js"), bad),
         (&own, at("/main.js"), bad),
         (&own, at("deep/er/look.css"), bad),
+        (&own, r#"{"stumbles":[{"kind":"picture","times":0}]}"#.to_owned(), bad),
         (
             &own,
-            r#"{"stumbles":[{"kind":"picture","times":0}]}"#.to_owned(),
+            r#"{"stumbles":[{"kind":"slow","press":"merge","ms":1,"times":1}]}"#.to_owned(),
             bad,
         ),
         (
             &own,
-            r#"{"stumbles":[{"kind":"slow","press":"merge","ms":1,"times":1}]}"#
-                .to_owned(),
+            r#"{"stumbles":[{"kind":"unanswered","press":"ask","says":"secret","why":"lost","times":1}]}"#.to_owned(),
             bad,
         ),
         (&own, r#"{"stumbles":[]}"#.to_owned(), bad),
         (&own, many, bad),
-        (
-            &format!("{own}Content-Encoding: gzip\r\n"),
-            PICTURE.to_owned(),
-            bad,
-        ),
+        (&format!("{own}Content-Encoding: gzip\r\n"), PICTURE.to_owned(), bad),
         (&cookie(), PICTURE.to_owned(), "403 Forbidden"),
         (&JSON.to_owned(), PICTURE.to_owned(), "403 Forbidden"),
     ] {
         // A page of its own each, so that no list is the eleventh.
-        let answer = installed
-            .page(company.clone())
-            .post("/stumble", headers, &body);
-        assert_eq!(
-            answer.status,
-            format!("HTTP/1.1 {status}"),
-            "{headers}{body}"
-        );
+        let answer = installed.page(company.clone()).post("/stumble", headers, &body);
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{headers}{body}");
         assert_eq!(answer.body, "", "{body}");
     }
     // Its body never comes: a server that waits for it gives no answer.

@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{
+    NamesChange as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -130,7 +131,7 @@ impl Command for StateArgs {
         // Without the daemon nobody is called.
         let seats = place
             .daemon()
-            .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, url, ANSWER)?));
+            .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, &url.name(), ANSWER)?));
         for seat in seats.unwrap_or_default() {
             ctx.out.print(format_args!("{seat}\n"))?;
         }

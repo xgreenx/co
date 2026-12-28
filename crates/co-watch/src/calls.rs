@@ -29,16 +29,20 @@ use std::{
 
 use co_core::{
     At,
+    ChangeId,
     ChangeName,
+    ChangeOpened,
     CompanyRoles,
     Config,
     Decision,
     GateName,
     Group,
     MANAGER,
+    NamesChange as _,
     PrState,
     Presence,
     PullRequestRef,
+    Repo,
     RoleKey,
     Sha,
     ShortSha as _,
@@ -217,11 +221,11 @@ struct Reviews {
 /// What a pass leaves for the next one.
 #[derive(Debug, Default)]
 pub struct Looked {
-    /// Each request as GitHub last told it.
-    live: HashMap<PullRequestRef, Live>,
+    /// Each request as GitHub last told it, and each change that none shows as the store has it.
+    live: HashMap<ChangeName, Live>,
     /// How the reviews of each request stand at the commit named, and how many events its task had then: they stay the same
     /// until another event or commit.
-    vacant: HashMap<PullRequestRef, Known>,
+    vacant: HashMap<ChangeName, Known>,
     /// The settings they were found by: another set may ask for other reviews.
     by: Option<Arc<SettingsSet>>,
     /// When a request whose files did not read is read again, or a seat that was taken goes back to its role.
@@ -246,10 +250,10 @@ struct Known {
 impl Looked {
     /// Whether the open seats of `one`, which calls somebody, are not known at its commit, its task's last event and `set`.
     fn moved(&self, one: &Open, set: &Arc<SettingsSet>) -> bool {
-        let Some(live) = self.live.get(&one.pr).filter(|live| live.calls(one)) else {
+        let Some(live) = self.live.get(&one.change).filter(|live| live.calls(one)) else {
             return false;
         };
-        let known = self.vacant.get(&one.pr).filter(|_| self.found_by(set));
+        let known = self.vacant.get(&one.change).filter(|_| self.found_by(set));
         known.is_none_or(|known| {
             known.events != one.events
                 || known.sha != live.sha
@@ -264,28 +268,40 @@ impl Looked {
     }
 }
 
-/// A request as GitHub told it.
+/// How a request or a change stands now.
 #[derive(Debug, Clone)]
 struct Live {
     sha: Sha,
-    /// Whether our App or the owner opened it.
+    /// Whether our App, the owner or a member opened it.
     ours: bool,
     /// Whether it is open and no draft.
     ready: bool,
     draft: bool,
-    /// The files it changes, both names of a renamed one.
+    /// The files it changes, both names of a renamed one; none for a change that no request shows.
     files: Vec<String>,
     read: Timestamp,
 }
 
 impl Live {
+    /// How `opened`, which no request shows, stands: its author opened it for its reviews.
+    fn of(opened: &ChangeOpened, now: Timestamp) -> Live {
+        Live {
+            sha: opened.head.clone(),
+            ours: true,
+            ready: true,
+            draft: false,
+            files: Vec::new(),
+            read: now,
+        }
+    }
+
     /// Whether `one`, which stands so, calls anybody.
     fn calls(&self, one: &Open) -> bool {
         self.ready || self.draft && !one.design.is_empty()
     }
 }
 
-/// The calls that are out, by the link of their request.
+/// The calls that are out, by the link of their request, or by the number of a change that none shows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CallsTold(BTreeMap<String, Vec<Call>>);
 
@@ -366,16 +382,22 @@ impl Vacant {
     }
 }
 
-/// An open request whose reviewers are the duty's to call and that no word holds.
+/// An open request or change whose reviewers are the duty's to call and that no word holds.
 struct Open {
-    pr: PullRequestRef,
+    /// Its link, or its number where no request shows it.
+    change: ChangeName,
+    /// Its number, where it has one.
+    number: Option<ChangeId>,
+    repo: Repo,
+    /// How its author opened it last, where no request shows it.
+    here: Option<ChangeOpened>,
     task: String,
     title: String,
     /// The plan rows it is for.
     rows: Vec<String>,
     /// The merged request it mends.
-    mends: Option<PullRequestRef>,
-    /// The session of the member that linked it.
+    mends: Option<ChangeName>,
+    /// The session of the member that linked or opened it.
     author: String,
     /// The members that wrote a part of it before that one.
     wrote: BTreeSet<String>,
@@ -404,49 +426,87 @@ impl Open {
         let mut open = Vec::new();
         for task in &index.shared() {
             let events = task.events.len();
-            for (pr, author) in task.unsettled_pr_links() {
-                let owner = index.task_of(&pr.into()).ok().flatten();
+            for (name, author) in task.unsettled_links() {
+                let subject = name.subject();
+                let link = task.link_of(&subject);
+                let owner = index.task_of(&subject).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
-                    && task.calls_reviewers(pr, &set.config.routing);
-                if !ours || questions.blocks(task, pr) {
+                    && task.calls_reviewers(name, &set.config.routing);
+                let blocked = link.as_ref().is_some_and(|pr| questions.blocks(task, pr));
+                let Some(repo) = task.repo_of(name).filter(|_| ours && !blocked) else {
                     continue;
-                }
+                };
                 let author = task.member_id(author);
-                let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                let seats = task.design_seats(pr).into_iter().flatten().cloned();
-                let awaited = drafts.awaited(pr, seats.collect());
-                let design: Vec<Group> =
-                    awaited.into_iter().map(|role| vec![role]).collect();
-                let same = looked.vacant.get(pr).is_some_and(|known| {
+                let awaited = link.as_ref().map(|pr| {
+                    let seats = task.design_seats(pr).into_iter().flatten().cloned();
+                    drafts.awaited(pr, seats.collect())
+                });
+                let design: Vec<Group> = awaited
+                    .into_iter()
+                    .flatten()
+                    .map(|role| vec![role])
+                    .collect();
+                let own = link.as_ref().is_some_and(|pr| {
+                    let links = index.tasks().filter(|task| task.prs.contains_key(pr));
+                    OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links)
+                });
+                let change = link.map_or_else(|| name.clone(), ChangeName::from);
+                let same = looked.vacant.get(&change).is_some_and(|known| {
                     known.events == events && known.design == design
                 }) && looked.found_by(set);
                 let mut one = Open {
-                    pr: pr.clone(),
+                    number: match name {
+                        ChangeName::Number(number) => Some(*number),
+                        ChangeName::PullRequest(_) => None,
+                    },
+                    here: task.unshown(&subject).cloned(),
+                    repo,
+                    change,
                     task: task.id.clone(),
                     title: task.title.clone(),
-                    rows: task.rows_of(pr).to_vec(),
-                    mends: task
-                        .mends
-                        .get(pr)
-                        .and_then(ChangeName::pull_request)
-                        .cloned(),
+                    rows: task.rows_of(name).to_vec(),
+                    mends: task.mends.get(name).cloned(),
                     author: author.to_owned(),
-                    outside: task.outside.get(pr).cloned(),
-                    wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
+                    outside: task.outside.get(name).cloned(),
+                    wrote: task.wrote.get(name).cloned().unwrap_or_default(),
                     lead: None,
                     design,
-                    own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
+                    own,
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
                 };
                 let lead = task.standing_lead(roster);
                 one.lead = lead
-                    .filter(|lead| !one.is_by(lead) && !task.has_written(pr, lead))
+                    .filter(|lead| !one.is_by(lead) && !task.has_written(name, lead))
                     .map(str::to_owned);
                 open.push(one);
             }
         }
         open
+    }
+
+    /// The command that takes a review of it.
+    fn take(&self) -> String {
+        let command = match self.here {
+            Some(_) => "co change take",
+            None => "co pr take",
+        };
+        format!("`{command} {}`", self.change)
+    }
+
+    /// What shows what it changes, or with `since` what it changed since the reader's last verdict.
+    fn shown(&self, since: bool) -> String {
+        let change = &self.change;
+        match &self.here {
+            Some(opened) => format!(
+                "It is branch `{}` of {}: `{}`",
+                opened.branch,
+                opened.repo,
+                opened.diff()
+            ),
+            None if since => format!("`co pr diff {change} --since`"),
+            None => format!("`co pr diff {change}`"),
+        }
     }
 
     /// Whether `session` is the member that wrote it, who reviews none of it. A person outside the company wrote theirs, so
@@ -539,7 +599,10 @@ impl Words {
             brief,
             ..
         } = round;
-        let Open { pr, task, .. } = open;
+        let Open {
+            change: pr, task, ..
+        } = open;
+        let take = open.take();
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = round.whose();
         let sha = sha.short_sha();
@@ -551,7 +614,7 @@ impl Words {
         let until = match alone {
             true => String::new(),
             false => format!(
-                " In {minutes} minutes without one the seat is open to its role again; `co pr take {pr}` keeps it once \
+                " In {minutes} minutes without one the seat is open to its role again; {take} keeps it once \
                  for {minutes} more."
             ),
         };
@@ -573,7 +636,7 @@ impl Words {
                 ),
                 again: String::new(),
                 offer: format!(
-                    "{pr} waits for a design of {rows} by {positions}. {whose}\n`co pr take {pr}` makes it yours. {next}"
+                    "{pr} waits for a design of {rows} by {positions}. {whose}\n{take} makes it yours. {next}"
                 ),
                 nobody: format!(
                     "Nobody can write the design of {rows} as {positions}, {pr}: each of them opened it, has the row or is \
@@ -589,9 +652,10 @@ impl Words {
                 )
             })
             .collect();
-        let ask = |what: &str, since: &str| {
+        let ask = |what: &str, since: bool| {
+            let shown = open.shown(since);
             format!(
-                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n`co pr diff {pr}{since}` shows it, and `co \
+                "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}{beside}\n{shown} shows it, and `co \
                  verdict {task} {pr} --sha <head> --findings <file>` ends this ask. After a push, read the newest commit: \
                  no other call comes before your verdict.{until}"
             )
@@ -621,15 +685,15 @@ impl Words {
         });
         let old = old.unwrap_or_default();
         // Only a read of the whole change shows another's findings.
-        let since = if others.is_empty() { " --since" } else { "" };
+        let since = others.is_empty();
         Words {
-            first: ask("your review", "") + &old + &lifts(None),
+            first: ask("your review", false) + &old + &lifts(None),
             again: ask(
                 "your review again, at a commit newer than your verdict",
                 since,
             ) + &others,
             offer: format!(
-                "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. \
+                "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n{take} makes it yours. \
                  {next}{old}"
             ),
             nobody: format!(
@@ -705,15 +769,21 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     fn look(&mut self, open: &[Open], now: Timestamp) -> Result<(), GitHubError> {
         let named = self.news.take();
         let looked = &mut self.looked.live;
-        looked.retain(|pr, _| open.iter().any(|open| open.pr == *pr));
+        looked.retain(|pr, _| open.iter().any(|open| open.change == *pr));
         looked.retain(|pr, live| {
-            !named.requests.contains(pr)
+            pr.pull_request()
+                .is_some_and(|pr| !named.requests.contains(pr))
                 && now.duration_since(live.read).unsigned_abs() < EVERY
         });
+        for one in open {
+            if let Some(opened) = &one.here {
+                looked.insert(one.change.clone(), Live::of(opened, now));
+            }
+        }
         let due: Vec<PullRequestRef> = open
             .iter()
-            .map(|open| &open.pr)
-            .filter(|pr| !looked.contains_key(*pr))
+            .filter(|open| !looked.contains_key(&open.change))
+            .filter_map(|open| open.change.pull_request())
             .cloned()
             .collect();
         if due.is_empty() {
@@ -760,7 +830,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 files,
                 read: now,
             };
-            self.looked.live.insert(pr, live);
+            self.looked.live.insert(pr.into(), live);
         }
         if !unread.is_empty() {
             // The others are called all the same; the next pass reads these again.
@@ -795,12 +865,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         task: &Task,
         carry: &mut Carry<'_>,
     ) -> Result<Reviews, CarryError> {
-        let pr = &open.pr;
+        let pr = &open.change;
+        let thread = task.thread(&pr.subject());
         let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
-        let mut groups = config.required(&pr.repo, &live.files, GateName::Merge, &tags);
+        let mut groups = match open.here {
+            // Its author's checkout alone told which files it changes.
+            Some(_) => task.required_at(&pr.subject(), &thread, Some(&live.sha)),
+            None => config.required(&open.repo, &live.files, GateName::Merge, &tags),
+        };
         if open.own {
             let tags: Vec<&Group> = tags.iter().collect();
-            let every = config.whatever_it_changes(&pr.repo, &live.files, &tags);
+            let every = config.whatever_it_changes(&open.repo, &live.files, &tags);
             groups.retain(|group| !every.contains(&group));
         }
         if live.draft {
@@ -824,7 +899,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .iter()
                 .any(|v| v.decision == Decision::Changes && v.role.is_in(group))
         };
-        let thread = task.thread(&pr.into());
         let judged = |group: &Group| -> Vec<Judged> {
             let given = thread.iter().rev().filter(|entry| {
                 entry
@@ -840,7 +914,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         };
         let merged = task.mends.get(pr);
         let wrote = merged.and_then(|merged| task.self_reviewer(merged));
-        let read = merged.map(|merged| task.thread(&merged.into()));
+        let read = merged.map(|merged| task.thread(&merged.subject()));
         let knows = |group: &Group| {
             let entries = read.iter().flat_map(|thread| thread.iter().rev());
             let of_group = entries.filter(|entry| {
@@ -886,7 +960,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Ok(Reviews {
             vacant: vacant.collect(),
             changes,
-            sides: self.sides.sides(&open.task, pr),
+            sides: pr
+                .pull_request()
+                .map(|pr| self.sides.sides(&open.task, pr))
+                .unwrap_or_default(),
             brief: match live.draft && !open.design.is_empty() {
                 true => self.sides.brief(&open.task, &open.rows),
                 false => String::new(),
@@ -897,7 +974,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// Writes whom the files that the approves of `task`'s request `open` name call at `live`'s commit; nothing where
     /// nobody judged it before. A failure is told to the log alone: the calls go out all the same.
     fn written(&self, open: &Open, task: &Task, live: &Live, carry: &mut Carry<'_>) {
-        let pr = &open.pr;
+        let Some(pr) = open.change.pull_request() else {
+            return;
+        };
         let base = carry.tip(pr);
         let looks = task.turns(&mut Measured(carry)).looks(pr, &live.sha, None);
         let push = match (base, looks) {
@@ -935,26 +1014,26 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         &mut self,
         open: &[Open],
         set: &Arc<SettingsSet>,
-    ) -> (HashMap<PullRequestRef, Reviews>, BTreeSet<String>) {
+    ) -> (HashMap<ChangeName, Reviews>, BTreeSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
         let moved = open
             .iter()
             .filter(|one| self.looked.moved(one, set))
-            .map(|one| &one.pr);
+            .filter_map(|one| one.change.pull_request());
         carry.expect(&moved.collect::<Vec<_>>());
         let (mut vacant, mut kept, mut unknown) =
             (HashMap::new(), HashMap::new(), BTreeSet::new());
         for one in open {
-            let Some(live) = self.looked.live.get(&one.pr) else {
+            let Some(live) = self.looked.live.get(&one.change) else {
                 // GitHub does not show it: whoever was called stays so.
-                unknown.insert(one.pr.to_string());
+                unknown.insert(one.change.to_string());
                 continue;
             };
             if !live.calls(one) {
                 continue;
             }
-            let before = self.looked.vacant.get(&one.pr);
+            let before = self.looked.vacant.get(&one.change);
             let same = before.filter(|_| !self.looked.moved(one, set));
             let pushed = before.is_none_or(|known| known.sha != live.sha);
             let mut judged = |task: &Task| {
@@ -969,12 +1048,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 (None, None) => {
                     // Its commit moved and its task did not.
                     let read = self.staff.read(|index, _| {
-                        index.task_of(&(&one.pr).into()).ok().flatten().cloned()
+                        index.task_of(&one.change.subject()).ok().flatten().cloned()
                     });
                     match read {
                         Ok(Some(task)) => judged(&task),
                         Ok(None) | Err(_) => {
-                            unknown.insert(one.pr.to_string());
+                            unknown.insert(one.change.to_string());
                             continue;
                         }
                     }
@@ -989,12 +1068,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                         design: one.design.clone(),
                         reviews: reviews.clone(),
                     };
-                    kept.insert(one.pr.clone(), known);
-                    vacant.insert(one.pr.clone(), reviews);
+                    kept.insert(one.change.clone(), known);
+                    vacant.insert(one.change.clone(), reviews);
                 }
                 Err(error) => {
-                    tracing::warn!(%error, pr = %one.pr, "co_watch::calls: its open seats are not known");
-                    unknown.insert(one.pr.to_string());
+                    tracing::warn!(%error, pr = %one.change, "co_watch::calls: its open seats are not known");
+                    unknown.insert(one.change.to_string());
                 }
             }
         }
@@ -1044,7 +1123,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .roster
             .seating(&self.sends.settings.now().limits);
         let able: BTreeSet<String> = seating
-            .takers(&round.open.pr, &vacant.group)
+            .takers(&round.open.repo, &vacant.group)
             .filter(|session| {
                 !round.open.is_by(session) && !round.helpers.contains(*session)
             })
@@ -1139,7 +1218,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         (last, busy): (Option<&Call>, &BTreeSet<String>),
         now: Timestamp,
     ) -> Seated {
-        let (pr, group) = (&round.open.pr, &vacant.group);
+        let (pr, group) = (&round.open.change, &vacant.group);
         let sitters = self.sitters(round, vacant, busy);
         let given = self.given(round, vacant, &sitters);
         let alone = given.as_ref().is_some_and(|given| given.alone);
@@ -1260,7 +1339,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     fn drawn(
         &self,
         members: BTreeSet<String>,
-        pr: &PullRequestRef,
+        pr: &ChangeName,
         late: &BTreeSet<String>,
         now: Timestamp,
     ) -> Vec<String> {
@@ -1312,7 +1391,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         words: &Words,
         last: Option<&Call>,
     ) -> Option<Call> {
-        let (pr, group) = (&round.open.pr, &vacant.group);
+        let (pr, group) = (&round.open.change, &vacant.group);
         let last = last.filter(|call| call.to.is_some() && !call.nobody);
         let taken = self.board.ask(pr, group).filter(|_| !round.turned);
         let texts = [&words.first, &words.again]
@@ -1397,11 +1476,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             )
         })?;
         open.retain(|open| {
-            let holds = self
-                .sends
-                .room
-                .held(&members.directory, slice::from_ref(&open.pr));
-            holds.is_empty()
+            open.change.pull_request().is_none_or(|pr| {
+                let room = &self.sends.room;
+                room.held(&members.directory, slice::from_ref(pr))
+                    .is_empty()
+            })
         });
         self.looked.next = None;
         self.looked.rung.clear();
@@ -1420,14 +1499,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         };
         let due = open.iter().filter(|one| {
             let (live, calls) = (
-                self.looked.live.get(&one.pr),
-                told.0.get(&one.pr.to_string()),
+                self.looked.live.get(&one.change),
+                told.0.get(&one.change.to_string()),
             );
             live.zip(calls).is_some_and(|(live, calls)| {
                 calls.iter().any(|call| call.asks_lead(&live.sha, now))
             }) && !stopped(one)
         });
-        let due: Vec<PullRequestRef> = due.map(|one| one.pr.clone()).collect();
+        let due: Vec<&ChangeName> = due.map(|one| &one.change).collect();
         // GitHub may take its time, and every take waits for the turn.
         let checked = self.checked(&due, now);
         // No seat is taken between the look at the asks and what the board shows.
@@ -1436,17 +1515,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         // What the asks say that stay out.
         let mut stand = BTreeSet::new();
         for one in &open {
-            let url = one.pr.to_string();
+            let url = one.change.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
             let stopped = stopped(one);
             if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().flat_map(Call::asks).cloned());
-                if let Some(mut followed) = self.board.seats(&one.pr) {
+                if let Some(mut followed) = self.board.seats(&one.change) {
                     stand.extend(followed.seats.iter().map(|seat| seat.text.clone()));
                     if stopped {
                         followed.seats.iter_mut().for_each(|seat| seat.able.clear());
                     }
-                    shown.insert(one.pr.clone(), followed);
+                    shown.insert(one.change.clone(), followed);
                 }
                 calls.insert(url, before);
                 continue;
@@ -1456,20 +1535,21 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 changes,
                 sides,
                 brief,
-            }) = vacant.get(&one.pr)
+            }) = vacant.get(&one.change)
             else {
                 continue;
             };
             if seats.is_empty() {
                 let followed = Followed {
+                    number: one.number,
                     author: one.author.clone(),
                     seats: Vec::new(),
                     changes: changes.clone(),
                 };
-                shown.insert(one.pr.clone(), followed);
+                shown.insert(one.change.clone(), followed);
                 continue;
             }
-            let live = self.looked.live.get(&one.pr);
+            let live = self.looked.live.get(&one.change);
             let told = live.map(|live| (live.sha.clone(), live.draft, live.ours));
             let Some((sha, draft, ours)) = told else {
                 continue;
@@ -1511,8 +1591,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             }
             stand.extend(out.iter().flat_map(Call::asks).cloned());
             shown.insert(
-                one.pr.clone(),
+                one.change.clone(),
                 Followed {
+                    number: one.number,
                     author: one.author.clone(),
                     seats: seen,
                     changes: changes.clone(),
@@ -1527,12 +1608,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             self.sends.take_back(text)?;
         }
         told.0 = calls;
-        let draft =
-            |one: &&Open| self.looked.live.get(&one.pr).is_some_and(|live| live.draft);
-        let drafts = open
-            .iter()
-            .filter(draft)
-            .map(|one| (one.pr.clone(), one.author.clone()));
+        let draft = |one: &&Open| {
+            self.looked
+                .live
+                .get(&one.change)
+                .is_some_and(|live| live.draft)
+        };
+        let drafts = open.iter().filter(draft).filter_map(|one| {
+            Some((one.change.pull_request()?.clone(), one.author.clone()))
+        });
         self.board.show(shown, drafts.collect());
         drop(turn);
         Ok(tells)

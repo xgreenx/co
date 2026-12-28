@@ -13,6 +13,7 @@ use co_core::{
     Config,
     Decision,
     GateName,
+    NamesChange as _,
     Paused,
     PrLinked,
     PrRow,
@@ -871,7 +872,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     let pr = pull(OTHER);
     let line = RowLine {
         task: &task,
-        pr: &pr,
+        change: &pr.name(),
         row: &both,
     };
     assert_eq!(line.to_string(), format!("{pr} is for rows A, B.\n"));
@@ -895,7 +896,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     assert_eq!(taken.row.id(), "A");
     let line = RowLine {
         task: &task,
-        pr: &pr,
+        change: &pr.name(),
         row: &begun,
     };
     assert_eq!(

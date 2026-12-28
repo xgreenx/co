@@ -144,6 +144,8 @@ impl Firm {
         for role in ["manager", "developer", "team-lead", "architect"] {
             case.hire(role, role);
         }
+        // A change of the developer needs a review by another one.
+        case.hire("peer", "developer");
         let (manager, member) = (session("local_manager"), session("local_developer"));
         for number in 0..size {
             let task = case.folder.create("A page", &manager).id;
@@ -156,6 +158,7 @@ impl Firm {
                 name: "developer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                word: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {
@@ -224,8 +227,8 @@ impl Firm {
         }
     }
 
-    /// Makes `clone` a clone of the company's repository at the head of a request: the commit it starts from, and the
-    /// head. Its remote `public` is one that strangers read.
+    /// Makes `clone` a clone of the company's repository on the branch `brakes`, at the head of a request: the commit it
+    /// starts from, and the head. Its remote `public` is one that strangers read.
     fn commits(clone: &Path) -> [String; 2] {
         clone.init("main");
         let address = format!("https://github.com/{REPO}.git");
@@ -247,6 +250,7 @@ impl Firm {
         let [head, main] =
             ["HEAD", "main"].map(|name| format!("refs/remotes/origin/{name}"));
         clone.run(&["symbolic-ref", &head, &main]);
+        clone.run(&["switch", "-q", "-c", "brakes"]);
         commits
     }
 

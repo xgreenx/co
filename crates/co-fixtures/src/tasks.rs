@@ -46,6 +46,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use crate::{
+    Prepared,
     Suite,
     clock::Hands,
 };
@@ -113,7 +114,19 @@ pub struct TaskFolder {
 impl TaskFolder {
     /// A new empty folder under a temporary suite, its clock at [`AT`].
     pub fn open() -> TaskFolder {
+        TaskFolder::of(Suite::open().expect("a temporary folder"))
+    }
+
+    /// A copy of the folder of tasks `part` in `prepared`, its clock at [`AT`].
+    pub fn copied(prepared: &Prepared, part: &str) -> TaskFolder {
         let suite = Suite::open().expect("a temporary folder");
+        prepared
+            .copy_part(part, &suite.root().join("tasks"))
+            .expect("the prepared tasks");
+        TaskFolder::of(suite)
+    }
+
+    fn of(suite: Suite) -> TaskFolder {
         let clock = Hands::at(Stopped.now());
         let store = Store::folder(suite.root().join("tasks")).with_clock(clock.clone());
         let build = Build::compiled();

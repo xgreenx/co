@@ -2,12 +2,17 @@
 //! the orders, whether a row is cancelled, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+};
 
 use co_core::{
     At,
     Body,
+    CompanyRoles,
     Event,
+    MemberName,
     MergesWithoutOwner,
     Moved,
     Paused,
@@ -16,6 +21,8 @@ use co_core::{
     Resumed,
     RowCancelled,
     RowMoved,
+    TakeSaid,
+    Taken,
     TaskId,
     Unplaced,
     WordId,
@@ -123,6 +130,8 @@ pub enum Applied {
         /// The open rows that wait for one that the word cancelled.
         waiting: Vec<Subtask>,
     },
+    /// The task, whose log says which member was put on which row.
+    Put(Box<Task>),
     /// An order of the work.
     Order,
     /// The item of the owner's list, as it stands then.
@@ -153,6 +162,12 @@ pub enum NotChanged {
         /// The row.
         row: RowName,
     },
+    /// The member left the staff since the word.
+    #[error("{0} is not on the staff")]
+    NoMember(MemberName),
+    /// The plan was edited by hand, and a write over it would pass the edit off as planned.
+    #[error("the plan of {0} is being edited")]
+    Edited(TaskId),
     /// The row has requests that are open.
     #[error(
         "{row} has an open request: {requests}. Once it is merged or closed, say it again"
@@ -214,6 +229,7 @@ impl NotChanged {
         match self {
             NotChanged::Closed(_)
             | NotChanged::NoRow { .. }
+            | NotChanged::NoMember(_)
             | NotChanged::Requested { .. }
             | NotChanged::Plan(_)
             | NotChanged::Idle(_)
@@ -224,7 +240,8 @@ impl NotChanged {
                 PutError::Closed(_) | PutError::NoRow(_) | PutError::NotSet(_),
             )
             | NotChanged::Word(NotSaid::Gone(_)) => false,
-            NotChanged::Word(_)
+            NotChanged::Edited(_)
+            | NotChanged::Word(_)
             | NotChanged::Roster(_)
             | NotChanged::Put(
                 PutError::Order(_) | PutError::Task(_) | PutError::Store(_),
@@ -290,6 +307,7 @@ impl<'w> Thing<'w> {
             Body::Moved(moved) => moved.word,
             Body::Unplaced(unplaced) => Some(unplaced.word),
             Body::RowMoved(moved) => moved.word,
+            Body::Taken(taken) => taken.word,
             Body::RowCancelled(cancelled) => Some(cancelled.word),
             Body::MergesWithoutOwner(set) => set.word,
             Body::Paused(paused) => Some(paused.word),
@@ -434,6 +452,14 @@ impl Changes<'_> {
         match word {
             Word::Stop => return self.stop(said).map(|held| Applied::Work { held }),
             Word::GoOn => return self.go_on(said).map(|held| Applied::Work { held }),
+            Word::Assign {
+                member,
+                task,
+                row: Some(row),
+            } => {
+                let task = self.assign(said, member, task, row)?;
+                return Ok(Applied::Put(Box::new(task)));
+            }
             _ => {}
         }
         if let Some(Word::Later { item, until }) = names {
@@ -532,6 +558,93 @@ impl Changes<'_> {
                 waiting: Vec::new(),
             },
             Thing::Orbit | Thing::Free | Thing::Pause => Applied::Task(task),
+        })
+    }
+
+    /// Writes `name` into the plan of the task `id` as the owner of its row `row`, whoever the row was for or had it, and
+    /// the take under the number of `said`. The task as it stands then.
+    fn assign(
+        &self,
+        said: &Said,
+        name: &MemberName,
+        id: &TaskId,
+        row: &RowName,
+    ) -> Result<Task, NotChanged> {
+        self.store.write(|write| {
+            let task = write.load(&id.to_string())?;
+            if task.changed_by(said.id) {
+                return Ok(task);
+            }
+            if !task.open() {
+                return Err(NotChanged::Closed(id.clone()));
+            }
+            let row_id = row.to_string();
+            let later = task.events.iter().rev().find(|event| match &event.body {
+                Body::Taken(taken) => taken.row == row_id,
+                Body::Left(left) => left.row == row_id,
+                _ => false,
+            });
+            if let Some(event) = later {
+                let by = Thing::word(&event.body);
+                if by.map_or(event.at > said.at, |by| by > said.id) {
+                    return Err(task.since(said.id, event, by));
+                }
+            }
+            let roster = Roster::of(write)?;
+            let member = roster
+                .member(name.as_str())
+                .ok_or_else(|| NotChanged::NoMember(name.clone()))?;
+            let session = Session {
+                id: member.session.clone(),
+                claude: None,
+            };
+            let member_id = task.member_of(&session).unwrap_or(&session.id).to_owned();
+            let shown = task.names.get(&member_id).unwrap_or(&member.name).clone();
+            let last = LastPlanned::of(self.store.reading(), &task.id)?;
+            let mut found = None;
+            write.replace(
+                task.id.as_str(),
+                TaskFile::Plan,
+                |text| {
+                    if last.refusal(text).is_some() {
+                        return Err(NotChanged::Edited(id.clone()));
+                    }
+                    let plan = Plan::from(text);
+                    let open = plan.unfinished_row(&row_id).ok_or_else(|| {
+                        NotChanged::NoRow {
+                            task: id.clone(),
+                            row: row.clone(),
+                        }
+                    })?;
+                    let owners =
+                        HashMap::from([(open.line.clone(), open.given_to(&shown))]);
+                    found = Some(open.repos_in(&task.repos));
+                    Ok(plan.with_owners(&owners))
+                },
+                TaskFile::Plan.name(),
+            )?;
+            let taken = Taken {
+                // A role it holds in the task already stays its own.
+                role: match task.members.get(&member_id) {
+                    Some(held) => held.clone(),
+                    None => CompanyRoles::position_of(&member.role).to_owned(),
+                },
+                member: member_id,
+                name: shown,
+                row: row_id,
+                repos: found.unwrap_or_default(),
+                word: Some(said.id),
+                said: TakeSaid::default(),
+            };
+            let writer = Writer {
+                session: &Session {
+                    id: OWNER_WORD.to_owned(),
+                    claude: None,
+                },
+                routing: &self.settings.config.routing,
+                carry: &mut NoCarry,
+            };
+            Ok(write.append(&task.id, taken.into(), writer, None)?)
         })
     }
 

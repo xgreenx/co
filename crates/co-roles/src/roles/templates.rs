@@ -57,7 +57,7 @@ impl Part {
     /// How the member reads its role card.
     pub const READ: Part = Part {
         path: "card/read.md",
-        blanks: &["co", "pin", "name", "role", "how"],
+        blanks: &["card", "co", "pin", "name", "role", "how"],
     };
     /// Where a review's verdict goes.
     pub const REVIEW: Part = Part {

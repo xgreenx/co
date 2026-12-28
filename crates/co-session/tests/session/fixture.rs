@@ -80,7 +80,7 @@ impl Line {
     }
 
     /// The time every fixture line carries.
-    const AT: &'static str = "2026-11-02T00:45:29.519Z";
+    pub(crate) const AT: &'static str = "2026-11-02T00:45:29.519Z";
 
     fn entry(kind: &'static str, uuid: &str) -> Self {
         Self {

@@ -19,6 +19,7 @@ mod leave;
 mod link;
 mod look;
 mod merge;
+mod open;
 mod plan;
 mod propose;
 mod push;
@@ -53,6 +54,7 @@ use clap::Subcommand;
 use co_core::{
     Decision,
     MANAGER,
+    NamesChange,
     PullRequestRef,
     Refusal,
     TEAM_LEAD,
@@ -138,6 +140,7 @@ pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
+pub use open::OpenArgs;
 pub use plan::PlanArgs;
 pub use propose::ProposeArgs;
 pub use push::{
@@ -176,12 +179,14 @@ use crate::{
 };
 
 handed! {
-    /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
-    /// task actions, each variant a command of its own level.
+    /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `change`, `pr`, `block` and
+    /// `resolve`: task actions, each variant a command of its own level.
     pub enum CompanyArgs {
         #[command(flatten)]
         Forward(ForwardArgs),
         Verdict(VerdictArgs),
+        #[command(subcommand)]
+        Change(ChangeArgs),
         #[command(subcommand)]
         Pr(PrArgs),
         Block(BlockArgs),
@@ -223,6 +228,14 @@ handed! {
         Plan(PlanArgs),
         Route(RouteArgs),
         Step(StepArgs),
+    }
+}
+
+handed! {
+    /// A change of a task: a branch that its reviewers read, by its number.
+    pub enum ChangeArgs {
+        Open(OpenArgs),
+        Take(SeatArgs),
     }
 }
 
@@ -586,7 +599,7 @@ impl Post<'_, '_> {
         &mut self,
         co: &mut Company<'_>,
         task: &TaskId,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         named: Vec<OpenRow>,
     ) -> Result<(), Refusal> {
         if named.is_empty() {
@@ -626,12 +639,15 @@ impl Post<'_, '_> {
         &mut self,
         co: &mut Company<'_>,
         task: &TaskId,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
-        self.out
-            .print(format_args!("{}", RowLine { task, pr, row }))?;
+        self.out.print(RowLine {
+            task,
+            change: &pr.name(),
+            row,
+        })?;
         if let RowOfPr::Taken(taken) = row {
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
@@ -687,7 +703,7 @@ impl Post<'_, '_> {
     fn routed(
         &mut self,
         task: &Task,
-        url: &PullRequestRef,
+        url: &impl NamesChange,
         linker: &str,
     ) -> Result<(), Refusal> {
         let Some(route) = &task.route else {

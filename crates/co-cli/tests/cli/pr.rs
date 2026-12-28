@@ -45,6 +45,7 @@ use co_core::{
     ChangeName,
     Created,
     Home,
+    NamesChange as _,
     PrLinked,
     PrRow,
     PrSettled,
@@ -2258,4 +2259,80 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
+}
+
+/// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
+/// Breaks: take an approve at another commit than its head; ask GitHub for a number; or link the request beside the change.
+#[test]
+fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    let first = checkout.commit("b.txt", "two\n");
+    case.gh(&first, &"b".repeat(40));
+    let text = case.tools.path().join("text.md");
+    fs::write(&text, "The brakes hold on a wet road.\n").expect("the text");
+    let text = text.display().to_string();
+    let open = || {
+        let words = ["change", "open", &case.task, "--body-file", &text];
+        case.co("developer", &words, &at)
+    };
+
+    let ran = open();
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let named = format!("C-0001 is branch {BRANCH} at {}.\n", &first[..7]);
+    assert!(ran.out.starts_with(&named), "{}", ran.out);
+    assert!(ran.out.contains("It needs the approve of: "), "{}", ran.out);
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let judge = |sha: &str, given: &[&str]| {
+        let words = ["verdict", &case.task, "C-0001", "--sha", sha];
+        case.co("team-lead", &[&words[..], given].concat(), &at)
+    };
+    let approve = |sha: &str| judge(sha, &["--findings", &review]);
+    let untyped = judge(&first, &["approve"]);
+    let from = at.run(&["rev-parse", "main"]);
+    let shows = format!(
+        "(`git diff {}...{}` prints the change)",
+        &from[..7],
+        &first[..7]
+    );
+    assert!(untyped.err.contains(&shows), "{}", untyped.err);
+    let ran = approve(&first);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let second = checkout.commit("b.txt", "three\n");
+    let ran = open();
+    let moved = format!(
+        "C-0001, branch {BRANCH}, stands at {} now, no longer at {}: it is read again there.\n",
+        &second[..7],
+        &first[..7]
+    );
+    assert!(ran.out.starts_with(&moved), "{}\n{}", ran.out, ran.err);
+    let old = approve(&first);
+    assert_eq!(old.code, Some(1), "{}", old.out);
+    assert!(old.err.contains(&second[..7]), "{}", old.err);
+    let ran = approve(&second);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    assert_eq!(case.gh_calls(), Vec::<String>::new());
+
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&second, &"b".repeat(40), &ours);
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let shown = format!("{NEW} shows C-0001 from now on: ");
+    assert!(ran.out.starts_with(&shown), "{}", ran.out);
+    let task = case.task();
+    let decided = task.thread(&pull(NEW).subject());
+    let decided: Vec<_> = decided.iter().filter_map(|entry| entry.verdict()).collect();
+    assert_eq!(decided.len(), 2);
 }

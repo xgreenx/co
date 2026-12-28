@@ -23,11 +23,15 @@ use co_core::{
     At,
     Body,
     Build,
+    ChangeName,
+    ChangeOpened,
+    ChangeShown,
     Config,
     Decision,
     Fix,
     Group,
     Left,
+    Message,
     PrLinked,
     PrMends,
     PrOutside,
@@ -41,6 +45,7 @@ use co_core::{
     ScopePlaces,
     StaffLimits,
     StaffRow,
+    Subject,
     Tags,
     Trigger,
     Verdict,
@@ -408,6 +413,35 @@ impl Seats {
         self.write(by, verdict);
     }
 
+    /// The author opens the branch `brakes` as the change `C-0001`, which stands at `head` and needs an architect
+    /// beside the developer and the team lead that every change needs.
+    fn opens(&self, head: &str) {
+        let change = "C-0001".parse().unwrap();
+        self.write(
+            AUTHOR,
+            ChangeOpened {
+                change,
+                repo: pull(URL).repo,
+                branch: "brakes".to_owned(),
+                base: commit_id("b"),
+                head: commit_id(head),
+            },
+        );
+        let required: Vec<Group> = ["architect", "developer", "team-lead"]
+            .map(|role| vec![role.to_owned()])
+            .into();
+        self.write(
+            AUTHOR,
+            Message {
+                subject: Subject::Change(change),
+                sha: commit_id(head),
+                role: "developer".into(),
+                required: required.into(),
+                name: name(AUTHOR),
+            },
+        );
+    }
+
     /// The request is the design of a row, which calls an architect and a developer.
     pub(crate) fn calls_designers(&self) {
         for role in ["architect", "developer"] {
@@ -437,14 +471,18 @@ impl Seats {
 
     /// `member` takes the seat of `url`, or the oldest.
     pub(crate) fn take(&self, member: &str, url: Option<&str>) -> Result<String, String> {
-        let taken =
-            Answer::<TakeRoute>::answer(&self.takes(), &asking(member), url.map(pull));
+        let taken = Answer::<TakeRoute>::answer(
+            &self.takes(),
+            &asking(member),
+            url.map(|name| name.parse().unwrap()),
+        );
         taken.map_err(|refusal| refusal.to_string())
     }
 
     /// Since when `member` has the review.
     fn reading(&self, member: &str) -> Option<At> {
-        Answer::<ReadingRoute>::answer(&self.takes(), &asking(member), pull(URL)).unwrap()
+        Answer::<ReadingRoute>::answer(&self.takes(), &asking(member), pull(URL).into())
+            .unwrap()
     }
 
     /// What `member` hears as its turn ends.
@@ -617,6 +655,68 @@ fn a_ready_request_opens_every_seat_of_its_route_at_once() {
     assert_eq!(
         [ARCHITECT, FIRST, LEAD].map(|member| seats.open(member)),
         [0; 3]
+    );
+}
+
+/// A change has reviewers before any request shows it, and the same seats under both names once one does. Breaks: follow
+/// the requests alone; read the groups from the files, which only its author's checkout has; or show the seats under
+/// the link alone.
+#[test]
+fn a_change_that_no_request_shows_calls_its_reviewers() {
+    let mut seats = Seats::of(DRAFT);
+    seats.opens(HEAD);
+    let calls = seats.turn();
+    let to: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST, LEAD]);
+    for (_, text) in &calls {
+        assert!(text.starts_with("C-0001 waits for a review as "), "{text}");
+        assert!(
+            text.contains("`co change take C-0001` makes it yours"),
+            "{text}"
+        );
+    }
+    let ask = seats.take(FIRST, Some("C-0001")).unwrap();
+    let (branch, repo) = ("`brakes`", pull(URL).repo);
+    let shown = format!("branch {branch} of {repo}: `git diff b000000...aaaaaaa`");
+    assert!(ask.contains(&shown), "{ask}");
+    assert!(ask.contains("`co verdict T-0001 C-0001 --sha"), "{ask}");
+
+    let approve = Verdict {
+        subject: Subject::Change("C-0001".parse().unwrap()),
+        name: name(FIRST),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    seats.write(FIRST, approve);
+    seats.turn();
+    let number: ChangeName = "C-0001".parse().unwrap();
+    let groups = |seats: &Seats| {
+        let followed = seats.duty.board.seats(&number).unwrap();
+        let open = followed.seats.into_iter();
+        open.map(|seat| seat.group.join(" ")).collect::<Vec<_>>()
+    };
+    assert_eq!(groups(&seats), ["architect", "team-lead"]);
+    assert_eq!(seats.open(FIRST), 0, "its verdict ends the ask");
+    seats.opens(NEXT);
+    assert_eq!(
+        seats.called(),
+        [FIRST],
+        "it stands at a commit it did not read"
+    );
+    assert_eq!(groups(&seats), ["architect", "developer", "team-lead"]);
+
+    let shown = ChangeShown {
+        change: "C-0001".parse().unwrap(),
+        url: pull(URL),
+    };
+    seats.write(AUTHOR, shown);
+    seats.github(READY);
+    seats.turn();
+    let board = &seats.duty.board;
+    assert_eq!(board.seats(&pull(URL)), board.seats(&number));
+    assert_eq!(
+        groups(&seats),
+        ["team-lead"],
+        "at the commit that was approved"
     );
 }
 

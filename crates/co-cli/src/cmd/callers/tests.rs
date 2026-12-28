@@ -5,7 +5,6 @@ use std::fmt;
 use clap::Args;
 use co_callers::{
     Affected,
-    Asked,
     Picked,
 };
 use co_core::{
@@ -14,32 +13,28 @@ use co_core::{
     System,
 };
 
-use super::Here;
+use super::followed::Change;
 use crate::Context;
 
-/// `co callers tests [<head>]`
+/// `co callers tests [<head or link>]`
 #[derive(Debug, Args)]
 pub struct TestsArgs {
-    /// The change's last commit.
+    /// The change's last commit, or the link of a pull request, which is read in any folder.
     #[arg(default_value = "HEAD")]
-    head: String,
+    of: Change,
 }
 
 impl TestsArgs {
     pub(crate) fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
-        let (base, head) = here.ends(&self.head, None)?;
-        let asked = Asked {
-            clone: &here.clone,
-            base,
-            head,
-        };
-        for shelf in here.shelves(ctx)? {
-            if let Some(affected) = shelf.affected(&asked, &System::default())? {
+        let followed = self.of.followed(None, ctx)?;
+        for shelf in &followed.shelves {
+            if let Some(affected) =
+                shelf.affected(&followed.asked(), &System::default())?
+            {
                 return Ok(Told(&affected).to_string());
             }
         }
-        Err(here.no_index(&asked.head, ctx)?)
+        Err(followed.no_index()?)
     }
 }
 

@@ -3,6 +3,7 @@
 
 use co_core::{
     MANAGER,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     SECURITY_AUDITOR,
@@ -149,7 +150,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }) = &reviewer
         {
             let read = Since {
-                pr: &pr.reference,
+                pr: &pr.reference.name(),
                 member,
                 role,
                 head: &pr.head_sha,

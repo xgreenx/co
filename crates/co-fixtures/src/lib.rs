@@ -60,7 +60,10 @@ pub use names::{
     member_name,
 };
 #[cfg(feature = "test-helpers")]
-pub use prepared::Prepared;
+pub use prepared::{
+    Folder,
+    Prepared,
+};
 #[cfg(feature = "test-helpers")]
 pub use program::Program;
 #[cfg(feature = "test-helpers")]

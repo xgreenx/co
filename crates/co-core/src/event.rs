@@ -51,7 +51,10 @@ use crate::{
         WordId,
     },
     scope::ScopePlaces,
-    sha::Sha,
+    sha::{
+        Sha,
+        ShortSha as _,
+    },
     subject::{
         ChangeName,
         PullRequestRef,
@@ -258,6 +261,9 @@ pub struct Taken {
     /// The repos the row names.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// The owner's word that put the member there; none for a take of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
     /// What the member said with the take, where it was asked.
     #[serde(flatten)]
     pub said: TakeSaid,
@@ -860,6 +866,17 @@ pub struct ChangeOpened {
     pub base: Sha,
     /// Its newest commit.
     pub head: Sha,
+}
+
+impl ChangeOpened {
+    /// The command that shows what it changes, in a clone of its repository.
+    pub fn diff(&self) -> String {
+        format!(
+            "git diff {}...{}",
+            self.base.short_sha(),
+            self.head.short_sha()
+        )
+    }
 }
 
 /// A numbered change has a pull request, whose link is its second name from now on.
