@@ -32,7 +32,7 @@ fn stays(text: &str) -> Option<Stays> {
 fn plain_words_and_what_a_look_up_showed_leave() {
     for text in [
         "A refund takes 3.5 days, e.g. from Monday to Thursday.",
-        "Version 1.4.2 is on testnet, i.e. not on mainnet yet.",
+        "Version 1.4.2 is on staging, i.e. not on production yet.",
         "Unconstitutionally long words are no address.",
         "Refunds are made in src/pay.rs, line 12.",
         "It goes to 0x52908400098527886e0f7030069857d2e4169ee7.",

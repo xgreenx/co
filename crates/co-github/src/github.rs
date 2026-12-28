@@ -222,8 +222,6 @@ pub trait GitHub: Sync {
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
-    /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>>;
     /// The text of each file of `paths` at a ref, by its path; None where the ref's commit has no such file.
