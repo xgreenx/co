@@ -38,8 +38,9 @@ impl Command for PassArgs {
         QueueCheck::Forward
     }
 
+    /// Its pull request; one for a change waits on each unread message.
     fn about(&self) -> Option<About> {
-        Some(About::requests(self.change.pull_request()))
+        self.change.pull_request().map(|pr| About::requests([pr]))
     }
 
     fn run(
