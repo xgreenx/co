@@ -203,21 +203,55 @@ fn a_test_is_red_that_fails_again_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: wait for a result of a test that is marked `ignore`; or take a program for passed that ran none.
+/// What a real test program says of three tests, one of them ignored, with all others passed and with one failed.
+const IGNORES: [&str; 2] = [
+    r"
+running 3 tests
+test sandbox::c ... ignored, takes minutes
+test sandbox::a ... ok
+test sandbox::b ... ok
+
+test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.00s
+",
+    r"
+running 3 tests
+test sandbox::c ... ignored, takes minutes
+test sandbox::b ... ok
+test sandbox::a ... FAILED
+
+failures:
+
+---- sandbox::a stdout ----
+Error: no
+
+
+failures:
+    sandbox::a
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.00s
+",
+];
+
+/// Breaks: wait for a result of a test that is marked `ignore`; tell nothing of one that failed beside it; or take a program
+/// for passed that ran none.
 #[test]
 fn an_ignored_test_is_not_waited_for() -> Outcome {
-    let tests = ["sandbox::a", "sandbox::b"];
-    let ends = |ran: usize, ignored: usize| {
-        format!(
-            "printf '\\ntest result: ok. {ran} passed; 0 failed; {ignored} ignored; 0 measured\\n'"
-        )
-    };
-    let results = Place::new()?.run(&tests, &ends(1, 1))??;
+    let tests = ["sandbox::a", "sandbox::b", "sandbox::c"];
+    let [passes, fails] = IGNORES.map(|said| format!("cat <<'END'\n{said}END\n"));
+    let results = Place::new()?.run(&tests, &passes)??;
     assert!(
         results.red.is_empty() && results.left.is_empty(),
         "{results:?}"
     );
-    let none = Place::new()?.run(&tests, &ends(0, 2))?;
+
+    let does = format!("if [ $# = 1 ]; then {FAILS}; fi\n{fails}exit 101");
+    let results = Place::new()?.run(&tests, &does)??;
+    let red: Vec<&String> = results.red.iter().collect();
+    assert_eq!(red, ["shop all sandbox::a"]);
+    assert!(results.left.is_empty(), "{results:?}");
+
+    let none = "printf '\\ntest result: ok. 0 passed; 0 failed; 3 ignored\\n'";
+    let none = Place::new()?.run(&tests, none)?;
     assert!(
         matches!(none, Err(SuiteError::Unfinished { .. })),
         "{none:?}"
