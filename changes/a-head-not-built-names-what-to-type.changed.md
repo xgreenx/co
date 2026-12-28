@@ -1,0 +1,1 @@
+- **`co callers of` and `traces` name the command to type again** where the head of a request has no index yet.

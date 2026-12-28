@@ -200,14 +200,15 @@ impl Followed {
         }
     }
 
-    /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one.
-    pub(crate) fn no_index(&self) -> Result<Refusal, Refusal> {
+    /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, and `again`, the command
+    /// that answers once the daemon builds it.
+    pub(crate) fn no_index(&self, again: &str) -> Result<Refusal, Refusal> {
         let why = match self.daemon.why(&self.head)? {
             Some(Why::NoCode) => {
                 return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
             }
             Some(why) => why.to_string(),
-            None => NOT_YET.to_owned(),
+            None => format!("{NOT_YET}: ask again then, `{again}`"),
         };
         Ok(Refusal::new(format!(
             "co callers: no call paths at {}: {why}",
