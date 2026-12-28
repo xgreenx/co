@@ -1519,7 +1519,8 @@ fn a_build_of_a_head_that_is_gone_keeps_no_time_back() {
     }
 }
 
-/// Breaks, each in turn: have the main branches join the line by name; keep a repository in it that is followed no more.
+/// Breaks, each in turn: build the main branches by name; one that is followed no more; or first the one whose last build is
+/// the longest ago, which is where nobody works.
 #[test]
 fn main_branches_go_by_the_last_push_to_a_request() {
     let two = Two::new();
@@ -1536,7 +1537,7 @@ fn main_branches_go_by_the_last_push_to_a_request() {
             .expect("a pass");
     };
     let repos = || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
-    pass(vec![two.draft.clone(), theirs], 2);
+    pass(vec![two.draft.clone(), theirs.clone()], 2);
     assert_eq!(repos(), ["p/q", "a/b"]);
 
     let origin = two.desk.state.path().join("origin/p/q.git");
@@ -1544,6 +1545,16 @@ fn main_branches_go_by_the_last_push_to_a_request() {
     origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
     pass(vec![two.draft.clone()], 200);
     assert_eq!(repos(), ["p/q", "a/b"]);
+
+    let origin = two.desk.state.path().join("origin/a/b.git");
+    let trunk = Desk::head(&origin, 6);
+    origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+    let busy = UnderReview {
+        pushed: Some(Desk::at(300)),
+        ..two.draft.clone()
+    };
+    pass(vec![busy, theirs], 400);
+    assert_eq!(repos(), ["p/q", "a/b", "a/b", "p/q"]);
 }
 
 /// Break: look for requests at the start of a pass alone.
