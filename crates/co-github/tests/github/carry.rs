@@ -65,6 +65,7 @@ use co_github::{
     FileDiff,
     GitHub as _,
     GitHubError,
+    Hooks,
     KeptCarry,
     Known,
     Lent,
@@ -1970,6 +1971,34 @@ mod announced {
         );
         kept.at(FRESH + STANDS);
         assert_eq!(kept.based_on("f"), (true, 3));
+    }
+
+    /// Breaks: ask for each repository's own event though the App tells of its account; take an event of the App for one
+    /// about an account that it is not on; or forget with the events which accounts it is on.
+    #[test]
+    fn an_event_of_the_app_tells_of_each_repository_of_its_accounts() {
+        let owner = repo(REPO).owner().to_uppercase();
+        let elsewhere = "elsewhere".to_owned();
+        for (accounts, reads) in [
+            (vec![owner, elsewhere.clone()], [1, 1, 2, 2]),
+            (vec![elsewhere], [1, 2, 3, 4]),
+        ] {
+            let cache = TempDir::new().expect("a folder");
+            let mut kept = Kept::of(one_pr(), &cache);
+            kept.carry = kept.carry.told_by(Hooks::of(&accounts));
+            let hears = || kept.carry.hear(&repo("elsewhere/shop"), News::Other);
+            let read = |minute| {
+                kept.at(minute * FRESH);
+                kept.based_on("f").1
+            };
+            hears();
+            let mut asked = vec![read(0), read(1)];
+            kept.carry.missed();
+            asked.push(read(2));
+            hears();
+            asked.push(read(3));
+            assert_eq!(asked, reads, "{accounts:?}");
+        }
     }
 
     /// Break: let `Announced::moved` or `Announced::contradicts` be false.

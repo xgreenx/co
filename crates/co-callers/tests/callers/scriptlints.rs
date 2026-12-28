@@ -306,6 +306,49 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
     Ok(())
 }
 
+/// Breaks: say that a test, or a library's contract, was not read, which no lint asks about; or say nothing of a contract of
+/// the repository's own.
+#[test]
+fn of_the_contracts_not_read_only_a_deployed_one_is_named() -> Outcome {
+    let contracts = ["lib/x/Lamp.sol", "src/Lamp.sol", "test/Lamp.t.sol"];
+    let mut files = vec![("package.json", "{}"), ("a.ts", "1\n")];
+    files.extend(contracts.map(|file| (file, "contract Lamp {}\n")));
+    let station = Station::of(&files)?;
+    let place =
+        Place::that_writes("{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}")?;
+    let before = station.scripts_at(&station.commit()?, place.path())?;
+    for file in contracts {
+        fs::write(
+            station.code().join(file),
+            "contract Lamp { uint256 lit; }\n",
+        )?;
+    }
+    let after = station.scripts_at(&station.commit()?, place.path())?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/post".parse()?);
+    shelf.keep(&before, None)?;
+    shelf.keep(&after, None)?;
+    let asked = Asked {
+        clone: station.code(),
+        base: before.commit().clone(),
+        head: after.commit().clone(),
+    };
+    let brought = |file: &str| -> Outcome<Vec<String>> {
+        let touched = BTreeSet::from([file]);
+        match shelf.brings(&asked, &touched, &System::default())? {
+            Brought::Looked { unread, .. } => Ok(unread),
+            other => Err(format!("{other:?}").into()),
+        }
+    };
+    let named = contracts
+        .map(brought)
+        .into_iter()
+        .collect::<Outcome<Vec<_>>>()?;
+    assert_eq!(named, [vec![], vec!["src/Lamp.sol".to_owned()], vec![]]);
+    Ok(())
+}
+
 /// The version before had no lint for the place, which stands at both ends of a change. Breaks: compare a head that one version
 /// read with a base that another one did, so that the change brings what only the lints brought; or say for good that there is
 /// nothing to compare with.

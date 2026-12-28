@@ -18,6 +18,7 @@ use co_github::{
     Carry,
     Ci,
     Gh,
+    Hooks,
     KeptCarry,
     Known,
 };
@@ -225,9 +226,9 @@ fn runs_that_ended() -> String {
         .replace("createdAt", "startedAt")
 }
 
-/// Checks that ended stand for an hour where the events of the repository's checks come: the next change is announced.
+/// Checks that ended stand for an hour where the events of the repository's checks come, commit statuses too.
 /// Breaks: read them every five minutes there too; or let them stand so long where no event came or none of a check, while
-/// one runs, while a workflow has yet to list its own, or beside a commit status.
+/// one runs, or while a workflow has yet to list its own.
 #[test]
 fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
     let runs = runs_that_ended();
@@ -247,13 +248,51 @@ fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
         ("no event", &runs, None, short),
         ("one runs", RUNNING, Some(Kind::CheckSuite), short),
         ("one waits", &waits, Some(Kind::CheckSuite), short),
-        ("a status", ENDED, Some(Kind::CheckSuite), short),
+        ("a status", ENDED, Some(Kind::CheckSuite), long),
     ] {
         let asked = Asked::of(&[told; 3].map(Answer::ok));
         if let Some(kind) = heard {
             asked.hears(kind, false);
         }
         assert_eq!([0, 6, 61].map(|at| asked.reads_at(at)), reads, "{what}");
+    }
+}
+
+/// Break: wait for an event of each repository though the App tells of its account.
+#[test]
+fn an_event_of_the_app_has_the_checks_of_its_accounts_stand_for_an_hour() {
+    let runs = runs_that_ended();
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    let elsewhere = "elsewhere".to_owned();
+    for (accounts, reads) in [
+        (
+            vec![pr.repo.owner().to_owned(), elsewhere.clone()],
+            [1, 1, 2],
+        ),
+        (vec![elsewhere], [1, 2, 3]),
+    ] {
+        let script = ScriptedGh::new(&[runs.as_str(); 3].map(Answer::ok));
+        let room = Arc::new(Room::opening());
+        let checks = HeadChecks::of(Arc::new(script.gh()), Arc::clone(&room));
+        let asked = Asked {
+            script,
+            checks: Arc::new(checks.told_by(Hooks::of(&accounts))),
+            room,
+        };
+        asked.checks.hear(&GitHubEvent {
+            kind: Kind::CheckSuite,
+            ..GitHubEvent::merged(
+                &"https://github.com/elsewhere/shop/pull/3"
+                    .parse()
+                    .expect("a PR link"),
+                &HEAD.parse().expect("a sha"),
+            )
+        });
+        assert_eq!(
+            [0, 6, 61].map(|at| asked.reads_at(at)),
+            reads,
+            "{accounts:?}"
+        );
     }
 }
 
