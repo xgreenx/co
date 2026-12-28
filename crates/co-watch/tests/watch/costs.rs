@@ -583,6 +583,7 @@ impl Company {
             github: &*self.github,
             files: &KeptFiles::default(),
             checks: &|prs| self.github.checks(prs),
+            follows: &|_, _| false,
             named: BTreeSet::new(),
             now: NOW.parse().unwrap(),
         };

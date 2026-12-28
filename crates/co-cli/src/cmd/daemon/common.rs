@@ -292,7 +292,9 @@ impl<'d> Common<'d> {
         };
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
-        let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let checks = HeadChecks::of(github.clone(), Arc::clone(&room))
+            .told_by(daemon.parts.hooks());
+        let checks = Arc::new(checks);
         let queue = Runs::home(&daemon.home)
             .inspect_err(|error| {
                 tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");

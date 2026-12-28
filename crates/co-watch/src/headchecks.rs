@@ -25,6 +25,8 @@ use co_github::{
     Ci,
     GitHub,
     GitHubError,
+    Hook,
+    Hooks,
     Outcome,
     STANDS,
     Unread,
@@ -58,8 +60,9 @@ pub struct HeadChecks<G> {
     github: Arc<G>,
     room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
-    /// The repositories whose events of checks come here.
-    heard: Mutex<HashSet<Repo>>,
+    hooks: Hooks,
+    /// The webhooks by which events of checks came here.
+    heard: Mutex<HashSet<Hook>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
 }
@@ -89,7 +92,7 @@ struct Kept {
     stands: Stands,
     /// What GitHub last answered, and when it was asked; it stays when an event moves the PR.
     told: Option<(Box<Ci>, Timestamp)>,
-    /// Whether an event of a check of its repository came here before that.
+    /// Whether the webhook that tells of its repository had brought an event of a check before that.
     followed: bool,
 }
 
@@ -148,9 +151,15 @@ impl<G> HeadChecks<G> {
             github,
             room,
             kept: Mutex::default(),
+            hooks: Hooks::default(),
             heard: Mutex::default(),
             reading: Mutex::default(),
         }
+    }
+
+    /// The same, told of the repositories by `hooks`.
+    pub fn told_by(self, hooks: Hooks) -> HeadChecks<G> {
+        HeadChecks { hooks, ..self }
     }
 
     /// The GitHub they are read from.
@@ -179,7 +188,8 @@ impl<G> HeadChecks<G> {
             return Vec::new();
         }
         if event.kind != Kind::PullRequest {
-            self.heard.lock().whole().insert(event.repo.clone());
+            let hook = self.hooks.telling_of(&event.repo);
+            self.heard.lock().whole().insert(hook);
         }
         let head = event.head.as_ref();
         let mut kept = self.kept.lock().whole();
@@ -299,7 +309,7 @@ impl<G: GitHub> HeadChecks<G> {
                 found.insert(pr.clone(), ci.clone());
             } else {
                 one.stands = Stands::Reading;
-                one.followed = heard.contains(&pr.repo);
+                one.followed = heard.contains(&self.hooks.telling_of(&pr.repo));
                 due.push(pr.clone());
             }
         }

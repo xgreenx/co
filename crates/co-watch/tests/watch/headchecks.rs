@@ -18,6 +18,7 @@ use co_github::{
     Carry,
     Ci,
     Gh,
+    Hooks,
     KeptCarry,
     Known,
 };
@@ -254,6 +255,44 @@ fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
             asked.hears(kind, false);
         }
         assert_eq!([0, 6, 61].map(|at| asked.reads_at(at)), reads, "{what}");
+    }
+}
+
+/// Break: wait for an event of each repository though the App tells of its account.
+#[test]
+fn an_event_of_the_app_has_the_checks_of_its_accounts_stand_for_an_hour() {
+    let runs = runs_that_ended();
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    let elsewhere = "elsewhere".to_owned();
+    for (accounts, reads) in [
+        (
+            vec![pr.repo.owner().to_owned(), elsewhere.clone()],
+            [1, 1, 2],
+        ),
+        (vec![elsewhere], [1, 2, 3]),
+    ] {
+        let script = ScriptedGh::new(&[runs.as_str(); 3].map(Answer::ok));
+        let room = Arc::new(Room::opening());
+        let checks = HeadChecks::of(Arc::new(script.gh()), Arc::clone(&room));
+        let asked = Asked {
+            script,
+            checks: Arc::new(checks.told_by(Hooks::of(&accounts))),
+            room,
+        };
+        asked.checks.hear(&GitHubEvent {
+            kind: Kind::CheckSuite,
+            ..GitHubEvent::merged(
+                &"https://github.com/elsewhere/shop/pull/3"
+                    .parse()
+                    .expect("a PR link"),
+                &HEAD.parse().expect("a sha"),
+            )
+        });
+        assert_eq!(
+            [0, 6, 61].map(|at| asked.reads_at(at)),
+            reads,
+            "{accounts:?}"
+        );
     }
 }
 

@@ -100,8 +100,8 @@ use crate::{
     prs::Hears,
 };
 
-/// How long what GitHub told stands without an event: a sample that repairs a notice it did not deliver, which nothing
-/// announces.
+/// How long what GitHub told stands without an event where not each change is announced: a sample that repairs a notice it
+/// did not deliver. Where each is, [`KeptCarry::follows`] tells how long.
 pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
 /// that failed.
@@ -284,14 +284,38 @@ pub struct Standing {
 #[derive(Clone, Debug)]
 struct Kept<T> {
     told: T,
+    /// When it was known to be so: when GitHub was asked, or at a later look, before which each change would have come
+    /// here as an event.
     read: Timestamp,
+    /// When GitHub was asked.
+    asked: Timestamp,
 }
 
 impl<T> Kept<T> {
+    /// What GitHub `told`, asked `at` that moment.
+    fn asked(told: T, at: Timestamp) -> Kept<T> {
+        Kept {
+            told,
+            read: at,
+            asked: at,
+        }
+    }
+
     /// Whether it is younger than `long` at `now`.
     fn within(&self, long: Duration, now: Timestamp) -> bool {
         now.duration_since(self.read).unsigned_abs() < long
     }
+}
+
+/// What the events since the last look tell of an answer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// One may have moved it.
+    Moved,
+    /// None did, and not each change of it is announced.
+    Nothing,
+    /// None did, and each change of it is announced where the repository's events come here.
+    Same,
 }
 
 impl Kept<MergeState> {
@@ -338,10 +362,7 @@ impl Standing {
 
     /// The checks with when they were read.
     fn kept_ci(&self) -> Option<Kept<Ci>> {
-        Some(Kept {
-            told: self.ci.clone()?,
-            read: self.ci_read?,
-        })
+        Some(Kept::asked(self.ci.clone()?, self.ci_read?))
     }
 
     /// The path of each file it changes at its head, and the old path of each it renames; none where they are not read
@@ -425,6 +446,8 @@ pub struct Outside<'r> {
     pub files: &'r KeptFiles,
     /// The checks at each request's head.
     pub checks: &'r dyn Fn(&[PullRequestRef]) -> ReadChecks,
+    /// Whether an answer about a repository that was asked for this long ago stands until an event moves it.
+    pub follows: &'r dyn Fn(&Repo, Duration) -> bool,
     /// The requests to read beside those of the open tasks.
     pub named: BTreeSet<PullRequestRef>,
     /// The moment.
@@ -735,10 +758,12 @@ impl Look<'_> {
             prs,
             Standing::kept_ci,
             |pr, kept| {
-                moved.checks_moved(pr, &kept.told)
+                let moved = moved.checks_moved(pr, &kept.told)
                     || reviewed_at
                         .get(pr)
-                        .is_some_and(|sha| **sha != kept.told.head)
+                        .is_some_and(|sha| **sha != kept.told.head);
+                // Whoever reads them keeps them for as long as they stand.
+                if moved { Heard::Moved } else { Heard::Nothing }
             },
             |due| (outside.checks)(due),
         )
@@ -840,24 +865,35 @@ impl Look<'_> {
         }
     }
 
-    /// What `last` holds on each of `prs`, and what `read` answers on those it holds nothing of or that `moved` since. Once
+    /// What `last` holds on each of `prs`, and what `read` answers on those it holds nothing of or that moved since, by
+    /// `heard`. One that is the same is as new as this look while the repository's events come here. Once
     /// one is too old all of its account are read, so that they grow old together. One that the answer leaves out is
     /// untold; one that was not read stays as `last` has it, with its time.
     fn renewed<T: Clone>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
         last: impl Fn(&Standing) -> Option<Kept<T>>,
-        moved: impl Fn(&PullRequestRef, &Kept<T>) -> bool,
+        heard: impl Fn(&PullRequestRef, &Kept<T>) -> Heard,
         read: impl FnOnce(&[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
     ) -> ByPr<Kept<T>> {
         let (told, now) = (self.last, self.outside.now);
-        let held = |pr: &PullRequestRef| Some((pr.clone(), last(told.of(pr)?)?));
+        let follows = self.outside.follows;
+        let held = |pr: &PullRequestRef| {
+            let mut one = last(told.of(pr)?)?;
+            let age = now.duration_since(one.asked).unsigned_abs();
+            if heard(pr, &one) == Heard::Same && follows(&pr.repo, age) {
+                one.read = now;
+            }
+            Some((pr.clone(), one))
+        };
         let mut kept: ByPr<Kept<T>> = prs.iter().filter_map(held).collect();
         let old = kept.iter().filter(|(_, one)| !one.within(PERIOD, now));
         let old: BTreeSet<&str> = old.map(|(pr, _)| pr.repo.owner()).collect();
         let due = prs.iter().filter(|pr| {
             old.contains(pr.repo.owner())
-                || kept.get(*pr).is_none_or(|one| moved(pr, one))
+                || kept
+                    .get(*pr)
+                    .is_none_or(|one| heard(pr, one) == Heard::Moved)
         });
         let due: Vec<PullRequestRef> = due.cloned().collect();
         if !due.is_empty()
@@ -867,7 +903,7 @@ impl Look<'_> {
             kept.extend(
                 answer
                     .into_iter()
-                    .map(|(pr, told)| (pr, Kept { told, read: now })),
+                    .map(|(pr, told)| (pr, Kept::asked(told, now))),
             );
         }
         kept
@@ -898,10 +934,17 @@ impl Look<'_> {
             |standing| standing.state.clone(),
             |pr, state| {
                 let worked_out = state.working() && !state.within(SOON, outside.now);
-                worked_out
+                if worked_out
                     || moved.moves(pr, checks.get(pr))
                     || reviewed.contains(pr)
                     || pushed(pr)
+                {
+                    Heard::Moved
+                } else if !state.working() && checks.get(pr).is_some_and(Ci::announced) {
+                    Heard::Same
+                } else {
+                    Heard::Nothing
+                }
             },
             |due| outside.github.merge_states(due),
         )
@@ -916,7 +959,13 @@ impl Look<'_> {
         self.renewed(
             prs,
             |standing| standing.activity.clone(),
-            |pr, _| spoken.contains(pr),
+            |pr, _| {
+                if spoken.contains(pr) {
+                    Heard::Moved
+                } else {
+                    Heard::Same
+                }
+            },
             |due| {
                 Ok(outside
                     .github
@@ -1109,6 +1158,7 @@ impl OpenRequests {
             github: &*looks.github,
             files,
             checks: &*looks.checks,
+            follows: &|repo, age| looks.carry.follows(repo, age),
             named: self.room.read(Self::named),
             now: looks.store.now(),
         };

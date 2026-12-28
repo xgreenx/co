@@ -55,6 +55,8 @@ mod told;
 
 use announced::Announced;
 pub use announced::{
+    Hook,
+    Hooks,
     News,
     STANDS,
 };
@@ -557,6 +559,12 @@ impl KeptCarry {
         self.second_look.now()
     }
 
+    /// The same, told of the repositories by `hooks`; no event came yet.
+    pub fn told_by(self, hooks: Hooks) -> KeptCarry {
+        *self.read.announced.enter() = Announced::by(hooks);
+        self
+    }
+
     /// The same, whose carries call a reviewer again as `second_look` says when each begins.
     pub fn looking(self, second_look: Live<SecondLook>) -> KeptCarry {
         KeptCarry {
@@ -616,9 +624,17 @@ impl KeptCarry {
         self.read.announced.enter().hear(repo, news, at);
     }
 
+    /// Whether an answer about `repo` that was asked for `age` ago stands until an event moves it: each since then came
+    /// here, and it is no older than [`STANDS`].
+    pub fn follows(&self, repo: &Repo, age: Duration) -> bool {
+        let now = (self.clock)();
+        now.checked_sub(age)
+            .is_some_and(|asked| self.read.announced.enter().follows(repo, asked, now))
+    }
+
     /// Forgets what the events told: some may not have come.
     pub fn missed(&self) {
-        *self.read.announced.enter() = Announced::default();
+        self.read.announced.enter().forget();
     }
 
     /// `read`'s answer, which reads what a pass goes on to ask, once in [`FRESH`] and none in between: whoever comes
