@@ -481,6 +481,7 @@ fn item(id: &str, ask: bool) -> Item {
             from,
             at,
             review: None,
+            left: Vec::new(),
         }
     } else {
         Item::Unread {
@@ -605,6 +606,7 @@ fn taken(id: &str, by: &str) -> TakenBy {
         id: id.parse().expect("an id"),
         by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        acts: Vec::new(),
     }
 }
 

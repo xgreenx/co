@@ -1407,6 +1407,7 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
             pr: pr.parse().expect("a pull request"),
             sender: format!("local_{key}"),
         }),
+        left: Vec::new(),
     }
 }
 
@@ -1420,6 +1421,7 @@ fn watcher_ask(id: &str) -> Item {
             pr: URL.parse().expect("a pull request"),
             sender: WATCHER.to_owned(),
         }),
+        left: Vec::new(),
     }
 }
 

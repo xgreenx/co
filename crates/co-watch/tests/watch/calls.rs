@@ -517,6 +517,7 @@ impl Seats {
             by: member.to_owned(),
             to: WATCHER.to_owned(),
             at: now,
+            acts: Vec::new(),
         };
         let ids: Vec<MessageId> = self.desk.room.read(|mailroom| {
             mailroom.inbox(member).queue().map(|sent| sent.id).collect()

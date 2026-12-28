@@ -85,6 +85,7 @@ fn a_queue_read_a_restart_cuts_after_its_ask_is_asked_again() {
         from: member_name("lead-2"),
         at: at(),
         review: None,
+        left: Vec::new(),
     }];
     let restart = daemon.serve(open.clone());
     let answer = ask::<OpenRoute>(&daemon.socket(), &(), DEADLINE)

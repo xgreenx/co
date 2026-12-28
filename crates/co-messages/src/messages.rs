@@ -27,6 +27,7 @@ use std::{
 
 use co_core::{
     At,
+    ChatTaskId,
     CompanySession,
     MANAGER,
     MemberName,
@@ -394,6 +395,16 @@ impl Sent {
     /// The owner's word it carries; none for any other sender's.
     pub fn word(&self) -> Option<WordId> {
         self.sender.parse().ok()
+    }
+
+    /// Whether somebody in a chat sent it.
+    pub fn is_from_chat(&self) -> bool {
+        self.sender.parse::<ChatTaskId>().is_ok()
+    }
+
+    /// Whether its sender, a member, waits for words back (`--ask`), which no other write of its reader's stands for.
+    pub fn wants_words(&self) -> bool {
+        self.asks_back && self.sender != WATCHER
     }
 
     /// Whether `member` may open it: its sender, or a member it went to.

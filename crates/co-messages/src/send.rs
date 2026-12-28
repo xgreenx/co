@@ -292,7 +292,9 @@ impl Sending {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
+            Kind::Ask | Kind::Question | Kind::Answer | Kind::Notice | Kind::Offer => {
+                None
+            }
         };
         let merge = ask.merge;
         let asked = merge.as_ref().map(|merge| merge.pr.clone());
@@ -300,7 +302,7 @@ impl Sending {
             .as_mut()
             .map(|resolves| mem::take(&mut resolves.files))
             .unwrap_or_default();
-        let asks_back = answer && matches!(ask.kind, Kind::Ask);
+        let asks_back = matches!(ask.kind, Kind::Question);
         let follows = resolves
             .as_ref()
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))

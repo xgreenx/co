@@ -14,6 +14,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
     CompanySession,
     FileStamp,
@@ -51,6 +52,7 @@ use crate::{
         OwnersBlocker,
     },
     msg::{
+        acted::Acts,
         awaited::Blockers,
         traffic::Works,
     },
@@ -278,6 +280,10 @@ impl Owing for KeptStaff {
             task.id.parse().map_err(unread)
         })
         .collect()
+    }
+
+    fn acts(&self, since: At) -> Result<Acts, Refusal> {
+        self.read(|index, _| Acts::since(index, since))
     }
 }
 

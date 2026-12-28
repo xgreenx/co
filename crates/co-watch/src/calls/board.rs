@@ -39,7 +39,6 @@ use co_messages::{
     answer::Answer,
     envelope::{
         Asking,
-        Kind,
         Outgoing,
         SendRoute,
         SentTo,
@@ -332,7 +331,7 @@ impl CalledSends {
     /// The draft whose review `ask` may ask of another than its author. Words alone don't tell an ask for a review from a
     /// report of one, so the message goes out and its sender is told.
     fn draft(&self, ask: &Outgoing) -> Result<Option<PullRequestRef>, Refusal> {
-        if ask.kind != Kind::Ask || ask.merge.is_some() || !REVIEW.is_match(&ask.text) {
+        if !ask.kind.asks() || ask.merge.is_some() || !REVIEW.is_match(&ask.text) {
             return Ok(None);
         }
         let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
@@ -356,7 +355,7 @@ impl CalledSends {
         asking: &Asking,
         ask: &Outgoing,
     ) -> Result<Option<Refusal>, Refusal> {
-        if ask.kind != Kind::Ask || ask.merge.is_some() {
+        if !ask.kind.asks() || ask.merge.is_some() {
             return Ok(None);
         }
         let Some(pr) = PullRequestRef::sole_link(&ask.text) else {

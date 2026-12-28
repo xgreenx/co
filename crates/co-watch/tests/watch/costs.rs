@@ -112,6 +112,7 @@ use co_store::{
     },
 };
 use co_watch::{
+    acted::Acted,
     approved::Approved,
     authorless::Authorless,
     calls::{
@@ -707,6 +708,13 @@ impl Company {
         }
     }
 
+    fn acted(&self) -> Acted {
+        Acted {
+            sends: self.desk.duties.sends.clone(),
+            staff: self.staff(),
+        }
+    }
+
     fn unbegun(&self) -> Unbegun<AtRest> {
         Unbegun {
             sends: self.desk.duties.sends.clone(),
@@ -969,6 +977,11 @@ fn the_gripes_duty_reads_no_task() {
 #[test]
 fn the_unjudged_notes_duty_reads_no_task() {
     holds(Company::unjudged);
+}
+
+#[test]
+fn the_acted_duty_reads_no_task_while_no_ask_is_open() {
+    holds(Company::acted);
 }
 
 #[test]

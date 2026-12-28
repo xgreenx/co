@@ -42,10 +42,13 @@ use co_messages::{
         Asking,
     },
     members::KeptStaff,
-    msg::taken::{
-        ByMember,
-        TakenBy,
-        Takers,
+    msg::{
+        acted::LeftOf,
+        taken::{
+            ByMember,
+            TakenBy,
+            Takers,
+        },
     },
     question::{
         RaisedRoute,
@@ -839,8 +842,8 @@ impl fmt::Display for Next {
             writeln!(f, "{question}")?;
         }
         for ask in &self.asks {
-            if let Item::Ask { id, from, .. } = ask {
-                writeln!(f, "ask: {id} from {from}, unanswered")?;
+            if let Item::Ask { id, from, left, .. } = ask {
+                writeln!(f, "ask: {id} from {from}, unanswered{}", LeftOf(left))?;
             }
         }
         for task in &self.learned {

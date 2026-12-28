@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+pub mod acted;
 pub mod alertwatch;
 pub mod alone;
 pub mod alsochanged;
