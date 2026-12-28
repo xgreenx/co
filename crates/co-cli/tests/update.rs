@@ -3011,10 +3011,10 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
 #[test]
 fn a_job_that_could_not_be_loaded_again_stays_loaded() {
     const WITHIN: &str = "CO_TEST_WITHIN";
-    if std::env::var_os(WITHIN).is_none() {
+    if env::var_os(WITHIN).is_none() {
         let ran = Command::new(co_core::SANDBOX)
             .args(["-p", "(version 1)(allow default)"])
-            .arg(std::env::current_exe().expect("this program"))
+            .arg(env::current_exe().expect("this program"))
             .args([
                 "--exact",
                 "a_job_that_could_not_be_loaded_again_stays_loaded",
