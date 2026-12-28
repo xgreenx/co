@@ -520,7 +520,7 @@ const isStep = (loop, node) => {
     while (above !== loop && !ast.isIterationStatement(above, false) && !ast.isSwitchStatement(above)) above = above.parent
     return above === loop
   }
-  if (all.some((one) => one.pos >= node.end && ends(one))) return true
+  if (all.some((one) => one.end >= node.end && ends(one))) return true
   const carried = all.filter((one) => ast.isBinaryExpression(one) && one.operatorToken.kind === SyntaxKind.EqualsToken).map((one) => means(one.left)?.id)
   const isInside = (symbol) => {
     for (let above = symbol.declarations?.[0]?.resolve(); above; above = above.parent) if (above === loop) return true

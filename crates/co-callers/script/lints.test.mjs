@@ -142,6 +142,7 @@ test('a loop that waits for no request is right as it is', () => {
 test('a loop whose next request hangs on the last answer is right as it is', () => {
   assert.equal(looped('    const own = await ask(id)\n    if (own.full) return\n'), 0)
   assert.equal(looped('    if ((await ask(id)).full) break\n'), 0)
+  assert.equal(looped('    if (id === 0) continue\n    return await ask(id)\n'), 0)
   assert.equal(looped('    const own = await ask(id, last)\n    last = own.next\n'), 0)
   assert.equal(looped('    if (id === 0) return\n    show(await ask(id))\n'), 1)
   assert.equal(looped('    const own = await ask(id)\n    for (const one of own) if (one) break\n'), 1)
