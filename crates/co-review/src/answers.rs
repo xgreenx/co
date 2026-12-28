@@ -865,8 +865,14 @@ impl AnswerLog {
                 point.questions.iter().map(stands).collect(),
             )
         });
-        // The ways have a number of their own, what the lints find is mended rather than answered, and each bond is asked.
-        let past = [SetName::ways(), SetName::lints(), SetName::bonds()];
+        // The ways have a number of their own, what the lints find is mended rather than answered, and each bond and each
+        // point of the owner is asked.
+        let past = [
+            SetName::ways(),
+            SetName::lints(),
+            SetName::bonds(),
+            SetName::points(),
+        ];
         let limited = asked
             .points
             .iter()

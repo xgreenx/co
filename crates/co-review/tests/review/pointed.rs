@@ -41,6 +41,7 @@ use crate::{
         ONE,
         Place,
     },
+    bonded::SET,
     fixture::Outcome,
     merge,
 };
@@ -237,6 +238,24 @@ fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     let done = format!("each question on {URL} is answered.\n");
     assert_eq!(case.link("developer", Some(&AS_ASKED[1..]))?, done);
     assert_eq!(case.held_back()?, "");
+    Ok(())
+}
+
+/// Break: count the points among the questions that a change is asked at one time, and neither the request nor its approve
+/// waits for them.
+#[test]
+fn no_limit_puts_a_point_off() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    let why = case.held_back()?;
+    let refused = case.approve("team-lead", &[])?;
+    for asked in ["Who calls it?", "P-0001.1", "P-0002.1"] {
+        assert!(why.contains(asked), "{asked}: {why}");
+    }
+    assert!(refused.starts_with("approve refused"), "{refused}");
+    assert!(refused.contains("P-0001.1"), "{refused}");
     Ok(())
 }
 
