@@ -288,6 +288,7 @@ impl Leaves {
                 StopKind::ForGood
                 | StopKind::Conflict
                 | StopKind::Rule
+                | StopKind::Veto { by_rule: true }
                 | StopKind::Denied
                 | StopKind::Draft
                 | StopKind::Lints
@@ -299,6 +300,7 @@ impl Leaves {
                     "a reviewer clears it"
                 }
                 StopKind::Company
+                | StopKind::Veto { by_rule: false }
                 | StopKind::Owners(_)
                 | StopKind::ToRead
                 | StopKind::Checks => "read it, then merge by hand or have it cleared",

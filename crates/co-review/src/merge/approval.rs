@@ -73,6 +73,22 @@ struct Given<'r> {
 }
 
 impl MergeRequest {
+    /// The refusal of [`Stop::refusal`], with the command that goes on where its merger only has to read.
+    fn asks_to_read(&self, stops: &[Stop], looked: Reading) -> Option<Refusal> {
+        let refusal = Stop::refusal(stops, &self.pr, looked)?;
+        if stops.iter().any(|stop| stop.kind.stands()) {
+            return Some(refusal);
+        }
+        let decision = self.decision.map(|id| format!(" --decision {id}"));
+        Some(Refusal::new(format!(
+            "{}\nThe whole command: `co pr merge {} --at {}{} --read {looked}`",
+            refusal.reason(),
+            self.pr,
+            self.sha,
+            decision.unwrap_or_default()
+        )))
+    }
+
     fn unapproved(&self, why: impl fmt::Display) -> Refusal {
         Refusal::new(format!(
             "{} is not approved from {OWNER}'s account: {why}.",
@@ -232,7 +248,7 @@ impl Company<'_, Store> {
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut stops = self.stops(github, request, &state)?;
         stops.retain(|stop| stop.kind != StopKind::Approval);
-        if let Some(refusal) = Stop::refusal(&stops, pr, Reading::from(state.at)) {
+        if let Some(refusal) = request.asks_to_read(&stops, state.at.into()) {
             return Err(refusal.into());
         }
         if let Some(stop) = stops.into_iter().next() {
@@ -265,8 +281,18 @@ impl Company<'_, Store> {
             None => None,
             Some(why) => Some(self.yes_over(request, pr, &why)?),
         };
-        if let Some(yes) = yes.as_ref().filter(|yes| !yes.links) {
-            return Err(no(format!("{} does not link it", yes.decision)));
+        if let Some((why, decision)) = yes
+            .as_ref()
+            .and_then(|yes| Some((yes.to_read(request.read_decision())?, yes.decision)))
+        {
+            let looked = Reading {
+                at: state.at,
+                decision: Some(decision),
+            };
+            let to_read = [Stop::new(StopKind::ToRead, why)];
+            if let Some(refusal) = request.asks_to_read(&to_read, looked) {
+                return Err(refusal.into());
+            }
         }
         let named = by.acts.passed_checks(&pr.repo);
         let record = github.head_record(pr)?;
