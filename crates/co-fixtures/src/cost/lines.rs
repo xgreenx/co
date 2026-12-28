@@ -124,6 +124,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "look-tells",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
         of: "reminders",
         first: &[],
         again: &[],

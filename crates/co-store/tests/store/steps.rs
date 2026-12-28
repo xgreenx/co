@@ -254,6 +254,8 @@ fn a_look_that_works_marks_the_live_step_once() {
     let looked = |found| LookEnded {
         row: "Menu".to_owned(),
         found,
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     let seen = Seen::new();
     let written =

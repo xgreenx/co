@@ -35,6 +35,7 @@ mod lint_gaps;
 mod lints;
 mod lock_gaps;
 mod locked;
+mod look_tells;
 mod lost_entries;
 mod note_sources;
 mod offers;
@@ -214,6 +215,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["look-tells"],
+        start: |starting| starting.look_tells(),
     },
     Timed {
         names: &["guard-runs"],

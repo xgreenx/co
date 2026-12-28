@@ -45,6 +45,7 @@ mod leftapprovals;
 mod leftrows;
 mod lint_gaps;
 mod lints;
+mod looktells;
 mod mcpserver;
 mod mergelooks;
 mod moves;
