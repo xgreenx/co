@@ -3,12 +3,14 @@
 
 use co_core::{
     ChangeName,
+    Decision,
     Group,
     MANAGER,
     Refusal,
     RoleKey,
     Sha,
     ShortSha as _,
+    Verdict,
 };
 use co_store::{
     called::called,
@@ -59,7 +61,12 @@ impl Second<'_> {
         let position = called(role.as_str());
         let after = "After the next push another may read in their place. What you found goes to them by message.";
         let judged = task.reader_at(pr, role, sha);
-        if let Some((by, verdict)) = judged.filter(|(by, _)| *by != member) {
+        // Who approved and left the staff since reads no more; a `changes` waits for its push all the same.
+        let holds = |by: &str, given: &Verdict| {
+            by != member
+                && (given.decision == Decision::Changes || staff.left(by).is_none())
+        };
+        if let Some((by, verdict)) = judged.filter(|(by, given)| holds(by, given)) {
             return Some(Refusal::new(format!(
                 "no verdict is recorded: one {position} reads {pr} at a time, and {} judged it at `{}`. {after}",
                 task.reviewer(by, verdict),
@@ -86,7 +93,7 @@ impl Second<'_> {
         let others = Lifter::others(self.task, self.pr, self.member, self.role);
         let left = others.iter().find(|one| {
             let typed = !one.verdict.findings.is_empty();
-            !lifts(one.member) && (typed || self.staff.by_session(one.member).is_some())
+            !lifts(one.member) && (typed || self.staff.left(one.member).is_none())
         })?;
         if left.verdict.findings.is_empty() {
             return Some(Refusal::new(format!(

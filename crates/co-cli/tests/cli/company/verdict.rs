@@ -743,11 +743,15 @@ fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
 fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
     let desk = Desk::new();
     desk.sent.1.lock().expect("the queue").reads = Some("aud-2".to_owned());
+    let given = || {
+        let task = desk.case.folder.store().load(&desk.case.task).expect("it");
+        task.verdicts().count()
+    };
+    let before = given();
     let line = [URL, "changes", "--note", "a race", "--sha", HEAD];
     let refused = desk.verdict("security-auditor", &line);
     let refused = refused.expect_err("another reads").to_string();
     assert!(refused.contains("and aud-2 reads it now"), "{refused}");
-    let task = desk.case.folder.store().load(&desk.case.task).expect("it");
-    assert_eq!(task.verdicts().count(), 0);
+    assert_eq!(given(), before);
     desk.judge("peer", &["changes", "--note", "a race"]);
 }

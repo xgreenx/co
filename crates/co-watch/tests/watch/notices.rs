@@ -2113,9 +2113,15 @@ fn a_push_tells_a_standing_reviewer_with_no_role_on_the_task() {
         folder
             .append(&task.id, &session("local_manager"), left.into(), None)
             .expect("an unassign");
-        for member in ["local_reviewer", "local_security-auditor"] {
-            folder.approve(&task.id, member, BEFORE);
-        }
+        folder.approve(&task.id, "local_reviewer", BEFORE);
+        let audited = Verdict {
+            sha: Some(commit_id(BEFORE)),
+            ..verdict_of("security-auditor", Decision::Approve)
+        };
+        let auditor = session("local_security-auditor");
+        folder
+            .append(&task.id, &auditor, audited.into(), None)
+            .expect("a verdict");
     };
     let watched = Watched::with(open_at(HEAD), false, judged);
 

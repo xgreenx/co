@@ -6,16 +6,22 @@ use co_core::{
     At,
     Decision,
     PrRow,
+    RoleKey,
     Verdict,
 };
-use co_fixtures::tasks::{
-    HEAD,
-    commit_id,
-    linked,
-    numbered,
-    verdict_of,
+use co_fixtures::{
+    staff::fired,
+    tasks::{
+        HEAD,
+        commit_id,
+        linked,
+        numbered,
+        pull,
+        verdict_of,
+    },
 };
 use co_review::{
+    handed::Others,
     live::Live,
     round::HasSeat,
     verdict::Judgment,
@@ -25,8 +31,10 @@ use super::{
     Bench,
     CLAUDE,
     Clone,
+    FOLDER,
     FOUND,
     OLD,
+    StoreError,
     Typed,
     URL,
     live_at,
@@ -63,6 +71,14 @@ const SECOND_FIXED: Judged = Judged {
 };
 
 impl Bench {
+    /// The member `name` leaves the staff.
+    fn fire(&self, name: &str) -> Outcome {
+        let line = fired("2026-12-17T10:01:00+00:00", name);
+        let store = self.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        Ok(())
+    }
+
     /// The member `peer` asked for two changes of PR 9 at [`OLD`], and `dev-8` and `dev-9` are developers beside it.
     fn asked() -> Outcome<Bench> {
         let mut bench = Bench::seated(&["developer"])?;
@@ -290,17 +306,62 @@ fn whoever_takes_a_place_judges_what_was_asked_there() -> Outcome {
     Ok(())
 }
 
+/// Break: show the next one who gives a verdict what a replaced reader asked to change.
+#[test]
+fn what_a_replaced_reader_asked_is_shown_to_nobody() -> Outcome {
+    let bench = Bench::asked()?;
+    let auditor = RoleKey::from("security-auditor");
+    let shown = || -> Outcome<String> {
+        let task = bench.load()?;
+        let others = Others::on(&task, &pull(URL), "local_security-auditor", &auditor);
+        Ok(others.to_string())
+    };
+    assert!(shown()?.contains("keeps a stale row."));
+    let whole = [FIXED, SECOND_FIXED];
+    bench.gives(
+        "dev-8",
+        &Doc::of("approve", &[]).lifting("dry-peer", &whole),
+    )?;
+    assert_eq!(shown()?, "");
+    Ok(())
+}
+
+/// Breaks: let who left the staff keep their approve's round for ever; or judge at one commit what one who left asked to
+/// change there.
+#[test]
+fn an_approve_of_one_who_left_the_staff_holds_no_round() -> Outcome {
+    for (asked, holds) in [
+        (Doc::of("approve", &[]), false),
+        (Doc::of("changes", &[KEPT]), true),
+    ] {
+        let mut bench = Bench::seated(&["developer"])?;
+        bench.github.add(URL, HEAD, &["build/co/task.py"]);
+        for name in ["dev-8", "dev-9"] {
+            bench.hire(&format!("local_{name}"), name, "developer", CLAUDE)?;
+        }
+        bench.gives("dev-9", &asked)?;
+        bench.fire("dev-9")?;
+        let approve = Doc::of("approve", &[]);
+        if holds {
+            let refused = bench.refused("dev-8", &approve)?;
+            assert!(refused.contains("dev-9 judged it at"), "{refused}");
+        } else {
+            bench.gives("dev-8", &approve)?;
+        }
+        assert_eq!(bench.stands("dev-8")?.is_none(), holds);
+    }
+    Ok(())
+}
+
 /// Breaks: end a `changes` that holds nothing to judge without a word of its giver; or keep one that left from being
 /// replaced.
 #[test]
 fn a_changes_without_findings_is_ended_by_its_giver_while_they_are_here() -> Outcome {
-    for (hired, ends) in [(true, false), (false, true)] {
+    for ends in [false, true] {
         let mut bench = Bench::seated(&["developer"])?;
         bench.github.add(URL, HEAD, &["build/co/task.py"]);
         bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
-        if hired {
-            bench.hire("local_dev-9", "dev-9", "developer", CLAUDE)?;
-        }
+        bench.hire("local_dev-9", "dev-9", "developer", CLAUDE)?;
         let bare = Verdict {
             sha: Some(commit_id(OLD)),
             ..verdict_of("developer", Decision::Changes)
@@ -309,6 +370,7 @@ fn a_changes_without_findings_is_ended_by_its_giver_while_they_are_here() -> Out
         bench.folder.append(&bench.task, &by, bare.into(), None)?;
         let approve = Doc::of("approve", &[]);
         if ends {
+            bench.fire("dev-9")?;
             bench.gives("dev-8", &approve)?;
         } else {
             let refused = bench.refused("dev-8", &approve)?;
