@@ -100,7 +100,7 @@ impl Rounds for Round {
 
 /// What the duty asked of GitHub, and how GitHub answers.
 #[derive(Clone, Default)]
-struct Site {
+pub(crate) struct Site {
     asked: Arc<Mutex<Vec<String>>>,
     /// The status that GitHub refuses with.
     refuses: Arc<Mutex<Option<u16>>>,
