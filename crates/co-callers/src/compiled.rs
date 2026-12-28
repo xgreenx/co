@@ -354,8 +354,30 @@ struct SoFar {
     left: Left,
     /// How many bytes of facts it may still read.
     room: u64,
+    /// The incremental folders that the next build takes up.
+    kept: Kept,
     /// What they gave.
     compiled: Compiled,
+}
+
+/// The folders below a build's `incremental` that the next one takes up. Cargo names a crate anew where the clippy, the
+/// compiler, a package that it uses or a setting is another one, and leaves the folder of the name before.
+#[derive(Default)]
+struct Kept {
+    /// They, as the crates' facts name them.
+    folders: BTreeSet<String>,
+    /// The crates in folders of the repository that no clippy read, so that nothing tells their folders' names.
+    untold: BTreeSet<String>,
+}
+
+impl Kept {
+    /// Whether it is the folder `name`, which is `<crate>-<the compiler's mark>`.
+    fn holds(&self, name: &str) -> bool {
+        self.folders.contains(name)
+            || name
+                .rsplit_once('-')
+                .is_none_or(|(of, _)| self.untold.contains(of))
+    }
 }
 
 /// Whose code is compiled, and where: its build scripts and macros run with it.
@@ -433,6 +455,7 @@ impl Build<'_> {
             done: BTreeSet::new(),
             left: Left::default(),
             room: MOST_FACTS,
+            kept: Kept::default(),
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -470,6 +493,13 @@ impl Build<'_> {
             }
         }
         let mut compiled = so_far.compiled;
+        // What did not compile now may with the next commit.
+        if compiled.unread.is_empty()
+            && compiled.no_tests.is_empty()
+            && let Err(error) = self.keep(&so_far.kept)
+        {
+            tracing::warn!(%error, "the incremental folders that no build takes up stay");
+        }
         // What is outside of one workspace may be a member of another.
         let facts = &compiled.facts;
         compiled.outside.retain(|folder, package| {
@@ -478,6 +508,24 @@ impl Build<'_> {
             })
         });
         Ok(compiled)
+    }
+
+    /// Removes the incremental folders of earlier builds but for those `kept`.
+    fn keep(&self, kept: &Kept) -> io::Result<()> {
+        let below = Path::new("target/debug/incremental");
+        let folder = self.folder.canonicalize()?.join(below);
+        // The code that was compiled writes there too, and a link of its would lead out of the folder.
+        if !folder.exists() || folder.canonicalize()? != folder {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|name| !kept.holds(name)) {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
     }
 
     /// The submodules that `files` name, fetched in the fence of a build that `began` where it needs one.
@@ -603,6 +651,10 @@ impl Build<'_> {
         }
         let package = package(&id).to_owned();
         let name = built.name.replace('-', "_");
+        // Cargo compiles the packages of folders alone in increments.
+        if id.starts_with("path+") && !workspace.members.contains(&id) {
+            so_far.kept.untold.insert(name.clone());
+        }
         if built.kind.iter().any(|kind| kind == "custom-build") {
             // Cargo runs the driver for its members alone: the script of another package has no facts.
             let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
@@ -688,6 +740,8 @@ impl Build<'_> {
         let facts = Facts::read(&text)
             .ok()
             .filter(|facts| facts.maker == co_facts::CODE);
+        let folder = facts.as_ref().and_then(|facts| facts.incremental.clone());
+        so_far.kept.folders.extend(folder);
         Ok((file, facts))
     }
 
