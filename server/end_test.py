@@ -391,6 +391,23 @@ class Checkout(unittest.TestCase):
                 times, {"changed": 20, "main": 5, "data/stays": 5, "data/more": 40, "data": 30, "young": 50},
             )
 
+    def test_a_path_that_is_no_file_any_more_dates_no_other_one(self):
+        """Breaks: follow a link that the branch put in place of a folder, to a file with a time of its own; or take a folder
+        in place of a file for the file. The server's list has no order."""
+        came = {"other/x": 60, "linked/x": 40, "linked": 40, "folder/gone": 60, "folder": 40}
+        for names in (list(came), list(reversed(came))):
+            with self.subTest(names), tempfile.TemporaryDirectory() as place:
+                checkout = Path(place)
+                for path in ("other", "folder"):
+                    (checkout / path).mkdir()
+                (checkout / "other" / "x").touch()
+                (checkout / "linked").symlink_to("other")
+                for path in ("other", "folder", "linked", "."):
+                    os.utime(checkout / path, (5, 5), follow_symlinks=False)
+                self.runner(checkout).date({name: came[name] * 10**9 for name in names})
+                times = {path: os.lstat(checkout / path).st_mtime for path in ("other/x", "other", "linked", "folder", ".")}
+                self.assertEqual(times, {"other/x": 60, "other": 5, "linked": 40, "folder": 60, ".": 40})
+
     def test_the_machine_reads_the_times_that_the_server_wrote(self):
         """Breaks: leave them out behind the files; or wait for more than the disk holds."""
         times = {"crates/a/src/lib.rs": 7, "gone": 8}

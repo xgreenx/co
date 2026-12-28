@@ -101,13 +101,17 @@ def set_back(kept: Path, taken: int):
 def date(times: dict[str, int]):
     """Each file of the checkout that the branch ever changed gets the time at which its content came."""
     for name, came in times.items():
-        path = CHECKOUT / name
-        if os.path.lexists(path):
+        path, place = CHECKOUT / name, CHECKOUT
+        # The nearest folder that stands. Behind a link lies another file, with a time of its own.
+        for part in Path(name).parts:
+            if (place / part).is_symlink() or not (place / part).is_dir():
+                break
+            place /= part
+        if place == path.parent and os.path.lexists(path):
             os.utime(path, ns=(came, came), follow_symlinks=False)
-            continue
-        # The file is gone. A build script may watch its folder, which a fresh checkout has with the image's time.
-        above = next(place for place in path.parents if place.is_dir() and not place.is_symlink())
-        os.utime(above, ns=(max(came, above.stat().st_mtime_ns),) * 2)
+        else:
+            # The file is gone. A build script may watch its folder, which a fresh checkout has with the image's time.
+            os.utime(place, ns=(max(came, place.stat().st_mtime_ns),) * 2)
 
 
 def told(disk: int, at: int, length: int) -> dict[str, int]:
