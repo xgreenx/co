@@ -527,12 +527,13 @@ pub enum Setting {
     Wake,
 }
 
-/// When a service reads a change of a setting.
+/// When `co daemon` reads a change of a setting. Another service reads each at its start alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
     /// It reads the file at each use.
     AtEachUse,
-    /// `co daemon` takes it with the others of this kind, as one set, once `co update` asks. Another service starts anew.
+    /// It takes it with the others of this kind, as one set, once `co update` asks; it asks for a start where one of them
+    /// changes what the process is built on.
     AsItRuns,
     /// It reads the file at its start alone, so a change takes a new start.
     AtTheStart,
@@ -635,7 +636,7 @@ impl Setting {
         }
     }
 
-    /// When a service reads a change of it.
+    /// When `co daemon` reads a change of it.
     pub fn when_read(self) -> Read {
         match self {
             Setting::Asks
@@ -643,6 +644,7 @@ impl Setting {
             | Setting::Buttons
             | Setting::Consents
             | Setting::Disk
+            | Setting::Fresh
             | Setting::Harness
             | Setting::Lanes
             | Setting::Lints
@@ -660,26 +662,26 @@ impl Setting {
             | Setting::Slack
             | Setting::Tests
             | Setting::Times
-            | Setting::Triggers => Read::AtEachUse,
-            Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => {
-                Read::AsItRuns
-            }
-            Setting::Acts
-            | Setting::Alerts
+            | Setting::Triggers
+            | Setting::Wake => Read::AtEachUse,
+            Setting::Alerts
             | Setting::App
+            | Setting::Approvals
             | Setting::Budget
             | Setting::Checks
             | Setting::Deploys
             | Setting::Docker
-            | Setting::Fresh
             | Setting::Issues
+            | Setting::Limits
             | Setting::Page
             | Setting::Reader
             | Setting::Reviews
             | Setting::Roles
+            | Setting::Routing
+            | Setting::Runs
             | Setting::SecondLook
-            | Setting::Version
-            | Setting::Wake => Read::AtTheStart,
+            | Setting::Version => Read::AsItRuns,
+            Setting::Acts => Read::AtTheStart,
         }
     }
 

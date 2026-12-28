@@ -101,7 +101,7 @@ const LONGEST: usize = 4_000;
 const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 
 /// A row of `checks.toml`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "Written")]
 pub struct Check {
     /// What its last run is recorded under, and its log lines name.
@@ -115,7 +115,7 @@ pub struct Check {
 }
 
 /// What a check does.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Work {
     /// Runs a program of the company's, and says what it prints.
     Run {

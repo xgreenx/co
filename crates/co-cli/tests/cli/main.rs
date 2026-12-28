@@ -2,6 +2,7 @@
 //! `update` is a program of its own, beside this folder: it runs a binary it has just written, which
 //! Linux refuses while a child another test started still holds it open.
 
+mod again;
 mod agent;
 mod alone;
 mod awaited;
@@ -54,6 +55,7 @@ mod msg;
 mod names;
 mod note_reader;
 mod one_order;
+mod other_program;
 mod owners_reads;
 mod page;
 mod pages;

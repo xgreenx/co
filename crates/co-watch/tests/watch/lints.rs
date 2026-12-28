@@ -196,6 +196,7 @@ impl Case {
             base: TRUNK.to_owned(),
             ours: true,
             draft: false,
+            pushed: None,
         }]);
         head
     }

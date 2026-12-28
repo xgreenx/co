@@ -70,6 +70,7 @@ impl Case {
             base: "main".to_owned(),
             ours: true,
             draft: false,
+            pushed: None,
         }
     }
 

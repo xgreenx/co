@@ -2613,6 +2613,10 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
         Took::These(vec!["limits.toml".to_owned()]),
         "back again"
     );
+    let page = build.join("page.toml");
+    let quiet = format!("quiet = \"/quiet\"\n{}", fs::read_to_string(&page)?);
+    fs::write(&page, quiet)?;
+    assert_eq!(take()?, Took::NeedsStart, "what follows the file is built");
     assert_eq!(serving.child.try_wait()?, None, "the same process");
     serving.crash();
     Ok(())

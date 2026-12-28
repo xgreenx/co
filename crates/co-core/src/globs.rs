@@ -28,6 +28,13 @@ pub struct Globs {
     held: Arc<[GlobMatcher]>,
 }
 
+/// Two are the same as written.
+impl PartialEq for Globs {
+    fn eq(&self, other: &Globs) -> bool {
+        self.globs == other.globs
+    }
+}
+
 impl Globs {
     /// The patterns `globs`; the first that is none is the error.
     pub fn new(globs: Vec<String>) -> Result<Globs, globset::Error> {

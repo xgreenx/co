@@ -17,11 +17,12 @@ use jiff::{
 };
 
 /// The daemon's tally, with the members it counts.
+#[derive(Clone)]
 pub struct TallySpending {
     /// The tally.
     pub tally: Arc<Tally>,
     /// The standing members, over the store the tasks are read from.
-    pub standings: Standings,
+    pub standings: Arc<Standings>,
 }
 
 impl Spending for TallySpending {

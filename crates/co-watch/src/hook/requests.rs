@@ -15,6 +15,7 @@ use crate::hook::{
 };
 use co_core::{
     At,
+    Live,
     PullRequestRef,
     Sha,
     company::OWNER,
@@ -38,8 +39,8 @@ use std::{
 
 /// Who reviews the pull requests that request the owner's review, and on whose repositories.
 pub struct Reviews {
-    /// The standing task, whose team lead is told.
-    pub task: String,
+    /// The standing task, whose team lead is told; nobody is, while there is none.
+    pub task: Live<Option<String>>,
     /// The accounts whose repositories are read.
     pub owners: Vec<String>,
 }
@@ -57,16 +58,13 @@ impl Reviews {
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
     /// told the request.
-    fn opening(&self, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
+    fn opening(task: &str, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
         let since = asked.at.since();
-        format!(
-            "{}: {pr} requests {OWNER}'s review at {sha}{since}, ",
-            self.task
-        )
+        format!("{task}: {pr} requests {OWNER}'s review at {sha}{since}, ")
     }
 
     /// The notice that opens with `opening`, of a PR GitHub reads as `head`.
-    fn text(&self, opening: &str, head: &Head) -> String {
+    fn text(task: &str, opening: &str, head: &Head) -> String {
         let Head {
             author,
             additions,
@@ -74,7 +72,6 @@ impl Reviews {
             files,
             ..
         } = head;
-        let task = &self.task;
         format!(
             "{opening}by {author} (+{additions}/-{deletions}, files: {files}).\n\
              Hand it to an idle member, who links it to {task} and reviews that head."
@@ -112,7 +109,7 @@ impl<G: GitHub> Requests<G> {
     /// Searches GitHub for the open PRs that request the owner's review, and tells through `log` each no open task
     /// links. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
     pub(crate) fn search(&mut self, log: &mut Logged) {
-        if self.searched {
+        if self.searched || self.reviews.task.now().is_none() {
             return;
         }
         let owners: Vec<&str> = self.reviews.owners.iter().map(String::as_str).collect();
@@ -141,7 +138,9 @@ impl<G: GitHub> Requests<G> {
         log: &mut Logged,
         prs: &[PullRequestRef],
     ) -> Result<(), Untold> {
-        let task = &self.reviews.task;
+        let Some(task) = &*self.reviews.task.now() else {
+            return Ok(());
+        };
         let read = self.staff.read(|index, roster| {
             let unlinked =
                 |pr: &&PullRequestRef| Linked::find(index.open(), pr).is_none();
@@ -191,9 +190,9 @@ impl<G: GitHub> Requests<G> {
             else {
                 continue;
             };
-            let opening = self.reviews.opening(pr, &head.sha, asked);
+            let opening = Reviews::opening(task, pr, &head.sha, asked);
             if !log.opened(&opening)? {
-                log.once(&lead, &self.reviews.text(&opening, head), Wake::Now)?;
+                log.once(&lead, &Reviews::text(task, &opening, head), Wake::Now)?;
             }
         }
         if !unread.is_empty() {

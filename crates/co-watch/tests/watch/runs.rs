@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Live,
     MANAGER,
     Repo,
     company::OWNER,
@@ -52,11 +53,7 @@ use co_watch::{
         RunsTold,
         Watched,
     },
-    watched::{
-        LiveRows,
-        TookRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use jiff::Timestamp;
 
@@ -247,8 +244,8 @@ struct Watch {
 
 impl Watch {
     /// Its rows, as the daemon goes by them.
-    fn live(&self) -> LiveRows {
-        LiveRows::from(WatchedRows {
+    fn live(&self) -> Live<WatchedRows> {
+        Live::from(WatchedRows {
             runs: self.rows.clone(),
             ..WatchedRows::default()
         })
@@ -434,7 +431,7 @@ mod live {
     #[test]
     fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
         let mut watch = watch();
-        let rows = LiveRows::from(WatchedRows::default());
+        let rows = Live::from(WatchedRows::default());
         let mut runs = Runs::new(rows.clone(), watch.actions.clone());
         watch.pass();
         let told = watch.told.clone();
@@ -445,7 +442,7 @@ mod live {
             runs: watch.rows.clone(),
             ..WatchedRows::default()
         };
-        assert_eq!(rows.take(named), TookRows::New);
+        assert!(rows.take(named));
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         assert_eq!(runs.tried().len(), 1);
     }
@@ -1453,7 +1450,7 @@ mod record {
     /// Break: name the duty `run`.
     #[test]
     fn the_duty_reads_every_quarter_hour_under_its_name() {
-        let runs = Runs::new(LiveRows::default(), Actions::default());
+        let runs = Runs::new(Live::default(), Actions::default());
         assert_eq!(
             (
                 <Runs<Actions> as Duty>::NAME,

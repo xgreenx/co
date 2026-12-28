@@ -23,6 +23,7 @@ use co_core::{
     Build,
     ConfigError,
     EveryLine,
+    Live,
     MANAGER,
     Repo,
     company::OWNER,
@@ -66,10 +67,7 @@ use crate::{
         Tried,
         Tries,
     },
-    watched::{
-        LiveRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use co_messages::messages::record::Wake;
 
@@ -883,7 +881,7 @@ struct RunPass {
 
 /// The run watch: the rows of `build/runs.toml`, read through GitHub.
 pub struct Runs<R> {
-    rows: LiveRows,
+    rows: Live<WatchedRows>,
     github: R,
     /// Each row's read at the last pass.
     tried: Vec<Tried>,
@@ -891,7 +889,7 @@ pub struct Runs<R> {
 
 impl<R: RunReads> Runs<R> {
     /// The watch of the runs that `rows` name at each pass, reading through `github`.
-    pub fn new(rows: LiveRows, github: R) -> Runs<R> {
+    pub fn new(rows: Live<WatchedRows>, github: R) -> Runs<R> {
         Runs {
             rows,
             github,
