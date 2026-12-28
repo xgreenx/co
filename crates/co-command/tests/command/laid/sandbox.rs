@@ -1,4 +1,5 @@
-//! The sandbox of the application in Slack: what it can reach on the machine.
+//! The sandbox of the application in Slack: what it can reach on the machine. A sandbox starts in no other, so on a member's
+//! Mac these tests run outside of any, as the user of that Mac: only a test that starts a sandbox belongs in this module.
 
 use std::{
     error::Error,

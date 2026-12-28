@@ -51,7 +51,8 @@ impl Main {
         Ok(at.commit_all(file).parse()?)
     }
 
-    /// The build by `compiler` that `commit` begins with, by its folder, where the program that serves is of `serves` and carries `packed`.
+    /// The build by `compiler` that `commit` and its tests begin with, by its folder, where the program that serves is of `serves` and
+    /// carries `packed`.
     fn begins_with(
         &self,
         commit: &Sha,
@@ -78,7 +79,15 @@ impl Main {
             matches!(&refused, Err(MakeError::OtherCompiler { named }) if named == "1.0.0"),
             "{refused:?}"
         );
-        Ok(match folder.join("program").exists() {
+        let began = |name: &str| folder.join(name).exists();
+        let keeps = began("program");
+        // The tests of the commit read their code with the same clippy as its program carries.
+        fs::remove_dir_all(folder.join(if keeps { "program" } else { "clippy" }))?;
+        here.tests(commit, folder)
+            .map(drop)
+            .expect_err("another compiler");
+        assert_eq!((began("tests"), began("clippy")), (keeps, !keeps));
+        Ok(match keeps {
             true => "program",
             false => "clippy",
         })

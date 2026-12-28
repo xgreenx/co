@@ -135,6 +135,7 @@ pub(crate) mod beside;
 mod checked;
 pub mod duties;
 pub mod faults;
+mod fencetests;
 pub mod fetch;
 pub mod here;
 pub mod live;

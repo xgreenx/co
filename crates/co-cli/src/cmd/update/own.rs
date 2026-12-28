@@ -17,6 +17,7 @@ use std::{
         PathBuf,
     },
     process::{
+        Child,
         Command as Process,
         Stdio,
     },
@@ -25,11 +26,13 @@ use std::{
 use co_callers::{
     Compiler,
     MakeError,
+    Results,
 };
 use co_core::{
     Env,
     IfThere as _,
     Refusal,
+    Refuses,
     Replace as _,
     Repo,
     RunError,
@@ -77,6 +80,8 @@ use crate::{
 const FOLDER: &str = "build";
 /// The words by which the queue names a build.
 const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
+/// Those by which it names a run of the tests that start a fence.
+const TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
 /// What a build holds until its end, in the folder of the versions, and what it says, beside it.
 const LOCK: &str = "build.lock";
 const LOG: &str = "build.log";
@@ -112,6 +117,33 @@ pub struct Wanted {
     pub folder: PathBuf,
 }
 
+/// A process of this program that outlives the one that starts it.
+pub(crate) struct Beside<'b> {
+    /// The main checkout, in which it starts.
+    pub(crate) main: &'b Path,
+    /// The file that takes what it says.
+    pub(crate) log: &'b Path,
+}
+
+impl Beside<'_> {
+    /// Starts it with `words`, in a group of its own: whoever takes it out of the queue ends that group, and an update that
+    /// it brings starts the daemon anew.
+    pub(crate) fn start(&self, words: &[&str]) -> io::Result<Child> {
+        if let Some(folder) = self.log.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let says = File::create(self.log)?;
+        Process::new(env::current_exe()?)
+            .args(words)
+            .current_dir(self.main)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(says.try_clone()?)
+            .stderr(says)
+            .start_alone()
+    }
+}
+
 /// Builds the program of a version on this machine.
 pub trait Builds {
     /// Has [`Way::builds_own`] go on in a process of its own, which outlives this one.
@@ -124,6 +156,13 @@ pub trait Builds {
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt>;
+
+    /// What came of the tests of `wanted` that start a fence. `newer` as with [`Builds::build`].
+    fn tests(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Results, Unbuilt>;
 }
 
 /// Why no program came of a version.
@@ -142,12 +181,15 @@ pub enum Unbuilt {
     Faulty(MakeError),
 }
 
+impl Refuses for Unbuilt {}
+
 impl From<MakeError> for Unbuilt {
     fn from(error: MakeError) -> Unbuilt {
         match error {
             MakeError::OtherCompiler { .. } => Unbuilt::Elsewhere(error),
             MakeError::NoCompiler(_)
             | MakeError::NoProgram(_)
+            | MakeError::NoSuite
             | MakeError::Refused(_)
             | MakeError::Run(
                 RunError::Failed { code: Some(_), .. } | RunError::PastBound(_),
@@ -179,6 +221,8 @@ pub(crate) struct InQueue<'q, 'c, 'e> {
     pub(crate) main: &'q Path,
     /// The folder of the versions.
     pub(crate) versions: PathBuf,
+    /// The folder of the programs that read scripts.
+    pub(crate) scripts: PathBuf,
 }
 
 impl InQueue<'_, '_, '_> {
@@ -188,32 +232,16 @@ impl InQueue<'_, '_, '_> {
         let named = GitIn::of(&wanted.history, self.env).git(&["show", &named])?;
         Ok(Compiler::named_in(&named)?)
     }
-}
 
-impl Builds for InQueue<'_, '_, '_> {
-    /// In a group of its own: whoever takes the build out of the queue ends that group.
-    fn start(&self) -> Result<(), Refusal> {
-        let log = self.versions.join(LOG);
-        let starts = || -> io::Result<()> {
-            let says = File::create(&log)?;
-            Process::new(env::current_exe()?)
-                .args(&WORDS[1..])
-                .current_dir(self.main)
-                .process_group(0)
-                .stdin(Stdio::null())
-                .stdout(says.try_clone()?)
-                .stderr(says)
-                .start_alone()
-                .map(drop)
-        };
-        starts().map_err(|e| Refusal::new(format!("{}: {e}", log.display())))
-    }
-
-    fn build(
+    /// Has `work` done at the commit of `wanted` once the turn has come, or at that of what `newer` gives then. The queue
+    /// names it by `words`.
+    fn at<T>(
         &self,
+        words: &[&str],
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
-    ) -> Result<Built, Unbuilt> {
+        work: impl FnOnce(&Here<'_>, &Sha) -> Result<T, Unbuilt>,
+    ) -> Result<T, Unbuilt> {
         let toolchains = self.toolchains.as_ref().ok_or_else(|| {
             Refusal::new("this program names no compiler of its own for this system")
         })?;
@@ -221,7 +249,7 @@ impl Builds for InQueue<'_, '_, '_> {
         let mut compiler = self.compiler(wanted)?;
         let what = What::by_itself(
             (&wanted.commit.repo, &wanted.history, &wanted.commit.rev),
-            WORDS.map(str::to_owned).into(),
+            words.iter().map(|word| (*word).to_owned()).collect(),
         );
         self.queue.in_turn(what, || {
             if let Some(newer) = newer(&wanted.commit)? {
@@ -241,15 +269,48 @@ impl Builds for InQueue<'_, '_, '_> {
                 serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
                 runner: &runner,
             };
-            here.build(&wanted.commit.rev)
-                .map_err(|error| match error.into() {
-                    // A compiler that finds no room fails as one that finds a fault does.
-                    Unbuilt::Faulty(error) => match self.queue.room() {
-                        Ok(()) => Unbuilt::Faulty(error),
-                        Err(full) => Unbuilt::Later(full),
-                    },
-                    other => other,
-                })
+            work(&here, &wanted.commit.rev)
+        })
+    }
+}
+
+impl Builds for InQueue<'_, '_, '_> {
+    fn start(&self) -> Result<(), Refusal> {
+        let log = self.versions.join(LOG);
+        let beside = Beside {
+            main: self.main,
+            log: &log,
+        };
+        match beside.start(&WORDS[1..]) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Refusal::new(format!("{}: {e}", log.display()))),
+        }
+    }
+
+    fn build(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Built, Unbuilt> {
+        self.at(&WORDS, wanted, newer, |here, commit| {
+            here.build(commit).map_err(|error| match error.into() {
+                // A compiler that finds no room fails as one that finds a fault does.
+                Unbuilt::Faulty(error) => match self.queue.room() {
+                    Ok(()) => Unbuilt::Faulty(error),
+                    Err(full) => Unbuilt::Later(full),
+                },
+                other => other,
+            })
+        })
+    }
+
+    fn tests(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Results, Unbuilt> {
+        self.at(&TESTS, wanted, newer, |here, commit| {
+            Ok(here.tests(commit, &self.scripts)?)
         })
     }
 }
@@ -275,7 +336,7 @@ impl Way<'_> {
         Ok(later.into_iter().find(|rev| passed.contains(rev)))
     }
 
-    fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
+    pub(crate) fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
         commit.prove(self.update.github).map_err(Refusal::of)?;
         Ok(Wanted {
             history: self.history(&commit)?,
@@ -285,7 +346,7 @@ impl Way<'_> {
     }
 
     /// The newest version after `than` that this machine builds.
-    fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
+    pub(crate) fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
         let Some(tip) = self.tip(than)? else {
             return Ok(None);
         };
