@@ -65,6 +65,7 @@ use co_watch::{
         GitHubRoute,
     },
     leftapprovals::LeftApprovals,
+    turns::Head,
 };
 use thiserror::Error;
 
@@ -392,6 +393,7 @@ impl MergeArgs {
             request,
             state,
             merged,
+            unread,
         } in co.merge(by, &requests, before)
         {
             let mut out = out.borrow_mut();
@@ -426,6 +428,13 @@ impl MergeArgs {
                 }
                 Err(why) => {
                     refused.push(why);
+                    if unread {
+                        let head = Head {
+                            name: pr.clone().into(),
+                            sha: sha.clone(),
+                        };
+                        out.print(format_args!("{pr}: {}\n", place.merge_turn(&head)))?;
+                    }
                     continue;
                 }
             }

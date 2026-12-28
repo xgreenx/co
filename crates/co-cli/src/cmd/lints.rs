@@ -3,6 +3,7 @@
 
 use std::{
     env,
+    fmt,
     io::{
         self,
         Write,
@@ -26,7 +27,10 @@ use co_core::{
     Sha,
     System,
     UnreadFiles,
-    daemon::ask,
+    daemon::{
+        Route,
+        ask,
+    },
 };
 use co_github::{
     GitHub,
@@ -60,6 +64,7 @@ use co_watch::{
     },
     turns::{
         Head,
+        MergeTurnRoute,
         TurnRoute,
         Wait,
     },
@@ -69,15 +74,27 @@ pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
-    Checked,
-    Command,
     Company,
-    Context,
-    QueueCheck,
+    cmd::msg::ANSWER,
 };
 
 /// How long the daemon may take: it may have to fetch the repository first.
 const JUDGED: Duration = Duration::from_secs(60);
+
+/// When the build comes that a head waits for, as the daemon tells it; none where it waits for no build.
+pub(crate) struct BuildTurn(Result<Option<Wait>, Refusal>);
+
+impl fmt::Display for BuildTurn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(Some(wait)) => wait.fmt(f),
+            Ok(None) => f.write_str(
+                "its build has just ended, or the daemon has not read this commit yet",
+            ),
+            Err(why) => write!(f, "how long its build takes is not known: {why}"),
+        }
+    }
+}
 
 /// What a change says without the lint of its guards, which no merge or approve waits for.
 trait WithoutGuards {
@@ -197,14 +214,29 @@ impl Company<'_> {
         Ok((unread, linted.outside.then_some(change.head)))
     }
 
-    /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from
-    /// now on; none where it waits for no build.
-    pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
+    /// When the build of the index of `pr`'s head comes, for its author: before what nobody waits for from now on.
+    pub(crate) fn turn(&self, pr: &PullRequest) -> BuildTurn {
         let head = Head {
             name: pr.reference.clone().into(),
             sha: pr.head_sha.clone(),
         };
-        Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)
+        self.turn_by::<TurnRoute>(&head, JUDGED)
+    }
+
+    /// When the build of the index of `head` comes, which a merge by hand waits for: before all others from now on.
+    pub(crate) fn merge_turn(&self, head: &Head) -> BuildTurn {
+        self.turn_by::<MergeTurnRoute>(head, ANSWER)
+    }
+
+    fn turn_by<R: Route<Ask = Head, Answer = Option<Wait>>>(
+        &self,
+        head: &Head,
+        deadline: Duration,
+    ) -> BuildTurn {
+        BuildTurn(
+            self.daemon()
+                .and_then(|daemon| Ok(ask::<R>(daemon, head, deadline)?)),
+        )
     }
 
     /// What each lint does here.
@@ -267,34 +299,13 @@ impl FreeFunctionsArgs {
 
     /// Answers as a process that reads nothing but its standard input; 1 with `co: <why>` where that does not read.
     pub(crate) fn alone(&self) -> ExitCode {
-        match self.answer(io::stdout()) {
+        match Sides::answer(io::stdin().lock(), io::stdout()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(refusal) => {
+            Err(why) => {
                 // Standard error may be closed; the exit code still tells.
-                writeln!(io::stderr(), "co: {refusal}").ok();
+                writeln!(io::stderr(), "co: co {}: {why}", Self::NAME).ok();
                 ExitCode::FAILURE
             }
         }
-    }
-
-    fn answer(&self, out: impl Write) -> Result<(), Refusal> {
-        Sides::answer(io::stdin().lock(), out)
-            .map_err(|e| Refusal::new(format!("co {}: {e}", Self::NAME)))
-    }
-}
-
-impl Command for FreeFunctionsArgs {
-    /// It reads its standard input alone, so it never waits on a queue.
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Read
-    }
-
-    fn run(
-        self,
-        ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
-    ) -> Result<ExitCode, Refusal> {
-        self.answer(&mut ctx.out)?;
-        Ok(ExitCode::SUCCESS)
     }
 }

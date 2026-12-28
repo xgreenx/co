@@ -7,7 +7,10 @@ use std::{
     error::Error,
     fs,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -151,6 +154,7 @@ use co_watch::{
         OfferNews,
         Offers,
     },
+    openchanges::Here,
     openers::Openers,
     overtime::Overtime,
     placeline::PlaceLine,
@@ -176,6 +180,7 @@ use co_watch::{
         StillNeeded,
     },
     storelink::StoreLink,
+    turns::TurnServed,
     unbegun::{
         Attendance,
         Clocks,
@@ -199,6 +204,7 @@ use crate::{
     duties::Desk,
     program::Programs,
     resolved::AtWork,
+    selfmerge::Unknown,
 };
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -841,7 +847,16 @@ impl Company {
             sending,
             Arc::clone(&self.github),
             OfTheCompany,
-            news,
+            (
+                news,
+                Arc::new(TurnServed {
+                    state: self.desk.state.path().to_owned(),
+                    build: Build::at(self.desk.state.path().join("build")),
+                    reviewed: Arc::new(Unknown),
+                    here: Here { places: Vec::new() },
+                    writes: Mutex::default(),
+                }),
+            ),
         )
     }
 

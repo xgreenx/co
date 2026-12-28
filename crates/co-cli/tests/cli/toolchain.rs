@@ -21,7 +21,10 @@ use std::{
     thread,
 };
 
-use co_callers::Compiler;
+use co_callers::{
+    Compiler,
+    MakeError,
+};
 use co_cli::cmd::toolchain::{
     Archive,
     OwnToolchain,
@@ -95,6 +98,7 @@ impl Server {
     fn toolchains(&self, named: String) -> OwnToolchains {
         OwnToolchains {
             folder: self.world.path().join("toolchains"),
+            compiler: Compiler::SERVES,
             archives: Vec::leak(vec![Archive {
                 url: "https://station.test/cargo.tar.xz",
                 sha256: named.leak(),
@@ -127,6 +131,49 @@ fn a_compiler_is_laid_once() -> Outcome {
     assert_eq!(server.lies(Compiler::SERVES.version())?, ["bin"]);
     assert_eq!(toolchains.laid(&server)?, first);
     assert_eq!(server.fetched.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// Break: know the compiler that serves alone.
+#[test]
+fn a_commit_names_each_compiler_that_this_program_brings_and_no_other() -> Outcome {
+    let names = |channel: &str| {
+        Compiler::named_in(&format!("[toolchain]\nchannel = \"{channel}\"\n"))
+    };
+    assert_eq!(names("1.100.1")?, Compiler::SERVES);
+    assert_eq!(names("1.101.0")?, Compiler::V1_101_0);
+    for channel in ["1.101", "stable", "1.99.0"] {
+        let refused = names(channel);
+        assert!(
+            matches!(&refused, Err(MakeError::OtherCompiler { named }) if named == channel),
+            "{refused:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: lay the next compiler in the folder of the one that serves; or fetch the parts of one for the other.
+#[test]
+fn each_compiler_lies_in_a_folder_of_its_own_and_has_its_own_parts() -> Outcome {
+    let server = Server::open()?;
+    let serves = server.whole();
+    let next = OwnToolchains {
+        compiler: Compiler::V1_101_0,
+        ..serves.clone()
+    };
+    serves.laid(&server)?;
+    next.laid(&server)?;
+    assert_eq!(server.lies("")?, ["1.100.1", "1.101.0", "lock"]);
+    for compiler in Compiler::KNOWN {
+        let of = serves.with(compiler);
+        assert_eq!((of.compiler, &of.folder), (compiler, &serves.folder));
+        let named = ["rustc", "cargo", "rust-std", "rustc-dev", "llvm-tools"]
+            .map(|part| format!("/{part}-{}-", compiler.version()));
+        assert_eq!(of.archives.len(), named.len());
+        for (archive, named) in of.archives.iter().zip(named) {
+            assert!(archive.url.contains(&named), "{}", archive.url);
+        }
+    }
     Ok(())
 }
 

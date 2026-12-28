@@ -16,6 +16,7 @@ use co_core::{
 use co_lints::{
     Answers,
     Gap,
+    LintName,
     Linted,
     Reader,
 };
@@ -124,10 +125,14 @@ impl Guests {
     }
 }
 
+/// How many finds of one lint are kept of a request from outside, and how many lines on what is done by hand: whoever writes
+/// the request chooses how many there are, and one is enough to keep its merge.
+const KEPT: usize = 20;
+
 /// An answer whose texts somebody outside the company may have written.
 pub(crate) trait FromOutside {
     /// It with each of them cut: the files, what is found in them, and why one was not read. Nobody lets a file pass that is
-    /// not shown by its whole path.
+    /// not shown by its whole path. Of what each lint finds the first [`KEPT`] stay, and how many more there are is said.
     fn cut(self) -> Self;
 }
 
@@ -141,6 +146,27 @@ impl FromOutside for Gap {
 
 impl FromOutside for Linted {
     fn cut(mut self) -> Linted {
+        let mut found: BTreeMap<LintName, usize> = BTreeMap::new();
+        self.finds.retain(|one| {
+            let count = found.entry(one.lint.clone()).or_default();
+            *count += 1;
+            *count <= KEPT
+        });
+        let lines = self.by_hand.len();
+        self.by_hand.truncate(KEPT);
+        if lines > KEPT {
+            self.by_hand.push(format!(
+                "{} more lines like these are not shown",
+                lines - KEPT
+            ));
+        }
+        let more = found.into_iter().filter(|(_, count)| *count > KEPT);
+        self.by_hand.extend(more.map(|(lint, count)| {
+            format!(
+                "{lint} finds {} more places, which are not shown",
+                count - KEPT
+            )
+        }));
         for found in &mut self.finds {
             let path = found.file.clone();
             found.file.cut();

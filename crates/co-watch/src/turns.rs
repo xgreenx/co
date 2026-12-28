@@ -33,6 +33,7 @@ use co_core::{
         Serves,
     },
 };
+use co_messages::messages::record::MergeLine;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -471,6 +472,19 @@ impl Route for TurnRoute {
     type Answer = Option<Wait>;
 }
 
+/// `pr.merge-turn`: a merge by hand was refused since its head has no index, and for nothing else. From then on that is built
+/// before all others.
+pub struct MergeTurnRoute;
+
+impl Route for MergeTurnRoute {
+    const NAME: &'static str = "pr.merge-turn";
+    type Ask = Head;
+    type Answer = Option<Wait>;
+}
+
+/// Answers [`MergeTurnRoute`].
+pub struct MergeTurnServed(pub Arc<TurnServed>);
+
 /// Answers [`TurnRoute`].
 pub struct TurnServed {
     /// The daemon's folder.
@@ -506,6 +520,19 @@ impl TurnServed {
         };
         let by = (Asker::Merge, Some(session));
         self.waits(&head, by, now).map_err(Refusal::of)
+    }
+
+    /// [`TurnServed::merge_waits`] of the head that `line` names. Where that is not kept, its build comes in its usual turn.
+    pub fn line_waits(&self, line: &MergeLine, now: Timestamp) {
+        let head = line.sha.parse().map_err(Refusal::of).map(|sha| Head {
+            name: line.pr.clone().into(),
+            sha,
+        });
+        let kept =
+            head.and_then(|head| self.merge_waits(&head, now).map_err(Refusal::of));
+        if let Err(error) = kept {
+            tracing::warn!(%error, pr = %line.pr, "co_watch::turns: its index is not built first");
+        }
     }
 
     /// The heads of the changes whose merge somebody waits for.
@@ -605,5 +632,14 @@ impl Serves for TurnServed {
 
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
         self.waits(&head, (Asker::Author, None), Timestamp::now())
+    }
+}
+
+impl Serves for MergeTurnServed {
+    type Route = MergeTurnRoute;
+    type Error = CallersIndexError;
+
+    fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
+        self.0.waits(&head, (Asker::Merge, None), Timestamp::now())
     }
 }
