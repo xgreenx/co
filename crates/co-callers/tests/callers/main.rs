@@ -15,6 +15,7 @@ mod opens;
 mod page;
 mod readers;
 mod scriptlints;
+mod solidity;
 mod uses;
 
 use co_callers::{

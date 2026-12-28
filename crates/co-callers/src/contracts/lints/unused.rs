@@ -149,8 +149,9 @@ impl Look<'_, '_> {
             }
             let rest = String::from_utf8_lossy(&rest);
             for import in imports() {
-                self.has_time()?;
                 for alias in import.all(Role::Other) {
+                    // One import can name each word of a long text.
+                    self.has_time()?;
                     let foreign = alias.all(Role::Other).map(|one| one.name.as_str());
                     let own = [alias.name.as_str()]
                         .into_iter()
