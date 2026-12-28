@@ -4,9 +4,12 @@ use co_facts::{
     Find,
     Stored,
     StoredField,
-    StoredKind,
+    StoredName,
 };
-use std::collections::HashMap;
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
 /// The lint's name.
 const LINT: &str = "stored-form";
@@ -33,48 +36,26 @@ impl Changes for Stored {
 
     fn breaks(&self, stood: &Stored) -> Option<Find> {
         let mut breaks = Breaks::default();
-        if self.case != stood.case {
-            breaks.add(self.line, Break::Case, "case");
+        if self.told_by != stood.told_by {
+            breaks.add(self.line, Break::Tag, "tag");
         }
-        let lost = stood
-            .kinds
-            .iter()
-            .filter(|had| !self.kinds.iter().any(|kind| kind.reads(&had.name)));
-        for kind in lost.filter(|_| !self.takes_any_kind) {
-            breaks.add(self.line, Break::LostKind, &kind.name);
+        for had in &stood.kinds {
+            let own = self.kinds.iter().find(|kind| kind.reads(had));
+            let is_known =
+                own.is_some_and(|own| stood.kinds.iter().any(|had| had.reads(own)));
+            if own.is_none() && !self.takes_any_kind {
+                breaks.add(self.line, Break::LostKind, &had.writes);
+            } else if own.is_some() && !is_known && !stood.takes_any_kind {
+                breaks.add(self.line, Break::NewName, &had.writes);
+            }
         }
         for (kind, stood_kind) in self.pairs(stood) {
-            let own = self.of_kind(kind);
-            let had = stood.of_kind(stood_kind);
             // What stands in the place of a flat field has names of its own, which nobody sees here.
-            let is_flat = own.iter().chain(&had).any(|field| field.flat);
-            let new: Vec<&StoredField> = own
-                .iter()
-                .filter(|field| !had.iter().any(|had| field.reads(&had.name)))
-                .copied()
-                .collect();
-            for field in &new {
-                if field.required && !is_flat {
-                    breaks.add(field.line, Break::Required, &field.says());
-                } else if stood.strict && !field.flat {
-                    breaks.add(field.line, Break::Refused, &field.says());
-                }
-            }
-            for had in had.iter().filter(|_| !is_flat) {
-                match own.iter().find(|field| field.reads(&had.name)) {
-                    Some(field) if field.required && !had.required => {
-                        breaks.add(field.line, Break::Required, &field.says())
-                    }
-                    Some(_) => {}
-                    None if had.required || self.strict => {
-                        breaks.add(self.line, Break::LostField, &had.says())
-                    }
-                    // Its value is lost without a word where another name took its place.
-                    None if !new.is_empty() => {
-                        breaks.add(self.line, Break::Renamed, &had.says())
-                    }
-                    None => {}
-                }
+            if self.flat_of(kind) == stood.flat_of(stood_kind) {
+                let own = self.of_kind(kind);
+                let had = stood.of_kind(stood_kind);
+                breaks.come(&own, &had, stood.strict);
+                breaks.go(self, &own, &had);
             }
         }
         breaks.find(self)
@@ -86,7 +67,10 @@ trait Parts {
     /// Its kinds that `stood` had too, by the name of each here and there; the type itself where it has none.
     fn pairs<'s>(&'s self, stood: &'s Self) -> Vec<(Option<&'s str>, Option<&'s str>)>;
 
-    /// The fields of `kind`.
+    /// The types whose fields stand in the place of a field of `kind`.
+    fn flat_of(&self, kind: Option<&str>) -> BTreeSet<&str>;
+
+    /// The fields of `kind` that stand under a name of their own.
     fn of_kind(&self, kind: Option<&str>) -> Vec<&StoredField>;
 }
 
@@ -96,43 +80,37 @@ impl Parts for Stored {
             return vec![(None, None)];
         }
         let both = self.kinds.iter().filter_map(|kind| {
-            let had = stood.kinds.iter().find(|had| kind.reads(&had.name))?;
-            Some((Some(kind.name.as_str()), Some(had.name.as_str())))
+            let had = stood.kinds.iter().find(|had| kind.reads(had))?;
+            Some((Some(kind.writes.as_str()), Some(had.writes.as_str())))
         });
         both.collect()
+    }
+
+    fn flat_of(&self, kind: Option<&str>) -> BTreeSet<&str> {
+        let own = self
+            .fields
+            .iter()
+            .filter(|field| field.kind.as_deref() == kind);
+        own.filter_map(|field| field.flat.as_deref()).collect()
     }
 
     fn of_kind(&self, kind: Option<&str>) -> Vec<&StoredField> {
         self.fields
             .iter()
-            .filter(|field| field.kind.as_deref() == kind)
+            .filter(|field| field.kind.as_deref() == kind && field.flat.is_none())
             .collect()
     }
 }
 
 /// A name that serde writes and reads.
 trait Named {
-    /// Whether what is stored as `name` is read by it.
-    fn reads(&self, name: &str) -> bool;
+    /// Whether it reads what `writer` writes.
+    fn reads(&self, writer: &Self) -> bool;
 }
 
-impl Named for str {
-    /// Serde's cases differ in capitals and in what stands between words alone.
-    fn reads(&self, name: &str) -> bool {
-        let bare = |name: &str| name.replace(['_', '-'], "").to_lowercase();
-        bare(self) == bare(name)
-    }
-}
-
-impl Named for StoredKind {
-    fn reads(&self, name: &str) -> bool {
-        self.name.reads(name) || self.aliases.iter().any(|own| own.reads(name))
-    }
-}
-
-impl Named for StoredField {
-    fn reads(&self, name: &str) -> bool {
-        self.name.reads(name) || self.aliases.iter().any(|own| own.reads(name))
+impl Named for StoredName {
+    fn reads(&self, writer: &StoredName) -> bool {
+        self.reads.contains(&writer.writes)
     }
 }
 
@@ -145,8 +123,8 @@ trait Says {
 impl Says for StoredField {
     fn says(&self) -> String {
         match &self.kind {
-            Some(kind) => format!("{kind}.{}", self.name),
-            None => self.name.clone(),
+            Some(kind) => format!("{kind}.{}", self.name.writes),
+            None => self.name.writes.clone(),
         }
     }
 }
@@ -162,10 +140,12 @@ enum Break {
     LostField,
     /// A field is gone, and one of another name came.
     Renamed,
+    /// A field or a kind is written under a name that the version before does not read.
+    NewName,
     /// A kind is gone.
     LostKind,
-    /// All names are written in another case.
-    Case,
+    /// The kinds are told apart in another way.
+    Tag,
 }
 
 impl Break {
@@ -178,8 +158,11 @@ impl Break {
                 format!("lost {names}, which one of the two versions fails on")
             }
             Break::Renamed => format!("reads what stood as {names} no more"),
+            Break::NewName => format!(
+                "writes what stood as {names} under a name that the version before does not read"
+            ),
             Break::LostKind => format!("reads the kind {names} no more"),
-            Break::Case => "writes its names in another case".to_owned(),
+            Break::Tag => "tells its kinds apart in another way".to_owned(),
         }
     }
 }
@@ -194,6 +177,45 @@ struct Breaks {
 impl Breaks {
     fn add(&mut self, line: u32, how: Break, name: &str) {
         self.all.push((how, line, name.to_owned()));
+    }
+
+    /// Adds what comes with the fields `own`, where those before were `had`, in a type that refused what it did not know
+    /// where it was `strict`.
+    fn come(&mut self, own: &[&StoredField], had: &[&StoredField], strict: bool) {
+        for field in own {
+            let stood = had.iter().find(|had| field.name.reads(&had.name));
+            let is_known = had.iter().any(|had| had.name.reads(&field.name));
+            if field.required && stood.is_none_or(|had| !had.required) {
+                self.add(field.line, Break::Required, &field.says());
+            }
+            match stood {
+                Some(had) if !is_known => {
+                    self.add(field.line, Break::NewName, &had.says())
+                }
+                None if strict && !is_known && !field.required => {
+                    self.add(field.line, Break::Refused, &field.says())
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds what goes with those of `had` that none of `own`, the fields of the type `of`, reads.
+    fn go(&mut self, of: &Stored, own: &[&StoredField], had: &[&StoredField]) {
+        let has_new = own
+            .iter()
+            .any(|field| !had.iter().any(|had| field.name.reads(&had.name)));
+        let gone = had
+            .iter()
+            .filter(|had| !own.iter().any(|field| field.name.reads(&had.name)));
+        for had in gone {
+            if had.required || of.strict {
+                self.add(of.line, Break::LostField, &had.says());
+            } else if has_new {
+                // Its value is lost without a word where another name took its place.
+                self.add(of.line, Break::Renamed, &had.says());
+            }
+        }
     }
 
     /// The find that names them all, for the type `of`; none where nothing breaks.

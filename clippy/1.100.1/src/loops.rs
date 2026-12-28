@@ -5,9 +5,11 @@ use std::collections::{
     HashSet,
 };
 
-use clippy_utils::higher::ForLoop;
+use clippy_utils::{
+    higher::ForLoop,
+    ty::implements_trait_with_env,
+};
 use co_facts::How;
-use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::{
     ClosureKind,
     CoroutineDesugaring,
@@ -312,13 +314,15 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
                 found: HashSet::new(),
             };
             intravisit::walk_expr(&mut given, expr);
-            let is_pin = |of: DefId| self.tcx.is_lang_item(of, LangItem::Pin);
-            let gives = self.typeck.expr_ty(expr).ty_adt_def();
+            let gives = self.typeck.expr_ty(expr);
+            let here = ty::TypingEnv::non_body_analysis(self.tcx, self.typeck.hir_owner);
+            let future = self.tcx.lang_items().future_trait();
             self.calls.push(Call {
                 name: self.tcx.item_name(of),
                 line: self.tcx.lines(name).1,
-                is_future: self.tcx.asyncness(of).is_async()
-                    || gives.is_some_and(|of| is_pin(of.did())),
+                is_future: future.is_some_and(|future| {
+                    implements_trait_with_env(self.tcx, here, gives, future, None, &[])
+                }),
                 given: given.found,
             });
         }

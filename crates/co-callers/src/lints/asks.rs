@@ -122,11 +122,13 @@ fn called(path: &str) -> String {
 fn asks_itself(path: &str) -> bool {
     let of = crate_of(path);
     let name = last(path);
-    // Tokio's `spawn` starts a task, and its command a program.
-    let is_task = of == "tokio" && !path.contains("process") && !path.contains("net");
+    // Tokio's `spawn` starts a task, and its command a program. A socket of this machine asks nobody elsewhere.
+    let asks_nobody = of == "tokio"
+        && (!path.contains("process") && !path.contains("net")
+            || path.contains("::Unix"));
     path == CONNECTS
         || STARTS.contains(&path)
-        || !is_task
+        || !asks_nobody
             && CRATES
                 .iter()
                 .any(|(begins, names)| of.starts_with(begins) && names.contains(&name))

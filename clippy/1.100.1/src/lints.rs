@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 
 use co_facts::{
     Find,
+    SerdeCase,
     Stored,
     StoredField,
-    StoredKind,
+    StoredName,
 };
 use rustc_ast::{
     token::TokenKind,
@@ -289,20 +290,24 @@ impl Stores for TyCtxt<'_> {
             path: self.path_of(id.to_def_id()),
             strict: whole.words.contains("deny_unknown_fields"),
             takes_any_kind: whole.words.contains("untagged"),
-            case: whole.case,
+            told_by: whole.told_by(),
             fields: Vec::new(),
             kinds: Vec::new(),
         };
         for variant in self.adt_def(id).variants() {
             let kind = is_enum.then(|| variant.name.to_string());
-            let at = form.kinds.len();
+            let mut case = whole.case.clone();
+            let mut of_kind = None;
             if let (Some(kind), Some(own)) = (kind, variant.def_id.as_local()) {
                 let told = self.serde(self.local_def_id_to_hir_id(own));
                 if told.words.contains("skip") {
                     continue;
                 }
                 form.takes_any_kind |= told.words.contains("other");
-                form.kinds.push(told.named(kind));
+                let named = told.named(&kind, &whole.case, SerdeCase::variant);
+                of_kind = Some(named.writes.clone());
+                form.kinds.push(named);
+                case = told.case.or(&whole.case_of_fields);
             }
             for field in &variant.fields {
                 let Some(own) = field.did.as_local() else {
@@ -325,12 +330,10 @@ impl Stores for TyCtxt<'_> {
                 let may_lack = is_option && !has(&["with", "deserialize_with"]);
                 let spared = has(&["default", "flatten", "skip_deserializing"])
                     || !is_enum && whole.words.contains("default");
-                let flat = has(&["flatten"]);
-                let StoredKind { name, aliases } = told.named(field.name.to_string());
+                let flat = has(&["flatten"]).then(|| of.to_string());
                 form.fields.push(StoredField {
-                    name,
-                    aliases,
-                    kind: form.kinds.get(at).map(|kind| kind.name.clone()),
+                    name: told.named(field.name.as_str(), &case, SerdeCase::field),
+                    kind: of_kind.clone(),
                     line: self.lines(self.type_span(own)).1,
                     required: !spared && !may_lack,
                     flat,
@@ -363,12 +366,43 @@ impl Stores for TyCtxt<'_> {
 struct Serde {
     /// The bare words.
     words: BTreeSet<String>,
-    /// The names that `rename` gives: the one to write, then the one to read.
-    names: Vec<String>,
+    /// The name that `rename` gives.
+    name: Sides,
     /// Those that `alias` gives.
     aliases: Vec<String>,
-    /// What `rename_all` and `rename_all_fields` say.
-    case: Vec<String>,
+    /// The case that `rename_all` gives.
+    case: Sides,
+    /// The one that `rename_all_fields` gives.
+    case_of_fields: Sides,
+    /// What tells a kind from another, by its word.
+    tags: Vec<String>,
+}
+
+/// What an attribute gives for a type that is written, and for one that is read.
+#[derive(Clone, Default)]
+struct Sides {
+    writes: Option<String>,
+    reads: Option<String>,
+}
+
+impl Sides {
+    /// Takes `text` for the side that `side` names; for both where it names none.
+    fn take(&mut self, side: Option<&str>, text: &str) {
+        if side != Some("deserialize") {
+            self.writes = Some(text.to_owned());
+        }
+        if side != Some("serialize") {
+            self.reads = Some(text.to_owned());
+        }
+    }
+
+    /// What it gives, and `other` for a side on which it gives nothing.
+    fn or(&self, other: &Sides) -> Sides {
+        Sides {
+            writes: self.writes.clone().or_else(|| other.writes.clone()),
+            reads: self.reads.clone().or_else(|| other.reads.clone()),
+        }
+    }
 }
 
 impl Serde {
@@ -382,12 +416,17 @@ impl Serde {
                         self.words.insert(word.to_string());
                         at = Some(word.to_string());
                     } else if let TokenKind::Literal(text) = token.kind {
-                        let text = text.symbol.to_string();
+                        let text = text.symbol.as_str();
+                        let side = of.and(at.as_deref());
                         match of.or(at.as_deref()) {
-                            Some("rename") => self.names.push(text),
-                            Some("alias") => self.aliases.push(text),
-                            Some("rename_all" | "rename_all_fields") => {
-                                self.case.push(text)
+                            Some("rename") => self.name.take(side, text),
+                            Some("alias") => self.aliases.push(text.to_owned()),
+                            Some("rename_all") => self.case.take(side, text),
+                            Some("rename_all_fields") => {
+                                self.case_of_fields.take(side, text)
+                            }
+                            Some(word @ ("tag" | "content")) => {
+                                self.tags.push(format!("{word} {text}"))
                             }
                             _ => {}
                         }
@@ -400,13 +439,32 @@ impl Serde {
         }
     }
 
-    /// How what the code calls `name` is written and read.
-    fn named(&self, name: String) -> StoredKind {
-        let mut names = self.names.iter().cloned();
-        let name = names.next().unwrap_or(name);
-        StoredKind {
-            name,
-            aliases: names.chain(self.aliases.iter().cloned()).collect(),
+    /// How what the code calls `name` is stored, where its type gives it a `case`, which `write` applies.
+    fn named(
+        &self,
+        name: &str,
+        case: &Sides,
+        write: fn(SerdeCase, &str) -> String,
+    ) -> StoredName {
+        let by = |own: &Option<String>, case: &Option<String>| {
+            let case = case.as_deref().map(SerdeCase::from).unwrap_or_default();
+            own.clone().unwrap_or_else(|| write(case, name))
+        };
+        let read = by(&self.name.reads, &case.reads);
+        StoredName {
+            writes: by(&self.name.writes, &case.writes),
+            reads: [read]
+                .into_iter()
+                .chain(self.aliases.iter().cloned())
+                .collect(),
         }
+    }
+
+    /// What tells the kinds of the type apart; nothing where it is their names around them.
+    fn told_by(&self) -> Vec<String> {
+        let bare = self.words.get("untagged").cloned();
+        let mut told: Vec<String> = self.tags.iter().cloned().chain(bare).collect();
+        told.sort();
+        told
     }
 }
