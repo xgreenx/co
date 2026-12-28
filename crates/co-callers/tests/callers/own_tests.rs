@@ -49,6 +49,8 @@ fn each_project_of_a_commit_names_its_command_and_folder() {
         ("contracts/lib/std/package.json", TESTED),
         ("contracts/lib/std/tool/Cargo.toml", ""),
         ("contracts/lib/std/tool/Cargo.lock", ""),
+        ("market/hardhat.config.ts", ""),
+        ("market/contracts/Shop.sol", ""),
         ("vendor/bytes/Cargo.toml", ""),
         ("vendor/bytes/Cargo.lock", ""),
         ("web/lib/parts/package.json", TESTED),

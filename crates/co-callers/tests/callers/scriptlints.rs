@@ -409,12 +409,12 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
     let older = Place::with("7.1.1", "")?;
     let why = refused(older.path())?;
     assert!(
-        matches!(&why, NoPart::NotInstalled(why) if why.contains("`typescript` 7.1.2 is not there") && why.contains("7.1.1")),
+        matches!(&why, NoPart::NotInstalled { why, .. } if why.contains("`typescript` 7.1.2 is not there") && why.contains("7.1.1")),
         "{why:?}"
     );
     let why = refused(crate::NOWHERE.as_ref())?;
     assert!(
-        matches!(&why, NoPart::NotInstalled(why) if why.contains("/nowhere/node is not there")),
+        matches!(&why, NoPart::NotInstalled { why, .. } if why.contains("/nowhere/node is not there")),
         "{why:?}"
     );
     let station = Station::of(&[
@@ -427,7 +427,7 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
         .scripts(crate::NOWHERE.as_ref())
         .expect_err("no index");
     assert!(
-        matches!(&why, NoPart::NotInstalled(why) if why.contains("lead out of their repository")),
+        matches!(&why, NoPart::NotInstalled { why, .. } if why.contains("lead out of their repository")),
         "{why:?}"
     );
     Ok(())

@@ -547,7 +547,7 @@ impl MakeArgs {
             Err(why) => {
                 let came = match why {
                     NoPart::InCommit(why) => Came::Never(why),
-                    NoPart::NotInstalled(why) | NoPart::NoNetwork(why) => {
+                    NoPart::NotInstalled { why, .. } | NoPart::NoNetwork(why) => {
                         Came::NotNow(why)
                     }
                     why @ NoPart::ForNow(_) => return Err(why.into()),

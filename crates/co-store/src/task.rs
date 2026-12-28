@@ -1117,7 +1117,7 @@ impl Task {
 
     /// The takes, the returns and the ends of the plan row with the id `row`, in order, each with its place among all
     /// events.
-    pub(crate) fn events_of<'t>(
+    pub fn events_of<'t>(
         &'t self,
         row: &str,
     ) -> impl DoubleEndedIterator<Item = (usize, &'t Event)> + use<'t> {

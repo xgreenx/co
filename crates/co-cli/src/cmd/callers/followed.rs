@@ -11,7 +11,6 @@ use std::{
 
 use co_callers::{
     Asked,
-    Readers,
     Shelf,
     Why,
 };
@@ -389,14 +388,14 @@ impl Followed {
 
     /// Why no build tells of it, where git finds no code in what it changes.
     fn no_code(&self) -> Result<Option<Why>, Refusal> {
-        let ends = (&self.base, &self.head);
-        match Readers::any_reads(&self.here.clone, ends, &System::default()) {
-            Ok(false) => {
+        let before = self.knowing(&self.base)?;
+        match before.touches_code(&self.asked(), &System::default())? {
+            Some(false) => {
                 let why = self.knowing(&self.head)?.why(&self.head)?;
                 Ok(Some(why.unwrap_or(Why::Untouched)))
             }
             // What git cannot tell a build does.
-            Ok(true) | Err(_) => Ok(None),
+            Some(true) | None => Ok(None),
         }
     }
 

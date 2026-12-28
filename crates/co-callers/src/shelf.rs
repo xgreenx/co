@@ -20,10 +20,12 @@ use crate::{
         Guard,
     },
     index::MAKER,
+    missing::Missing,
     ran::{
         RECORD,
         Record,
     },
+    reader::Taken as _,
     script::holds_code,
     tests::Tests,
 };
@@ -185,6 +187,15 @@ pub enum Reading {
     Index {
         /// What the commit itself keeps the compiler from reading, a clause each, with why.
         unread: BTreeMap<String, String>,
+        /// When it is made again, where something that may pass kept a part out of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        again: Option<Timestamp>,
+        /// Where a program would stand that reads more of it. It is made again once one does.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        absent: BTreeSet<PathBuf>,
+        /// What is missing from it, a sentence each, where it is made again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lacks: Vec<String>,
     },
     /// None.
     None(NoIndex),
@@ -202,7 +213,14 @@ pub struct Note {
 impl Note {
     /// Whether the commit is to be read again at `now`.
     pub fn is_due(&self, now: Timestamp) -> bool {
-        matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
+        match &self.reading {
+            Reading::None(NoIndex::NotNow { again, .. }) => *again <= now,
+            Reading::None(NoIndex::Never(_)) => false,
+            Reading::Index { again, absent, .. } => {
+                again.is_some_and(|again| again <= now)
+                    || absent.iter().any(|place| place.is_taken())
+            }
+        }
     }
 
     /// Whether it was not read for something that may pass, and another try comes.
@@ -221,6 +239,11 @@ impl Note {
         // An older version kept no commit beside it.
         self.is_untouched()
             && base.is_none_or(|base| self.base.as_ref().is_some_and(|by| by != base))
+    }
+
+    /// Whether the commit itself keeps a part out of its index, so that a change of a setting alone may bring that.
+    fn lacks_part(&self) -> bool {
+        matches!(&self.reading, Reading::Index { unread, .. } if !unread.is_empty())
     }
 
     /// Whether an index stands behind it.
@@ -523,8 +546,26 @@ impl Shelf {
 
     /// Keeps `index`, that of a request's head where it is compared with `base`.
     pub fn keep(&self, index: &Index, base: Option<&Sha>) -> Result<(), ShelfError> {
+        self.keep_until(index, base, None)
+    }
+
+    /// The same of one that is made again at `again`, where that is given. One that reads less than the kept one does not take
+    /// its place then: that one is put off.
+    pub fn keep_until(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+        again: Option<Timestamp>,
+    ) -> Result<(), ShelfError> {
+        let before = again.map(|_| self.read(index.commit())).transpose()?;
+        let fuller = before.flatten().filter(|one| one.reads_beyond(index));
+        let fuller = fuller.map(Index::waits_on);
+        let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
+            again,
+            absent: index.absent.clone(),
+            lacks: index.lacks_now(),
         };
         let Some(tests) = &index.tests else {
             return self.write(index.commit(), base, reading, index.written());
@@ -537,6 +578,20 @@ impl Shelf {
             ..index.clone()
         };
         self.write(index.commit(), base, reading, index.written())
+    }
+
+    /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
+    pub fn put_off(
+        &self,
+        commit: &Sha,
+        base: Option<&Sha>,
+        again: Timestamp,
+    ) -> Result<bool, ShelfError> {
+        let Some(index) = self.read(commit)? else {
+            return Ok(false);
+        };
+        self.keep_until(&index.waits_on(), base, Some(again))?;
+        Ok(true)
     }
 
     /// Keeps why `commit` has no index.
@@ -625,12 +680,27 @@ impl Shelf {
         if !matches!(why, None | Some(Why::Untouched)) {
             return Ok(why);
         }
-        let ends = (&asked.base, &asked.head);
-        Ok(match Readers::any_reads(asked.clone, ends, runner) {
-            Ok(true) => None,
-            Ok(false) => Some(Why::Untouched),
-            Err(_) => why,
+        Ok(match self.touches_code(asked, runner)? {
+            Some(true) => None,
+            Some(false) => Some(Why::Untouched),
+            None => why,
         })
+    }
+
+    /// Whether `asked` changes something that a build reads; none where git gives no answer. A setting counts where the
+    /// index that it starts from lacks a part, which that setting may bring.
+    pub fn touches_code(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<bool>, ShelfError> {
+        let mut before = self.note(&asked.base)?;
+        if before.is_none() {
+            before = self.bases().note(&asked.base)?;
+        }
+        let lacks = before.is_some_and(|note| note.lacks_part());
+        let ends = (&asked.base, &asked.head);
+        Ok(Readers::any_reads(asked.clone, ends, lacks, runner).ok())
     }
 
     /// Lets go of what another program made, once this one's answers in its place, and of the readings that are too old or
@@ -934,24 +1004,67 @@ impl Shelf {
         let bases = self.bases();
         let mut before = None;
         for base in base.into_iter().chain(&head.base) {
-            before = before.or(bases.note(base)?);
+            if before.is_none() {
+                before = bases.note(base)?.map(|note| (base, note.reading));
+            }
         }
-        let base = before.map(|base| base.reading);
-        let Some(Reading::Index { unread: before }) = base else {
+        // What the base lacks for a cause that may pass is no reason to blame the change for the same.
+        let Some((
+            base,
+            Reading::Index {
+                unread: before,
+                again: None,
+                ..
+            },
+        )) = before
+        else {
             return Ok(None);
         };
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
-            Reading::Index { unread } => {
-                let new: Vec<String> = unread
+            Reading::Index { unread, .. } => {
+                let mut by_reason = BTreeMap::<String, Vec<String>>::new();
+                for (part, why) in bases.broken(base, &before, unread)? {
+                    by_reason.entry(why).or_default().push(part);
+                }
+                let new: Vec<String> = by_reason
                     .into_iter()
-                    .filter(|(part, _)| !before.contains_key(part))
-                    .map(|(part, why)| format!("- {part}: {why}"))
+                    .flat_map(|(why, parts)| Missing::told(&parts, &why))
                     .collect();
                 (!new.is_empty()).then(|| new.join("\n"))
             }
         })
+    }
+
+    /// Those of the parts `unread` by a change that `base` did read, which itself lacked those of `before`.
+    fn broken(
+        &self,
+        base: &Sha,
+        before: &BTreeMap<String, String>,
+        mut unread: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, ShelfError> {
+        let lacked: Vec<Missing<'_>> =
+            before.keys().filter_map(|part| Missing::of(part)).collect();
+        unread.retain(|part, _| {
+            let was_missing = Missing::of(part)
+                .is_some_and(|part| lacked.iter().any(|one| one.takes(part)));
+            !before.contains_key(part) && !was_missing
+        });
+        if unread
+            .keys()
+            .all(|part| Missing::inside(part, &lacked).is_none())
+        {
+            return Ok(unread);
+        }
+        // Inside of a folder whose own code was missing the base may have read a package.
+        let read = self.read(base)?.and_then(|index| index.files);
+        let read = read.unwrap_or_default();
+        unread.retain(|part, _| {
+            Missing::inside(part, &lacked)
+                .is_none_or(|part| read.iter().any(|file| part.covers(file)))
+        });
+        Ok(unread)
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
@@ -1200,20 +1313,34 @@ impl TraceShelf {
     /// Keeps `traces` for good.
     pub fn keep(&self, traces: &Traces) -> Result<(), ShelfError> {
         self.0.make_own().map_err(failed(&self.0))?;
-        let path = self.path(&traces.head);
+        let path = match traces.later {
+            true => self.path_of_part(&traces.head),
+            false => self.path(&traces.head),
+        };
         let bytes = traces.written().map_err(garbled(&path))?;
         path.pack(&bytes)
     }
 
-    /// Whether those of `head` are kept.
-    pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
-        let path = self.path(head);
-        path.try_exists().map_err(failed(&path))
+    /// Whether those of `head` are to be made from its index, of which `note` tells: none are kept, or only those by an index
+    /// that lacked something else than this one does.
+    pub fn is_due(&self, head: &Sha, note: &Note) -> Result<bool, ShelfError> {
+        let Reading::Index { lacks, .. } = &note.reading else {
+            return Ok(false);
+        };
+        if self.path(head).is_there()? {
+            return Ok(false);
+        }
+        let part = self.path_of_part(head).unpack(Traces::read)?;
+        Ok(part.is_none_or(|part| part.lacked != *lacks))
     }
 
     /// Those of `head`; none where they are not kept.
     pub fn read(&self, head: &Sha) -> Result<Option<Traces>, ShelfError> {
-        self.path(head).unpack(Traces::read)
+        let whole = self.path(head).unpack(Traces::read)?;
+        match whole {
+            None => self.path_of_part(head).unpack(Traces::read),
+            whole => Ok(whole),
+        }
     }
 
     /// Those kept last; none where none are.
@@ -1236,6 +1363,11 @@ impl TraceShelf {
 
     fn path(&self, head: &Sha) -> PathBuf {
         self.0.join(format!("{head}{TRACES}"))
+    }
+
+    /// Where those stand that were made from an index that lacks a part.
+    fn path_of_part(&self, head: &Sha) -> PathBuf {
+        self.0.join(format!("{head}.part{TRACES}"))
     }
 }
 
@@ -1377,6 +1509,9 @@ trait Packed {
     /// Writes `bytes`.
     fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError>;
 
+    /// Whether the file is there.
+    fn is_there(&self) -> Result<bool, ShelfError>;
+
     /// Opens it; none where there is no file.
     fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError>;
 
@@ -1405,6 +1540,10 @@ impl Packed for PathBuf {
         let packed = packed.write_all(bytes).and_then(|()| packed.finish());
         self.replace_synced(&packed.map_err(failed(self))?)
             .map_err(failed(self))
+    }
+
+    fn is_there(&self) -> Result<bool, ShelfError> {
+        self.try_exists().map_err(failed(self))
     }
 
     fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError> {

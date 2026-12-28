@@ -34,6 +34,7 @@ mod lints;
 mod loaded;
 mod making;
 mod manifests;
+mod missing;
 mod names;
 mod opened;
 mod own_tests;

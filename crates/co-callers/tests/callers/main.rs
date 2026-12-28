@@ -25,6 +25,7 @@ mod sent;
 mod solidity;
 mod suites;
 mod uses;
+mod versions;
 
 use co_callers::{
     Answer,
@@ -725,6 +726,32 @@ fn a_head_that_touched_no_code_did_so_from_one_commit() {
     assert_eq!(why.expect("a look"), None);
 }
 
+/// Breaks: pass over a change of a setting where the commit that it starts from lacks a part, which it may bring; or ask one
+/// shelf alone for that commit, where a stranger's change starts from main and a pointed one from its own.
+#[test]
+fn a_setting_counts_as_code_where_its_start_was_read_in_part() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    post.write("Cargo.toml", "# another\n");
+    let head = post.commit();
+    let asked = post.asked(&post.base, &head);
+    let whys = || {
+        [&shelf, &shelf.stranger_s(7), &shelf.pointed()]
+            .map(|shelf| shelf.why_none(&asked, &System::default()).expect("a look"))
+    };
+    let untouched = Some(Why::Untouched);
+    assert_eq!(whys(), [(); 3].map(|()| untouched.clone()));
+    let text = format!(
+        r#"{{"commit":"{}","items":[],"files":[],"unread":{{"No Rust":"error"}}}}"#,
+        post.base
+    );
+    let part = Index::read(text.as_bytes()).expect("an index");
+    shelf.keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, untouched]);
+    shelf.pointed().keep(&part, None).expect("kept");
+    assert_eq!(whys(), [None, None, None]);
+}
+
 /// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command
 /// pointed at.
 #[test]
@@ -840,7 +867,7 @@ fn every_way_is_kept_and_read_again() {
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 
-    assert!(!kept.holds(&head).expect("a look"));
+    assert!(kept.read(&head).expect("a look").is_none());
     kept.keep(&traces).expect("kept");
     let traces = kept.read(&head).expect("read").expect("it is kept");
     let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();
