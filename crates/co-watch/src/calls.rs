@@ -3,7 +3,8 @@
 //! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]. Of the
 //! free ones, who judged the request before hears first, then whoever has the shortest conversation; those at work are
 //! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
-//! without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It ends with the
+//! without a take, while free. An architect's seat waits first until the question about the design of the request is
+//! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`READ`]. It ends with the
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
 mod board;
@@ -28,6 +29,7 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     At,
     ChangeId,
     ChangeName,
@@ -117,6 +119,7 @@ pub use board::{
     ReadingRoute,
     SeatTakes,
     TakeRoute,
+    WaitsForDesign,
 };
 
 use crate::{
@@ -168,6 +171,23 @@ pub trait KnowsSides: Send + Sync {
     fn brief(&self, task: &str, rows: &[String]) -> String;
 }
 
+/// What came of the question about the design of a request's code, which an agent answers before its architect is called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Design {
+    /// Nobody asks it: the architect is called at once.
+    Unasked,
+    /// It is to be answered yet.
+    Waits,
+    /// It ended, with this line for the architect.
+    Told(String),
+}
+
+/// Who knows what came of the question about the design of a request's code.
+pub trait KnowsDesigns: Send + Sync {
+    /// It for `pr`, of `task`, whose newest commit is `head`.
+    fn design(&self, task: &str, pr: &PullRequestRef, head: &Sha) -> Design;
+}
+
 /// Who knows how long the members' conversations are.
 pub trait KnowsSizes: Send + Sync {
     /// The tokens that the conversation of each of `members` holds, by its session; none for one that is not known.
@@ -200,6 +220,8 @@ pub struct Calls<G, A> {
     pub pushes: Pushes,
     /// What a request does one thing with, which its reviewers read beside it, and what a design is of.
     pub sides: Arc<dyn KnowsSides>,
+    /// What came of the question about the design, which a request's architect is told.
+    pub designs: Arc<dyn KnowsDesigns>,
     /// The drafts of the designs: a role that handed one in is called no more.
     pub drafts: Arc<DraftBox>,
     /// How long the members' conversations are.
@@ -432,6 +454,10 @@ impl Vacant {
         self.last.as_ref().is_some_and(|judged| judged.at > call.at)
     }
 
+    fn is_architects(&self) -> bool {
+        self.group.iter().any(|role| role == ARCHITECT)
+    }
+
     fn is_leads(&self) -> bool {
         self.group.iter().any(|role| role == TEAM_LEAD)
     }
@@ -584,6 +610,8 @@ pub(crate) struct Round<'a> {
     sides: &'a [String],
     /// What its designers have to know.
     brief: &'a str,
+    /// What came of the question about its design.
+    design: &'a Design,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
@@ -649,6 +677,7 @@ impl Words {
             members,
             sides,
             brief,
+            design,
             ..
         } = round;
         let Open {
@@ -736,10 +765,14 @@ impl Words {
             )
         });
         let old = old.unwrap_or_default();
+        let design = match design {
+            Design::Told(line) if vacant.is_architects() => format!("\n{line}"),
+            Design::Told(_) | Design::Waits | Design::Unasked => String::new(),
+        };
         // Only a read of the whole change shows another's findings.
         let since = others.is_empty();
         Words {
-            first: ask("your review", false) + &old + &lifts(None),
+            first: ask("your review", false) + &old + &lifts(None) + &design,
             again: ask(
                 "your review again, at a commit newer than your verdict",
                 since,
@@ -1133,6 +1166,30 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         (vacant, unknown)
     }
 
+    /// What came of the question about the design of each of `open` that an architect has yet to read.
+    fn designs_of(
+        &self,
+        open: &[Open],
+        vacant: &HashMap<ChangeName, Reviews>,
+    ) -> HashMap<ChangeName, Design> {
+        let read = open.iter().filter(|one| {
+            vacant.get(&one.change).is_some_and(|reviews| {
+                reviews.calling == Calling::Reviews
+                    && reviews.vacant.iter().any(Vacant::is_architects)
+            })
+        });
+        read.filter_map(|one| {
+            let pr = one.change.pull_request()?;
+            let head = &self.looked.live.get(&one.change)?.sha;
+            let design = match self.board.gave_up(pr) {
+                true => Design::Unasked,
+                false => self.designs.design(&one.task, pr, head),
+            };
+            Some((one.change.clone(), design))
+        })
+        .collect()
+    }
+
     /// The sessions of the members that wrote a part of `open`, or that its rows name, beside its author.
     fn helpers(&self, open: &Open, roster: &Roster) -> BTreeSet<String> {
         let mut helpers = open.wrote.clone();
@@ -1274,6 +1331,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let given = self.given(round, vacant, &sitters);
         let alone = given.as_ref().is_some_and(|given| given.alone);
         let words = Words::of(round, vacant, alone);
+        // Who read it before knows its design, and a seat that was called already stays so.
+        let waits = *round.design == Design::Waits
+            && last.is_none()
+            && vacant.last.is_none()
+            && vacant.is_architects();
         let reading = self.reading(round, vacant, &words, last);
         let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
         let had = reading.as_ref().and_then(|reading| reading.to.clone());
@@ -1297,7 +1359,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         {
             call = reading;
         } else if let Some(Given { to, .. }) =
-            given.filter(|given| given.alone || last.is_none())
+            given.filter(|given| !waits && (given.alone || last.is_none()))
         {
             // An open seat is only taken.
             late.extend(had);
@@ -1313,6 +1375,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 let lead = round.open.lead.as_deref().unwrap_or(MANAGER);
                 tells.push(Tell::owed(lead, &call.text, Wake::Now));
             }
+        } else if waits {
+            // Its architect may take it, and nobody hears of it before the answer.
         } else {
             late.extend(had);
             let lonely = last.and_then(|last| last.lonely.as_ref());
@@ -1380,6 +1444,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: call.heard.clone(),
             asked: call.asked,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
+            waits: waits && call.to.is_none() && !call.nobody,
             words,
         };
         Seated { call, shows, tells }
@@ -1559,6 +1624,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             }) && !stopped(one)
         });
         let due: Vec<&ChangeName> = due.map(|one| &one.change).collect();
+        let designs = self.designs_of(&open, &vacant);
         // GitHub may take its time, and every take waits for the turn.
         let checked = self.checked(&due, now);
         // No seat is taken between the look at the asks and what the board shows.
@@ -1595,6 +1661,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             if seats.is_empty() {
                 let followed = Followed {
                     number: one.number,
+                    task: one.task.clone(),
                     author: one.author.clone(),
                     seats: Vec::new(),
                     changes: changes.clone(),
@@ -1622,6 +1689,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 rows,
                 sides,
                 brief,
+                design: designs.get(&one.change).unwrap_or(&Design::Unasked),
                 helpers: self.helpers(one, &members.roster),
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =
@@ -1633,7 +1701,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 let busy: BTreeSet<String> =
                     out.iter().filter_map(|call| call.to.clone()).collect();
                 let seated = self.seat(&round, seat, (last, &busy), now);
-                out.push(seated.call);
+                if !seated.shows.waits {
+                    out.push(seated.call);
+                }
                 seen.push(seated.shows);
                 tells.extend(seated.tells);
             }
@@ -1648,6 +1718,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 one.change.clone(),
                 Followed {
                     number: one.number,
+                    task: one.task.clone(),
                     author: one.author.clone(),
                     seats: seen,
                     changes: changes.clone(),

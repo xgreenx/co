@@ -2,16 +2,41 @@
 
 use std::path::Path;
 
+use co_cli::cmd::daemon::designs::{
+    FreshAsks,
+    ToldDesigns,
+};
 use co_core::{
+    Sha,
     TakeSaid,
     Taken,
 };
-use co_fixtures::Program as _;
+use co_fixtures::{
+    Program as _,
+    github::{
+        Answer,
+        Repo as _,
+        ScriptedGh,
+    },
+};
+use co_github::{
+    Copies,
+    Mirrors,
+};
 use co_roles::roles::{
     EXPORT,
     PROMPTS,
 };
+use co_store::settings::Settings;
 use co_usage::Jobs;
+use co_watch::{
+    calls::{
+        Design,
+        KnowsDesigns as _,
+        WaitsForDesign,
+    },
+    designasks::AsksDesigns as _,
+};
 
 use super::*;
 use crate::pr::NEW;
@@ -201,4 +226,151 @@ fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
     }
     let again = desk.words_to("arch-5").expect_err("it was asked");
     assert!(again.to_string().contains("it is asked once"), "{again}");
+}
+
+/// The request 7 of `acme/station` for the row Oven, whose code an architect with an empty memory reads.
+struct Station {
+    desk: Desk,
+    base: Sha,
+    head: Sha,
+    of: WaitsForDesign,
+}
+
+impl Station {
+    fn new(answer: &str) -> Station {
+        let desk = Desk::with_oven(answer);
+        let origin = desk.case.home.path().join("origin/acme/station.git");
+        fs::create_dir_all(origin.join("src")).expect("a folder");
+        origin.init("main");
+        fs::write(origin.join("src/grate.rs"), "still").expect("written");
+        let base = origin.commit_all("start").parse().expect("a commit");
+        fs::write(origin.join("src/grate.rs"), "turns").expect("written");
+        let head = origin
+            .commit_all("the grate turns")
+            .parse()
+            .expect("a commit");
+        let pr = pull("https://github.com/acme/station/pull/7");
+        let linked = PrLinked {
+            url: pr.clone().into(),
+            author: String::new(),
+        };
+        let row = PrRow {
+            url: pr.clone().into(),
+            row: "Oven".into(),
+            beside: Vec::new(),
+        };
+        let by = session("local_developer");
+        for event in [linked.into(), row.into()] {
+            let written = desk.case.folder.append(desk.task(), &by, event, None);
+            written.expect("the link");
+        }
+        let of = WaitsForDesign {
+            pr,
+            task: desk.task().to_owned(),
+            author: "local_developer".to_owned(),
+        };
+        Station {
+            desk,
+            base,
+            head,
+            of,
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        Settings::of(&Build::at(&self.desk.build)).expect("settings")
+    }
+
+    fn jobs(&self) -> Jobs {
+        let home = self.desk.case.home.path();
+        Jobs::of(&home.join("members"), &home.join("state"))
+    }
+
+    fn asks(&self) -> FreshAsks {
+        let home = self.desk.case.home.path();
+        let github = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"url":"{}","headRefOid":"{}","baseRefName":"main","baseRefOid":"{}","author":{{"login":"ada"}},"changedFiles":1,"state":"OPEN","headRefName":"next","isDraft":false}}"#,
+            self.of.pr, self.head, self.base
+        ))]);
+        let mut env = self.desk.env("developer");
+        let path = format!("{}:/bin:/usr/bin", self.desk.bin().display());
+        env.0.insert("PATH".into(), path.into());
+        FreshAsks {
+            store: Arc::clone(self.desk.case.folder.shared()),
+            settings: self.settings(),
+            github: Arc::new(github.gh()),
+            copies: Arc::new(Copies::of(Mirrors {
+                folder: home.join("copies"),
+                source: Source {
+                    address: format!("file://{}/", home.join("origin").display()),
+                    protocol: "file",
+                    login: FetchLogin::Nobody,
+                },
+            })),
+            jobs: self.jobs(),
+            main: self.desk.case.folder.suite().root().to_owned(),
+            home: Home::at(home),
+            env,
+        }
+    }
+
+    /// What the calls know of it, in a daemon that asks or in one that does not.
+    fn design(&self, asks: bool) -> Design {
+        let told = ToldDesigns {
+            store: Arc::clone(self.desk.case.folder.shared()),
+            settings: self.settings(),
+            asks,
+        };
+        told.design(&self.of.task, &self.of.pr, &self.head)
+    }
+}
+
+/// Breaks: have the architect read another commit, or a folder that is there after it; leave the change out of what it is
+/// told; count the price for nobody; let a copy's daemon wait for an answer that nobody asks for; or ask again.
+#[test]
+fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
+    let station = Station::new("Fine.\\nAnother main object: the fire");
+    let bin = station.desk.bin();
+    let reads = CLAUDE.replace(
+        "cat > ",
+        "cat src/grate.rs > \"$here/read\"\npwd > \"$here/at\"\ncat > ",
+    );
+    bin.join("claude").script(&reads).expect("claude");
+    assert_eq!(station.design(false), Design::Unasked);
+    assert_eq!(station.design(true), Design::Waits);
+    let failed = station.asks().ask(&station.of);
+    let why = failed.failed.as_deref().unwrap_or_default();
+    assert!(why.contains("the architect's card"), "{why}");
+    assert_eq!(
+        (failed.row.as_str(), failed.head),
+        ("Oven", Some(station.head.clone()))
+    );
+
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    let asks = station.asks();
+    let asked = asks.ask(&station.of);
+    assert_eq!(asked.proposes(), Some("the fire"), "{asked:?}");
+    let noted = |name: &str| fs::read_to_string(bin.join(name)).expect("claude ran");
+    assert_eq!(noted("read"), "turns");
+    assert!(noted("asked").contains("-still\n"), "{}", noted("asked"));
+    assert!(
+        !Path::new(noted("at").trim()).exists(),
+        "its folder is gone"
+    );
+    let counted = fs::read_to_string(station.jobs().log("local_developer"));
+    assert_eq!(counted.expect("the price").lines().count(), 1);
+
+    asks.note(&station.of, &asked).expect("kept");
+    let Design::Told(line) = station.design(true) else {
+        panic!("it is answered");
+    };
+    assert!(
+        line.contains("it proposes another main object, the fire."),
+        "{line}"
+    );
+    let again = station.asks().ask(&station.of).failed.unwrap_or_default();
+    assert!(again.contains("it is asked once"), "{again}");
 }

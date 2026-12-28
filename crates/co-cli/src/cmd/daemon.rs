@@ -7,6 +7,7 @@ pub mod compiler;
 pub mod contentseats;
 pub mod copies;
 pub mod deciding;
+pub mod designs;
 pub mod duties;
 pub mod early;
 pub mod free;

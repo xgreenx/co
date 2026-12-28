@@ -192,6 +192,7 @@ use co_watch::{
 
 use crate::{
     calls::{
+        NoDesigns,
         Other,
         Seats,
         Sizes,
@@ -772,6 +773,7 @@ impl Company {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Other(Vec::new())),
+            designs: Arc::new(NoDesigns),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,

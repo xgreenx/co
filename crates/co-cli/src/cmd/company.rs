@@ -27,7 +27,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
-mod shape;
+pub(crate) mod shape;
 mod state;
 mod step;
 mod tag;
