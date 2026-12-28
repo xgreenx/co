@@ -101,18 +101,21 @@ impl<'c> Known<'c> {
 }
 
 impl Compiled {
+    /// What serves more than tests: each library and program without its own.
+    pub(crate) fn products(&self) -> impl Iterator<Item = &Facts> {
+        self.facts.iter().flat_map(|(target, builds)| {
+            builds.iter().filter(|facts| target.serves(facts))
+        })
+    }
+
     /// What the compiler left out of each crate that holds it, each with whether it is there for tests alone.
     pub(crate) fn left_out(&self) -> Vec<(&LeftOut, bool)> {
         let all = || self.facts.values().flatten();
         let places = all().flat_map(|facts| &facts.items);
         let read: BTreeSet<(&str, u32)> =
             places.map(|item| (item.file.as_str(), item.line)).collect();
-        let serves: BTreeSet<&LeftOut> = all()
-            .flat_map(|facts| {
-                let left_out = facts.left_out.iter();
-                left_out.filter(|item| !item.test && facts.serves(&item.file))
-            })
-            .collect();
+        let left_out = self.products().flat_map(|facts| &facts.left_out);
+        let serves: BTreeSet<&LeftOut> = left_out.filter(|item| !item.test).collect();
         let left_out: BTreeSet<&LeftOut> =
             all().flat_map(|facts| &facts.left_out).collect();
         let unread = left_out
@@ -123,15 +126,8 @@ impl Compiled {
 
     /// The types that clap or serde reads outside of tests.
     pub(crate) fn shapes(&self) -> Vec<Shape> {
-        let shapes: BTreeSet<&Shape> = self
-            .facts
-            .values()
-            .flatten()
-            .flat_map(|facts| {
-                let shapes = facts.shapes.iter();
-                shapes.filter(|shape| facts.serves(&shape.file))
-            })
-            .collect();
+        let shapes: BTreeSet<&Shape> =
+            self.products().flat_map(|facts| &facts.shapes).collect();
         let mut shapes: Vec<Shape> = shapes.into_iter().cloned().collect();
         if self.others {
             for shape in &mut shapes {

@@ -3,6 +3,7 @@
 use crate::{
     facts::{
         Crates,
+        Role,
         Target,
     },
     tests::Test,

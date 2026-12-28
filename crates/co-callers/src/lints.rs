@@ -143,10 +143,8 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let served_by = compiled.facts.iter().flat_map(|(target, builds)| {
-            builds.iter().filter(|facts| target.serves(facts))
-        });
-        let stored: BTreeSet<&Stored> = served_by
+        let stored: BTreeSet<&Stored> = compiled
+            .products()
             .chain(&compiled.scripts)
             .flat_map(|facts| &facts.stored)
             .collect();

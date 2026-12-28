@@ -334,6 +334,8 @@ impl Index {
         }
         if let Some(outside) = part.outside {
             self.outside.get_or_insert_default().extend(outside);
+            // Whoever asked cargo read the settings too.
+            self.test_files = part.test_files;
         }
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
