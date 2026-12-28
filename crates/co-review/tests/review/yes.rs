@@ -7,6 +7,7 @@ use co_core::{
     Decision,
     DecisionId,
     MergesWithoutOwner,
+    PrDecided,
     PrLinked,
     PullRequestRef,
     Refusal,
@@ -782,7 +783,8 @@ fn the_state_says_who_has_yet_to_name_the_decision_that_a_request_names() -> Out
 
 /// Breaks, each in turn: leave out the look at who names it; leave out the look at the decision.
 #[test]
-fn a_decision_is_named_by_the_author_a_lead_or_a_manager_and_has_to_hold() -> Outcome {
+fn a_decision_is_named_by_who_linked_the_request_a_lead_or_a_manager_and_has_to_hold()
+-> Outcome {
     let desk = Desk::asking()?;
     let yes = desk.say_yes()?;
     let (task, pr) = (desk.id().clone(), URL.parse()?);
@@ -795,5 +797,33 @@ fn a_decision_is_named_by_the_author_a_lead_or_a_manager_and_has_to_hold() -> Ou
     let unknown = desk.co("developer").decides(&task, &pr, "P-9999".parse()?);
     let says = unknown.expect_err("nobody recorded it").to_string();
     assert!(says.contains("nobody recorded it"), "{says}");
+    Ok(())
+}
+
+/// Breaks, each in turn: ask the two for a decision that links the request, which merges it without them; fail the whole
+/// state, or say nothing, where the merge would refuse the decision that is named.
+#[test]
+fn the_state_asks_nobody_to_name_a_decision_that_links_the_request_or_holds_no_more()
+-> Outcome {
+    let desk = Desk::asking()?;
+    let (task, pr) = (desk.id().clone(), URL.parse::<PullRequestRef>()?);
+    let state = || -> Outcome<String> {
+        Ok(desk.co("manager").state(&github(), &pr)?.to_string())
+    };
+    let settles = format!("{URL} may merge");
+    let links = desk.decision_on(TODAY, Level::Company, Ends::Replaced, &settles)?;
+    assert!(desk.co("developer").decides(&task, &pr, links)?);
+    assert!(!state()?.contains("covers:"), "{}", state()?);
+    let unknown = PrDecided {
+        url: pr.clone().into(),
+        decision: "P-9999".parse()?,
+    };
+    desk.write_as("developer", unknown)?;
+    let says = state()?;
+    assert!(
+        says.contains(&format!("{pr} is not merged by P-9999: nobody recorded it")),
+        "{says}"
+    );
+    assert!(!says.contains("covers:"), "{says}");
     Ok(())
 }

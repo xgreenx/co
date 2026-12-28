@@ -965,7 +965,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 }
 
 /// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
-/// already, which a lead does from a folder without its branch.
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look.
 #[test]
 fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
 {
@@ -1016,6 +1016,12 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
     assert_eq!(lead.code, Some(0), "{}", lead.err);
     assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
     assert_eq!(named(), Some("P-0002".parse()?));
+
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
+    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
+    assert_eq!(named(), Some("P-0001".parse()?));
     Ok(())
 }
 

@@ -87,7 +87,7 @@ pub struct LinkArgs {
     #[arg(long, value_name = "MERGED", conflicts_with = "row")]
     mends: Option<PullRequestRef>,
     /// The owner's decision by which it is to merge, where the merge is theirs: the architect and the security auditor say
-    /// by it that its words cover the change. On a PR that is linked, its author, a team lead or a manager names it, and
+    /// by it that its words cover the change. On a PR that is linked, whoever linked it, a team lead or a manager names it, and
     /// nothing else of the link changes.
     #[arg(long, value_name = "P-…")]
     decision: Option<DecisionId>,
@@ -211,13 +211,12 @@ impl Command for LinkArgs {
                 }
                 Ok(())
             };
-        if decision.is_some()
-            && words.is_none()
-            && answers.is_none()
-            && co.links(&id, &url)?
-        {
+        let named = decision.is_some() && co.links(&id, &url)?;
+        if named {
             decided(co, &mut post)?;
-            return Ok(ExitCode::SUCCESS);
+            if words.is_none() && answers.is_none() {
+                return Ok(ExitCode::SUCCESS);
+            }
         }
         if let Some(words) = &words
             && co.links(&id, &url)?
@@ -251,16 +250,16 @@ impl Command for LinkArgs {
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
+        let on = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
         let from = match head {
             Some(head) => LinkedFrom {
-                branch: branch.and_then(named),
+                branch: branch.and_then(on),
                 head: Some(head),
             },
             None => {
                 let git = place.git()?;
                 LinkedFrom {
-                    branch: named(git.current_branch(&cwd)?),
+                    branch: on(git.current_branch(&cwd)?),
                     head: git.commit(&cwd, "HEAD")?,
                 }
             }
@@ -302,7 +301,9 @@ impl Command for LinkArgs {
             Some(mended) => post.mends(co, &id, &url, mended)?,
             None => post.rows_of(co, &id, &url, rows)?,
         }
-        decided(co, &mut post)?;
+        if !named {
+            decided(co, &mut post)?;
+        }
         let author = co.session.id.clone();
         post.last_row(co, &id, &author, &[]);
         if let Linking::Corrects(before) = linking {

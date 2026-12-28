@@ -332,8 +332,8 @@ impl Company<'_> {
         })
     }
 
-    /// Records that `pr` is to merge by the owner's decision `id`, as its author, a team lead or a manager names it: whether
-    /// that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
+    /// Records that `pr` is to merge by the owner's decision `id`, as whoever linked it, a team lead or a manager names it:
+    /// whether that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
     pub fn decides(
         &mut self,
         task_id: &TaskId,
@@ -344,7 +344,8 @@ impl Company<'_> {
         self.yes_to(id, pr, None)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            if task.self_reviewer(pr) != Some(task.member_id(&self.session.id)) {
+            let member = task.member_id(&self.session.id);
+            if task.prs.get(pr).is_none_or(|by| by != member) {
                 self.member(&task, &[TEAM_LEAD, MANAGER])?;
             }
             let new = task.request(pr).and_then(LinkedRequest::decision) != Some(id);

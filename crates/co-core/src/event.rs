@@ -964,8 +964,8 @@ pub struct PrMends {
     pub mends: Stored<ChangeName>,
 }
 
-/// The decision of the owner by which a linked PR is to merge, as its author, a team lead or a manager named it. The
-/// newest one holds.
+/// The decision of the owner by which a linked PR is to merge, as whoever linked it, a team lead or a manager named
+/// it. The newest one holds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrDecided {
     /// The PR's link.
