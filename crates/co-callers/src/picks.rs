@@ -150,14 +150,20 @@ impl Tests {
             was,
             now: now_texts,
         };
-        let known = links.pieces.iter().filter(|piece| piece.test.is_some());
         let mut affected = Affected {
             since: self.commit.clone(),
             head: tree.clone(),
             picked: Picked::All(String::new()),
-            all: known.count(),
+            known: links
+                .numbered()
+                .filter_map(|(_, piece)| piece.as_test())
+                .collect(),
             recorded: record.is_some(),
-            left_out: self.left_out.iter().cloned().collect(),
+            left_out: self
+                .left_out
+                .iter()
+                .map(|one| (one.clone(), None))
+                .collect(),
             unread: Vec::new(),
         };
         let why = match self.lacks.first() {
@@ -194,19 +200,23 @@ impl Tests {
             own.or_default().insert(test.clone());
         }
         affected.unread = mem::take(&mut change.found.unread);
-        let known = affected.all - change.found.gone.len();
-        let mut new = change.found.new.clone();
-        affected.picked = change.found.picked(links, record);
-        if let Picked::Some { tests, .. } = &affected.picked {
-            let runs = left_out
-                .into_iter()
-                .filter(|(_, test)| tests.contains(test));
-            for (place, test) in runs {
-                affected.left_out.retain(|one| one != place);
-                new.insert(test);
+        for number in &change.found.gone {
+            if let Some(test) = links.piece(*number).and_then(Piece::as_test) {
+                affected.known.remove(&test);
             }
         }
-        affected.all = known + new.len();
+        affected.known.extend(change.found.new.iter().cloned());
+        affected.picked = change.found.picked(links, record);
+        if let Picked::Some { tests, .. } = &affected.picked {
+            for (place, test) in left_out {
+                if tests.contains(&test) {
+                    affected.left_out.remove(place);
+                    affected.known.insert(test);
+                } else {
+                    affected.left_out.insert(place.clone(), Some(test));
+                }
+            }
+        }
         Ok(affected)
     }
 }
@@ -736,20 +746,16 @@ impl Found {
         let left_out = left_out.filter(|(package, _)| above.contains(package));
         tests.extend(left_out.flat_map(|(_, own)| own));
         for (number, piece) in links.numbered() {
-            let Some(program) = &piece.test else {
+            let Some(test) = piece.as_test() else {
                 continue;
             };
             if self.gone.contains(&number) {
                 continue;
             }
-            let test = Test {
-                program: program.clone(),
-                name: piece.called(),
-            };
             let runs = above.contains(&piece.package) || {
                 let ran = ran.as_ref();
                 let ran = ran.and_then(|ran| Some((ran.by(&test)?, ran)));
-                let mark = ways.walk(number, ran, &mut seen);
+                let mark = ways.walk(number, ran, &self.changed, &mut seen);
                 let meets = |of: &BTreeSet<u32>| {
                     of.iter().any(|one| seen.get(*one as usize) == Some(&mark))
                 };

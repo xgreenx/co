@@ -151,8 +151,9 @@ pub enum Kind {
     /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
     /// that names no such message is an ask.
     Answer,
-    /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
-    /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
+    /// It needs no answer and enters no queue. A notice of a member or a person rides with the recipient's next
+    /// prompt, an answer sent as one (an acknowledgement) included. Unread for 30 minutes, it wakes a recipient whose
+    /// session is down. The watcher's reaches its recipient as its producer says.
     Notice,
     /// A notice that prompts each recipient, whose next step it is: the changes a round of reviews asks of a PR's
     /// author. It is logged and read as a notice.
@@ -395,6 +396,20 @@ pub struct Due {
     /// Its unread messages in the daemon's range that prompt: an ask, an offer, an answer to its own ask, the watcher's
     /// notice.
     pub ids: Vec<Prompting>,
+}
+
+/// So long a notice lies unread before it wakes a member whose session is down.
+pub const OVERDUE: Duration = Duration::from_secs(30 * 60);
+
+/// A member's notices that lay unread for [`OVERDUE`]: they wake it where no session of it runs, and ring nobody.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overdue {
+    /// The member's name.
+    pub name: MemberName,
+    /// Its session.
+    pub session: CompanySession,
+    /// The notices, in the order logged.
+    pub ids: Vec<MessageId>,
 }
 
 /// An unread message that prompts its member.
@@ -649,8 +664,11 @@ pub struct DueSet {
     pub served: u64,
     /// Each member with messages due, all of them, not a change since `after`.
     pub due: Vec<Due>,
-    /// When the next member's quiet window ends with no append: the ringer asks again then. None while no member waits
-    /// on a window.
+    /// Each member with overdue notices, which prompt nobody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overdue: Vec<Overdue>,
+    /// When the next member's quiet window ends, or a notice gets overdue, with no append: the ringer asks
+    /// again then. None while nothing waits for a time.
     #[serde(default)]
     pub opens: Option<Timestamp>,
 }

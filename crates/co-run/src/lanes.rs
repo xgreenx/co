@@ -31,6 +31,7 @@ use crate::{
         Copies,
     },
     entry::What,
+    picked::GOES_ON,
     quiet::{
         Quiet,
         Quietly,
@@ -298,7 +299,7 @@ const VALUED: &[&str] = &[
 const QUIET: &[&str] = &[
     "--locked",
     "--offline",
-    "--no-fail-fast",
+    GOES_ON,
     "--nocapture",
     "-q",
     "--quiet",
@@ -534,11 +535,77 @@ impl NamedTests {
         })
     }
 
-    /// The arguments of `co run add` that run the whole of the command `words`: one for every test keeps to those that a
-    /// change can affect unless it is told `why`.
+    /// Every test, or every one of the crates and the test files that `command` names, where it asks for nothing else.
+    pub fn by_files(command: &[String]) -> Option<NamedTests> {
+        if let Some(every) = NamedTests::every(command) {
+            return Some(every);
+        }
+        let cargo = Cargo::of(command)?;
+        let picks = match cargo.verb {
+            "test" => !cargo.names.is_empty(),
+            "nextest" => cargo.names != ["run"],
+            _ => true,
+        };
+        let is_plain = !picks && cargo.plain_beside(&[]);
+        let named = is_plain.then(|| NamedTests::of(command)).flatten()?;
+        // Cargo reads these in a name as a pattern.
+        let is_exact = |name: &String| !name.contains(['*', '?', '[']);
+        named
+            .packages
+            .iter()
+            .chain(&named.suites)
+            .all(is_exact)
+            .then_some(named)
+    }
+
+    /// The first crate or test file that it names and that none of `programs` is, as nextest names them.
+    pub fn lacking<'p>(
+        &self,
+        programs: impl Iterator<Item = &'p str> + Clone,
+    ) -> Option<&str> {
+        let is = |program: &str, package: Option<&String>, suite: Option<&String>| {
+            let (own, file) = program.split_once("::").unwrap_or((program, ""));
+            package.is_none_or(|package| own == package)
+                && suite.is_none_or(|suite| file == suite)
+        };
+        let has = |package: Option<&String>, suite: Option<&String>| {
+            programs.clone().any(|program| is(program, package, suite))
+        };
+        let among = |suite: &String| match self.packages.is_empty() {
+            true => has(None, Some(suite)),
+            false => self
+                .packages
+                .iter()
+                .any(|package| has(Some(package), Some(suite))),
+        };
+        let packages = self
+            .packages
+            .iter()
+            .find(|package| !has(Some(package), None));
+        let lacking = packages.or_else(|| self.suites.iter().find(|suite| !among(suite)));
+        lacking.map(String::as_str)
+    }
+
+    /// Whether the test `name` of `program`, as nextest names the two, is among those it picks.
+    pub fn picks(&self, program: &str, name: &str) -> bool {
+        let (package, suite) = match program.split_once("::") {
+            Some((package, suite)) => (package, Some(suite)),
+            None => (program, None),
+        };
+        let among = |named: &[String], one: Option<&str>| {
+            named.is_empty() || named.iter().any(|own| Some(own.as_str()) == one)
+        };
+        among(&self.packages, Some(package))
+            && among(&self.suites, suite)
+            && (self.names.is_empty()
+                || self.names.iter().any(|part| name.contains(part.as_str())))
+    }
+
+    /// The arguments of `co run add` that run the whole of the command `words`: one for every test, or for those of
+    /// some files, keeps to those that a change can affect unless it is told `why`.
     pub fn whole_run(words: &str, why: &str) -> String {
         let command: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-        match NamedTests::every(&command) {
+        match NamedTests::by_files(&command) {
             Some(_) => format!("--all \"{why}\" -- {words}"),
             None => format!("-- {words}"),
         }

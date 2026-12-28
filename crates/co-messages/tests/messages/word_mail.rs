@@ -542,10 +542,14 @@ fn an_answer_goes_to_its_word_and_rings_nobody() {
         (more.to.as_slice(), more.follows),
         (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
     );
-    let due = post.desk.room.read(|mailroom| mailroom.due());
+    let prompted: Vec<String> = post.desk.room.read(|mailroom| {
+        let unread = mailroom.unread().into_iter();
+        let prompted = unread.filter(|(_, inbox)| inbox.prompting().next().is_some());
+        prompted.map(|(member, _)| member.to_owned()).collect()
+    });
     assert!(
-        due.iter().all(|(member, _)| !member.starts_with("W-")),
-        "{due:?}"
+        prompted.iter().all(|member| !member.starts_with("W-")),
+        "{prompted:?}"
     );
 }
 
