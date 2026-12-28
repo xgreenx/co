@@ -144,6 +144,17 @@ impl Pointed {
         self.folder(members).join(name).with_extension(PACK)
     }
 
+    /// The change of `repo` whose file is called `name`.
+    fn of_file(repo: &Repo, name: &str) -> Option<Pointed> {
+        let commits = name.strip_suffix(PACK)?.strip_suffix('.')?;
+        let (base, head) = commits.split_once('-')?;
+        Some(Pointed {
+            repo: repo.clone(),
+            base: base.parse().ok()?,
+            head: head.parse().ok()?,
+        })
+    }
+
     /// Whether it was handed over and waits for its build.
     fn waits(&self, members: &Path) -> bool {
         self.file(members).exists()
@@ -186,15 +197,7 @@ impl Pointed {
                     continue;
                 };
                 for file in Pointed::names(&folder.join(&owner).join(&name))? {
-                    let ends = file.strip_suffix(PACK).and_then(|ends| {
-                        let (base, head) = ends.strip_suffix('.')?.split_once('-')?;
-                        Some((base.parse().ok()?, head.parse().ok()?))
-                    });
-                    all.extend(ends.map(|(base, head)| Pointed {
-                        repo: repo.clone(),
-                        base,
-                        head,
-                    }));
+                    all.extend(Pointed::of_file(&repo, &file));
                 }
             }
         }
