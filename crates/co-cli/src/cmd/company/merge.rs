@@ -65,6 +65,10 @@ use co_watch::{
         GitHubRoute,
     },
     leftapprovals::LeftApprovals,
+    turns::{
+        Head,
+        MergeTurnRoute,
+    },
 };
 use thiserror::Error;
 
@@ -392,6 +396,7 @@ impl MergeArgs {
             request,
             state,
             merged,
+            unread,
         } in co.merge(by, &requests, before)
         {
             let mut out = out.borrow_mut();
@@ -426,6 +431,24 @@ impl MergeArgs {
                 }
                 Err(why) => {
                     refused.push(why);
+                    if unread {
+                        let head = Head {
+                            pr: pr.clone(),
+                            sha: sha.clone(),
+                        };
+                        let wait = place.daemon().and_then(|daemon| {
+                            Ok(ask::<MergeTurnRoute>(daemon, &head, ANSWER)?)
+                        });
+                        out.print(match wait {
+                            Ok(Some(wait)) => format!("{pr}: {wait}\n"),
+                            Ok(None) => format!(
+                                "{pr}: its build has just ended, or the daemon has not read this commit yet\n"
+                            ),
+                            Err(why) => {
+                                format!("{pr}: its build comes in its usual turn: {why}\n")
+                            }
+                        })?;
+                    }
                     continue;
                 }
             }

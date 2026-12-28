@@ -47,14 +47,15 @@ use crate::{
         HeadFiles,
         MergeRequest,
         StopKind,
+        Unlinted,
     },
     plain::Plain as _,
 };
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
-    /// sent it for the commit the request ends at. A joint request is nobody's here: it carries what each of its parts
-    /// needs. The files its merge makes are checked by `files` last, once nothing else keeps it off the owner's list.
+    /// sent it for the commit the request ends at. A joint request is nobody's here, but for its lints: it carries what each
+    /// of its parts needs. The files its merge makes are checked by `files` last, once nothing else keeps it off the owner's list.
     pub fn whose(
         &mut self,
         github: &impl GitHub,
@@ -81,7 +82,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if held {
             return Ok(Whose::Untold);
         }
-        if line.joint || !Self::is_next(github, line)? {
+        if !Self::is_next(github, line)? {
             return Ok(Whose::NotYet);
         }
         let state = self.state(github, pr)?;
@@ -89,21 +90,31 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if state.left(pr, &sha).is_some() {
             return Ok(Whose::NotYet);
         }
-        let Ruling::Owner(why) = self.ruling(github, pr, &state)? else {
-            return Ok(Whose::Company);
-        };
-        if state.standing.merge.status == MergeStatus::Unknown {
-            return Ok(Whose::Untold);
-        }
         let request = MergeRequest {
             pr: pr.clone(),
             sha: sha.clone(),
-            joint: false,
+            joint: line.joint,
             unnamed: line.unnamed.clone(),
             read: None,
             decision: None,
             reverts: None,
         };
+        let unsettled = state.standing.merge.status == MergeStatus::Unknown;
+        match self.unlinted(github, &request, &state)? {
+            Some(Unlinted::Alone) => return Ok(Whose::Unread),
+            Some(Unlinted::Beside) if !unsettled => return Ok(Whose::NotYet),
+            Some(Unlinted::Beside) => return Ok(Whose::Untold),
+            None => {}
+        }
+        if line.joint {
+            return Ok(Whose::NotYet);
+        }
+        let Ruling::Owner(why) = self.ruling(github, pr, &state)? else {
+            return Ok(Whose::Company);
+        };
+        if unsettled {
+            return Ok(Whose::Untold);
+        }
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
         let checks = standing.ci.required_checks();

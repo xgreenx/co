@@ -328,7 +328,7 @@ pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,
     pub(crate) staff: Arc<KeptStaff>,
-    state: TempDir,
+    pub(crate) state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
     pub(crate) now: Hands,

@@ -21,6 +21,7 @@ use co_callers::Shelf;
 use co_core::{
     Build,
     PullRequestRef,
+    Refusal,
     Repo,
     Sha,
     Whole as _,
@@ -30,6 +31,7 @@ use co_core::{
     },
 };
 use co_ledger::Projects;
+use co_messages::messages::record::MergeLine;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -463,6 +465,19 @@ impl Route for TurnRoute {
     type Answer = Option<Wait>;
 }
 
+/// `pr.merge-turn`: a merge by hand was refused since its head has no index, and for nothing else. From then on that is built
+/// before all others.
+pub struct MergeTurnRoute;
+
+impl Route for MergeTurnRoute {
+    const NAME: &'static str = "pr.merge-turn";
+    type Ask = Head;
+    type Answer = Option<Wait>;
+}
+
+/// Answers [`MergeTurnRoute`].
+pub struct MergeTurnServed(pub Arc<TurnServed>);
+
 /// Answers [`TurnRoute`].
 pub struct TurnServed {
     /// The daemon's folder.
@@ -479,6 +494,36 @@ impl TurnServed {
     /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
     pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
         self.keep(head, Asker::Merge, now)
+    }
+
+    /// [`TurnServed::merge_waits`] of the head that `line` names. Where that is not kept, its build comes in its usual turn.
+    pub fn line_waits(&self, line: &MergeLine, now: Timestamp) {
+        let head = line.sha.parse().map_err(Refusal::of).map(|sha| Head {
+            pr: line.pr.clone(),
+            sha,
+        });
+        let kept =
+            head.and_then(|head| self.merge_waits(&head, now).map_err(Refusal::of));
+        if let Err(error) = kept {
+            tracing::warn!(%error, pr = %line.pr, "co_watch::turns: its index is not built first");
+        }
+    }
+
+    /// How long whoever asked for `head` waits for its index at `now`; none where it waits for no build.
+    fn wait(
+        &self,
+        head: &Head,
+        now: Timestamp,
+    ) -> Result<Option<Wait>, CallersIndexError> {
+        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
+        let waiting = Waiting {
+            state: &self.state,
+            reviewed: &*self.reviewed,
+            projects: &Projects::of(&self.build)?,
+        };
+        let due = waiting.ours(kept.state(), now)?;
+        due.read?;
+        Ok(Wait::of(head, kept.state(), &due.requests))
     }
 
     /// Keeps that `by` asked for `head` at `now`, and lets go the asks of requests that are open no more. One at another head
@@ -513,14 +558,17 @@ impl Serves for TurnServed {
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
         let now = Timestamp::now();
         self.keep(&head, Asker::Author, now)?;
-        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
-        let waiting = Waiting {
-            state: &self.state,
-            reviewed: &*self.reviewed,
-            projects: &Projects::of(&self.build)?,
-        };
-        let due = waiting.ours(kept.state(), now)?;
-        due.read?;
-        Ok(Wait::of(&head, kept.state(), &due.requests))
+        self.wait(&head, now)
+    }
+}
+
+impl Serves for MergeTurnServed {
+    type Route = MergeTurnRoute;
+    type Error = CallersIndexError;
+
+    fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
+        let now = Timestamp::now();
+        self.0.merge_waits(&head, now)?;
+        self.0.wait(&head, now)
     }
 }
