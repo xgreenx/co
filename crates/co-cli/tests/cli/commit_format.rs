@@ -293,7 +293,8 @@ fn a_repository_that_our_settings_name_nowhere_is_formatted_by_its_own() {
     assert_eq!(said, "co: formatted for this commit: b.rs\n");
 }
 
-/// Breaks: format Solidity wherever a `foundry.toml` stands; take the forge on PATH for the release that the workflow
+/// Breaks: format Solidity wherever a `foundry.toml` stands, or where a workflow only names the command or writes with it;
+/// take the workflow's release before the job's; take the forge on PATH for the release that the workflow
 /// checks with; start forge outside the folder of its settings; or stop a commit where the release is not there.
 #[test]
 fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
@@ -311,10 +312,20 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
         clone.commits(&[])
     };
 
-    assert_eq!(commits("- run: forge test\n", "a  one\n"), "");
+    let runs = |command: &str| {
+        format!("# forge fmt --check\njobs:\n  ci:\n    steps:\n      - run: {command}\n")
+    };
+    let release = "env:\n  FOUNDRY_VERSION: v1.8.5\n";
+    for (at, command) in ["forge test", "forge fmt --raw -", "echo forge fmt --check"]
+        .into_iter()
+        .enumerate()
+    {
+        let text = format!("a  file, {at}\n");
+        assert_eq!(commits(&(runs(command) + release), &text), "");
+    }
 
-    let checks = "- run: forge fmt --check\n";
-    let named = |release: &str| format!("env:\n  FOUNDRY_VERSION: {release}\n{checks}");
+    let checks = runs("\"cd contracts && forge fmt --check\"");
+    let named = |release: &str| format!("{checks}env:\n  FOUNDRY_VERSION: {release}\n");
     let formatted = "co: formatted for this commit: contracts/src/A.sol\n";
     for release in ["v1.8.5", "\"1.8.5\""] {
         let text = format!("a  file of {release}\n");
@@ -330,6 +341,7 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
     for (workflow, why) in [
         (checks.to_owned(), "names Foundry's release"),
         (named("stable"), "names Foundry's release"),
+        (named("v1.8.5-rc1"), "names Foundry's release"),
         (named("v1.7.1"), "/v1.7.1/forge is not there"),
     ] {
         let said = commits(&workflow, &format!("no  format by\n{workflow}"));
@@ -338,6 +350,12 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
             "{said}"
         );
     }
+    let near = format!(
+        "{}    env:\n      FOUNDRY_VERSION: v1.8.5\nenv:\n  FOUNDRY_VERSION: v1.7.1\n",
+        checks
+    );
+    assert_eq!(commits(&near, "the  nearest\n"), formatted);
+    let told = told + "forge 1.8.5 fmt in contracts\n";
     assert_eq!(clone.case.journal(), told);
 }
 

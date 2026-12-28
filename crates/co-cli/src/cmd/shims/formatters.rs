@@ -29,6 +29,8 @@ use serde::{
     de::IgnoredAny,
 };
 
+use super::workflow::SolidityCheck;
+
 /// How long one of them has for the files of a commit.
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// The settings of rustfmt.
@@ -50,11 +52,6 @@ const BIOME_READS: [&str; 11] = [
 ];
 /// How Biome marks a fault.
 const FAULT: &str = "×";
-/// The folder of a repository's workflows, and the command by which one has Solidity's format checked.
-const WORKFLOWS: &str = ".github/workflows";
-const FORGE_FORMATS: &str = "forge fmt";
-/// The variable by which such a workflow names Foundry's release.
-const FOUNDRY_RELEASE: &str = "FOUNDRY_VERSION:";
 /// The edition of a crate that names none.
 const OLDEST: &str = "2015";
 
@@ -119,16 +116,23 @@ impl Manifest {
 struct Release(String);
 
 impl Release {
-    /// The one that stands right behind the first `name` of `text`, with or without a quote and a `v`.
+    /// The one that stands right behind the first `name` of `text`.
     fn behind(name: &str, text: &str) -> Option<Release> {
-        let (_, behind) = text.split_once(name)?;
-        let behind = behind.trim_start_matches([' ', '"', '\'', 'v']);
+        text.split_once(name)
+            .and_then(|(_, behind)| Release::leading(behind))
+    }
+
+    /// The one that `text` begins with, with or without a `v`; none where it goes on to a version before a release.
+    fn leading(text: &str) -> Option<Release> {
+        let text = text.strip_prefix('v').unwrap_or(text);
         let is_its = |letter: char| letter.is_ascii_digit() || letter == '.';
-        let end = behind.find(|letter| !is_its(letter));
-        let release = behind.get(..end.unwrap_or(behind.len()))?;
+        let (release, rest) =
+            text.split_at(text.find(|letter| !is_its(letter)).unwrap_or(text.len()));
         let parts: Vec<&str> = release.split('.').collect();
-        (parts.len() == 3 && parts.iter().all(|part| !part.is_empty()))
-            .then(|| Release(release.to_owned()))
+        (parts.len() == 3
+            && parts.iter().all(|part| !part.is_empty())
+            && !rest.starts_with('-'))
+        .then(|| Release(release.to_owned()))
     }
 }
 
@@ -244,8 +248,7 @@ impl<'a> Formatters<'a> {
             // rustfmt finds the settings of each file by itself.
             Formatter::Rustfmt if self.toolchain.is_some() => Some(PathBuf::new()),
             Formatter::Rustfmt => Formatters::nearest(root, file, &RUSTFMT),
-            Formatter::Forge => Formatters::nearest(root, file, &FOUNDRY)
-                .filter(|_| Formatters::forge_checks(root).is_some()),
+            Formatter::Forge => Formatters::nearest(root, file, &FOUNDRY),
             Formatter::Biome => Formatters::nearest(root, file, &BIOME),
         }
     }
@@ -259,15 +262,6 @@ impl<'a> Formatters<'a> {
                 names.iter().any(|name| folder.join(name).is_file())
             })
             .map(Path::to_owned)
-    }
-
-    /// The workflow of the repository in `root` that has forge check the format.
-    fn forge_checks(root: &Path) -> Option<String> {
-        let workflows = fs::read_dir(root.join(WORKFLOWS)).into_iter().flatten();
-        workflows
-            .flatten()
-            .filter_map(|workflow| fs::read_to_string(workflow.path()).ok())
-            .find(|text| text.contains(FORGE_FORMATS))
     }
 
     /// The program at `below` the user's home; else what to say.
@@ -388,17 +382,21 @@ impl<'a> Formatters<'a> {
         })
     }
 
-    /// Has forge format `files` of the folder `root` by the `foundry.toml` in `settings`.
+    /// Has forge format `files` of the folder `root` by the `foundry.toml` in `settings`, where a workflow has their format
+    /// checked.
     fn solidity(
         &self,
         root: &Path,
         settings: &Path,
         files: &[String],
     ) -> Result<Formatted, Refusal> {
-        let workflow = Formatters::forge_checks(root).unwrap_or_default();
-        let Some(Release(release)) = Release::behind(FOUNDRY_RELEASE, &workflow) else {
+        let Some(check) = SolidityCheck::of(root) else {
+            return Ok(Formatted::default());
+        };
+        let release = check.foundry.as_deref().and_then(Release::leading);
+        let Some(Release(release)) = release else {
             return Ok(Formatted::not(
-                "no `FOUNDRY_VERSION` of the workflow with `forge fmt` names Foundry's release",
+                "no `FOUNDRY_VERSION` of the workflow with `forge fmt --check` names Foundry's release",
             ));
         };
         let below = Path::new(FOUNDRIES).join(format!("v{release}/forge"));
