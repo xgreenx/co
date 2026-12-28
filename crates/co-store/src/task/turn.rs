@@ -479,7 +479,7 @@ impl Task {
         }
         let mut called = self.events.iter().filter(|event| match &event.body {
             Body::PrTagged(tagged) => {
-                pr.is(&tagged.url) && Designs::is_seat(&tagged.importance)
+                self.is_one(pr, &tagged.url) && Designs::is_seat(&tagged.importance)
             }
             _ => false,
         });
@@ -1213,7 +1213,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let entries = task.thread(&pr.subject());
         let Some(last) = entries.last() else {
             let linked = task.events.iter().find(
-                |e| matches!(&e.body, Body::PrLinked(linked) if pr.is(&linked.url)),
+                |e| matches!(&e.body, Body::PrLinked(linked) if task.is_one(pr, &linked.url)),
             );
             return Ok(
                 linked.map(|linked| Turn::new(Who::Author, linked.at, None, &[author]))

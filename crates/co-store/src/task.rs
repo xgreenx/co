@@ -1190,17 +1190,39 @@ impl Task {
         self.prs.keys().filter_map(|name| self.shown_by(name))
     }
 
+    /// Each PR of it that merged or closed, with the record of that.
+    pub fn settled_prs(
+        &self,
+    ) -> impl Iterator<Item = (&PullRequestRef, &Recorded<PrSettled>)> {
+        let settled = self.settled.iter();
+        let over = settled.filter(|(_, end)| end.body.state != PrState::Open);
+        over.filter_map(|(name, end)| Some((self.shown_by(name)?, end)))
+    }
+
+    /// The PR that `subject` is or that shows it.
+    pub fn request_of<'s>(&'s self, subject: &'s Subject) -> Option<&'s PullRequestRef> {
+        match subject {
+            Subject::PullRequest(pr) => Some(pr),
+            Subject::Change(number) => self.shows_number(number),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+        }
+    }
+
+    fn shows_number(&self, number: &ChangeId) -> Option<&PullRequestRef> {
+        let mut shown = self.shown.iter();
+        shown.find(|(_, one)| *one == number).map(|(pr, _)| pr)
+    }
+
+    /// Whether `one` and `other` name one change, each by its number or by the PR that shows it.
+    pub fn is_one(&self, one: &impl NamesChange, other: &ChangeName) -> bool {
+        self.first_name(&one.subject()) == self.first_name(&other.subject())
+    }
+
     /// The PR that `change` is or that shows it.
-    pub(crate) fn shown_by<'s>(
-        &'s self,
-        change: &'s ChangeName,
-    ) -> Option<&'s PullRequestRef> {
+    pub fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
         match change {
             ChangeName::PullRequest(pr) => Some(pr),
-            ChangeName::Number(number) => {
-                let mut shown = self.shown.iter();
-                shown.find(|(_, one)| *one == number).map(|(pr, _)| pr)
-            }
+            ChangeName::Number(number) => self.shows_number(number),
         }
     }
 
@@ -1805,7 +1827,7 @@ impl Task {
     pub fn requests(&self) -> impl Iterator<Item = &PullRequestRef> {
         let judged = self
             .verdicts()
-            .filter_map(|given| given.body.subject.pull_request());
+            .filter_map(|given| self.request_of(&given.body.subject));
         self.linked_prs().chain(judged)
     }
 

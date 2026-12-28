@@ -129,7 +129,7 @@ impl HelpDays {
         for task in tasks {
             let told = task.helps.iter();
             let told =
-                told.filter_map(|help| Some((help.body.url.pull_request()?, help.at)));
+                told.filter_map(|help| Some((task.shown_by(&help.body.url)?, help.at)));
             let helped = told.chain(Joined::from_others(task, tasks));
             for (pr, at) in helped.filter(|(_, at)| *at >= since) {
                 days.entry(day(at)).or_default().requests.insert(pr.clone());

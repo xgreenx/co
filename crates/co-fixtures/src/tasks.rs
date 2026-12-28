@@ -13,6 +13,9 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     Clock,
     Config,
     Created,
@@ -201,6 +204,14 @@ impl TaskFolder {
             .append(task_id, |_| Ok::<_, LoadError>(body.clone()), writer, text)
     }
 
+    /// [`URL`] shows the change `C-0001` of `task_id`, which `member` opened.
+    pub fn numbers(&self, task_id: &str, member: &str) {
+        for body in numbered(URL) {
+            self.append(task_id, &session(member), body, None)
+                .expect("a change with its request");
+        }
+    }
+
     /// The store the folder is.
     pub fn store(&self) -> &Store {
         &self.store
@@ -338,6 +349,19 @@ pub fn linked(url: &str) -> Body {
         author: String::new(),
     }
     .into()
+}
+
+/// The change `C-0001`, opened, then shown by the pull request at `url`.
+pub fn numbered(url: &str) -> [Body; 2] {
+    let (change, url) = (ChangeId::after(0), pull(url));
+    let opened = ChangeOpened {
+        change,
+        repo: url.repo.clone(),
+        branch: "brakes".into(),
+        base: commit_id(BASE_TIP),
+        head: commit_id(HEAD),
+    };
+    [opened.into(), ChangeShown { change, url }.into()]
 }
 
 /// The team lead's blocker `id` to the manager.

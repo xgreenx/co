@@ -73,7 +73,7 @@ impl Reader {
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
         for (name, session) in &task.prs {
-            let Some(pr) = name.pull_request() else {
+            let Some(pr) = task.shown_by(name) else {
                 continue;
             };
             let Ok(turn) = turns.turn(pr);

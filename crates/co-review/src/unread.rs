@@ -106,10 +106,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks = store.tasks()?.tasks;
         let mut merged: BTreeMap<&PullRequestRef, Merged<'_>> = BTreeMap::new();
         for task in &tasks {
-            for (name, settled) in &task.settled {
-                let Some(pr) = name.pull_request() else {
-                    continue;
-                };
+            for (pr, settled) in task.settled_prs() {
                 if settled.body.state != PrState::Merged
                     || !task.prs.contains_key(pr)
                     || Timestamp::from(settled.at) < from
@@ -129,10 +126,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         for task in &tasks {
             for given in task.verdicts() {
-                let Some(one) = given
-                    .body
-                    .subject
-                    .pull_request()
+                let Some(one) = task
+                    .request_of(&given.body.subject)
                     .and_then(|pr| merged.get_mut(pr))
                 else {
                     continue;

@@ -5,9 +5,6 @@ use std::sync::Arc;
 use co_core::{
     At,
     Body,
-    ChangeId,
-    ChangeOpened,
-    ChangeShown,
     CompanySession,
     Decision,
     Finished,
@@ -16,10 +13,7 @@ use co_core::{
     WATCHER,
 };
 use co_fixtures::tasks::{
-    HEAD,
-    REPO,
     URL,
-    commit_id,
     pull,
     session,
     subject,
@@ -306,22 +300,7 @@ fn an_ask_that_names_two_things_waits_for_both_and_says_which_is_left() {
 #[test]
 fn a_verdict_on_a_change_takes_an_ask_by_each_of_its_names() {
     let mut asks = Asks::new();
-    let number: ChangeId = "C-0001".parse().unwrap();
-    let opened = ChangeOpened {
-        change: number,
-        repo: REPO.parse().unwrap(),
-        branch: "menu".to_owned(),
-        base: commit_id(HEAD),
-        head: commit_id(HEAD),
-    };
-    asks.writes(OTHER, opened);
-    asks.writes(
-        OTHER,
-        ChangeShown {
-            change: number,
-            url: pull(URL),
-        },
-    );
+    asks.desk.tasks.numbers(TASK, OTHER);
     let linked = asks.asked(&format!("Look at {URL}."));
     let numbered = asks.asked("Look at C-0001.");
     let second = asks.asked("Look at C-0002.");
@@ -331,7 +310,8 @@ fn a_verdict_on_a_change_takes_an_ask_by_each_of_its_names() {
     assert_eq!(asks.open(), [second]);
 }
 
-/// Breaks: drop `wants_words` from what waits for words; drop the watcher, whose duties take their own asks back.
+/// Breaks, each in turn: drop `wants_words`, the owner's word or a chat's ask from what waits for words; or drop the
+/// watcher, whose duties take their own asks back.
 #[test]
 fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
     let mut asks = Asks::new();
@@ -344,11 +324,14 @@ fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
         asks_back: true,
         ..sent
     });
-    asks.reads(words);
-    asks.reads(watcher);
+    let owner = asks.ask("W-0001", &text, |sent| sent);
+    let chat = asks.ask("S-0001", &text, |sent| sent);
+    for ask in [words, watcher, owner, chat] {
+        asks.reads(ask);
+    }
     asks.at(LATER);
     asks.judges(READER, URL);
-    assert_eq!(asks.open(), [words, watcher]);
+    assert_eq!(asks.open(), [words, watcher, owner, chat]);
 }
 
 /// `co verdict` ends such an ask and gives the author its decision. Break: drop the author from the comparison, and a

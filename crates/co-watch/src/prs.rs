@@ -50,6 +50,7 @@ use co_shown::{
     PageScreen,
     Screens,
 };
+use co_store::task::Task;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
@@ -350,12 +351,9 @@ impl<G: GitHub> Prs<G> {
     /// Each PR a task records as merged or closed.
     fn settled(&self) -> Result<HashMap<PullRequestRef, PrState>, Refusal> {
         self.staff.read(|index, _| {
-            let settled = index.tasks().flat_map(|task| &task.settled);
+            let settled = index.tasks().flat_map(Task::settled_prs);
             settled
-                .filter_map(|(name, settled)| {
-                    Some((name.pull_request()?.clone(), settled.body.state))
-                })
-                .filter(|(_, state)| *state != PrState::Open)
+                .map(|(pr, end)| (pr.clone(), end.body.state))
                 .collect()
         })
     }

@@ -254,7 +254,10 @@ impl Company<'_> {
                 };
                 self.append(write, task_id.as_str(), named.into(), None)?;
             }
-            let new = !task.mends.get(pr).is_some_and(|mends| mended.pr.is(mends));
+            let new = !task
+                .mends
+                .get(pr)
+                .is_some_and(|mends| task.is_one(&mended.pr, mends));
             if new {
                 let mend = PrMends {
                     url: pr.clone().into(),

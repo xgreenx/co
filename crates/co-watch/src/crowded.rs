@@ -28,7 +28,6 @@ use co_core::{
     Routing,
     Sha,
     ShortSha as _,
-    Subject,
     TEAM_LEAD,
     Whole as _,
     daemon::Route,
@@ -475,7 +474,7 @@ impl<'l> Look<'l> {
     fn finished(&self, pr: &PullRequestRef, tip: &Tip) -> bool {
         self.index.open().any(|task| {
             let mut own = task.verdicts().filter(|given| {
-                given.body.subject == Subject::PullRequest(pr.clone())
+                task.request_of(&given.body.subject) == Some(pr)
                     && Some(task.member_id(given.session)) == task.self_reviewer(pr)
             });
             let last = own.next_back();
@@ -490,9 +489,9 @@ impl<'l> Look<'l> {
     fn judges(&self, one: &OpenPull) -> BTreeSet<&str> {
         let author = self.author(&one.pr).map(|(member, _)| member);
         let judges = self.index.open().flat_map(|task| {
-            let verdicts = task.verdicts().filter(|given| {
-                given.body.subject == Subject::PullRequest(one.pr.clone())
-            });
+            let verdicts = task
+                .verdicts()
+                .filter(|given| task.request_of(&given.body.subject) == Some(&one.pr));
             verdicts.map(|given| task.member_id(given.session))
         });
         judges.filter(|judge| Some(*judge) != author).collect()

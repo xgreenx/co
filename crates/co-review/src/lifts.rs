@@ -115,7 +115,7 @@ impl<'a> Lifter<'a> {
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
-                matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url))
+                matches!(&event.body, Body::PrLinked(linked) if task.is_one(pr, &linked.url))
                     && task.member_id(&event.session) == member
             });
         let its = task.rows_of(pr);
