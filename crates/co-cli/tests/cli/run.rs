@@ -2513,7 +2513,17 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     clone.run(&["update-ref", "refs/remotes/origin/main", &main]);
     fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
     let every = ["add", "--", "cargo", "test", "--workspace"];
-    let said = case.passes("ada", &every);
+    // GitHub's jobs answer a run of all tests, but for one that this machine alone answers.
+    let here = [
+        "add",
+        "--mac",
+        "macos",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+    ];
+    let said = case.passes("ada", &here);
     let none = format!(
         "all tests run: no commit of main at or before {} has",
         &main[..7]
@@ -2537,6 +2547,8 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let all = [
         "add",
+        "--mac",
+        "macos",
         "--all",
         "the last one",
         "--",
