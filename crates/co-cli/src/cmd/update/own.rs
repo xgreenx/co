@@ -262,7 +262,7 @@ impl Way<'_> {
 
     /// The newest version after `than` that this machine builds.
     fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
-        let Some(tip) = self.main().tip(&than.url(), "main")? else {
+        let Some(tip) = self.tip(than)? else {
             return Ok(None);
         };
         let github = self.update.github;

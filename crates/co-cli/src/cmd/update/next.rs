@@ -630,12 +630,17 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
+    /// The newest commit on the main of the repository of `of`; none where it has no main.
+    pub(crate) fn tip(&self, of: &Commit) -> Result<Option<Sha>, Refusal> {
+        self.main().tip(&of.url(), "main")
+    }
+
     /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
     /// version that was left is newer than all others. One whose request was closed is left from then on.
     fn newest(&self, named: &Commit, known: &mut Known) -> Result<Comes, Refusal> {
         let main = self.main();
         let url = named.url();
-        let tip = main.tip(&url, "main")?;
+        let tip = self.tip(named)?;
         let tip =
             tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let tags = Tags::of(&main.git(&["ls-remote", "--tags", &url])?);
