@@ -113,8 +113,8 @@ impl RustProject {
                 .installations
                 .keys()
                 .any(|account| account.eq_ignore_ascii_case(self.repo.owner()));
-        let projects = Projects::of(build)?;
-        let compiled = projects.of_repo(&self.repo).next().is_some();
+        let compiled = Projects::if_there(build)?
+            .is_some_and(|projects| projects.of_repo(&self.repo).next().is_some());
         let questions = Questions::of(build)?;
         Ok(SetUp {
             compiled,

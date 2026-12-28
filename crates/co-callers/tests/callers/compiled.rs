@@ -1695,9 +1695,10 @@ fn a_repository_without_a_lock_file_is_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a package below another one for a workspace of its own; or read the first folder alone.
+/// Breaks: take a package below another one for a workspace of its own, though it has no lock file; read the first folder
+/// alone; or leave out those without a lock file where one has it.
 #[test]
-fn without_a_lock_file_each_outermost_package_is_a_workspace() -> Outcome {
+fn each_outermost_package_and_each_with_a_lock_file_is_a_workspace() -> Outcome {
     let package = |name: &str| {
         format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
     };
@@ -1711,13 +1712,18 @@ fn without_a_lock_file_each_outermost_package_is_a_workspace() -> Outcome {
         let code = format!("pub fn told_by_{name}() {{}}\n");
         program.write(&format!("{folder}/src/lib.rs"), &code)?;
     }
-    let index = String::from_utf8(program.indexed()?.written()?)?;
-    for (name, is_read) in [("one", true), ("inner", false), ("two", true)] {
-        assert_eq!(
-            index.contains(&format!("told_by_{name}")),
-            is_read,
-            "{index}"
-        );
+    for inner_is_read in [false, true] {
+        if inner_is_read {
+            program.lock_in("one/inner")?;
+        }
+        let index = String::from_utf8(program.indexed()?.written()?)?;
+        for (name, is_read) in [("one", true), ("inner", inner_is_read), ("two", true)] {
+            assert_eq!(
+                index.contains(&format!("told_by_{name}")),
+                is_read,
+                "{name}: {index}"
+            );
+        }
     }
     Ok(())
 }

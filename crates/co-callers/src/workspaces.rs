@@ -25,20 +25,27 @@ pub enum NoWorkspace {
     Run(#[from] RunError),
 }
 
+/// Where a workspace stands in a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Root {
+    /// Its folder: `""` or one that ends with `/`.
+    pub(crate) folder: String,
+    /// Whether the commit holds its `Cargo.lock`; else cargo chooses the versions.
+    pub(crate) locked: bool,
+}
+
 /// The workspaces in a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Workspaces {
-    /// The folder of each, the outermost first: `""` or one that ends with `/`.
-    pub(crate) folders: Vec<String>,
-    /// Whether the commit holds the `Cargo.lock` of each; else it holds none, and cargo chooses the versions.
-    pub(crate) locked: bool,
+    /// Each, the outermost first.
+    pub(crate) each: Vec<Root>,
     /// Whether the commit names submodules, whose files a workspace may ask for.
     pub(crate) linked: bool,
 }
 
 impl Workspaces {
-    /// Those of `commit`, which the repository at `clone` holds: cargo keeps a `Cargo.lock` beside its `Cargo.toml`.
-    /// Where none is there, each `Cargo.toml` below no other is one.
+    /// Those of `commit`, which the repository at `clone` holds: each folder with a `Cargo.toml` that has a `Cargo.lock` beside
+    /// it or stands below no other.
     pub(crate) fn of(
         clone: &Path,
         commit: &Sha,
@@ -64,26 +71,26 @@ impl Workspaces {
         if packages.is_empty() {
             return Err(NoWorkspace::NoRust);
         }
-        let mut folders: Vec<String> = locks
-            .intersection(&packages)
-            .map(|folder| (*folder).to_owned())
-            .collect();
-        let locked = !folders.is_empty();
-        if !locked {
-            // Sorted, what lies below a folder stands right behind it.
-            for folder in &packages {
-                if !folders
-                    .last()
-                    .is_some_and(|above| folder.starts_with(above))
-                {
-                    folders.push((*folder).to_owned());
-                }
+        let mut each: Vec<Root> = Vec::new();
+        let mut outermost: Option<&str> = None;
+        // Sorted, what lies below a folder stands right behind it.
+        for folder in packages {
+            let locked = locks.contains(folder);
+            let is_below = outermost.is_some_and(|above| folder.starts_with(above));
+            if !is_below {
+                outermost = Some(folder);
+            }
+            if locked || !is_below {
+                each.push(Root {
+                    folder: folder.to_owned(),
+                    locked,
+                });
             }
         }
-        folders.sort_by_key(|folder| folder.matches('/').count());
+        // The first has to compile: of two as deep, that is one whose versions are fixed.
+        each.sort_by_key(|one| (one.folder.matches('/').count(), !one.locked));
         Ok(Workspaces {
-            folders,
-            locked,
+            each,
             linked: paths.iter().any(|path| path == MODULES),
         })
     }

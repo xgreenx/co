@@ -3011,13 +3011,15 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
 }
 
 /// What is missing is told and ends the command with 3: questions about the ways, a project that names the repository, the
-/// App on that account. Break: leave `asks_ways`, `compiled` or `reached` out of `SetUp::whole`.
+/// App on that account. Breaks: leave `asks_ways`, `compiled` or `reached` out of `SetUp::whole`; or refuse a company without
+/// projects.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
     let shop = Shop::with(&["Cargo.toml"])?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("questions, missing"), "{said}");
+    fs::remove_file(shop.0.0.path().join("build/projects.toml"))?;
     shop.setting("questions.toml", ASKS_WAYS)?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");

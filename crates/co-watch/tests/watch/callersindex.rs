@@ -635,9 +635,8 @@ fn the_commit_that_a_branch_began_from_is_read_once_as_any_other() {
     assert_eq!(desk.compiler.asked().len(), 4, "the next head alone");
 }
 
-/// Breaks: have the compiler try a commit without a workspace of cargo; take a missing lock file for code in another
-/// language, or tell a reviewer of code in another language as of a fault; or leave the repository alone once a workspace
-/// came.
+/// Breaks: have the compiler try a commit without a workspace of cargo, or tell a reviewer of code in another language as of
+/// a fault; or leave the repository alone once a workspace came, with a lock file or without one.
 #[test]
 fn a_commit_without_a_workspace_is_not_compiled() {
     let desk = Desk::new();
@@ -652,34 +651,24 @@ fn a_commit_without_a_workspace_is_not_compiled() {
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass")
     };
-    fs::remove_file(origin.join("Cargo.lock")).expect("gone");
-    let without = Desk::merged(&origin, 2);
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::remove_file(origin.join(file)).expect("gone");
+    }
+    Desk::merged(&origin, 2);
     pass(0);
-    assert_eq!(
-        desk.missing(),
-        Some(
-            "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
-                .to_owned()
-        )
-    );
     desk.compiler.set(|given| given.busy = false);
-    fs::remove_file(origin.join("Cargo.toml")).expect("gone");
-    Desk::merged(&origin, 3);
-    pass(10);
     let why = |commit: &Sha| desk.shelf().why(commit).expect("a look");
     let nobody_s = Desk::commit("c");
     assert_eq!(why(&nobody_s), Some(Why::NoCode), "of all its commits");
-    assert!(matches!(why(&without), Some(Why::Hindered(_))), "its own");
     assert_eq!(desk.compiler.asked(), []);
-    for file in ["Cargo.toml", "Cargo.lock"] {
+    for (nth, file, minutes) in [(3, "Cargo.toml", 10), (4, "Cargo.lock", 20)] {
         fs::write(origin.join(file), "").expect("written");
+        let whole = Desk::merged(&origin, nth);
+        pass(minutes);
+        let asked = desk.compiler.asked();
+        let last = asked.last().map(|(_, commit)| commit.clone());
+        assert_eq!(last, Some(whole.to_string()), "{file}");
     }
-    let whole = Desk::merged(&origin, 4);
-    pass(20);
-    assert_eq!(
-        desk.compiler.asked(),
-        [("o/r".to_owned(), whole.to_string())]
-    );
     assert_eq!(desk.missing(), None);
 }
 
