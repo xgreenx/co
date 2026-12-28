@@ -41,6 +41,7 @@ use co_core::{
     Build,
     ChangeName,
     Created,
+    Home,
     LintsPassed,
     NamesChange as _,
     PrLinked,
@@ -53,6 +54,7 @@ use co_core::{
     daemon::{
         Request,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
