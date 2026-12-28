@@ -37,7 +37,6 @@ use crate::{
     builds::PastBuilds as _,
     cache::PORT,
     entry::What,
-    lanes::Lane,
     room::{
         Output,
         Room,
@@ -166,12 +165,13 @@ impl Copies {
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
+        let output = self.building.room.output(&folder, lane, beside);
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
-            output: self
-                .building
-                .room
-                .output(&folder, lane, beside, commit.is_some()),
+            output: match commit {
+                Some(_) => output.for_one_run(),
+                None => output,
+            },
             place: folder,
             jobs: self
                 .building

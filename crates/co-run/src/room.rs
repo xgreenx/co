@@ -93,15 +93,8 @@ pub(crate) struct Output {
 }
 
 impl Room {
-    /// The output in the folder `place`, of a run of `lane`, `beside` the first one there or not; for one run alone where
-    /// `once` says so.
-    pub(crate) fn output(
-        &self,
-        place: &Path,
-        lane: Lane,
-        beside: bool,
-        once: bool,
-    ) -> Output {
+    /// The output in the folder `place`, of a run of `lane`, `beside` the first one there or not.
+    pub(crate) fn output(&self, place: &Path, lane: Lane, beside: bool) -> Output {
         let limits = match lane {
             Lane::Short => self.short,
             Lane::Main | Lane::Away if beside => self.beside,
@@ -109,7 +102,7 @@ impl Room {
         };
         Output {
             place: place.to_owned(),
-            once,
+            once: false,
             least: self.least_gb,
             limits,
         }
@@ -117,6 +110,12 @@ impl Room {
 }
 
 impl Output {
+    /// The same for one run alone.
+    pub(crate) fn for_one_run(mut self) -> Output {
+        self.once = true;
+        self
+    }
+
     /// Its folder, cargo's `target-dir`.
     pub(crate) fn folder(&self) -> PathBuf {
         self.place.join("target")
