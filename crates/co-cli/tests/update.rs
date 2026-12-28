@@ -2895,8 +2895,8 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
     );
 }
 
-/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or keep silent of a switch that the
-/// file leaves out, and a guard is off without a word.
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows; keep silent of a switch that the file leaves
+/// out, one in a table that is there too, and a guard is off without a word; or name one that such a table says.
 #[test]
 fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
@@ -2940,6 +2940,11 @@ fn a_slip_in_a_switch_is_told() {
     )
     .expect("the file");
     assert!(!sample.reads(Setting::Routing), "a question's slip");
+
+    assert_eq!(unsaid(Setting::Page), ["site.sign_in.providers"]);
+    let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
+    fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
+    assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
 }
 
 /// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program
