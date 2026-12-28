@@ -446,6 +446,19 @@ impl Project {
         Ok(())
     }
 
+    /// Whether what each of `files` asks for allows a compiler of an older line than `version`, where the settings name none.
+    pub(crate) fn may_be_older(&self, files: &[String], version: Version) -> bool {
+        let is_open = |file: &String| {
+            let text = self.texts.get(file).map_or("", String::as_str);
+            let bounds = PRAGMA.captures_iter(text);
+            let mut bounds = bounds.filter_map(|found| Some(found.get(1)?.as_str()));
+            bounds.any(|bounds| {
+                Version::named(bounds).any(|named| named.is_older_line(version))
+            })
+        };
+        self.solc.is_none() && !files.is_empty() && files.iter().all(is_open)
+    }
+
     /// Takes out `files` and all that import them. Gives the project's own among those.
     pub(crate) fn leave(&mut self, mut files: Vec<String>) -> Vec<String> {
         let mut own = Vec::new();

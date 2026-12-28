@@ -379,8 +379,13 @@ impl Workspace {
         refused: &RunError,
         compiled: &mut Compiled,
     ) -> bool {
-        let each = || self.packages.iter().flat_map(|package| &package.targets);
-        if !each().any(|built| made.contains(&(&*built.src_path, false))) {
+        // A build script alone gives no code.
+        let mut each = self
+            .packages
+            .iter()
+            .flat_map(|package| &package.targets)
+            .filter(|built| !built.is("custom-build"));
+        if !each.any(|built| made.contains(&(&*built.src_path, false))) {
             return false;
         }
         let others = compiled.others;
@@ -910,6 +915,7 @@ impl Build<'_> {
             name,
             root: root.to_owned(),
             library: built.is_library(),
+            beside: !built.test && (built.is("example") || built.is("bench")),
         };
         so_far.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
@@ -1102,7 +1108,9 @@ impl FirstError for RunError {
             );
         }
         let last = causes.iter().rposition(|line| *line == "Caused by:");
-        match last.and_then(|last| causes.get(last + 1)) {
+        let told = last.and_then(|last| causes.get(last + 1).copied());
+        // Of a program that failed, its own words say more than how it ended.
+        match causes.of_script().or(told) {
             Some(cause) => format!("{error}: {}", cause.trim()),
             None => error.to_owned(),
         }
@@ -1124,6 +1132,28 @@ impl FirstError for RunError {
             return false;
         };
         SIGNS.iter().any(|sign| stderr.contains(sign))
+    }
+}
+
+/// The lines that cargo writes below an error.
+trait Causes {
+    /// What a build script wrote as it failed: what it panicked with, else its last line; none where no script wrote one.
+    fn of_script(&self) -> Option<&str>;
+}
+
+impl Causes for [&str] {
+    fn of_script(&self) -> Option<&str> {
+        let begins = self.iter().position(|line| line.trim() == "--- stderr")?;
+        // Cargo sets them in below its own.
+        let wrote = self[begins + 1..]
+            .iter()
+            .copied()
+            .take_while(|line| line.is_empty() || line.starts_with("  "))
+            .filter(|line| !line.trim().is_empty());
+        let mut panicked = wrote.clone().skip_while(|line| {
+            !(line.starts_with("  thread '") && line.contains(" panicked at "))
+        });
+        panicked.nth(1).or_else(|| wrote.last())
     }
 }
 

@@ -220,3 +220,24 @@ contract Fleet {
         return 0;
     }
 }
+
+/// Its own constants have the names of a library's, and they are what it compares with.
+contract Pennants {
+    uint256 internal constant RED = 7;
+    uint256 internal constant AMBER = 8;
+    uint256 internal constant WHITE = 9;
+
+    function height(uint256 hue) external pure returns (uint256) {
+        if (hue == RED) return 181;
+        if (hue == AMBER) return 182;
+        if (hue == WHITE) return 183;
+        return 0;
+    }
+
+    function width(uint256 hue) external pure returns (uint256) {
+        if (hue == RED) return 191;
+        if (hue == AMBER) return 192;
+        if (hue == WHITE) return 193;
+        return 0;
+    }
+}

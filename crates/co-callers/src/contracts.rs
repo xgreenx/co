@@ -80,6 +80,7 @@ use std::{
         BTreeSet,
         HashMap,
     },
+    fmt,
     fs,
     io,
     path::Path,
@@ -144,12 +145,39 @@ pub(crate) enum NoContracts {
     /// Every contract needs what is not there.
     #[error("{0}")]
     Lacking(String),
+    /// The compiler finds a fault in them.
+    #[error("{}: {}", .0, .0.says)]
+    Refused(Refused),
     /// The compiler gave no trees.
     #[error(transparent)]
     Solc(#[from] SolcError),
 }
 
 impl Refuses for NoContracts {}
+
+/// What a compiler finds in contracts that it refuses. Told without its words, which may be those of the contracts.
+#[derive(Clone, Debug)]
+pub(crate) struct Refused {
+    by: Version,
+    /// The number of the fault.
+    code: Option<u32>,
+    says: String,
+    /// Whether the contracts allow a compiler of an older line too.
+    may_be_older: bool,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "solc {} refuses the contracts", self.by)?;
+        if let Some(code) = self.code {
+            write!(f, " with error {code}")?;
+        }
+        match self.may_be_older {
+            true => write!(f, ", and an older one that they allow may read them"),
+            false => Ok(()),
+        }
+    }
+}
 
 impl NoContracts {
     /// What it means for the index of a commit; `others` wrote the contracts, whose words are not told.
@@ -158,6 +186,7 @@ impl NoContracts {
             NoContracts::Lacking(_) if others => {
                 "the contracts import what is not there".to_owned()
             }
+            NoContracts::Refused(refused) if others => refused.to_string(),
             NoContracts::Solc(_) if others => {
                 "solc gave no tree of the contracts".to_owned()
             }
@@ -452,37 +481,33 @@ impl Commit<'_> {
         solc: &Solc,
     ) -> Result<(Trees, Option<LeftOut>), NoContracts> {
         let mut left = Vec::new();
-        let mut first = None;
+        let mut first: Option<Refused> = None;
         let mut asked = 1;
         let trees = loop {
-            let (says, files) = match self.trees(project, solc) {
-                Err(SolcError::Refused { says, files }) => (says, files),
+            let (code, says, files) = match self.trees(project, solc) {
+                Err(SolcError::Refused { code, says, files }) => (code, says, files),
                 told => break told?,
             };
+            let refused = first.get_or_insert_with(|| Refused {
+                by: solc.version,
+                code,
+                says,
+                may_be_older: project.may_be_older(&files, solc.version),
+            });
             let held = project.texts.len();
             left.extend(project.leave(files));
-            let says = first.get_or_insert(says);
             if project.own.is_empty()
                 || project.texts.len() == held
                 || asked == MOST_ASKED
             {
-                return Err(NoContracts::Solc(SolcError::Refused {
-                    says: says.clone(),
-                    files: Vec::new(),
-                }));
+                return Err(NoContracts::Refused(refused.clone()));
             }
             asked += 1;
             if let Some(fence) = self.fence {
                 fence.has_time()?;
             }
         };
-        let left = first.map(|says| {
-            let why = SolcError::Refused {
-                says,
-                files: Vec::new(),
-            };
-            (left, why.into())
-        });
+        let left = first.map(|refused| (left, NoContracts::Refused(refused)));
         Ok((trees, left))
     }
 

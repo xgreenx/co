@@ -38,6 +38,7 @@ struct Refused<'r> {
 #[serde(rename_all = "camelCase")]
 struct Fault<'r> {
     message: &'r str,
+    error_code: &'static str,
     severity: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_location: Option<Location<'r>>,
@@ -53,6 +54,7 @@ pub(crate) fn fault(file: Option<&str>, message: &str) -> String {
     let refused = Refused {
         errors: [Fault {
             message,
+            error_code: "4907",
             severity: "error",
             source_location: file.map(|file| Location { file }),
         }],
@@ -230,7 +232,7 @@ fn what_solc_refuses_leaves_the_others() {
         ("contracts/Over.sol", over.as_str()),
     ];
     let index = text(&clone.index(&[&[FEES, NEW], &faulty[..]].concat()));
-    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc refuses the contracts: Undeclared identifier..";
+    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier..";
     assert!(
         index.contains("New::sell") && index.contains(said),
         "{index}"
@@ -240,6 +242,32 @@ fn what_solc_refuses_leaves_the_others() {
         alone.contains(said) && !alone.contains("New::sell"),
         "{alone}"
     );
+}
+
+/// Breaks: say of what a newer solc refuses nothing of an older one; or say it where the pragma or the settings allow none.
+#[test]
+fn a_refusal_names_an_older_solc_where_the_contracts_allow_one() {
+    let bad = "contracts/Bad.sol";
+    let told = |pragma: &str, settings: &str| {
+        let clone = Clone::new();
+        let answer = fault(Some(bad), "Built-in unary operator.");
+        let word = format!("\"{bad}\"");
+        clone.answers("0.8.33", NEW_TREES, &[(&word, &answer)]);
+        let text = format!("pragma solidity {pragma};\n");
+        let mut files = vec![FEES, NEW, (bad, text.as_str())];
+        if !settings.is_empty() {
+            files.push(("foundry.toml", settings));
+        }
+        self::text(&clone.index(&files)).contains(
+            "error 4907, and an older one that they allow may read them: Built-in",
+        )
+    };
+    assert!(told(">=0.5.0", ""));
+    assert!(!told("^0.8.0", ""));
+    assert!(!told(
+        ">=0.5.0",
+        "[profile.default]\nsrc = \"contracts\"\nsolc = \"0.8.33\"\n"
+    ));
 }
 
 /// Breaks: tell a compiler before 0.6.9 of a folder, which it refuses; or give up where one does not know the chain's rules
