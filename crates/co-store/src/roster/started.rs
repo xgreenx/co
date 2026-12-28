@@ -54,8 +54,14 @@ impl StartedPrograms {
     }
 
     /// Whether a program of `chain` runs as a member of any store, whose daemons' folders are those of `state`. A record
-    /// that does not read refuses the answer in the store `own` alone: one of another store is passed over and logged.
-    pub fn any(state: &Path, own: Option<&StoreId>, chain: &[Proc]) -> io::Result<bool> {
+    /// that does not read refuses the answer in the store at `own` alone, and so does that store where it is there and
+    /// does not open: a record of another store is passed over and logged.
+    pub fn any(state: &Path, own: Option<&Path>, chain: &[Proc]) -> io::Result<bool> {
+        let own = own.map(|own| {
+            let id = StoreId::of(own).map_err(|error| error.source);
+            id.if_there().of(own)
+        });
+        let own = own.transpose()?.flatten();
         let Some(stores) = fs::read_dir(state).if_there()? else {
             return Ok(false);
         };
@@ -64,7 +70,9 @@ impl StartedPrograms {
             if !store.file_type()?.is_dir() {
                 continue;
             }
-            let is_own = own.is_some_and(|own| store.file_name() == own.as_str());
+            let is_own = own
+                .as_ref()
+                .is_some_and(|own| store.file_name() == own.as_str());
             let programs = StartedPrograms::of(&store.path());
             let records = match is_own {
                 true => programs.all()?,

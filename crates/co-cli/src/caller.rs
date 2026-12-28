@@ -1,16 +1,11 @@
 //! Who runs a command: its session, the member it is and the role it holds.
 
-use std::io;
-
 use co_core::{
     Home,
-    IfThere as _,
-    OfPath as _,
     Pid,
     Proc,
     Refusal,
     SessionRecords,
-    daemon::StoreId,
 };
 use co_store::{
     roster::{
@@ -123,10 +118,12 @@ impl Company<'_> {
                 if Process(Pid::own().0).sandboxed() {
                     return Ok(false);
                 }
-                let started = self.own_store_id().and_then(|own| {
-                    let chain = Pid::own().ancestors();
-                    StartedPrograms::any(&user.state(), own.as_ref(), &chain)
-                });
+                let own = self.reader().inspect_err(
+                    |error| tracing::debug!(%error, "co: no store is the command's own"),
+                );
+                let own = own.ok().map(|store| store.root());
+                let chain = Pid::own().ancestors();
+                let started = StartedPrograms::any(&user.state(), own, &chain);
                 if started.map_err(|e| {
                     Refusal::new(format!("cannot tell who runs as a member: {e}"))
                 })? {
@@ -140,20 +137,6 @@ impl Company<'_> {
             Err(error) => return Err(Refusal::of(error)),
         };
         Ok(Directory::leads(self.reader()?, &session)?)
-    }
-
-    /// The id of the store that the command reads; none where it has none, or that one is not there yet.
-    fn own_store_id(&self) -> io::Result<Option<StoreId>> {
-        let Ok(store) = self.reader().inspect_err(
-            |error| tracing::debug!(%error, "co: no store is the command's own"),
-        ) else {
-            return Ok(None);
-        };
-        let root = store.root();
-        let id = StoreId::of(root).map_err(|error| error.source);
-        id.if_there().of(root).inspect_err(
-            |error| tracing::warn!(%error, "co: the command's own store does not open"),
-        )
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody

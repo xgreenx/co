@@ -269,9 +269,11 @@ fn a_program_started_in_any_store_is_found_among_them_all() {
 #[test]
 fn a_damaged_record_refuses_in_its_own_store_alone() {
     let state = TempDir::new().expect("a temp dir");
-    let [own, other] = ["1", "2"].map(|digit| digit.repeat(StoreId::LEN));
-    let own: StoreId = own.parse().expect("a store id");
-    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), Some(&own), chain);
+    let tasks = TempDir::new().expect("the own store");
+    let own = StoreId::of(tasks.path()).expect("its id");
+    let other = "2".repeat(StoreId::LEN);
+    let any =
+        |chain: &[Proc]| StartedPrograms::any(state.path(), Some(tasks.path()), chain);
     let programs = StartedPrograms::of(&state.path().join(&other));
     let cook = "cook-1".parse().expect("a name");
     let program = proc(LAUNCHER, 1, STARTED).start();
