@@ -9,10 +9,7 @@ use candle_core::{
     IndexOp as _,
     Tensor,
 };
-use co_core::{
-    Sha,
-    ShortSha as _,
-};
+use co_core::Sha;
 use serde::Deserialize;
 
 /// The files of a model that the search reads.
@@ -113,9 +110,14 @@ impl Default for Model {
 }
 
 impl fmt::Display for Model {
-    /// Its folder's name.
+    /// Its folder's name, with the first eight characters of the revision.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.repository.name, self.revision.short_sha())
+        write!(
+            f,
+            "{}-{:.8}",
+            self.repository.name,
+            self.revision.to_string()
+        )
     }
 }
 

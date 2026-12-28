@@ -1,6 +1,7 @@
 //! A written company's catalog: `build/roles.toml` and `docs/org.md` in a temporary folder.
 
 use std::{
+    error::Error,
     fs,
     path::PathBuf,
 };
