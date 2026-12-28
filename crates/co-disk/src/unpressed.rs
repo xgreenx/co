@@ -180,9 +180,9 @@ pub trait FreesItself: Send + Sync {
 pub enum CameTo {
     /// It goes on.
     GoesOn,
-    /// Nothing went.
+    /// Nothing went and no keep path was missing.
     Nothing,
-    /// Something went. A run without an end was cut off.
+    /// Something went or a keep path was missing. A run without an end was cut off.
     Went(Ran),
     /// It stopped, for this reason.
     Failed(String),
