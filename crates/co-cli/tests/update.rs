@@ -2896,7 +2896,8 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
 }
 
 /// Breaks, each in turn: read past a key of `routing.toml` that nobody knows; keep silent of a switch that the file leaves
-/// out, one in a table that is there too, and a guard is off without a word; or name one that such a table says.
+/// out, one in a table that is there too, and a guard is off without a word; name one that such a table says;
+/// or read a file that need not be there.
 #[test]
 fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
@@ -2945,6 +2946,9 @@ fn a_slip_in_a_switch_is_told() {
     let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
+
+    fs::remove_file(sample.0.path().join(Setting::SecondLook.file())).expect("the file");
+    assert_eq!(unsaid(Setting::SecondLook), Vec::<String>::new());
 }
 
 /// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program

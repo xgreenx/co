@@ -143,7 +143,6 @@ impl Switches for PageFile {
             sigils: _,
             orbits: _,
             quiet: _,
-            versions: _,
             proxy: _,
             speech: _,
             stumbles: _,
