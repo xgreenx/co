@@ -69,6 +69,7 @@ use co_store::{
         LastLook,
         LookWait,
         Looker,
+        Of,
         Task,
         Tasks as _,
     },
@@ -124,14 +125,15 @@ pub trait Looks: Send + 'static {
     /// Ends the look at `row` of `task`, which works by what was `seen`.
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal>;
 
-    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has.
+    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has. Answers who
+    /// has it from now on, as the task's log says.
     fn give(
         &self,
         task: &TaskId,
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Looker, Refusal>;
 
     /// The members of the staff that have nothing to do now.
     fn at_rest(&self) -> Result<Vec<Member>, Refusal>;
@@ -295,10 +297,13 @@ impl Round {
         lead: Option<&str>,
         told: &LastMergeTold,
     ) {
-        let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {
+        let of_row = |(pr, rows): &(&ChangeName, &[String])| {
             rows.iter().any(|one| one == row.id()) && task.merged(*pr)
         };
-        let merged = task.designs.iter().filter(of_row).map(|(pr, _)| pr.clone());
+        let merged = task
+            .requests_with_rows(Of::Design)
+            .filter(of_row)
+            .map(|(pr, _)| pr.clone());
         let merged: BTreeSet<ChangeName> = merged.collect();
         let (Some(last), Some(lead)) = (task.merged_design(row.id()), lead) else {
             return;
@@ -371,7 +376,7 @@ impl Round {
         }
     }
 
-    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none; `before` is to whom looks were
+    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none, and tells them; `before` is to whom looks were
     /// given.
     fn gives(
         &mut self,
@@ -415,14 +420,17 @@ impl Round {
                 continue;
             };
             let Subtask { task, row } = &merged.subtask;
-            if let Err(error) = looks.give(task, row, &takers[next], from) {
-                tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
-                self.wakes(now + NOBODY);
-                if let Some((_, Some(said))) = holder {
-                    self.keeps(&merged, said);
+            let given = match looks.give(task, row, &takers[next], from) {
+                Ok(given) => given,
+                Err(error) => {
+                    tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
+                    self.wakes(now + NOBODY);
+                    if let Some((_, Some(said))) = holder {
+                        self.keeps(&merged, said);
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let member = takers.remove(next);
             if let Some(from) = from {
                 let text = format!(
@@ -437,8 +445,7 @@ impl Round {
                 self.tells.push(Tell::notice(&from.member, text, wake));
             }
             self.said.given.heard.insert(member.session, now.into());
-            // The next pass finds it in the log and tells the member.
-            self.wakes(now);
+            merged.has(look, &given, None, self);
         }
     }
 }
@@ -676,7 +683,10 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         };
         let mut rows = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            if !task.designs.keys().any(|pr| task.merged(pr)) {
+            if !task
+                .requests_with_rows(Of::Design)
+                .any(|(pr, _)| task.merged(pr))
+            {
                 continue;
             }
             let plan = match self.store.plan(&task.id) {
@@ -744,7 +754,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             if !row.closed() && row.state.is_some() {
                 let merged = LookOpened {
                     row: row.id().to_owned(),
-                    requests: look.requests.clone(),
+                    requests: look.requests.clone().into(),
                 };
                 match self.looks.open(&id, merged) {
                     Ok(tells) => round.tells.extend(tells),

@@ -804,7 +804,7 @@ fn a_change_without_a_request_waits_on_its_next_reader() {
     };
     desk.write("developer", opened);
     let said = Message {
-        subject: Subject::Change(change),
+        subject: Subject::Change(change).into(),
         sha: commit_id(HEAD),
         role: "developer".into(),
         required: vec![vec!["security-auditor".to_owned()]].into(),
@@ -823,7 +823,7 @@ fn a_change_without_a_request_waits_on_its_next_reader() {
     assert!(owes("team-lead").is_empty());
     let judge = |role: &str, decision| {
         let judged = Verdict {
-            subject: Subject::Change(change),
+            subject: Subject::Change(change).into(),
             ..verdict_of(role, decision)
         };
         desk.write(role, judged);

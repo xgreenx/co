@@ -21,6 +21,7 @@ use co_core::{
     ChatTaskId,
     KeptBack,
     PrLinked,
+    PullRequestRef,
     Released,
 };
 use co_fixtures::tasks::{
@@ -214,7 +215,7 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
     let opened = last(&desk.fetches(None)?);
     assert_eq!(desk.says(MANAGER, &id, "Which door?")?, None);
     let linked = PrLinked {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         author: String::new(),
     };
     desk.office.writes(&id, linked)?;

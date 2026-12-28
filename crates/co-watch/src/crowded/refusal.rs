@@ -1,0 +1,322 @@
+//! Why a change gets no request of its own now, or stays a draft, and its place in line for one.
+
+use std::collections::BTreeMap;
+
+use co_core::ShortSha as _;
+use co_github::{
+    MainRow,
+    OpenPull,
+    crowd::{
+        ALONE,
+        Few,
+        MENDS,
+        WAITS,
+    },
+    github::GitHub,
+};
+use co_messages::answer::Asking;
+
+use super::{
+    AsPiece as _,
+    Crowd,
+    CrowdAsk,
+    Look,
+    RowPlans,
+    help::Help,
+    texts::NoPlace,
+};
+use crate::{
+    duty::PassError,
+    placeline::{
+        Finished,
+        Tip,
+    },
+    together::Piece,
+};
+
+/// What the author of a draft in line reads: one ask is enough.
+const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
+                         else is missing: do not send the command again";
+
+impl<G: GitHub> Crowd<G> {
+    /// The change of `ask` as it stands in line; none where it does not.
+    fn in_line(&self, ask: &CrowdAsk) -> Option<Piece> {
+        self.line.piece(&ask.repo, ask.branch()?)
+    }
+
+    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
+    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that says why it needs a
+    /// request of its own, or that stands in line for one, is sent into none that fits it.
+    fn sent_into(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+        open: &[OpenPull],
+        few: &Few,
+    ) -> Result<Option<String>, PassError> {
+        let change = &ask.change();
+        if change.alone() {
+            return Ok(None);
+        }
+        let in_line = |tip: &Tip| self.line.holds(&ask.repo, &tip.branch);
+        let waits = change.may_wait() || ask.tip.as_ref().is_some_and(in_line);
+        Ok(self.staff.read(|index, roster| {
+            let plans = RowPlans { crowd: self, index };
+            let look = Look::of((index, roster), &self.board, open)
+                .with_pieces(&plans, few.most_points, ask.branch());
+            let asker = asking.name.as_str();
+            let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
+            let rows = Vec::from_iter(row.map(|row| (row.task.to_string(), row.row)));
+            let piece = change.piece(plans.counted(&rows), ask.lines);
+            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
+            let sized = (change, &pieces[..]);
+            let all = || look.done.iter().chain(&look.drafts).copied();
+            let features = plans.features(&rows);
+            let fits = |one: &&OpenPull| {
+                let theirs = plans.features(&plans.rows(Some(&one.pr), &[]));
+                change.overlaps(one) || !features.is_disjoint(&theirs)
+            };
+            let repo = &ask.repo;
+            if !waits && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+                return Some(format!(
+                    "Refused: an open request of {repo} fits yours, so yours goes into it. {}. Does it not fit? Say why in one \
+                     sentence, in a line of its text, `{WAITS} <why>`",
+                    nearest.joins(asker)
+                ));
+            }
+            let drafts = look.drafts.iter().filter(|one| !one.change().alone()).count();
+            if !ask.draft || drafts < few.most_drafts {
+                return None;
+            }
+            let into = look.nearest(sized, all()).map_or_else(
+                || {
+                    "None of the open requests takes yours in now: help one of them to its merge, and keep yours on its branch \
+                     until then"
+                        .to_owned()
+                },
+                |nearest| nearest.joins(asker),
+            );
+            Some(format!(
+                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, a \
+                 version, or a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} \
+                 <why>`",
+                few.most_drafts
+            ))
+        })?)
+    }
+
+    /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready:
+    /// what each of these needs, and which one takes it in. One that says why it stands alone is sent into no other. One that
+    /// is finished and says why it waits is in line for a place from then on.
+    pub(crate) fn refusal(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+    ) -> Result<Option<String>, PassError> {
+        let now = self.clock.now();
+        if self.is_design(ask, now)? {
+            return Ok(None);
+        }
+        let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
+        if ask.own.is_some() {
+            // Its author may have opened it or changed its text a moment ago, before the event of that came.
+            self.pulls.moves(&ask.repo);
+        }
+        let open = self.changes(&ask.repo, now)?;
+        self.let_go(&ask.repo, &open, now)?;
+        let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
+        let change = own.map_or(ask.change(), OpenPull::change);
+        if let Some(tip) = &ask.tip {
+            let mends = || {
+                let named = change.mends()?;
+                self.stopped_by(&ask.repo, named)
+            };
+            if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch)
+                && mends().is_none()
+            {
+                let how = match &opener.own {
+                    Some(own) => {
+                        format!("run `co pr join {own}` from the folder of your branch")
+                    }
+                    None => format!(
+                        "{} opens it as a draft, and you hear its link",
+                        opener.name
+                    ),
+                };
+                return Ok(Some(format!(
+                    "Refused: `{}` goes into one request with `{}`, {}'s, which gets the place: {how}. A team lead alone has \
+                     it go in by itself: `co pr apart {} --because \"<why>\"`",
+                    tip.branch, opener.tip.branch, opener.name, tip.branch
+                )));
+            }
+            // The others in line put their commits into it.
+            if ask.draft && self.line.takes_others_in(&ask.repo, &tip.branch) {
+                return Ok(None);
+            }
+        }
+        // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
+        let free = self.staff.read(|index, roster| {
+            let look = Look::of((index, roster), &self.board, &open);
+            self.taken(&look, ask, few.most, now).leave_one(few.most)
+        })?;
+        if ask.own.is_none()
+            && (free || ask.draft)
+            && let Some(why) = self.sent_into(asking, ask, &open, &few)?
+        {
+            return Ok(Some(why));
+        }
+        if ask.draft {
+            if let Some(tip) = &ask.tip {
+                self.line.drafts_by(&ask.repo, &tip.branch, now);
+            }
+            return Ok(None);
+        }
+        let tested = match free {
+            true => BTreeMap::new(),
+            false => self.tested(&open, now),
+        };
+        let lines = own.map(|own| own.lines).or(ask.lines);
+        let (refused, rows) = self.staff.read(|index, roster| {
+            let plans = RowPlans { crowd: self, index };
+            let look = Look::of((index, roster), &self.board, &open)
+                .with_tested(tested)
+                .with_pieces(&plans, few.most_points, ask.branch());
+            let rows = match &ask.own {
+                Some(own) => plans.rows(Some(own), &[]),
+                None => {
+                    let row = look
+                        .row(asking.name.as_str(), &ask.repo, |task| self.open_rows(task));
+                    Vec::from_iter(row.map(|row| (row.task.to_string(), row.row)))
+                }
+            };
+            let rows = plans.counted(&rows);
+            let piece = change.piece(rows.clone(), lines);
+            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
+            let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
+            let (repo, most) = (&ask.repo, few.most);
+            let taken = self.taken(&look, ask, most, now);
+            if taken.leave_one(most) {
+                return (None, rows);
+            }
+            let start = format!(
+                "Refused: {repo} has {} open requests, and at most {most} may be",
+                taken.done
+            );
+            let ahead = match taken.ahead {
+                0 => String::new(),
+                1 => ", and 1 change is in line before yours".to_owned(),
+                ahead => format!(", and {ahead} changes are in line before yours"),
+            };
+            let told = self.standings.told();
+            let mut lines = String::new();
+            for one in others() {
+                let takes = look.takes(one, (&change, &pieces));
+                let stands = told.of(&one.pr);
+                let help = Help::of(&look, one, stands, asking.member.as_str(), takes);
+                lines.push_str(&format!("\n- {help}"));
+            }
+            let into = look.nearest((&change, &pieces), others()).map_or_else(
+                || look.why_none(&pieces, others()).to_string(),
+                |nearest| nearest.joins(asking.name.as_str()),
+            );
+            let rest = format!(
+                ". Work with their authors: help \
+                 one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
+                 not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
+                 a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \
+                 \"<why>\"`. \
+                 One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
+            );
+            let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
+            let text = NoPlace { start, ahead, rest };
+            let finished = ask.tip.as_ref().is_some_and(|tip| finished(&tip));
+            (Some((text, finished)), rows)
+        })?;
+        let Some(tip) = &ask.tip else {
+            return Ok(refused.map(|(text, _)| text.to_string()));
+        };
+        let change_in_line = |mends| Finished {
+            own: ask.own.clone(),
+            rows,
+            mends,
+            asked: ask.own.is_some(),
+            unbuilt: ask.unbuilt,
+            ..Finished::of(
+                (asking.member.as_str(), asking.name.as_str()),
+                &ask.repo,
+                tip.clone(),
+                (&change, lines),
+                now.into(),
+            )
+        };
+        Ok(match refused {
+            None if ask.unbuilt => {
+                let finished = self.staff.read(|index, roster| {
+                    let look = Look::of((index, roster), &self.board, &open);
+                    ask.own.as_ref().is_none_or(|own| look.finished(own, tip))
+                })?;
+                if !finished {
+                    return Ok(Some(format!(
+                        "Its last commit is not built yet, and your own review of it at {} is not recorded. Record it, then \
+                         ask once more: `co` marks it ready by itself then",
+                        tip.head.short_sha()
+                    )));
+                }
+                self.line.join(change_in_line(None));
+                Some(format!(
+                    "It stays a draft until its last commit is built. {BY_ITSELF}. A push to `{}` takes it out of the line",
+                    tip.branch
+                ))
+            }
+            None => {
+                match ask.own {
+                    Some(_) => self.line.goes_in(change_in_line(None), now),
+                    None => self.line.drafts_by(&ask.repo, &tip.branch, now),
+                }
+                None
+            }
+            Some((text, false)) => Some(format!(
+                "{text}. Once your own review of it at {} is recorded, ask again: then you may put it \
+                 into one of them, or in line for a place",
+                tip.head.short_sha()
+            )),
+            Some((text, true))
+                if !change.may_wait() && !self.line.holds(&ask.repo, &tip.branch) =>
+            {
+                Some(format!(
+                    "{text}. Does neither fit, no help and no join? Say why in one sentence, in a line of its text, \
+                     `{WAITS} <why>`, and ask again: then it waits in line for a place"
+                ))
+            }
+            Some((text, true)) => {
+                let mends = change
+                    .mends()
+                    .and_then(|named| self.stopped_by(&ask.repo, named));
+                let mend = mends.as_ref().map_or_else(String::new, |run| {
+                    format!(
+                        ". The main branch is red, {run}, and yours mends that, so it goes before all that does not, and a \
+                         team lead makes room for it"
+                    )
+                });
+                let before = self.line.join(change_in_line(mends));
+                let held = self.line.held(&ask.repo, &tip.branch, now);
+                let first = self.line.first(&ask.repo, &tip.branch);
+                let first = first.and_then(|one| one.goes_first());
+                let then = match ask.own {
+                    Some(_) => format!(". {BY_ITSELF}"),
+                    None => ", and you hear of it".to_owned(),
+                };
+                Some(format!(
+                    "{}{}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
+                     {held}Help one of those above meanwhile: that is what frees a place{then}. A push to `{}` takes \
+                     yours out of the line",
+                    text.start,
+                    text.rest,
+                    first.unwrap_or_default(),
+                    tip.branch
+                ))
+            }
+        })
+    }
+}

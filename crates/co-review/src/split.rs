@@ -142,7 +142,7 @@ impl Ready {
                 let takes = FreeRow::among(member, &rows, task, limits, None)
                     .next()
                     .is_some();
-                takes && board.in_work(member).rows.is_empty()
+                takes && board.now(member).in_work().rows.is_empty()
             });
             let members = able.map(|member| member.name.clone()).collect();
             let rows = rows.iter().map(|row| row.id().to_owned()).collect();

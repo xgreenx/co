@@ -50,6 +50,7 @@ use co_core::{
     Whole as _,
 };
 use co_github::{
+    Forks,
     GitHub,
     GitHubError,
     Mirror,
@@ -259,6 +260,8 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
+    /// Where two commits part, as those copies told it.
+    pub forks: Forks,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
     /// The repositories whose newest commit came into `beside`, but for those pushed to since.
@@ -496,12 +499,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let mut tried = BTreeSet::new();
         kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
         let mut followed: Vec<_> = repos.iter().cloned().collect();
-        followed.sort_by_cached_key(|repo| Reverse(self.last_push(repo)));
         if !followed.is_empty() {
-            turns.lines.mains.keep_only(&followed);
+            turns.lines.cut_mains.keep_only(&followed);
         }
-        turns.lines.mains.join(&followed);
-        for repo in turns.lines.mains.waiting().to_vec() {
+        // Where nobody works, nobody waits.
+        followed.sort_by_cached_key(|repo| {
+            let cut = turns.lines.cut_mains.place(repo);
+            (cut, Reverse(self.last_push(repo)))
+        });
+        for repo in followed {
             kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
             kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
@@ -659,7 +665,6 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        turns.lines.mains.begins(repo);
         turns.lines.under_way = Some(UnderWay {
             repo: repo.clone(),
             head: None,
@@ -669,6 +674,7 @@ impl<G: GitHub> CallersIndex<G> {
         let watched = self.watched(repo);
         let built = watched.build(at, &watched.shelf(), (&newest, None), now);
         turns.lines.under_way = None;
+        turns.lines.cut_mains.ends(repo);
         saved
             .and(built)
             .and(turns.save().map_err(CallersIndexError::from))
@@ -758,10 +764,15 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
+    /// The copy that tells what a request of the repository changes.
+    fn copy(&self) -> Mirror<'_> {
+        self.duty.mirrors.of(self.repo).keeping(&self.duty.forks)
+    }
+
     /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
     /// kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         let newest = copy.base(main)?;
         let shelf = self.shelf();
@@ -828,7 +839,7 @@ impl<G: GitHub> Watched<'_, G> {
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         match self.fetched(&copy, request)? {
             Some(ends) => self.build_head((&copy, &ends), request, now),
             None => Ok(()),
@@ -875,7 +886,7 @@ impl<G: GitHub> Watched<'_, G> {
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<Option<StrangerBuild>, CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         let Some(ends) = self.fetched(&copy, request)? else {
             return Ok(None);
         };
@@ -954,7 +965,7 @@ impl<G: GitHub> Watched<'_, G> {
         if due.is_empty() {
             return Ok(());
         }
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         let main = self.duty.mains.get(self.repo).map(|main| &main.name);
         let bases = due.iter().map(|(request, _)| &request.base);
         let gone = copy.fetch(

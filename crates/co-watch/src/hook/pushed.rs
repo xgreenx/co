@@ -56,7 +56,7 @@ impl<'p> Pushed<'p> {
             match &event.body {
                 Body::Verdict(verdict)
                     if verdict.beside.is_none()
-                        && task.first_name(&verdict.subject) == change =>
+                        && verdict.subject.of(task).first() == change =>
                 {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;

@@ -251,7 +251,7 @@ impl Task {
         let last = self.row_looks.get(row).map(RowLook::requests);
         (last != Some(&requests)).then(|| LookOpened {
             row: row.to_owned(),
-            requests,
+            requests: requests.into(),
         })
     }
 
@@ -279,7 +279,11 @@ impl Task {
         match &event.body {
             Body::LookOpened(opened) => {
                 let look = LastLook {
-                    requests: opened.requests.clone(),
+                    requests: opened
+                        .requests
+                        .of(&*self)
+                        .map(|pr| pr.first().into_owned())
+                        .collect(),
                     opened: event.at,
                     holder: None,
                     waits: None,
@@ -289,7 +293,11 @@ impl Task {
             }
             Body::LookLater(later) => {
                 let said = Later {
-                    requests: later.requests.clone(),
+                    requests: later
+                        .requests
+                        .of(&*self)
+                        .map(|pr| pr.first().into_owned())
+                        .collect(),
                     comes: later.comes.clone(),
                     at: event.at,
                 };

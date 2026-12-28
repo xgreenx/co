@@ -496,7 +496,7 @@ impl Desk {
                 key => key,
             };
             let verdict = Verdict {
-                subject: subject(url),
+                subject: subject(url).into(),
                 required: GROUPS
                     .iter()
                     .map(|group| group.iter().map(|g| (*g).to_owned()).collect())

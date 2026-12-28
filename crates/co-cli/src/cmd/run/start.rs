@@ -555,7 +555,7 @@ impl StartCommand {
 pub(crate) trait HereAndNow {
     /// Starts it with the real programs on PATH and ends with its own exit code; `name` names it where it does not start.
     fn here_and_now(&mut self, name: &str) -> ExitCode {
-        self.started(name, Env::current().without_builds())
+        self.started(name, Env::current().without_builds().with_programs())
     }
 
     /// Starts it with `env` alone and ends with its own exit code; `name` names it where it does not start.

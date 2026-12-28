@@ -1183,7 +1183,7 @@ fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcom
 fn a_hold_stops_a_merge_by_itself_unless_it_leaves_the_requests_row_out() -> Outcome {
     for (row, merges) in [("Fee", true), ("Docs", false)] {
         let mut request = Complete::open()?;
-        let url = URL.parse()?;
+        let url = URL.parse::<PullRequestRef>()?.into();
         let beside = Vec::new();
         let row = row.to_owned();
         request

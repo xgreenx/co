@@ -153,7 +153,7 @@ impl<G: GitHub> Requests<G> {
                 .flat_map(|task| task.verdicts().map(move |verdict| (task, verdict)));
             let verdicts = verdicts.filter(|(_, verdict)| verdict.body.beside.is_none());
             let judged = verdicts.filter_map(|(task, verdict)| {
-                let pr = task.request_of(&verdict.body.subject)?;
+                let pr = verdict.body.subject.of(task).link()?;
                 let sha = verdict.body.sha.clone()?;
                 asked.contains(pr).then_some((pr.clone(), sha, verdict.at))
             });

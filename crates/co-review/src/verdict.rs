@@ -781,7 +781,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (Some(base.sha), base.step.diff.len() as u64)
         });
         let body = Verdict {
-            subject: subject.clone(),
+            subject: subject.clone().into(),
             sha: sha.cloned(),
             role,
             decision,

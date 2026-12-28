@@ -1,6 +1,9 @@
 //! Which member may hand in which line, whatever the command that made it says.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     At,
@@ -603,7 +606,7 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     }
     let look = LookOpened {
         row: "One".to_owned(),
-        requests: ["https://github.com/o/r/pull/7".parse()?].into(),
+        requests: BTreeSet::from(["https://github.com/o/r/pull/7".parse()?]).into(),
     };
     case.desk.write_as("manager", look)?;
     let look = LookTaken {
@@ -758,7 +761,8 @@ fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a member say that a change is merged, which moves no main branch.
+/// A change that a pull request shows ends by either of its names. Breaks: let a member say that a change is merged, which
+/// moves no main branch; or refuse each that is named by its number.
 #[test]
 fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
     let case = Case::open()?;
@@ -767,7 +771,13 @@ fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
         case.adds(
             key,
             &case.log(),
-            &case.event(key, PrSettled { url, state })?,
+            &case.event(
+                key,
+                PrSettled {
+                    url: url.into(),
+                    state,
+                },
+            )?,
         )
     };
     for key in ["developer", "team-lead", "manager"] {
@@ -775,6 +785,19 @@ fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
         assert!(matches!(taken, Err(NotHanded::Kind { .. })), "{taken:?}");
         hands(key, URL.parse()?)??;
     }
+    let change = "C-0001".parse()?;
+    let opened = ChangeOpened {
+        change,
+        repo: REPO.parse()?,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    case.desk.write_as("developer", opened)?;
+    let url = pull(&format!("https://github.com/{REPO}/pull/4"));
+    case.desk
+        .write_as("developer", ChangeShown { change, url })?;
+    hands("developer", "C-0001".parse()?)??;
     Ok(())
 }
 

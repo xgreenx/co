@@ -196,7 +196,7 @@ impl Shop {
         decision: Decision,
     ) -> Outcome {
         let verdict = Verdict {
-            subject: Subject::Change(change),
+            subject: Subject::Change(change).into(),
             sha: Some(self.head().parse()?),
             ..verdict_of(role, decision)
         };
@@ -463,7 +463,7 @@ fn a_path_that_the_table_leaves_to_the_owner_stops_the_merge() -> Outcome {
     let why = shop.refuses(change)?;
     assert!(why.contains("brakes.txt: it is"), "{why}");
     let lifts = Verdict {
-        subject: Subject::Change(change),
+        subject: Subject::Change(change).into(),
         sha: Some(shop.head().parse()?),
         checks: vec!["not-critical".to_owned()],
         ..verdict_of("security-auditor", Decision::Approve)

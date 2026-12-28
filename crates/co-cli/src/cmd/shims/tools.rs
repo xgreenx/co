@@ -22,15 +22,13 @@ use co_core::{
     Home,
     IfThere as _,
 };
+use co_run::PROGRAMS;
 use co_sys::PlainFolder;
 use rustix::io::Errno;
 
 /// The programs of those folders that get no link: co starts cargo and forge, and rustup and foundryup install a
 /// toolchain.
 const UNLINKED: [&str; 4] = ["cargo", "forge", "rustup", "foundryup"];
-
-/// The folders of the real programs, below the home.
-const HIDDEN: [&str; 2] = [".cargo/bin", ".foundry/bin"];
 
 /// The number of the next fresh link of this process: the daemon lays for sessions that start at once, on threads of
 /// one process, so the pid alone names no link of its own.
@@ -52,7 +50,7 @@ impl Tools {
         Tools {
             folder: state.join("tools"),
             home: home.path().to_owned(),
-            hidden: HIDDEN.map(|below| home.path().join(below)),
+            hidden: PROGRAMS.map(|below| home.path().join(below)),
         }
     }
 
@@ -62,7 +60,7 @@ impl Tools {
     pub fn lay(&self) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         let mut linked = BTreeSet::new();
-        for (below, hidden) in HIDDEN.iter().zip(&self.hidden) {
+        for (below, hidden) in PROGRAMS.iter().zip(&self.hidden) {
             let folder = match PlainFolder::below(&self.home, Path::new(below)) {
                 Ok(folder) => folder,
                 Err(error) => match Errno::from_io_error(&error) {

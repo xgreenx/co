@@ -30,6 +30,7 @@ use co_watch::{
         ApartRoute,
         CrowdRoute,
         FirstRoute,
+        FitsRoute,
         PlaceRoute,
         ThroughRoute,
     },
@@ -51,6 +52,7 @@ use crate::cmd::{
         early::KeptEarly,
         free::{
             AlsoChanges,
+            EachDoing,
             Free,
         },
         fresh::Freshness,
@@ -97,6 +99,7 @@ impl Common<'_> {
             ripe: Arc::clone(&self.ripe),
         };
         let free = Free { looks: looks() };
+        let doing = EachDoing { looks: looks() };
         let also = AlsoChanges {
             looks: looks(),
             standings: Arc::clone(&self.standings),
@@ -176,6 +179,10 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            Arc::new(Served::<FitsRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<ThroughRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
@@ -198,6 +205,7 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
+            Arc::new(doing),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

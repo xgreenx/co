@@ -15,6 +15,7 @@ use crate::{
         is_public,
     },
     scip::Occurrence,
+    script,
     texts::Texts,
 };
 use co_core::{
@@ -370,10 +371,11 @@ impl<'s> Doors<'_, '_, 's> {
     }
 
     /// The functions that the code hands to a server or starts beside itself. A closure or an `async` block handed there
-    /// is told by the function that holds it.
+    /// is told by the function that holds it. No script names one of [`TAKES`], and the line of a packed one is all of it.
     fn handed(&self) -> Vec<Door> {
         let mut doors = Vec::new();
-        for document in &self.items.code.documents {
+        let documents = self.items.code.documents.iter();
+        for document in documents.filter(|one| !script::is_script(one.file)) {
             let Some(text) = self.items.code.texts.get(document.file) else {
                 continue;
             };

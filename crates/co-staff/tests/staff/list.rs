@@ -2,6 +2,7 @@
 //! pause, and its unread count from the daemon's mailroom, by role then name.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     fs,
     sync::Arc,
@@ -10,6 +11,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    Doing,
     LauncherRecord,
     Limit,
     Never,
@@ -222,7 +224,7 @@ fn a_member_on_older_settings_is_marked() -> Outcome {
         .map(|row| row.name.as_str())
         .collect();
     assert_eq!(marked, ["dev-1"]);
-    let table = list.table(&RoleNames::default());
+    let table = list.table(&RoleNames::default(), &BTreeMap::new());
     assert_eq!(table.matches("older settings at its last call").count(), 1);
     Ok(())
 }
@@ -268,7 +270,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     let list: StaffList = staff.standings.list()?;
     let woke = list.staff[2].woke.clone().ok_or("rev-1 woke")?;
     assert_eq!(
-        list.table(&RoleNames::default()),
+        list.table(&RoleNames::default(), &BTreeMap::new()),
         format!(
             concat!(
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
@@ -282,6 +284,30 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     Ok(())
 }
 
+/// Break: leave out what a member has to do, or say it of one that nothing tells of.
+#[test]
+fn the_table_says_what_a_member_has_to_do() -> Outcome {
+    let staff = Staff::open()?;
+    let list = staff.standings.list()?;
+    let of = |row: usize| list.staff[row].session.clone();
+    let doing = BTreeMap::from([
+        (of(0), Doing::Works),
+        (of(1), Doing::Looks),
+        (of(2), Doing::Free),
+    ]);
+    let table = list.table(&RoleNames::default(), &doing);
+    let says: Vec<&str> = table
+        .lines()
+        .filter_map(|line| line.split(", ").nth(1))
+        .collect();
+    assert_eq!(
+        says[..3],
+        ["has a row to work on", "has a last look", "free"]
+    );
+    assert!(says[3].starts_with("at rest since"), "{table}");
+    Ok(())
+}
+
 /// A member stuck at a question says so in the table, and since when. Break: print the state alone.
 #[test]
 fn the_table_says_since_when_a_question_holds_a_member_up() -> Outcome {
@@ -291,7 +317,7 @@ fn the_table_says_since_when_a_question_holds_a_member_up() -> Outcome {
     list.staff[0].state = Presence::Stuck;
     list.staff[0].since = Some("2026-12-18T10:00:00+00:00".parse()?);
     assert_eq!(
-        list.table(&RoleNames::default()),
+        list.table(&RoleNames::default(), &BTreeMap::new()),
         "dev-1                developer              stuck    2 unread, at a question in its window since \
          2026-12-18T10:00:00+00:00, takes no reviews (a test)\n"
     );
@@ -311,7 +337,7 @@ fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
     let table = staff
         .standings
         .list()?
-        .table(&Build::at(suite.root()).role_names()?);
+        .table(&Build::at(suite.root()).role_names()?, &BTreeMap::new());
     let lines: Vec<&str> = table
         .lines()
         .filter(|line| line.contains("role."))
@@ -375,7 +401,10 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
         limits: ["dev-1", "lead-1"].map(off).into(),
         ..StaffLimits::default()
     });
-    let table = staff.standings.list()?.table(&RoleNames::default());
+    let table = staff
+        .standings
+        .list()?
+        .table(&RoleNames::default(), &BTreeMap::new());
     let lines: Vec<&str> = table
         .lines()
         .filter(|line| line.contains("a test"))

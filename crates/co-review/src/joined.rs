@@ -163,7 +163,7 @@ impl<'t> Carried<'t> {
                     links.extend(task.links(body).map(|pr| (by, pr)));
                 }
                 Body::PrRow(named) => {
-                    let Some(pr) = task.shown_by(&named.url) else {
+                    let Some(pr) = named.url.of(task).link() else {
                         continue;
                     };
                     let rows = carried.entry(pr).or_default();
@@ -188,7 +188,7 @@ impl<'t> Carried<'t> {
                     links.extend(link.map(|link| (by, link)))
                 }
                 Body::PrRowLeft(left) => {
-                    let Some(pr) = task.shown_by(&left.url) else {
+                    let Some(pr) = left.url.of(task).link() else {
                         continue;
                     };
                     let rows = carried.entry(pr).or_default();

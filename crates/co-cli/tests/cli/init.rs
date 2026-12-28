@@ -17,6 +17,7 @@ use co_core::{
     Home as UserHome,
     company::Settings,
 };
+use co_fixtures::Program as _;
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -225,6 +226,29 @@ fn where_git_knows_no_address_no_company_is_made() -> Outcome {
     assert_eq!(refused.status.code(), Some(1));
     let said = String::from_utf8(refused.stderr)?;
     assert!(said.contains("git config --global user.email"), "{said}");
+    assert_eq!(fs::read_dir(&folder)?.count(), 0, "nothing is written");
+    Ok(())
+}
+
+/// Break: leave out the check, or ask after the folder is written, and an old git leaves a company without its first task.
+#[test]
+fn an_old_git_makes_no_company() -> Outcome {
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let folder = home.folder("office")?;
+    let bin = home.folder("bin")?;
+    bin.join("git")
+        .script("#!/bin/sh\necho 'git version 2.39.5 (Apple Git-154)'\n")?;
+    let path = format!("PATH={}:/usr/bin:/bin", bin.display());
+    let co = env!("CARGO_BIN_EXE_co");
+
+    let refused = home.run(Path::new("/usr/bin/env"), &folder, &[&path, co, "init"])?;
+
+    let said = refused.refused()?;
+    assert!(
+        said.starts_with("co: git 2.39 is too old, co needs 2.42 or later: "),
+        "{said}"
+    );
+    assert_eq!(said.lines().count(), 1, "{said}");
     assert_eq!(fs::read_dir(&folder)?.count(), 0, "nothing is written");
     Ok(())
 }

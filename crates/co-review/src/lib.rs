@@ -51,6 +51,7 @@ mod lines;
 pub mod link;
 pub mod live;
 pub mod look;
+pub mod member_now;
 pub mod merge;
 mod near_tasks;
 pub mod new_features;

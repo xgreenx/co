@@ -7,7 +7,10 @@ use std::{
         OnceCell,
         RefCell,
     },
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     os::unix::fs::symlink,
@@ -98,6 +101,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Roster,
         Session,
     },
     store::{
@@ -306,6 +310,13 @@ impl Desk {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         Desk::at(Place::Folder(Box::new(folder)), task)
+    }
+
+    /// The sessions of the members with a row to work on now or a last look.
+    pub(crate) fn busy(&self) -> Outcome<BTreeSet<String>> {
+        let now = self.co("manager").each_now(&Roster::of(self.store())?)?;
+        let busy = now.into_iter().filter(|(_, now)| !now.rests());
+        Ok(busy.map(|(session, _)| session).collect())
     }
 
     /// A store in a plain folder that holds no task yet.
@@ -881,7 +892,7 @@ impl<'t> Table<'t> {
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }

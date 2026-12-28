@@ -1,7 +1,6 @@
 //! A PR's thread on its task, the ballots that count at a head, and whose turn it is.
 
 use std::{
-    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
@@ -35,6 +34,7 @@ use co_core::{
     Scope,
     Sha,
     ShortSha,
+    Stored,
     Subject,
     TEAM_LEAD,
     Tags,
@@ -98,13 +98,12 @@ impl<'t> Entry<'t> {
     }
 
     /// The subject whose thread `event` stands in, a PR's link among its messages and verdicts.
-    pub(crate) fn threaded(event: &'t Event) -> Option<Cow<'t, Subject>> {
+    pub(crate) fn threaded(event: &'t Event, task: &Task) -> Option<Subject> {
         match &event.body {
-            Body::ChangeOpened(opened) => {
-                Some(Cow::Owned(Subject::Change(opened.change)))
-            }
-            Body::PrLinked(linked) => Some(Cow::Owned((&linked.url).into())),
-            _ => Entry::of(event).map(|entry| Cow::Borrowed(entry.subject())),
+            Body::ChangeOpened(opened) => Some(Subject::Change(opened.change)),
+            Body::PrLinked(linked) => Some(linked.url.of(task).first().subject()),
+            _ => Entry::of(event)
+                .map(|entry| entry.subject().of(task).first().into_owned()),
         }
     }
 
@@ -114,7 +113,7 @@ impl<'t> Entry<'t> {
     }
 
     /// The PR or other subject it is on.
-    pub fn subject(&self) -> &'t Subject {
+    pub fn subject(&self) -> &'t Stored<Subject> {
         match self.said {
             Said::Message(message) => &message.subject,
             Said::Verdict(verdict) => &verdict.subject,
@@ -366,11 +365,12 @@ impl Task {
         for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
             match Entry::of(event) {
-                Some(entry) if self.first_name(entry.subject()).as_ref() == on => thread
-                    .push(Entry {
+                Some(entry) if *entry.subject().of(self).first() == *on => {
+                    thread.push(Entry {
                         own: author == Some(member),
                         ..entry
-                    }),
+                    })
+                }
                 Some(entry) => {
                     let wrote = |change: ChangeName| self.has_written(&change, member);
                     if !on.change().is_some_and(wrote) {
@@ -387,10 +387,15 @@ impl Task {
     fn replaced(&self, entry: &Entry<'_>) -> bool {
         let writer = self.member_id(&entry.event.session);
         entry.own
-            && entry.subject().change().is_some_and(|change| {
-                self.self_reviewer(&change)
-                    .is_some_and(|author| author != writer)
-            })
+            && entry
+                .subject()
+                .of(self)
+                .first()
+                .change()
+                .is_some_and(|change| {
+                    self.self_reviewer(&change)
+                        .is_some_and(|author| author != writer)
+                })
     }
 
     /// Whether `member` reviews a PR: its author's peer, or the member of a verdict there given while another was the
@@ -479,7 +484,8 @@ impl Task {
         }
         let mut called = self.events.iter().filter(|event| match &event.body {
             Body::PrTagged(tagged) => {
-                self.is_one(pr, &tagged.url) && Designs::is_seat(&tagged.importance)
+                self.is_one(pr, tagged.url.of(self).first().as_ref())
+                    && Designs::is_seat(&tagged.importance)
             }
             _ => false,
         });
@@ -936,7 +942,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             let asks = linked.filter(|_| verdict.decision == Decision::Approve);
             // One given on a push counts at its commit alone, on the base that its change was shown from.
             let pushed = linked
-                .filter(|_| task.first_name(entry.subject()).as_ref() != subject)
+                .filter(|_| *entry.subject().of(task).first() != *subject)
                 .and_then(|pr| task.pushed.get(pr));
             let shown = pushed.map(|pushed| Verdict {
                 base_sha: Some(pushed.base.clone()),
@@ -956,7 +962,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     None => true,
                 };
             let step = measured.iter().find(|(given, _)| ptr::eq(*given, verdict));
-            if !(stands || late || kept.contains(&verdict) || step.is_some()) {
+            if !(stands
+                || late
+                || kept.iter().any(|one| ptr::eq(*one, verdict))
+                || step.is_some())
+            {
                 continue;
             }
             let mut whole = true;
@@ -1002,7 +1012,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         let mut steps = Vec::new();
         for ((member, _), verdict) in last {
-            let counts = at.contains(&verdict.sha.as_ref()) || kept.contains(&verdict);
+            let counts = at.contains(&verdict.sha.as_ref())
+                || kept.iter().any(|one| ptr::eq(*one, verdict));
             if verdict.decision != Decision::Approve || counts || Some(member) == author {
                 continue;
             }
