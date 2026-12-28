@@ -5419,7 +5419,7 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
 /// again; or one of a member's choice; or leave the files of the build.
 #[test]
 fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
-    let mut versions = Versions::without_releases([true, true, false]);
+    let mut versions = Versions::without_releases([true; 3]);
     let program = versions.checkout._folder.path().join("program");
     program.run(&["branch", "later", "main"]);
     program.run(&["update-ref", "refs/heads/main", &versions.commits[1]]);
@@ -5455,6 +5455,16 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.here.taken(),
         [""; 0],
         "it ran at this commit before"
+    );
+    // Only one checkout stands at a time on Linux.
+    drop(versions);
+
+    let versions = Versions::without_releases([true, false, false]);
+    let (commit, ..) = ran(versions.fences());
+    assert_eq!(
+        commit.as_str(),
+        versions.commits[1],
+        "the later ones did not pass"
     );
 }
 
