@@ -353,6 +353,24 @@ fn an_approval_taken_back_is_given_again_once_it_is_due() {
     }
 }
 
+/// Break: count an approval that GitHub kept as taken back, and a person who dismisses it later is overruled.
+#[test]
+fn an_approval_that_github_kept_is_a_person_s_to_dismiss() {
+    let mut approving = Approving::new();
+    approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Approved)]);
+    approving.rounds(Approval::Undue { head: head() });
+    *approving.site.refuses.lock().whole() = Some(403);
+    let (asked, told) = approving.pass(Duration::ZERO);
+    assert_eq!((asked, told.len()), (vec![taken_back()], 1));
+    *approving.site.refuses.lock().whole() = None;
+    approving.rounds(due(REVIEWED));
+    assert_eq!(approving.asks(), [""; 0], "it stands");
+    approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Dismissed)]);
+    assert_eq!(approving.asks(), [""; 0], "a person dismissed it");
+    approving.rounds(due(ANEW));
+    assert_eq!(approving.asks(), [given()]);
+}
+
 /// Breaks: take back the approval of the newest commit alone, and one of an earlier commit counts on where no push
 /// dismisses it; or take back a person's.
 #[test]

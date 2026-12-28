@@ -152,7 +152,7 @@ pub struct Kept(BTreeMap<PullRequestRef, KeptOf>);
 /// What it keeps of one.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct KeptOf {
-    /// GitHub's numbers of the approvals that the duty took back.
+    /// GitHub's numbers of the approvals that the duty took back, or tried to since they were last due.
     taken_back: BTreeSet<u64>,
     /// The commit at which GitHub refused each act: the lead heard of it, and it is asked no more there.
     refused: BTreeMap<Asked, Sha>,
@@ -315,8 +315,13 @@ impl<G: GitHub, A: Acting, R: Rounds> AppApprovals<G, A, R> {
         pr: &PullRequestRef,
         head: &Sha,
         since: At,
-        kept: &KeptOf,
+        kept: &mut KeptOf,
     ) -> Result<(), ActError> {
+        let reviews = self.github.reviews(pr)?;
+        // GitHub kept these, so whoever dismisses one from now on is a person.
+        for standing in reviews.iter().filter(|review| review.approved_by_app()) {
+            kept.taken_back.remove(&standing.id);
+        }
         let given = |review: &GitHubReview| {
             review.by_app_at(head)
                 && match review.state {
@@ -328,7 +333,7 @@ impl<G: GitHub, A: Acting, R: Rounds> AppApprovals<G, A, R> {
                     _ => false,
                 }
         };
-        if !self.github.reviews(pr)?.iter().any(given) {
+        if !reviews.iter().any(given) {
             self.acting.approve(pr, head)?;
             tracing::info!(%pr, %head, "co_watch::appapprovals: approved");
         }

@@ -41,7 +41,7 @@ use crate::{
 /// Why a review round is not finished, in words.
 #[derive(Debug)]
 pub(crate) enum Lack {
-    /// A member or a person asks for changes, or a member holds it or one that it joins.
+    /// A member or a person asks for changes, or a member holds it.
     Stopped(String),
     /// A review or an answer is still to come, or something else keeps the approval back.
     Review(String),
