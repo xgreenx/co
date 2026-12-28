@@ -1,0 +1,1 @@
+- **A refusal of the lints names the lint at each place,** and says what to do where a lint is wrong: write the code another way, and name the place by `co gripe`.
