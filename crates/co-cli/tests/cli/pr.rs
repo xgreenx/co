@@ -963,7 +963,8 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 }
 
 /// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
-/// already, which a lead does from a folder without its branch; drop the decision that comes with a look.
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; or link the
+/// request before its decision is refused.
 #[test]
 fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
 {
@@ -983,6 +984,10 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
             .and_then(LinkedRequest::decision)
     };
 
+    let unknown = link("developer", "P-0009", &checkout);
+    assert_eq!(unknown.code, Some(1), "{}", unknown.out);
+    assert!(unknown.err.contains("P-0009"), "{}", unknown.err);
+    assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
     let first = link("developer", "P-0001", &checkout);
     assert_eq!(first.code, Some(0), "{}", first.err);
     assert_eq!(named(), Some("P-0001".parse()?));

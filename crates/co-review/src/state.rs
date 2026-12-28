@@ -770,12 +770,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(state) = self.kept_state(pr, kept)? else {
             return Ok(None);
         };
-        let files = paths.iter().map(|path| Changed {
-            path,
-            previous: None,
-            lines: None,
-        });
-        let files: Vec<Changed<'_>> = files.collect();
+        let files: Vec<Changed<'_>> =
+            paths.iter().map(|path| Changed::at(path)).collect();
         let waits = self.waits(pr, &files, &state.approved.said);
         let covers = self.is_owners(pr, &files, &state);
         Ok(waits.map(|waits| State {

@@ -769,7 +769,14 @@ impl VerdictArgs {
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
         let unsaid = match pr {
-            Some(pr) if approves => co.word_unsaid(&task, pr, recorded.body)?,
+            Some(pr) if approves => {
+                let head = live
+                    .as_ref()
+                    .zip(self.sha.as_ref())
+                    .and_then(|(live, sha)| live.at(sha));
+                let files = head.map(|head| head.files.as_slice()).unwrap_or_default();
+                co.word_unsaid(&task, (pr, files), recorded.body)?
+            }
             _ => None,
         };
         let change = task.first_name(&self.subject).change();

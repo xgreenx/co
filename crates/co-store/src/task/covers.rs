@@ -120,7 +120,7 @@ impl Lacks {
         if verdict.sha.as_ref() != Some(sha) {
             return Some(Lacks::Elsewhere);
         }
-        if Verdict::not_covered(&verdict.checks) == Some(id) {
+        if Verdict::denies(&verdict.checks, id) {
             return Some(Lacks::Denied);
         }
         if Verdict::covers(&verdict.checks) == Some(id) {

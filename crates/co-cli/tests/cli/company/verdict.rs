@@ -762,8 +762,9 @@ fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
     desk.judge("peer", &["changes", "--note", "a race"]);
 }
 
-/// Breaks, each in turn: ask an architect for no word on the decision that the request names; take a yes with a no; leave the
-/// writer of an approve without either untold; or ask a developer for a word.
+/// Breaks, each in turn: ask an architect for no word on the decision that the request names; take a yes with a no, alone or
+/// beside another decision's; tell the writer of an approve without either that it waits for the word while the merge is the
+/// company's, or not once it is the owner's; or ask a developer for a word.
 #[test]
 fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
 -> Result<(), Box<dyn Error>> {
@@ -783,14 +784,34 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
         let words = [&[URL, "approve", "--sha", HEAD], checks].concat();
         desk.verdict("architect", &words)
     };
-    let both = ["--checks", "covers:P-0001,not-covered:P-0001"];
-    let both = approve(&both).expect_err("yes and no").to_string();
-    assert!(both.contains("say one of the two"), "{both}");
+    for both in [
+        "covers:P-0001,not-covered:P-0001",
+        "covers:P-0001,not-covered:P-0001,not-covered:P-0002",
+        "covers:P-0002,covers:P-0001,not-covered:P-0001",
+    ] {
+        let both = approve(&["--checks", both])
+            .expect_err("yes and no")
+            .to_string();
+        assert!(both.contains("P-0001 covers the change and"), "{both}");
+        assert!(both.contains("say one of the two"), "{both}");
+    }
     let unsaid = "says no word on the owner's decision";
+    let audits = |words: &[&str]| {
+        let line = [&[URL, "approve", "--sha", HEAD], words].concat();
+        desk.verdict("security-auditor", &line)
+    };
+    let company = audits(&["--checks", "not-critical"])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let company = approve(&[])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let critical = audits(&["--critical", "it says who may merge"])?;
+    assert!(critical.contains(unsaid), "{critical}");
     let bare = approve(&[])?;
     assert!(bare.contains(unsaid), "{bare}");
     let no = approve(&["--checks", "not-covered:P-0001"])?;
     assert!(!no.contains(unsaid), "{no}");
+    let noes = approve(&["--checks", "not-covered:P-0001,not-covered:P-0002"])?;
+    assert!(!noes.contains(unsaid), "{noes}");
     let peer = desk.verdict("peer", &[URL]);
     let peer = peer.unwrap_or_else(|refused| refused.to_string());
     assert!(!peer.contains("covers:"), "{peer}");

@@ -910,23 +910,32 @@ fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outco
 }
 
 /// Breaks, each in turn: let the yes of one auditor stand where another of the role says no after it at the same commit; or
-/// let a no stand after a later yes.
+/// let a no stand after a later yes; or read a no that stands beside another decision's as none.
 #[test]
 fn a_later_no_of_the_same_role_ends_the_yes_before_it() -> Outcome {
     let desk = Desk::asking()?;
     let yes = desk.say_yes()?;
     desk.both_name(URL, yes)?;
-    let no = Verdict {
-        checks: vec![format!("{}{yes}", Verdict::NOT_COVERED)],
-        ..naming(URL, "security-auditor", &[])
-    };
-    desk.write_as("second-auditor", no)?;
-    let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
-    let why = merged.expect_err("the last auditor says that it does not cover it");
-    assert!(why.contains("does not cover the change"), "{why}");
+    let covers = format!("{}{yes}", Verdict::COVERS);
+    let denies = format!("{}{yes}", Verdict::NOT_COVERED);
+    let other = format!("{}P-9998", Verdict::NOT_COVERED);
+    for checks in [
+        vec![denies.clone()],
+        vec![denies.clone(), other.clone()],
+        vec![covers, denies, other],
+    ] {
+        let no = Verdict {
+            checks,
+            ..naming(URL, "security-auditor", &[])
+        };
+        desk.write_as("second-auditor", no)?;
+        let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
+        let why = merged.expect_err("the last auditor says that it does not cover it");
+        assert!(why.contains("does not cover the change"), "{why}");
 
-    desk.both_name(URL, yes)?;
-    let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
-    assert!(merged.is_ok(), "{merged:?}");
+        desk.both_name(URL, yes)?;
+        let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
+        assert!(merged.is_ok(), "{merged:?}");
+    }
     Ok(())
 }

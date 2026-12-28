@@ -1216,21 +1216,25 @@ impl Verdict {
 
     /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
     pub fn covers(checks: &[String]) -> Option<DecisionId> {
-        Verdict::one_named(Self::COVERS, checks)
-    }
-
-    /// The one decision that `checks` name as not covering the change, read as [`Verdict::covers`] is.
-    pub fn not_covered(checks: &[String]) -> Option<DecisionId> {
-        Verdict::one_named(Self::NOT_COVERED, checks)
-    }
-
-    fn one_named(word: &str, checks: &[String]) -> Option<DecisionId> {
-        let mut named = checks
-            .iter()
-            .filter_map(|check| check.strip_prefix(word))
-            .map(|id| id.parse::<DecisionId>().ok());
+        let mut named = Verdict::named(Self::COVERS, checks);
         let one = named.next()??;
         named.all(|id| id == Some(one)).then_some(one)
+    }
+
+    /// Whether one of `checks` says that the decision `id` does not cover the change, whatever the others say.
+    pub fn denies(checks: &[String], id: DecisionId) -> bool {
+        Verdict::named(Self::NOT_COVERED, checks).any(|named| named == Some(id))
+    }
+
+    /// What stands behind `word` in each of `checks` that begins with it; none for a text that is no id.
+    fn named<'c>(
+        word: &'c str,
+        checks: &'c [String],
+    ) -> impl Iterator<Item = Option<DecisionId>> + 'c {
+        checks
+            .iter()
+            .filter_map(move |check| check.strip_prefix(word))
+            .map(|id| id.parse().ok())
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.

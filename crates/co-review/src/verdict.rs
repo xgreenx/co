@@ -7,7 +7,6 @@ use std::{
         BTreeSet,
     },
     fmt,
-    slice,
 };
 
 use co_core::{
@@ -18,6 +17,7 @@ use co_core::{
     CompanySession,
     DEVELOPER,
     Decision,
+    DecisionId,
     MANAGER,
     NamesChange,
     PullRequestRef,
@@ -148,10 +148,11 @@ impl Judgment<'_> {
     /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
     fn decided(&self) -> Result<Decision, Refusal> {
         let (covers, not_covered) = (Verdict::COVERS, Verdict::NOT_COVERED);
+        let named =
+            |check: &String, word| check.strip_prefix(word).map(str::parse::<DecisionId>);
         let misnamed = |check: &&String| {
-            let one = slice::from_ref(*check);
-            (check.starts_with(covers) && Verdict::covers(one).is_none())
-                || (check.starts_with(not_covered) && Verdict::not_covered(one).is_none())
+            let ids = [covers, not_covered].map(|word| named(check, word));
+            ids.into_iter().flatten().any(|id| id.is_err())
         };
         let bad: Vec<&str> = self
             .checks
@@ -165,9 +166,11 @@ impl Judgment<'_> {
                 bad.join(", ")
             )));
         }
-        if let Some(id) = Verdict::covers(self.checks)
-            && Verdict::not_covered(self.checks) == Some(id)
-        {
+        let mut covered = self
+            .checks
+            .iter()
+            .filter_map(|check| named(check, covers)?.ok());
+        if let Some(id) = covered.find(|id| Verdict::denies(self.checks, *id)) {
             return Err(Refusal::new(format!(
                 "--checks says that {id} covers the change and that it does not: say one of the two."
             )));

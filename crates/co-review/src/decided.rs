@@ -388,12 +388,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             return None;
         }
-        let changed = files.iter().map(|path| Changed {
-            path,
-            previous: None,
-            lines: None,
-        });
-        let changed: Vec<Changed<'_>> = changed.collect();
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
         let merge = &self.config.approvals.merge;
         match merge.ruling(&pr.repo, &changed, |_, _| true) {
             Ruling::Company
@@ -428,16 +424,41 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What `verdict`, given on `pr` of `task`, leaves out of what its role is asked of the decision that `pr` names; none
-    /// where it says that the decision covers the change, or that it does not.
+    /// where it says that the decision covers the change, or that it does not, and where nobody waits for the word: whoever
+    /// opened a request from outside merges it, and a change of `files` may be the company's to merge by what the approves at
+    /// the verdict's commit say. Without a list of files it counts as the owner's.
     pub fn word_unsaid(
-        &self,
+        &mut self,
         task: &Task,
-        pr: &PullRequestRef,
+        (pr, files): (&PullRequestRef, &[String]),
         verdict: &Verdict,
     ) -> Result<Option<WordAsked>, CompanyError> {
+        let checks = &verdict.checks;
+        if task.outside.contains_key(pr) {
+            return Ok(None);
+        }
         let word = self.word_asked(task, pr, verdict.role.as_str())?;
-        let said = [Verdict::covers, Verdict::not_covered].map(|by| by(&verdict.checks));
-        Ok(word.filter(|WordAsked(id)| !said.contains(&Some(*id))))
+        let Some(WordAsked(id)) = word.filter(|WordAsked(id)| {
+            Verdict::covers(checks) != Some(*id) && !Verdict::denies(checks, *id)
+        }) else {
+            return Ok(None);
+        };
+        let said =
+            task.turns(self.carry.as_mut())
+                .said(pr, verdict.sha.as_ref(), [task])?;
+        let changed: Vec<Changed<'_>> =
+            files.iter().map(|path| Changed::at(path)).collect();
+        let owners = said.is_owners(&self.config.approvals.merge, &pr.repo, &changed);
+        Ok(owners.then_some(WordAsked(id)))
+    }
+
+    /// Refused where `pr` cannot merge by the owner's decision `id`, whoever names it.
+    pub fn may_decide(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        self.yes_to(id, pr, None).map(drop)
     }
 
     /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:

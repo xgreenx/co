@@ -212,6 +212,10 @@ impl Command for LinkArgs {
                 Ok(())
             };
         let named = decision.is_some() && co.links(&id, &url)?;
+        // Before the first write: a link whose decision is refused is no link.
+        if let Some(decision) = decision {
+            co.may_decide(&url, decision)?;
+        }
         if named {
             decided(co, &mut post)?;
             let links_more = !row.is_empty() || mends.is_some() || !points.is_empty();
