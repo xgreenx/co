@@ -28,7 +28,9 @@ PARTS = {
     "daemon": 'touch "$home/serves"; exec sleep 600',
     # Like co, it refuses whom a sandbox holds: macOS starts no sandbox in one.
     "start": '/usr/bin/sandbox-exec -p "(version 1)(allow default)" /usr/bin/true || exit 3; export ROLE="$2"; shift 3; exec "$@"',
-    "open": ":",
+    "take": 'touch "$home/taken"',
+    # Like co, it opens a change for a member of the task alone.
+    "open": '[ -e "$home/taken" ]',
     "verdict": '[ "$ROLE" = reviewer ] && touch "$home/approved"',
     "merge": '[ -e "$home/approved" ] && git -C "$home/company" merge -q --ff-only first-change',
 }

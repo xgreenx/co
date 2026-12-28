@@ -5,7 +5,7 @@
 
 The program and all it starts run under `sandbox.sb`, with a new home, no network, no `gh` and nothing of the user's own
 home. `co start` alone runs outside, since it refuses whom a sandbox holds; the member that it becomes is inside. Two
-members do the work: a developer commits, opens the change and merges it, a reviewer gives the verdict. The developer's
+members do the work: a developer takes the first task's row, commits, opens the change and merges it, a reviewer gives the verdict. The developer's
 own verdict must not count. It prints how long each step took, in the summary of a GitHub job too.
 
 co keeps its state below the home that the user database names, so the user may have no company yet.
@@ -32,13 +32,14 @@ CALL, WORK = 120, 300
 # How many seconds a merge without the reviewer's verdict is tried for. A merge waits for the change's check too, so the
 # first refusal may be of that.
 REFUSED = 10
-TASK, CHANGE = "T-0001", "C-0001"
+TASK, ROW, CHANGE = "T-0001", "First", "C-0001"
 
 # Nobody may be there to end a member after the proof, so its waits end with the home.
 WAITS = 'waits() { [ -e %s ] || exit 1; sleep "$1"; }\n'
 # Each member's own commands. `co start` may give a member no variable, so the paths stand in the text. A file in the
 # home tells the other one to go on.
 DEVELOPER = """
+{co} take {task} {row}
 git worktree add -b first-change {home}/developer main
 cd {home}/developer
 echo 'Our first change.' > first.txt
@@ -169,7 +170,7 @@ class Stranger:
             raise Failed(f"`co task list` names no {TASK}:\n{listed}")
 
     def launches_two_members(self) -> None:
-        words = {"home": self.home, "co": self.co, "task": TASK, "change": CHANGE, "refused": REFUSED}
+        words = {"home": self.home, "co": self.co, "task": TASK, "row": ROW, "change": CHANGE, "refused": REFUSED}
         for role, work in ("reviewer", REVIEWER), ("developer", DEVELOPER):
             log, ended = self.home / f"{role}.log", self.home / f"{role}.ended"
             script = self.home / f"{role}.sh"
