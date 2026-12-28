@@ -73,7 +73,7 @@ impl<'i> Graph<'i> {
         let mut beside = Vec::new();
         for (file, hunks) in &change.files {
             let standing = Standing {
-                items: touched.get(file).map_or(&[][..], Vec::as_slice),
+                items: touched.get(file.as_ref()).map_or(&[][..], Vec::as_slice),
                 has_blocks: has_blocks(file),
             };
             for hunk in &hunks.parts {
@@ -82,7 +82,7 @@ impl<'i> Graph<'i> {
                     .beside(hunk)
                     .filter(|_| index.reads_contracts(file));
                 beside.extend(line.map(|line| Place {
-                    file: (*file).to_owned(),
+                    file: file.to_string(),
                     line,
                 }));
             }

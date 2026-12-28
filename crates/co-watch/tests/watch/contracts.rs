@@ -227,6 +227,11 @@ fn the_guards_of_a_change_are_read_in_a_clone_that_holds_it() {
     let outside = case.given(home, &base, &head, "asked = false\n");
     assert!(outside.expect("nothing is asked").is_none());
 
+    // Git quotes such a name where it ends none with a zero byte.
+    let odd = case.commit("Schl\u{fc}ssel \"1\".sol", END, None);
+    let given = case.given(below, &base, &odd, "");
+    assert!(given.expect("a clone that holds it").is_some());
+
     let elsewhere: Sha = "1".repeat(40).parse().expect("a commit");
     for (folder, base) in [(home, &base), (below.as_path(), &elsewhere)] {
         assert!(matches!(case.given(folder, base, &head, ""), Err(NoClone)));

@@ -740,7 +740,7 @@ impl RealGh<'_> {
         let found = FoundRepo::asked(repo, &clone, &github);
         let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
         let args = [&Changed::ARGS[..], &[&since]].concat();
-        Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))
+        Ok(Changed::from(self.git(cwd, &args)?.as_str()))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.
@@ -759,6 +759,11 @@ impl RealGh<'_> {
 
     /// The lines that git answers `args` with in the folder `cwd`.
     fn git_lines(&self, cwd: &Path, args: &[&str]) -> Result<Vec<String>, Refusal> {
+        let told = self.git(cwd, args)?;
+        Ok(told.lines().map(str::to_owned).collect())
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> Result<String, Refusal> {
         let git = self
             .env
             .which_real("git", cwd)
@@ -768,10 +773,7 @@ impl RealGh<'_> {
         let done = System::default()
             .run(&Run::new(argv, CHANGED).cwd(cwd))?
             .checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect())
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
     /// What the lints say of `pr`; none where they don't read it, or the daemon does not tell, which standard error says.

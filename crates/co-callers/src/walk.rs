@@ -287,6 +287,8 @@ impl Asked<'_> {
     /// What git writes of all files between the base and the head.
     fn diff(&self, runner: &dyn CommandRunner) -> Result<String, RunError> {
         let fixed = [
+            "-c",
+            "core.quotePath=false",
             "diff",
             "-U0",
             "--no-color",
