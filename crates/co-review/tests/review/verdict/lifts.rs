@@ -306,6 +306,32 @@ fn whoever_takes_a_place_judges_what_was_asked_there() -> Outcome {
     Ok(())
 }
 
+/// Break: let a plain `changes` of an older commit take the place of who approved the newest one.
+#[test]
+fn a_review_of_an_older_commit_takes_nobody_s_place() -> Outcome {
+    let mut bench = Bench::seated(&["developer"])?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
+    bench.hire("local_dev-8", "dev-8", "developer", "codex")?;
+    let older = commit_id(OLD);
+    let plain = || Judgment {
+        decision: Some(Decision::Changes),
+        sha: Some(&older),
+        note: "a race",
+        ..bench.ask()
+    };
+    bench.gives("peer", &Doc::of("approve", &[]))?;
+    let before = bench.thread();
+    let refused = bench.verdict("dev-8", plain()).refused();
+    assert!(
+        refused.contains("dry-peer judged") && refused.contains("its newest commit"),
+        "{refused}"
+    );
+    assert_eq!(bench.thread(), before);
+    assert_eq!(bench.stands("peer")?, Some(Decision::Approve));
+    Ok(())
+}
+
 /// Break: show the next one who gives a verdict what a replaced reader asked to change.
 #[test]
 fn what_a_replaced_reader_asked_is_shown_to_nobody() -> Outcome {

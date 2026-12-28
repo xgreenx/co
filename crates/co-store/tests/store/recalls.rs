@@ -421,3 +421,16 @@ fn the_author_s_own_approve_takes_nobody_s_place() {
     let counted = case.counted(Pushed::default());
     assert!(counted.contains("peer") && counted.contains("developer"));
 }
+
+/// Break: let another manager's verdict end a manager's `changes`, which holds the merge until its giver ends it.
+#[test]
+fn no_manager_takes_the_place_of_another() {
+    let mut case = approved();
+    for (who, decision) in [("boss", Decision::Changes), ("deputy", Decision::Approve)] {
+        case.verdict_as(who, "manager", decision, On::pr(HEAD, SEATS));
+    }
+    let task = case.task();
+    let asking = task.asking(&pull(URL), &"manager".into());
+    let asking: Vec<&str> = asking.iter().map(|one| one.member).collect();
+    assert_eq!(asking, ["local_boss"]);
+}

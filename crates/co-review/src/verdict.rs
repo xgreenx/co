@@ -633,6 +633,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             member: &member,
             role: &role,
             sha,
+            newest: on_pr.live.is_some_and(|live| live.head == *sha),
             staff: &staff,
             reading: asked.reading,
         });

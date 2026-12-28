@@ -443,19 +443,21 @@ impl Task {
         (!own && verdict.role != *MANAGER).then_some((member, verdict.role.as_str()))
     }
 
-    /// The member that reviewed `change` at `sha` for `role`, with the verdict, while it speaks for the role.
+    /// The member that speaks for `role` on `change`, with its last verdict there: at `sha`, or at any commit where none is
+    /// given.
     pub fn reader_at(
         &self,
         change: &impl NamesChange,
         role: &RoleKey,
-        sha: &Sha,
+        sha: Option<&Sha>,
     ) -> Option<(&str, &Verdict)> {
         let author = self.self_reviewer(change);
         let mut thread = self.thread(&change.subject()).into_iter().rev();
         thread.find_map(|entry| {
             let (member, as_role) = self.reads(author, &entry)?;
             let verdict = entry.verdict()?;
-            let there = as_role == role.as_str() && verdict.sha.as_ref() == Some(sha);
+            let there = as_role == role.as_str()
+                && sha.is_none_or(|sha| verdict.sha.as_ref() == Some(sha));
             (there && entry.successor.is_none()).then_some((member, verdict))
         })
     }

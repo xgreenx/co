@@ -36,6 +36,8 @@ pub(crate) struct Second<'a> {
     pub(crate) member: &'a str,
     pub(crate) role: &'a RoleKey,
     pub(crate) sha: &'a Sha,
+    /// Whether that is the newest commit of the change.
+    pub(crate) newest: bool,
     /// The staff.
     pub(crate) staff: &'a Roster,
     /// Who has a seat of it now.
@@ -52,6 +54,7 @@ impl Second<'_> {
             member,
             role,
             sha,
+            newest,
             staff,
             reading,
         } = *self;
@@ -60,7 +63,7 @@ impl Second<'_> {
         }
         let position = called(role.as_str());
         let after = "After the next push another may read in their place. What you found goes to them by message.";
-        let judged = task.reader_at(pr, role, sha);
+        let judged = task.reader_at(pr, role, Some(sha));
         // Who approved and left the staff since reads no more; a `changes` waits for its push all the same.
         let holds = |by: &str, given: &Verdict| {
             by != member
@@ -69,6 +72,18 @@ impl Second<'_> {
         if let Some((by, verdict)) = judged.filter(|(by, given)| holds(by, given)) {
             return Some(Refusal::new(format!(
                 "no verdict is recorded: one {position} reads {pr} at a time, and {} judged it at `{}`. {after}",
+                task.reviewer(by, verdict),
+                sha.short_sha()
+            )));
+        }
+        // Whoever judged an older commit last would speak for the role in place of who read a newer one.
+        let last = task.reader_at(pr, role, None).filter(|(by, given)| {
+            !newest && *by != member && given.sha.as_ref() != Some(sha)
+        });
+        if let Some((by, verdict)) = last {
+            return Some(Refusal::new(format!(
+                "no verdict is recorded: {} judged {pr} last, and only a review of its newest commit takes their place: \
+                 `{}` is not known to be that",
                 task.reviewer(by, verdict),
                 sha.short_sha()
             )));
