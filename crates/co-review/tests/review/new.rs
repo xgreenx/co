@@ -26,8 +26,8 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
+    Plan,
     goal::Goal,
-    plan::Plan,
     roster::Session,
     task::{
         Task,
