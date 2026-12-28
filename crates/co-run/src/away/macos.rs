@@ -156,24 +156,24 @@ impl MacCode {
     /// Whether `name` picks a test that macOS alone runs, among those of the programs `suites`, or of all where it names
     /// none.
     pub(crate) fn runs(&self, suites: &[String], name: &str) -> bool {
-        self.picked(suites, name).next().is_some()
+        self.names(suites).any(|item| MacCode::picks(name, item))
     }
 
-    /// The tests and modules for macOS alone that `name` picks, among those of the programs `suites`, or of all where it
-    /// names none.
-    pub(crate) fn picked<'a>(
-        &'a self,
-        suites: &'a [String],
-        name: &'a str,
-    ) -> impl Iterator<Item = &'a str> {
-        let files = self
-            .0
-            .iter()
-            .filter(|(file, _)| MacCode::of_suite(file, suites));
-        let names = files.flat_map(|(_, held)| &held.names);
-        names
-            .map(String::as_str)
-            .filter(move |item| MacCode::picks(name, item))
+    /// The tests and modules for macOS alone that `tests` picks: every one of its programs where it names no test.
+    pub(crate) fn picked(&self, tests: &NamedTests) -> BTreeSet<String> {
+        let picks = |item: &&String| {
+            let mut names = tests.names.iter();
+            tests.names.is_empty() || names.any(|name| MacCode::picks(name, item))
+        };
+        self.names(&tests.suites).filter(picks).cloned().collect()
+    }
+
+    /// The tests and modules for macOS alone of the programs `suites`, or of all where it names none.
+    fn names(&self, suites: &[String]) -> impl Iterator<Item = &String> {
+        let files = self.0.iter();
+        files
+            .filter(|(file, _)| MacCode::of_suite(file, suites))
+            .flat_map(|(_, held)| &held.names)
     }
 
     /// The tests among which `tests` picks and that other systems run too, each by its path as the test program names it,

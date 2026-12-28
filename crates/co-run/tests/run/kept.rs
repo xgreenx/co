@@ -85,6 +85,23 @@ fn a_copy_is_ready_until_its_original_is_replaced() {
     );
 }
 
+/// A copy that is gone, or whose stamp does not read, is laid again. Breaks: take the stamp alone for the copy, or refuse
+/// over a stamp that nobody can read.
+#[test]
+fn a_copy_that_is_gone_or_has_no_readable_stamp_is_laid_again() {
+    let machine = Machine::new();
+    let kept = machine.kept();
+    let copy = kept.lay(&nightly()).expect("laid");
+    fs::remove_file(&copy).expect("removed");
+    assert_eq!(kept.ready(&nightly()).expect("a look"), None);
+    assert_eq!(kept.lay(&nightly()).expect("laid again"), copy);
+    let stamp = copy.with_file_name("stamp.json");
+    fs::write(&stamp, "").expect("a stamp cut short");
+    assert_eq!(kept.ready(&nightly()).expect("a look"), None);
+    kept.lay(&nightly()).expect("laid again");
+    assert_eq!(kept.ready(&nightly()).expect("a look"), Some(copy));
+}
+
 /// A toolchain that is a link, as `rustup toolchain link` makes one, or that is not installed, has no copy; a name with
 /// a `/` or `..` is no toolchain. Breaks: lay a copy of a cargo outside rustup's toolchains.
 #[test]

@@ -180,8 +180,8 @@ pub enum KeptError {
         /// The file system's answer.
         source: io::Error,
     },
-    /// The stamp beside a copy is no stamp.
-    #[error("the stamp {0} is unreadable: {1}")]
+    /// The stamp of a copy is not put into words.
+    #[error("the stamp {0} is not written: {1}")]
     Stamp(PathBuf, serde_json::Error),
     /// rustup named no toolchain for the folder.
     #[error("rustup names no toolchain here: {0}")]
@@ -302,10 +302,10 @@ impl KeptPrograms {
         let Some(laid) = fs::read(&stamp).if_there().doing("read", &stamp)? else {
             return Ok(None);
         };
-        let laid: FileStamp = serde_json::from_slice(&laid)
-            .map_err(|error| KeptError::Stamp(stamp, error))?;
+        // A stamp that does not read, as a power cut may leave one, counts as none: the next lay writes it anew.
+        let laid: Option<FileStamp> = serde_json::from_slice(&laid).ok();
         let copy = folder.join(kept.name());
-        Ok((original.stamp()? == laid && copy.is_file()).then_some(copy))
+        Ok((laid == Some(original.stamp()?) && copy.is_file()).then_some(copy))
     }
 
     /// Lays the copy of `kept` where it is not [`ready`](KeptPrograms::ready): the original, opened once, is copied to a

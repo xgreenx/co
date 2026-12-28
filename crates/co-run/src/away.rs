@@ -233,11 +233,7 @@ impl Job {
             return Ok(BTreeSet::new());
         };
         let code = MacCode::of(&Git { clone, runner }, &self.commit)?;
-        let picked = tests
-            .names
-            .iter()
-            .flat_map(|name| code.picked(&tests.suites, name));
-        Ok(picked.map(str::to_owned).collect())
+        Ok(code.picked(&tests))
     }
 
     /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.

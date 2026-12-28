@@ -857,6 +857,10 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         closes
     );
     assert_eq!(
+        left_out(&["cargo", "test", "--test", "power"])?,
+        ["a_lid_closes", "it_restarts"]
+    );
+    assert_eq!(
         left_out(&["cargo", "test", "--test", "power", "opens"])?,
         [""; 0]
     );
