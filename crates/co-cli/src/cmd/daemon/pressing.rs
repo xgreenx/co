@@ -43,6 +43,7 @@ use co_github::{
     Approval,
     AskAgain,
     Carry,
+    Copies,
     FileDiff,
     Gh,
     Known,
@@ -152,6 +153,7 @@ use co_watch::{
 use super::{
     Daemon,
     copies::CopyUse,
+    headtests::HeadRuns,
     serves::Serves,
 };
 use crate::{
@@ -181,6 +183,8 @@ pub struct LiveLooks {
     pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The copies in which the head of a request is read.
+    copies: Arc<Copies>,
     /// The main checkout.
     main: PathBuf,
     /// The home whose skills the check of the company's settings knows.
@@ -259,6 +263,12 @@ impl LiveLooks {
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             lints: Box::new(Looked(&self.lints)),
+            tests: Box::new(HeadRuns {
+                set,
+                main: &self.main,
+                home: &self.home,
+                copies: &self.copies,
+            }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
         }
@@ -294,10 +304,14 @@ impl Judges for LiveLooks {
             env: &env,
             staff: &*self.store,
         };
+        let acts = Acts::installed(&self.build).map_err(Refusal::of)?;
         let set = self.settings.now();
-        Ok(self
-            .company(&set)
-            .whose(&*self.github, &self.buttons(), &files, line)?)
+        Ok(self.company(&set).whose(
+            &*self.github,
+            (&self.buttons(), acts.approves_as_owner()),
+            &files,
+            line,
+        )?)
     }
 }
 
@@ -643,6 +657,7 @@ impl Daemon {
             stages: self.stages.clone(),
             lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
+            copies: Arc::clone(&self.linter.copies),
             main: self.main.clone(),
             home: self.home.clone(),
         }

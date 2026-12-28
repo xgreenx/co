@@ -61,13 +61,16 @@ use co_review::{
 };
 use co_store::task::NoCarry;
 
-use crate::fixture::{
-    Desk,
-    Outcome,
-    Refused,
-    SECOND_REPO,
-    Told,
-    approve,
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused,
+        SECOND_REPO,
+        Told,
+        approve,
+    },
+    merge::with,
 };
 
 /// A PR no task links.
@@ -885,5 +888,17 @@ fn a_request_s_state_names_who_helped_with_it() -> Outcome {
         state.contains("\nhelped by dry-team-lead, 10 min: merged main in\n"),
         "{state}"
     );
+    Ok(())
+}
+
+/// Break: answer from memory for a request that owes a test run, whose base is not kept, and it reads as if none were.
+#[test]
+fn what_was_kept_tells_nothing_of_a_request_that_owes_a_test_run() -> Outcome {
+    let bare = with(|ci, _, _| ci.state = None)?;
+    let told = |desk: Desk| desk.approved(URL)?.remembers(&bare, URL, NoCarry);
+    let owes = Desk::open()?.asking_every_test("")?;
+    assert_eq!(told(owes)?, None);
+    let kept = told(Desk::open()?.asking_no_run()?)?.ok_or("what was kept")?;
+    assert!(kept.contains("\ntests: no test was asked: "), "{kept}");
     Ok(())
 }

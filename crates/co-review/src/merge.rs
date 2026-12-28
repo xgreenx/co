@@ -81,7 +81,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    decided::Yes,
+    decided::{
+        Word,
+        Yes,
+    },
     holds::Held,
     state::{
         LastVerdict,
@@ -89,6 +92,7 @@ use crate::{
         Standing,
         State,
     },
+    tested::Tested,
     verdict::Writer,
 };
 
@@ -1229,6 +1233,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 RequiredChecks::Untested(untested)
             )));
         }
+        if let Some(Tested::Owed(why)) = &state.tests {
+            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
+        }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.
             let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
@@ -1374,20 +1381,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         id: DecisionId,
         pr: &PullRequestRef,
     ) -> Result<Yes, CompanyError> {
-        let yes = self.yes_to(id, pr, request.reverts.as_ref())?;
-        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
-        if yes.links || request.reverts.is_some() {
-            return Ok(yes);
-        }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, &request.pr)?;
-        let own = |member: &str| task.self_reviewer(&request.pr) == Some(member);
-        let on = (&request.pr).into();
-        match self.uncovered(task, &on, (&request.sha, id), own) {
-            None => Ok(yes),
-            Some(lacks) => Err(Refusal::new(format!(
-                "{} is not merged by {id} before {lacks}.",
-                request.pr
+        let on = (&request.pr, &request.sha);
+        match self.word(task, on, (id, pr), request.reverts.as_ref())? {
+            Word::Covers(yes) => Ok(yes),
+            Word::Void(why) => Err(why.into()),
+            Word::Unsaid(lacks) | Word::Denied(lacks) => Err(Refusal::new(format!(
+                "{} is not merged by {id} before {}.",
+                request.pr,
+                Self::lacking((&request.sha, id), &lacks)
             ))
             .into()),
         }

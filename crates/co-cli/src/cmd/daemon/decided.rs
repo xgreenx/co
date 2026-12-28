@@ -40,6 +40,12 @@ impl KnowsYes for Decided {
         Ok(company.asks_covers(pr, id)?)
     }
 
+    fn holds(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
+        let set = self.settings.now();
+        let company = Company::watcher(&set.config, &set.build, &*self.store);
+        Ok(company.asks_word(pr, id)?.is_some())
+    }
+
     fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
         let set = self.settings.now();
         let mut company = Company::watcher(&set.config, &set.build, &*self.store);

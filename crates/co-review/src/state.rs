@@ -63,7 +63,6 @@ use co_store::{
         Approvals,
         ChangedPaths,
         Judge,
-        LinkedRequest,
         Listing,
         MissingError,
         OwnChecks,
@@ -93,7 +92,12 @@ use crate::{
         Company,
         CompanyError,
     },
+    decided::Word,
     holds::Held,
+    tested::{
+        Tested,
+        UncheckedHead,
+    },
 };
 
 /// A PR as GitHub has it: its checks, its merge state, and its pushes and notes.
@@ -182,6 +186,9 @@ pub struct State {
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
     pub holds: Result<Vec<HeldPr>, Refusal>,
+    /// Whether its tests passed, by the runs of this computer; none where GitHub runs checks at its head or asks for one, and
+    /// where it is not open.
+    pub(crate) tests: Option<Tested>,
     /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked, or why nobody tells it.
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
@@ -679,8 +686,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             covers,
         } = self.recorded(pr, &standing.ci.head)?;
+        let base = &tips.base.tip;
+        let task = reviews.as_ref().map(|(task, _)| task.as_str());
         let state = State {
             at,
+            tests: self.tested(&standing, base, task),
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews,
             covers,
@@ -694,6 +704,42 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         self.judge_pin(github, pr, &state);
         Ok(state)
+    }
+
+    /// Whether GitHub runs no check at the head of an open request and asks for none.
+    fn is_unchecked(ci: &Ci, merge: &MergeState) -> bool {
+        merge.state == PrState::Open
+            && matches!(ci.required_checks(), RequiredChecks::Absent(required) if required.is_empty())
+    }
+
+    /// Whether `pr` is one of those, in a repository where the merge table asks for test runs.
+    fn owes_tests(&self, pr: &PullRequestRef, ci: &Ci, merge: &MergeState) -> bool {
+        let table = &self.config.approvals.merge;
+        let asks = table.asks_runs(&pr.repo) || table.asks_every_test(&pr.repo);
+        asks && Self::is_unchecked(ci, merge)
+    }
+
+    /// Whether the tests of the request of `standing` passed, which `task` links and whose base stands at `base`; none where
+    /// GitHub's checks tell.
+    fn tested(
+        &self,
+        Standing { pr, ci, merge, .. }: &Standing,
+        base: &Sha,
+        task: Option<&str>,
+    ) -> Option<Tested> {
+        if !Self::is_unchecked(ci, merge) {
+            return None;
+        }
+        if !self.owes_tests(pr, ci, merge) {
+            return Some(Tested::by_no_row(&pr.repo));
+        }
+        Some(self.tests.tested(&UncheckedHead {
+            pr: pr.clone(),
+            sha: ci.head.clone(),
+            base: base.clone(),
+            fork: ci.cross,
+            task: task.map(str::to_owned),
+        }))
     }
 
     /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them
@@ -802,6 +848,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         mut kept: Kept<'_, F, C>,
     ) -> Result<Option<State>, CompanyError> {
+        // Whether its tests passed hangs on a commit of its base, which is not kept.
+        if self.owes_tests(pr, kept.ci, kept.merge) {
+            return Ok(None);
+        }
         let listing = self.store.as_ref().tasks()?;
         let at_head = (pr, &kept.ci.head);
         let approved = match Approved::read(
@@ -835,6 +885,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             tags,
             approved,
             holds: self.holds.on(pr),
+            tests: Company::<S>::is_unchecked(kept.ci, kept.merge)
+                .then(|| Tested::by_no_row(&pr.repo)),
             waits: Ok(None),
             files: OnceLock::new(),
             pin: OnceLock::new(),
@@ -958,19 +1010,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         head: &Sha,
     ) -> Result<Option<String>, CompanyError> {
-        let Some(id) = task.request(pr).and_then(LinkedRequest::decision) else {
-            return Ok(None);
-        };
-        let yes = match self.yes_to(id, pr, None) {
-            Ok(yes) => yes,
-            Err(CompanyError::Refused(why)) => return Ok(Some(why.to_string())),
-            Err(error) => return Err(error),
-        };
-        if yes.links {
-            return Ok(None);
-        }
-        let own = |member: &str| task.self_reviewer(pr) == Some(member);
-        Ok(self.uncovered(task, &pr.into(), (head, id), own))
+        Ok(match self.named_word(task, pr, head)? {
+            None | Some((_, Word::Covers(_))) => None,
+            Some((_, Word::Void(why))) => Some(why.to_string()),
+            Some((id, Word::Unsaid(lacks) | Word::Denied(lacks))) => {
+                Some(Self::lacking((head, id), &lacks))
+            }
+        })
     }
 
     /// Those of [`Company::reviews`], what members did for `pr` beside a review and what is told of its tags, by one read of
@@ -1023,6 +1069,9 @@ impl fmt::Display for State {
             }
         }
         writeln!(f, "checks: {}", standing.checks())?;
+        if let Some(tests) = &self.tests {
+            writeln!(f, "tests: {tests}")?;
+        }
         let reviews = Reviews {
             given: self.reviews.as_ref(),
             head: &standing.ci.head,

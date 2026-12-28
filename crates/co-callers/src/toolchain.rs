@@ -48,6 +48,9 @@ impl Compiler {
 /// The variable that names the clippy, by which cargo's wrapper knows whom it hands over to.
 pub const CLIPPY: &str = "CO_CLIPPY";
 
+/// The variable that names the clippy which co's own tests read code with, as they are built.
+pub const TESTED_CLIPPY: &str = "TESTED_CLIPPY";
+
 /// Hands over to the clippy where cargo called this program in the compiler's place; none where somebody else called it.
 /// The clippy links libraries of the compiler, and the system tells nobody where they are whom a program of its own
 /// starts, such as its sandbox: so the last program before the clippy tells it.

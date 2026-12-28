@@ -69,6 +69,7 @@ use co_review::{
         RunsOf,
         TellsRuns,
     },
+    pr_row::JoinInto,
 };
 use co_store::{
     order::Subtask,
@@ -302,7 +303,11 @@ fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Ou
     let joins = |row: &str, url: &str, state: PrState| {
         desk.co("dev-row").take(desk.id(), row)?;
         let named = [row.to_owned()];
-        let joined = desk.co("dev-row").rows_to_join(&pull(url), &named)?;
+        let joined = desk.co("dev-row").rows_to_join(
+            &pull(url),
+            &named,
+            JoinInto::Open { at: None },
+        )?;
         let joined = Vec::from_iter(joined);
         desk.co("dev-row")
             .rows_go_along(&joined, (&pull(url), state))

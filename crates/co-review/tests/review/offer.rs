@@ -3,10 +3,14 @@
 use std::collections::BTreeMap;
 
 use co_core::{
+    Decision,
+    DecisionId,
     MergesWithoutOwner,
+    PrDecided,
     PrRow,
     PrState,
     PullRequestRef,
+    Verdict,
     details::{
         Details,
         His,
@@ -21,6 +25,7 @@ use co_fixtures::{
         HEAD,
         URL,
         commit_id,
+        verdict_of,
     },
 };
 use co_github::{
@@ -33,6 +38,10 @@ use co_github::{
     RollupState,
     Settlement,
     Title,
+};
+use co_ledger::decisions::{
+    Ends,
+    Level,
 };
 use co_lints::Gap;
 use co_messages::{
@@ -47,9 +56,12 @@ use co_messages::{
         Whose,
     },
 };
-use co_review::merge::{
-    Files,
-    HeadFiles,
+use co_review::{
+    merge::{
+        Files,
+        HeadFiles,
+    },
+    tested::Tested,
 };
 use co_store::roster::Change;
 
@@ -106,6 +118,14 @@ fn titled(mut github: FakeGitHub) -> Outcome<FakeGitHub> {
     Ok(github)
 }
 
+/// The decision that carries the merge, and whether it links the request.
+fn decided(whose: Whose) -> Outcome<(DecisionId, bool)> {
+    match whose {
+        Whose::Decided(by) => Ok((by.decision, by.links)),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
 impl Desk {
     /// The desk where request 9 has its approves, and the owner merges each request of its task.
     pub(crate) fn asking() -> Outcome<Desk> {
@@ -117,6 +137,24 @@ impl Desk {
         };
         desk.write_as("manager", asks)?;
         Ok(desk)
+    }
+
+    /// The author names `id` as the decision that request 9 is to merge by.
+    pub(crate) fn names(&self, id: DecisionId) -> Outcome {
+        let named = PrDecided {
+            url: URL.parse::<PullRequestRef>()?.into(),
+            decision: id,
+        };
+        self.write_as("developer", named)
+    }
+
+    /// `role` approves request 9 and says `word` of `id`.
+    fn says(&self, role: &str, word: &str, id: DecisionId) -> Outcome {
+        let said = Verdict {
+            checks: vec![format!("{word}{id}")],
+            ..verdict_of(role, Decision::Approve)
+        };
+        self.write_as(role, said)
     }
 
     fn whose(&self, github: &FakeGitHub, line: &MergeLine) -> Outcome<Whose> {
@@ -136,7 +174,7 @@ impl Desk {
     ) -> Outcome<Whose> {
         let mut co = self.co("manager");
         let buttons = Buttons::of(co.build)?;
-        Ok(co.whose(github, &buttons, files, line)?)
+        Ok(co.whose(github, (&buttons, &[]), files, line)?)
     }
 
     /// What the owner gets for the line.
@@ -444,6 +482,10 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         .ok_or("PR 9's checks")?
         .required
         .clear();
+    let owed = Tested::Owed("no run ended on its files.".to_owned());
+    let passed = desk.tests.0.replace(owed);
+    assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
+    desk.tests.0.replace(passed);
     let offer = desk.offer(&github)?;
     assert!(
         offer.details.why.contains("Its checks: none at this head."),
@@ -459,6 +501,8 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         desk.asking_no_run()?.whose(&github, &line()?)?,
         Whose::NotYet
     );
+    let every = Desk::asking()?.asking_every_test("")?;
+    every.offer(&github)?;
     Ok(())
 }
 
@@ -562,5 +606,79 @@ fn a_merge_kept_off_the_list_for_another_reason_lays_no_tree() -> Outcome {
         Whose::Unsaid
     );
     assert_eq!(checks.asked.get(), 0);
+    Ok(())
+}
+
+/// Breaks: ask the owner again for a merge that they decided; let one of the two speak for both; or keep the merge from the
+/// owner though a reviewer says that the decision does not cover it.
+#[test]
+fn a_merge_that_the_owner_decided_is_a_managers_once_both_say_it_covers() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github())?;
+    let id = desk.decides("alerts may change")?;
+    desk.names(id)?;
+    let whose = || desk.whose(&github, &line()?);
+    assert_eq!(whose()?, Whose::NotYet);
+    desk.says("architect", Verdict::COVERS, id)?;
+    assert_eq!(whose()?, Whose::NotYet);
+    desk.says("security-auditor", Verdict::COVERS, id)?;
+    assert_eq!(decided(whose()?)?, (id, false));
+    desk.says("security-auditor", Verdict::NOT_COVERED, id)?;
+    let why = desk.offer(&github)?.details.why;
+    assert!(
+        why.contains("security-auditor: ")
+            && why.contains("says that it does not cover the change"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// Breaks: wait for a word on a decision that links the request; or take one that is for something else.
+#[test]
+fn a_decision_that_links_the_request_waits_for_no_word_and_a_foreign_one_carries_nothing()
+-> Outcome {
+    let github = titled(github())?;
+    let desk = Desk::asking()?;
+    let links = desk.decides(&format!("{URL} may merge"))?;
+    desk.names(links)?;
+    assert_eq!(decided(desk.whose(&github, &line()?)?)?, (links, true));
+
+    let desk = Desk::asking()?;
+    let elsewhere = Level::Repository("example/elsewhere".parse()?);
+    let foreign =
+        desk.decision_on("2026-12-17", elsewhere, Ends::Replaced, "all may merge")?;
+    desk.names(foreign)?;
+    let why = desk.offer(&github)?.details.why;
+    assert!(
+        why.contains("it has ended or is for something else"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// Breaks: hand a manager a merge that waits for checks or has faulty files; or one that GitHub wants the owner to approve
+/// where the company's merge gives no approve of theirs.
+#[test]
+fn a_decided_merge_waits_for_all_that_the_owners_waits_for() -> Outcome {
+    let desk = Desk::asking()?;
+    let id = desk.decides(&format!("{URL} may merge"))?;
+    desk.names(id)?;
+    let red = with(|ci, _, _| ci.state = Some(RollupState::Failure))?;
+    assert_eq!(desk.whose(&titled(red)?, &line()?)?, Whose::NotYet);
+    let faulty = Checks::telling(Ok(Files::Faulty("a fault".to_owned())));
+    let whose = desk.whose_checked(&titled(github())?, &faulty, &line()?)?;
+    assert_eq!(whose, Whose::Faulty("a fault".to_owned()));
+
+    let wants = titled(with(|_, merge, _| {
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?)?;
+    assert!(matches!(desk.whose(&wants, &line()?)?, Whose::Owner(_)));
+    let mut co = desk.co("manager");
+    let buttons = Buttons::of(co.build)?;
+    let files = Checks::telling(Ok(Files::Clean("passes".to_owned())));
+    let as_owner = [URL.parse::<PullRequestRef>()?.repo];
+    let whose = co.whose(&wants, (&buttons, &as_owner), &files, &line()?)?;
+    assert_eq!(decided(whose)?, (id, true));
     Ok(())
 }

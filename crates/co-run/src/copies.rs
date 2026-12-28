@@ -4,9 +4,13 @@
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io,
     num::NonZeroUsize,
+    os::unix::fs::OpenOptionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -24,8 +28,9 @@ use co_core::{
     Repo,
     RunError,
     Sha,
-    System,
+    SteadyGit,
 };
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use toml::{
     Table,
@@ -37,7 +42,6 @@ use crate::{
     builds::PastBuilds as _,
     cache::PORT,
     entry::What,
-    lanes::Lane,
     room::{
         Output,
         Room,
@@ -53,6 +57,10 @@ const FOLDER: &str = "copies";
 const NICE: u8 = 5;
 /// The same for a run beside the first one of its lane.
 const NICE_BESIDE: u8 = 15;
+/// What cargo starts in the compiler's place: empty, it starts the compiler itself, whatever its settings name.
+const WRAPPER: &str = "RUSTC_WRAPPER";
+/// Where cargo keeps the packages that it fetched.
+const CARGO: &str = "CARGO_HOME";
 /// What the caller may have set for cargo that a copy's own settings say. A name of each kind stands with its `_`.
 const CALLERS: &[&str] = &[
     "CARGO_TARGET_DIR",
@@ -116,6 +124,16 @@ pub struct Copies {
     folder: PathBuf,
     repo: Repo,
     building: Building,
+    carried: Option<Carried>,
+}
+
+/// A program that the copy of a run of a commit gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    /// The variable by which the run finds it.
+    named: &'static str,
+    /// Its bytes, packed by gzip.
+    packed: &'static [u8],
 }
 
 /// The copy at one place of a lane. The run whose turn it is there has it for itself.
@@ -127,7 +145,10 @@ pub(crate) struct Copy {
     jobs: Option<NonZeroUsize>,
     nice: u8,
     building: Building,
+    carried: Option<Carried>,
     output: Output,
+    /// The commit whose run has it for itself: no other run's files, git or build output are ever in it.
+    commit: Option<Sha>,
 }
 
 impl Copies {
@@ -137,6 +158,16 @@ impl Copies {
             folder: runs.folder().with_file_name(FOLDER),
             repo: repo.clone(),
             building,
+            carried: None,
+        }
+    }
+
+    /// The same, where a run of a commit gets the program `packed` by gzip in its emptied place, and finds it by the
+    /// variable `named`: a test that needs one takes none that a member built.
+    pub fn carrying(self, named: &'static str, packed: &'static [u8]) -> Copies {
+        Copies {
+            carried: Some(Carried { named, packed }),
+            ..self
         }
     }
 
@@ -145,18 +176,28 @@ impl Copies {
         self.building.env.get(PORT)?.parse().ok()
     }
 
-    pub(crate) fn at(&self, lane: Lane, place: usize) -> Copy {
-        let beside = place > 1;
-        let folder = self.folder.join(match beside {
-            true => format!("{lane}-{place}"),
-            false => lane.to_string(),
-        });
+    /// The one for `what` at `place` of its lane.
+    pub(crate) fn at(&self, what: &What, place: usize) -> Copy {
+        let (lane, beside) = (what.lane, place > 1);
+        let commit = what.commit.clone().filter(|_| what.of_commit);
+        let mut name = lane.to_string();
+        if beside {
+            name = format!("{name}-{place}");
+        }
+        if commit.is_some() {
+            name.push_str("-commit");
+        }
+        let folder = self.folder.join(name);
         let half = |jobs: NonZeroUsize| {
             NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
         };
+        let output = self.building.room.output(&folder, lane, beside);
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
-            output: self.building.room.output(&folder, lane, beside),
+            output: match commit {
+                Some(_) => output.for_one_run(),
+                None => output,
+            },
             place: folder,
             jobs: self
                 .building
@@ -164,7 +205,25 @@ impl Copies {
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
             nice: if beside { NICE_BESIDE } else { NICE },
             building: self.building.clone(),
+            carried: self.carried.filter(|_| commit.is_some()),
+            commit,
         }
+    }
+}
+
+impl Carried {
+    /// Lays it in `place`, where nothing lies, and gives its path.
+    fn lay(self, place: &Path) -> Result<PathBuf, CopyError> {
+        let path = place.join("carried");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&path)
+            .map_err(CopyError::io(&path))?;
+        io::copy(&mut GzDecoder::new(self.packed), &mut file)
+            .map_err(CopyError::io(&path))?;
+        Ok(path)
     }
 }
 
@@ -177,7 +236,10 @@ impl Copy {
         words: &[String],
     ) -> Result<process::Command, CopyError> {
         self.output.make_room()?;
-        self.lay(&what.clone, tree)?;
+        match &self.commit {
+            Some(commit) => self.bring(&what.clone, commit),
+            None => self.lay(&what.clone, tree),
+        }?;
         self.set_cargo()?;
         let mut command = process::Command::new("nice");
         command.arg("-n").arg(self.nice.to_string()).args(words);
@@ -189,6 +251,16 @@ impl Copy {
         command.env_clear().envs(env).envs(&self.building.env);
         if let Some(jobs) = self.jobs {
             command.env("RUST_TEST_THREADS", jobs.to_string());
+        }
+        if self.commit.is_some() {
+            // The compiler's cache holds what other runs built, and cargo's folder the sources that they unpacked, which
+            // cargo compiles without another look at their checksums.
+            command
+                .env(WRAPPER, "")
+                .env(CARGO, self.place.join("cargo"));
+        }
+        if let Some(carried) = &self.carried {
+            command.env(carried.named, carried.lay(&self.place)?);
         }
         command.current_dir(self.files.join(&what.folder));
         Ok(command)
@@ -238,21 +310,11 @@ impl Copy {
 
     /// The same, with git's folder of objects at `objects`.
     fn fill(&self, objects: &str, tree: &Sha) -> Result<(), CopyError> {
-        fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
         let own = self.files.join(".git");
         // A command writes there too, and git's settings, its attributes or a link to another repository can name a
         // program. The index names none: it alone stays, by which the same files stay.
         let index = fs::read(own.join("index")).ok();
-        match fs::symlink_metadata(&own)
-            .if_there()
-            .map_err(CopyError::io(&own))?
-        {
-            Some(at) if at.is_dir() => fs::remove_dir_all(&own),
-            Some(_) => fs::remove_file(&own),
-            None => Ok(()),
-        }
-        .map_err(CopyError::io(&own))?;
-        Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        self.begin()?;
         if let Some(index) = index {
             let kept = own.join("index");
             fs::write(&kept, index).map_err(CopyError::io(&kept))?;
@@ -264,8 +326,46 @@ impl Copy {
         borrowed
             .replace_with(objects.as_bytes())
             .map_err(CopyError::io(&borrowed))?;
-        let commit =
-            self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
+        self.hold(tree.as_str())
+    }
+
+    /// Makes the copy, an empty one, hold the files of `commit`. Git fetches it from `clone`, and so computes the id of each
+    /// object from what it holds: one that lies there under the id of another comes under its own, and the commit lacks it.
+    fn bring(&self, clone: &Path, commit: &Sha) -> Result<(), CopyError> {
+        self.begin()?;
+        let clone = clone.to_string_lossy();
+        self.own_git(&[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--depth=1",
+            &clone,
+            commit.as_str(),
+        ])?;
+        self.hold(&format!("{commit}^{{tree}}"))
+    }
+
+    /// Gives the copy a new git, with nothing in it.
+    fn begin(&self) -> Result<(), CopyError> {
+        fs::create_dir_all(&self.files).map_err(CopyError::io(&self.files))?;
+        let own = self.files.join(".git");
+        match fs::symlink_metadata(&own)
+            .if_there()
+            .map_err(CopyError::io(&own))?
+        {
+            Some(at) if at.is_dir() => fs::remove_dir_all(&own),
+            Some(_) => fs::remove_file(&own),
+            None => Ok(()),
+        }
+        .map_err(CopyError::io(&own))?;
+        Copy::git(&self.files, &["init", "-q", "-b", "main", "--template="])?;
+        Ok(())
+    }
+
+    /// Lays the files of `tree`, which the copy's git reads, and no other, under a commit of its own.
+    fn hold(&self, tree: &str) -> Result<(), CopyError> {
+        let commit = self.own_git(&["commit-tree", "-m", "the files of a run", tree])?;
         let commit = commit.trim();
         self.own_git(&["clean", "-ffdxq"])?;
         // It writes a file again that a command changed, also where both trees hold the same one.
@@ -289,9 +389,9 @@ impl Copy {
     fn git(folder: &Path, args: &[&str]) -> Result<String, CopyError> {
         let own = ["-c", "user.name=co", "-c", "user.email=co@localhost"];
         let env = Env::current().real().for_repo();
-        let done = System::default()
+        let done = SteadyGit::default()
             .run(
-                &Command::steady_git(&[&own, args].concat(), DEADLINE)
+                &Command::git([&own, args].concat(), DEADLINE)
                     .cwd(folder)
                     .env(env),
             )?

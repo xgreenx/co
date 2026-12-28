@@ -63,6 +63,7 @@ use co_review::{
         Linking,
     },
     pr_row::{
+        JoinInto,
         JoinedRows,
         RowLine,
         RowOfPr,
@@ -303,10 +304,11 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
 }
 
 /// Names: the member who linked a PR links it to the same task again: the store answers that it is linked, and the
-/// link writes nothing. Break: refuse it as already linked.
+/// link writes nothing and looks at that task's log alone. Break: refuse it as already linked, or look at every task.
 #[test]
 fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
     let desk = Desk::open()?;
+    desk.open_task("Another task")?;
     let before = desk.file("events.jsonl");
     let looks = Used::so_far().looks;
     assert_eq!(
@@ -314,7 +316,7 @@ fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
         Linking::Again
     );
     desk.co("developer").link(&desk.task, &Pr::at(URL)?)?;
-    assert_eq!(Used::so_far().looks, looks);
+    assert_eq!(Used::so_far().looks, looks + 1);
     assert_eq!(desk.file("events.jsonl"), before);
     Ok(())
 }
@@ -1059,8 +1061,8 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
     Ok(())
 }
 
-/// Breaks: bring no row for a branch without a request; take one of several; take another member's; or let the author's next
-/// link drop what was joined.
+/// Breaks: bring no row for a branch without a request; take one of several; let a member who neither leads the task nor goes on
+/// with the request name another's row; refuse a team lead that; or let the author's next link drop what was joined.
 #[test]
 fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     let desk = Desk::open()?;
@@ -1077,11 +1079,23 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
         rows: rows.iter().map(ToString::to_string).collect(),
     };
     let into = pull(URL);
-    let rows = desk.co("team-lead").rows_to_join(&into, &[])?;
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&into, &[], JoinInto::Open { at: None })?;
     let rows: Vec<JoinedRows> = rows.into_iter().collect();
     assert_eq!(rows, [of_task(&["B"])]);
-    let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
+    let theirs = ["A".to_owned()];
+    let why = desk.co("security-auditor").rows_to_join(
+        &into,
+        &theirs,
+        JoinInto::Open { at: None },
+    );
     assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
+    assert_eq!(
+        desk.co("team-lead")
+            .rows_to_join(&into, &theirs, JoinInto::Open { at: None })?,
+        Some(of_task(&["A"]))
+    );
     assert_eq!(
         desk.co("team-lead")
             .rows_go_along(&rows, (&into, PrState::Open))?,
@@ -1101,11 +1115,14 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     assert_eq!(kept, ["A", "B"]);
 
     desk.plan(&[a, b, c])?;
-    let why = desk.co("team-lead").rows_to_join(&into, &[]);
+    let why = desk
+        .co("team-lead")
+        .rows_to_join(&into, &[], JoinInto::Open { at: None });
     assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
     let both = ["B".to_owned(), "C".to_owned()];
     assert_eq!(
-        desk.co("team-lead").rows_to_join(&into, &both)?,
+        desk.co("team-lead")
+            .rows_to_join(&into, &both, JoinInto::Open { at: None })?,
         Some(of_task(&["B", "C"]))
     );
     Ok(())

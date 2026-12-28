@@ -68,7 +68,7 @@ impl Run<'_> {
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
         self.disk
             .rules
-            .keep_holds(self.disk.home)
+            .lost(self.disk.home)
             .map_err(io::Error::other)?;
         self.log.add(&Record::Began {
             at: self.clock.now().into(),

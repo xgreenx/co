@@ -195,6 +195,12 @@ pub(crate) struct Judged {
     memory_over: bool,
     /// Whether its processor time was.
     core_over: bool,
+    /// The bar its memory was judged by, in bytes. None in the record of an earlier version, as for the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memory_bar: Option<u64>,
+    /// The bar its processor time was judged by, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    core_bar_ms: Option<u64>,
 }
 
 /// What a look at the daemon's cost came to.
@@ -209,13 +215,22 @@ pub(crate) enum Looked {
 struct Bar {
     over: bool,
     was_over: bool,
+    /// Whether it was another one when it was told.
+    changed: bool,
     text: String,
+}
+
+impl Bar {
+    /// Whether nobody was told yet how it stands.
+    fn is_news(&self) -> bool {
+        self.over != self.was_over || (self.over && self.changed)
+    }
 }
 
 impl DaemonCost {
     /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the stretches that began since
     /// that was judged, or since its start. Too few commands since then leave the bar of its work as it was, and count at
-    /// the next look too.
+    /// the next look too. One that is over a bar which changed since is told again.
     pub(crate) fn judged(
         self,
         costs: &dyn Costs,
@@ -233,12 +248,15 @@ impl DaemonCost {
             memory = memory.min(costs.memory()?);
         }
         let mb = memory as f64 / MB;
+        let memory_bar = Some((self.mb * MB) as u64);
         let mut bars = vec![Bar {
             over: mb > self.mb,
             was_over: last.is_some_and(|last| last.memory_over),
+            changed: last.is_some_and(|last| last.memory_bar != memory_bar),
             text: format!("{mb:.0} MB of memory, the bar is {}", self.mb),
         }];
         let mut core_over = last.is_some_and(|last| last.core_over);
+        let mut core_bar_ms = last.and_then(|last| last.core_bar_ms);
         let mut counted = now;
         if let Some(bar) = self.thousand_commands {
             let since = last.map_or(started, |last| last.counted.unwrap_or(last.judged));
@@ -247,18 +265,18 @@ impl DaemonCost {
                 counted = since;
             } else {
                 let over = worked.each_thousand() > bar;
+                let bar_ms = u64::try_from(bar.as_millis()).ok();
                 bars.push(Bar {
                     over,
                     was_over: core_over,
+                    changed: core_bar_ms != bar_ms,
                     text: format!("{worked}, the bar is {} s", bar.as_secs_f64()),
                 });
-                core_over = over;
+                (core_over, core_bar_ms) = (over, bar_ms);
             }
         }
         let told = |over: bool| -> String {
-            let new = bars
-                .iter()
-                .filter(|bar| bar.over == over && bar.was_over != over);
+            let new = bars.iter().filter(|bar| bar.over == over && bar.is_news());
             new.map(|bar| bar.text.as_str())
                 .collect::<Vec<_>>()
                 .join("; ")
@@ -290,6 +308,8 @@ impl DaemonCost {
                 used_ms: 0,
                 memory_over: mb > self.mb,
                 core_over,
+                memory_bar,
+                core_bar_ms,
             },
         ))
     }
