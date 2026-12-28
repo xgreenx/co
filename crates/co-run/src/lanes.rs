@@ -571,6 +571,7 @@ impl Lanes {
             && what.server.is_none()
             && what.in_turn.is_none()
             && self.leaves(what)
+            && what.picked.is_none()
             && NamedTests::every(&what.command).is_some()
     }
 
@@ -657,10 +658,10 @@ impl Lanes {
     }
 
     /// Refuses `what`, which GitHub's jobs would answer and have not yet: `why` says what they lack. A run in front, a
-    /// run on another machine and one of tests that it names, the step between two changes, start all the same.
+    /// run on another machine and one that keeps to some tests, the step between two changes, start all the same.
     pub fn leaves_to_ci(&self, what: &What, why: &str) -> Result<(), Refusal> {
-        let named =
-            NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
+        let named = what.picked.is_some()
+            || NamedTests::of(&what.command).is_some_and(|tests| !tests.whole_crates());
         if named || what.front.is_some() || what.lane == Lane::Away {
             return Ok(());
         }

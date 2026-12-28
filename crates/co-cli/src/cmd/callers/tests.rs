@@ -27,14 +27,17 @@ pub struct TestsArgs {
 impl TestsArgs {
     pub(crate) fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(None, ctx)?;
+        let (clone, runner) = (&followed.here.clone, System::default());
         for shelf in &followed.shelves {
-            if let Some(affected) =
-                shelf.affected(&followed.asked(), &System::default())?
-            {
+            let picked = shelf.picked(clone, &followed.base, &followed.head, &runner)?;
+            if let Some(affected) = picked {
                 return Ok(Told(&affected).to_string());
             }
         }
-        Err(followed.no_index(&format!("co callers tests {}", self.of))?)
+        Err(Refusal::new(format!(
+            "co callers: no commit of main at or before {} has a list of its tests",
+            followed.base.short_sha()
+        )))
     }
 }
 

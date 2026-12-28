@@ -22,6 +22,7 @@ mod lanes;
 mod lent;
 mod package;
 mod parts;
+mod picked;
 mod programs;
 mod quiet;
 mod room;
@@ -107,6 +108,7 @@ pub use lent::{
     LentRepo,
 };
 pub use parts::Parts;
+pub use picked::PickedTests;
 pub use quiet::Quiet;
 pub use room::RoomError;
 pub use runs::{
