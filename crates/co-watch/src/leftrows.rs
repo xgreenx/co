@@ -153,8 +153,11 @@ impl Duty for LeftRows {
                     continue;
                 }
             };
-            let open = plan.rows().into_iter().filter(Row::open);
-            let open: String = open.map(|row| format!("- {}\n", Listed(&row))).collect();
+            let open = plan.unfinished();
+            let open: String = open
+                .iter()
+                .map(|row| format!("- {}\n", Listed(row)))
+                .collect();
             if !open.is_empty() {
                 let text = format!(
                     "{} closed with these rows of its {} open. Move each to an open task, or drop it:\n{open}",
