@@ -58,6 +58,7 @@ use crate::{
     Context,
     cmd::{
         callers::InClone,
+        daemon::copies::StateCopies,
         doers::FetchesAs as _,
         lints::ToPost as _,
         msg::Print,
@@ -73,7 +74,8 @@ pub struct DiffArgs {
     /// change.
     #[arg(value_parser = DiffArgs::named)]
     change: ChangeName,
-    /// A clone of its repository; default: the current directory. A commit of a PR that it lacks is fetched beside it.
+    /// The folder to read it in; default: the current directory. A commit of a PR that no clone of its repository holds there
+    /// is fetched from GitHub, and nothing is written to the folder.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
     /// Only what changed since the head of your own last typed verdict on it, while your since-reads in a row
@@ -115,13 +117,13 @@ impl Command for DiffArgs {
         let github = place.github()?.with_reserve();
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
-        let followed = InClone::at(place, &cwd.join(&self.clone));
+        let followed = InClone::of(place, &pr.repo, &cwd.join(&self.clone));
         ctx.out.print(self.diff(
             (&co, &pr),
             acting,
             (&github, &source, followed),
+            (&cwd, &place.state_dir()?),
             (
-                &cwd,
                 |pull: &PullRequest| {
                     let rules = place.lint_rules()?;
                     Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
@@ -216,17 +218,18 @@ impl DiffArgs {
         }
     }
 
-    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
-    /// clone lacks one, from `source`. Behind that of a request from outside stands what `linted` tells of it, since its author
-    /// is not asked. At the end stand the questions its reader answers with a verdict, recorded in what
-    /// `acting` gives, or why they were not put: the change is read all the same.
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where that
+    /// lacks one, from `source`, beside the daemon's copy in `state` where the folder is no clone of its repository. Behind
+    /// that of a request from outside stands what `linted` tells of it, since its author is not asked. At the end stand the
+    /// questions its reader answers with a verdict, recorded in what `acting` gives, or why they were not put: the change is
+    /// read all the same.
     pub fn diff<'c>(
         self,
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        (cwd, linted, runs): (
-            &Path,
+        (cwd, state): (&Path, &Path),
+        (linted, runs): (
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
             &Runs,
         ),
@@ -234,7 +237,15 @@ impl DiffArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
+        let kept = StateCopies::of(state.to_owned()).read_by(&pr.repo);
+        let kept = kept.map(Checkout::at);
+        let clone = Checkout::at(cwd.join(&self.clone));
+        let clone = AtHand::anywhere(clone, kept, source, &pr.repo, &commits)
+            .map_err(|why| {
+                Refusal::new(format!(
+                    "GitHub did not hand over the commits of {pr}: {why}\nask again: `co pr diff {pr}`"
+                ))
+            })?
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let mut told =
             self.read(co, &Change::try_from(&pull)?, clone.checkout(), runs)?;

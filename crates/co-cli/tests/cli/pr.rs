@@ -82,6 +82,9 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Decision,
+    Ends,
+    Level,
+    Reach,
     Wanted,
 };
 use co_lints::{
@@ -139,6 +142,7 @@ use co_store::{
         Writer,
     },
     task::{
+        LinkedRequest,
         NoCarry,
         Of,
         Task,
@@ -174,6 +178,7 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
+    decided::Decides as _,
     ran::{
         Ran,
         short_home,
@@ -959,6 +964,74 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     assert_eq!(case.inbox("peer"), told, "once");
 }
 
+/// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; link the
+/// request before its decision is refused; refuse a first link one that is for its task alone; or take one for another.
+#[test]
+fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let of = |task: &str| -> Result<Reach, Box<dyn Error>> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    let manager = session("local_manager");
+    let another = case.folder.create("The shop", &manager).id;
+    case.folder.root().decided_for(vec![
+        ("P-0001", of(&case.task)?),
+        ("P-0002", company),
+        ("P-0003", of(&another)?),
+    ])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let elsewhere = Checkout::on("main");
+    let link = |key: &str, id: &str, at: &Checkout| {
+        let words = ["pr", "link", &case.task, NEW, "--decision", id];
+        case.co(key, &words, &at.path())
+    };
+    let named = || {
+        case.task()
+            .request(&pull(NEW))
+            .and_then(LinkedRequest::decision)
+    };
+
+    for (id, why) in [
+        ("P-0009", "nobody recorded it"),
+        ("P-0003", "it holds for something else"),
+    ] {
+        let refused = link("developer", id, &checkout);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        let why = format!("by {id}: {why}");
+        assert!(refused.err.contains(&why), "{}", refused.err);
+        assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
+    }
+    let first = link("developer", "P-0001", &checkout);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(named(), Some("P-0001".parse()?));
+    let lead = link("team-lead", "P-0002", &elsewhere);
+    assert_eq!(lead.code, Some(0), "{}", lead.err);
+    assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
+    assert_eq!(named(), Some("P-0002".parse()?));
+
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
+    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
+    assert_eq!(named(), Some("P-0001".parse()?));
+
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
+    let row = [&words[..], &["--row", "Nowhere"]].concat();
+    let row = case.co("developer", &row, &checkout.path());
+    assert_eq!(row.code, Some(1), "{}", row.out);
+    assert!(row.err.contains("Nowhere"), "{}", row.err);
+    Ok(())
+}
+
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.
 #[test]
 fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
@@ -1259,6 +1332,34 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
+}
+
+/// Breaks: look for the commits in the folder alone; or write to it.
+#[test]
+fn a_diff_reads_in_any_folder_by_the_daemons_copy() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    let id = StoreId::of(case.folder.root())?;
+    let copies = Home::at(case.home.path())
+        .state_dir(&id)
+        .join("copies/callers");
+    let copy = copies.join(format!("{}.git", pull(NEW).repo));
+    let copy = copy.to_str().ok_or("a path")?;
+    let checkout = checkout.path();
+    let path = checkout.to_str().ok_or("a path")?;
+    git(
+        &checkout,
+        &["clone", "-q", "--bare", "--no-local", path, copy],
+    );
+    let folder = tempfile::tempdir()?;
+    let ran = case.co("developer", &["pr", "diff", NEW], folder.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+    assert!(fs::read_dir(folder.path())?.next().is_none());
+    Ok(())
 }
 
 /// Breaks: end no request's diff with what the lints say, not that of another app's, or that of our App's too; leave out what
@@ -2441,6 +2542,61 @@ fn a_request_that_stands_alone_takes_nothing_in() {
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("says why it stands alone"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Break: turn a change away from a draft for the line that keeps the draft itself out of others.
+#[test]
+fn a_draft_that_stands_alone_takes_a_change_in() {
+    let theirs = Listed {
+        body: "Alone: it mends a gap",
+        is_draft: true,
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
+    joining.plans();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// The team lead, and then the request's author, bring the branch of the other one. Breaks: refuse their row; or let a member
+/// who is neither name it.
+#[test]
+fn a_join_is_for_the_row_of_the_member_whose_branch_goes_in() {
+    for (key, row, goes) in [
+        ("team-lead", "Butter", true),
+        ("developer", "Bread", true),
+        ("peer", "Bread", false),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        let call = ["pr", "join", URL, "--row", row];
+        let ran = joining.case.co(key, &call, &joining.checkout.path());
+        assert_eq!(ran.code == Some(0), goes, "{key}: {}{}", ran.out, ran.err);
+        let into: ChangeName = pull(URL).into();
+        let task = joining.case.task();
+        let rows = task.rows_of(&into, Of::Any);
+        assert_eq!(rows.contains(&row.to_owned()), goes, "{key}: {rows:?}");
+    }
+}
+
+/// Break: take the caller's own row for a branch that stands in the clone of another member.
+#[test]
+fn a_join_from_another_member_s_clone_asks_for_its_row() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    let work = Home::at(joining.case.home.path()).work();
+    let clone = work.join("dry-developer/co");
+    let parent = clone.parent().expect("a folder");
+    fs::create_dir_all(parent).expect("the member's folder");
+    fs::rename(joining.checkout.path(), &clone).expect("their clone");
+    let ran = joining.case.co("team-lead", &["pr", "join", URL], &clone);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = "this folder is dry-developer's: run it again with `--row` for each row that the branch is for, of Butter";
+    assert!(ran.err.contains(says), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 

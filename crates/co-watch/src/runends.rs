@@ -146,6 +146,14 @@ impl RunEnds {
                 return Said::default();
             }
         };
+        let trials = seen.entry.what.picked.as_ref();
+        let tried = trials.and_then(|trials| trials.tried(&log));
+        if let Some(tried) = tried.filter(|tried| tried.is_told()) {
+            return Said {
+                ran: String::new(),
+                failed: Some(format!("what fell without each rule:\n\n{tried}\n")),
+            };
+        }
         let log = JobLog(&log);
         Said {
             ran: self.ran(&seen.entry, end, &log),

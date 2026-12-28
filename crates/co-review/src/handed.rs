@@ -187,8 +187,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => format!("{}\n", approver.offer()),
             false => String::new(),
         };
+        let word = match name.pull_request() {
+            Some(pr) => self.word_asked(&task, pr, role.as_str())?,
+            None => None,
+        };
+        let word = word.map(|word| format!("{word}\n")).unwrap_or_default();
         Ok(Some(format!(
-            "{seat}; files: {}, {size}\n{purpose}{back}",
+            "{seat}; files: {}, {size}\n{purpose}{word}{back}",
             files.len()
         )))
     }

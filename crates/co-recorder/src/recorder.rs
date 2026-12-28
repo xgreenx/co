@@ -55,6 +55,10 @@ const NAME_O: &str = "name.o";
 const COMPILER: &str = "compiler";
 /// The code by which nextest says that all tests came to their end and some failed: these get no record.
 const TESTS_FAILED: i32 = 100;
+/// The file by which a folder is a package or a workspace of cargo.
+const MANIFEST: &str = "Cargo.toml";
+/// By this file a project says that nextest runs its tests, side by side in a process each.
+const SETTINGS: &str = ".config/nextest.toml";
 /// How cargo calls the crate of a build script, which no test runs.
 const SCRIPT: &str = "build_script_";
 
@@ -157,9 +161,33 @@ impl Recorder {
         Ok(u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from))
     }
 
+    /// The folder of the workspace in the repository at `root`: that one, or the only folder in it with a workspace.
+    fn workspace(root: &Path) -> Result<PathBuf, Refusal> {
+        if root.join(MANIFEST).is_file() {
+            return Ok(root.to_owned());
+        }
+        let mut found = Vec::new();
+        for entry in fs::read_dir(root).map_err(Refusal::of)? {
+            let folder = entry.map_err(Refusal::of)?.path();
+            if folder.join(MANIFEST).is_file() {
+                found.push(folder);
+            }
+        }
+        match found.as_slice() {
+            [folder] => Ok(folder.clone()),
+            _ => Err(Refusal::new(format!(
+                "{} has no {MANIFEST}, and {} of its folders have one",
+                root.display(),
+                found.len()
+            ))),
+        }
+    }
+
     /// Runs all tests and prints the record of `commit` below what they print.
     fn record(&self, commit: &OsStr) -> Result<ExitCode, Refusal> {
         let commit: Sha = commit.to_string_lossy().parse().map_err(Refusal::of)?;
+        let root = env::current_dir().map_err(Refusal::of)?;
+        let workspace = Recorder::workspace(&root)?;
         let work = tempfile::tempdir().map_err(Refusal::of)?;
         let folder = Folder(work.path().join("ran"));
         folder.prepare(&work.path().join(NAME_O))?;
@@ -167,7 +195,10 @@ impl Recorder {
         let compiler = work.path().join(COMPILER);
         symlink(&self.program, &compiler).map_err(Refusal::of)?;
         let settings = work.path().join("counted.toml");
-        let host = Command::new("rustc").arg("-vV").succeed()?;
+        let host = Command::new("rustc")
+            .arg("-vV")
+            .current_dir(&workspace)
+            .succeed()?;
         let host = String::from_utf8_lossy(&host);
         let host = host.lines().find_map(|line| line.strip_prefix("host: "));
         let host = host.ok_or_else(|| Refusal::new("rustc names no host"))?;
@@ -189,14 +220,18 @@ impl Recorder {
             command
                 .args(["nextest", word, "--workspace", "--config"])
                 .arg(&settings)
+                .current_dir(&workspace)
                 .env(FOLDER, &folder.0);
             command
         };
         // It takes in what each test and the programs it leaves behind print, so nothing comes after its end.
-        let ended = nextest("run")
-            .args(["--no-fail-fast", "--no-tests=pass"])
-            .status()
-            .map_err(Refusal::of)?;
+        let mut run = nextest("run");
+        run.args(["--no-fail-fast", "--no-tests=pass"]);
+        // Tests made for one process keep out of each other's way by its locks, which no other process sees.
+        if !workspace.join(SETTINGS).is_file() {
+            run.arg("--test-threads=1");
+        }
+        let ended = run.status().map_err(Refusal::of)?;
         if !ended.success() && ended.code() != Some(TESTS_FAILED) {
             return Err(Refusal::new(format!("cargo nextest ended with {ended}")));
         }
@@ -204,7 +239,6 @@ impl Recorder {
             .args(["--message-format", "json"])
             .succeed()?;
         let list: List = serde_json::from_slice(&list).map_err(Refusal::of)?;
-        let root = env::current_dir().map_err(Refusal::of)?;
         let made = folder.record(&list, commit, &root.to_string_lossy());
         let made = made.map_err(Refusal::of)?;
         write!(io::stdout().lock(), "{}", Sent(&made)).map_err(Refusal::of)?;

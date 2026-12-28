@@ -64,6 +64,7 @@ use daemon_cost::{
     Judged,
     Looked,
 };
+use docker_disk::Passed;
 
 pub use daemon_cost::{
     Costs,
@@ -465,12 +466,18 @@ impl<R: CommandRunner> Checks<R> {
             }
             Work::DockerDisk(disk) => {
                 let was_over = matches!(last, Some(Ran::Over { .. }));
-                let (text, over) = match Docker::of_account(&self.runner).kept()? {
-                    Some(kept) => {
-                        let passed = disk.passed(&kept).map(|passed| passed.to_string());
-                        let over = passed.is_some();
-                        (passed.filter(|_| !was_over).unwrap_or_default(), over)
+                let docker = Docker::of_account(&self.runner);
+                let (text, over) = match docker.space()? {
+                    Some(space) if !was_over && disk.is_passed(space) => {
+                        let kept = docker.kept()?;
+                        let passed = Passed {
+                            bar: *disk,
+                            space,
+                            kept,
+                        };
+                        (passed.to_string(), true)
                     }
+                    Some(space) => (String::new(), disk.is_passed(space)),
                     // Docker is off: what was told stays told.
                     None => (String::new(), was_over),
                 };

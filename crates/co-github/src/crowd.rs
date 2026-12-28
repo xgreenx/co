@@ -45,6 +45,8 @@ const LARGE: u64 = 500;
 pub struct Change<'a> {
     /// Its pull request, where one is open.
     pub own: Option<&'a OpenPull>,
+    /// Its branch; none where that is not known.
+    pub branch: Option<&'a str>,
     /// The paths it changes.
     pub files: &'a [String],
     /// The text of its pull request.
@@ -61,9 +63,37 @@ impl Change<'_> {
             .find(|said| !said.is_empty())
     }
 
-    /// Whether its text says why it stands alone, or which red run it mends.
+    /// Whether its text says why it goes into no other.
     pub fn alone(&self) -> bool {
-        self.says(ALONE).or_else(|| self.mends()).is_some()
+        self.says(ALONE).is_some() || self.closed()
+    }
+
+    /// Whether nothing else goes in with it, as a draft too: it brings a version, or mends a red run.
+    pub fn closed(&self) -> bool {
+        self.brings_version() || self.mends().is_some()
+    }
+
+    /// Whether its merge brings a version, of the page too, which goes live or out by itself. The calls that open such a request
+    /// name its branch: `version-0.12.0`, `co-0.12.0`, `co-main-01aeabd0`, `co-back-01aeabd0` or `page-01aeabd`.
+    pub fn brings_version(&self) -> bool {
+        let number = |name: &str| {
+            let parts: Vec<&str> = name.split('.').collect();
+            let is_number = |part: &&str| {
+                !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+            };
+            parts.len() == 3 && parts.iter().all(is_number)
+        };
+        let commit =
+            |name: &str| name.len() >= 7 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        let after = |lead: &str| self.branch.and_then(|branch| branch.strip_prefix(lead));
+        ["version-", "co-"]
+            .into_iter()
+            .filter_map(after)
+            .any(number)
+            || ["co-main-", "co-back-", "page-"]
+                .into_iter()
+                .filter_map(after)
+                .any(commit)
     }
 
     /// Whether its text says why it needs a place of its own among the open ones.
@@ -136,9 +166,15 @@ impl OpenPull {
         !self.draft && !self.fork
     }
 
-    /// Whether it may take another in, by itself: not one of a fork, or one that stands alone.
+    /// Whether it may take another in, by itself: not one of a fork, nor one that stands alone. A draft that says why it
+    /// does is read by nobody yet, so it takes in what comes unless it brings a version or mends a red run.
     pub fn takes_in(&self) -> bool {
-        !self.fork && !self.change().alone()
+        let change = self.change();
+        let closed = match self.draft {
+            true => change.closed(),
+            false => change.alone(),
+        };
+        !self.fork && !closed
     }
 
     /// Whether it is so large that a small one is joined first.
@@ -150,6 +186,7 @@ impl OpenPull {
     pub fn change(&self) -> Change<'_> {
         Change {
             own: Some(self),
+            branch: Some(&self.branch),
             files: &self.files,
             text: &self.body,
         }

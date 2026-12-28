@@ -452,6 +452,36 @@ mod changed_files {
         );
     }
 
+    /// Two entries of a list that GitHub gave: a file that only moved has no patch. Breaks: name a field otherwise than
+    /// GitHub does; or ask a patch of each file.
+    #[test]
+    fn a_requests_files_read_as_github_lists_them() {
+        let list = include_str!("fixtures/files.json");
+        let script = ScriptedGh::new(&[Answer::ok(list)]);
+        let files = script
+            .gh()
+            .pr_files(&URL.parse().expect("a PR link"))
+            .expect("the files");
+        let [moved, changed] = &files[..] else {
+            panic!("{files:?}");
+        };
+        assert_eq!(moved.status, "renamed");
+        assert_eq!(
+            moved.filename,
+            "crates/co-callers/tests/callers/sandbox/making.rs"
+        );
+        assert_eq!(
+            moved.previous_filename.as_deref(),
+            Some("crates/co-callers/tests/callers/making.rs")
+        );
+        assert_eq!((moved.changes, &moved.patch), (0, &None));
+        assert_eq!(changed.status, "modified");
+        assert_eq!((changed.changes, &changed.previous_filename), (2, &None));
+        assert!(changed.blob.is_some());
+        let patch = changed.patch.as_deref().unwrap_or_default();
+        assert!(patch.starts_with("@@ -34,6 +34,7 @@"), "{patch}");
+    }
+
     /// GitHub lists a link that becomes a file as `removed` and as `added`, and counts it once. Break: the entries
     /// counted in place of the paths, and no verdict on such a merged PR is ever recorded.
     #[test]

@@ -190,6 +190,10 @@ impl Bench {
         Ok(())
     }
 
+    pub(crate) fn place(&self) -> &Path {
+        &self.clone
+    }
+
     pub(crate) fn folder(&self) -> &Path {
         self.folder.path()
     }
@@ -345,7 +349,7 @@ impl Bench {
     }
 
     /// `what` stays, and `why` is part of the reason.
-    fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
+    pub(crate) fn stays(&self, why: &str, what: &What) -> Outcome<Stays> {
         self.stays_since(why, what, LATER)
     }
 

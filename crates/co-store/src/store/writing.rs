@@ -265,12 +265,21 @@ impl Store {
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
             read: Arc::new(ReadStore {
-                git: self.read.git,
-                process: Arc::clone(&self.read.process),
                 clock: Arc::new(clock),
-                ..ReadStore::folder(&self.read.root)
+                ..self.unread()
             }),
             ..self
+        }
+    }
+
+    /// What this store reads by, with nothing read yet.
+    fn unread(&self) -> ReadStore {
+        ReadStore {
+            git: self.read.git,
+            process: Arc::clone(&self.read.process),
+            clock: Arc::clone(&self.read.clock),
+            applied: self.read.applied,
+            ..ReadStore::folder(&self.read.root)
         }
     }
 
@@ -301,9 +310,13 @@ impl Store {
 
     /// This store, for the one who applies the others' writes: a write looks for edits by hand where another program wrote
     /// since this store's last write, where that one failed, and where the last look is a minute old. A log edited meanwhile
-    /// is found by the first write that adds to it.
+    /// is found by the first write that adds to it. A read of every task looks at the logs by the same rule.
     pub fn applying(self) -> Store {
         Store {
+            read: Arc::new(ReadStore {
+                applied: true,
+                ..self.unread()
+            }),
             left: Some(Mutex::default()),
             ..self
         }
