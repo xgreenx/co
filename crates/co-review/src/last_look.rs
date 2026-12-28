@@ -518,23 +518,27 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-            let refused =
-                |why: &str| Refusal::new(format!("row {} of {task_id} {why}", row.id()));
-            if row.dropped() {
-                return Err(refused("was given up, so nobody looks at it.").into());
-            }
-            if !row.ended() {
-                return Err(refused("is open: its last merge opens its look.").into());
-            }
-            if task.open_look(row.id()).is_some() {
-                return Err(refused("has an open look already.").into());
-            }
-            let opened = task
-                .opens_again(row.id(), task.merged_for(row.id()))
-                .ok_or_else(|| refused("has no merged request to look at."))?;
+            let opened = Company::once_more(&task, &row)?;
             let task = self.append(write, task_id.as_str(), opened.into(), None)?;
             Ok((task, row))
         })
+    }
+
+    /// What opens the look at the done `row` of `task` once more; refused as [`Company::look_again`] tells.
+    pub(crate) fn once_more(task: &Task, row: &Row) -> Result<LookOpened, Refusal> {
+        let refused =
+            |why: &str| Refusal::new(format!("row {} of {} {why}", row.id(), task.id));
+        if row.dropped() {
+            return Err(refused("was given up, so nobody looks at it."));
+        }
+        if !row.ended() {
+            return Err(refused("is open: its last merge opens its look."));
+        }
+        if task.open_look(row.id()).is_some() {
+            return Err(refused("has an open look already."));
+        }
+        task.opens_again(row.id(), task.merged_for(row.id()))
+            .ok_or_else(|| refused("has no merged request to look at."))
     }
 
     /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:

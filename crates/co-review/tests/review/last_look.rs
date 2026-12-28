@@ -1070,6 +1070,54 @@ fn a_done_row_is_looked_at_once_more_on_a_word() -> Outcome {
     Ok(())
 }
 
+/// Each line of `co look` that a member's command hands to the daemon, which applies it as it stands. Breaks: take one of
+/// them from the daemon alone; or, of a look that opens, take one at an open row, a second one, or one about a request that
+/// the row does not have.
+#[test]
+fn the_daemon_takes_what_a_member_says_of_a_look() -> Outcome {
+    let applied = |ended: bool, giver: &'static str| -> Outcome<Desk> {
+        let mut desk = desk("free (developer)")?;
+        if ended {
+            desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+        }
+        desk.applied_for(giver)?;
+        Ok(desk)
+    };
+    let opens = |desk: &Desk, by: &str, pr: &str| {
+        let taken = desk.write_as(by, at_gate(&[pr]));
+        taken.map_or_else(|why| why.to_string(), |()| String::new())
+    };
+    for ended in [false, true] {
+        let desk = applied(ended, "local_dev-9")?;
+        desk.co("dev-9").look_later(desk.id(), "A", "the bell")?;
+        let early = opens(&desk, "dev-9", ONE);
+        assert!(early.contains("is open"), "{early}");
+
+        let desk = applied(ended, "local_rel-1")?;
+        desk.co("rel-1").take_look(desk.id(), "A")?;
+        let rest = Rest {
+            on: "the bell",
+            seen: SeenOnce::Event("it rings".to_owned()),
+            shown: &[],
+        };
+        desk.co("rel-1").look_waits(desk.id(), "A", rest)?;
+        desk.looks(works())?;
+        desk.co("rel-1").look_again(desk.id(), "A")?;
+        assert_eq!(desk.looked_at()?, named(&[ONE]));
+        let second = opens(&desk, "rel-1", ONE);
+        assert!(second.contains("has an open look already"), "{second}");
+        let settled = desk.looks(Found::Fails("the gate is shut".into()))?;
+        assert!(matches!(settled, Settled::Freed { .. }), "{settled:?}");
+    }
+
+    let desk = applied(true, "local_rel-1")?;
+    desk.looks(works())?;
+    let other = opens(&desk, "rel-1", NEXT);
+    assert!(other.contains("is about its merged requests"), "{other}");
+    assert_eq!(opens(&desk, "rel-1", ONE), "");
+    Ok(())
+}
+
 /// Breaks: take a part without its number, or a number without what was seen.
 #[test]
 fn what_was_seen_names_its_parts_by_number() {

@@ -1,7 +1,8 @@
 //! Who may hand in what: the daemon applies the writes of the members' commands, and reads each line before it does.
 //!
 //! A line names the member who hands it in, and one table says which roles may hand in its kind. The rules that go by
-//! the state of a task stand in the commands, but for whose row or blocker a line ends, which is asked here too.
+//! the state of a task stand in the commands, but for whose row or blocker a line ends and which look it opens, which is
+//! asked here too.
 
 use std::{
     collections::BTreeSet,
@@ -11,9 +12,11 @@ use std::{
 use co_core::{
     ARCHITECT,
     Body,
+    ChangeName,
     CompanyRoles,
     Designs,
     Event,
+    LookOpened,
     MANAGER,
     PrSettled,
     PrUntagged,
@@ -65,6 +68,7 @@ use crate::{
         AnswerRow,
         OWN_FILES,
     },
+    company::Company,
     opened::Opener,
     plan::HandFile,
     step::AUTO,
@@ -154,6 +158,9 @@ pub enum NotHanded {
         /// Why.
         why: String,
     },
+    /// A look that the member may not open.
+    #[error("{0}")]
+    Look(String),
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
     Unread {
@@ -268,7 +275,6 @@ impl Hands {
             | Body::Unplaced(_)
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
-            | Body::LookOpened(_)
             | Body::LookGiven(_) => Hands::Daemon,
             // Of the first two only what `Opener` lets pass is taken, which is asked beside this table.
             Body::ChangeOpened(_)
@@ -286,6 +292,8 @@ impl Hands {
             | Body::PrLook(_)
             // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
+            // Taken only as `co look again` writes it, which is asked beside this table: a merge opens the others.
+            | Body::LookOpened(_)
             | Body::Message(_)
             | Body::Verdict(_)
             | Body::Resolved(_)
@@ -415,6 +423,7 @@ impl Giver<'_> {
             }
             Body::Finished(finished) => self.may_end(task, path, &finished.row)?,
             Body::Left(left) => self.may_end(task, path, &left.row)?,
+            Body::LookOpened(look) => self.may_look_again(task, path, look)?,
             Body::LookEnded(look) => self.may_end(task, path, &look.row)?,
             Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
             Body::Resolved(resolved) => {
@@ -490,6 +499,34 @@ impl Giver<'_> {
         match plan.rows().iter().any(|one| one.id() == row && owns(one)) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {row}"))),
+        }
+    }
+
+    /// Refused where `co look again` would not write `opened` into the log of `task` now.
+    fn may_look_again(
+        &self,
+        task: &str,
+        path: &str,
+        opened: &LookOpened,
+    ) -> Result<(), NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
+        let plan = self.store.plan(&task.id).map_err(|error| unread(&error))?;
+        let named = Row::id_of(&opened.row);
+        let row = plan.rows().into_iter().find(|one| one.id() == named);
+        let row = row.ok_or_else(|| self.theirs(&task, format!("row {named}")))?;
+        let own = Company::once_more(&task, &row);
+        let own = own.map_err(|why| NotHanded::Look(why.to_string()))?;
+        let about = |look: &LookOpened| -> BTreeSet<ChangeName> {
+            let names = look.requests.of(&*task);
+            names.map(|name| name.first().into_owned()).collect()
+        };
+        match about(opened) == about(&own) {
+            true => Ok(()),
+            false => Err(NotHanded::Look(format!(
+                "a look at row {named} of {} is about its merged requests.",
+                task.id
+            ))),
         }
     }
 
