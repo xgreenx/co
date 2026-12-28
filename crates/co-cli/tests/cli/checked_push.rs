@@ -182,7 +182,7 @@ impl Pushes {
     fn told(&self) -> Option<String> {
         let repo = "ada/engine".parse().expect("a repository");
         let head: Sha = self.clone().head().parse().expect("a commit");
-        let since = Files::at(&self.clone(), head.clone())
+        let since = Files::at(&self.clone(), &head)
             .and_then(|files| files.committed_at(SystemClock.now()))
             .expect("its time");
         self.runs()

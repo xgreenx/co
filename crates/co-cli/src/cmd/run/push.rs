@@ -172,7 +172,7 @@ impl Pushing<'_, '_> {
             }
             return Ok(Next::Goes(call));
         };
-        let files = Files::at(&folder, commit.clone())?;
+        let files = Files::at(clone.checkout(), commit)?;
         let target = Target {
             remote,
             refs: sent.iter().map(|sent| sent.to.clone()).collect(),
@@ -552,7 +552,7 @@ impl PushRun<'_, '_, '_> {
     fn checks(&self) -> Result<Checks, Refusal> {
         let commit = self.what.commit.clone();
         let commit = commit.ok_or_else(|| Refusal::new("the push is of no commit"))?;
-        let files = Files::at(&self.what.clone, commit)?;
+        let files = Files::at(&self.what.clone, &commit)?;
         let steps = self.lanes.push(&files.clone, files.repo.as_ref());
         let ground = Ground {
             look: self.queue.look(&files.clone, self.lanes)?,

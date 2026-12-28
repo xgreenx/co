@@ -14,6 +14,7 @@ use co_store::{
     stamp::UtcDay,
 };
 use co_usage::{
+    Prices,
     Tokens,
     document::Ask,
     tokens::round4,
@@ -258,7 +259,9 @@ fn the_days_sum_to_the_tasks_and_the_untied_and_a_turn_after_midnight_utc_is_on_
     company.transcript("ca").write(&lines);
 
     let document = company.answer(&ask);
-    let usd = Tokens::counted(1_000_000, 0, 0, 0).priced(MODEL, 0).usd;
+    let usd = Tokens::counted(1_000_000, 0, 0, 0)
+        .priced(&Prices::default(), MODEL, 0)
+        .usd;
     assert_eq!(
         document.days,
         BTreeMap::from([

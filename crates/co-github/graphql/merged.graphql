@@ -3,7 +3,7 @@ query Merged($owner: String!, $name: String!, $head: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $head) {
       ... on Commit {
-        history(first: 100) { nodes { oid associatedPullRequests(first: 1) { nodes { number } } } }
+        history(first: 100) { nodes { oid tree { oid } parents(first: 1) { nodes { oid } } associatedPullRequests(first: 1) { nodes { number } } } }
       }
     }
   }

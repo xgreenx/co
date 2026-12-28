@@ -20,6 +20,7 @@ use std::{
 use co_core::{
     Build,
     Home,
+    Live,
     Presence,
     StaffRow,
     daemon::StoreId,
@@ -127,6 +128,7 @@ impl Desk {
         let tally = Tally::new(
             self.places()?,
             Arc::new(ReadStore::folder(self.folder("tasks"))),
+            Live::default(),
         );
         tally.first_pass();
         let staff = StaffRow {

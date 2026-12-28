@@ -5,6 +5,7 @@
 mod away;
 mod builds;
 mod cache;
+mod copies;
 mod door;
 mod kept;
 mod lanes;
@@ -16,6 +17,7 @@ mod trials;
 use std::{
     cell::Cell,
     collections::{
+        BTreeMap,
         BTreeSet,
         VecDeque,
     },
@@ -314,6 +316,7 @@ impl Machine {
         What {
             clone: files.clone,
             commit: files.commit,
+            of_commit: false,
             tree: Some(files.tree),
             ..self.talking(name)
         }
@@ -353,6 +356,7 @@ impl Machine {
             clone: files.clone,
             folder: files.folder,
             commit: files.commit,
+            of_commit: false,
             tree: Some(files.tree),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,
@@ -746,7 +750,10 @@ fn a_look_for_a_member_s_runs_reads_one_that_is_over_once() {
     machine.add(machine.what(&["true"]));
     let menu = BTreeSet::from([(task, Some("Menu".to_owned()))]);
     let mut over = Over::default();
-    let mut queued = |owner| machine.runs.queued(owner, &mut over).expect("the runs");
+    let mut queued = |owner| {
+        let each = machine.runs.queued(&mut over).expect("the runs");
+        each.get(owner).cloned().unwrap_or_default()
+    };
     assert_eq!(queued("Ada"), menu);
     fs::write(machine.path(&format!("runs/{ended}.json")), "no run").expect("a file");
     let ((), warned) = Warnings::during(|| {
@@ -1209,8 +1216,8 @@ fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
         sets: Vec::new(),
     };
     let hint = add("Ada", Some(turn));
-    let queued = machine.runs.queued("Ada", &mut Over::default());
-    assert_eq!(queued.expect("the runs"), BTreeSet::new());
+    let queued = machine.runs.queued(&mut Over::default());
+    assert_eq!(queued.expect("the runs"), BTreeMap::new());
     let [ada, ben] = ["Ada", "Ben"].map(|owner| add(owner, None));
     let standing = |place: &Place, places| {
         let places = NonZeroUsize::new(places).expect("not zero");

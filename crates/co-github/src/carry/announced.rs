@@ -112,6 +112,17 @@ impl Announced {
                 .is_some_and(|since| *since <= asked)
     }
 
+    /// Whether `branch` of `repo`, read at `asked`, stands there at `now`: no push moved it, and an event would have told.
+    pub(crate) fn stands(
+        &self,
+        repo: &Repo,
+        branch: &str,
+        asked: Duration,
+        now: Duration,
+    ) -> bool {
+        self.follows(repo, asked, now) && !self.pushed(repo, branch, asked)
+    }
+
     /// Whether an event of `pr` came at `asked` or later.
     pub(crate) fn moved(&self, pr: &PullRequestRef, asked: Duration) -> bool {
         self.bases.get(pr).is_some_and(|(at, _)| *at >= asked)

@@ -32,6 +32,7 @@ use co_core::{
     IfThere as _,
     PrState,
     PullRequestRef,
+    RefFiles,
     Repo,
     RunError,
     Sha,
@@ -1005,13 +1006,18 @@ impl Mirror<'_> {
             "log",
             "--first-parent",
             "--reverse",
-            "--format=%H %s",
+            "--format=%H%x00%T%x00%P%x00%s",
             &range,
         ])?;
         let landing = |line: &str| {
-            let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
+            let mut parts = line.splitn(4, '\0');
+            let [commit, tree, parents, subject] =
+                [(); 4].map(|()| parts.next().unwrap_or_default());
+            let parent = parents.split(' ').find(|parent| !parent.is_empty());
             Ok(Landed {
                 commit: self.sha(commit)?,
+                tree: self.sha(tree)?,
+                parent: parent.map(|parent| self.sha(parent)).transpose()?,
                 pr: self.named(subject),
             })
         };
@@ -1106,7 +1112,11 @@ impl Mirror<'_> {
         }
     }
 
+    /// The commit that `name` stands for: a ref is read from its file, and git asked for any other word.
     fn commit(&self, name: &str) -> Result<Sha> {
+        if let Some(commit) = RefFiles(&self.path).commit(name) {
+            return Ok(commit);
+        }
         let printed =
             self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
         self.sha(printed.trim())

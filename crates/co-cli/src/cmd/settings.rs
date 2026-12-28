@@ -62,6 +62,7 @@ use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{
     Runnable as _,
+    Searched as _,
     SecondLook,
 };
 use co_ledger::{
@@ -99,6 +100,10 @@ use co_staff::servers::WakeServers;
 use co_store::hooks::{
     HookFolder,
     Laying,
+};
+use co_usage::prices::{
+    self,
+    Prices,
 };
 use co_watch::{
     alertwatch::AlertSource,
@@ -387,6 +392,9 @@ impl Command for SettingsArgs {
                 for program in acts.programs() {
                     program.ready(&folder).map_err(|e| refused(&e))?;
                 }
+                for searched in acts.program().path.iter().flatten() {
+                    searched.ready().map_err(|e| refused(&e))?;
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             Some(Alone::Web { folder }) => {
@@ -522,6 +530,8 @@ pub enum Setting {
     Outside,
     /// What the owner's page never shows.
     Page,
+    /// What each model's tokens cost, beside the shipped list prices.
+    Prices,
     /// The repositories of each project.
     Projects,
     /// The questions about a whole change.
@@ -578,7 +588,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 44] = [
+    pub const ALL: [Setting; 45] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -603,6 +613,7 @@ impl Setting {
         Setting::Notes,
         Setting::Outside,
         Setting::Page,
+        Setting::Prices,
         Setting::Projects,
         Setting::Questions,
         Setting::Reader,
@@ -652,6 +663,7 @@ impl Setting {
             Setting::Notes => "notes.toml",
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
+            Setting::Prices => prices::FILE,
             Setting::Projects => "projects.toml",
             Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
@@ -714,6 +726,7 @@ impl Setting {
             | Setting::Issues
             | Setting::Limits
             | Setting::Page
+            | Setting::Prices
             | Setting::Reader
             | Setting::Reviews
             | Setting::Roles
@@ -795,6 +808,7 @@ impl Setting {
             | Setting::Limits
             | Setting::Names
             | Setting::Notes
+            | Setting::Prices
             | Setting::Projects
             | Setting::Recall
             | Setting::Research
@@ -893,6 +907,7 @@ impl Setting {
                 PageList::of(build)?;
                 PageLook::of(build)?;
             }
+            Setting::Prices => drop(Prices::of(build)?),
             Setting::Projects => drop(Projects::of(build)?),
             Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),

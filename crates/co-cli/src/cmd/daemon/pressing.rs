@@ -107,6 +107,7 @@ use co_review::{
         HeadLints,
         Holds,
         TellsStages,
+        Untold,
     },
     state::Kept,
 };
@@ -271,6 +272,7 @@ impl LiveLooks {
             }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
+            moves: Box::new(Untold),
         }
     }
 

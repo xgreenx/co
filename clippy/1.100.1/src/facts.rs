@@ -334,12 +334,12 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         let left_out = written.left_out(&known);
         let free = self.free_functions(&written);
         if env::var_os(REFUSES).is_some() {
-            for (span, find) in &free {
-                self.dcx().span_err(*span, find.says.clone());
+            for (span, free) in &free {
+                if let Some(says) = free.belongs(|held| held.is_value) {
+                    self.dcx().span_err(*span, says);
+                }
             }
         }
-        let finds = free.into_iter().map(|(_, find)| find);
-        let finds = finds.chain(written.finds).collect();
         let facts = Facts {
             maker: co_facts::CODE.to_owned(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
@@ -353,7 +353,8 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             },
             paths: paths.into(),
             left_out,
-            finds,
+            finds: written.finds,
+            free: free.into_iter().map(|(_, free)| free).collect(),
             stored: match self.sess.is_test_crate() {
                 true => Vec::new(),
                 false => self.stored(),
