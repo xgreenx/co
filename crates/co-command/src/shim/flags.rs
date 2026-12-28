@@ -46,22 +46,33 @@ impl<'a> Flags<'a> {
                 given.push(Given::Long(name, value));
             } else if let Some(run) = word.strip_prefix('-').filter(|run| !run.is_empty())
             {
-                for (at, flag) in run.char_indices() {
-                    let rest = &run[at + flag.len_utf8()..];
-                    let attached = rest.strip_prefix('=');
-                    if self.valued_short.contains(flag) {
-                        let value = Some(attached.unwrap_or(rest));
-                        let value = value.filter(|_| !rest.is_empty());
-                        given.push(Given::Short(flag, value.or_else(|| words.next())));
-                        break;
-                    }
-                    given.push(Given::Short(flag, attached));
-                    if attached.is_some() {
-                        break;
-                    }
-                }
+                given.extend(self.short(run, &mut words));
             } else {
                 given.push(Given::Word(word));
+            }
+        }
+        given
+    }
+
+    /// The short flags of `run`, such as the `df` of `-df`: one that takes a value takes the rest of the run, else the next
+    /// of `words`, and ends it, as a `=` does.
+    fn short(
+        self,
+        run: &'a str,
+        words: &mut impl Iterator<Item = &'a str>,
+    ) -> Vec<Given<'a>> {
+        let mut given = Vec::new();
+        for (at, flag) in run.char_indices() {
+            let rest = &run[at + flag.len_utf8()..];
+            let attached = rest.strip_prefix('=');
+            if self.valued_short.contains(flag) {
+                let value = (!rest.is_empty()).then(|| attached.unwrap_or(rest));
+                given.push(Given::Short(flag, value.or_else(|| words.next())));
+                break;
+            }
+            given.push(Given::Short(flag, attached));
+            if attached.is_some() {
+                break;
             }
         }
         given

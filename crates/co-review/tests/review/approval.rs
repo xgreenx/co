@@ -16,6 +16,7 @@ use co_core::{
     At,
     Conclusion,
     Decision,
+    DecisionId,
     Doer,
     PrLinked,
     PrState,
@@ -580,6 +581,29 @@ fn any_other_stop_refuses_first() -> Outcome {
     Ok(())
 }
 
+impl Shop<'_> {
+    /// One whose request changes a path of the owner's, and its desk.
+    fn of_the_owner() -> Outcome<(Self, Desk)> {
+        let mut shop = Shop::open()?;
+        shop.github
+            .files
+            .insert(shop.pr.to_string(), vec!["alerts/a.yaml".to_owned()]);
+        let desk = shop.desk()?;
+        Ok((shop, desk))
+    }
+}
+
+impl Desk {
+    /// The owner's decision for its task, which `settles` says.
+    fn decides(&self, settles: &str) -> Outcome<DecisionId> {
+        let level = Level::Task {
+            task: self.id().clone(),
+            rows: Vec::new(),
+        };
+        self.decision_on("2026-12-17", level, Ends::Task, settles)
+    }
+}
+
 /// Breaks: take a path of the owner's without a decision, or a decision that doesn't link the request.
 #[test]
 fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
@@ -588,23 +612,13 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
         (Some("who merges"), false),
         (Some("may merge"), true),
     ] {
-        let mut shop = Shop::open()?;
+        let (shop, desk) = Shop::of_the_owner()?;
         let url = shop.pr.to_string();
-        shop.github
-            .files
-            .insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
-        let desk = shop.desk()?;
-        let level = Level::Task {
-            task: desk.id().clone(),
-            rows: Vec::new(),
-        };
         let settles = settles.map(|settles| match approved {
             true => format!("{url} {settles}"),
             false => settles.to_owned(),
         });
-        let decision = settles
-            .map(|settles| desk.decision_on("2026-12-17", level, Ends::Task, &settles))
-            .transpose()?;
+        let decision = settles.map(|settles| desk.decides(&settles)).transpose()?;
         let request = MergeRequest {
             read: Some(Reading {
                 at: LATER.parse()?,
@@ -624,17 +638,9 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
 /// and its merger read it. Breaks: approve before it is read; refuse it once it was; or print less than the whole command.
 #[test]
 fn a_decision_that_does_not_link_it_counts_once_it_is_read() -> Outcome {
-    let mut shop = Shop::open()?;
+    let (shop, desk) = Shop::of_the_owner()?;
     let url = shop.pr.to_string();
-    shop.github
-        .files
-        .insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
-    let desk = shop.desk()?;
-    let level = Level::Task {
-        task: desk.id().clone(),
-        rows: Vec::new(),
-    };
-    let yes = desk.decision_on("2026-12-17", level, Ends::Task, "alerts may change")?;
+    let yes = desk.decides("alerts may change")?;
     for role in ["architect", "security-auditor"] {
         let covers = Verdict {
             subject: subject(&url).into(),
