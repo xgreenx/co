@@ -1900,6 +1900,36 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     why("holds no code that can be read here")
 }
 
+/// Break: tell of code that does not compile, and not that the project names another compiler than the one that read it.
+#[test]
+fn a_project_that_names_another_compiler_is_told_so() -> Outcome {
+    let program = Program::of(&BROKEN)?;
+    for (file, text) in [
+        ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.70.0\"\n"),
+        ("rust-toolchain", "1.70.0\n"),
+    ] {
+        program.write(file, text)?;
+        let commit = program
+            .clone
+            .path()
+            .commit_all("another compiler")
+            .parse()?;
+        let refused = program.refused(&commit).sentence();
+        assert!(
+            refused.contains("E0425") && refused.contains("names Rust `1.70.0`"),
+            "{refused}"
+        );
+    }
+    let program = Program::new()?;
+    program.write("rust-toolchain", "nightly-2026-12-14\n")?;
+    let whole = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(!whole.contains("nightly-2026"), "{whole}");
+    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let part = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(part.contains("names Rust `nightly-2026-12-14`"), "{part}");
+    Ok(())
+}
+
 /// Break: read nothing of a project that a nightly compiler builds.
 #[test]
 fn code_for_a_nightly_is_read() -> Outcome {

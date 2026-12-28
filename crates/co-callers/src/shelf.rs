@@ -216,6 +216,11 @@ impl Note {
         matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
     }
 
+    /// Whether the commit itself keeps a part out of its index, so that a change of a setting alone may bring that.
+    pub fn lacks_part(&self) -> bool {
+        matches!(&self.reading, Reading::Index { unread, .. } if !unread.is_empty())
+    }
+
     /// Whether an index stands behind it.
     pub fn has_index(&self) -> bool {
         matches!(self.reading, Reading::Index { .. })
@@ -450,13 +455,17 @@ impl Shelf {
         self.keep_until(index, base, None)
     }
 
-    /// The same of one that is made again at `again`, where that is given.
+    /// The same of one that is made again at `again`, where that is given. One that reads less than the kept one does not take
+    /// its place then: that one is put off.
     pub fn keep_until(
         &self,
         index: &Index,
         base: Option<&Sha>,
         again: Option<Timestamp>,
     ) -> Result<(), ShelfError> {
+        let before = again.map(|_| self.read(index.commit())).transpose()?;
+        let fuller = before.flatten().filter(|one| one.reads_beyond(index));
+        let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
             again,
@@ -799,7 +808,12 @@ impl Shelf {
         };
         let base = head.base.as_ref().map(|base| self.bases().note(base));
         let base = base.transpose()?.flatten().map(|base| base.reading);
-        let Some(Reading::Index { unread: before, .. }) = base else {
+        // What the base lacks for a cause that may pass is no reason to blame the change for the same.
+        let Some(Reading::Index {
+            unread: before,
+            again: None,
+        }) = base
+        else {
             return Ok(None);
         };
         Ok(match head.reading {

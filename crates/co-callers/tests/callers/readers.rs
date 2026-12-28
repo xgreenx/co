@@ -419,14 +419,23 @@ fn a_change_of_what_is_read_is_told_from_one_of_texts() -> Outcome {
     ] {
         code.put(file, "# changed\n")?;
         let to = station.commit()?;
-        let read = Readers::any_reads(&code, (&from, &to), &System::default())?;
-        assert_eq!(read, reads, "{file}");
+        let git = System::default();
+        let read = |lacks| Readers::any_reads(&code, (&from, &to), lacks, &git);
+        assert_eq!(read(false)?, reads, "{file}");
+        let may_mend = !["README.md", "src/fares.sql"].contains(&file);
+        assert_eq!(read(true)?, may_mend, "{file}");
         from = to;
     }
     fs::remove_file(code.join("src/old.rs"))?;
     let to = station.commit()?;
     let git = System::default();
-    assert!(Readers::any_reads(&code, (&from, &to), &git)?, "one goes");
-    assert!(!Readers::any_reads(&code, (&to, &to), &git)?, "nothing");
+    assert!(
+        Readers::any_reads(&code, (&from, &to), false, &git)?,
+        "one goes"
+    );
+    assert!(
+        !Readers::any_reads(&code, (&to, &to), true, &git)?,
+        "nothing"
+    );
     Ok(())
 }

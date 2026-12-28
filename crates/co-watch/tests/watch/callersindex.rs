@@ -841,6 +841,31 @@ fn an_index_that_lacks_a_part_serves_and_is_made_again() {
     }
 }
 
+/// Breaks: leave a part out for good that a setting mended; or build a commit that changes neither code nor a setting.
+#[test]
+fn a_setting_counts_where_main_s_index_lacks_a_part() {
+    for (file, lacks, asked) in [
+        ("Cargo.toml", true, 1),
+        ("README.md", true, 0),
+        ("Cargo.toml", false, 0),
+    ] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let head = Desk::commit("b");
+        desk.settle(&head);
+        let unread = if lacks { r#""No Rust":"error""# } else { "" };
+        let index = format!(r#"{{"commit":"{main}","items":[],"unread":{{{unread}}}}}"#);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        desk.shelf().keep(&index, None).expect("kept");
+        fs::write(origin.join(file), "# changed\n").expect("written");
+        origin.commit_all("no code");
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "{file}, {lacks}");
+    }
+}
+
 /// Breaks: leave main's index without a part though no code merged since; or build a commit without code for it before its
 /// hour.
 #[test]

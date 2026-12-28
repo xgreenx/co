@@ -260,6 +260,17 @@ impl Index {
         self.later
     }
 
+    /// Whether it read a file that `other` did not.
+    pub(crate) fn reads_beyond(&self, other: &Index) -> bool {
+        let read = self.files.iter().flatten();
+        read.into_iter().any(|file| {
+            !other
+                .files
+                .as_ref()
+                .is_some_and(|files| files.contains(file))
+        })
+    }
+
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit

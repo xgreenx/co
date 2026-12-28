@@ -659,6 +659,22 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
+/// Break: pick the tests that were read, though a crate that does not compile may hold others.
+#[test]
+fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
+    let broken = |(file, text)| match file {
+        "yard/src/lib.rs" => (file, "fn broken() {\n    missing();\n}\n"),
+        _ => (file, text),
+    };
+    let base = Base::of(&FILES.map(broken))?;
+    let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+    assert!(
+        matches!(&found.picked, Picked::All(why) if why.contains("was not read")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
 /// Breaks: leave out the package whose tests alone use the one that differs, or take in those that use that package; or
 /// leave out who reaches another's code by a public name that means something else now.
 #[test]

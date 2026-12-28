@@ -82,6 +82,11 @@ const TARGETS: [&str; 2] = ["--bins", "--tests"];
 /// The same of a library. Cargo refuses it where no package has one.
 const LIBRARY: &str = "--lib";
 
+/// The files in which a project names its compiler. The one that goes first wins where both stand.
+const TOOLCHAINS: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+/// How many bytes they may take together.
+const MOST_NAMED: u64 = 64 * 1024;
+
 /// The variable by which a stable compiler takes what is meant for a nightly one, and cargo too.
 const UNSTABLE: &str = "RUSTC_BOOTSTRAP";
 
@@ -125,13 +130,13 @@ pub enum CompileError {
     /// The submodules that the commit names gave no answer.
     #[error(transparent)]
     Submodules(#[from] NoPart),
-    /// It does not compile, and files that it names are not there.
-    #[error("{}; it was built without {without}", why.sentence())]
+    /// It does not compile as it was built here.
+    #[error("{}; {how}", why.sentence())]
     Lacking {
         /// What was said of it.
         why: Box<CompileError>,
-        /// The submodules that are not to be had, each with the reason.
-        without: String,
+        /// What the build went without, or how it differs from the project's own.
+        how: String,
     },
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
@@ -167,15 +172,12 @@ impl CompileError {
     }
 
     /// Why the workspace that it was said of is not read, where the others may be; none where it stops them too.
-    fn of_one_workspace(&self) -> Option<Unread> {
+    fn of_one_workspace(&self) -> Option<NoPart> {
         match self {
-            CompileError::Run(refused) => Some(refused.into()),
-            CompileError::Theirs(_) => Some(Unread {
-                why: self.sentence(),
-                by_code: true,
-            }),
+            CompileError::Run(refused) => Some(refused.no_part(false)),
+            CompileError::Theirs(refused) => Some(refused.no_part(true)),
             CompileError::Fenced(FencedError::Linked) => {
-                Some(Unread::for_now(self.to_string()))
+                Some(NoPart::InCommit(self.to_string()))
             }
             _ => None,
         }
@@ -353,6 +355,7 @@ impl Workspace {
         if !each().any(|built| made.contains(&(&*built.src_path, false))) {
             return false;
         }
+        let others = compiled.others;
         for package in &self.packages {
             let code = package.lacks(made, false);
             let is_whole = code.first().copied() == package.manifest_path.parent();
@@ -366,7 +369,8 @@ impl Workspace {
                 (tests, &mut compiled.no_tests),
             ] {
                 let parts = parts.into_iter().filter_map(|part| self.within(part));
-                into.extend(parts.map(|part| (part.to_owned(), refused.into())));
+                let why = |part: &str| (part.to_owned(), refused.no_part(others));
+                into.extend(parts.map(why));
             }
         }
         true
@@ -393,45 +397,27 @@ impl Workspace {
     }
 }
 
-/// Why a part of a commit was not read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Unread {
-    /// The first error.
-    pub(crate) why: String,
-    /// Whether the compiler refused a place in its code, so that another try gives the same.
-    pub(crate) by_code: bool,
-}
-
-impl From<&RunError> for Unread {
-    fn from(refused: &RunError) -> Unread {
-        Unread {
-            why: refused.first_error(),
-            by_code: refused.names_a_place(),
-        }
-    }
-}
-
 impl Brought {
-    /// `why` nothing of `whose` code was read, with the submodules that it was built without.
-    fn lacking(&self, why: CompileError, whose: Whose) -> CompileError {
-        match (why, self.without(whose.is_others())) {
-            (why @ (CompileError::Run(_) | CompileError::Theirs(_)), Some(without)) => {
-                CompileError::Lacking {
-                    why: Box::new(why),
-                    without,
-                }
-            }
-            (why, _) => why,
+    /// `why` nothing of `whose` code was read, with the submodules that it was built without and the `other` compiler that
+    /// the project names.
+    fn lacking(
+        &self,
+        why: CompileError,
+        whose: Whose,
+        other: Option<String>,
+    ) -> CompileError {
+        if !matches!(why, CompileError::Run(_) | CompileError::Theirs(_)) {
+            return why;
         }
-    }
-}
-
-impl Unread {
-    /// For a cause that may pass.
-    fn for_now(why: String) -> Unread {
-        Unread {
-            why,
-            by_code: false,
+        let without = self.without(whose.is_others());
+        let how = without.map(|without| format!("it was built without {without}"));
+        let how: Vec<String> = how.into_iter().chain(other).collect();
+        match how.is_empty() {
+            true => why,
+            false => CompileError::Lacking {
+                why: Box::new(why),
+                how: how.join("; "),
+            },
         }
     }
 }
@@ -451,9 +437,11 @@ pub struct Compiled {
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each package or workspace whose tests do not compile, or by the first file of
     /// one crate of them.
-    pub(crate) no_tests: BTreeMap<String, Unread>,
+    pub(crate) no_tests: BTreeMap<String, NoPart>,
     /// Why nothing was read of a workspace or a package, by its folder, or of one crate, by its first file.
-    pub(crate) unread: BTreeMap<String, Unread>,
+    pub(crate) unread: BTreeMap<String, NoPart>,
+    /// Which other compiler the project names, where a part was not read by this one.
+    pub(crate) other_rust: Option<String>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -558,7 +546,12 @@ impl Build<'_> {
                 && so_far.began.elapsed() >= bounds.time
             {
                 let over = "the time for all of it was over".to_owned();
-                so_far.compiled.unread.insert(folder, Unread::for_now(over));
+                // What is built of ours stays, and the next try goes on from there.
+                let why = match self.whose.is_others() {
+                    true => NoPart::InCommit(over),
+                    false => NoPart::ForNow(over),
+                };
+                so_far.compiled.unread.insert(folder, why);
                 continue;
             }
             // One that is not read is told as missing beside the others.
@@ -570,7 +563,7 @@ impl Build<'_> {
             };
             // Another try may give the outermost, which holds the most.
             if so_far.done.is_empty() && first.is_none() && !why.lies_in_commit() {
-                return Err(brought.lacking(why, self.whose));
+                return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
             }
             so_far.compiled.unread.insert(folder, unread);
             first.get_or_insert(why);
@@ -578,9 +571,12 @@ impl Build<'_> {
         if so_far.done.is_empty()
             && let Some(why) = first
         {
-            return Err(brought.lacking(why, self.whose));
+            return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
         }
         let mut compiled = so_far.compiled;
+        if !compiled.unread.is_empty() || !compiled.no_tests.is_empty() {
+            compiled.other_rust = self.other_rust(&files);
+        }
         // What is outside of one workspace may be a member of another.
         let facts = &compiled.facts;
         compiled.outside.retain(|folder, package| {
@@ -589,6 +585,32 @@ impl Build<'_> {
             })
         });
         Ok(compiled)
+    }
+
+    /// That the project names another compiler for itself than the one that reads it; none where it names none, or says so in
+    /// no plain word.
+    fn other_rust(&self, files: &Files<'_>) -> Option<String> {
+        #[derive(Deserialize)]
+        struct File {
+            toolchain: Named,
+        }
+        #[derive(Deserialize)]
+        struct Named {
+            channel: String,
+        }
+        let texts = files.texts_within(TOOLCHAINS, MOST_NAMED).ok()??;
+        let text = TOOLCHAINS.iter().find_map(|file| texts.get(*file))?;
+        // The older form is the name alone.
+        let named = toml::from_str::<File>(text).map(|file| file.toolchain.channel);
+        let named = named.unwrap_or_else(|_| text.trim().to_owned());
+        let plain =
+            |letter: char| letter.is_ascii_alphanumeric() || ".-".contains(letter);
+        let ours = self.compiler.version();
+        let is_other =
+            named != "stable" && !format!("{ours}.").starts_with(&format!("{named}."));
+        (is_other && named.len() <= 40 && named.chars().all(plain)).then(|| {
+            format!("the project names Rust `{named}`, and Rust {ours} reads it here")
+        })
     }
 
     /// The submodules that `files` name, fetched in the fence of a build that `began` where it needs one.
@@ -720,7 +742,8 @@ impl Build<'_> {
                     .check(&[], &env, runner)
                     .map_err(|refused| theirs(refused.into()))?;
                 let no_tests = &mut so_far.compiled.no_tests;
-                no_tests.insert(folder.to_owned(), (&refused).into());
+                let why = refused.no_part(self.whose.is_others());
+                no_tests.insert(folder.to_owned(), why);
                 done
             }
         };
@@ -957,6 +980,14 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
 
 /// What a refused run of the compiler or of cargo says of the code.
 trait FirstError {
+    /// Why the part that it was to read is missing. What others wrote is tried once, so it lies in their commit.
+    fn no_part(&self, others: bool) -> NoPart {
+        match others || self.names_a_place() {
+            true => NoPart::InCommit(self.first_error()),
+            false => NoPart::ForNow(self.first_error()),
+        }
+    }
+
     /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
     fn first_error(&self) -> String;
 

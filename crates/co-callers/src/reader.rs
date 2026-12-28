@@ -28,7 +28,7 @@ use co_core::{
 use std::path::Path;
 
 /// Why a commit gives no index, or none of one language. Each holds a sentence without its full stop.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum NoPart {
     /// The commit itself gives none, whenever it is tried.
     #[error("{0}")]
@@ -63,6 +63,10 @@ impl From<BuildError> for NoPart {
         }
     }
 }
+
+/// The files that hold no code, and by which another part of it may compile: the settings of a build and the versions of
+/// what it takes.
+const SETTINGS: [&str; 4] = [".toml", ".lock", ".json", ".yaml"];
 
 /// Reads the code of one language.
 pub trait Reader {
@@ -152,9 +156,11 @@ impl<'r> Readers<'r> {
 
     /// Whether one of the files that differ between the commits `from` and `to` of the repository at `clone` is read here as
     /// text: code, or what tells where code is started. The settings of a build and the versions of what it takes are none.
+    /// Where the index of `from` `lacks` a part, those count too.
     pub fn any_reads(
         clone: &Path,
         (from, to): (&Sha, &Sha),
+        lacks: bool,
         runner: &dyn CommandRunner,
     ) -> Result<bool, RunError> {
         let to = Files {
@@ -168,6 +174,7 @@ impl<'r> Readers<'r> {
                 || is_script(path)
                 || path.is_solidity()
                 || loaded::tells(path)
+                || lacks && SETTINGS.iter().any(|ending| path.ends_with(ending))
         };
         Ok(to.differing(from)?.iter().any(reads))
     }

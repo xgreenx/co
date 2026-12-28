@@ -245,7 +245,7 @@ impl Index {
                 "The calls of what a build script writes are missing, such as those of `{name}`."
             )
         }));
-        let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
+        let no_tests = compiled.no_tests.iter().map(|(folder, why)| {
             let what = match folder.as_str() {
                 "" => "None of the tests was read".to_owned(),
                 file if file.ends_with(".rs") => {
@@ -253,9 +253,9 @@ impl Index {
                 }
                 folder => format!("None of the tests below `{folder}` was read"),
             };
-            (what, unread)
+            (what, why)
         });
-        let no_code = compiled.unread.iter().map(|(folder, unread)| {
+        let no_code = compiled.unread.iter().map(|(folder, why)| {
             let what = match folder.as_str() {
                 "" => "The code of the top folder was not read".to_owned(),
                 file if file.ends_with(".rs") => {
@@ -263,20 +263,19 @@ impl Index {
                 }
                 folder => format!("The code below `{folder}` was not read"),
             };
-            (what, unread)
+            (what, why)
         });
+        let missing = no_tests.chain(no_code);
         let mut lacks = index.gaps.clone();
-        lacks.extend(
-            no_tests
-                .clone()
-                .map(|(what, unread)| format!("{what}: {}.", unread.why)),
-        );
-        for (what, unread) in no_tests.chain(no_code) {
-            index.gaps.push(format!("{what}: {}.", unread.why));
-            if unread.by_code {
-                index.unread.insert(what, unread.why.clone());
-            }
+        // A test in what was not read may reach anything.
+        lacks.extend(missing.clone().map(|(what, why)| format!("{what}: {why}.")));
+        for (what, why) in missing {
+            index.leave_out(what, why.clone());
         }
+        let other_rust = compiled.other_rust.iter();
+        index
+            .gaps
+            .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
         if !compiled.others {
             let links = Links::of(&compiled.facts, &crates);
