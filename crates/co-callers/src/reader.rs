@@ -133,9 +133,6 @@ impl<'r> Readers<'r> {
         match Workspaces::among(&paths) {
             Ok(_) | Err(NoWorkspace::Run(_)) => None,
             Err(NoWorkspace::NoRust) => Some(Why::NoCode),
-            Err(nothing @ NoWorkspace::NoLock) => {
-                Some(Why::Hindered(nothing.to_string()))
-            }
         }
     }
 

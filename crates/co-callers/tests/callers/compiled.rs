@@ -1493,7 +1493,53 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a `Cargo.lock` without a `Cargo.toml` for a workspace; or start cargo where there is none.
+/// Breaks: refuse a repository that keeps no `Cargo.lock`; write one to the clone; or keep ours where a later commit brings
+/// its own.
+#[test]
+fn a_repository_without_a_lock_file_is_read() -> Outcome {
+    let program = Program::new()?;
+    let clone = program.clone.path();
+    fs::remove_file(clone.join("Cargo.lock"))?;
+    let index = program.indexed()?;
+    assert!(String::from_utf8(index.written()?)?.contains("shop::"));
+    assert!(!clone.join("Cargo.lock").exists());
+    let shop = fs::read_to_string(clone.join("shop/Cargo.toml"))?;
+    let later = shop.replace("version = \"0.1.0\"", "version = \"0.2.0\"");
+    assert_ne!(later, shop);
+    program.write("shop/Cargo.toml", &later)?;
+    program.lock()?;
+    program.indexed()?;
+    Ok(())
+}
+
+/// Breaks: take a package below another one for a workspace of its own; or read the first folder alone.
+#[test]
+fn without_a_lock_file_each_outermost_package_is_a_workspace() -> Outcome {
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let program = Program::of(&[("Cargo.toml", &package("above")), ("src/lib.rs", "")])?;
+    let clone = program.clone.path();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::remove_file(clone.join(file))?;
+    }
+    for (folder, name) in [("one", "one"), ("one/inner", "inner"), ("two", "two")] {
+        program.write(&format!("{folder}/Cargo.toml"), &package(name))?;
+        let code = format!("pub fn told_by_{name}() {{}}\n");
+        program.write(&format!("{folder}/src/lib.rs"), &code)?;
+    }
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    for (name, is_read) in [("one", true), ("inner", false), ("two", true)] {
+        assert_eq!(
+            index.contains(&format!("told_by_{name}")),
+            is_read,
+            "{index}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: start cargo where there is no `Cargo.toml`.
 #[test]
 fn code_without_a_workspace_is_told_so() -> Outcome {
     let program = Program::new()?;
@@ -1506,7 +1552,6 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     };
     let clone = program.clone.path();
     fs::rename(clone.join("Cargo.lock"), clone.join("shop/src/Cargo.lock"))?;
-    why("a `Cargo.toml` and no `Cargo.lock` beside one")?;
     for file in [
         "Cargo.toml",
         "lend/Cargo.toml",

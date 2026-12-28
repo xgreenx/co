@@ -366,7 +366,7 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
-        let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
+        let Workspaces { folders, locked } = Workspaces::of(self.clone, commit, runner)?;
         let files = Files {
             clone: self.clone,
             commit,
@@ -392,7 +392,7 @@ impl Build<'_> {
                 continue;
             }
             // The outermost must compile. A later one that does not is told as missing.
-            match self.compile(&folder, &mut so_far, runner) {
+            match self.compile(&folder, locked, &mut so_far, runner) {
                 Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
                     so_far.compiled.unread.insert(folder, (&refused).into());
                 }
@@ -431,10 +431,12 @@ impl Build<'_> {
         )?)
     }
 
-    /// Compiles the workspace of `folder` too; nothing where it is one of those done.
+    /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`,
+    /// it is not `locked`: cargo then writes one to our checkout alone.
     fn compile(
         &self,
         folder: &str,
+        locked: bool,
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
@@ -454,13 +456,19 @@ impl Build<'_> {
             }
             other => other,
         };
-        if let Some(fenced) = &fenced {
-            let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
+        if fenced.is_some() || !locked {
+            let words = ["cargo", "fetch"].into_iter();
+            let words = words.chain(locked.then_some("--locked")).map(str::to_owned);
             let mut bare = env.clone();
             // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
             bare.0.remove(OsStr::new(WRAPPER));
             let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
-            let fetched = fenced.step(Step::Fetch, outer).run(&fetch);
+            let step = if locked { Step::Fetch } else { Step::Lock };
+            let fetches = fenced.as_ref().map(|fenced| fenced.step(step, outer));
+            let fetches = fetches
+                .as_ref()
+                .map_or(outer, |steps| steps as &dyn CommandRunner);
+            let fetched = fetches.run(&fetch);
             if let Err(refused) = fetched.and_then(Done::checked) {
                 if self.whose.is_others() && !Network::is_there(outer) {
                     return Err(CompileError::NoNetwork);

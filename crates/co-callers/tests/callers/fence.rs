@@ -422,6 +422,34 @@ fn a_package_that_git_serves_is_fetched() -> Outcome {
     Ok(())
 }
 
+/// Breaks: keep cargo in the fence from writing the lock file that the project lacks; or have it choose other versions at the
+/// next build, though the first ones do.
+#[test]
+fn a_project_without_a_lock_file_gets_one_in_the_checkout_alone() -> Outcome {
+    let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"1\"\n";
+    let build =
+        "fn main() {\n    assert!(std::fs::write(\"Cargo.lock\", \"\").is_err());\n}\n";
+    let project = Project::of(&[
+        ("Cargo.toml", manifest),
+        ("Cargo.lock", ""),
+        ("build.rs", build),
+    ])?;
+    let committed = project.clone.path().join("Cargo.lock");
+    fs::remove_file(&committed)?;
+    let commit = project.clone.path().commit_all("the project");
+    let whose = Whose::Others(Bounds::default());
+    project.build_at(&commit, whose)??;
+    let ours = project.kept()?.join("code/Cargo.lock");
+    assert!(fs::read_to_string(&ours)?.contains("name = \"cfg-if\""));
+    // As a build before the newest version left it.
+    let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+    fs::write(&ours, lock)?;
+    project.build_at(&commit, whose)??;
+    assert!(fs::read_to_string(&ours)?.contains("version = \"1.0.0\""));
+    assert!(!committed.exists());
+    Ok(())
+}
+
 /// Breaks: keep a package that git serves from writing beside its own code, as some do; or let a build write to what the
 /// next fetch reads with a network, git's own copies and the packages of the registry.
 #[test]

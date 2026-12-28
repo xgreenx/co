@@ -17,23 +17,23 @@ pub enum NoWorkspace {
     /// None of its files is a `Cargo.toml`.
     #[error("this repository holds no Rust code")]
     NoRust,
-    /// Its packages are pinned to no versions.
-    #[error(
-        "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
-    )]
-    NoLock,
     /// Git gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
 }
 
-/// The folder of each workspace in a commit, the outermost first: `""` or one that ends with `/`.
+/// The workspaces in a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Workspaces(pub(crate) Vec<String>);
+pub(crate) struct Workspaces {
+    /// The folder of each, the outermost first: `""` or one that ends with `/`.
+    pub(crate) folders: Vec<String>,
+    /// Whether the commit holds the `Cargo.lock` of each; else it holds none, and cargo chooses the versions.
+    pub(crate) locked: bool,
+}
 
 impl Workspaces {
-    /// Those of `commit`, which the repository at `clone` holds: cargo keeps a `Cargo.lock` beside its `Cargo.toml`, and
-    /// builds none without.
+    /// Those of `commit`, which the repository at `clone` holds: cargo keeps a `Cargo.lock` beside its `Cargo.toml`.
+    /// Where none is there, each `Cargo.toml` below no other is one.
     pub(crate) fn of(
         clone: &Path,
         commit: &Sha,
@@ -63,10 +63,19 @@ impl Workspaces {
             .intersection(&packages)
             .map(|folder| (*folder).to_owned())
             .collect();
-        if folders.is_empty() {
-            return Err(NoWorkspace::NoLock);
+        let locked = !folders.is_empty();
+        if !locked {
+            // Sorted, what lies below a folder stands right behind it.
+            for folder in &packages {
+                if !folders
+                    .last()
+                    .is_some_and(|above| folder.starts_with(above))
+                {
+                    folders.push((*folder).to_owned());
+                }
+            }
         }
         folders.sort_by_key(|folder| folder.matches('/').count());
-        Ok(Workspaces(folders))
+        Ok(Workspaces { folders, locked })
     }
 }
