@@ -65,14 +65,24 @@ impl Patches<'_> {
                 "each trial is held against the commit of the folder, and some files are not committed: `git commit` first",
             ));
         }
+        let patches = self.files()?;
+        let since = Choice::since(files, company)?;
+        if !since.knows_its_own() {
+            return Err(Refusal::new(
+                "nothing runs: the commit has no list of its tests yet, and without one those that it brings are not known, \
+                 which are the first to notice. One is made for the last commit of each open pull request of ours, a draft \
+                 too: push it, and add this again some minutes later",
+            ));
+        }
         let asks = Asks {
             command,
             all: None,
             trial: true,
+            since: Some(&since),
         };
         let mut all = 0;
         let mut trials = Vec::new();
-        for patch in self.files()? {
+        for patch in patches {
             let name = patch.file_stem().unwrap_or_default().to_string_lossy();
             let of = |why: Refusal| Refusal::new(format!("the trial `{name}`: {why}"));
             let (without, changed) = files

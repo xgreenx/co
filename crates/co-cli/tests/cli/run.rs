@@ -2809,7 +2809,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
 }
 
-/// Breaks: read a trial of files that nobody committed, or against another commit; take one that does not apply for a
+/// Breaks: try a commit whose own tests are not known; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
 /// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
 /// them where a run of one trial goes, to this machine.
 #[test]
@@ -2852,6 +2852,17 @@ fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
     };
     let said = case.refused("ada", &trials);
     assert!(said.contains("no `<name>.patch` is there"), "{said}");
+    patch(
+        "one is one",
+        "src/lib.rs",
+        &ENGINE.replace("    1", "    3"),
+    );
+    let of_one = folder.join("one is one.patch");
+    clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("has no list of its tests yet"), "{said}");
+    clone.run(&["reset", "--quiet", "--hard", &commit]);
+    fs::remove_file(of_one).expect("gone");
 
     let more = format!("{ENGINE}\npub fn three() {{}}\n");
     patch("it has three", "src/lib.rs", &more);

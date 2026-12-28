@@ -961,6 +961,7 @@ impl AddArgs {
             command: &self.command,
             all: self.all.as_deref(),
             trial: self.trial,
+            since: None,
         };
         let choice = match &self.trials {
             Some(folder) => Patches(folder).choice(&self.command, &files, queue.company),

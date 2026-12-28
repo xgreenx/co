@@ -143,6 +143,7 @@ pub use shelf::{
     Recorded,
     Shelf,
     ShelfError,
+    Since,
     TraceShelf,
     Why,
 };
