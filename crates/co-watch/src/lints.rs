@@ -341,13 +341,15 @@ impl Linter {
                     return Ok(linted);
                 }
                 linted.outside = true;
+                // The line of ours goes on last, past the cut of those whose number somebody else chooses.
+                let mut linted = linted.cut();
                 let guard = Lint::UNTESTED_GUARD;
                 if rules.mode(guard.name) != LintMode::Off
                     && touched.iter().any(|file| guard.reads(file))
                 {
                     linted.by_hand.push(NO_TESTS.to_owned());
                 }
-                Ok(linted.cut())
+                Ok(linted)
             })?
     }
 
