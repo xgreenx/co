@@ -107,5 +107,7 @@ fn a_guard_that_stood_before_gets_no_switch() {
 #[test]
 fn a_guard_that_may_have_stood_unread_gets_no_switch() {
     let unread = format!("import \"./None.sol\";\n{VAULT}");
-    assert!(looked(&[("src/Vault.sol", &unread)]).is_none());
+    // One that is read: without any there is no index.
+    let read = ("src/Read.sol", "contract Read {}");
+    assert!(looked(&[("src/Vault.sol", &unread), read]).is_none());
 }

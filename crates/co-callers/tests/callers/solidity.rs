@@ -204,8 +204,7 @@ fn what_a_file_uses_that_was_not_read_is_not_named() {
     );
 }
 
-/// Breaks: tell what stood in a file that the side before did not read, or had no contracts to read, as brought by the
-/// change that reads it.
+/// Breaks: tell what stood in a file that the side before did not read as brought by the change that reads it.
 #[test]
 fn what_a_file_held_that_was_not_read_before_is_not_new() {
     let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
@@ -220,10 +219,18 @@ fn what_a_file_held_that_was_not_read_before_is_not_new() {
         let finds = after.brings(&read(before), &BTreeSet::from([touched]));
         finds.expect("the lints looked").len()
     };
+    // One that is read: without any there is no index.
+    let flags = ("src/Flags.sol", include_str!("solidity/src/Flags.sol"));
     let near = "chain/src/Near.sol";
-    assert_eq!(told(&[(unused.0, &late)], near), 0, "it was left out");
-    assert_eq!(told(&[], near), 0, "nothing was read");
-    assert!(told(&[], "chain/src/Unused.sol") > 0, "the change adds it");
+    assert_eq!(
+        told(&[flags, (unused.0, &late)], near),
+        0,
+        "it was left out"
+    );
+    assert!(
+        told(&[flags], "chain/src/Unused.sol") > 0,
+        "the change adds it"
+    );
 }
 
 /// Breaks: follow calls to any depth, or any number of values on their way through them; or count no call that stands in
