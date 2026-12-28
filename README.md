@@ -4,7 +4,7 @@
 
 Each member is a [Claude Code](https://code.claude.com/docs) session, or any other program, with a name and a role, such as manager, developer or reviewer. One person, the owner, sets the goals and the limits.
 
-A company runs on a Mac. Its members work through your Claude Code, which needs a paid Claude plan or API credit.
+A company runs on a Mac. Members in Claude Code work through yours, which needs a paid Claude plan or API credit.
 
 | Part | What it does | Commands |
 |---|---|---|
