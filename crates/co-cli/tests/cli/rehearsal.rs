@@ -1,5 +1,7 @@
 //! `co daemon --tasks <copy> --rehearse`: the watcher's duties over a copy of a store, which reach nothing outside it.
 
+#[cfg(target_os = "macos")]
+use std::iter;
 use std::{
     collections::{
         BTreeMap,
@@ -29,6 +31,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
+use co_callers::Compiler;
 use co_cli::{
     cmd::daemon::{
         Daemon,
@@ -56,6 +60,8 @@ use co_core::{
         Route as _,
     },
 };
+#[cfg(target_os = "macos")]
+use co_fixtures::github::Repo as _;
 use co_fixtures::{
     cost::{
         Cost,
@@ -84,6 +90,11 @@ use co_sys::{
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
+#[cfg(target_os = "macos")]
+use crate::{
+    compiler::TESTED,
+    done::Done,
+};
 use crate::{
     context::copy,
     ran::short_home,
@@ -308,6 +319,95 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
 
     assert!(ran, "the run watch kept no record within {DEADLINE:?}");
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
+}
+
+/// A daemon, which ends with the test.
+#[cfg(target_os = "macos")]
+struct Serving(process::Child);
+
+#[cfg(target_os = "macos")]
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.kill().expect("the daemon stops");
+        self.0.wait().expect("its end");
+    }
+}
+
+/// The build runs in `sandbox-exec`, which macOS starts in no other sandbox.
+///
+/// Breaks: have the daemon need more of the clone than the files of the two commits; or run its duty past what a command handed
+/// over.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_clone_that_nobody_named_is_compiled_in_the_fence_and_answered() {
+    let lab = Lab::open();
+    let home = Home::at(lab.home.path());
+    let version = Compiler::SERVES.version();
+    let sysroot = Command::new("rustc")
+        .args([&format!("+{version}"), "--print", "sysroot"])
+        .output()
+        .expect("a compiler");
+    let sysroot = String::from_utf8(sysroot.stdout).expect("its folder");
+    let toolchains = home.work().join("co-update/toolchains");
+    fs::create_dir_all(&toolchains).expect("a folder");
+    symlink(sysroot.trim(), toolchains.join(version)).expect("the compiler that serves");
+
+    let clone = lab.company.path().join("station");
+    fs::create_dir_all(clone.join("src")).expect("a folder");
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    let manifest = format!("[package]\n{package}edition = \"2024\"\n");
+    fs::write(clone.join("Cargo.toml"), manifest).expect("the package");
+    let lock = format!("version = 4\n\n[[package]]\n{package}");
+    fs::write(clone.join("Cargo.lock"), lock).expect("its lock");
+    let code = |speed| {
+        format!(
+            "fn depart() -> u8 {{\n    {speed}\n}}\n\nfn main() {{\n    depart();\n}}\n"
+        )
+    };
+    clone.commit_all("what neither end holds");
+    fs::write(clone.join("src/main.rs"), code(1)).expect("the code");
+    let base = clone.commit_all("a train");
+    fs::write(clone.join("src/main.rs"), code(2)).expect("the code");
+    let head = clone.commit_all("a faster train");
+    let url = "https://github.com/nobody/station.git";
+    clone.run(&["remote", "add", "origin", url]);
+    clone.holds_origins("main", &base);
+
+    let co = || {
+        let mut co = Command::new(env!("CARGO_BIN_EXE_co"));
+        co.env("HOME", lab.home.path())
+            .env("CO_STORE", lab.copy.root())
+            .env("CO_CLIPPY", TESTED)
+            .current_dir(&clone);
+        co
+    };
+    let daemon = lab.rehearsing(lab.copy.root(), lab.home.path());
+    let records = daemon
+        .expect("a rehearsal")
+        .folder()
+        .with_file_name("watch-told");
+    fs::create_dir_all(&records).expect("the records' folder");
+    let mut kept = Restart::of(&records, DEADLINE).expect("a watch on it");
+    let serving = co()
+        .args(["daemon", "--rehearse", "--tasks"])
+        .arg(lab.copy.root())
+        .spawn();
+    let _serving = Serving(serving.expect("a daemon"));
+    let record = records.join("callers-index.json");
+    while !record.exists() && kept.wait() {}
+    assert!(record.exists(), "the duty had no pass within {DEADLINE:?}");
+
+    let told = iter::repeat_with(|| {
+        let asked = co().args(["callers", "of"]).output();
+        Done::of(asked.expect("co runs")).expect("texts")
+    })
+    .take(5)
+    .find(|told| !told.stderr.contains("the daemon builds it now"))
+    .expect("a build within eight minutes");
+    let index = format!("By the index of {}.", &head[..7]);
+    assert!(told.stdout.contains(&index), "{told}");
+    assert!(told.stdout.contains("depart"), "{told}");
 }
 
 /// Names the test's daemon child that logs what each turn asked for.

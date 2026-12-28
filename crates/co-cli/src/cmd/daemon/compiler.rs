@@ -143,6 +143,8 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 const COPYING: Duration = Duration::from_secs(5 * 60);
 /// The folder of the main branch's build, beside those that bear a request's number.
 const MAIN: &str = "main";
+/// The folder of the builds that commands point at, beside it.
+const POINTED: &str = "pointed";
 /// The name that each folder of a repository bears while it builds.
 const SITE: &str = "building";
 /// How the name of a folder ends until it is copied whole.
@@ -277,6 +279,7 @@ impl Compiles for OwnCompiler {
             Place::Request(number)
             | Place::Stranger(number)
             | Place::StrangersBase(number) => site.of_repo.join(number.to_string()),
+            Place::Pointed { .. } => site.of_repo.join(POINTED),
         };
         let starts = match pace {
             Pace::AtLeisure => BEHIND,
@@ -300,16 +303,21 @@ impl Compiles for OwnCompiler {
         for refused in &given.refused {
             lacking.lacks(refused.to_string());
         }
-        if matches!(place, Place::Stranger(_)) && !given.reads.is_empty() {
+        let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. });
+        let let_go = || {
+            if let Place::Pointed { last: true, .. } = place {
+                folder.let_go();
+            }
+        };
+        if is_others && !given.reads.is_empty() {
             // They may hold what is ours alone, and a stranger's build can carry it into its index.
             given.reads.clear();
             lacking
                 .withheld("a folder of `[reads]`, which the builds of others do not get");
         }
-        let is_others = matches!(place, Place::Stranger(_));
         let strangers = theirs.then_some(StrangerFolder {
             folder: &folder,
-            head_follows: !is_others,
+            head_follows: matches!(place, Place::StrangersBase(_)),
         });
         let laid = self.lays().map_err(for_now)?;
         let asked = Asked {
@@ -334,6 +342,7 @@ impl Compiles for OwnCompiler {
                 strangers.leave();
             }
             give_back(0);
+            let_go();
             return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
@@ -362,6 +371,10 @@ impl Compiles for OwnCompiler {
         }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
+        if let Place::Pointed { first: true, .. } = place {
+            // Another change may have left something of its own there.
+            folder.vacate().map_err(for_now)?;
+        }
         // What came of one build, and whether it lacked room for what was there before.
         let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
             let begun = self
@@ -390,6 +403,7 @@ impl Compiles for OwnCompiler {
                 false => fs::create_dir(&folder).map_err(folder.refused()),
             });
         }
+        let_go();
         drop(turn);
         made.map_err(|why| lacking.told(why))
     }

@@ -49,6 +49,7 @@ use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 use std::{
     collections::{
@@ -112,6 +113,8 @@ const MAIN: &str = "main.json";
 const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
 /// The folder of what the heads of strangers' requests gave, a folder for each request.
 const STRANGERS: &str = "strangers";
+/// The folder of what the commits gave that somebody pointed at.
+const POINTED: &str = "pointed";
 /// Why the lints compare a head with nothing.
 const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
@@ -220,13 +223,14 @@ enum Written {
 }
 
 /// The main branch of a repository.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum MainBranch {
+enum MainBranch {
     /// Its newest commit.
     At(Sha),
-    /// The repository is in no project here, so nothing of it is read: why, in one sentence.
-    Unread(String),
+    /// Why nothing of it was read: an older version kept that.
+    #[serde(skip_serializing)]
+    Unread(IgnoredAny),
 }
 
 /// The form of the file that tells of it.
@@ -362,6 +366,17 @@ impl Shelf {
         }
     }
 
+    /// What the commits gave that a command pointed at in a clone. Whoever wrote them is not known, so nothing else is told by
+    /// them.
+    pub fn pointed(&self) -> Shelf {
+        Shelf {
+            folder: self.folder.join(POINTED),
+            bases: None,
+            source: self.source,
+            maker: self.maker.clone(),
+        }
+    }
+
     /// The one that tells of `head` in request `number`: the stranger's, where this one does not know the commit.
     pub fn telling(self, number: u64, head: &Sha) -> Result<Shelf, ShelfError> {
         let stranger_s = self.stranger_s(number);
@@ -481,27 +496,30 @@ impl Shelf {
         path.pack(&bytes)
     }
 
-    /// Keeps what the main branch is.
-    pub fn keep_main(&self, main: &MainBranch) -> Result<(), ShelfError> {
-        if self.main()?.as_ref() == Some(main) {
+    /// Keeps that `newest` is the newest commit of the main branch.
+    pub fn keep_main(&self, newest: &Sha) -> Result<(), ShelfError> {
+        if self.main()?.as_ref() == Some(newest) {
             return Ok(());
         }
         self.folder.make_own().map_err(failed(&self.folder))?;
         let path = self.folder.join(MAIN);
-        let text =
-            serde_json::to_vec(&WrittenMain::V1(main.clone())).map_err(garbled(&path))?;
+        let main = WrittenMain::V1(MainBranch::At(newest.clone()));
+        let text = serde_json::to_vec(&main).map_err(garbled(&path))?;
         path.replace_with(&text).map_err(failed(&path))
     }
 
-    /// What the main branch is; none where nobody looked yet.
-    pub fn main(&self) -> Result<Option<MainBranch>, ShelfError> {
+    /// The newest commit of the main branch; none where nobody looked yet.
+    pub fn main(&self) -> Result<Option<Sha>, ShelfError> {
         let path = self.folder.join(MAIN);
         let Some(text) = fs::read(&path).if_there().map_err(failed(&path))? else {
             return Ok(None);
         };
         let WrittenMain::V1(main) =
             serde_json::from_slice(&text).map_err(garbled(&path))?;
-        Ok(Some(main))
+        Ok(match main {
+            MainBranch::At(newest) => Some(newest),
+            MainBranch::Unread(_) => None,
+        })
     }
 
     /// Why `commit` has no index: by its own reading, or by what holds for the whole repository. None where nobody read it
@@ -514,11 +532,10 @@ impl Shelf {
             });
         }
         let bases = self.bases();
-        let newest = match bases.main()? {
-            None => return Ok(None),
-            Some(MainBranch::Unread(why)) => return Ok(Some(Why::Hindered(why))),
-            Some(MainBranch::At(newest)) => bases.note(&newest)?,
+        let Some(newest) = bases.main()? else {
+            return Ok(None);
         };
+        let newest = bases.note(&newest)?;
         let no_code = Reading::None(NoIndex::Never(Why::NoCode));
         Ok(newest
             .filter(|newest| newest.reading == no_code)
@@ -546,10 +563,7 @@ impl Shelf {
             needed.add(self, head)?;
         }
         self.keep_strangers(strangers, &mut needed)?;
-        let newest = match self.main()? {
-            Some(MainBranch::At(newest)) => Some(newest),
-            Some(MainBranch::Unread(_)) | None => None,
-        };
+        let newest = self.main()?;
         self.drop_older(&needed, newest.as_ref())?;
         let mut needed = needed.all;
         needed.extend(newest);

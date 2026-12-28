@@ -14,7 +14,6 @@ use std::{
 
 use co_callers::{
     Look,
-    MainBranch,
     Record,
     Recorded,
     SentError,
@@ -362,7 +361,7 @@ impl Recordings {
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
         let shelf = Shelf::of(&self.state, repo);
-        let Some(MainBranch::At(main)) = shelf.main()? else {
+        let Some(main) = shelf.main()? else {
             return Ok(None);
         };
         let copy = Mirrors::git_dir(&self.copies, repo);

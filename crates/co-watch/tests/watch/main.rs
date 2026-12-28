@@ -59,6 +59,7 @@ mod ownmerges;
 mod pace;
 mod passedkeys;
 mod places;
+mod pointed;
 mod power;
 mod program;
 mod prs;

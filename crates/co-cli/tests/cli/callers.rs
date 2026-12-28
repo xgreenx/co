@@ -8,14 +8,16 @@ use std::{
     fs,
     iter,
     num::TryFromIntError,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
 };
 
 use co_callers::{
-    Answer,
+    Answer as Followed,
     Index,
-    MainBranch,
     NoIndex,
     Shelf,
     TraceShelf,
@@ -34,7 +36,11 @@ use co_core::{
     Env,
     Home,
     SystemClock,
-    daemon::StoreId,
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
 use co_fixtures::{
     Program as _,
@@ -42,6 +48,7 @@ use co_fixtures::{
         Repo as _,
         opened,
     },
+    renamed::Renamed,
     tasks::commit_id,
 };
 use co_github::{
@@ -56,9 +63,21 @@ use co_review::{
         Checkout,
     },
 };
+use co_watch::pointed::{
+    PointAsk,
+    PointRoute,
+    Pointed,
+    Pointing,
+};
 use tempfile::TempDir;
 
-use crate::done::Done;
+use crate::{
+    done::Done,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -79,6 +98,8 @@ const FRESH: &str = r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"fir
 struct World {
     folder: TempDir,
     base: String,
+    /// The `co` that is asked.
+    program: PathBuf,
 }
 
 impl World {
@@ -98,7 +119,11 @@ impl World {
         fs::write(clone.join("callers.toml"), "entry = []\n")?;
         let base = clone.commit_all("a station");
         clone.holds_origins("main", &base);
-        Ok(World { folder, base })
+        Ok(World {
+            folder,
+            base,
+            program: env!("CARGO_BIN_EXE_co").into(),
+        })
     }
 
     /// Keeps the traces of `pr`, between `items` by their `calls`.
@@ -122,7 +147,7 @@ impl World {
 
     /// `co callers <args>` run from `session`.
     fn co_as(&self, session: &str, args: &[&str]) -> Outcome<Done> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        let mut command = Command::new(&self.program);
         command
             .arg("callers")
             .args(args)
@@ -146,7 +171,7 @@ impl World {
         ))?;
         let path = env::var_os("PATH").unwrap_or_default();
         let paths = iter::once(tools).chain(env::split_paths(&path));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        let mut command = Command::new(&self.program);
         command
             .arg("callers")
             .args(args)
@@ -244,12 +269,124 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     Ok(())
 }
 
+/// Breaks: refuse a clone whose repository no setting names; hand its change over where the daemon builds it by itself, or
+/// before it is asked; hand over again
+/// what builds already; take the end of the build for no answer; send whoever has no daemon to wait for
+/// one; or tell no name that git alone finds where the daemon refuses.
+#[test]
+fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    let head = world.freshened()?;
+    let alone = world.co(&["of"])?;
+    assert!(alone.stderr.contains("`co daemon` starts one"), "{alone}");
+
+    let pointed = Pointed {
+        repo: "acme/station".parse()?,
+        base: world.base.parse()?,
+        head: head.parse()?,
+    };
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let pack = members.join(format!("pointed/acme/station/{}-{head}.pack", world.base));
+    let shelf = Shelf::of(&world.state()?, &pointed.repo).pointed();
+    let index = format!(r#"{{"commit":"{head}","items":[{FRESH}]}}"#);
+    let index = Index::read(index.as_bytes())?;
+    // Whether each ask waits, and its answer, the last first.
+    let mut stands = vec![
+        (true, Pointing::UnderWay),
+        (false, Pointing::UnderWay),
+        (false, Pointing::Rests),
+        (false, Pointing::Soon),
+    ];
+    let handed = pack.clone();
+    let tasks = world.folder.path().join("tasks");
+    StandIn {
+        home: world.folder.path(),
+        tasks: &tasks,
+    }
+    .serve(move |asked: Request<PointAsk>| {
+        assert_eq!(asked.route, PointRoute::NAME);
+        if asked.ask.pointed != pointed {
+            return Answer::refused("another change");
+        }
+        if handed.exists() {
+            assert!(asked.ask.waits);
+            fs::remove_file(&handed).expect("taken");
+            shelf.keep(&index, None).expect("kept");
+            return Answer::of(&Pointing::Rests);
+        }
+        let (waits, stands) = stands.pop().expect("one more answer");
+        assert_eq!(asked.ask.waits, waits);
+        Answer::of(&stands)
+    });
+    let soon = world.co(&["of"])?;
+    let said = "the head of an open request of ours is, within minutes";
+    assert!(soon.stderr.contains(said), "{soon}");
+    assert!(!pack.exists());
+    let built = world.co(&["of"])?;
+    let expected = format!(
+        "No entry point known for 1: fresh.\nBy the index of {}.\n",
+        &head[..7]
+    );
+    assert_eq!(built.stdout, expected, "{built}");
+    let long = world.co(&["tests"])?;
+    assert!(long.stderr.contains("the daemon builds it now"), "{long}");
+    assert!(
+        !pack.exists(),
+        "what builds already is not handed over again"
+    );
+    let again = world.co(&["of"])?;
+    assert_eq!(again.stdout, expected, "it is asked for once: {again}");
+    fs::write(clone.join("src/main.rs"), "fn main() {}\n\nfn stale() {}\n")?;
+    clone.commit_all("another function");
+    let uses = world.co(&["uses"])?;
+    assert_eq!(uses.code, Some(0), "git alone tells the names: {uses}");
+    Ok(())
+}
+
+/// Breaks: want a pull request of the change; tell what stood there before it; pass over what the compiler's lints did not look
+/// at; call a change without code one
+/// without finds; or say that they found nothing where none is on.
+#[test]
+fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
+    let mut world = World::new()?;
+    let none = world.co(&["lints"])?;
+    let said = "No lint is on: `build/lints.toml` turns them on.\n";
+    assert_eq!(none.stdout, said, "{none}");
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    let calls = |many| format!("function f() {{\n{}}}\n", "  go();\n".repeat(many));
+    fs::write(clone.join("small.ts"), calls(1))?;
+    fs::write(clone.join("large.ts"), calls(201))?;
+    let base = clone.commit_all("two functions");
+    fs::write(clone.join("small.ts"), calls(202))?;
+    fs::write(clone.join("large.ts"), calls(203))?;
+    let head = clone.commit_all("they grow");
+    let found = world.co(&["lints", "--since", &base])?;
+    assert_eq!(found.code, Some(0), "{found}");
+    assert!(found.stdout.contains("- small.ts:1: `f`"), "{found}");
+    assert!(!found.stdout.contains("- large.ts:1"), "{found}");
+    assert!(found.stdout.contains("have not looked yet"), "{found}");
+
+    fs::write(clone.join("notes.txt"), "a note\n")?;
+    clone.commit_all("a note");
+    let nothing = world.co(&["lints", "--since", &head])?;
+    let said = "No lint reads a file that it changes.\n";
+    assert_eq!(nothing.stdout, said, "{nothing}");
+    Ok(())
+}
+
 /// Break: call it a fault that code in no language of the index has none, or a change that touches no code.
 #[test]
 fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
-    shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
+    shelf.keep_main(&world.base.parse()?)?;
     for (nothing, said) in [
         (Why::NoCode, "this repository holds no code"),
         (Why::Untouched, "the change touches no code"),
@@ -420,18 +557,18 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
     };
     let by_hand = follow()?;
     assert!(
-        matches!(by_hand, Some(Answer::NoIndex { .. })),
+        matches!(by_hand, Some(Followed::NoIndex { .. })),
         "{by_hand:?}"
     );
     world.indexed(&base, "")?;
     let by_base = follow()?;
     assert!(
-        matches!(by_base, Some(Answer::NoIndex { .. })),
+        matches!(by_base, Some(Followed::NoIndex { .. })),
         "{by_base:?}"
     );
     world.indexed(&head, FRESH)?;
     let followed = follow()?;
-    let Some(Answer::Reaches(reaches)) = followed else {
+    let Some(Followed::Reaches(reaches)) = followed else {
         return Err(format!("not followed: {followed:?}").into());
     };
     let changed: Vec<&str> = reaches

@@ -66,6 +66,7 @@ pub mod pace;
 pub mod passedkeys;
 pub mod placeline;
 mod plain;
+pub mod pointed;
 pub mod power;
 pub mod program;
 pub mod prs;

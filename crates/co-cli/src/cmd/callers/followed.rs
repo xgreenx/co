@@ -5,6 +5,7 @@ use std::{
     env,
     fmt,
     iter,
+    path::Path,
     str::FromStr,
 };
 
@@ -19,6 +20,10 @@ use co_core::{
     Sha,
     ShortSha as _,
     System,
+    daemon::{
+        Unanswered,
+        ask,
+    },
 };
 use co_github::{
     GitHub as _,
@@ -29,9 +34,17 @@ use co_review::change::{
     AtHand,
     Checkout,
 };
+use co_watch::pointed::{
+    ANSWERED,
+    PointAsk,
+    PointRoute,
+    Pointed,
+    Pointing,
+};
 
 use super::Here;
 use crate::{
+    Company,
     Context,
     cmd::{
         daemon::copies::{
@@ -42,8 +55,13 @@ use crate::{
     },
 };
 
-/// Why a commit has no index that nobody tried to build.
+/// Why the head of an open request of ours has no index that nobody tried to build.
 const NOT_YET: &str = "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too";
+/// Why a commit has none whose build goes on, or waits for the one before it.
+const UNDER_WAY: &str = "the daemon builds it now, which takes minutes";
+/// Why one has none where nobody builds it.
+const NO_DAEMON: &str =
+    "it is not built: the daemon builds it, and none runs. `co daemon` starts one";
 
 /// A change as a reader names it.
 #[derive(Clone, Debug)]
@@ -103,11 +121,65 @@ pub(crate) struct Followed {
     pub(crate) base: Sha,
     pub(crate) head: Sha,
     /// The daemon's indexes.
-    pub(crate) daemon: Shelf,
-    /// Those, then the ones that this session made; without a session the daemon's alone.
-    pub(crate) shelves: Vec<Shelf>,
-    /// Holds what the daemon's copy lacks for as long as it is read.
-    _at_hand: Option<AtHand>,
+    daemon: Shelf,
+    /// Those that it made of a change in a clone.
+    pointed: Shelf,
+    /// The ones that this session made; none without a session.
+    own: Option<Shelf>,
+    /// Holds what the daemon's copy lacks for as long as it is read; none for a change in the reader's clone.
+    at_hand: Option<AtHand>,
+}
+
+/// What a change is asked of, the daemon's first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Makers {
+    /// The daemon's indexes alone.
+    Daemon,
+    /// Those that this session made too.
+    Anybody,
+}
+
+/// What the indexes tell of a change.
+pub(crate) enum Answered<T> {
+    /// This.
+    Now(T),
+    /// Nothing before its build: why there is none yet.
+    Waits(&'static str),
+}
+
+impl Company<'_> {
+    /// How `pointed` stands, after it was handed to the daemon from `clone` where it had to be. Whoever `waits` hears of the
+    /// end of its build, or that it takes long; none where no daemon runs.
+    pub(crate) fn point(
+        &self,
+        pointed: Pointed,
+        clone: &Path,
+        waits: bool,
+    ) -> Result<Option<Pointing>, Refusal> {
+        let stands = |waits| {
+            let asked = PointAsk {
+                pointed: pointed.clone(),
+                waits,
+            };
+            match ask::<PointRoute>(self.daemon()?, &asked, ANSWERED) {
+                Ok(stands) => Ok(Some(stands)),
+                Err(Unanswered::NotRunning) => Ok(None),
+                Err(error) => Err(Refusal::of(error)),
+            }
+        };
+        match stands(false)? {
+            Some(Pointing::Rests) => {
+                let members = self.members_dir()?;
+                pointed
+                    .hand_over(clone, &members, &System::default())
+                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+                stands(waits)
+            }
+            // Somebody else handed it over: the end of that build answers too.
+            Some(Pointing::UnderWay) if waits => stands(true),
+            before => Ok(before),
+        }
+    }
 }
 
 impl Followed {
@@ -119,14 +191,13 @@ impl Followed {
         ctx: &Context<'_>,
     ) -> Followed {
         Followed {
-            shelves: iter::once(daemon.clone())
-                .chain(here.own(ctx).ok())
-                .collect(),
+            pointed: daemon.pointed(),
+            own: here.own(ctx).ok(),
             here,
             base,
             head,
             daemon,
-            _at_hand: at_hand,
+            at_hand,
         }
     }
 
@@ -142,9 +213,9 @@ impl Followed {
         let copy = Mirrors::git_dir(&copies, &pr.repo);
         if !copy.is_dir() {
             return Err(Refusal::new(format!(
-                "co callers: the daemon has no copy of {} and so no index of it. In a clone of it `co callers keep <scip> \
-                 <commit>` makes one of what rust-analyzer wrote, and `co callers of <commit>` reads that",
-                pr.repo
+                "co callers: the daemon has no copy of {}, since no open task works there. In a clone of it run `git fetch origin \
+                 pull/{}/head` and there `co callers of FETCH_HEAD`: the daemon then builds its index",
+                pr.repo, pr.number
             )));
         }
         let from = since.map(str::parse::<Sha>).transpose().map_err(|_| {
@@ -201,15 +272,73 @@ impl Followed {
         }
     }
 
-    /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, and `again`, the command
-    /// that answers once the daemon builds it.
-    pub(crate) fn no_index(&self, again: &str) -> Result<Refusal, Refusal> {
-        let why = match self.daemon.why(&self.head)? {
+    /// What `answer` finds on the first of the shelves `by` which it is asked. Where none has it, a change in the reader's
+    /// clone is handed to the daemon, whose build answers.
+    pub(crate) fn told<T>(
+        &self,
+        by: Makers,
+        ctx: &Context<'_>,
+        answer: impl Fn(&Shelf) -> Result<Option<T>, Refusal>,
+    ) -> Result<Answered<T>, Refusal> {
+        let own = self.own.iter().filter(|_| by == Makers::Anybody);
+        let shelves: Vec<&Shelf> = [&self.daemon, &self.pointed]
+            .into_iter()
+            .chain(own)
+            .collect();
+        for shelf in &shelves {
+            if let Some(answer) = answer(shelf)? {
+                return Ok(Answered::Now(answer));
+            }
+        }
+        let never = Self::is_never(&self.daemon, &self.head)?
+            || Self::is_never(&self.pointed, &self.head)?;
+        if self.at_hand.is_some() || never {
+            return Ok(Answered::Waits(NOT_YET));
+        }
+        let pointed = Pointed {
+            repo: self.here.repo.clone(),
+            base: self.base.clone(),
+            head: self.head.clone(),
+        };
+        let waits = match ctx.company.point(pointed, &self.here.clone, true)? {
+            Some(Pointing::Rests) => match answer(&self.pointed)? {
+                Some(answer) => return Ok(Answered::Now(answer)),
+                None => NOT_YET,
+            },
+            Some(Pointing::Soon) => NOT_YET,
+            Some(Pointing::UnderWay) => UNDER_WAY,
+            None => NO_DAEMON,
+        };
+        Ok(Answered::Waits(waits))
+    }
+
+    /// Those of the daemon's indexes that say most of the last commit.
+    pub(crate) fn knowing(&self) -> Result<&Shelf, Refusal> {
+        let pointed = self.pointed.note(&self.head)?;
+        Ok(if pointed.is_some() {
+            &self.pointed
+        } else {
+            &self.daemon
+        })
+    }
+
+    /// Whether `shelf` says that no build gives an index of `commit`.
+    fn is_never(shelf: &Shelf, commit: &Sha) -> Result<bool, Refusal> {
+        Ok(match shelf.note(commit)? {
+            Some(note) => !note.has_index() && !note.is_tried_again(),
+            None => false,
+        })
+    }
+
+    /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, else that it `waits`, and
+    /// `again`, the command that answers once the daemon built it.
+    pub(crate) fn no_index(&self, waits: &str, again: &str) -> Result<Refusal, Refusal> {
+        let why = match self.knowing()?.why(&self.head)? {
             Some(why @ (Why::NoCode | Why::Untouched)) => {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }
             Some(why) => why.to_string(),
-            None => format!("{NOT_YET}: ask again then, `{again}`"),
+            None => format!("{waits}: ask again then, `{again}`"),
         };
         let (clone, runner) = (&self.here.clone, System::default());
         let last = self.daemon.last_indexed(clone, &self.base, &runner)?;

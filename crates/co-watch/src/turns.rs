@@ -19,7 +19,6 @@ use std::{
 
 use co_callers::Shelf;
 use co_core::{
-    Build,
     PullRequestRef,
     Repo,
     Sha,
@@ -29,7 +28,6 @@ use co_core::{
         Serves,
     },
 };
-use co_ledger::Projects;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -289,8 +287,6 @@ pub(crate) struct Waiting<'w> {
     pub(crate) state: &'w Path,
     /// Tells the open requests.
     pub(crate) reviewed: &'w dyn Reviewed,
-    /// The repositories whose code is compiled.
-    pub(crate) projects: &'w Projects,
 }
 
 impl Waiting<'_> {
@@ -310,9 +306,6 @@ impl Waiting<'_> {
         };
         for repo in &repos {
             due.known &= self.reviewed.under_review(repo).is_some();
-            if self.projects.of_repo(repo).next().is_none() {
-                continue;
-            }
             match self.heads(repo, true, now) {
                 Ok(heads) => due.requests.extend(heads),
                 Err(error) => {
@@ -451,8 +444,6 @@ impl Route for TurnRoute {
 pub struct TurnServed {
     /// The daemon's folder.
     pub state: PathBuf,
-    /// Tells which repositories make a project.
-    pub build: Build,
     /// Tells the open requests.
     pub reviewed: Arc<dyn Reviewed>,
     /// Held while the file of the asks is written.
@@ -495,7 +486,6 @@ impl Serves for TurnServed {
         let waiting = Waiting {
             state: &self.state,
             reviewed: &*self.reviewed,
-            projects: &Projects::of(&self.build)?,
         };
         let due = waiting.ours(kept.state(), now)?;
         due.read?;

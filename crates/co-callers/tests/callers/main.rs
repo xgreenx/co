@@ -33,7 +33,6 @@ use co_callers::{
     Entries,
     Index,
     Kind,
-    MainBranch,
     NoIndex,
     Shelf,
     Source,
@@ -626,9 +625,7 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
         let index = post.indexed(commit, &scip()).expect("an index");
         shelf.keep(&index, of_head).expect("kept");
     }
-    shelf
-        .keep_main(&MainBranch::At(main.clone()))
-        .expect("kept");
+    shelf.keep_main(main).expect("kept");
     let folder = state.path().join("indexes/a/post");
     let names = || -> BTreeSet<String> {
         let files = std::fs::read_dir(&folder).expect("the folder");
@@ -691,6 +688,23 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     assert_eq!(names(), stay);
 }
 
+/// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command
+/// pointed at.
+#[test]
+fn a_main_branch_without_code_speaks_for_the_commits_beside_it() {
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [newest, unknown] =
+        ["b", "a"].map(|name| name.repeat(40).parse::<Sha>().expect("a commit"));
+    shelf.keep_main(&newest).expect("kept");
+    let why = |shelf: &Shelf| shelf.why(&unknown).expect("a look");
+    assert_eq!(why(&shelf), None, "main is not read yet");
+    let nothing = NoIndex::Never(Why::NoCode);
+    shelf.keep_none(&newest, None, nothing).expect("kept");
+    let said = [&shelf, &shelf.stranger_s(7), &shelf.pointed()].map(why);
+    assert_eq!(said, [Some(Why::NoCode), Some(Why::NoCode), None]);
+}
+
 /// Breaks: tell of it in another request, or not in its own; look beside it for the commit that it is compared with; or keep it
 /// for an older head or a closed request, or let that commit go.
 #[test]
@@ -699,9 +713,8 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
     let [older, head] = [4, 5]
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]));
-    shelf
-        .keep_main(&MainBranch::Unread("no build".to_owned()))
-        .expect("kept");
+    let newest = "b".repeat(40).parse().expect("a commit");
+    shelf.keep_main(&newest).expect("kept");
     shelf.keep(&post.index_now(&post.base), None).expect("kept");
     let stranger_s = shelf.stranger_s(7);
     for commit in [&older, &head] {
@@ -727,13 +740,6 @@ fn a_stranger_s_head_is_read_for_its_own_request_alone() {
         panic!("{brought:?}")
     };
     assert!(waits.contains("branch began: later"), "{waits}");
-    let unknown = "a".repeat(40).parse().expect("a commit");
-    let why = stranger_s.why(&unknown);
-    assert_eq!(
-        why.expect("a look"),
-        Some(Why::Hindered("no build".to_owned())),
-        "main's reason"
-    );
 
     let base = state.path().join("indexes/a/post");
     let base = std::fs::read_dir(base)

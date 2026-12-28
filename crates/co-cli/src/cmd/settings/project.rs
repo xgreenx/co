@@ -19,12 +19,10 @@ use co_core::{
     Build,
     Command,
     CommandRunner,
-    ConfigError,
     GitDir,
     Repo,
     RunError,
 };
-use co_ledger::Projects;
 use co_review::sets::{
     Questions,
     QuestionsError,
@@ -59,9 +57,6 @@ pub(crate) enum ProjectError {
         /// Why.
         source: io::Error,
     },
-    /// The projects do not read.
-    #[error(transparent)]
-    Projects(#[from] ConfigError),
     /// The App's settings do not read.
     #[error(transparent)]
     App(#[from] AppError),
@@ -73,8 +68,6 @@ pub(crate) enum ProjectError {
 /// What a repository has once it is set up.
 pub(crate) struct SetUp {
     project: RustProject,
-    /// Whether one of the company's projects names it, for which the daemon compiles it.
-    compiled: bool,
     /// Whether the company's App reaches it; true for a company without one.
     reached: bool,
     /// Whether the company asks questions about a change.
@@ -113,11 +106,8 @@ impl RustProject {
                 .installations
                 .keys()
                 .any(|account| self.repo.is_of(account));
-        let compiled = Projects::if_there(build)?
-            .is_some_and(|projects| projects.of_repo(&self.repo).next().is_some());
         let questions = Questions::of(build)?;
         Ok(SetUp {
-            compiled,
             reached,
             asks: questions.is_some(),
             asks_ways: questions.is_some_and(|questions| questions.asks_ways()),
@@ -129,7 +119,7 @@ impl RustProject {
 impl SetUp {
     /// Whether nothing is missing.
     pub(crate) fn whole(&self) -> bool {
-        self.compiled && self.reached && self.asks && self.asks_ways
+        self.reached && self.asks && self.asks_ways
     }
 }
 
@@ -141,16 +131,10 @@ impl fmt::Display for SetUp {
             f,
             "- checks: `co pr link` names each new free function that takes an object first; nothing to set up"
         )?;
-        match self.compiled {
-            true => writeln!(
-                f,
-                "- traces: the daemon compiles its main branch and each pull request; nothing to set up"
-            )?,
-            false => writeln!(
-                f,
-                "- traces, missing: build/projects.toml of the company names `{repo}` in no project, so nobody compiles it"
-            )?,
-        }
+        writeln!(
+            f,
+            "- traces: the daemon compiles its main branch and each pull request; nothing to set up"
+        )?;
         match (self.asks, self.asks_ways) {
             (true, true) => writeln!(
                 f,

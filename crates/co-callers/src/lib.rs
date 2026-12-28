@@ -125,7 +125,6 @@ pub use shelf::{
     Brought,
     LastRecord,
     Look,
-    MainBranch,
     NoIndex,
     Note,
     Reading,

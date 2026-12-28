@@ -19,7 +19,6 @@ use std::{
 
 use co_callers::{
     Index,
-    MainBranch,
     NoIndex,
     Shelf,
     Why,
@@ -457,12 +456,6 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
     assert_eq!(case.refused(&linted), None);
-
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) -> u8 {}\n");
-    let unread = MainBranch::Unread("it stands in no project".to_owned());
-    shelf.keep_main(&unread).expect("kept");
-    let linted = case.says(&head);
-    assert_eq!(case.stops(&linted), None, "nobody builds it: {linted:?}");
 }
 
 /// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while

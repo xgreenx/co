@@ -19,6 +19,7 @@ use std::{
     },
     sync::{
         Arc,
+        Condvar,
         Mutex,
         OnceLock,
     },
@@ -32,7 +33,6 @@ use std::{
 use co_callers::{
     Asked,
     Index,
-    MainBranch,
     NoIndex,
     Readers,
     Shelf,
@@ -44,6 +44,7 @@ use co_core::{
     Build,
     ConfigError,
     PullRequestRef,
+    Refusal,
     Repo,
     Sha,
     System,
@@ -57,6 +58,7 @@ use co_github::{
     Part,
 };
 use co_ledger::Projects;
+use co_messages::msg::traffic::Works;
 use co_run::{
     Runs,
     RunsError,
@@ -85,6 +87,10 @@ use crate::{
     event::GitHubEvent,
     hook::Kind,
     mainnames::MainNames,
+    pointed::{
+        Pointed,
+        PointedError,
+    },
     prs::Hears,
     standings::OpenRequests,
     state::StateError,
@@ -104,8 +110,6 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
-/// Why a repository of no project here has no index.
-const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 
 /// A request under review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,6 +185,13 @@ pub enum Place {
     Stranger(u64),
     /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as our own.
     StrangersBase(u64),
+    /// That of what commands point at, whose code is read as other people's.
+    Pointed {
+        /// Whether it is made anew: it is for the first build of a change.
+        first: bool,
+        /// Whether nothing of it stays: nothing does after the last build of a change.
+        last: bool,
+    },
 }
 
 /// Who waits for a build.
@@ -219,6 +230,15 @@ pub trait Compiles: Send + Sync {
 pub struct IndexNews {
     bell: Bell,
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
+    ends: Arc<BuildEnds>,
+}
+
+/// Tells each end of a build that a command pointed at.
+#[derive(Default)]
+struct BuildEnds {
+    /// Held while one ends.
+    ending: Mutex<()>,
+    ended: Condvar,
 }
 
 /// Where the duty hears it.
@@ -227,6 +247,7 @@ pub struct IndexHeard {
     rung: BellNews,
     /// The branches pushed to since the last look.
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
+    ends: Arc<BuildEnds>,
 }
 
 impl IndexNews {
@@ -234,11 +255,32 @@ impl IndexNews {
     pub fn of() -> (IndexNews, IndexHeard) {
         let (bell, rung) = Bell::hung();
         let pushed = Arc::new(Mutex::default());
+        let ends = Arc::<BuildEnds>::default();
         let heard = IndexHeard {
             rung,
             pushed: Arc::clone(&pushed),
+            ends: Arc::clone(&ends),
         };
-        (IndexNews { bell, pushed }, heard)
+        (IndexNews { bell, pushed, ends }, heard)
+    }
+
+    /// Has the duty look for what a command handed over.
+    pub(crate) fn point(&self) {
+        self.bell.ring();
+    }
+
+    /// Whether what `waits` tells of comes to its end within `longest`: it is asked at each end of a build.
+    pub(crate) fn ends_within(
+        &self,
+        longest: Duration,
+        waits: impl Fn() -> bool,
+    ) -> bool {
+        let BuildEnds { ending, ended } = &*self.ends;
+        let guard = ending.lock().whole();
+        let waited = ended.wait_timeout_while(guard, longest, |()| waits());
+        let (guard, passed) = waited.whole();
+        drop(guard);
+        !passed.timed_out()
     }
 }
 
@@ -255,20 +297,25 @@ impl Hears for IndexNews {
 }
 
 /// The duty: it keeps the index of the newest commit of the main branch, and the traces of each head under review, for
-/// each repository in work: one with an open request, and one of a project that somebody lately ran something in or pushed to.
+/// each repository in work: one with an open request, and one that a project or a task names and that somebody lately ran
+/// something in or pushed to.
 pub struct CallersIndex<G> {
     /// Names the main branch of a repository.
     pub github: Arc<G>,
     /// The folder below which the indexes and the traces are kept.
     pub state: PathBuf,
+    /// The folder of the members' own files, where commands hand over what they point at.
+    pub members: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
     /// The repositories whose newest commit came into `beside`, but for those pushed to since.
     pub newest: BTreeMap<Repo, Newest>,
-    /// Tells which repositories make a project.
+    /// Tells which repositories make a project; a company may have none.
     pub build: Build,
+    /// Tells which repositories each task works in.
+    pub works: Arc<dyn Works>,
     /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
     /// The queue, whose runs tell where members work.
@@ -417,6 +464,19 @@ struct Ends {
     base: Sha,
 }
 
+/// The repositories that a setting or a task names.
+struct Named {
+    projects: Projects,
+    /// Those of the tasks.
+    tasks: BTreeSet<Repo>,
+}
+
+impl Named {
+    fn holds(&self, repo: &Repo) -> bool {
+        self.tasks.contains(repo) || self.projects.of_repo(repo).next().is_some()
+    }
+}
+
 /// The indexes of one repository.
 struct Watched<'d, G> {
     duty: &'d CallersIndex<G>,
@@ -435,9 +495,15 @@ pub enum CallersIndexError {
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
+    /// The tasks do not tell which repositories they work in.
+    #[error(transparent)]
+    Tasks(#[from] Refusal),
     /// The next pass fetches again.
     #[error("the copy holds no {1} yet, the head of {0}")]
     NoHead(PullRequestRef, Sha),
+    /// What a command pointed at did not come over.
+    #[error(transparent)]
+    Pointed(#[from] PointedError),
     /// The queue did not tell where members work.
     #[error(transparent)]
     Runs(#[from] RunsError),
@@ -455,8 +521,8 @@ pub enum CallersIndexError {
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const NAME: &'static str = "callers-index";
     const EVERY: Duration = EVERY;
-    /// Pushes come close together, and the first tells of all.
-    const REST: Duration = Duration::from_secs(60);
+    /// Pushes come close together, and the first tells of all. Whoever points at a change waits as long at most.
+    const REST: Duration = Duration::from_secs(5);
     type Told = KeepsNothing;
     type Error = CallersIndexError;
 
@@ -471,28 +537,27 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
-        let projects = Projects::of(&self.build)?;
+        let named = self.named()?;
         let mut turns = Turns::of(&self.state)?;
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
-        let repos = self.in_work(&turns, &projects);
-        kept = kept.and(self.fetch_beside(&projects, &pushed, now));
+        let repos = self.in_work(&turns, &named);
+        kept = kept.and(self.fetch_beside(&named.projects, &pushed, now));
         for repo in &repos {
-            if projects.of_repo(repo).next().is_some() {
-                if self.mains.last(repo).is_none() {
-                    kept = kept.and(
-                        self.mains
-                            .of(repo, &*self.github, now)
-                            .map(drop)
-                            .map_err(Into::into),
-                    );
-                }
-                kept = kept.and(self.watched(repo).forget());
+            if self.mains.last(repo).is_none() {
+                kept = kept.and(
+                    self.mains
+                        .of(repo, &*self.github, now)
+                        .map(drop)
+                        .map_err(Into::into),
+                );
             }
+            kept = kept.and(self.watched(repo).forget());
             kept = kept.and(self.watched(repo).trace());
         }
         let mut tried = BTreeSet::new();
-        kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
+        kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, now));
+        kept = kept.and(self.build_pointed(now));
         let mut followed: Vec<_> = repos.iter().cloned().collect();
         if !followed.is_empty() {
             turns.lines.cut_mains.keep_only(&followed);
@@ -504,11 +569,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             (cut, Reverse(last))
         });
         for repo in followed {
-            kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
+            kept = kept.and(self.keep(&repo, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
-            kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
+            kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, now));
+            kept = kept.and(self.build_pointed(now));
         }
-        kept.and(self.build_stranger_s(&repos, &projects, now))
+        kept.and(self.build_stranger_s(&repos, now))
             .map(|()| Vec::new())
     }
 }
@@ -531,29 +597,36 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(read?)
     }
 
-    /// The repositories in work: those with an open request, and of `projects` those that `turns` say somebody works in, once
-    /// the open requests there are known.
-    fn in_work(&self, turns: &Turns, projects: &Projects) -> BTreeSet<Repo> {
+    fn named(&self) -> Result<Named, CallersIndexError> {
+        Ok(Named {
+            projects: Projects::if_there(&self.build)?.unwrap_or_default(),
+            tasks: self.works.repos()?.into_values().flatten().collect(),
+        })
+    }
+
+    /// The repositories in work: those with an open request, and those of `named` that `turns` say somebody works in, once the
+    /// open requests there are known.
+    fn in_work(&self, turns: &Turns, named: &Named) -> BTreeSet<Repo> {
         let mut repos = self.reviewed.repositories();
-        let worked = CallersIndex::<G>::worked_in(turns, projects)
+        let worked = CallersIndex::<G>::worked_in(turns, named)
             .filter(|repo| self.reviewed.under_review(repo).is_some());
         repos.extend(worked.cloned());
         repos
     }
 
-    /// Those of `projects` that `turns` say somebody works in.
+    /// Those of `named` that `turns` say somebody works in.
     fn worked_in<'t>(
         turns: &'t Turns,
-        projects: &'t Projects,
+        named: &'t Named,
     ) -> impl Iterator<Item = &'t Repo> {
         let worked = turns.lines.worked.repositories();
-        worked.filter(|repo| projects.of_repo(repo).next().is_some())
+        worked.filter(|repo| named.holds(repo))
     }
 
     /// Has what the builds left go of each repository out of work, and of each request that is not open any more.
-    fn let_ended_go(&self, turns: &Turns, projects: &Projects) {
+    fn let_ended_go(&self, turns: &Turns, named: &Named) {
         let mut repos = self.reviewed.repositories();
-        repos.extend(CallersIndex::<G>::worked_in(turns, projects).cloned());
+        repos.extend(CallersIndex::<G>::worked_in(turns, named).cloned());
         let open: BTreeMap<_, Option<BTreeSet<_>>> = repos
             .into_iter()
             .map(|repo| {
@@ -613,12 +686,11 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(Newest { main, came: now })
     }
 
-    /// Who waits for the index of a head, among the requests of `projects`.
-    fn waiting<'w>(&'w self, projects: &'w Projects) -> Waiting<'w> {
+    /// Who waits for the index of a head.
+    fn waiting(&self) -> Waiting<'_> {
         Waiting {
             state: &self.state,
             reviewed: &*self.reviewed,
-            projects,
         }
     }
 
@@ -628,13 +700,13 @@ impl<G: GitHub> CallersIndex<G> {
     fn build_ours(
         &self,
         (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
-        projects: &Projects,
+        named: &Named,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
         loop {
-            self.let_ended_go(turns, projects);
-            let due = self.waiting(projects).ours(&turns.lines, now)?;
+            self.let_ended_go(turns, named);
+            let due = self.waiting().ours(&turns.lines, now)?;
             kept = kept.and(due.read);
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
@@ -674,17 +746,11 @@ impl<G: GitHub> CallersIndex<G> {
     fn keep(
         &mut self,
         repo: &Repo,
-        projects: &Projects,
         turns: &mut Turns,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
             return Ok(());
-        }
-        if projects.of_repo(repo).next().is_none() {
-            self.looked.insert(repo.clone(), now);
-            let main = MainBranch::Unread(NOT_OURS.to_owned());
-            return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
         let main = self.mains.of(repo, &*self.github, now)?;
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
@@ -717,6 +783,70 @@ impl<G: GitHub> CallersIndex<G> {
             .and(turns.save().map_err(CallersIndexError::from))
     }
 
+    /// Builds each change that a command handed over: whoever typed it waits, so no run of the queue goes first. One that
+    /// fails keeps none of the others back.
+    fn build_pointed(&self, now: Timestamp) -> Result<(), CallersIndexError> {
+        let mut kept = Ok(());
+        for pointed in Pointed::all(&self.members)? {
+            let built = self.build_one_pointed(&pointed, now).or_else(|error| {
+                let (repo, head) = (&pointed.repo, &pointed.head);
+                tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");
+                let why = NoIndex::NotNow {
+                    why: error.to_string(),
+                    again: now,
+                };
+                let shelf = Shelf::of(&self.state, repo).pointed();
+                // It may have come over before, from another commit.
+                match shelf.holds(head)? {
+                    true => Ok(()),
+                    false => shelf.keep_none(head, None, why),
+                }
+            });
+            let ending = self.heard.ends.ending.lock().whole();
+            let gone = pointed.let_go(&self.members);
+            drop(ending);
+            self.heard.ends.ended.notify_all();
+            kept = kept.and(built.map_err(Into::into));
+            kept = kept.and(gone.map_err(Into::into));
+        }
+        kept
+    }
+
+    fn build_one_pointed(
+        &self,
+        pointed: &Pointed,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        let git = System::default();
+        let copied = pointed.copied(&self.members, &self.state, &git)?;
+        let shelf = Shelf::of(&self.state, &pointed.repo).pointed();
+        let mut first = true;
+        for commit in pointed.commits() {
+            if shelf.holds(commit)? {
+                continue;
+            }
+            if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {
+                shelf.keep_none(commit, None, NoIndex::Never(nothing))?;
+                continue;
+            }
+            self.stop_stranger_s();
+            let last = *commit == pointed.head;
+            let place = Place::Pointed {
+                first: mem::take(&mut first),
+                last,
+            };
+            let base = last.then_some(&pointed.base);
+            let builder = Builder {
+                compiler: Arc::clone(&self.compiler),
+                repo: pointed.repo.clone(),
+                copy: copied.git_dir.clone(),
+            };
+            let made = builder.index((place, Pace::Awaited), commit);
+            Built { shelf: &shelf, now }.keep(made, (commit, base))?;
+        }
+        Ok(shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?)
+    }
+
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
     fn stop_stranger_s(&self) {
         if let Some(building) = &self.building
@@ -733,7 +863,6 @@ impl<G: GitHub> CallersIndex<G> {
     fn build_stranger_s(
         &mut self,
         repos: &BTreeSet<Repo>,
-        projects: &Projects,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         if let Some(Building { pr, ended }) = &self.building {
@@ -750,9 +879,8 @@ impl<G: GitHub> CallersIndex<G> {
         }
         let mut due = Vec::new();
         for repo in repos {
-            if projects.of_repo(repo).next().is_some() && self.mains.last(repo).is_some()
-            {
-                due.extend(self.waiting(projects).heads(repo, false, now)?);
+            if self.mains.last(repo).is_some() {
+                due.extend(self.waiting().heads(repo, false, now)?);
             }
         }
         let had_its_turn = |pr: &PullRequestRef| self.last_stranger.as_ref() >= Some(pr);
@@ -815,7 +943,7 @@ impl<G: GitHub> Watched<'_, G> {
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         let newest = copy.base(main)?;
         let shelf = self.shelf();
-        shelf.keep_main(&MainBranch::At(newest.clone()))?;
+        shelf.keep_main(&newest)?;
         if !shelf.is_due(&newest, now)? {
             return Ok(None);
         }

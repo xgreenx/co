@@ -116,7 +116,7 @@ type Outcome = Result<(), Box<dyn Error>>;
 /// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
 /// folder.
 #[cfg(target_os = "macos")]
-const TESTED: &str = match option_env!("TESTED_CLIPPY") {
+pub(crate) const TESTED: &str = match option_env!("TESTED_CLIPPY") {
     Some(named) => named,
     None => concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -455,6 +455,38 @@ fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
     fs::set_permissions(first, Permissions::from_mode(0o755))?;
     assert!(first.exists(), "nothing in it may be removed");
     assert!(!next.exists());
+    Ok(())
+}
+
+/// Breaks: read what a command points at as our own code; begin it with what another change left there; have its last commit
+/// begin anew; or leave anything of it.
+#[test]
+fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/pointed"];
+    let compiler = compiler(world.path(), &left)?;
+    let target = |of: &str| compiler.folder.join(of).join("target");
+    fs::write(target(left[0]).join("main"), "")?;
+    fs::write(target(left[1]).join("another"), "")?;
+    let program = world.path().join("co");
+    let does = r#"finds=$(ls "$3/target"); touch "$3/target/one"; never $finds $6"#;
+    fs::write(&program, script(does))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    let made = |digit: &str, first, last| -> Result<Unmade, Box<dyn Error>> {
+        let at = (Place::Pointed { first, last }, Pace::Awaited);
+        let commit = digit.repeat(40).parse()?;
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let says = |says: &str| Unmade::ByCommit(says.to_owned());
+    assert_eq!(made("a", true, false)?, says("main --others"));
+    assert_eq!(made("b", false, true)?, says("main one --others"));
+    assert!(!compiler.folder.join(left[1]).exists());
+    assert!(compiler.folder.join(left[0]).exists());
     Ok(())
 }
 

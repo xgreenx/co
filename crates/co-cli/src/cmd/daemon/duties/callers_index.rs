@@ -12,6 +12,7 @@ use co_core::{
     Env,
     Refusal,
 };
+use co_messages::msg::traffic::Works;
 use co_watch::{
     callersindex::{
         CallersIndex,
@@ -41,6 +42,7 @@ impl Starting<'_> {
         let Common {
             daemon,
             standings,
+            staff,
             indexes_heard,
             ..
         } = self.common;
@@ -63,10 +65,12 @@ impl Starting<'_> {
                 most: Bounds::default().folder,
             }),
             state,
+            members: daemon.home.members_dir(&daemon.id),
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
+            works: Arc::clone(staff) as Arc<dyn Works>,
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             runs,
             heard: indexes_heard.clone(),

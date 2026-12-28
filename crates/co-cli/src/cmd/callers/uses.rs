@@ -31,7 +31,11 @@ use co_github::{
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
-use super::followed::Change;
+use super::followed::{
+    Answered,
+    Change,
+    Makers,
+};
 use crate::{
     Context,
     cmd::daemon::copies::{
@@ -70,7 +74,8 @@ impl Neighbours {
         repo: &Repo,
     ) -> Result<Neighbours, Refusal> {
         let copies = StateCopies::of(state).at(CopyUse::Names);
-        let beside = Projects::of(build)?.beside(repo).into_iter();
+        let projects = Projects::if_there(build)?.unwrap_or_default();
+        let beside = projects.beside(repo).into_iter();
         let beside = beside.map(|repo| Beside {
             git_dir: Mirrors::git_dir(&copies, &repo),
             commit: Mirror::NEWEST.to_owned(),
@@ -111,6 +116,17 @@ impl UsesArgs {
     pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
         let here = &followed.here;
+        let indexed = followed.told(Makers::Daemon, ctx, |shelf| {
+            Ok(shelf.holds(&followed.head)?.then(|| shelf.clone()))
+        });
+        let shelf = match indexed {
+            Ok(Answered::Now(shelf)) => shelf,
+            Ok(Answered::Waits(_)) => followed.knowing()?.clone(),
+            Err(error) => {
+                tracing::warn!(%error, "co callers: the names are read without an index");
+                followed.knowing()?.clone()
+            }
+        };
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
@@ -122,7 +138,7 @@ impl UsesArgs {
             unseen,
             unread,
         } = neighbours.uses(
-            &followed.daemon,
+            &shelf,
             &here.clone,
             (&followed.base, &followed.head),
             &past.unwrap_or_default(),

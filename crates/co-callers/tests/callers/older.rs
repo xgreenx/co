@@ -25,7 +25,6 @@ use std::{
 use co_callers::{
     Answer,
     MAKER,
-    MainBranch,
     NoIndex,
     Shelf,
 };
@@ -85,7 +84,7 @@ impl Case {
         let [head, main] = [4, 5].map(|n| {
             post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))])
         });
-        let newest = MainBranch::At(main.clone());
+        let newest = main.clone();
         shelf.keep_main(&newest).expect("kept");
         let base = post.base.clone();
         let case = Case {
@@ -265,13 +264,14 @@ fn a_stranger_s_older_index_answers_too() {
     assert!(folder.names().iter().all(|name| !name.contains("before")));
 }
 
-/// Break: keep the older indexes of a repository whose main nobody reads, which no reading of it ends.
+/// Breaks: keep the older indexes of a repository whose main nobody reads, which no reading of it ends; or refuse the word of an
+/// older version that none is read.
 #[test]
 fn the_older_indexes_go_where_no_main_is_read() {
     let case = Case::new();
     case.folder().update("before");
-    let unread = MainBranch::Unread("no such branch".to_owned());
-    case.shelf.keep_main(&unread).expect("kept");
+    let unread = r#"{"v1":{"unread":"no such branch"}}"#;
+    fs::write(case.folder().join("main.json"), unread).expect("written");
     case.drop_rest();
     let request = BTreeSet::from([case.base.clone(), case.head.clone()]);
     assert_eq!(case.older("before"), request);

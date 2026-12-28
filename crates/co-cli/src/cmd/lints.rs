@@ -160,12 +160,52 @@ impl Company<'_> {
     }
 }
 
+/// A change in a clone, whose files the lints read there.
+pub(crate) struct Sought<'c> {
+    /// Its ends and the clone.
+    pub(crate) asked: Asked<'c>,
+    /// The paths that it changes; a renamed file counts as a deletion and an addition.
+    pub(crate) touched: BTreeSet<&'c str>,
+}
+
+impl Sought<'_> {
+    /// Whether a lint of `rules` or one that a compiler runs reads a file of it.
+    pub(crate) fn is_read(&self, rules: &LintRules) -> bool {
+        self.touched
+            .iter()
+            .any(|path| rules.read(path) || Lint::is_compiled(path))
+    }
+
+    /// What the lints of `rules` find. A process of its own parses the files, with a time limit, so a text that ends it stops
+    /// nothing. What a compiler finds tells the build of the head, on `shelf`; `built` is when that comes.
+    pub(crate) fn linted(
+        &self,
+        shelf: &Shelf,
+        rules: &LintRules,
+        built: HeadBuild,
+    ) -> Result<Linted, String> {
+        let reader = FreeFunctionsArgs::reader()
+            .map_err(|error| format!("this binary's path: {error}"))?;
+        let Asked { clone, base, head } = &self.asked;
+        let sides = self.touched.iter().map(|path| (*path, *path));
+        let mut linted = Linter::read((rules, &reader), clone, (base, head), sides)
+            .map_err(|error| error.to_string())?;
+        Linter::by_compiler(
+            (shelf, rules, built),
+            &self.asked,
+            &self.touched,
+            &mut linted,
+        );
+        Ok(linted)
+    }
+}
+
 /// The lint over a request by a person outside the company, which the daemon does not parse: its reviewer's command
 /// reads it from the reviewer's clone.
 pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
-    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a
-    /// time limit, so a text that ends it stops nothing. What a compiler finds tells the build of the head, on `shelf`.
+    /// each file that did not read; nothing for a change that no lint reads. What a compiler finds tells the build of the
+    /// head, on `shelf`.
     fn linted_here(&self, of: (&Repo, &Path), shelf: &Shelf, rules: &LintRules)
     -> String;
 }
@@ -177,35 +217,27 @@ impl LintsHere for Whole {
         shelf: &Shelf,
         rules: &LintRules,
     ) -> String {
-        let touched: BTreeSet<&str> = self.paths().collect();
-        if !touched
-            .iter()
-            .any(|path| rules.read(path) || Lint::is_compiled(path))
-        {
-            return String::new();
-        }
-        let read = (|| {
-            let reader = FreeFunctionsArgs::reader()
-                .map_err(|e| format!("this binary's path: {e}"))?;
-            let (start, head) = self.sides();
-            let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
-            let (start, head) = (sha(start)?, sha(head)?);
-            let sides = self.paths().map(|path| (path, path));
-            let mut linted = Linter::read((rules, &reader), of.1, (&start, &head), sides)
-                .map_err(|e| e.to_string())?;
-            let asked = Asked {
-                clone: of.1,
-                base: start,
-                head,
+        let sha = |text: &str| text.parse::<Sha>().map_err(|error| error.to_string());
+        let (start, head) = self.sides();
+        let read = sha(start).and_then(|base| {
+            let sought = Sought {
+                asked: Asked {
+                    clone: of.1,
+                    base,
+                    head: sha(head)?,
+                },
+                touched: self.paths().collect(),
             };
-            Linter::by_compiler(
-                (shelf, rules, HeadBuild::Last),
-                &asked,
-                &touched,
-                &mut linted,
-            );
-            Ok::<Linted, String>(linted)
-        })();
+            sought
+                .is_read(rules)
+                .then(|| sought.linted(shelf, rules, HeadBuild::Last))
+                .transpose()
+        });
+        let read = match read {
+            Ok(None) => return String::new(),
+            Ok(Some(linted)) => Ok(linted),
+            Err(why) => Err(why),
+        };
         match read.map(|linted| linted.held(rules).to_string()) {
             Ok(says) if says.is_empty() => {
                 "the lints find nothing in what this request adds\n".to_owned()

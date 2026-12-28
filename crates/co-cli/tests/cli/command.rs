@@ -1247,6 +1247,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait list",
                 "wait show 1",
                 "word show W-0001",
+                "callers lints",
                 "callers of",
                 "callers tests",
                 "callers traces",

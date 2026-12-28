@@ -13,7 +13,11 @@ use co_core::{
     System,
 };
 
-use super::followed::Change;
+use super::followed::{
+    Answered,
+    Change,
+    Makers,
+};
 use crate::Context;
 
 /// `co callers tests [<head or link>]`
@@ -28,16 +32,16 @@ impl TestsArgs {
     pub(crate) fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(None, ctx)?;
         let (clone, runner) = (&followed.here.clone, System::default());
-        for shelf in &followed.shelves {
-            let picked = shelf.picked(clone, &followed.base, &followed.head, &runner)?;
-            if let Some(affected) = picked {
-                return Ok(Told(&affected).to_string());
-            }
+        let affected = followed.told(Makers::Anybody, ctx, |shelf| {
+            Ok(shelf.picked(clone, &followed.base, &followed.head, &runner)?)
+        })?;
+        match affected {
+            Answered::Now(affected) => Ok(Told(&affected).to_string()),
+            Answered::Waits(waits) => Err(Refusal::new(format!(
+                "co callers: no commit of main at or before {} has a list of its tests: {waits}",
+                followed.base.short_sha()
+            ))),
         }
-        Err(Refusal::new(format!(
-            "co callers: no commit of main at or before {} has a list of its tests",
-            followed.base.short_sha()
-        )))
     }
 }
 

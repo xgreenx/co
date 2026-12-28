@@ -14,6 +14,10 @@ use co_run::{
     NamedTests,
     PickedTests,
 };
+use co_watch::pointed::{
+    Pointed,
+    Pointing,
+};
 
 use crate::{
     Company,
@@ -74,13 +78,30 @@ impl Choice {
         };
         let shelf = Shelf::of(&company.state_dir()?, repo);
         let base = here.base(commit)?;
-        let affected =
-            shelf.picked(&here.clone, &base, &files.tree, &System::default())?;
+        let picked = |shelf: &Shelf| {
+            shelf.picked(&here.clone, &base, &files.tree, &System::default())
+        };
+        let affected = match picked(&shelf)? {
+            None => picked(&shelf.pointed())?,
+            affected => affected,
+        };
         let Some(affected) = affected else {
-            return Err(Refusal::new(format!(
+            let none = format!(
                 "no commit of main at or before {} has a list of its tests",
                 base.short_sha()
-            )));
+            );
+            let pointed = Pointed {
+                repo: here.repo.clone(),
+                base: base.clone(),
+                head: base,
+            };
+            let stands = company.point(pointed, &here.clone, false)?;
+            return Err(Refusal::new(match stands {
+                Some(Pointing::UnderWay) => {
+                    format!("{none}, and the daemon makes one now")
+                }
+                Some(Pointing::Soon | Pointing::Rests) | None => none,
+            }));
         };
         let (since, all) = (affected.since.short_sha(), affected.all);
         let (tests, whole) = match affected.picked {

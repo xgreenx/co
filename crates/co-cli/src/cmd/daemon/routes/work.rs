@@ -40,6 +40,7 @@ use co_watch::{
         NextRoute,
         Nexts,
     },
+    pointed::PointServed,
     turns::TurnServed,
 };
 
@@ -193,9 +194,13 @@ impl Common<'_> {
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
             }),
             Arc::new(self.daemon.head_looks.clone()),
+            Arc::new(PointServed {
+                members: self.daemon.home.members_dir(&self.daemon.id),
+                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                news: Arc::clone(&self.indexes),
+            }),
             Arc::new(TurnServed {
                 state: self.daemon.linter.state.clone(),
-                build: self.daemon.build.clone(),
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
                 writes: Mutex::default(),
             }),
