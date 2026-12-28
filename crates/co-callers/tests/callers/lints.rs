@@ -472,14 +472,28 @@ pub fn asks_or_fails(buns: &[Bun]) -> std::io::Result<()> {
 pub fn asks_and_keeps(buns: &[Bun]) -> bool {
     let mut last = false;
     for bun in buns {
+        last = Oven.heat(bun);
         for at in 0..2 {
             if cool(at) {
                 break;
             }
         }
-        last = Oven.heat(bun);
     }
     last
+}
+
+pub fn asks_with_its_own_part(buns: &[Bun]) {
+    for bun in buns {
+        let mut part = cool(1);
+        part = part && cool(3);
+        Pan::warmer(bun, part);
+    }
+}
+
+pub fn asks_twice_on_a_line(buns: &[Bun]) {
+    for bun in buns {
+        Pan::heats_twice(bun);
+    }
 }
 
 pub async fn asks_and_waits(buns: &[Bun]) {
@@ -582,6 +596,10 @@ impl Pan {
 
     fn warmer(bun: &Bun, last: bool) -> bool {
         Oven.heat(bun) || last
+    }
+
+    fn heats_twice(bun: &Bun) -> [bool; 2] {
+        [cool(1) && Oven.heat(bun), Oven.heat(bun)]
     }
 
     fn kept_by_an_end(bun: &Bun) -> bool {
@@ -819,7 +837,8 @@ fn a_change_of_a_stored_form_is_named_by_its_type() {
 }
 
 /// Breaks: leave out what asks in another crate or by its trait, a closure that runs for each item, or a loop that an error
-/// alone ends, that ends before it asks, that only keeps the answer, or that has a comment above it. Or take a range, a list in the code, an `Option` or a
+/// alone ends, that ends before it asks, that only keeps the answer, that gives the ask a variable of its own, whose inner loop
+/// ends below the ask, whose function asks both behind a condition and without one, or that has a comment above it. Or take a range, a list in the code, an `Option` or a
 /// loop that passes its items over for one; ask where nothing waits for the answer, whatever future it is, where the socket is one of this machine, where it ends the loop or goes into the
 /// next ask, where the answer may be there already or a loop inside asks, or where a closure or a `static` is used whose function asks.
 #[test]
@@ -831,6 +850,8 @@ fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
             "a loop in `asks_by_a_closure` calls `heat` once for each item, which asks through `Command::status`",
             "a loop in `asks_or_fails` calls `status` once for each item",
             "a loop in `asks_and_keeps` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_with_its_own_part` calls `warmer` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_twice_on_a_line` calls `heats_twice` once for each item, which asks through `heat` > `Command::status`",
             "a loop in `asks_and_waits` calls `boil` once for each item, which asks through `heat` > `Command::status`",
             "a loop in `asks_or_says_why` calls `heat` once for each item, which asks through `Command::status`",
             "a loop in `asks_by_a_socket` calls `connect` once for each item",
