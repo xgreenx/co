@@ -500,7 +500,7 @@ impl Tools<'_> {
     /// this folder, which outlives the call.
     fn pushes(&self, into: &OpenPull, head: &str) -> Result<Reached, RunError> {
         let to = format!("{head}:refs/heads/{}", into.branch);
-        let push = Run::git(&["push", "--quiet", "origin", &to], CALL);
+        let push = Run::git(["push", "--quiet", "origin", &to], CALL);
         let command = push.env(self.env.clone()).cwd(self.folder);
         let done = System::default().run(&command)?;
         if done.code == Some(QUEUED.into()) {
