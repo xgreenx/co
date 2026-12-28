@@ -302,8 +302,11 @@ impl MacCode {
         let main = "refs/remotes/origin/main";
         let base = match git.fork(main, commit.as_str()).map_err(Stays::unread)? {
             Fork::At(base) => Git::id(&base)?,
-            Fork::Apart | Fork::NotHere => {
+            Fork::Apart => {
                 return Err(Stays::here(format!("{commit} and {main} share no commit")));
+            }
+            Fork::NotHere => {
+                return Err(Stays::here(format!("{commit} or {main} is not here")));
             }
         };
         let changed = git.names(&[

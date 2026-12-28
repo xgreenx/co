@@ -943,7 +943,7 @@ pub struct PrJoined {
     pub rows: Vec<String>,
 }
 
-/// What the files of a PR said it holds, read at its link, or at its merge, where the task took it for the other.
+/// What the files of a PR said it holds, read at its link and at each verdict on it, where the task took it for the other.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrHolds {
     /// The PR's link.
