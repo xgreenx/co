@@ -1225,43 +1225,35 @@ fn a_long_run_that_three_short_ones_passed_goes_next() {
     assert_eq!(turns, [&next, one, two, &second, late].map(Place::id));
 }
 
-/// Break: let the order of two runs that wait hang on which others had their turn. Each then finds the other ahead, and
-/// sleeps for good.
+/// Break: let the order of two runs that wait hang on which others had their turn. The long one here sleeps until the short
+/// one is gone. The short one then finds the long one ahead, and both sleep for good.
 #[test]
-fn a_short_run_and_a_long_one_that_wait_both_go_whatever_went_before_them() {
+fn a_short_run_that_is_next_goes_before_the_long_one_whatever_went_meanwhile() {
     let machine = Machine::new();
-    let add = |name: &str, is_short| {
-        let script = machine.path(&format!("{name}.sh"));
-        let says = machine.talking(name).command.remove(2);
-        script
-            .script(&format!("#!/bin/sh\n{says}\n"))
-            .expect("a script");
-        machine.add_with(machine.suite("Ada", is_short), &[(AWAY, &script)])
-    };
-    let going = add("going", false);
-    machine.started("going");
-    let runs = [going, add("long", false), add("short", true)];
+    let add = |what| machine.runs.add(what, SystemClock.now().into());
+    let long = add(machine.suite("Ada", false)).expect("a place");
     let lift = machine.pipe("lift");
     fs::write(machine.path("stop"), "").expect("a stop");
-    machine.go("going");
+    let script = machine.path("short.sh");
+    let says = machine.talking("short").command.remove(2);
+    script
+        .script(&format!("#!/bin/sh\n{says}\n"))
+        .expect("a script");
+    let short = machine.add_with(machine.suite("Ada", true), &[(AWAY, &script)]);
     let word = File::options().write(true).open(&lift).expect("it is held");
     for _ in 0..3 {
         let what = What {
             front: Some("logs".to_owned()),
             ..machine.suite("Ben", true)
         };
-        let place = machine.runs.add(what, SystemClock.now().into());
-        machine.went(place.expect("a place"));
+        machine.went(add(what).expect("a place"));
     }
     fs::remove_file(machine.path("stop")).expect("a lift");
     drop(word);
-    for name in ["short", "long"] {
-        machine.started(name);
-        machine.go(name);
-    }
-    for id in runs {
-        assert_eq!(machine.ended(id), State::Ended(End::Passed));
-    }
+    machine.started("short");
+    machine.go("short");
+    assert_eq!(machine.ended(short), State::Ended(End::Passed));
+    machine.leaves(long);
 }
 
 /// Break: let a short run wait for a long one while a run waits whose process orders by number alone: that one may wait
