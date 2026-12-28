@@ -18,6 +18,7 @@ use co_store::{
     },
     store::ReadStore,
 };
+use co_sys::Process;
 
 use crate::Company;
 
@@ -106,12 +107,17 @@ impl Company<'_> {
 
     /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
     /// `CO_STORE` folder a Claude Code session is neither, nor is a program started as a member of another store.
+    /// Of the processes that no session names, one that a sandbox of macOS holds is neither, whatever its environment
+    /// says. This tells sandboxed ones alone.
     pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
         let user = Company::user_home()?;
         let session = match Session::of_process(&user, self.started()) {
             Ok(_) if self.copy_folder().is_some() => return Ok(false),
             Ok(session) => session,
             Err(SessionError::NoClaude) => {
+                if Process(Pid::own().0).sandboxed() {
+                    return Ok(false);
+                }
                 let elsewhere =
                     StartedPrograms::any(&user.state(), &Pid::own().ancestors());
                 if elsewhere.map_err(|e| {

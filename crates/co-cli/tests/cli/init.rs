@@ -182,6 +182,9 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         !events.contains("\"assigned\""),
         "nobody manages it: {events}"
     );
+    let plan = fs::read_to_string(folder.join(".tasks/T-0001/plan.md"))?;
+    let row = "| First: A reviewed change is on the main branch. | free (developer) |  |  |  | 1 | open |";
+    assert!(plan.lines().any(|line| line == row), "{plan}");
     Ok(())
 }
 
