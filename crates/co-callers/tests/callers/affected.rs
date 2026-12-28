@@ -15,12 +15,19 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
+use flate2::{
+    Compression,
+    write::GzEncoder,
+};
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
+    fs::{
+        self,
+        File,
+    },
 };
 use tempfile::TempDir;
 
@@ -382,7 +389,7 @@ struct Base {
     program: Program,
     commit: Sha,
     shelf: Shelf,
-    _state: TempDir,
+    state: TempDir,
 }
 
 impl Base {
@@ -396,7 +403,7 @@ impl Base {
             program,
             commit: index.commit().clone(),
             shelf,
-            _state: state,
+            state,
         })
     }
 
@@ -462,7 +469,12 @@ impl Base {
             };
             record.tests.insert(test, ran);
         }
-        Ok(self.shelf.keep_record(&record)?)
+        let folder = self.state.path().join("indexes/a/shop");
+        let file = File::create(folder.join(format!("{}.ran.gz", self.commit)))?;
+        let mut packed = GzEncoder::new(file, Compression::fast());
+        serde_json::to_writer(&mut packed, &record)?;
+        packed.finish()?;
+        Ok(())
     }
 
     /// The names of the tests that `change` picks, none for a whole package.

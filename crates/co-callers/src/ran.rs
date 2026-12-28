@@ -75,10 +75,6 @@ pub(crate) struct Ran<'r> {
 }
 
 impl Record {
-    pub(crate) fn written(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(self)
-    }
-
     /// The record that `bytes` hold; none where it has another form.
     pub fn read(bytes: &[u8]) -> serde_json::Result<Option<Record>> {
         #[derive(Deserialize)]

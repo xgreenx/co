@@ -735,13 +735,6 @@ impl Shelf {
         self.path_of_tests(commit).unpack(Tests::read)
     }
 
-    /// Keeps `record`, what the tests of a commit of main ran.
-    pub fn keep_record(&self, record: &Record) -> Result<(), ShelfError> {
-        self.folder.make_own().map_err(failed(&self.folder))?;
-        let path = self.path_of_record(&record.commit);
-        path.pack(&record.written().map_err(garbled(&path))?)
-    }
-
     fn path_of_record(&self, commit: &Sha) -> PathBuf {
         self.folder.join(format!("{commit}{RAN}"))
     }
