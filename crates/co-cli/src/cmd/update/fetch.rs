@@ -33,7 +33,7 @@ use std::{
 
 use co_command::curl::CurlCall;
 use co_core::{
-    CommandRunner as _,
+    CommandRunner,
     Env,
     Hex as _,
     IfThere as _,
@@ -166,7 +166,7 @@ impl Sum {
 
 /// Why a release gave no program.
 #[derive(Debug, Error)]
-pub(crate) enum FetchError {
+pub enum FetchError {
     /// The release was built of another commit than the pinned one.
     #[error(
         "the release {version} the pin names was built of {commit}, not of the pinned commit"
@@ -201,14 +201,14 @@ pub(crate) enum FetchError {
         /// Why.
         why: String,
     },
-    /// The file came, and is not the one the pin means.
-    #[error("{url} has the SHA-256 {got}, but the pin holds {pinned}")]
+    /// The file came, and is not the pinned one.
+    #[error("{url} has the SHA-256 {got}, not the pinned {pinned}")]
     Other {
         /// Its address.
         url: String,
         /// The SHA-256 of what came.
         got: String,
-        /// The one the pin holds.
+        /// The pinned one.
         pinned: String,
     },
     /// GitHub did not prove by a signed record that [`WORKFLOW`] built the file of the pinned commit: it has none, one of
@@ -425,7 +425,9 @@ impl Release {
             ));
         }
         version.names(&commit.rev)?;
-        let program = Release::program(&version.program(&commit.repo), env)?;
+        let url = version.program(&commit.repo);
+        let from = Download::of(&url).redirected();
+        let program = Program(from.bytes(env, &System::default())?);
         program.lay(commit, github, to)?;
         Ok(Release {
             version,
@@ -460,13 +462,15 @@ impl Release {
     /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
     /// is fetched once more, and is the answer unless the right one comes then.
     fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
-        let pinned = self.sum(rev)?;
+        let pinned = self.sum(rev)?.to_string();
         let url = self.version.program(repo);
-        let other = match Release::pinned(&url, pinned, env) {
+        let from = Download::of(&url).redirected();
+        let fetched = || from.pinned(&pinned, env, &System::default()).map(Program);
+        let other = match fetched() {
             Err(other @ FetchError::Other { .. }) => other,
             answer => return answer,
         };
-        Release::pinned(&url, pinned, env).map_err(|_| other)
+        fetched().map_err(|_| other)
     }
 
     /// The SHA-256 of the program of `rev` for this platform.
@@ -492,43 +496,75 @@ impl Release {
         };
         format!("{ARCH}-{system}")
     }
+}
 
-    /// What `url` holds, where its SHA-256 is `pinned`.
-    fn pinned(url: &str, pinned: &Sum, env: &Env) -> Result<Program, FetchError> {
-        let program = Release::program(url, env)?;
-        let got = Sum::of(&program.0);
-        if got != *pinned {
-            return Err(FetchError::Other {
-                url: url.to_owned(),
-                got: got.to_string(),
-                pinned: pinned.to_string(),
-            });
-        }
-        Ok(program)
-    }
+/// A file at an address, as curl brings it.
+pub(crate) struct Download<'d> {
+    url: &'d str,
+    call: CurlCall,
+}
 
-    /// What `url` holds.
-    fn program(url: &str, env: &Env) -> Result<Program, FetchError> {
-        let absent = |why: String| FetchError::Absent {
-            url: url.to_owned(),
-            why,
-        };
-        let curl = CurlCall::to(url, FETCH)
-            .flag("location")
+impl Download<'_> {
+    /// That at `url`, which https alone brings, from that address and no other.
+    pub(crate) fn of(url: &str) -> Download<'_> {
+        let call = CurlCall::to(url, FETCH)
             .flag("fail")
             .text("proto", "=https")
-            .text("proto-redir", "=https")
             .number("connect-timeout", CONNECT.as_secs())
-            .number("max-filesize", LARGEST)
-            .command(CONNECT)
-            .env(env.clone());
-        let done = System::default()
-            .run(&curl)
+            .number("max-filesize", LARGEST);
+        Download { url, call }
+    }
+
+    /// The same by the curl at `program`.
+    pub(crate) fn by(self, program: &Path) -> Self {
+        Download {
+            call: self.call.by(program),
+            ..self
+        }
+    }
+
+    /// The same, also from where the address leads on to.
+    fn redirected(self) -> Self {
+        let call = self.call.flag("location").text("proto-redir", "=https");
+        Download { call, ..self }
+    }
+
+    /// What it holds, brought in `env` by `runner`.
+    fn bytes(
+        &self,
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<u8>, FetchError> {
+        let absent = |why: String| FetchError::Absent {
+            url: self.url.to_owned(),
+            why,
+        };
+        let done = runner
+            .run(&self.call.command(CONNECT).env(env.clone()))
             .map_err(|e| absent(e.to_string()))?;
         if !done.succeeded() {
             return Err(absent(done.said()));
         }
-        Ok(Program(done.stdout))
+        Ok(done.stdout)
+    }
+
+    /// The same, where its SHA-256 is `pinned`.
+    pub(crate) fn pinned(
+        &self,
+        pinned: &str,
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<u8>, FetchError> {
+        let bytes = self.bytes(env, runner)?;
+        let got = Sum::of(&bytes).to_string();
+        match got == pinned {
+            true => Ok(bytes),
+            false => Err(FetchError::Other {
+                url: self.url.to_owned(),
+                got,
+                pinned: pinned.to_owned(),
+            }),
+        }
     }
 }
 

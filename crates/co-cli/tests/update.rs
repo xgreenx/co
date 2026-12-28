@@ -768,7 +768,6 @@ impl Checkout {
         PathBuf::from(named.trim_end())
     }
 
-    /// Runs an update with `vars` set over the checkout's environment.
     /// Lays a compiler in a folder of its own, and settings of cargo's above the checkout. The file it gives gets a line from
     /// each cargo and rustc of rustup's that starts, though they stand first on PATH, and from a cargo that finds the
     /// settings.
@@ -813,6 +812,7 @@ impl Checkout {
         marks
     }
 
+    /// Runs an update with `vars` set over the checkout's environment.
     fn update(&self, vars: &[(&str, &str)]) -> Ran {
         self.update_told(vars, false, 0)
     }
