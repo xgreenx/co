@@ -136,7 +136,7 @@ fn an_archive_of_another_sha_256_is_not_laid() -> Outcome {
     let server = Server::open()?;
     let toolchains = server.toolchains("0".repeat(64));
     let why = toolchains.laid(&server).expect_err("another archive");
-    assert!(matches!(why, ToolchainError::Other { .. }), "{why}");
+    assert!(matches!(why, ToolchainError::Fetch(_)), "{why}");
     let half = format!("{}.half", Compiler::SERVES.version());
     assert_eq!(server.lies("")?, [half.as_str(), "lock"]);
     assert!(server.lies(&half)?.is_empty());
@@ -179,8 +179,8 @@ fn two_at_once_lay_one_compiler() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave rustup's folder on `PATH`; put the compiler behind the caller's folders; or keep a wrapper or a home of
-/// cargo's that the caller names.
+/// Breaks: leave rustup's folder on `PATH`; put the compiler behind the caller's folders; or keep a wrapper, flags or a
+/// home of cargo's that the caller names.
 #[test]
 fn what_it_starts_finds_this_compiler_alone() -> Outcome {
     let server = Server::open()?;
@@ -192,6 +192,8 @@ fn what_it_starts_finds_this_compiler_alone() -> Outcome {
         ("RUSTC", "/opt/rustc"),
         ("RUSTC_WRAPPER", "/opt/wrapper"),
         ("RUSTUP_TOOLCHAIN", "nightly"),
+        ("RUSTFLAGS", "-C linker=/opt/linker"),
+        ("RUSTDOCFLAGS", "-C linker=/opt/linker"),
     ];
     let env = Env(given
         .map(|(name, value)| (name.into(), value.into()))

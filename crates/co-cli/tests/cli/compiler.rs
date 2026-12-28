@@ -1250,8 +1250,8 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
     Ok(())
 }
 
-/// The compiler that reads the code lies in a folder of its own. Break: ask rustup where it lies, or start a cargo by its
-/// name.
+/// The compiler that reads the code lies in a folder of its own, also where another one stands first on `PATH`. Breaks: ask
+/// rustup where it lies, or look a program of it up by its name.
 #[cfg(target_os = "macos")]
 #[test]
 fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
@@ -1294,7 +1294,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
     let mut env = Env::current();
     let path = env.0.remove(OsStr::new("PATH")).unwrap_or_default();
     let path = env::join_paths([rustups].into_iter().chain(env::split_paths(&path)))?;
-    env.0.insert("PATH".into(), path);
+    env.0.insert("PATH".into(), path.clone());
     env.0
         .insert("HOME".into(), world.path().join("home").into());
     env.0.insert("CO_CLIPPY".into(), TESTED.into());
@@ -1307,6 +1307,20 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
     let at = (Place::Main, Pace::AtLeisure);
     let index = compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
     assert_eq!(index.commit(), &commit);
+    let made = world.path().canonicalize()?.join("made");
+    fs::create_dir(&made)?;
+    let make = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["callers", "make"])
+        .arg(&made)
+        .arg(commit.as_str())
+        .arg(made.with_extension("came"))
+        .args(["--toolchain", sysroot.trim()])
+        .env("PATH", path)
+        .env("CO_CLIPPY", TESTED)
+        .current_dir(&clone)
+        .status()?;
+    assert!(make.success());
+    assert!(made.with_extension("index").exists());
     assert!(!marks.exists(), "{}", fs::read_to_string(&marks)?);
     Ok(())
 }

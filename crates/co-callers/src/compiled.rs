@@ -378,7 +378,8 @@ pub struct Build<'b> {
     pub clippy: &'b Path,
     /// The compiler that it is of.
     pub compiler: Compiler,
-    /// The folder of that compiler, by its path without links; without it rustup says where it lies.
+    /// The folder of that compiler, by its path without links, so that no program is looked up by its name to find it. Without
+    /// it rustup is asked, by the rustc that `PATH` names.
     pub toolchain: Option<&'b Path>,
     /// The folder of the programs that read scripts, as [`crate::ScriptPrograms::place`] tells it.
     pub typescript: &'b Path,

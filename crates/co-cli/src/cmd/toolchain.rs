@@ -2,7 +2,10 @@
 //! the Rust project, each taken by its SHA-256.
 
 use std::{
-    ffi::OsString,
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fs,
     io,
     path::{
@@ -13,7 +16,6 @@ use std::{
 };
 
 use co_callers::Compiler;
-use co_command::curl::CurlCall;
 use co_core::{
     Command,
     CommandRunner,
@@ -26,20 +28,15 @@ use co_run::{
     WithoutToolchain as _,
 };
 use co_sys::FileLock;
-use sha2::{
-    Digest as _,
-    Sha256,
-};
 use thiserror::Error;
 
-/// How long the server has to take the connection.
-const CONNECT: Duration = Duration::from_secs(30);
-/// How long the fetch of one archive may take.
-const FETCH: Duration = Duration::from_secs(10 * 60);
+use super::update::fetch::{
+    Download,
+    FetchError,
+};
+
 /// How long the unpacking of one may take.
 const UNPACK: Duration = Duration::from_secs(5 * 60);
-/// The most bytes that an archive has.
-const LARGEST: u64 = 500_000_000;
 /// The programs of the system that bring one.
 const CURL: &str = "/usr/bin/curl";
 const TAR: &str = "/usr/bin/tar";
@@ -81,19 +78,12 @@ const V1_100_1: [Archive; 5] = [
 /// Why the compiler is not there.
 #[derive(Debug, Error)]
 pub enum ToolchainError {
-    /// An archive did not come, or did not unpack.
+    /// An archive did not come, or another file came.
+    #[error("the compiler was not laid: {0}")]
+    Fetch(#[from] FetchError),
+    /// An archive did not unpack.
     #[error("the compiler was not laid: {0}")]
     Run(#[from] RunError),
-    /// Another file came.
-    #[error("the compiler was not laid: {url} has the SHA-256 {got}, not {named}")]
-    Other {
-        /// Its address.
-        url: &'static str,
-        /// The SHA-256 of what came.
-        got: String,
-        /// The one that this program names.
-        named: &'static str,
-    },
     /// A file or folder did not read, write or go.
     #[error("the compiler was not laid: {}: {source}", path.display())]
     Io {
@@ -128,7 +118,7 @@ impl OwnToolchains {
     pub fn of(builds: &Path) -> Option<OwnToolchains> {
         cfg!(all(target_os = "macos", target_arch = "aarch64")).then(|| OwnToolchains {
             folder: builds.join("toolchains"),
-            archives: &V1_100_1,
+            archives: Archive::parts(Compiler::SERVES),
         })
     }
 
@@ -162,28 +152,24 @@ impl OwnToolchains {
 }
 
 impl Archive {
+    /// The parts of `compiler`.
+    const fn parts(compiler: Compiler) -> &'static [Archive] {
+        match compiler {
+            Compiler::V1_100_1 => &V1_100_1,
+        }
+    }
+
     /// Fetches it and unpacks its files into `root`, once its SHA-256 is the one named here.
     fn unpack(
         &self,
         root: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<(), ToolchainError> {
-        let fetch = CurlCall::to(self.url, FETCH)
-            .by(Path::new(CURL))
-            .flag("fail")
-            .text("proto", "=https")
-            .number("connect-timeout", CONNECT.as_secs())
-            .number("max-filesize", LARGEST)
-            .command(CONNECT);
-        let bytes = runner.run(&fetch)?.checked()?.stdout;
-        let got = hex::encode(Sha256::digest(&bytes));
-        if got != self.sha256 {
-            return Err(ToolchainError::Other {
-                url: self.url,
-                got,
-                named: self.sha256,
-            });
-        }
+        let bytes = Download::of(self.url).by(Path::new(CURL)).pinned(
+            self.sha256,
+            &Env::current(),
+            runner,
+        )?;
         let file = root.with_extension("tar.xz");
         fs::write(&file, bytes).map_err(io_at(&file))?;
         // Below the archive's own folder and the part's lie the files; beside the part's lies an installer, which stays out.
@@ -217,6 +203,9 @@ impl OwnToolchain {
     pub fn env(&self, env: Env) -> Env {
         let bin = self.root.join("bin");
         let mut env = env.with_compiler(&bin).without_toolchain();
+        for flags in ["RUSTFLAGS", "RUSTDOCFLAGS"] {
+            env.0.remove(OsStr::new(flags));
+        }
         for (name, path) in [
             ("CARGO_HOME", self.home.clone()),
             ("RUSTC", bin.join("rustc")),
