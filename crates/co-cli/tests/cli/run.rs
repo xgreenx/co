@@ -79,7 +79,7 @@ const AT: &str = "2026-12-17T10:00:00+00:00";
 const FULL: u64 = 1_000_000_000;
 
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
-struct Case {
+pub(crate) struct Case {
     folder: TaskFolder,
     home: TempDir,
     program: PathBuf,
@@ -123,7 +123,7 @@ impl Case {
     }
 
     /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.
-    fn scripted(setting: &str) -> (Renamed, Case) {
+    pub(crate) fn scripted(setting: &str) -> (Renamed, Case) {
         let company = Renamed::open().expect("a company");
         let lanes = company.at("build/lanes.toml");
         let settings = fs::read_to_string(&lanes).expect("the settings");
@@ -208,7 +208,7 @@ impl Case {
         assert!(passed, "{listed}");
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.home.path().join(name)
     }
 
@@ -281,7 +281,7 @@ impl Case {
 
     /// `co` as the member `name` starts it in `folder`, with the stand-ins of `builds` and then the programs of `bin`
     /// before the machine's PATH.
-    fn co(&self, folder: &Path, name: &str) -> Command {
+    pub(crate) fn co(&self, folder: &Path, name: &str) -> Command {
         let path = std::env::var("PATH").expect("a PATH");
         let mut command = Command::new(&self.program);
         command
@@ -380,7 +380,7 @@ impl Case {
             .expect("the stand-in gh");
     }
 
-    fn journal(&self) -> String {
+    pub(crate) fn journal(&self) -> String {
         fs::read_to_string(self.path("journal")).unwrap_or_default()
     }
 

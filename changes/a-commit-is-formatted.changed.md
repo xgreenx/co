@@ -1,0 +1,1 @@
+- **`git commit` formats the Rust files it takes** where `format` in `lanes.toml` names the toolchain. A file with changes that are not staged is formatted as the commit holds it, and the folder keeps its own. `--no-verify` leaves the format out.

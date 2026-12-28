@@ -89,6 +89,7 @@ use crate::{
     },
 };
 
+mod format;
 mod git;
 mod push_stop;
 
