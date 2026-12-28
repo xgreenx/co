@@ -12,7 +12,10 @@ use co_core::{
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::machine::Machine;
+use crate::{
+    disk::NoSize,
+    machine::Machine,
+};
 
 /// How long a look may take.
 pub(crate) const LOOK: Duration = Duration::from_secs(30);
@@ -71,6 +74,9 @@ pub enum DockerError {
     /// Its answer does not read.
     #[error("Docker's answer does not read: {0}")]
     Unread(#[from] serde_json::Error),
+    /// A size in it does not.
+    #[error("Docker's answer does not read: {0}")]
+    Unsized(#[from] NoSize),
 }
 
 /// A container, as `docker inspect` prints it.

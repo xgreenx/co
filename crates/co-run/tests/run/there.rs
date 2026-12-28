@@ -48,7 +48,7 @@ use super::{
     },
 };
 
-const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
+pub(crate) const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
 const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 
 impl Bench {
@@ -64,12 +64,12 @@ impl Bench {
 }
 
 /// The line and the exit code by which a job ends with `code`.
-fn ends(code: i32) -> String {
+pub(crate) fn ends(code: i32) -> String {
     format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
 }
 
 /// A run whose call is a script.
-trait SentBy {
+pub(crate) trait SentBy {
     /// Adds `what`, sent by a call that is this shell script.
     fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64>;
 }

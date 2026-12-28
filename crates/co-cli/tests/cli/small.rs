@@ -463,6 +463,7 @@ impl Office {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Quiet),
             lints: Box::new(Quiet),
+            tests: Box::new(Untold),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
         }

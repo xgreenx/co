@@ -177,7 +177,7 @@ impl Desk {
             questions: &self.questions,
             stages: &&self.stages,
         };
-        Ok(fresh.due(self.store().as_ref(), tells, 8, Path::new("/work"))?)
+        Ok(fresh.due(self.store().as_ref(), tells, (8, None), Path::new("/work"))?)
     }
 
     /// The members whose conversation is over, each with by what.
@@ -282,6 +282,8 @@ fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
     let seen = LookEnded {
         row: "A".to_owned(),
         found: Found::Works("the page shows both rows".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     desk.write_as("dev-two", seen)?;
     assert_eq!(desk.awaiting()?, []);
@@ -342,7 +344,9 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     )?;
     let begins = || -> Outcome<Vec<String>> {
         let roster = Roster::of(desk.store())?;
-        let due = desk.co("dev-row").due_fresh(&roster, Path::new("/work"))?;
+        let due = desk
+            .co("dev-row")
+            .due_fresh(&roster, Path::new("/work"), None)?;
         Ok(due
             .into_values()
             .map(|due| match due.over {
@@ -581,9 +585,19 @@ fn a_note_older_than_what_the_member_wrote_since_is_asked_for_anew() -> Outcome 
             .write(true)
             .open(&note)?
             .set_modified(written)?;
-        let due = desk
-            .co("dev-row")
-            .due_fresh(&Roster::of(desk.store())?, work.path())?;
+        let due = desk.co("dev-row").due_fresh(
+            &Roster::of(desk.store())?,
+            work.path(),
+            None,
+        )?;
+        for (session, count) in due.keys().map(|one| (&**one, 1)).chain([("nobody", 0)]) {
+            let alone = desk.co("dev-row").due_fresh(
+                &Roster::of(desk.store())?,
+                work.path(),
+                Some(session),
+            )?;
+            assert_eq!(alone.len(), count, "{session}");
+        }
         Ok(due.values().map(Due::noted).collect())
     };
     assert_eq!(noted(&desk, 5)?, [true]);

@@ -28,11 +28,14 @@ use co_run::{
     GRACE,
     InTurn,
     Lane,
+    OfPush,
     Out,
     PickedTests,
     Place,
     Runs,
     SlowServer,
+    Target,
+    Trial,
     USUAL_BACK,
     What,
 };
@@ -125,6 +128,7 @@ impl Case {
             part: None,
             in_turn: None,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
             github: None,
@@ -277,6 +281,58 @@ fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() 
     assert_eq!(case.told(), texts(&[(3, UNCOUNTED), (4, UNCOUNTED)]));
     assert_eq!(case.told(), []);
     drop(other);
+}
+
+/// Breaks: tell of each check beside the push that waits for it; keep the end of a push, or of another run, until the last of
+/// them; or stay silent where the process of a push dies.
+#[test]
+fn a_push_tells_its_own_end_and_none_of_its_checks() {
+    let case = Case::new();
+    let sends = || {
+        OfPush::Sends(Target {
+            remote: "https://github.com/ada/engine.git".to_owned(),
+            refs: ["refs/heads/lights".to_owned()].into(),
+        })
+    };
+    let add = |push: OfPush| {
+        let what = What {
+            push: Some(push),
+            ..Case::what(ADA, &["cargo", "test"])
+        };
+        case.runs.add(what, now()).expect("a place")
+    };
+    let push = add(sends());
+    let [failed, passed] = [(); 2].map(|()| add(OfPush::Checks(push.id())));
+    let own = case.add(ADA);
+    assert_eq!(case.told(), []);
+    let id = own.id();
+    case.end(own, End::Passed);
+    assert_eq!(case.told(), case.notice(id, UNCOUNTED));
+    case.end(failed, End::Failed(Some(101)));
+    case.end(passed, End::Passed);
+    assert_eq!(case.told(), []);
+    let entry = push.entry().clone();
+    let file = case.folder.path().join(format!("{}.json", entry.id));
+    let said = Entry {
+        ended: Some("2026-12-17T23:59:00+00:00".parse().expect("a moment")),
+        end: Some(End::Failed(None)),
+        tells: Some("**Not pushed.**".to_owned()),
+        ..entry
+    };
+    let own = case.add(ADA);
+    fs::write(file, serde_json::to_string(&said).expect("a document")).expect("its file");
+    case.runs.leaves(push);
+    let to = "local_ada".to_owned();
+    assert_eq!(case.told(), [(to, "**Not pushed.**".to_owned())]);
+    drop(own);
+    let dies = add(sends());
+    case.told();
+    case.runs.leaves(dies);
+    let told = case.told();
+    let lost = told
+        .iter()
+        .any(|(_, text)| text.contains("**Nothing was pushed:** its run 6 died"));
+    assert!(lost, "{told:?}");
 }
 
 /// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
@@ -868,6 +924,33 @@ fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
     case.build = Build::at(build.path());
     let text = case.told_of(what, log, End::Passed);
     assert!(text.contains("run `co pr link` again"), "{text}");
+}
+
+/// Breaks: leave the author to look for the answer in the output; or give a table where the tests failed on the change as
+/// it is.
+#[test]
+fn a_run_of_trials_tells_what_fell_for_each() {
+    let case = Case::new();
+    let trials = ["it stops", "it goes"].map(|name| Trial {
+        name: name.to_owned(),
+        tree: "a".repeat(40).parse().expect("a tree"),
+        tests: [name.replace(' ', "_")].into(),
+    });
+    let what = What {
+        picked: PickedTests::trying(trials.into(), 9),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let log = "test result: ok. 2 passed; 0 failed; 0 ignored\ntrials: 2\n1 fell it_stops\n2 held 0\n";
+    let text = case.told_of(what.clone(), log, End::Failed(Some(1)));
+    let table = "| Taken out | What fell |\n> |---|---|\n> | it stops | `it_stops` fell |\n> | it goes | no test fell |";
+    assert!(text.replace("\n|", "\n> |").contains(table), "{text}");
+    let log =
+        "test it_goes ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n";
+    let text = case.told_of(what, log, End::Failed(Some(100)));
+    assert!(
+        !text.contains("Taken out") && text.contains("it_goes"),
+        "{text}"
+    );
 }
 
 /// Break: let the end of a member's run ride along until a run is over that the member does not wait for.

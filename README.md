@@ -180,7 +180,7 @@ Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-
 
 A change goes the same way in the company and in each project. The developer takes the first task's row with `co take T-0001 First`. Then `co change open T-0001 --body-file <what it changes and why>` on the change's branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
 
-**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`.
+**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
 
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.
 
@@ -412,6 +412,8 @@ bin/co staff hire <its session id> reviewer --name rev-1
 ### Build server
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them.
+
+A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
 ### Page
 

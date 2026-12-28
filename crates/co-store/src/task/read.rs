@@ -266,6 +266,11 @@ pub trait Tasks {
 
     /// The task its log folds to.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
+        self.load_log(task_id)
+    }
+
+    /// The same, by a read of the whole log.
+    fn load_log(&self, task_id: &str) -> Result<Task, LoadError> {
         let files = self.log(self.spelt(task_id)?)?;
         if files.is_empty() {
             return Err(self.no_task(task_id));
@@ -281,11 +286,23 @@ pub trait Tasks {
 
     /// The task that `events`, the log of `task_id`, fold to.
     fn fold(&self, task_id: &str, events: Vec<Arc<Event>>) -> Result<Task, LoadError> {
-        Task::fold(task_id, events).map_err(|source| LoadError::Fold {
+        Task::fold(task_id, events).map_err(|source| self.unfolded(task_id, source))
+    }
+
+    /// `task` with `events`, the next ones of its log.
+    fn grown(&self, task: Task, events: Vec<Arc<Event>>) -> Result<Task, LoadError> {
+        let id = task.id.clone();
+        task.grown(events)
+            .map_err(|source| self.unfolded(&id, source))
+    }
+
+    /// That the log of `task_id` folds to no task.
+    fn unfolded(&self, task_id: &str, source: TaskError) -> LoadError {
+        LoadError::Fold {
             place: self.place(),
             path: format!("{task_id}/{CURRENT}"),
             source,
-        })
+        }
     }
 
     /// Every task folder's task, in id order, and why each one that does not load does not.

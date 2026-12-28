@@ -21,6 +21,16 @@ nextest() {
   tar -xzf /tmp/nextest.tar.gz -C "$HOME/.cargo/bin" cargo-nextest
 }
 
+recorder() { # installs co-recorder, which records what each test of a Rust repository runs, and nextest, which that starts
+  nextest
+  git init -q /tmp/co
+  git -C /tmp/co fetch -q --depth 1 https://github.com/xgreenx/co 5249c0979f20d7406636cba193df637123543e95
+  git -C /tmp/co checkout -q FETCH_HEAD
+  # By the compiler that its own rust-toolchain.toml names; the default stays the repository's.
+  (cd /tmp/co && rust && cargo install --locked --path crates/co-recorder)
+  rm -rf /tmp/co
+}
+
 node_js() { # node_js <version> <sha256>
   fetch "https://nodejs.org/dist/v$1/node-v$1-linux-x64.tar.xz" "$2" /tmp/node.tar.xz
   mkdir "$HOME/node"

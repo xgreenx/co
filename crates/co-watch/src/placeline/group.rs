@@ -1,6 +1,6 @@
 //! The finished changes that go together into one request while they wait for a place: those that [`Piece::together`] lets, that
 //! share no file and none of which waits for another. One of them opens the request, the others put their commits
-//! into it, and the place goes to that request. A change stays by itself only by a team lead's word.
+//! into it, and the place goes to that request. A change stays by itself only by a team lead's word, and a version always.
 
 use std::collections::HashMap;
 
@@ -100,15 +100,20 @@ impl Finished {
             rows: self.rows.clone(),
             lines: self.lines,
             workflow: Piece::has_workflow(&self.files),
-            alone: self.mends.is_some() || self.apart.is_some(),
+            alone: self.is_by_itself(),
         }
+    }
+
+    /// Whether it goes in by itself: by a team lead's word, as a version, or as what mends the red main branch.
+    fn is_by_itself(&self) -> bool {
+        self.version || self.mends.is_some() || self.apart.is_some()
     }
 
     /// Whether it can take others in: a request, or a branch whose author opens one next. One whose place ran out holds no
     /// others up.
     fn can_open(&self) -> bool {
         let opens = self.works.is_none() || self.own.is_some() && !self.ran_out;
-        opens && self.apart.is_none() && self.mends.is_none()
+        opens && !self.is_by_itself()
     }
 
     /// Whether it may go in with another: nothing else than its turn holds it, and what it changes is known.
@@ -171,7 +176,7 @@ impl Finished {
                 continue;
             };
             let first = at.min(with);
-            // One that takes others in already as a draft needs nothing opened, and one that says it stands alone takes none.
+            // One that takes others in already as a draft needs nothing opened, and one that says it mends the main branch takes none.
             let opens = [first, at.max(with)]
                 .into_iter()
                 .min_by_key(|&place| (line[place].alone, line[place].own.is_none()))
@@ -210,7 +215,7 @@ impl Finished {
             if one.repo != *repo {
                 continue;
             }
-            let stays = one.apart.is_none() && one.mends.is_none();
+            let stays = !one.is_by_itself();
             if let Some(together) = one
                 .together
                 .take_if(|together| !stays || !openers.contains(&together.into))
@@ -323,7 +328,8 @@ impl Finished {
         };
         let alone = match self.alone {
             true => {
-                "\n- Take the line `Alone:` out of its text: a request that has one takes nothing in."
+                "\n- Take the line `Mends:` out of its text, since it mends no red run now: a request that has one takes \
+                 nothing in."
             }
             false => "",
         };
