@@ -301,6 +301,11 @@ impl Target {
 }
 
 impl Piece {
+    /// Whether it is a function or a method.
+    pub(crate) fn is_function(&self) -> bool {
+        self.name.ends_with("().")
+    }
+
     /// The name of a test, as its program calls it: `shims::a_link_stands`.
     pub(crate) fn called(&self) -> String {
         let place = self.name.split_once(' ').map_or("", |(_, place)| place);
