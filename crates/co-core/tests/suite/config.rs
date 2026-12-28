@@ -405,8 +405,13 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         ),
         (
             "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"*\"\nfolder = \"api\"\nrun = \"make test\"\n\n[gate.release]",
+            "asks for every test, so it names no folder, no globs and no run",
+        ),
+        (
+            "[gate.release]",
             "[[gate.merge.tested]]\nrepo = \"*\"\nglobs = [\"src/**\"]\nrun = \"make test\"\n\n[gate.release]",
-            "asks for every test, so it names no globs and no run",
+            "asks for every test, so it names no folder, no globs and no run",
         ),
         (
             "[gate.release]",

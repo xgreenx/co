@@ -3,6 +3,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
     },
@@ -223,6 +224,27 @@ impl fmt::Display for Moved {
                 f.write_str("a run or a question of yours")
             }
         }
+    }
+}
+
+/// `turn.each_moves`: what moves the rows of each standing member on beside its own work.
+pub struct EachMovesRoute;
+
+impl Route for EachMovesRoute {
+    const NAME: &'static str = "turn.each_moves";
+    type Ask = ();
+    type Answer = EachMoves;
+    const WRITES: bool = false;
+}
+
+/// What moves the rows of the members on, by session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EachMoves(pub BTreeMap<String, Moves>);
+
+impl EachMoves {
+    /// That of `member`; nothing where none is told.
+    pub fn of(&self, member: &Member) -> Moves {
+        self.0.get(&member.session).cloned().unwrap_or_default()
     }
 }
 

@@ -766,6 +766,11 @@ impl Roster {
         &self.members
     }
 
+    /// Whether one member is the whole staff, whom no other can review.
+    pub fn is_of_one(&self) -> bool {
+        self.members.len() == 1
+    }
+
     /// The standing members as review seats fall to them, in the order hired, `limits` keeping each from the seats it
     /// never takes; none of a member put to rest.
     pub fn seating(&self, limits: &StaffLimits) -> Seating {

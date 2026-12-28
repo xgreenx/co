@@ -10,7 +10,6 @@ use co_core::{
     Build,
     Clock,
     MemberName,
-    Pid,
     ProcessStart,
     Refusal,
     Whole as _,
@@ -32,13 +31,16 @@ use co_store::{
     },
     store::Store,
 };
-use co_sys::Process;
 use serde::{
     Deserialize,
     Serialize,
 };
 use serde_json::value::RawValue;
 
+use super::own_terminal::{
+    NotOwn,
+    OwnTerminal,
+};
 use crate::cmd::{
     hook::shelltoml::ShellToml,
     staff::HIRE,
@@ -84,7 +86,16 @@ pub struct Starts {
 
 impl Starts {
     fn start(&self, caller: &Caller, start: Start) -> Result<MemberName, Refusal> {
-        let program = self.program(caller)?;
+        // A member's own would be a second member, who approves the work of the first.
+        let OwnTerminal(program) =
+            OwnTerminal::of(caller, &self.callers).map_err(|why| {
+                Refusal::new(match why {
+                    NotOwn::Member => {
+                        "a member starts no other member: run `co start` in a terminal of your own".to_owned()
+                    }
+                    why => format!("{why}: run `co start` in a terminal of your own"),
+                })
+            })?;
         let Start { role, name } = start;
         let one = self.one.lock().whole();
         let name = match name {
@@ -137,30 +148,6 @@ impl Starts {
         self.started.running(name).map_err(|error| {
             Refusal::new(format!("it is not known whether {name} runs: {error}"))
         })
-    }
-
-    /// The process that asks. A member's own has none: it would be a second member, who approves the work of the first.
-    fn program(&self, caller: &Caller) -> Result<ProcessStart, Refusal> {
-        let chain = Pid(caller.pid).ancestors();
-        let sandboxed = Process(caller.pid).sandboxed();
-        // Looked at last: a pid that another process took since the connect holds another version.
-        let same = Process(caller.pid).version() == Some(caller.pid_version);
-        let program = chain
-            .first()
-            .filter(|_| same)
-            .ok_or_else(|| Refusal::new("the asking process ended: start it again"))?;
-        if self.callers.session(&chain).is_some() {
-            return Err(Refusal::new(
-                "a member starts no other member: run `co start` in a terminal of your own",
-            ));
-        }
-        // It tells a member's program that left its parents behind.
-        if sandboxed {
-            return Err(Refusal::new(
-                "a sandbox of macOS holds this program, as the lock does a member's: run `co start` in a terminal of your own",
-            ));
-        }
-        Ok(program.start())
     }
 
     /// Refuses a role that the company's lock leaves out: a program outside it would hold that role's rights.

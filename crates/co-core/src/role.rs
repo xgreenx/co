@@ -71,6 +71,12 @@ impl RoleKey {
     pub fn is_in(&self, group: &[String]) -> bool {
         group.contains(&self.0)
     }
+
+    /// Whether a verdict in it counts for the review group `group`: it is one of the group, or the owner's, who speaks for
+    /// each.
+    pub fn meets(&self, group: &[String]) -> bool {
+        self.0 == OWNER_WORD || self.is_in(group)
+    }
 }
 
 impl From<&str> for RoleKey {

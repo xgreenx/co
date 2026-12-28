@@ -117,3 +117,34 @@ fn a_clone_that_nobody_names_a_branch_for_says_what_to_do() {
     shop.git(&["remote", "remove", "origin"]);
     assert_eq!(shop.found(&[], None), Err(NotFound::NoOrigin));
 }
+
+/// Breaks: take the first of two projects that have the origin of a clone; or ask the origin where the folder of one of them
+/// decides.
+#[test]
+fn a_clone_of_an_origin_that_two_projects_have_names_both() {
+    let shop = Shop::open();
+    let place = |name: &str| Place {
+        repo: repo(&format!("this.computer/{name}")),
+        checkout: name.to_owned(),
+        main: "main".to_owned(),
+    };
+    let places = [place("lamp"), place("desk")];
+    let origin = "https://gitlab.com/ada/shop";
+    for name in ["lamp", "desk"] {
+        let folder = shop.home.path().join(name);
+        fs::create_dir(&folder).expect("a folder");
+        folder.run(&["init", "-q", "-b", "main"]);
+        folder.run(&["remote", "add", "origin", origin]);
+    }
+    shop.git(&["remote", "set-url", "origin", origin]);
+    let either = shop.found(&places, None).expect_err("one of two");
+    assert_eq!(
+        either.to_string(),
+        "this clone's origin is that of this.computer/lamp and of this.computer/desk: clone the folder of the one you mean"
+    );
+    let only = shop.found(&places[1..], None).expect("the only one");
+    assert_eq!(only.0, "this.computer/desk");
+    shop.git(&["remote", "set-url", "origin", "../desk"]);
+    let named = shop.found(&places, None).expect("by its folder");
+    assert_eq!(named.0, "this.computer/desk");
+}

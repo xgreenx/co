@@ -30,6 +30,7 @@ impl Starting<'_> {
         let store = Arc::clone(daemon.store.reading());
         let (room, build) = (Arc::clone(room), daemon.build.clone());
         let settings = daemon.settings.clone();
+        let prices = daemon.parts.prices.clone();
         self.start_live(&daemon.parts.days, move |days| {
             let (model, day) = days.clone()?;
             Some(ReadDays {
@@ -52,6 +53,7 @@ impl Starting<'_> {
                     folder: PathBuf::from("/"),
                     settings: settings.clone(),
                 },
+                prices: prices.clone(),
             })
         })
     }

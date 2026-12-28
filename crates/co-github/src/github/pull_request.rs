@@ -844,6 +844,19 @@ impl Ci {
             )
     }
 
+    /// Whether the check `name` ran at the head and passed, in the newest run of each workflow that has it. GitHub counts a
+    /// skipped one as passed; here it is not.
+    pub fn has_passed(&self, name: &str) -> bool {
+        let mut named = self.checks.iter().filter(|check| check.name == name);
+        let passed = |check: &HeadCheck| {
+            let outcome = Some(Outcome::Passed);
+            matches!(check.stands, CheckStands::Ended { outcome: told, .. } if told == outcome)
+        };
+        named
+            .next()
+            .is_some_and(|first| passed(first) && named.all(passed))
+    }
+
     /// Whether a commit status that is settled is among its checks: no event tells when it changes.
     pub fn has_status(&self) -> bool {
         let settled = |check: &HeadCheck| {

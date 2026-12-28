@@ -838,7 +838,7 @@ impl<'t> Open<'t> {
         };
         let reviews = told.iter().filter_map(|told| {
             let answers = || {
-                let of_it = last.iter().filter(|((_, role), _)| role.is_in(&told.group));
+                let of_it = last.iter().filter(|((_, role), _)| role.meets(&told.group));
                 of_it.map(|(&(member, _), &(decision, at))| (member, decision, at))
             };
             let answered = |(member, decision, at): (&str, Decision, At)| Answered {

@@ -20,6 +20,7 @@ use crate::{
     json::object,
     lines::Reader,
     mail::MessageNumber,
+    prices::Prices,
     refs::Words,
     spend::Spend,
     transcript::{
@@ -100,6 +101,17 @@ pub struct Grown {
 /// The bytes of a log read in one piece: more than its longest line.
 pub const PIECE: u64 = 64 * 1024 * 1024;
 
+/// What a log is read with.
+#[derive(Debug)]
+pub struct LogReader<'r> {
+    /// What holds the bytes of a piece.
+    pub reader: &'r mut Reader,
+    /// The bytes that one read takes, such as [`PIECE`].
+    pub piece: u64,
+    /// What the tokens cost.
+    pub prices: &'r Prices,
+}
+
 impl Cursor {
     /// A new log's cursor for a log of `kind`.
     pub fn of(kind: Kind) -> Cursor {
@@ -143,10 +155,15 @@ impl Cursor {
         }
     }
 
-    /// Reads the piece of `path` past it with `reader`, up to `piece` bytes and the line that piece ends inside (a Kimi
-    /// Code log skips a line longer than a piece), of a log `size` bytes long. A subagent's meta is read again once its
-    /// transcript is read to its end.
-    pub fn grow(&self, path: &Path, size: u64, piece: u64, reader: &mut Reader) -> Grown {
+    /// Reads the piece of `path` past it with `by`, up to the line that the piece ends inside (a Kimi Code log skips a line
+    /// longer than a piece), of a log `size` bytes long. A subagent's meta is read again once its transcript is read to
+    /// its end.
+    pub fn grow(&self, path: &Path, size: u64, by: LogReader<'_>) -> Grown {
+        let LogReader {
+            reader,
+            piece,
+            prices,
+        } = by;
         let whole = self.kind() != Kind::Wire;
         let read = reader.read(path, self.offset(), piece, whole);
         let done = read.end >= size || read.end == self.offset();
@@ -159,7 +176,7 @@ impl Cursor {
             } => {
                 let mut grown = SessionGrowth::default();
                 for line in read.each() {
-                    state.take(line, &mut grown);
+                    state.take(line, prices, &mut grown);
                 }
                 entries.extend(grown.closed.into_iter().map(Entry::Turn));
                 if !grown.sent.is_empty() {
@@ -175,7 +192,7 @@ impl Cursor {
                 read: state,
             } => {
                 for line in read.each() {
-                    state.take(line);
+                    state.take(line, prices);
                 }
                 *offset = read.end;
                 if done {
@@ -191,13 +208,17 @@ impl Cursor {
             } => {
                 let mut closed = Vec::new();
                 for line in read.each() {
-                    state.take(line, &mut closed);
+                    state.take(line, prices, &mut closed);
                 }
                 entries.extend(closed.into_iter().map(Entry::Turn));
                 *offset = read.end;
             }
             Cursor::Spends { offset } => {
-                entries.extend(read.each().filter_map(Spend::of).map(Entry::Spend));
+                entries.extend(
+                    read.each()
+                        .filter_map(|line| Spend::of(line, prices))
+                        .map(Entry::Spend),
+                );
                 *offset = read.end;
             }
             Cursor::Jobs { offset } => {

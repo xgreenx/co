@@ -181,6 +181,23 @@ impl Node {
         })
     }
 
+    /// Whether something in it reads the word of the block, by either name.
+    pub(crate) fn reads_word(&self) -> bool {
+        let is_word = |name: &str| matches!(name, "prevrandao" | "difficulty");
+        self.within().any(|node| match node.kind.as_str() {
+            "MemberAccess" => {
+                let on = node.at(Role::Expression);
+                is_word(&node.member)
+                    && on.is_some_and(|on| on.kind_of_type == "t_magic_block")
+            }
+            "YulFunctionCall" => {
+                let called = node.at(Role::FunctionName);
+                called.is_some_and(|called| is_word(&called.name))
+            }
+            _ => false,
+        })
+    }
+
     /// Whether somebody outside may call it.
     pub(crate) fn is_open(&self) -> bool {
         matches!(self.visibility.as_str(), "external" | "public")

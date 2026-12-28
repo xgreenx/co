@@ -1,6 +1,12 @@
 //! The commands that run every test of a repository, read from what a commit holds: nobody has to name them.
 
-use std::path::Path;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::Path,
+};
 
 use co_core::RunError;
 use serde::Deserialize;
@@ -17,8 +23,10 @@ const PACKAGE: &str = "package.json";
 const CARGO: &str = "cargo test --workspace";
 /// Runs every test of a project of Foundry.
 const FORGE: &str = "forge test";
+/// The folder of the packages that a project installs.
+const INSTALLED: &str = "node_modules";
 /// The folders whose packages are libraries, or files of a test.
-const BESIDE: [&str; 4] = ["node_modules", "test", "tests", "vendor"];
+const BESIDE: [&str; 4] = [INSTALLED, "test", "tests", "vendor"];
 /// The folder of a project of Foundry that holds its libraries.
 const LIBRARIES: &str = "lib/";
 /// The lock file of each program that starts a package's scripts, and how it starts the tests.
@@ -32,6 +40,31 @@ const RUNNERS: [(&str, &str); 4] = [
 const NPM: &str = "npm test";
 /// What the script says that `npm init` writes in place of tests.
 const PLACEHOLDER: &str = "no test specified";
+
+/// The files that describe a project whose tests nobody runs by one known command, each with its language.
+const UNKNOWN: [(&str, &str); 10] = [
+    ("pyproject.toml", "Python"),
+    ("setup.py", "Python"),
+    ("requirements.txt", "Python"),
+    ("go.mod", "Go"),
+    ("Gemfile", "Ruby"),
+    ("pom.xml", "Java"),
+    ("build.gradle", "Java"),
+    ("build.gradle.kts", "Java"),
+    ("mix.exs", "Elixir"),
+    ("composer.json", "PHP"),
+];
+
+/// The projects of a commit, by how their tests run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoundTests {
+    /// The commands that are known.
+    pub own: Vec<OwnTests>,
+    /// The folders of the projects that have none, as [`OwnTests::folder`] has one, each with the file that describes it.
+    pub unknown: BTreeMap<String, String>,
+    /// The folders of the projects below one of tests or of what others wrote.
+    pub beside: BTreeSet<String>,
+}
 
 /// A command that runs every test of one project in a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,29 +111,33 @@ impl Package {
 }
 
 impl OwnTests {
-    /// Those of the commit of `files`; none where it holds no project whose tests are known.
-    pub fn of(files: &Files<'_>) -> Result<Vec<OwnTests>, OwnTestsError> {
+    /// Those of the commit of `files`.
+    pub fn of(files: &Files<'_>) -> Result<FoundTests, OwnTestsError> {
         let paths = files.paths()?;
         let mut own = Vec::new();
         let contracts = Project::of_foundry(&paths);
-        let is_own = |folder: &str| {
-            let is_library = |project: &&str| {
+        let is_library = |folder: &str| {
+            contracts.iter().any(|project| {
                 let within = folder.strip_prefix(*project);
                 within.is_some_and(|within| within.starts_with(LIBRARIES))
-            };
-            !folder.split('/').any(|part| BESIDE.contains(&part))
-                && !contracts.iter().any(is_library)
+            })
         };
+        let has_part = |folder: &str, parts: &[&str]| {
+            folder.split('/').any(|part| parts.contains(&part))
+        };
+        let is_own = |folder: &str| !has_part(folder, &BESIDE) && !is_library(folder);
+        let mut beside = BTreeSet::new();
         if let Ok(rust) = Workspaces::among(&paths) {
-            let folders = rust.each.into_iter().map(|root| root.folder);
-            own.extend(
-                folders
-                    .filter(|folder| is_own(folder))
-                    .map(|folder| OwnTests {
-                        folder,
+            for root in rust.each {
+                if is_own(&root.folder) {
+                    own.push(OwnTests {
+                        folder: root.folder,
                         command: CARGO.to_owned(),
-                    }),
-            );
+                    });
+                } else {
+                    beside.insert(root.folder);
+                }
+            }
         }
         own.extend(contracts.iter().map(|folder| OwnTests {
             folder: (*folder).to_owned(),
@@ -137,7 +174,48 @@ impl OwnTests {
             folder: folder.to_owned(),
             command: OwnTests::runner(folder, &paths).to_owned(),
         }));
-        Ok(own)
+        let mut unknown = BTreeMap::new();
+        for path in &paths {
+            let at = path.rfind('/').map_or(0, |at| at + 1);
+            let (folder, name) = path.split_at(at);
+            let language = UNKNOWN.iter().find(|(file, _)| *file == name);
+            match language {
+                Some((_, language)) if is_own(folder) => {
+                    unknown.insert((*language, folder.to_owned()), name.to_owned());
+                }
+                None if name != PACKAGE => {}
+                _ => {
+                    beside.insert(folder.to_owned());
+                }
+            }
+        }
+        beside.retain(|folder| {
+            has_part(folder, &BESIDE)
+                && !has_part(folder, &[INSTALLED])
+                && !is_library(folder)
+        });
+        let mut above: BTreeMap<&str, Option<String>> = BTreeMap::new();
+        unknown.retain(|(language, folder), _| {
+            OwnTests::is_top(folder, above.entry(*language).or_default())
+        });
+        let unknown = unknown.into_iter();
+        let unknown = unknown.map(|((_, folder), file)| (folder, file)).collect();
+        let mut above = None;
+        beside.retain(|folder| OwnTests::is_top(folder, &mut above));
+        Ok(FoundTests {
+            own,
+            unknown,
+            beside,
+        })
+    }
+
+    /// Whether `folder` lies below no earlier one; `last` is the last that did. A folder comes before those below it.
+    fn is_top(folder: &str, last: &mut Option<String>) -> bool {
+        let is_below = last.as_ref().is_some_and(|top| folder.starts_with(top));
+        if !is_below {
+            *last = Some(folder.to_owned());
+        }
+        !is_below
     }
 
     /// How the tests of the package in `folder` start, by the nearest lock file in it or above it.

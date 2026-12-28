@@ -717,6 +717,7 @@ impl Pen<'_> {
             tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 
