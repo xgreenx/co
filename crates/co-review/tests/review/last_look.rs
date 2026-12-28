@@ -25,6 +25,7 @@ use co_fixtures::{
     tasks::pull,
 };
 use co_review::{
+    at_rest::Moves,
     finish::{
         Done,
         How,
@@ -284,7 +285,9 @@ fn a_row_that_does_not_work_is_listed_with_what_was_found() -> Outcome {
     let listed = |row: &str| -> Outcome<Option<String>> {
         let roster = Roster::of(desk.store())?;
         let co = desk.co("dev-3");
-        let free = co.free_rows(co.standing(&roster)?)?.to_string();
+        let free = co
+            .free_rows(co.standing(&roster)?, &Moves::default())?
+            .to_string();
         let command = format!("co take {} {row}`", desk.task);
         let line = free.lines().find(|line| line.contains(&command));
         Ok(line.map(str::to_owned))

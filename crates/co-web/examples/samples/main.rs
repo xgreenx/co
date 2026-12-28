@@ -993,6 +993,7 @@ impl Mail<'_> {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         })
     }
 }

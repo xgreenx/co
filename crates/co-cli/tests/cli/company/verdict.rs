@@ -560,6 +560,7 @@ fn a_verdict_ends_the_author_s_ask_for_it_and_no_other() {
             notice: true,
             ask: false,
             files: Vec::new(),
+            about: None,
         };
         let queue = desk.sent.1.lock().expect("the queue");
         let ids = |ids: &[&str]| -> Vec<MessageId> {

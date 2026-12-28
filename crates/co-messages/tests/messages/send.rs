@@ -366,6 +366,7 @@ impl Desk {
             kind,
             no_deadline,
             merge: None,
+            about: None,
         };
         self.send_as(&ask)
     }
@@ -580,6 +581,35 @@ fn the_same_text_unanswered_within_the_resend_window_is_the_earlier_message() {
     assert_ne!(later.id, first.id);
 }
 
+/// Breaks: leave the row out of the log, or out of what its sender waits for; or take the same text with another row for
+/// the earlier message, and the row that it names now is lost.
+#[test]
+fn an_ask_keeps_the_row_that_waits_for_its_answer() {
+    let desk = Desk::new();
+    let ask = |about: Option<&str>| {
+        let outgoing = Outgoing {
+            address: "dev-a".to_owned(),
+            text: "Which bell?".to_owned(),
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: None,
+            about: about.map(|row| row.parse().expect("a row")),
+        };
+        desk.send_as(&outgoing).expect("it goes out").id
+    };
+    let (bare, menu) = (ask(None), ask(Some("T-0001/Menu")));
+    assert_ne!(menu, bare);
+    assert_eq!(ask(Some("T-0001/Menu")), menu);
+    let sender = &desk.unread(DEV_A)[0].sender;
+    let waits = desk.room.read(|mailroom| mailroom.awaits(sender));
+    let waits: Vec<(MessageId, Option<String>)> = waits
+        .into_iter()
+        .map(|ask| (ask.id, ask.about.map(String::from)))
+        .collect();
+    let row = Some("T-0001/Menu".to_owned());
+    assert_eq!(waits, [(bare, None), (menu, row)]);
+}
+
 #[test]
 fn an_empty_text_a_credential_and_an_unknown_address_are_refused() {
     let desk = Desk::new();
@@ -610,6 +640,7 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
             kind: Kind::Ask,
             no_deadline: false,
             merge: None,
+            about: None,
         },
         from: &PANEL,
     };
@@ -821,6 +852,7 @@ fn a_send_answers_while_another_connections_handler_is_held() {
         kind: Kind::Ask,
         no_deadline: false,
         merge: None,
+        about: None,
     };
     sending
         .write_all(&line(SendRoute::NAME, outgoing))
@@ -938,6 +970,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
             unnamed: Some(vec!["cargo test".to_owned()]),
             by_itself: Some(by_itself.clone()),
         }),
+        about: None,
     }
     };
     let refused = desk.send_as(&merge(Kind::Notice));

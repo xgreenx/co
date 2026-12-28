@@ -633,6 +633,7 @@ impl Seats {
             kind,
             no_deadline: false,
             merge: None,
+            about: None,
         };
         called.answer(&asking(AUTHOR), ask)
     }

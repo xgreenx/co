@@ -458,4 +458,9 @@ impl Directory {
             .filter(move |(_, members)| members.contains(member))
             .map(|(role, _)| role.as_str())
     }
+
+    /// Whether closed tasks alone name `member`: it has work no more, and it does not stand on the staff.
+    pub fn is_past(&self, member: &str) -> bool {
+        self.names.contains_key(member) && self.held_by(member).next().is_none()
+    }
 }

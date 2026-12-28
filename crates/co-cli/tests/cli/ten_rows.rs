@@ -19,7 +19,10 @@ use std::{
 use co_cli::cmd::{
     daemon::{
         Daemon,
-        moving::Moving,
+        moving::{
+            Moving,
+            OwnMoves,
+        },
         own_runs::OwnRuns,
         pieces::Pieces,
     },
@@ -56,6 +59,10 @@ use co_fixtures::{
     },
 };
 use co_messages::{
+    answer::{
+        Answer as _,
+        Identify as _,
+    },
     envelope::{
         Outgoing,
         Recipient,
@@ -75,7 +82,10 @@ use co_messages::{
             How,
             Question,
         },
-        record::Record,
+        record::{
+            Record,
+            Sent as Logged,
+        },
         room::Room,
     },
     msg::decisions::DecisionsRoute,
@@ -92,7 +102,10 @@ use co_messages::{
     queue::Item,
 };
 use co_review::{
-    at_rest::Moves,
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     next_piece::{
         GivenPiece,
         Looking,
@@ -240,8 +253,13 @@ impl Case {
         case
     }
 
-    /// Answers the members' commands as the daemon does: a question and its answer go into `room`, which the duty reads.
+    /// Answers the members' commands as the daemon does: a question and its answer go into `room`, which the duty reads. Of
+    /// what goes on beside its own work, each caller hears dev-1's.
     fn serve(&self, room: Arc<Room>) {
+        let moves = OwnMoves {
+            store: Arc::clone(self.folder.shared()),
+            moving: self.moving(),
+        };
         let stand_in = StandIn {
             home: self.home.path(),
             tasks: self.folder.root(),
@@ -264,9 +282,22 @@ impl Case {
                     Answer::of(&None::<String>)
                 }
                 (PieceRoute::NAME, _) => Answer::of(&None::<GivenPiece>),
+                (MovesRoute::NAME, _) => {
+                    let asking = Seat(Some("local_dev-1")).asking(&CALLER);
+                    let own = moves.answer(&asking.expect("a member"), ());
+                    Answer::of(&own.expect("what goes on beside its work"))
+                }
                 _ => Answer::of(&Vec::<Item>::new()),
             }
         });
+    }
+
+    /// What moves the members' rows on: the asks and the questions of the duty's room, and the runs under the home.
+    fn moving(&self) -> Moving {
+        Moving {
+            room: Arc::clone(&self.duty.room),
+            runs: Arc::new(OwnRuns::of(Home::at(self.home.path()))),
+        }
     }
 
     fn hire(&self, name: &str, role: &str) {
@@ -870,10 +901,7 @@ fn who_comes_to_rest_is_given_a_look_before_a_row_is_named() {
     }]);
     let mut pieces = Pieces {
         store: Arc::clone(case.folder.shared()),
-        moving: Moving {
-            room: Arc::clone(&case.duty.room),
-            runs: Arc::new(OwnRuns::of(Home::at(case.home.path()))),
-        },
+        moving: case.moving(),
         looks: case.duty.offers.looks,
         identify: Arc::new(Seat(Some("local_dev-3"))),
         on_the_way: Mutex::default(),
@@ -894,4 +922,50 @@ fn who_comes_to_rest_is_given_a_look_before_a_row_is_named() {
     pieces.identify = Arc::new(Seat(Some("local_dev-2")));
     let next = named(&pieces);
     assert!(next.contains("Fee"), "{next}");
+}
+
+/// Dev-1 has `Bell` and asks the lead about it. Breaks: take what a member waits for from anything but the daemon, or tell
+/// that member's asks without the row; and it gets no other row before the answer.
+#[test]
+fn who_asks_about_its_row_takes_another_one_before_the_answer() {
+    let case = Case::new();
+    let plan = "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+                | Bell: its part | free (developer) | | 1 | open |\n\
+                | Menu: its part | free (developer) | | 1 | open |\n";
+    let ran = case.plans(plan);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    case.takes("dev-1", "Bell");
+    let menu = ["take", &case.task, "Menu", "--alone", "another's part"];
+    let refused = case.run("dev-1", &menu, "");
+    assert!(refused.err.contains("Bell in work"), "{}", refused.err);
+
+    let ask = Logged {
+        id: case.duty.room.read(|mailroom| mailroom.next_id()),
+        at: Timestamp::now().into(),
+        sender: "local_dev-1".to_owned(),
+        name: "dev-1".to_owned(),
+        to: vec!["local_team-lead".to_owned()],
+        address: "team-lead".to_owned(),
+        text: "Which bell?".to_owned(),
+        files: Vec::new(),
+        meeting: None,
+        notice: false,
+        no_deadline: false,
+        answer: false,
+        reply: None,
+        asks_back: false,
+        moved_from: None,
+        follows: None,
+        offer: false,
+        wake: None,
+        about: Some(Subtask {
+            task: case.task.parse().expect("an id"),
+            row: "Bell".to_owned(),
+        }),
+    };
+    case.duty
+        .room
+        .add(vec![Record::Sent(ask)])
+        .expect("the ask");
+    case.co("dev-1", &menu);
 }

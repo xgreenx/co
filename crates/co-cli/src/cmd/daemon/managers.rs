@@ -126,6 +126,7 @@ impl Managers {
                 follows: None,
                 offer: false,
                 wake: Some(Wake::Now),
+                about: None,
             };
             Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
         };

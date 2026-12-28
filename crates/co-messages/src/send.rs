@@ -336,6 +336,7 @@ impl Sending {
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
+                    about: ask.about,
                 };
                 // At a head whose merge was started once, a person merges.
                 let is_new = |merge: &MergeAsk| {
