@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     PlanSplit,
     PointAnswered,
     PrLinked,
@@ -341,6 +342,43 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
     case.desk.write_as("team-lead", split)?;
     let lead = case
         .approve("team-lead", &HELD)
+        .expect_err("the lead wrote the row");
+    assert!(
+        lead.to_string()
+            .contains("the architect judges the author's answers about points"),
+        "{lead}"
+    );
+    assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Break: take the first lead for the one who runs the task though it is switched off, and the lead who wrote the row in its
+/// place judges the answers about it.
+#[test]
+fn an_architect_judges_where_the_lead_in_the_place_of_one_who_is_off_wrote_the_row()
+-> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.link("developer", Some(&AS_ASKED))?;
+    case.desk
+        .hire_as("team-lead", "dry-team-lead", "team-lead", "claude")?;
+    let off = "[[limit]]\nmember = \"dry-team-lead\"\nnever = \"anything\"\nreason = \"rests\"\n";
+    case.set("limits.toml", off)?;
+    let deputy = Assigned {
+        role: "team-lead".to_owned(),
+        member: "local_deputy".to_owned(),
+        name: "dry-deputy".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    case.desk.write_as("manager", deputy)?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("deputy", split)?;
+    let lead = case
+        .approve("deputy", &HELD)
         .expect_err("the lead wrote the row");
     assert!(
         lead.to_string()

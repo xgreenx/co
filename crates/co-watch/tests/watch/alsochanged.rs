@@ -1,8 +1,11 @@
 //! The requests under review that change functions of the files a row names.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
 };
 
 use co_callers::{
@@ -12,8 +15,16 @@ use co_callers::{
 use co_core::{
     PullRequestRef,
     Repo,
+    ReposAdded,
     Sha,
+    TakeSaid,
+    Taken,
 };
+use co_fixtures::tasks::{
+    TaskFolder,
+    session,
+};
+use co_store::task::Tasks as _;
 use co_watch::{
     alsochanged::{
         AlsoChanged,
@@ -149,6 +160,44 @@ fn a_request_is_named_by_the_functions_it_changes_in_the_files_of_the_row() {
         AlsoChanged::default()
     );
     assert_eq!(bakery.also_changed(&[], &[]), AlsoChanged::default());
+}
+
+/// Break: read where a row works from its files cell, and the requests of a repository that the member never took are
+/// searched once that cell is edited.
+#[test]
+fn the_requests_of_a_taken_row_are_those_of_the_repository_it_was_taken_for() {
+    let folder = TaskFolder::open();
+    let id = folder.staffed().id;
+    let added = ReposAdded {
+        repos: vec!["ada/bakery".to_owned()],
+    };
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Oven".to_owned(),
+        repos: added.repos.clone(),
+        word: None,
+        said: TakeSaid::default(),
+    };
+    for (by, body) in [
+        ("local_manager", added.into()),
+        ("local_developer", taken.into()),
+    ] {
+        folder
+            .append(&id, &session(by), body, None)
+            .expect("an event");
+    }
+    let task = folder.store().load(&id).expect("the task");
+    let first = &task.repos[0];
+    let text = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n\
+         | Oven: it bakes | dry-developer (took; was free (developer)) | {first}: {OVEN} | open |\n"
+    );
+    fs::write(folder.root().join(&id).join("plan.md"), text).expect("a plan");
+    let plan = folder.store().plan(&id).expect("the plan");
+    let named = NamedFiles::of(&task, plan.every().iter(), "local_developer");
+    assert_eq!(named.repos, [Bakery::repo()].into());
 }
 
 /// Breaks: name the member's own request of another task; or leave out one whose author nobody knows.

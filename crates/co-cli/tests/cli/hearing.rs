@@ -63,7 +63,10 @@ use co_core::{
 };
 use co_fixtures::{
     company_session,
-    settings::settings,
+    settings::{
+        off,
+        settings,
+    },
     staff::{
         held,
         hired,
@@ -700,7 +703,8 @@ fn the_safeguards_duty_reads_each_member_s_current_transcript_by_name() {
 }
 
 /// A member's rows, for the safeguard stops duty, are its open rows in the open tasks' plans, each with the name of
-/// its task's team lead, a taken row included and a done row or another member's left out.
+/// its task's team lead, a taken row included and a done row or another member's left out. Break: take nobody for switched
+/// off, and a stop goes to a lead who reads nothing.
 #[test]
 fn a_member_s_open_rows_name_their_task_s_team_lead() {
     let folder = TaskFolder::open();
@@ -713,18 +717,33 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
     fs::write(folder.root().join(&task.id).join("plan.md"), plan)
         .unwrap_or_else(|e| panic!("{e}"));
     let store = Arc::clone(folder.shared());
-    let staffed = StoreStaffed::of(
-        &Home::at(folder.suite().root()),
-        Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-        settings(StaffLimits::default()),
-        Arc::clone(store.reading()),
+    let staff = folder.root().join("staff");
+    fs::create_dir_all(&staff).unwrap_or_else(|e| panic!("{e}"));
+    let lead = "local_team-lead";
+    let lead = hired(
+        "2026-12-17T10:33:00+00:00",
+        lead,
+        "dry-team-lead",
+        TEAM_LEAD,
     );
-    let row = |id: &str| Row {
+    fs::write(staff.join("events.jsonl"), lead + "\n").unwrap_or_else(|e| panic!("{e}"));
+    let rows = |limits: StaffLimits| {
+        let staffed = StoreStaffed::of(
+            &Home::at(folder.suite().root()),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            settings(limits),
+            Arc::clone(store.reading()),
+        );
+        staffed.rows("dry-developer")
+    };
+    let row = |id: &str, lead: &str| Row {
         task: task.id.clone(),
         row: id.to_owned(),
-        lead: "dry-team-lead".to_owned(),
+        lead: lead.to_owned(),
     };
-    assert_eq!(staffed.rows("dry-developer"), [row("S1"), row("S2")]);
+    let of = |lead: &str| [row("S1", lead), row("S2", lead)];
+    assert_eq!(rows(StaffLimits::default()), of("dry-team-lead"));
+    assert_eq!(rows(off("dry-team-lead")), of("local_manager"));
 }
 
 /// Breaks: go through the places at each change of the lock's folder; wait a day after the lock was switched; tell a gap at

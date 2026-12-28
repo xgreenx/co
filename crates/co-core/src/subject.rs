@@ -459,8 +459,9 @@ pub struct PushRef {
 
 impl PushRef {
     /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
-    /// the same name; none where neither is at that commit, and for a clone on no branch. `git` answers a question about
-    /// the clone, none where it fails.
+    /// the same name; none where neither is at that commit, and for a clone on no branch. A trunk, which a new branch
+    /// follows before its first commit, holds no work of the clone. `git` answers a question about the clone, none where
+    /// it fails.
     pub fn pushed<E>(
         repo: Repo,
         git: impl Fn(&[&str]) -> Result<Option<String>, E>,
@@ -480,7 +481,11 @@ impl PushRef {
             .as_deref()
             .and_then(|name| name.strip_prefix(ORIGIN));
         let named = [follows, own.strip_prefix("refs/heads/")];
-        let branch = named.into_iter().flatten().find(|branch| {
+        let mut own_work = named
+            .into_iter()
+            .flatten()
+            .filter(|name| !PushRef::is_trunk(name));
+        let branch = own_work.find(|branch| {
             let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
             there.any(|name| name == *branch)
         });

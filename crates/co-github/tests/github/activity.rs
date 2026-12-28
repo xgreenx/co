@@ -486,6 +486,26 @@ fn a_note_says_what_it_says_since_its_last_edit() {
     );
 }
 
+/// GitHub's two answers on one edited comment, the names in them exchanged: the list of a conversation has the time of an
+/// edit under a name of its own, and the page is the same in both. Break: read no edit from the activity, or find its
+/// note by another name than the page.
+#[test]
+fn a_recorded_comment_has_its_edit_in_the_conversation() {
+    let list = include_str!("fixtures/edited-comment.json");
+    let comment = include_str!("fixtures/edited-comment-in-activity.json");
+    let read = Opened::ours(&[], &[comment.to_owned()]).read();
+    let script = ScriptedGh::new(&[Answer::ok(list)]);
+    let conversation = script.gh().conversation(&URL.parse().expect("a link"));
+    let conversation = conversation.expect("the comments");
+    assert_eq!(conversation[0].edited, None, "the list names no edit");
+
+    let read = read.in_conversation(conversation);
+
+    let edited: Vec<Option<At>> = read.notes.iter().map(|note| note.edited).collect();
+    let at = "2026-12-26T14:20:28+00:00".parse().expect("a time");
+    assert_eq!(edited, [Some(at)]);
+}
+
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
