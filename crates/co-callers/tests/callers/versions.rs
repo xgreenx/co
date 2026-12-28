@@ -297,9 +297,11 @@ fn what_solc_refuses_leaves_the_others() {
         ("contracts/Over.sol", over.as_str()),
     ];
     let index = clone.index(&[&[FEES, NEW], &faulty[..]].concat()).text();
-    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier..";
+    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier.";
     assert!(
-        index.contains("New::sell") && index.contains(said),
+        index.contains("New::sell")
+            && index.contains(said)
+            && !index.contains("identifier.."),
         "{index}"
     );
     for file in faulty.map(|(file, _)| file) {
@@ -531,6 +533,13 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
             top,
             &["deep/src/lib.rs"],
             "None of the tests was read",
+            false,
+        ),
+        // One folder, told with its slash and without.
+        (
+            "The code below `fuzz/` was not read",
+            &["fuzz/tool/src/lib.rs"],
+            "None of the tests below `fuzz` was read",
             false,
         ),
         (

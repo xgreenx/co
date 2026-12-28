@@ -145,7 +145,9 @@ impl<'s> Missing<'s> {
     /// Whether `other` lies in it and was missing with it, whatever else was read there: tests in missing tests, for a file that
     /// was read tells of its code alone; and the tests at the very place of missing code.
     pub(crate) fn takes(self, other: Missing<'_>) -> bool {
-        let is_sure = matches!(self, Missing::Tests(_)) || self.place() == other.place();
+        // A folder is told with a slash at its end too.
+        let [own, others] = [self, other].map(|part| part.place().map(Path::new));
+        let is_sure = matches!(self, Missing::Tests(_)) || own == others;
         is_sure && self.holds(other)
     }
 

@@ -366,7 +366,8 @@ impl Solc {
                 let places = faults.iter().filter_map(|one| one.source_location.as_ref());
                 Err(SolcError::Refused {
                     code: first.error_code.as_ref().and_then(|code| code.parse().ok()),
-                    says: first.message.replace('\n', " "),
+                    // The line that tells it ends with a full stop of its own.
+                    says: first.message.trim_end_matches('.').replace('\n', " "),
                     files: places.map(|place| place.file.clone()).collect(),
                 })
             }
