@@ -2,7 +2,6 @@
 //! objectors and the team lead, at the head the thread holds; how far a reviewer's reads of the change since its own
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::{
         BTreeMap,
@@ -39,6 +38,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     github::{
         Batch,
         FakeGitHub,

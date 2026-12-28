@@ -1,7 +1,6 @@
 //! `co pr link` and `tag`: a PR joins its task under its author, or carries an importance whose review groups join its
 //! paths'.
 
-use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -42,6 +41,7 @@ use co_store::{
         Write,
     },
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks,

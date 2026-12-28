@@ -1,6 +1,5 @@
 //! `co take`: a free row taken, or the list of those that are free.
 
-use co_store::task::Of;
 use std::{
     fmt,
     process::ExitCode,
@@ -54,7 +53,10 @@ use co_store::{
         TellsQuestions,
     },
     roster::Roster,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use co_watch::alsochanged::{
     AlsoChangedRoute,

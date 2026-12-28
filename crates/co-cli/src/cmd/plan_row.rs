@@ -1,6 +1,5 @@
 //! `co plan row`: one row of a task's plan, changed or added, without the rest of the file.
 
-use co_store::task::Of;
 use std::fmt;
 
 use clap::{
@@ -34,7 +33,10 @@ use co_store::{
         GivenSteps,
         Steps,
     },
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 use crate::cmd::{

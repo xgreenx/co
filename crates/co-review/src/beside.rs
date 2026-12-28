@@ -1,6 +1,5 @@
 //! The small free rows that fit in one pull request with another one.
 
-use co_store::task::Of;
 use std::collections::BTreeMap;
 
 use co_core::{
@@ -12,6 +11,7 @@ use co_store::{
     roster::Member,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },

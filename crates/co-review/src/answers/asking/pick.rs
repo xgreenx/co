@@ -2,7 +2,6 @@
 //! that is of no row: those that nobody was asked there come before those that somebody was. A question at a head that is not the newest counts as asked where
 //! the reviewer gave its verdict there.
 
-use co_store::task::Of;
 use std::{
     collections::HashMap,
     fmt,
@@ -15,7 +14,10 @@ use co_core::{
     Sha,
     Verdict,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Of,
+    Task,
+};
 
 use super::AskedAt;
 use crate::{

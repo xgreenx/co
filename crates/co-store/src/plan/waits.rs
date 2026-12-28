@@ -1,6 +1,5 @@
 //! Whether nobody can start a row now, worked out from what it names each time it is asked.
 
-use crate::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -47,7 +46,10 @@ use crate::{
         TaskQuestions,
     },
     store::StoreError,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 /// The state of a row that waits for what its plan names, and for nothing a person holds back.

@@ -1,6 +1,5 @@
 //! The way of a merged design into the plan: the rows that its `rows.md` lists take the place of the row it is of.
 
-use co_store::task::Of;
 use std::{
     slice,
     str::FromStr,
@@ -31,6 +30,7 @@ use co_store::{
         RowLists,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },

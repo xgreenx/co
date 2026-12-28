@@ -8,7 +8,6 @@
 mod clones;
 mod still;
 
-use co_store::task::Of;
 use std::{
     cell::RefCell,
     collections::{
@@ -59,6 +58,7 @@ use co_store::{
     },
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },

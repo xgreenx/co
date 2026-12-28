@@ -1,7 +1,6 @@
 //! The store as its branch's last commit has it, read from the main checkout: test_scan's `Snapshot` readers, and the
 //! plan `co plan` last committed, which `co take`, `co unassign` and the gate rest on.
 
-use co_fixtures::assert_alike;
 use std::{
     error::Error,
     fs::{
@@ -31,6 +30,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     github::Repo as _,
     store::{
         Clones,

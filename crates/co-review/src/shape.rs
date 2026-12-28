@@ -1,7 +1,6 @@
 //! `shape.toml`: the one question that an architect with an empty memory gets about each design that an architect reviews,
 //! on its shape in words and on the code of each request. Its answer is a proposal, which the reviewer judges.
 
-use co_store::task::Of;
 use std::{
     fmt::{
         self,
@@ -37,6 +36,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
         Take,
         Task,
         Tasks as _,

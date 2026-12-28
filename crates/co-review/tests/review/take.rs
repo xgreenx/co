@@ -1,7 +1,6 @@
 //! `co take`: a standing member takes an open plan row marked free for its role, and holds that role on the
 //! task in the repos the row works in.
 
-use co_fixtures::assert_alike;
 use std::fs;
 
 use co_core::{
@@ -17,6 +16,7 @@ use co_core::{
 };
 use co_fixtures::{
     account,
+    assert_alike,
     name,
     tasks::REPO,
 };

@@ -3,7 +3,6 @@
 //! `fixtures/event/every-kind.jsonl` is one line of every kind as the live logs hold it: field order, defaults and
 //! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
 
-use co_fixtures::assert_alike;
 use std::collections::BTreeSet;
 
 use co_core::{
@@ -20,7 +19,10 @@ use co_core::{
     Verdict,
     json_lines,
 };
-use co_fixtures::tasks::commit_id;
+use co_fixtures::{
+    assert_alike,
+    tasks::commit_id,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

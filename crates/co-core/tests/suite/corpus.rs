@@ -3,7 +3,6 @@
 //! Run it on a store by path, which it only reads:
 //! `CO_TASKS=<the store> cargo test -p co-core --test suite corpus -- --ignored --nocapture`
 
-use co_fixtures::assert_alike;
 use std::{
     collections::BTreeMap,
     fs,
@@ -14,6 +13,7 @@ use co_core::{
     Event,
     json_lines,
 };
+use co_fixtures::assert_alike;
 use indexmap::IndexMap;
 use serde::de::IgnoredAny;
 

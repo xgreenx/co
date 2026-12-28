@@ -1,7 +1,6 @@
 //! How long a row took, from its take to the last merge of its requests, and what it waited for in that time, as the log
 //! of its task tells.
 
-use crate::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -10,6 +9,7 @@ use std::{
     ops::Range,
 };
 
+use crate::task::Of;
 use co_core::{
     Body,
     ChangeName,

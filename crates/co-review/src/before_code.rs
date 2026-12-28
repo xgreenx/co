@@ -1,7 +1,6 @@
 //! What whoever takes a row is asked before its code: whether each point of the owner that the row builds is built as he
 //! asked. The answer stands in the task's log under the row, and the newest one holds.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -39,6 +38,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },

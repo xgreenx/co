@@ -1,6 +1,5 @@
 //! What a member does in the chat: who may, what the thread then hears, and what is let go.
 
-use co_core::PullRequestRef;
 use std::{
     fs,
     sync::Arc,
@@ -22,6 +21,7 @@ use co_core::{
     ChatTaskId,
     KeptBack,
     PrLinked,
+    PullRequestRef,
     Released,
 };
 use co_fixtures::tasks::{
