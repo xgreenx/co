@@ -711,6 +711,14 @@ impl Checkout {
         min_free: u64,
         records: impl IntoIterator<Item = (&'a str, (Commit, String))>,
     ) -> Ran {
+        let mut github = self.github(rev, vec![checked(rev)]);
+        let records = records.into_iter();
+        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
+        self.update_at(server, min_free, &github)
+    }
+
+    /// An update with GitHub's releases at `server`, where `github` reads the signed records.
+    fn update_at(&self, server: &Releases, min_free: u64, github: &FakeGitHub) -> Ran {
         let mut env = self.env.clone();
         env.0
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
@@ -721,10 +729,7 @@ impl Checkout {
             took: None,
             serving: None,
         };
-        let mut github = self.github(rev, vec![checked(rev)]);
-        let records = records.into_iter();
-        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
-        self.update_by(&env, &heard, min_free, &github)
+        self.update_by(&env, &heard, min_free, github)
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -1355,17 +1360,7 @@ impl Checkout {
     /// An update that takes `takes`, with GitHub at `server`, where `github` reads the signed records.
     fn takes(&mut self, takes: Takes, server: &Releases, github: &FakeGitHub) -> Ran {
         self.takes = takes;
-        let mut env = self.env.clone();
-        env.0
-            .insert(OsString::from("RELEASES"), OsString::from(&server.address));
-        let heard = Heard {
-            launches: self.launches.clone(),
-            deaf: false,
-            failures: Mutex::new(Vec::new()),
-            took: None,
-            serving: None,
-        };
-        self.update_by(&env, &heard, NO_DISK, github)
+        self.update_at(server, NO_DISK, github)
     }
 
     /// The name of the binary that is `program`, whatever release it came from, with HEAD's settings.
