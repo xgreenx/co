@@ -31,6 +31,7 @@ use crate::{
         Finished,
         Tip,
     },
+    together::Piece,
 };
 
 /// What the author of a draft in line reads: one ask is enough.
@@ -38,6 +39,11 @@ const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is b
                          else is missing: do not send the command again";
 
 impl<G: GitHub> Crowd<G> {
+    /// The change of `ask` as it stands in line; none where it does not.
+    fn in_line(&self, ask: &CrowdAsk) -> Option<Piece> {
+        self.line.piece(&ask.repo, ask.branch()?)
+    }
+
     /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
     /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that says why it needs a
     /// request of its own, or that stands in line for one, is sent into none that fits it.
@@ -61,7 +67,8 @@ impl<G: GitHub> Crowd<G> {
             let asker = asking.name.as_str();
             let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
             let rows = Vec::from_iter(row.map(|row| (row.task.to_string(), row.row)));
-            let pieces = [change.piece(plans.counted(&rows), ask.lines)];
+            let piece = change.piece(plans.counted(&rows), ask.lines);
+            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
             let sized = (change, &pieces[..]);
             let all = || look.done.iter().chain(&look.drafts).copied();
             let features = plans.features(&rows);
@@ -183,7 +190,8 @@ impl<G: GitHub> Crowd<G> {
                 }
             };
             let rows = plans.counted(&rows);
-            let pieces = [change.piece(rows.clone(), lines)];
+            let piece = change.piece(rows.clone(), lines);
+            let pieces = [piece.keeping(self.in_line(ask).as_ref())];
             let others = || look.done.iter().copied().filter(|one| Some(&one.pr) != ask.own.as_ref());
             let (repo, most) = (&ask.repo, few.most);
             let taken = self.taken(&look, ask, most, now);

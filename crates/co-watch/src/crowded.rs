@@ -693,12 +693,9 @@ impl<G: GitHub> RowPlans<'_, G> {
         let (change, line) = (one.change(), &self.crowd.line);
         let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
-        let own = change.piece(rows, Some(one.lines));
-        let own = own.keeping(in_line.as_ref());
-        Piece {
-            alone: own.alone || in_line.is_some_and(|one| one.alone),
-            ..own
-        }
+        change
+            .piece(rows, Some(one.lines))
+            .keeping(in_line.as_ref())
     }
 
     /// Whether the `row` of `task` waits for one of `others`, each a task with its row. A plan that does not read counts as

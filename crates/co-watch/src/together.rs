@@ -90,11 +90,13 @@ pub(crate) struct Piece {
 }
 
 impl Piece {
-    /// It, whose rows keep the points that they have in line, where it stands there as `in_line`.
+    /// It, where it stands in line as `in_line`: its rows keep the points that they have there, and it goes in by itself
+    /// where it does there.
     pub(crate) fn keeping(self, in_line: Option<&Piece>) -> Piece {
         let before = in_line.map_or(&[][..], |one| &one.rows);
         Piece {
             rows: Counted::kept(before, self.rows),
+            alone: self.alone || in_line.is_some_and(|one| one.alone),
             ..self
         }
     }
