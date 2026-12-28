@@ -84,6 +84,7 @@ mod resumer;
 mod ring;
 mod roles;
 mod run;
+mod sample_tests;
 mod sessions;
 mod settings;
 mod shelf;
