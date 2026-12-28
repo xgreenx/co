@@ -62,8 +62,8 @@ const OWN: &str = include_str!("../../../co-callers/tests/callers/guards/lib/Own
 const TREES: &str = include_str!("../../../co-callers/tests/callers/guards/trees.json");
 
 /// Breaks: say nothing where no machine tries them; ask before the run has ended; ask about a guard that a test noticed;
-/// add a second run for the same files; take one that died for one that tried them; or start a compiler
-/// in the clone of who asks.
+/// add a second run for the same files; take one that died for one that tried them; ask where a test set the block or a
+/// contract reads it; or start a compiler in the clone of who asks.
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
@@ -91,11 +91,13 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     clone.run(&["config", "user.email", "t@t"]);
     let url = format!("https://github.com/{REPO}.git");
     clone.run(&["config", "remote.origin.url", &url]);
-    for folder in ["chain/lib", "chain/src"] {
+    for folder in ["chain/lib", "chain/src", "chain/test"] {
         fs::create_dir_all(clone.join(folder)).expect("a folder");
     }
     fs::write(clone.join("chain/foundry.toml"), "\n").expect("the settings");
     fs::write(clone.join("chain/lib/Own.sol"), OWN).expect("a library");
+    // It sets the block, where each guard stands.
+    fs::write(clone.join("chain/test/Dice.t.sol"), "vm.prevrandao(5);").expect("a test");
     clone.commit_paths(&["chain"], "a project");
     let base = clone.head();
     let main = "refs/remotes/origin/main";
@@ -153,7 +155,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             repo: REPO.parse().ok(),
             clone: clone.clone(),
             folder: "chain".into(),
-            commit: Some(asked.head),
+            commit: Some(asked.head.clone()),
             branch: None,
             tree: Some(tree),
             command: ["forge", "test"].map(str::to_owned).into(),
@@ -203,7 +205,9 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             _ => format!("{guard} noticed\n"),
         })
         .collect();
-    let head = format!("\nin turn: {}\n", guards + 1);
+    let turns = format!("\nin turn: {}\n", guards + 1);
+    let suite = "\nRan 1 test for test/Dice.t.sol:DiceTest\n";
+    let head = format!("{suite}[SKIP] rolls() (gas: 0)\n{turns}");
     // A test that fails anyway may hold them.
     let said = ends(
         Some(End::Passed),
@@ -211,6 +215,15 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     );
     assert!(
         said.contains("old, setUp fail with every guard on too"),
+        "{said}"
+    );
+    assert!(!said.contains("You decide."), "{said}");
+    let said = ends(
+        Some(End::Passed),
+        &format!("{suite}[PASS] rolls() (gas: 1)\n{turns}{tried}"),
+    );
+    assert!(
+        said.contains("chain/test/Dice.t.sol set the block, where each guard stands"),
         "{said}"
     );
     assert!(!said.contains("You decide."), "{said}");
@@ -227,6 +240,20 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     }
     assert!(!said.contains("chain/src/Vault.sol:15"), "{said}");
     assert!(!runs.join("2.json").exists());
+
+    // The word of the block is what the switches are read from.
+    fs::write(clone.join("chain/Dice.sol"), "block.prevrandao").expect("a contract");
+    clone.commit_paths(&["chain"], "a die");
+    let head = clone.head();
+    case.gh_by(&head, &base, &author);
+    let asked = Asked {
+        head: head.parse().expect("a commit"),
+        ..asked
+    };
+    asked.kept_on(&shelf);
+    let said = link();
+    assert!(said.contains("and so do chain/Dice.sol"), "{said}");
+    assert!(!said.contains("the guards below ./chain/:"), "{said}");
 }
 
 /// A change whose sides get their indexes by a stand-in for solc.

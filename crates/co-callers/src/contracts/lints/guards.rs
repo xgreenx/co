@@ -1,6 +1,7 @@
 //! The guards of a project's contracts, and the same contracts with a switch at each of them.
 
 use super::tree::{
+    Block,
     Call,
     CallKind,
     Contract,
@@ -16,7 +17,11 @@ use super::tree::{
 };
 use crate::{
     Files,
-    contracts::project::Project,
+    NoPart,
+    contracts::{
+        code::Limits,
+        project::Project,
+    },
     texts::{
         MOST_TEXT,
         Texts,
@@ -45,7 +50,7 @@ use std::{
 /// switches off guard 1. No test sets it by chance.
 const WORD: u128 = 0x6775_6172_6400_0000;
 
-/// The folders of what a project takes from others.
+/// The folders right below a project's of what it takes from others.
 const LIBRARIES: [&str; 2] = ["lib", "node_modules"];
 /// By what a contract reads the word of its block.
 const READS_WORD: [&str; 3] = ["prevrandao", "block.difficulty", "difficulty()"];
@@ -72,7 +77,7 @@ pub(crate) struct Guard {
     /// How it is written.
     words: String,
     /// What decides whether it is reached, without spaces: the condition of each `if` around it and the branch there, or
-    /// a modifier's checks.
+    /// a modifier's checks and what it is given.
     decides: String,
     /// How it is switched off.
     off: Off,
@@ -140,8 +145,9 @@ impl Switched {
             return Ok(Vec::new());
         }
         let paths = files.paths()?;
+        let folders = Project::folders(&paths);
         let ours = |path: &&str| {
-            path.is_solidity() && !path.split('/').any(|part| LIBRARIES.contains(&part))
+            path.is_solidity() && !folders.iter().any(|folder| path.is_library_of(folder))
         };
         let ours: Vec<&str> = paths.iter().map(String::as_str).filter(ours).collect();
         let whole = files.texts_within(ours, MOST_TEXT)?;
@@ -202,14 +208,18 @@ impl Switched {
 impl Guard {
     /// Those in the files of `project`, in their order. What `units` hold beside them are libraries, whose files can't be
     /// changed.
-    pub(crate) fn all(project: &Project, units: &BTreeMap<String, Unit>) -> Vec<Guard> {
+    pub(crate) fn all(
+        project: &Project,
+        units: &BTreeMap<String, Unit>,
+        limits: &Limits<'_>,
+    ) -> Result<Vec<Guard>, NoPart> {
         let mut modifiers = HashMap::new();
         let mut overridden = HashSet::new();
-        let mut refusing = Refusing::default();
+        let mut functions = Vec::new();
         let mut files = HashMap::new();
         for (path, unit) in units {
             files.insert(unit.src.source, path.as_str());
-            refusing.add(&unit.nodes);
+            functions.extend(unit.nodes.iter().filter_map(Declared::function));
         }
         let declared = units.values().flat_map(|unit| &unit.nodes);
         let contracts = declared.filter_map(|node| match node {
@@ -217,7 +227,7 @@ impl Guard {
             _ => None,
         });
         for contract in contracts {
-            refusing.add(&contract.nodes);
+            functions.extend(contract.nodes.iter().filter_map(Declared::function));
             let own = contract.nodes.iter().filter_map(|node| match node {
                 Declared::ModifierDefinition(modifier) => Some(modifier),
                 _ => None,
@@ -227,6 +237,7 @@ impl Guard {
                 overridden.extend(&modifier.base_modifiers);
             }
         }
+        let refusing = Refusing::among(&functions, limits)?;
         let mut guards = Vec::new();
         for (path, unit) in units.iter().filter(|(path, _)| project.own.contains(*path)) {
             let Some(text) = project.texts.get(path) else {
@@ -246,7 +257,7 @@ impl Guard {
             };
             walk.declared(&unit.nodes, None);
         }
-        guards
+        Ok(guards)
     }
 
     /// Those of `now` without those that stood `before` in the same function and words, and under the same conditions.
@@ -404,53 +415,45 @@ impl Twin {
     }
 }
 
-/// The functions of a project and its libraries, asked which of them refuse every call.
+/// The functions of a project and its libraries that never come back: each way through one ends in a refusal.
 #[derive(Default)]
-struct Refusing<'t>(HashMap<Id, &'t Function>);
+struct Refusing(HashSet<Id>);
 
-impl<'t> Refusing<'t> {
-    fn add(&mut self, nodes: &'t [Declared]) {
-        self.0.extend(nodes.iter().filter_map(|node| match node {
-            Declared::FunctionDefinition(function) => Some((function.id, function)),
-            _ => None,
-        }));
+impl Refusing {
+    /// Those of `functions`. One that only calls itself refuses nothing.
+    fn among(functions: &[&Function], limits: &Limits<'_>) -> Result<Refusing, NoPart> {
+        let mut refusing = Refusing::default();
+        let mut open: Vec<(Id, &Block)> = functions
+            .iter()
+            .filter_map(|function| Some((function.id, function.body.as_ref()?)))
+            .collect();
+        loop {
+            limits.hold(0)?;
+            let known = refusing.0.len();
+            open.retain(|(id, body)| {
+                let ends = refusing.all_end(&body.statements) == Some(true);
+                if ends {
+                    refusing.0.insert(*id);
+                }
+                !ends
+            });
+            if refusing.0.len() == known {
+                return Ok(refusing);
+            }
+        }
     }
 
-    /// Whether what `call` calls never comes back: each way through it ends in a refusal.
+    /// Whether what `call` calls never comes back.
     fn refuses(&self, call: &Call) -> bool {
-        self.ends(call, &mut Vec::new())
-    }
-
-    /// The same, asked from within the functions `asked`: one that only calls itself refuses nothing.
-    fn ends(&self, call: &Call, asked: &mut Vec<Id>) -> bool {
-        if call.expression.kind().calls("revert") {
-            return true;
-        }
-        let called = call
-            .expression
-            .names()
-            .and_then(|id| self.0.get(&id).copied());
-        let Some(Function {
-            id,
-            body: Some(body),
-            ..
-        }) = called
-        else {
-            return false;
-        };
-        if asked.contains(id) {
-            return false;
-        }
-        asked.push(*id);
-        let ends = self.all_end(&body.statements, asked) == Some(true);
-        asked.pop();
-        ends
+        let called = &call.expression;
+        called.kind().calls("revert")
+            || called.names().is_some_and(|id| self.0.contains(&id))
     }
 
     /// Whether `statements` end in a refusal; none where one of them may leave the function in another way.
-    fn all_end(&self, statements: &[Statement], asked: &mut Vec<Id>) -> Option<bool> {
+    fn all_end(&self, statements: &[Statement]) -> Option<bool> {
         for statement in statements {
-            if self.ends_at(statement, asked)? {
+            if self.ends_at(statement)? {
                 return Some(true);
             }
         }
@@ -458,24 +461,24 @@ impl<'t> Refusing<'t> {
     }
 
     /// The same of one.
-    fn ends_at(&self, statement: &Statement, asked: &mut Vec<Id>) -> Option<bool> {
+    fn ends_at(&self, statement: &Statement) -> Option<bool> {
         match statement {
             Statement::Revert { .. } => Some(true),
             Statement::Expression {
                 expression: Expression::FunctionCall(call),
-            } => Some(self.ends(call, asked)),
+            } => Some(self.refuses(call)),
             Statement::Expression { .. } | Statement::Declaration { .. } => Some(false),
             Statement::Block(block) | Statement::UncheckedBlock(block) => {
-                self.all_end(&block.statements, asked)
+                self.all_end(&block.statements)
             }
             Statement::If {
                 true_body,
                 false_body,
                 ..
             } => {
-                let first = self.ends_at(true_body, asked)?;
+                let first = self.ends_at(true_body)?;
                 let other = match false_body {
-                    Some(other) => self.ends_at(other, asked)?,
+                    Some(other) => self.ends_at(other)?,
                     None => false,
                 };
                 Some(first && other)
@@ -503,7 +506,7 @@ struct Walk<'t, 'g> {
     modifiers: &'g HashMap<Id, &'t Function>,
     /// Those that another contract's takes the place of: a call by a name of our own would pass that by.
     overridden: &'g HashSet<Id>,
-    refusing: &'g Refusing<'t>,
+    refusing: &'g Refusing,
     /// The path of each file, by the number that a place gives.
     files: &'g HashMap<i64, &'t str>,
     project: &'t Project,
@@ -582,7 +585,12 @@ impl<'t> Walk<'t, '_> {
         };
         let into = format!("{}{into}", self.project.folder);
         let Place { start, length, .. } = named.modifier_name.src;
-        let decides = twin.checks.clone();
+        // What stands behind the name: `(60)`.
+        let given = self
+            .text
+            .get(start + length..named.src.end())
+            .unwrap_or_default();
+        let decides = format!("{}{given}", twin.checks);
         let off = Off::Modifier {
             named: start + length,
             twin,
@@ -655,19 +663,13 @@ impl<'t> Walk<'t, '_> {
             } => {
                 let kind = call.expression.kind();
                 let start = call.src.start;
-                match below {
-                    Below::BeforeElse => {}
-                    Below::Branch if self.refusing.refuses(call) => {
-                        self.call(start, call, Off::Statement(start));
+                if kind.calls("require") {
+                    let condition = call.arguments.first();
+                    if let Some(place) = condition.and_then(Expression::place) {
+                        self.call(start, call, Off::Condition(place.start, place.end()));
                     }
-                    _ if kind.calls("require") => {
-                        let condition = call.arguments.first();
-                        if let Some(place) = condition.and_then(Expression::place) {
-                            let end = place.start + place.length;
-                            self.call(start, call, Off::Condition(place.start, end));
-                        }
-                    }
-                    _ => {}
+                } else if below == Below::Branch && self.refusing.refuses(call) {
+                    self.call(start, call, Off::Statement(start));
                 }
             }
             _ => {}
@@ -683,7 +685,7 @@ impl<'t> Walk<'t, '_> {
                 false_body: None,
                 ..
             } => {
-                let ends = self.refusing.ends_at(true_body, &mut Vec::new());
+                let ends = self.refusing.ends_at(true_body);
                 condition.only_reads() && (true_body.reverts() || ends == Some(true))
             }
             Statement::Expression { expression } => expression.only_reads(),
@@ -713,6 +715,21 @@ impl<'t> Walk<'t, '_> {
             decides: decides.split_whitespace().collect(),
             off,
         });
+    }
+}
+
+/// The path of a file in its repository.
+trait InProject {
+    /// Whether the project in `folder` takes it from others.
+    fn is_library_of(&self, folder: &str) -> bool;
+}
+
+impl InProject for str {
+    fn is_library_of(&self, folder: &str) -> bool {
+        let within = self
+            .strip_prefix(folder)
+            .and_then(|path| path.split_once('/'));
+        within.is_some_and(|(first, _)| LIBRARIES.contains(&first))
     }
 }
 

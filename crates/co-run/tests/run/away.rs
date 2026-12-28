@@ -1301,7 +1301,9 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
             .args(words)
             .env("PATH", &path)
             .env("SECONDS", seconds);
-        Ok(turn.heard(&String::from_utf8(command.output()?.stdout)?))
+        let log = String::from_utf8(command.output()?.stdout)?;
+        assert_eq!(InTurn::left_out(&log), ["old"]);
+        Ok(turn.heard(&log))
     };
     assert_eq!(
         heard("0")?,
