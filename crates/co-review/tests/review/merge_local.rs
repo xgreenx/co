@@ -344,6 +344,27 @@ fn a_commit_after_the_last_verdict_stays_out() -> Outcome {
     Ok(())
 }
 
+/// Breaks: say of a branch that somebody else works on under the same name that the change's commits stay out.
+#[test]
+fn another_branch_of_the_same_name_is_not_named_at_the_merge() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let read = shop.head();
+    let other = shop.git(&[
+        "commit-tree",
+        "master^{tree}",
+        "-p",
+        "master",
+        "-m",
+        "other",
+    ]);
+    shop.git(&["update-ref", "refs/heads/brakes", &other]);
+    let merged = shop.merges("team-lead", change)?;
+    assert_eq!(shop.main(), read);
+    assert_eq!(merged.ahead, None);
+    Ok(())
+}
+
 /// Breaks: let a verdict on an older commit stand for the one it was opened at anew.
 #[test]
 fn a_change_opened_at_a_newer_commit_waits_for_its_reviews_again() -> Outcome {
