@@ -1442,7 +1442,38 @@ fn tests_that_do_not_compile_are_told_as_missing() -> Outcome {
     )?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(
-        index.contains("None of the tests was read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
+        index.contains("The tests of `shop/tests/plain.rs` were not read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
+        "{index}"
+    );
+    assert!(!index.contains("None of the tests"), "{index}");
+    Ok(())
+}
+
+/// Breaks: throw away the crates of a workspace that compile, since another one of it does not; name no crate that is
+/// missing; or name one that was read.
+#[test]
+fn a_crate_that_does_not_compile_leaves_the_others_of_its_workspace() -> Outcome {
+    let program = Program::new()?;
+    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""file":"lend/src/lib.rs""#), "{index}");
+    assert!(
+        index.contains("The code below `shop` was not read: error[E0425]"),
+        "{index}"
+    );
+    assert!(!index.contains("The code below `lend`"), "{index}");
+    Ok(())
+}
+
+/// Break: call a whole package missing for one program of it.
+#[test]
+fn a_program_that_does_not_compile_leaves_its_library() -> Outcome {
+    let program = Program::new()?;
+    program.write("shop/src/bin/late.rs", "fn main() {\n    missing();\n}\n")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""file":"shop/src/lib.rs""#), "{index}");
+    assert!(
+        index.contains("The code of `shop/src/bin/late.rs` was not read: error[E0425]"),
         "{index}"
     );
     Ok(())
@@ -1869,11 +1900,19 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     why("holds no code that can be read here")
 }
 
+/// A program whose only crate does not compile.
+const BROKEN: [(&str, &str); 2] = [
+    (
+        "Cargo.toml",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+    ),
+    ("src/lib.rs", "fn broken() {\n    missing();\n}\n"),
+];
+
 /// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
 #[test]
 fn the_outermost_workspace_has_to_compile() -> Outcome {
-    let program = Program::new()?;
-    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let program = Program::of(&BROKEN)?;
     let commit = program.clone.path().commit_all("a fault");
     let done = program.compile(&commit)?;
     let said = String::from_utf8_lossy(&done.stderr);
@@ -1886,8 +1925,7 @@ fn the_outermost_workspace_has_to_compile() -> Outcome {
 /// Breaks: throw away a workspace that compiles since the one above it does not; or tell nothing of that one.
 #[test]
 fn a_workspace_is_read_below_one_that_does_not_compile() -> Outcome {
-    let program = Program::new()?;
-    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let program = Program::of(&BROKEN)?;
     program.write(
         "tool/Cargo.toml",
         "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
@@ -1900,7 +1938,7 @@ fn a_workspace_is_read_below_one_that_does_not_compile() -> Outcome {
     let index = String::from_utf8(program.indexed()?.written()?)?;
     assert!(index.contains(r#""name":"turned""#), "{index}");
     assert!(
-        index.contains("The code of the workspace at the top was not read: error[E0425]"),
+        index.contains("The code of the top folder was not read: error[E0425]"),
         "{index}"
     );
     Ok(())
