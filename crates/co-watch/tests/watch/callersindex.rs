@@ -70,6 +70,7 @@ use co_watch::{
     prs::Hears as _,
     turns::{
         Head,
+        OrderlyEnd,
         TurnServed,
     },
 };
@@ -128,6 +129,8 @@ struct Given {
     may_pass: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
+    /// The commit whose build it dies at.
+    dies_at: Option<Sha>,
     /// What stands in each index that it makes.
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
@@ -190,7 +193,7 @@ impl Compiles for Noted {
             given.under_way.extend(under_way);
         }
         self.1.notify_all();
-        if given.dies {
+        if given.dies || given.dies_at.as_ref() == Some(commit) {
             drop(given);
             panic!("the daemon dies");
         }
@@ -1292,6 +1295,31 @@ fn a_draft_whose_author_was_refused_goes_with_the_finished_ones() {
     assert_eq!(queue.pass(&[moved, newest, later, refused]), [2, 3, 1, 4]);
 }
 
+/// The daemon ends between the build of a request's base and that of its head. Breaks: have a restart cost the request its
+/// turn; or have the head that a crash cut keep it.
+#[test]
+fn a_restart_between_base_and_head_leaves_the_request_its_turn() {
+    for (orderly, order) in [(true, [1, 2]), (false, [2, 1])] {
+        let mut queue = Queue::new();
+        let first = queue.draft("p/q", 1, Some(9));
+        let second = queue.draft("a/b", 2, Some(5));
+        let open = [first.clone(), second];
+        let desk = &queue.two.desk;
+        desk.compiler
+            .set(|given| given.dies_at = Some(first.head.clone()));
+        let died = panic::catch_unwind(AssertUnwindSafe(|| queue.pass(&open)));
+        assert!(died.is_err());
+        let base = queue.two.mains[1].to_string();
+        let commits: Vec<_> = queue.two.asked().into_iter().map(|(_, one)| one).collect();
+        assert_eq!(commits, [base, first.head.to_string()]);
+        desk.compiler.set(|given| given.dies_at = None);
+        if orderly {
+            OrderlyEnd::below(desk.state.path()).mark().expect("left");
+        }
+        assert_eq!(queue.pass(&open), order, "orderly: {orderly}");
+    }
+}
+
 /// What an author reads: the builds before theirs, the one that goes on among them, and the time by the last of each
 /// repository. Breaks: leave out the one that goes on; count it twice; or tell a time where one is not known.
 #[test]
@@ -1302,10 +1330,8 @@ fn a_refused_author_reads_how_many_builds_stand_before_theirs() {
     let asks = queue.draft("p/q", 3, Some(2));
     let served = queue.served(&[goes_on.clone(), ahead.clone(), asks.clone()]);
     let keep = |under_way: &str, took: &str| {
-        let kept = format!(
-            r#"{{"begun": [{0}], "mains": [], "under_way": {under_way}, "took": {took}}}"#,
-            serde_json::to_string(&Head::of(&goes_on)).expect("text"),
-        );
+        let kept =
+            format!(r#"{{"mains": [], "under_way": {under_way}, "took": {took}}}"#);
         let file = queue.two.desk.state.path().join("index-turns.json");
         fs::write(file, kept).expect("written");
     };

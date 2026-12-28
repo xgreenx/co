@@ -616,7 +616,7 @@ impl<G: GitHub> CallersIndex<G> {
             kept = kept.and(due.read);
             if due.known {
                 let waiting: Vec<_> = due.requests.iter().map(Head::of).collect();
-                turns.lines.begun.keep_only(&waiting);
+                turns.lines.cut.keep_only(&waiting);
             }
             let next = due.requests.iter().find(|one| {
                 self.mains.contains_key(&one.pr.repo) && !tried.contains(&Head::of(one))
@@ -626,7 +626,6 @@ impl<G: GitHub> CallersIndex<G> {
             };
             let (repo, head) = (&next.pr.repo, Head::of(next));
             tried.insert(head.clone());
-            turns.lines.begun.begins(&head);
             turns.lines.under_way = Some(UnderWay {
                 repo: repo.clone(),
                 head: Some(head),
@@ -641,6 +640,7 @@ impl<G: GitHub> CallersIndex<G> {
             if let (Ok(true), Ok(took)) = (watched.shelf().holds(&next.head), took) {
                 turns.lines.took.insert(repo.clone(), took);
             }
+            kept = kept.and(turns.save().map_err(CallersIndexError::from));
             kept = kept.and(watched.trace());
         }
     }

@@ -1,2 +1,2 @@
-- **The index of a finished request is built first,** the one that waited longest before the others. A draft whose author was refused `gh pr ready` for want of an index goes with them. The other drafts follow by their newest push, whatever order an older version left.
+- **The index of a finished request is built first,** the one that waited longest before the others. A draft whose author was refused `gh pr ready` for want of an index goes with them. The other drafts follow by their newest push, whatever order an older version left. A restart of the daemon leaves a request its turn; one whose build went on at a crash goes behind the others.
 - **That refusal says how many builds stand before the request's own,** and about how many minutes they and its own take.
