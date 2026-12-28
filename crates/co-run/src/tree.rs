@@ -20,6 +20,7 @@ use crate::{
     package::Manifest,
 };
 use co_core::{
+    At,
     Command,
     CommandRunner,
     Done,
@@ -34,6 +35,7 @@ use co_core::{
     SteadyGit,
     System,
 };
+use jiff::Timestamp;
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
@@ -208,6 +210,19 @@ impl Files {
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
+    /// When its commit was made; before every moment where it has none, or where that lies after `now`.
+    pub fn committed_at(&self, now: Timestamp) -> Result<At, TreeError> {
+        let Some(commit) = &self.commit else {
+            return Ok(Timestamp::MIN.into());
+        };
+        let shown = ["show", "-s", "--format=%ct", commit.as_str()];
+        let shown = Files::git(&self.clone, None, &shown)?;
+        let second = shown.trim().parse().ok();
+        let made = second.and_then(|second| Timestamp::from_second(second).ok());
+        let made = made.filter(|made| *made <= now);
+        Ok(made.unwrap_or(Timestamp::MIN).into())
+    }
+
     /// Whether the files are those of its commit.
     pub fn is_committed(&self) -> Result<bool, TreeError> {
         let commit = self.commit.as_ref();
@@ -235,6 +250,26 @@ impl Files {
             .iter()
             .any(|word| word.starts_with("--manifest-path"));
         command.first().is_some_and(|program| program == "cargo") && !elsewhere
+    }
+
+    /// Whether `command` is of another project than the one at the clone's top: it names one, or starts in the folder of a
+    /// cargo workspace or a Foundry project of its own.
+    pub fn is_apart(&self, command: &[String]) -> bool {
+        let names = |word: &String| {
+            let option = word.split_once('=').map_or(word.as_str(), |(own, _)| own);
+            ["--manifest-path", "--root"].contains(&option)
+        };
+        let own = |folder: &Path| {
+            let folder = self.clone.join(folder);
+            let is_workspace =
+                Manifest::of(&folder).is_some_and(|own| own.is_workspace());
+            is_workspace || folder.join("foundry.toml").is_file()
+        };
+        let mut below = self
+            .folder
+            .ancestors()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        command.iter().any(names) || below.any(own)
     }
 
     /// Refuses a `cargo` command in a folder of the clone that no package holds.

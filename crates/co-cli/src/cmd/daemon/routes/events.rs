@@ -224,6 +224,7 @@ impl Common<'_> {
             self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
+            Arc::new(self.approvals.clone()),
             Arc::new(self.merge_looks.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),

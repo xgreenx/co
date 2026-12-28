@@ -244,6 +244,7 @@ impl World {
             part: None,
             in_turn,
             picked: None,
+            push: None,
             trial: false,
             github: None,
         };

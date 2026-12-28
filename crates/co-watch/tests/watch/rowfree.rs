@@ -377,6 +377,7 @@ impl Case {
             part: None,
             in_turn,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
             github: None,

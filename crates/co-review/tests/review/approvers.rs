@@ -7,11 +7,14 @@ use co_core::{
 use co_fixtures::{
     github::FakeGitHub,
     tasks::{
+        HEAD,
         URL,
+        commit_id,
         verdict_of,
     },
 };
 use co_github::{
+    Approval,
     MergeStatus,
     ReviewDecision,
     ReviewState,
@@ -118,4 +121,46 @@ fn a_veto_a_hold_a_draft_and_changes_keep_the_approval() -> Outcome {
         &unapproved()?,
         "asked for changes and has not approved since",
     )
+}
+
+/// Breaks: take a missing review or an author's own word alone for a finished round; or keep the approval while a member or a
+/// person asks for changes, or while a member holds the request.
+#[test]
+fn the_approval_is_due_once_the_round_ends_and_undue_while_somebody_stops_it() -> Outcome
+{
+    let comes = |desk: &Desk, github: &FakeGitHub| -> Outcome<Approval> {
+        Ok(desk.co("team-lead").approval(github, &URL.parse()?)?)
+    };
+    let reviewed = || Desk::open()?.approved(URL);
+    let head = commit_id(HEAD);
+    let undue = Approval::Undue { head: head.clone() };
+    let github = unapproved()?;
+    assert_eq!(comes(&Desk::open()?, &github)?, Approval::Open);
+    let held = reviewed()?;
+    held.holds.0.replace(Some(vec![Told::hold()?]));
+    assert_eq!(comes(&held, &github)?, undue);
+    let task = Desk::open()?.task;
+    let alone = Desk::open()?.on_own_checks(vec![&task])?;
+    alone.write_as(
+        "developer",
+        approve(URL, "developer", &["developer", "team-lead"]),
+    )?;
+    assert_eq!(
+        comes(&alone, &github)?,
+        Approval::Open,
+        "nobody reviewed it"
+    );
+    let due = comes(&reviewed()?, &github)?;
+    assert!(
+        matches!(&due, Approval::Due { head: at, .. } if *at == head),
+        "{due:?}"
+    );
+    let asked = reviewed()?;
+    asked.write_as("architect", verdict_of("architect", Decision::Changes))?;
+    assert_eq!(comes(&asked, &github)?, undue);
+    let mut vetoed = unapproved()?;
+    let veto = vec![review(1, ReviewState::ChangesRequested)];
+    vetoed.posted.insert(URL.to_owned(), veto);
+    assert_eq!(comes(&reviewed()?, &vetoed)?, undue);
+    Ok(())
 }

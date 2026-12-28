@@ -1639,6 +1639,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         part: None,
         in_turn: None,
         picked: None,
+        push: None,
         trial: false,
         adder: Adder::default(),
         github: None,

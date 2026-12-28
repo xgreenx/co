@@ -151,6 +151,7 @@ pub use event::{
     Needed,
     NewsNamed,
     PartEnd,
+    PartSeen,
     Paused,
     PieceNamed,
     Pinned,

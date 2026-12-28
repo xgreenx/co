@@ -109,7 +109,7 @@ const FULL: u64 = 1_000_000_000;
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 pub(crate) struct Case {
     folder: TaskFolder,
-    home: TempDir,
+    pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
     task: String,
@@ -347,7 +347,7 @@ impl Case {
     }
 
     /// The task's plan is `plan`.
-    fn planned(&self, plan: &str) {
+    pub(crate) fn planned(&self, plan: &str) {
         let store = self.folder.store();
         let write = |write: &mut Write<'_>| {
             write.replace(
@@ -361,7 +361,7 @@ impl Case {
     }
 
     /// The owner stops all work but the rows `except` of the task.
-    fn holds_but(&self, except: &[&str]) {
+    pub(crate) fn holds_but(&self, except: &[&str]) {
         self.holds_but_for(
             except
                 .iter()
@@ -385,7 +385,7 @@ impl Case {
         self.run_in(&self.path("clone"), name, args)
     }
 
-    fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
+    pub(crate) fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
         self.command(folder, name, args).output().expect("co runs")
     }
 
@@ -417,7 +417,7 @@ impl Case {
         command
     }
 
-    fn passes(&self, name: &str, args: &[&str]) -> String {
+    pub(crate) fn passes(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
         assert!(
             ran.status.success(),
@@ -427,14 +427,14 @@ impl Case {
         String::from_utf8(ran.stdout).expect("text")
     }
 
-    fn refused(&self, name: &str, args: &[&str]) -> String {
+    pub(crate) fn refused(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
         assert!(!ran.status.success(), "{args:?} passed");
         String::from_utf8(ran.stderr).expect("text")
     }
 
     /// Waits until the process of run `id` is gone.
-    fn ended(&self, id: u64) {
+    pub(crate) fn ended(&self, id: u64) {
         let lock = Home::at(self.home.path())
             .work()
             .join(format!("runs/{id}.lock"));
@@ -447,6 +447,15 @@ impl Case {
                 return;
             }
         }
+    }
+
+    /// Lays the index `text` of a commit of ada/engine where the queue reads it.
+    pub(crate) fn keeps(&self, text: &str) {
+        let store = StoreId::of(self.folder.root()).expect("a store");
+        let state = Home::at(self.home.path()).state_dir(&store);
+        let index = Index::read(text.as_bytes()).expect("an index");
+        let repo = "ada/engine".parse().expect("a repository");
+        Shelf::of(&state, &repo).keep(&index, None).expect("kept");
     }
 
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
@@ -1218,11 +1227,10 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
     case.ended(1);
 }
 
-/// Break: have each run of one call ask GitHub for the jobs of the same commit.
+/// Break: have one call ask GitHub for the jobs of its commit at each place that needs them.
 #[test]
 fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
-    let beside = "beside = [{ with = \"cargo test -p engine\", run = \"cargo test -p engine brakes\" }]";
-    let (_company, case) = Case::scripted(beside);
+    let (_company, case) = Case::scripted("");
     case.tested("success", None);
     let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
     let script = fs::read_to_string(&gh).expect("the stand-in gh");
@@ -1234,12 +1242,8 @@ fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
         "ada",
         &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
     );
-    assert!(
-        said.contains("run 1 waits") && said.contains("run 2 waits"),
-        "{said}"
-    );
+    assert!(said.contains("run 1 waits"), "{said}");
     case.ended(1);
-    case.ended(2);
     let asked = fs::read_to_string(asked).expect("what gh was asked");
     let mut lines: Vec<&str> = asked.lines().collect();
     let all = lines.len();
@@ -2093,34 +2097,6 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
-/// Breaks: leave out the run that the settings put beside this one; put it beside each run; or refuse the one that was
-/// asked for where the other may not start.
-#[test]
-fn a_run_brings_the_one_that_the_settings_put_beside_it() {
-    let beside =
-        |run: &str| format!("beside = [{{ with = \"cargo check\", run = \"{run}\" }}]");
-    let (_company, case) = Case::scripted(&beside("cargo test layers"));
-    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
-    assert!(said.contains("run 1 waits"), "{said}");
-    let (_, other) = said
-        .split_once("beside it `cargo test layers`: ")
-        .expect("the other one is named");
-    assert!(other.contains("run 2 waits"), "{said}");
-    let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
-    assert!(
-        said.contains("run 3 waits") && !said.contains("beside it"),
-        "{said}"
-    );
-
-    let (_company, case) = Case::scripted(&beside("make layers"));
-    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
-    assert!(
-        said.contains("run 1 waits")
-            && said.contains("beside it `make layers` does not run: "),
-        "{said}"
-    );
-}
-
 /// `co cargo fmt` starts the copy of the toolchain that the repository's settings name for the format, a stand-in's call
 /// too; each other command the folder's toolchain, and one that names a toolchain is refused. Breaks: leave the setting
 /// out; start a named toolchain; or format with the folder's toolchain.
@@ -2166,7 +2142,7 @@ fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     let listed = settings.replacen(
         programs,
@@ -2616,7 +2592,7 @@ fn a_stand_in_queues_what_the_settings_add() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     fs::write(
         &lanes,
@@ -2637,7 +2613,7 @@ fn hand_starts_a_named_script_past_the_stand_ins() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     let named = format!("{programs}\nby_hand = [\"vendor.sh\"]");
     fs::write(&lanes, settings.replacen(programs, &named, 1)).expect("the settings");
@@ -2737,7 +2713,7 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 }
 
 /// The index of a commit whose `one` and `two` each have a test.
-const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
+pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
@@ -2791,12 +2767,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(said.contains(&none), "{said}");
     case.ended(1);
 
-    let store = StoreId::of(case.folder.root()).expect("a store");
-    let state = Home::at(case.home.path()).state_dir(&store);
-    let index = TWO_TESTS.replace("COMMIT", &main);
-    let index = Index::read(index.as_bytes()).expect("an index");
-    let repo = "ada/engine".parse().expect("a repository");
-    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+    case.keeps(&TWO_TESTS.replace("COMMIT", &main));
     let said = case.passes("ada", &every);
     assert!(said.contains("1 of 2 tests run, those that"), "{said}");
     assert!(said.contains("not known of 1 more, "), "{said}");
@@ -2890,11 +2861,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let own = TWO_TESTS
         .replace("COMMIT", &commit)
         .replace(of_two, &of_two.replace("::engine", "::wheel"));
-    let keeps = |own: &str| {
-        let own = Index::read(own.as_bytes()).expect("an index");
-        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
-    };
-    keeps(&own);
+    case.keeps(&own);
     let said = case.passes("ada", &of("wheel", &["--trial"]));
     assert!(
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
@@ -2913,7 +2880,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
-    keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    case.keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");

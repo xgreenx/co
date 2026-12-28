@@ -254,10 +254,10 @@ impl Board<'_> {
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
-    /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
-    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, in the
-    /// one order that rows are offered in. A free one is left out while as many others as the settings let hear at a time
-    /// heard of it in the last [`OFFERED`].
+    /// and none before a fresh conversation that the company asks of it: its own rows that it can start and that
+    /// `co take` does not refuse it, else those that `co take` gives it, but for one it gave back, the free ones before
+    /// those that name another member; of each, in the one order that rows are offered in. A free one is left out while as
+    /// many others as the settings let hear at a time heard of it in the last [`OFFERED`].
     pub fn next_piece(
         &self,
         looking: &Looking<'_>,
@@ -300,11 +300,23 @@ impl Company<'_> {
             .filter(|one| one.member == member.session)
             .collect();
         let mut own = board.to_start(&stands);
+        let mut rest = stands.at_rest();
         own.retain(|piece| {
-            let take = board.take(piece).filter(|take| take.name == member.name);
-            !moves.on(piece, take.map(|take| take.at))
+            let moved = board.moved(piece, member, moves);
+            rest.0
+                .extend(moved.map(|by| (piece.row.id().to_owned(), by.to_string())));
+            moved.is_none()
         });
-        let mut free = board.free(member, &limits, self.sharing(&roster, now));
+        // A take refuses one that is not begun yet as it does here.
+        let work = board.in_hand(member, moves);
+        own.retain(|piece| {
+            piece.row.taker().is_some()
+                || board.planned(&piece.task).is_some_and(|(task, _)| {
+                    let work = work.clone().without(&piece.task, &piece.row);
+                    work.refuses(task, &piece.row).is_none()
+                })
+        });
+        let mut free = board.free(member, &limits, self.sharing(&roster, now), moves);
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();
             if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece)))
@@ -338,7 +350,6 @@ impl Company<'_> {
         };
         let task = self.store.shared(&free.task)?;
         let decided = self.decided_for_all(&task);
-        let rest = stands.at_rest();
         Ok(Some(NextPiece {
             free,
             decided,

@@ -19,6 +19,7 @@ use co_core::{
 };
 use co_store::{
     called::called,
+    order::Subtask,
     roster::Directory,
     stamp::UtcDay as _,
 };
@@ -162,6 +163,9 @@ pub enum Resolve {
         /// The files that go with it, stored before; only an answer to the owner carries any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Picked>,
+        /// With `ask`: the row of the caller's that waits for what it asks back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<Subtask>,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {

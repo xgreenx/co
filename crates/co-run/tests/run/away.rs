@@ -294,6 +294,7 @@ impl Bench {
             part: None,
             in_turn: None,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
             github: None,

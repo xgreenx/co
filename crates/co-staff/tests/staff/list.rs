@@ -161,6 +161,7 @@ impl Staff {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         }))
     }
 }
