@@ -748,18 +748,7 @@ fn a_change_goes_into_the_open_request_of_its_feature() {
     };
     is_for(5, "Sign");
     assert_eq!(crowding.judge.drafted(&["b.rs"], ""), None, "it has no row");
-    let taken = Taken {
-        role: "developer".to_owned(),
-        member: "local_developer".to_owned(),
-        name: "dry-developer".to_owned(),
-        row: "Oven".to_owned(),
-        repos: Vec::new(),
-        word: None,
-        said: TakeSaid::default(),
-    };
-    tasks
-        .append(TASK, &session("local_developer"), taken.into(), None)
-        .expect("a take");
+    crowding.takes("Oven");
     let other = crowding.judge.drafted(&["b.rs"], "");
     assert_eq!(other, None, "one of its task alone does not fit");
     is_for(12, "Door");
@@ -1177,6 +1166,15 @@ fn rows(name: &str) -> Vec<Counted> {
     vec![Counted::from(row)]
 }
 
+/// The row `name`, of five points.
+fn of_five(name: &str) -> Vec<Counted> {
+    let row = |one| Counted {
+        points: Some(5),
+        ..one
+    };
+    rows(name).into_iter().map(row).collect()
+}
+
 /// The change on `branch`, whose draft is `own`, as it waits in line.
 fn waits(own: Option<&str>, branch: &str) -> Finished {
     Finished {
@@ -1237,17 +1235,45 @@ impl Crowding {
 
     /// Why the change of `file` on `branch` does not go into PR 9.
     fn fits(&self, branch: &str, file: &str) -> Option<String> {
-        let ask = FitsAsk {
-            into: pull(URL),
-            branch: branch.to_owned(),
-            own: None,
-            files: vec![file.to_owned()],
-            lines: Some(1),
-            rows: Vec::new(),
-            because: None,
+        self.fits_by("local_peer", into_nine(branch, file))
+    }
+
+    /// The same for what `member` asks.
+    fn fits_by(&self, member: &str, ask: FitsAsk) -> Option<String> {
+        let answer = Answer::<FitsRoute>::answer(&self.judge.0, &asking(member), ask);
+        answer.expect("an answer")
+    }
+
+    /// The developer takes `row`.
+    fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
         };
-        let by = asking("local_peer");
-        Answer::<FitsRoute>::answer(&self.judge.0, &by, ask).expect("an answer")
+        let (tasks, by) = (&self.desk.tasks, session("local_developer"));
+        tasks.append(TASK, &by, taken.into(), None).expect("a take");
+    }
+
+    /// One whose branches `door` and `sign` are to go into PR 9, a draft.
+    fn three_in_one() -> Crowding {
+        let mut crowding = Crowding::full(vec![
+            waits(None, "change-9"),
+            changes("peer", "door", &["d.rs"]),
+            changes("peer", "sign", &["e.rs"]),
+        ]);
+        crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
+        crowding.told();
+        let one = Some("change-9");
+        assert_eq!(
+            crowding.groups(),
+            [into("change-9", one), into("door", one), into("sign", one)]
+        );
+        crowding
     }
 
     /// The word of `key` that the change on `branch` goes in by itself.
@@ -1260,6 +1286,19 @@ impl Crowding {
         let by = asking(&format!("local_{key}"));
         let said = Answer::<ApartRoute>::answer(&self.judge.0, &by, put);
         said.map_err(|why| why.to_string())
+    }
+}
+
+/// The ask to join the change of `file` on `branch` into PR 9.
+fn into_nine(branch: &str, file: &str) -> FitsAsk {
+    FitsAsk {
+        into: pull(URL),
+        branch: branch.to_owned(),
+        own: None,
+        files: vec![file.to_owned()],
+        lines: Some(1),
+        rows: Vec::new(),
+        because: None,
     }
 }
 
@@ -1716,16 +1755,10 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
     let fits = |row: Option<&str>| {
         let ask = FitsAsk {
             into: open(12, "").pr,
-            branch: "wall".to_owned(),
-            own: None,
-            files: vec!["wall.rs".to_owned()],
-            lines: Some(1),
             rows: row.into_iter().flat_map(rows).map(|one| one.row).collect(),
-            because: None,
+            ..into_nine("wall", "wall.rs")
         };
-        let asker = asking("local_developer");
-        let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &asker, ask);
-        answer.expect("an answer")
+        crowding.fits_by("local_developer", ask)
     };
     assert_eq!(fits(Some("Roof")), None);
     for other in [Some("Sale"), Some("Till"), None] {
@@ -1931,43 +1964,19 @@ fn a_line_that_names_one_row_reads() {
 /// count the branch itself among them; or take anybody's word for one of more.
 #[test]
 fn a_join_asks_what_the_line_asks() {
-    let mut crowding = Crowding::full(vec![
-        waits(None, "change-9"),
-        changes("peer", "door", &["d.rs"]),
-        changes("peer", "sign", &["e.rs"]),
-    ]);
-    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
-    crowding.told();
-    let one = Some("change-9");
-    assert_eq!(
-        crowding.groups(),
-        [into("change-9", one), into("door", one), into("sign", one)]
-    );
-    let fits = |member: &str, ask: FitsAsk| {
-        let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &asking(member), ask);
-        answer.expect("an answer")
-    };
-    let ask = |branch: &str, file: &str| FitsAsk {
-        into: pull(URL),
-        branch: branch.to_owned(),
-        own: None,
-        files: vec![file.to_owned()],
-        lines: Some(1),
-        rows: Vec::new(),
-        because: None,
-    };
+    let crowding = Crowding::three_in_one();
     let member = "local_developer";
     for (branch, file) in [("door", "d.rs"), ("sign", "e.rs")] {
-        assert_eq!(fits(member, ask(branch, file)), None, "{branch}");
+        assert_eq!(crowding.fits(branch, file), None, "{branch}");
     }
-    let why = fits(member, ask("roof", "f.rs")).expect("a fourth");
+    let why = crowding.fits("roof", "f.rs").expect("a fourth");
     assert!(why.contains("more than 3 changes"), "{why}");
     let said = |member: &str| {
         let ask = FitsAsk {
             because: Some("each build waits for it".to_owned()),
-            ..ask("roof", "f.rs")
+            ..into_nine("roof", "f.rs")
         };
-        fits(member, ask)
+        crowding.fits_by(member, ask)
     };
     assert!(said(member).is_some_and(|why| why.contains("team-lead's word")));
     assert_eq!(said(LEAD), None);
@@ -1975,30 +1984,21 @@ fn a_join_asks_what_the_line_asks() {
     let into_other = |file: &str, lines: u64| FitsAsk {
         into: open(12, "").pr,
         lines: Some(lines),
-        ..ask("roof", file)
+        ..into_nine("roof", file)
     };
-    assert_eq!(fits(member, into_other("f.rs", 1500)), None);
-    let long = fits(member, into_other("f.rs", 1501)).expect("a long one");
+    assert_eq!(crowding.fits_by(member, into_other("f.rs", 1500)), None);
+    let long = crowding
+        .fits_by(member, into_other("f.rs", 1501))
+        .expect("a long one");
     assert!(long.contains("more than 8 points"), "{long}");
-    let workflow = fits(member, into_other(".github/workflows/ci.yml", 1));
+    let workflow = crowding.fits_by(member, into_other(".github/workflows/ci.yml", 1));
     assert!(workflow.is_some_and(|why| why.contains("a workflow")));
 }
 
 /// Break: count a change that the request took in a second time, as one that is still to come by the line.
 #[test]
 fn the_second_of_two_joins_goes_in_after_the_first() {
-    let mut crowding = Crowding::full(vec![
-        waits(None, "change-9"),
-        changes("peer", "door", &["d.rs"]),
-        changes("peer", "sign", &["e.rs"]),
-    ]);
-    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
-    crowding.told();
-    let one = Some("change-9");
-    assert_eq!(
-        crowding.groups(),
-        [into("change-9", one), into("door", one), into("sign", one)]
-    );
+    let mut crowding = Crowding::three_in_one();
     let took = OpenPull {
         body: "Why it is.\n\n**Joined**\n\n- It opens, from the branch `door`\n"
             .to_owned(),
@@ -2057,12 +2057,8 @@ fn a_request_in_line_has_the_rows_that_it_names_now() {
 /// another lets it in.
 #[test]
 fn a_change_in_line_is_asked_about_with_the_points_that_it_kept() {
-    let oven = Counted {
-        points: Some(5),
-        ..Counted::from(rows("Oven").remove(0).row)
-    };
     let mut crowding = Crowding::full(vec![Finished {
-        rows: vec![oven],
+        rows: of_five("Oven"),
         ..waits(Some(URL), "change-9")
     }]);
     crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
@@ -2081,20 +2077,38 @@ fn a_change_in_line_is_asked_about_with_the_points_that_it_kept() {
     assert_eq!(crowding.fits("door", "d.rs"), None, "into its request");
     let ask = FitsAsk {
         into: open(5, "").pr,
-        branch: "change-9".to_owned(),
         own: Some(pull(URL)),
-        files: vec!["c.rs".to_owned()],
-        lines: Some(1),
         rows: vec![rows("Oven").remove(0).row],
-        because: None,
+        ..into_nine("change-9", "c.rs")
     };
-    let by = asking("local_developer");
-    let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &by, ask);
-    assert_eq!(answer.expect("an answer"), None, "its own join");
+    let own = crowding.fits_by("local_developer", ask);
+    assert_eq!(own, None, "its own join");
     let (judge, tip) = (&crowding.judge, tip("change-9", "a"));
     let why = judge.refused_at(Some(URL), &["c.rs"], "", tip);
     let why = why.expect("no place");
     assert!(why.contains("nearest is"), "{why}");
+}
+
+/// Break: read the points of a change in line anew where it has no request yet, so that none of the drafts takes in what a
+/// join lets in.
+#[test]
+fn a_fourth_draft_from_the_line_goes_by_the_points_that_it_kept() {
+    let crowding = Crowding::new(vec![
+        drafts(3, "a.rs"),
+        drafts(4, "b.rs"),
+        drafts(12, "c.rs"),
+    ]);
+    crowding.judge.0.line.join(Finished {
+        rows: of_five("Oven"),
+        ..changes("developer", "oven", &["d.rs"])
+    });
+    crowding.takes("Oven");
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 13 | open |\n";
+    let folder = crowding.desk.tasks.root().join(TASK);
+    fs::write(folder.join("plan.md"), plan).expect("a plan");
+    let why = crowding.judge.drafted(&["d.rs"], "").expect("a fourth");
+    assert!(why.contains("`co pr join "), "{why}");
 }
 
 /// Breaks: count a request that its author made a draft again as open; let it take the next place before its author asks; or
@@ -2765,21 +2779,7 @@ fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
         .expect("a plan");
     let mut kept = Vec::new();
     for (row, branch) in [("Oven", "oven"), ("Door", "door")] {
-        let taken = Taken {
-            role: "developer".to_owned(),
-            member: "local_developer".to_owned(),
-            name: "dry-developer".to_owned(),
-            row: row.to_owned(),
-            repos: Vec::new(),
-            word: None,
-            said: TakeSaid::default(),
-        };
-        let by = session("local_developer");
-        crowding
-            .desk
-            .tasks
-            .append(TASK, &by, taken.into(), None)
-            .expect("a take");
+        crowding.takes(row);
         assert!(
             crowding
                 .judge
