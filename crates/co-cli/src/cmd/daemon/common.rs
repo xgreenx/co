@@ -90,6 +90,7 @@ use co_watch::{
         DockerKeep,
     },
     duty::news::BellNews,
+    fencetests::ChecksNews,
     followmain::MainNews,
     headchecks::HeadChecks,
     hook::GitHubSettlements,
@@ -203,6 +204,10 @@ pub struct Common<'d> {
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
     pub train_heard: BellNews,
+    /// What hears that the checks of a commit on `co`'s main ended.
+    pub proven: Arc<ChecksNews>,
+    /// What it heard, for the duty.
+    pub proven_heard: BellNews,
     /// What hears of a push to main of the company's repository.
     pub main: Arc<MainNews>,
     /// What it heard, for the duty.
@@ -256,6 +261,8 @@ impl<'d> Common<'d> {
             (Release::workflow(), Commit::CHECKS),
             REPOSITORY.parse()?,
         );
+        let (proven, proven_heard) =
+            ChecksNews::of(PROGRAM_REPOSITORY.parse()?, Commit::CHECKS);
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
@@ -392,6 +399,8 @@ impl<'d> Common<'d> {
             hosted_heard,
             train: Arc::new(train),
             train_heard,
+            proven: Arc::new(proven),
+            proven_heard,
             main: Arc::new(main),
             main_heard,
             offers: OfferNews::of(Arc::clone(&room)),

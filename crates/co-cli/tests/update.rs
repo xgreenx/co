@@ -72,6 +72,7 @@ use co_callers::{
     Compiler,
     FencedError,
     MakeError,
+    Results,
 };
 use co_cli::{
     Cli,
@@ -227,9 +228,12 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_watch::train::{
-    End,
-    LastCall,
+use co_watch::{
+    fencetests,
+    train::{
+        End,
+        LastCall,
+    },
 };
 use co_web::Served;
 use jiff::{
@@ -4764,6 +4768,8 @@ struct ByMachine {
     fails: Mutex<Vec<Unbuilt>>,
     /// The commits that were built.
     built: Mutex<Vec<String>>,
+    /// What comes of the tests that start a fence.
+    results: Results,
     /// Whether a call had a build start that did not begin yet.
     starts: Mutex<bool>,
     /// What a build waits for before its turn, once it said that it waits.
@@ -5093,15 +5099,15 @@ impl Versions {
         said: (Option<&str>, Option<&str>),
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        self.calls(to, said, false, out)
+        self.calls(to, said, Does::Goes, out)
     }
 
-    /// The same, or what the build of the next version does where `builds`.
+    /// The same, or what else a call that the daemon starts does.
     fn calls(
         &self,
         to: &str,
         (seen, done): (Option<&str>, Option<&str>),
-        builds: bool,
+        does: Does,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (github, env) = self.world();
@@ -5130,8 +5136,10 @@ impl Versions {
             work,
             up_within: Duration::from_secs(3),
         };
-        if builds {
-            return way.builds_own(out);
+        match does {
+            Does::Goes => {}
+            Does::Builds => return way.builds_own(out),
+            Does::Tests => return way.tests_fence(out),
         }
         // The daemon calls no other.
         let by_itself = self.by_itself && to == "next";
@@ -5142,7 +5150,8 @@ impl Versions {
             again: self.again,
             row: self.row.clone(),
             by_itself,
-            builds,
+            builds: false,
+            fence_tests: false,
         };
         if by_itself {
             way.reports(&args, out)
@@ -5214,7 +5223,7 @@ impl Versions {
             .path()
             .join("co-update/versions/built");
         fs::remove_file(&ended).if_there().expect("it goes");
-        self.calls("next", (None, None), true, &mut io::stderr())
+        self.calls("next", (None, None), Does::Builds, &mut io::stderr())
             .expect("a build");
         ended.exists()
     }
@@ -5285,6 +5294,28 @@ impl ByMachine {
     }
 }
 
+/// What a call of `co version` does.
+#[derive(Clone, Copy)]
+enum Does {
+    /// It brings a version.
+    Goes,
+    /// It builds one here.
+    Builds,
+    /// It runs the tests that start a fence.
+    Tests,
+}
+
+impl Versions {
+    /// How far a call that runs the tests of a fence came; none where nothing was written.
+    fn fences(&self) -> Option<fencetests::End> {
+        self.calls("next", (None, None), Does::Tests, &mut io::stderr())
+            .expect("a call");
+        let folder = self.checkout._folder.path().join("co-update/versions");
+        let last = fencetests::LastCall::read(&folder.join("fence-tests.json"));
+        last.expect("its end").map(|last| last.end)
+    }
+}
+
 impl Builds for Versions {
     fn start(&self) -> Result<(), Refusal> {
         *self.here.starts.lock().whole() = true;
@@ -5325,6 +5356,15 @@ impl Builds for Versions {
                 compiler: Compiler::SERVES,
             }),
         }
+    }
+
+    fn tests(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Results, Unbuilt> {
+        self.build(wanted, newer)?;
+        Ok(self.here.results.clone())
     }
 }
 
@@ -5373,6 +5413,77 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
         assert_eq!(versions.here.taken(), [versions.commits[built].clone()]);
         assert!(matches!(end, End::Opened(_)), "{end:?}");
     }
+}
+
+/// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one
+/// again; or one of a member's choice; or leave the files of the build.
+#[test]
+fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
+    let mut versions = Versions::without_releases([true; 3]);
+    let program = versions.checkout._folder.path().join("program");
+    program.run(&["branch", "later", "main"]);
+    program.run(&["update-ref", "refs/heads/main", &versions.commits[1]]);
+    versions.here.lands = true;
+    versions.here.results = Results {
+        red: ["co-callers callers sandbox::fence::closes".to_owned()].into(),
+        left: ["co-callers callers sandbox::node::reads".to_owned()].into(),
+        said: "what they say\n".to_owned(),
+    };
+    let ran = |end: Option<fencetests::End>| match end {
+        Some(fencetests::End::Ran { commit, red, left }) => (commit, red, left),
+        other => panic!("{other:?}"),
+    };
+    let (commit, red, left) = ran(versions.fences());
+    let results = &versions.here.results;
+    assert_eq!(commit.as_str(), versions.commits[2]);
+    assert_eq!((&red, &left), (&results.red, &results.left));
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let said =
+        fs::read_to_string(folder.join("fence-tests.txt")).expect("what they said");
+    for line in [
+        "what they say",
+        "failed: co-callers callers sandbox::fence::closes",
+        "no `node`: co-callers callers sandbox::node::reads",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
+    assert!(!folder.join("fence-tests").exists());
+
+    versions.fences();
+    assert_eq!(
+        versions.here.taken(),
+        [""; 0],
+        "it ran at this commit before"
+    );
+    // Only one checkout stands at a time on Linux.
+    drop(versions);
+
+    let versions = Versions::without_releases([true, false, false]);
+    let (commit, ..) = ran(versions.fences());
+    assert_eq!(
+        commit.as_str(),
+        versions.commits[1],
+        "the later ones did not pass"
+    );
+}
+
+/// Breaks: take a build that did not come for tests that passed, or for ones that ran; or leave the commit for good.
+#[test]
+fn tests_of_a_fence_that_did_not_run_are_tried_again() {
+    let versions = Versions::without_releases([true; 3]);
+    let full = Unbuilt::Later(Refusal::new("the disk is full"));
+    versions.here.fails.lock().whole().push(full);
+    let end = versions.fences();
+    let Some(fencetests::End::NotRun { commit, why }) = end else {
+        panic!("{end:?}")
+    };
+    assert_eq!(commit.expect("its commit").as_str(), versions.commits[2]);
+    assert_eq!(why, "the disk is full");
+    versions.here.taken();
+    let end = versions.fences();
+    assert!(matches!(end, Some(fencetests::End::Ran { .. })), "{end:?}");
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
 /// Breaks: build a commit that did not pass its checks; build where the settings do not say so.

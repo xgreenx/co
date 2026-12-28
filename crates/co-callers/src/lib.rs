@@ -48,6 +48,7 @@ mod script;
 mod sent;
 mod shelf;
 mod submodules;
+mod suites;
 mod symbol;
 mod testcode;
 mod tests;
@@ -138,6 +139,15 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
+};
+pub use suites::{
+    Laid,
+    Outside,
+    Program,
+    Results,
+    Suite,
+    SuiteError,
+    Suites,
 };
 pub use tests::{
     Affected,

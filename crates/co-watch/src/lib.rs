@@ -35,6 +35,7 @@ pub mod diskspace;
 pub mod dockerkeep;
 pub mod duty;
 pub mod event;
+pub mod fencetests;
 pub mod followmain;
 pub mod githubcalls;
 pub mod gripes;
