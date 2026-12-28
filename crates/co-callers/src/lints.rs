@@ -101,11 +101,10 @@ impl Lints {
             .filter(|item| item.handed)
             .map(|item| (item.file.as_str(), item.line))
             .collect();
+        let with_scripts = || all().chain(&compiled.scripts);
         // A crate is compiled once more with its own tests.
-        let finds: BTreeSet<&Find> = all()
-            .chain(&compiled.scripts)
-            .flat_map(|facts| &facts.finds)
-            .collect();
+        let finds: BTreeSet<&Find> =
+            with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
         let asks = Asks::of(&compiled.facts, known);
         finds.extend(asks.in_loops());
@@ -121,10 +120,10 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = all().flat_map(|facts| &facts.stored);
+        let stored = with_scripts().flat_map(|facts| &facts.stored);
         let stored: BTreeSet<&Stored> =
             stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
-        let runs: BTreeSet<_> = all().flat_map(|facts| &facts.runs).collect();
+        let runs: BTreeSet<_> = with_scripts().flat_map(|facts| &facts.runs).collect();
         Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),

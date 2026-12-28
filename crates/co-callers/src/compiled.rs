@@ -263,6 +263,17 @@ impl Workspace {
         ours.map(|ours| *file = ours).is_some()
     }
 
+    /// Leaves in `facts` only what stands in our files, but for its items.
+    fn keeps_ours(&self, facts: &mut Facts) {
+        let ours = |file: &mut String| self.is_ours(file);
+        facts.files.retain_mut(ours);
+        facts.left_out.retain_mut(|item| ours(&mut item.file));
+        facts.finds.retain_mut(|find| ours(&mut find.file));
+        facts.stored.retain_mut(|of| ours(&mut of.file));
+        facts.shapes.retain_mut(|of| ours(&mut of.file));
+        facts.runs.retain_mut(|run| ours(&mut run.file));
+    }
+
     /// What `cargo check` of the `targets` says of each crate.
     fn check(
         &self,
@@ -590,16 +601,12 @@ impl Build<'_> {
         let package = package(&id).to_owned();
         let name = built.name.replace('-', "_");
         if built.kind.iter().any(|kind| kind == "custom-build") {
-            if workspace.members.contains(&id) {
-                let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
-                so_far.compiled.scripts.extend(facts.map(|mut facts| {
-                    facts.files.retain_mut(|file| workspace.is_ours(file));
-                    facts
-                        .finds
-                        .retain_mut(|find| workspace.is_ours(&mut find.file));
-                    facts
-                }));
-            }
+            // Cargo runs the driver for its members alone: the script of another package has no facts.
+            let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
+            so_far.compiled.scripts.extend(facts.map(|mut facts| {
+                workspace.keeps_ours(&mut facts);
+                facts
+            }));
             return Ok(());
         }
         let into = &mut so_far.compiled;
@@ -624,17 +631,11 @@ impl Build<'_> {
                 false => file,
             }));
         };
-        let within = |file: &mut String| workspace.is_ours(file);
-        facts.files.retain_mut(within);
-        facts.left_out.retain_mut(|item| within(&mut item.file));
-        facts.finds.retain_mut(|find| within(&mut find.file));
-        facts.stored.retain_mut(|of| within(&mut of.file));
-        facts.shapes.retain_mut(|of| within(&mut of.file));
-        facts.runs.retain_mut(|run| within(&mut run.file));
+        workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
         for mut item in items {
-            if within(&mut item.file) {
+            if workspace.is_ours(&mut item.file) {
                 facts.items.push(item);
             } else if item.kind == Kind::Function && !item.uses.is_empty() {
                 so_far
