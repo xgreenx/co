@@ -416,12 +416,15 @@ impl Recordings {
         Ok(taken.count() >= lanes.places().away.get() && self.waiting()? > 0)
     }
 
-    /// How many runs of members wait for a place on the other machine.
+    /// How many runs that members wait for have no place on the other machine yet.
     fn waiting(&self) -> Result<usize, RunsError> {
         let seen = self.runs.unsettled()?;
         let waits = seen.iter().filter(|seen| {
             let what = &seen.entry.what;
-            seen.state == State::Waiting && what.takes_place_there() && what.owner != OURS
+            seen.state == State::Waiting
+                && what.takes_place_there()
+                && what.owner != OURS
+                && what.is_awaited()
         });
         Ok(waits.count())
     }

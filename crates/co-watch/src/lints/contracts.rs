@@ -77,6 +77,16 @@ impl Given {
         }
     }
 
+    /// Nothing for the failure `why`: for good where the commits hold too much, else until it passes.
+    fn failed(clone: &Path, changed: Vec<String>, why: ShelfError) -> Given {
+        match why {
+            ShelfError::Git(RunError::TooMuch { .. }) => {
+                Given::unread(clone, changed, why)
+            }
+            why => Given::waiting(clone, changed, why),
+        }
+    }
+
     /// Nothing yet, for the reason `why`, which may pass.
     fn waiting(clone: &Path, changed: Vec<String>, why: impl fmt::Display) -> Given {
         Given {
@@ -136,7 +146,8 @@ impl Contracts<'_> {
             Ok(None) => return Err(NoClone),
             Err(why) => Err(why),
         };
-        Ok(given.unwrap_or_else(|why| Some(Given::waiting(&clone, Vec::new(), why))))
+        Ok(given
+            .unwrap_or_else(|why| Some(Given::failed(&clone, Vec::new(), why.into()))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
@@ -182,13 +193,9 @@ impl Contracts<'_> {
             Ok(None) => match self.missing(&asked) {
                 Ok((true, why)) => Given::waiting(clone, changed, why),
                 Ok((false, why)) => Given::unread(clone, changed, why),
-                Err(why) => Given::waiting(clone, changed, why),
+                Err(why) => Given::failed(clone, changed, why),
             },
-            // The commits hold too much for good.
-            Err(why @ ShelfError::Git(RunError::TooMuch { .. })) => {
-                Given::unread(clone, changed, why)
-            }
-            Err(why) => Given::waiting(clone, changed, why),
+            Err(why) => Given::failed(clone, changed, why),
         }))
     }
 

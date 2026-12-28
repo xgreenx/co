@@ -364,9 +364,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
             });
         let mut read = Vec::new();
         for request in due {
-            let shelf = self.shelf(&request.pr.repo);
-            if !shelf.waits(&request.head).map_err(Refusal::of)? {
-                read.push(request.pr);
+            match self.shelf(&request.pr.repo).change_waits(&request.head) {
+                Ok(true) => {}
+                Ok(false) => read.push(request.pr),
+                Err(error) => {
+                    tracing::warn!(pr = %request.pr, %error, "guard-runs: its index was not read");
+                }
             }
         }
         if read.is_empty() {

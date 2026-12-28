@@ -91,6 +91,7 @@ fn run(second: u32, shown: bool) -> QueuedRun {
         repo: None,
         command: None,
         holds: false,
+        hint: false,
         front: None,
     };
     QueuedRun {
@@ -319,6 +320,13 @@ fn a_member_without_an_open_row_is_free_until_it_runs_a_test() {
             page.why(queued),
             Some(Stands::Waits(waits(WaitsFor::Run, at(5))))
         );
+        let mut hint = run(5, true);
+        hint.what.as_mut().expect("its work").hint = true;
+        let hinted = Now {
+            runs: vec![hint],
+            ..Now::default()
+        };
+        assert_eq!(page.why(hinted), None, "{owner}");
     }
 }
 

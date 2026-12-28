@@ -406,6 +406,15 @@ impl Shelf {
         Ok(is_untouched || self.waits(commit)?)
     }
 
+    /// Whether the index of `head`, that of a request, or of the commit that it is compared with may still come.
+    pub fn change_waits(&self, head: &Sha) -> Result<bool, ShelfError> {
+        if self.waits(head)? {
+            return Ok(true);
+        }
+        let base = self.note(head)?.and_then(|note| note.base);
+        base.map_or(Ok(false), |base| self.base_waits(&base))
+    }
+
     /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
     pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
         Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))

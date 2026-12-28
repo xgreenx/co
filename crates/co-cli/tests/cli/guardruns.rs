@@ -215,7 +215,8 @@ impl Case {
                 "contracts":{{"read":["End.sol"],"places":[]}},"guards":[{guards}]}}}}"#
         );
         let index = Index::read(index.as_bytes()).expect("an index");
-        self.shelf().keep(&index, None).expect("kept");
+        let base = (*commit != self.base).then_some(&self.base);
+        self.shelf().keep(&index, base).expect("kept");
     }
 
     /// Commits by the accounts `by`, the last one of which is `head`.
@@ -506,7 +507,8 @@ fn a_repository_that_is_not_read_yet_holds_no_other_back_and_keeps_what_was_trie
 }
 
 /// Breaks: drop a request for good while its base may still be read: nobody did yet, the compiler crashed, or the base is the
-/// head of another request that touches no contract; or since a file of the shelf does not read.
+/// head of another request that touches no contract; ask GitHub meanwhile; or end the pass, or drop the request, since the file of a
+/// side does not read.
 #[test]
 fn a_base_whose_index_may_still_come_waits() {
     let mut case = Case::new();
@@ -522,23 +524,26 @@ fn a_base_whose_index_may_still_come_waits() {
         if let Some(why) = why {
             case.shelf().keep_none(&base, None, why).expect("kept");
         }
-        assert_eq!(case.pass(case.github()).len(), 0, "{said}");
+        assert_eq!(case.pass(case.silent()).len(), 0, "{said}");
         assert_eq!(case.told, GuardRunsTold::default(), "{said}");
     }
     case.keeps(&base, "");
-    let kept = case.path("state").join("indexes").join(REPO);
-    let kept = fs::read_dir(kept).expect("the indexes");
-    let kept = kept.map(|file| file.expect("a file").path());
-    let is_base = |path: &PathBuf| path.to_string_lossy().contains(base.as_str());
-    let kept: Vec<PathBuf> = kept.filter(is_base).collect();
-    let [file] = kept.as_slice() else {
-        panic!("one file: {kept:?}")
-    };
-    let mode = |mode| fs::set_permissions(file, Permissions::from_mode(mode));
-    mode(0o000).expect("a file that nobody reads");
-    assert_eq!(case.pass(case.github()).len(), 0);
-    assert_eq!(case.told, GuardRunsTold::default());
-    mode(0o600).expect("the mode");
+    let head = case.head.clone();
+    for side in [&base, &head] {
+        let kept = case.path("state").join("indexes").join(REPO);
+        let kept = fs::read_dir(kept).expect("the indexes");
+        let kept = kept.map(|file| file.expect("a file").path());
+        let is_side = |path: &PathBuf| path.to_string_lossy().contains(side.as_str());
+        let kept: Vec<PathBuf> = kept.filter(is_side).collect();
+        let [file] = kept.as_slice() else {
+            panic!("one file: {kept:?}")
+        };
+        let mode = |mode| fs::set_permissions(file, Permissions::from_mode(mode));
+        mode(0o000).expect("a file that nobody reads");
+        assert_eq!(case.pass(case.github()).len(), 0);
+        assert_eq!(case.told, GuardRunsTold::default());
+        mode(0o600).expect("the mode");
+    }
     assert_eq!(case.pass(case.github()).len(), 1);
 }
 
