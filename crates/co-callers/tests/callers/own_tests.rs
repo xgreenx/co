@@ -134,9 +134,9 @@ fn a_project_that_no_command_tests_is_named_by_its_folder() {
         ("crates/shop/tests/help/Cargo.toml", ""),
         ("crates/shop/tests/old/Cargo.toml", ""),
         ("crates/shop/tests/old/Cargo.lock", ""),
-        ("pyproject.toml", ""),
-        ("api/plugins/setup.py", ""),
-        ("relay/go.mod", "module relay"),
+        ("go.mod", "module shop"),
+        ("relay/plugins/setup.py", ""),
+        ("relay/pyproject.toml", ""),
         ("tests/page/package.json", TESTED),
         ("tests/page/part/package.json", TESTED),
         ("web/node_modules/tests/package.json", TESTED),
@@ -149,7 +149,7 @@ fn a_project_that_no_command_tests_is_named_by_its_folder() {
         .iter()
         .map(|(folder, file)| (folder.as_str(), file.as_str()))
         .collect();
-    assert_eq!(unknown, [("", "pyproject.toml"), ("relay/", "go.mod")]);
+    assert_eq!(unknown, [("", "go.mod"), ("relay/", "pyproject.toml")]);
     let beside: Vec<&str> = told.beside.iter().map(String::as_str).collect();
     assert_eq!(beside, ["crates/shop/tests/old/", "tests/page/"]);
 }

@@ -300,7 +300,7 @@ impl Untested<'_> {
             .filter(|own| !speaks(&own.folder))
             .partition(|_| is_every);
         replaced.retain(|own| is_whole && !runs.contains(own));
-        let is_known = !own.is_empty() || speaks("") || table.asks_runs(self.repo);
+        let is_known = !own.is_empty() || table.names(self.repo);
         if is_every && !is_known && !REPOSITORY.eq_ignore_ascii_case(self.repo.as_str()) {
             return Err(format!(
                 "co knows no command that runs the tests of {}, so build/approvals.toml of the company needs a row {}.",
@@ -329,7 +329,7 @@ impl Untested<'_> {
         let left = owes.left();
         let is_every = table.asks_every_test(self.repo);
         if owes.runs.is_empty() {
-            let why = match is_every && !table.speaks_of(self.repo, "") {
+            let why = match is_every && !table.names(self.repo) {
                 true => "the check of the company's settings tries its files".to_owned(),
                 false => return Ok(Tested::by_no_row(self.repo)),
             };

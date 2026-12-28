@@ -618,6 +618,14 @@ fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
     assert_eq!(asked, ": cargo test --workspace");
     assert_eq!(left(told), "");
 
+    let shop = Shop::over(
+        Desk::open()?.asking_every_test(&of_folder("api", ""))?,
+        SHOP,
+    )?;
+    shop.pushes("api/go.mod", "module api\n")?;
+    let cleared = shop.clears("team-lead", shop.reviewed()?)?;
+    assert!(cleared.told().runs.is_empty());
+
     let (asked, told) = merged(TESTED)?;
     assert_eq!(asked, "");
     assert_eq!(told.map(|told| told.runs), Some(Vec::new()));

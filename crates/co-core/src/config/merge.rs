@@ -385,6 +385,11 @@ impl MergeTable {
         self.tested_rules(repo).any(|rule| rule.folder.is_none())
     }
 
+    /// Whether a row names the repo.
+    pub fn names(&self, repo: &Repo) -> bool {
+        self.tested_rules(repo).next().is_some()
+    }
+
     /// Whether a row of the repo says how the project in `folder` is tested, or that it has no tests.
     pub fn speaks_of(&self, repo: &Repo, folder: &str) -> bool {
         self.tested_rules(repo)
