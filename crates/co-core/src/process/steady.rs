@@ -8,8 +8,8 @@ use super::{
     System,
 };
 
-/// Runs each git with the switches of [`Command::STEADY`], and has it fetch nothing that the clone lacks: a clone's settings
-/// can name the program that fetches.
+/// Runs each git with the switches of [`Command::STEADY`], and has it fetch nothing that the clone lacks and replace no
+/// object: a clone's settings can name the program that fetches, and its refs other files for a commit.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SteadyGit(System);
 

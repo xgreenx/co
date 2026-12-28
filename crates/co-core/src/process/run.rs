@@ -161,14 +161,17 @@ impl<'lock> Command<'lock> {
         Command::git(Command::STEADY.iter().chain(&own).chain(args), deadline)
     }
 
-    /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks.
+    /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks and takes
+    /// no object that it names in the place of another.
     pub(super) fn steadied(&self) -> Command<'lock> {
         let mut steady = self.clone();
         if steady.argv.first().is_some_and(|program| program == "git") {
             let switches = Command::STEADY.map(str::to_owned);
             steady.argv.splice(1..1, switches);
             let env = steady.env.get_or_insert_with(Env::current);
-            env.0.insert("GIT_NO_LAZY_FETCH".into(), "1".into());
+            for name in ["GIT_NO_LAZY_FETCH", "GIT_NO_REPLACE_OBJECTS"] {
+                env.0.insert(name.into(), "1".into());
+            }
         }
         steady
     }

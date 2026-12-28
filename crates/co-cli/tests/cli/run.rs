@@ -810,7 +810,7 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
 }
 
 /// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
-/// clone's own settings or attributes name; take another commit for one that the clone lacks; or start in the clone's
+/// clone's own settings or attributes name; run what the clone puts in the commit's place; take another commit for one that the clone lacks; or start in the clone's
 /// folder.
 #[test]
 fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
@@ -822,6 +822,8 @@ fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
 
     fs::write(clone.join("read.rs"), "as it is now\n").expect("a file");
     fs::write(clone.join("more.rs"), "as it is now\n").expect("a file");
+    let other = clone.commit_all("another change");
+    clone.run(&["replace", commit, other.trim()]);
     let started = case.path("started");
     let program = case.path("program");
     let script = format!("#!/bin/sh\necho up >> '{}'\nexec cat\n", started.display());
