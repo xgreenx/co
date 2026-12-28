@@ -765,7 +765,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let mut programs = Vec::new();
         for folder in PROGRAMS.map(|below| home.join(below)) {
             let whole = lock.keeps_whole(&folder, &home);
-            if whole.map_err(|error| Refusal::new(error.to_string()))? {
+            let unread = |error| {
+                Refusal::new(format!("the programs in {}: {error}", folder.display()))
+            };
+            if whole.map_err(unread)? {
                 programs.push(folder);
             }
         }

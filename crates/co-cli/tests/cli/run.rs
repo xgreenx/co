@@ -929,8 +929,8 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
 }
 
 /// Breaks: look for programs where whoever adds the run does; hand on a variable of theirs that names a program; lay the
-/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; or do
-/// the same to a run of the folder's own files.
+/// files by a git that reads their settings; start a program from a folder that is not kept; leave out what was done; wait
+/// for somebody to make the folder of the run; or do the same to a run of the folder's own files.
 #[test]
 fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let script = "echo \"$PATH|${LANG-}|$TMPDIR|${RUSTC-}${RUSTUP_TOOLCHAIN-}${GIT_CONFIG_GLOBAL-}\" >> \"$HOME/journal\"";
@@ -969,13 +969,15 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     };
 
     keeps("~/.cargo/bin");
+    let place = case.copy("short-commit");
+    assert!(!place.exists(), "the run makes its own folder");
     adds(&of_commit);
     case.ended(1);
     let output = Home::at(case.home.path()).work().join("runs/1.log");
     let log = fs::read_to_string(output).expect("its output");
     let journal = case.journal();
     let (path, rest) = journal.trim().split_once('|').expect(&log);
-    let temporary = case.copy("short-commit").join("t");
+    let temporary = place.join("t");
     assert_eq!(rest, format!("C|{}|", temporary.display()), "{journal}");
     let programs = programs.canonicalize().expect("a folder");
     let folders: Vec<&str> = path.split(':').collect();
