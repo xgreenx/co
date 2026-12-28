@@ -38,6 +38,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    Routing,
     SettingsStamp,
     company::{
         OWNER,
@@ -348,8 +349,9 @@ impl Found {
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
-    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock that is
-    /// no role either: one spelled wrong locks a member who stands outside, or frees one it holds.
+    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock or of a list
+    /// in `routing.toml` that is no role either: one spelled wrong locks a member who stands outside, frees one that the lock
+    /// holds, or leaves out one whom the list is for.
     fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
         let StaffRoll::Known { now, left } = staff else {
             self.told.push(format!(
@@ -371,17 +373,35 @@ impl Found {
         self.strangers = staff.strangers(build, expected).unwrap_or_default();
         self.told.extend(self.strangers.iter().cloned());
         // A table that does not read is told where the tables are.
-        let (Ok(shell), Ok(roles)) = (ShellToml::of(build), build.roles()) else {
+        let Ok(roles) = build.roles() else {
             return;
         };
-        let listed = shell.lock.iter().flat_map(|lock| lock.who.listed());
-        for name in listed.filter(|name| !roles.has(name) && !now.contains(*name)) {
+        let (shell, routing) = (ShellToml::of(build), Routing::load(build));
+        let locked = shell.iter().flat_map(|shell| &shell.lock);
+        let locked = locked.flat_map(|lock| lock.who.listed());
+        let locked = locked.map(|name| (format!("build/{SHELL}: [lock]"), name));
+        let served = routing.iter().flat_map(|routing| {
+            [
+                ("next_piece", &routing.next_piece),
+                ("news", &routing.news),
+                ("fresh_start", &routing.fresh_start),
+            ]
+        });
+        let served = served.flat_map(|(key, whom)| {
+            let place = format!("build/{}: {key}", Setting::Routing);
+            let names = whom.listed().iter();
+            names.map(move |name| (place.clone(), name))
+        });
+        let unknown = locked
+            .chain(served)
+            .filter(|(_, name)| !roles.has(name) && !now.contains(*name));
+        for (place, name) in unknown {
             match left.contains(name) {
                 true => self
                     .told
-                    .push(format!("build/{SHELL}: [lock] names {name}, who has left the staff")),
+                    .push(format!("{place} names {name}, who has left the staff")),
                 false => self.wrong.push(format!(
-                    "build/{SHELL}: [lock] names {name}, neither a role nor a member of the staff"
+                    "{place} names {name}, neither a role nor a member of the staff"
                 )),
             }
         }

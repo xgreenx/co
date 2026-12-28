@@ -3101,6 +3101,46 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Each word of a list of `routing.toml` is a role or a member, as one of the lock. Break: leave out one of the lists, and
+/// those whom a misspelt word is for hear nothing.
+#[test]
+fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let staff = StaffRoll::Known {
+        now: ["dev-1".to_owned()].into(),
+        left: ["dev-2".to_owned()].into(),
+    };
+    let routing = root.join("build/routing.toml");
+    let sample = fs::read_to_string(&routing)?;
+    let keys = ["next_piece", "news", "fresh_start"];
+    let others = sample.lines().filter(|line| {
+        !keys
+            .iter()
+            .any(|key| line.starts_with(&format!("{key} = ")))
+    });
+    let others: Vec<&str> = others.collect();
+    for key in keys {
+        let words = r#"["developer", "dev-1", "dev-2", "develper"]"#;
+        fs::write(
+            &routing,
+            format!("{key} = {words}\n{}\n", others.join("\n")),
+        )?;
+        let found = Found::at(root, &home, &env, &staff)?;
+        let wrong = format!(
+            "build/routing.toml: {key} names develper, neither a role nor a member of the staff"
+        );
+        let names = |fault: &&String| fault.contains(" names ");
+        let named: Vec<_> = found.wrong().iter().filter(names).collect();
+        assert_eq!(named, [&wrong]);
+        let left =
+            format!("build/routing.toml: {key} names dev-2, who has left the staff");
+        assert!(found.to_string().contains(&left), "{found}");
+    }
+    Ok(())
+}
+
 /// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
 /// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
 #[test]
