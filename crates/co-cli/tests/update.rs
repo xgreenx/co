@@ -2485,7 +2485,11 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.extend(["build/expected.toml", "build/limits.toml"]);
+    read.extend([
+        "build/compiles.toml",
+        "build/expected.toml",
+        "build/limits.toml",
+    ]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
