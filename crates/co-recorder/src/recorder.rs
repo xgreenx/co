@@ -25,9 +25,12 @@ use std::{
         self,
         Write as _,
     },
-    os::unix::process::{
-        CommandExt as _,
-        ExitStatusExt as _,
+    os::unix::{
+        fs::symlink,
+        process::{
+            CommandExt as _,
+            ExitStatusExt as _,
+        },
     },
     path::{
         Path,
@@ -48,6 +51,10 @@ const TEST: [&str; 2] = ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"];
 const RUN: &str = "run";
 /// What is linked into each counted program, beside the folder.
 const NAME_O: &str = "name.o";
+/// The link to this program, beside the folder, by which cargo starts it as the compiler.
+const COMPILER: &str = "compiler";
+/// The code by which nextest says that all tests came to their end and some failed: these get no record.
+const TESTS_FAILED: i32 = 100;
 /// How cargo calls the crate of a build script, which no test runs.
 const SCRIPT: &str = "build_script_";
 
@@ -156,6 +163,9 @@ impl Recorder {
         let work = tempfile::tempdir().map_err(Refusal::of)?;
         let folder = Folder(work.path().join("ran"));
         folder.prepare(&work.path().join(NAME_O))?;
+        // The folder is compiled in. Cargo builds the workspace anew for a compiler at another path, and for nothing else here.
+        let compiler = work.path().join(COMPILER);
+        symlink(&self.program, &compiler).map_err(Refusal::of)?;
         let settings = work.path().join("counted.toml");
         let host = Command::new("rustc").arg("-vV").succeed()?;
         let host = String::from_utf8_lossy(&host);
@@ -163,7 +173,7 @@ impl Recorder {
         let host = host.ok_or_else(|| Refusal::new("rustc names no host"))?;
         let text = toml::to_string(&Settings {
             build: BuildSettings {
-                rustc_workspace_wrapper: &self.program,
+                rustc_workspace_wrapper: &compiler,
             },
             target: [(
                 host,
@@ -183,10 +193,13 @@ impl Recorder {
             command
         };
         // It takes in what each test and the programs it leaves behind print, so nothing comes after its end.
-        nextest("run")
+        let ended = nextest("run")
             .args(["--no-fail-fast", "--no-tests=pass"])
-            .stdout(Stdio::inherit())
-            .succeed()?;
+            .status()
+            .map_err(Refusal::of)?;
+        if !ended.success() && ended.code() != Some(TESTS_FAILED) {
+            return Err(Refusal::new(format!("cargo nextest ended with {ended}")));
+        }
         let list = nextest("list")
             .args(["--message-format", "json"])
             .succeed()?;

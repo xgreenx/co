@@ -61,7 +61,7 @@ const LIMITS: &str = "prlimit";
 const OF_THIS: &str = "/proc/self/limits";
 /// The ending of the file of what one start of a test ran.
 const RAN: &str = "ran";
-/// The ending of the file that names a test of which some counts are lost.
+/// The ending of the file that names a test while it runs, and after it where it failed or some of its counts are lost.
 const LOST: &str = "lost";
 /// The most letters of the name of a socket that is no file.
 const LONGEST: usize = 107;
@@ -101,6 +101,14 @@ pub enum RecordError {
     /// Some tests ran and are not among those of the folder.
     #[error("{many} tests have no record, such as {}", some.join(", "))]
     Missing {
+        /// How many.
+        many: usize,
+        /// Some of them.
+        some: Vec<String>,
+    },
+    /// Some tests ran no function of the repository, not even their own: their programs count elsewhere.
+    #[error("{many} tests ran no function of this repository, such as {}", some.join(", "))]
+    Empty {
         /// How many.
         many: usize,
         /// Some of them.
@@ -175,7 +183,7 @@ impl Folder {
         }
     }
 
-    /// Runs `command`, which nextest starts for `test`, and keeps what it ran.
+    /// Runs `command`, which nextest starts for `test`, and keeps what it ran, unless it fails.
     pub fn run(
         &self,
         test: &Test,
@@ -192,6 +200,9 @@ impl Folder {
         // The soft limit alone, a little below the hard one: every program that the test starts inherits it, and the queues
         // that the test may use still fit.
         let lost = own.lost().map_err(failed(&own))?;
+        // It stays where this program is killed with its test.
+        let mark = own.with_extension(LOST);
+        fs::write(&mark, String::from(test.clone())).map_err(failed(&mark))?;
         let ended = Command::new(LIMITS)
             .arg(format!(
                 "--msgqueue={}:",
@@ -200,9 +211,11 @@ impl Folder {
             .args(command)
             .status();
         let ended = ended.map_err(failed(Path::new(LIMITS)))?;
-        if lost.recv(&mut [0]).is_ok() {
-            let kept = own.with_extension(LOST);
-            fs::write(&kept, String::from(test.clone())).map_err(failed(&kept))?;
+        if !ended.success() {
+            return Ok(ended);
+        }
+        if lost.recv(&mut [0]).is_err() {
+            fs::remove_file(&mark).map_err(failed(&mark))?;
         }
         let mut ran = BTreeSet::new();
         for file in fs::read_dir(&own).map_err(failed(&own))? {
@@ -282,7 +295,7 @@ impl Folder {
             list.tests().partition(|(_, ignored)| *ignored);
         let missing = asked
             .into_iter()
-            .filter(|(test, _)| !tests.contains_key(test));
+            .filter(|(test, _)| !tests.contains_key(test) && !lost.contains(test));
         let missing: Vec<String> = missing.map(|(test, _)| test.into()).collect();
         if !missing.is_empty() {
             return Err(RecordError::Missing {
@@ -292,6 +305,14 @@ impl Folder {
         }
         // Who picks takes one without a record by what its code can call.
         tests.retain(|test, _| !lost.contains(test));
+        let empty = tests.iter().filter(|(_, ran)| ran.is_empty());
+        let empty: Vec<String> = empty.map(|(test, _)| test.clone().into()).collect();
+        if !empty.is_empty() {
+            return Err(RecordError::Empty {
+                many: empty.len(),
+                some: empty.into_iter().take(NAMED).collect(),
+            });
+        }
         Ok(Record {
             version: RECORD,
             commit,
@@ -301,7 +322,7 @@ impl Folder {
         })
     }
 
-    /// The tests of which some counts are lost.
+    /// The tests that failed, and those of which some counts are lost.
     fn lost(&self) -> Result<BTreeSet<Test>, RecordError> {
         let Folder(folder) = self;
         let mut lost = BTreeSet::new();

@@ -19,6 +19,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
+    os::unix::process::ExitStatusExt as _,
     path::Path,
     process::Command,
 };
@@ -61,14 +62,22 @@ impl Shop {
         let root = TempDir::new().unwrap();
         let folder = Folder(root.path().join("ran"));
         folder.prepare(&root.path().join("name.o")).unwrap();
-        fs::write(root.path().join("shop.rs"), SHOP).unwrap();
+        let shop = Shop { root, folder };
+        shop.builds("shop", SHOP);
+        shop
+    }
+
+    /// Compiles a program with counters.
+    fn builds(&self, name: &str, code: &str) -> OsString {
+        let file = format!("{name}.rs");
+        fs::write(self.root.path().join(&file), code).unwrap();
         let compiled = Command::new(env!("CARGO_BIN_EXE_co-recorder"))
-            .args(["rustc", "--crate-name", "shop", "shop.rs"])
-            .env("CO_RECORDER_FOLDER", &folder.0)
-            .current_dir(root.path())
+            .args(["rustc", "--crate-name", name, &file])
+            .env("CO_RECORDER_FOLDER", &self.folder.0)
+            .current_dir(self.root.path())
             .status();
         assert!(compiled.unwrap().success());
-        Shop { root, folder }
+        self.root.path().join(name).into()
     }
 
     fn program(&self) -> OsString {
@@ -151,11 +160,30 @@ fn a_test_without_a_record_leaves_none_for_all() {
     );
 }
 
+/// Breaks: take a test for one that runs no code of the repository, where its program counts elsewhere or is not known.
+#[test]
+fn a_test_whose_functions_are_not_known_leaves_no_record() {
+    let shop = Shop::built();
+    shop.folder.run(&test("sells"), &["true".into()]).unwrap();
+    assert_eq!(
+        shop.record(&["sells"]).unwrap_err().to_string(),
+        "1 tests ran no function of this repository, such as shop::shop sells"
+    );
+    let shop = Shop::built();
+    let other = shop.builds("other", "fn main() { println!(\"other\"); }\n");
+    shop.folder.run(&test("sells"), &[other]).unwrap();
+    let refused = shop.record(&["sells"]).unwrap_err();
+    assert!(
+        matches!(&refused, RecordError::Unknown { test, .. } if test == "shop::shop sells"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_test_whose_counts_are_lost_has_no_record() {
     let shop = Shop::built();
     let hides = format!(
-        "cd {} && own=$(ls) && mv $own ../away && ../shop nobody && mv ../away $own",
+        "cd {} && own=$(basename */) && mv $own ../away && ../shop nobody && mv ../away $own",
         shop.folder.0.display()
     );
     let ended = shop
@@ -173,6 +201,25 @@ fn a_test_that_fails_ends_as_its_program_does() {
     let shop = Shop::built();
     let ended = shop.folder.run(&test("fails"), &["false".into()]).unwrap();
     assert_eq!(ended.code(), Some(1));
+}
+
+/// Breaks: refuse the record of all for one test that failed, or that nextest killed with its starter; or give that one a
+/// record.
+#[test]
+fn a_test_that_does_not_pass_is_left_out() {
+    let shop = Shop::built();
+    shop.folder.run(&test("sells"), &[shop.program()]).unwrap();
+    shop.folder.run(&test("fails"), &["false".into()]).unwrap();
+    let killed = Command::new(env!("CARGO_BIN_EXE_co-recorder"))
+        .args(["run", "sh", "-c", "kill -9 $PPID"])
+        .env("CO_RECORDER_FOLDER", &shop.folder.0)
+        .env("NEXTEST_BINARY_ID", "shop::shop")
+        .env("NEXTEST_TEST_NAME", "hangs")
+        .status();
+    assert_eq!(killed.unwrap().signal(), Some(9));
+    let record = shop.record(&["sells", "fails", "hangs"]).unwrap();
+    let named: Vec<&Test> = record.tests.keys().collect();
+    assert_eq!(named, [&test("sells")]);
 }
 
 /// The program, which records `commit` by the files in `folder`.
@@ -205,7 +252,8 @@ fn this_repository_is_recorded() {
     assert!(ended.success(), "{ended}");
 }
 
-/// Breaks: hand cargo settings that it does not read, or print no record below the tests' output.
+/// Breaks: hand cargo settings that it does not read; print no record below the tests' output; or let cargo start programs a
+/// second time that count for the first.
 #[test]
 fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     let root = TempDir::new().unwrap();
@@ -224,17 +272,20 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
         "tests/day.rs",
         "#[test]\nfn it_sells() {\n    shop::sells();\n}\n#[test]\nfn it_closes() {\n    \
          assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_shop\")).status().unwrap().success());\n    \
-         std::process::Command::new(\"sh\").args([\"-c\", \"while echo late; do sleep 0.1; done\"]).spawn().unwrap();\n}\n",
+         std::process::Command::new(\"sh\").args([\"-c\", \"while echo late; do sleep 0.1; done\"]).spawn().unwrap();\n}\n#[test]\nfn it_fails() {\n    panic!();\n}\n",
     );
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    let ended = recorder(commit, root.path()).output().unwrap();
-    let said = String::from_utf8_lossy(&ended.stderr);
-    assert!(ended.status.success(), "{said}");
-    let output = String::from_utf8(ended.stdout).unwrap();
-    assert_eq!(output.lines().last(), Some("co-recorder: ends"));
-    let record = Record::in_output(&output, &commit.parse().unwrap())
-        .unwrap()
-        .unwrap();
+    let recorded = || {
+        let ended = recorder(commit, root.path()).output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stderr);
+        assert!(ended.status.success(), "{said}");
+        let output = String::from_utf8(ended.stdout).unwrap();
+        assert_eq!(output.lines().last(), Some("co-recorder: ends"));
+        let record = Record::in_output(&output, &commit.parse().unwrap());
+        record.unwrap().unwrap()
+    };
+    let record = recorded();
+    assert_eq!(recorded(), record, "the second in one folder");
     let of_library = |name: &str| -> Vec<u32> {
         let test = Test {
             program: "shop::day".to_owned(),
@@ -250,6 +301,7 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
         (of_library("it_sells"), of_library("it_closes")),
         (vec![1], vec![2])
     );
+    assert_eq!(record.tests.len(), 2, "none for the one that fails");
     assert_eq!(record.commit.to_string(), commit);
 }
 
