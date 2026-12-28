@@ -105,6 +105,13 @@ trait Names: Clone {
     fn number(&self) -> Option<ChangeId>;
     /// The change `number`, by this kind of name.
     fn numbered(number: ChangeId) -> Self;
+
+    /// Names it by its number, where `number_of` tells one for its pull request.
+    fn by_number(&mut self, number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>) {
+        if let Some(number) = self.link().and_then(number_of) {
+            *self = Self::numbered(number);
+        }
+    }
 }
 
 impl Names for ChangeName {
@@ -144,15 +151,6 @@ impl Names for Subject {
     }
 }
 
-fn by_number<N: Names>(
-    name: &mut N,
-    number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>,
-) {
-    if let Some(number) = name.link().and_then(number_of) {
-        *name = N::numbered(number);
-    }
-}
-
 #[expect(
     private_bounds,
     reason = "a name of a change is one of two kinds, and no other crate adds one"
@@ -167,7 +165,7 @@ impl<N: Names> Stored<N> {
         &mut self,
         number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>,
     ) {
-        by_number(&mut self.0, number_of);
+        self.0.by_number(number_of);
     }
 }
 
@@ -209,7 +207,7 @@ impl Stored<BTreeSet<ChangeName>> {
         number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>,
     ) {
         let named = mem::take(&mut self.0).into_iter().map(|mut name| {
-            by_number(&mut name, number_of);
+            name.by_number(number_of);
             name
         });
         self.0 = named.collect();
@@ -237,7 +235,7 @@ impl Stored<BTreeMap<ChangeName, String>> {
         number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>,
     ) {
         let named = mem::take(&mut self.0).into_iter().map(|(mut name, told)| {
-            by_number(&mut name, number_of);
+            name.by_number(number_of);
             (name, told)
         });
         self.0 = named.collect();
