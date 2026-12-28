@@ -490,6 +490,7 @@ dependencies = [
  "jiff 0.2.46",
  "nix",
  "regex",
+ "regex-syntax",
  "rustix",
  "serde",
  "serde_json",
@@ -566,11 +567,13 @@ dependencies = [
  "co-fixtures",
  "co-run",
  "co-sys",
+ "jiff 0.2.46",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 
@@ -864,6 +867,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-sys",
+ "hex",
  "jiff 0.2.46",
  "nix",
  "regex",
@@ -1025,6 +1029,7 @@ version = "0.1.0"
 dependencies = [
  "co-callers",
  "co-core",
+ "co-disk",
  "co-docker",
  "co-fixtures",
  "co-github",
@@ -1067,6 +1072,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-disk",
  "co-fixtures",
  "co-github",
  "co-ledger",

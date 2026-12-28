@@ -15,6 +15,7 @@ use base64::{
 };
 use co_core::{
     Clock,
+    Random as _,
     Whole as _,
 };
 use co_shown::SiteName;
@@ -42,10 +43,7 @@ use sha2::{
 };
 use thiserror::Error;
 
-use crate::{
-    button::Mark,
-    door::pass::Random as _,
-};
+use crate::button::Mark;
 
 /// How long a challenge can be answered.
 const CHALLENGE_LASTS: SignedDuration = SignedDuration::from_mins(2);

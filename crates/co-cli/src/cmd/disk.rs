@@ -60,6 +60,7 @@ impl DiskArgs {
             rules: &rules,
             home: ctx.company.home()?.path(),
             runner: &System::default(),
+            unpressed: None,
         };
         let machine = Machine {
             runner: &System::default(),

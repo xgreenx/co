@@ -32,6 +32,7 @@ use crate::{
 };
 
 mod door;
+mod folder;
 mod git;
 mod hosted;
 mod machine;
@@ -45,6 +46,10 @@ pub use door::{
     JOB,
     Relayed,
 };
+pub use folder::{
+    Built,
+    Folder,
+};
 use git::Change;
 pub(crate) use git::Git;
 use hosted::RunBranch;
@@ -56,9 +61,12 @@ pub use hosted::{
     Whole,
 };
 pub use machine::{
+    Changed,
+    Held,
     Machine,
     Parcel,
     Reach,
+    Sent,
 };
 use macos::MacCode;
 use nextest::Nextest;
@@ -109,6 +117,9 @@ pub struct Leaves {
     /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
     #[serde(default)]
     pins: BTreeSet<String>,
+    /// The repositories of whose branches that machine keeps a build folder from one run to the next.
+    #[serde(default)]
+    pub(crate) folders: BTreeSet<Repo>,
     /// The tests of each repository that GitHub's macOS machines run.
     #[serde(default)]
     hosted: BTreeMap<Repo, Hosted>,
@@ -219,6 +230,8 @@ pub struct Job {
     pub command: Vec<String>,
     /// Which of GitHub's machines run it, once the commit is pushed to a branch of its own; none for the other machine.
     pub hosted: Option<Host>,
+    /// The build folder it goes on with there; none for one that begins from `main`'s build.
+    pub folder: Option<Folder>,
 }
 
 impl Job {
@@ -354,6 +367,7 @@ impl Away<'_> {
             shown: None,
             command: command.clone(),
             hosted: Some(host),
+            folder: None,
         };
         if what.github == Some(Host::Linux) {
             let goes = files().and_then(public)?;
@@ -408,6 +422,7 @@ impl Away<'_> {
             shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
             command,
             hosted: None,
+            folder: Folder::of(what, self.leaves, &git),
         })
     }
 
