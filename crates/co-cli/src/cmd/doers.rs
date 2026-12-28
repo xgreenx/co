@@ -127,6 +127,7 @@ impl CompanyDoers {
             copies: Mirrors {
                 folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
                 source: Source::github(build.fetches_as()),
+                forks: Arc::default(),
             },
         })
     }

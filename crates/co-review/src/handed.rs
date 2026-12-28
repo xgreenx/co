@@ -173,11 +173,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if task.self_reviewer(name) == Some(member.as_str()) {
             return Ok(None);
         }
-        let files: Vec<&str> = whole.files.lines().collect();
+        let files: Vec<&str> = whole.paths().collect();
         let size = Size::of(&whole.diff);
         let seat = self.seat(&change.repo, &role, &files);
         let purpose = self.purpose((&task, &others), change, &files)?;
-        let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();
         let approver = Approver {
             config: self.config,
             task: &task,
@@ -185,7 +184,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             repo: &change.repo,
             member: &member,
             role: &role,
-            files: &paths,
+            files: &whole.files,
         };
         let back = match approver.asked() && self.seated(&task, name, role.as_str())? {
             true => format!("{}\n", approver.offer()),

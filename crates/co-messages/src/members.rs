@@ -288,13 +288,10 @@ impl Owing for KeptStaff {
 }
 
 impl Works for KeptStaff {
-    /// A task whose id is none, or a repository that is no `owner/name`, is left out.
+    /// A task whose id is none is left out.
     fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
         self.read(|index, _| {
-            let of = |task: &Task| {
-                let repos = task.repos.iter().filter_map(|repo| repo.parse().ok());
-                Some((task.id.parse().ok()?, repos.collect()))
-            };
+            let of = |task: &Task| Some((task.id.parse().ok()?, task.repos.clone()));
             index.tasks().filter_map(of).collect()
         })
     }

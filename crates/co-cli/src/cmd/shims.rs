@@ -56,6 +56,7 @@ use co_core::{
     Pid,
     Proc,
     Refusal,
+    Repo,
     System,
     SystemClock,
     daemon::ask,
@@ -576,15 +577,14 @@ impl RealGh<'_> {
 
     /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
     fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
-        let Some(repo) = &opening.repo else {
+        let named = opening.repo.as_deref().map(str::parse::<Repo>);
+        let Some(Ok(repo)) = named else {
             return Ok(None);
         };
         let co = self.company.looking()?;
         let rows = MainRow::all(self.build)?;
-        let watched = rows
-            .iter()
-            .any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
-        if !watched && !co.works_in(repo)? {
+        let watched = rows.iter().any(|row| row.repo == repo);
+        if !watched && !co.works_in(&repo)? {
             return Ok(None);
         }
         let cwd = env::current_dir()
@@ -632,10 +632,10 @@ impl RealGh<'_> {
         };
         let Changed { files, lines } = match own {
             Some(_) => Changed::default(),
-            None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
+            None => self.changed(&cwd, &Few::of(&rows, &repo).base)?,
         };
         let change = CrowdAsk {
-            repo: repo.parse()?,
+            repo,
             own,
             files,
             lines,
@@ -732,7 +732,10 @@ impl RealGh<'_> {
     /// The same for `opening`, of a member's call.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
         let co = self.company.looking()?;
-        let Some(task) = co.asked_in(opening.repo.as_deref())? else {
+        let Ok(repo) = opening.repo.as_deref().map(str::parse::<Repo>).transpose() else {
+            return Ok(None);
+        };
+        let Some(task) = co.asked_in(repo.as_ref())? else {
             return Ok(None);
         };
         match &opening.kind {

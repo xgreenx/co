@@ -6,6 +6,7 @@ use crate::{
         Outcome,
         Written as _,
     },
+    older::Update as _,
     readers::Station,
 };
 use co_callers::{
@@ -13,12 +14,20 @@ use co_callers::{
     Brought,
     Find,
     Index,
+    MAKER,
+    MainBranch,
     NoPart,
     Shelf,
 };
-use co_core::System;
+use co_core::{
+    Sha,
+    System,
+};
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::PermissionsExt as _,
     path::Path,
@@ -297,6 +306,55 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
     Ok(())
 }
 
+/// The version before had no lint for the place, which stands at both ends of a change. Breaks: compare a head that one version
+/// read with a base that another one did, so that the change brings what only the lints brought; or say for good that there is
+/// nothing to compare with.
+#[test]
+fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
+    let station = Station::of(&[("package.json", "{}"), ("a.ts", "1\n")])?;
+    let base = station.commit()?;
+    fs::write(station.code().join("a.ts"), "3\n")?;
+    let head = station.commit()?;
+    let index = |commit: &Sha, finds: &str| -> Outcome<Index> {
+        let facts =
+            format!("{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[]}}");
+        Ok(station.scripts_at(commit, Place::that_writes(&facts)?.path())?)
+    };
+    let find = place("a.ts", 1, "loop-in-loop", &["lamp"], None);
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/post".parse()?);
+    let asked = Asked {
+        clone: station.code(),
+        base: base.clone(),
+        head: head.clone(),
+    };
+    let brought = || shelf.brings(&asked, &["a.ts"].into(), &System::default());
+    let nothing = Brought::Looked {
+        finds: Vec::new(),
+        unread: Vec::new(),
+    };
+    shelf.keep(&index(&head, "")?, Some(&base))?;
+    let folder = state.path().join("indexes/a/post");
+    folder.update("before");
+    assert_eq!(brought()?, Brought::NotYet(None), "its base is on its way");
+    shelf.keep(&index(&head, "")?, Some(&base))?;
+    assert!(
+        matches!(brought()?, Brought::Never(_)),
+        "this version read the head, and no commit before it"
+    );
+    shelf.keep(&index(&base, "")?, None)?;
+    folder.update("before");
+    assert_eq!(brought()?, nothing);
+
+    shelf.keep(&index(&base, &find)?, None)?;
+    assert_eq!(brought()?, nothing, "the base is read again");
+    shelf.keep(&index(&head, &find)?, Some(&base))?;
+    assert_eq!(brought()?, nothing, "both are");
+    fs::remove_file(folder.join(format!("{base}.1-{MAKER}.gz")))?;
+    assert_eq!(brought()?, nothing, "the head is");
+    Ok(())
+}
+
 /// Breaks: read by a compiler whose answers the script does not know; or take what this machine lacks for the commit's fault,
 /// by itself or beside what is that.
 #[test]
@@ -364,5 +422,52 @@ fn a_script_that_fails_says_why() -> Outcome {
         matches!(&why, NoPart::InCommit(why) if why == full),
         "{why:?}"
     );
+    Ok(())
+}
+
+/// Breaks: let the base of one older version go because a newer one, which has not read the head, read it too.
+#[test]
+fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
+    let station = Station::of(&[("package.json", "{}"), ("a.ts", "1\n")])?;
+    let base = station.commit()?;
+    fs::write(station.code().join("a.ts"), "3\n")?;
+    let head = station.commit()?;
+    fs::write(station.code().join("a.ts"), "4\n")?;
+    let main = station.commit()?;
+    let index = |commit: &Sha| -> Outcome<Index> {
+        let facts = "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}";
+        Ok(station.scripts_at(commit, Place::that_writes(facts)?.path())?)
+    };
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/post".parse()?);
+    shelf.keep_main(&MainBranch::At(main))?;
+    let asked = Asked {
+        clone: station.code(),
+        base: base.clone(),
+        head: head.clone(),
+    };
+    let brought = || shelf.brings(&asked, &["a.ts"].into(), &System::default());
+    let drop = || shelf.keep_only(&[head.clone()].into(), &BTreeMap::new());
+    let nothing = Brought::Looked {
+        finds: Vec::new(),
+        unread: Vec::new(),
+    };
+    let folder = state.path().join("indexes/a/post");
+    shelf.keep(&index(&base)?, None)?;
+    shelf.keep(&index(&head)?, Some(&base))?;
+    folder.update("first");
+    drop()?;
+    assert_eq!(brought()?, nothing, "after one update");
+    // The next version reads the base before the head, and an update comes between the two.
+    shelf.keep(&index(&base)?, None)?;
+    assert_eq!(brought()?, nothing, "while the second version reads");
+    folder.update("second");
+    assert_eq!(
+        brought()?,
+        nothing,
+        "after the second update, before anything goes"
+    );
+    drop()?;
+    assert_eq!(brought()?, nothing, "after the second update");
     Ok(())
 }

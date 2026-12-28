@@ -209,8 +209,7 @@ impl Author<'_> {
     /// Whether `row` of `task` is theirs there and has no request yet.
     pub(crate) fn may_send(self, task: &Task, row: &Row) -> bool {
         let theirs = task.take_of(row).is_some_and(|take| {
-            let there = take.repos.is_empty()
-                || take.repos.iter().any(|one| one == self.repo.as_str());
+            let there = take.repos.is_empty() || take.repos.contains(self.repo);
             take.name == self.name && there
         });
         theirs && task.links_of(row.id()).next().is_none()

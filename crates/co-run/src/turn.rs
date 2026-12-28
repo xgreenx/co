@@ -530,7 +530,11 @@ impl Turn {
         let what = &self.entry.what;
         let scripted = matches!(starts, Starts::Script(_));
         let away = what.lane == Lane::Away;
-        let mut words = what.command.clone();
+        let mut words = match starts {
+            // Whoever sends it there packs the names of its tests.
+            Starts::There(_) => what.command.clone(),
+            _ => what.words(),
+        };
         // One that asks for cargo's messages itself reads them itself.
         let builds = what.builds()
             && !away

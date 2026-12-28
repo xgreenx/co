@@ -7,7 +7,6 @@ use co_callers::{
     Bounds,
     Build,
     Compiler,
-    Index,
     Opened,
     Readers,
     ScriptPrograms,
@@ -102,21 +101,9 @@ impl WritesCompiled for Whose {
         };
         Readers::of(build, home.path())
             .index(&commit, &System::default())?
-            .write_to(index)
-    }
-}
-
-/// An index that goes into a file.
-trait WritesTo {
-    /// Writes it to the file `index`.
-    fn write_to(&self, index: &str) -> Result<(), Refusal>;
-}
-
-impl WritesTo for Index {
-    fn write_to(&self, index: &str) -> Result<(), Refusal> {
-        let text = self
             .written()
-            .map_err(|error| Refusal::new(format!("{index}: {error}")))?;
-        fs::write(index, text).map_err(|error| Refusal::new(format!("{index}: {error}")))
+            .map_err(io::Error::from)
+            .and_then(|text| fs::write(index, text))
+            .map_err(|error| Refusal::new(format!("{index}: {error}")))
     }
 }

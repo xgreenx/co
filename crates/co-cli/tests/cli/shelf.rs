@@ -176,6 +176,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
                     protocol: "file",
                     login: FetchLogin::Nobody,
                 },
+                forks: Arc::default(),
             },
             github: Arc::new(github),
             pages: vec![Arc::new(ToldPages {

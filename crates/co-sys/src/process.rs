@@ -200,6 +200,20 @@ impl Process {
         self.entry().map(|_| true)
     }
 
+    /// Whether a sandbox of macOS holds this process, or none runs at the pid. Each program that a held one starts is
+    /// held too, also once its parents are gone.
+    #[cfg(target_os = "macos")]
+    pub fn sandboxed(self) -> bool {
+        // SAFETY: with no operation the call reads no further argument; it reads the kernel's answer on the pid alone.
+        unsafe { sandbox_check(self.0, ptr::null(), 0) != 0 }
+    }
+
+    /// Whether a sandbox of macOS holds this process: nowhere else.
+    #[cfg(not(target_os = "macos"))]
+    pub fn sandboxed(self) -> bool {
+        false
+    }
+
     /// The pid version of the process at this pid now, as its audit token names it; none when no process runs at
     /// it or it is another user's.
     #[cfg(target_os = "macos")]

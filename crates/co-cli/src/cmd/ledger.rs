@@ -536,8 +536,7 @@ impl Office<'_> {
     /// record.
     fn older(&self, staffed: &Staffed) -> Result<String, Refusal> {
         let repos = self.mine(staffed).flat_map(|task| &task.repos);
-        let older =
-            Projects::of(self.build)?.older(repos.map(String::as_str), self.build)?;
+        let older = Projects::of(self.build)?.older(repos, self.build)?;
         Ok(older.iter().map(|one| format!("{one}\n")).collect())
     }
 

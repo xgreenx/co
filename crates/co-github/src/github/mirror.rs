@@ -16,6 +16,7 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::Arc,
     time::Duration,
 };
 
@@ -190,7 +191,8 @@ impl Source {
         settings.extend([
             "http.followRedirects=false",
             "fetch.fsckObjects=true",
-            "core.hooksPath=/dev/null",
+            // Nobody else tidies the copy up.
+            "maintenance.auto=true",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
             // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
@@ -209,19 +211,24 @@ impl Source {
 /// How many merges of the base one mended request may take between two looks.
 const STEPS: usize = 20;
 
-/// The folder of the copies, one for each repository.
+/// The folder of the copies, one for each repository. A clone keeps in the same place where two commits part.
 #[derive(Clone, Debug)]
 pub struct Mirrors {
     /// The folder.
     pub folder: PathBuf,
     /// Where they are fetched from.
     pub source: Source,
+    /// Where they keep what git tells of where two commits part; the copies of several folders may share it.
+    pub forks: Arc<Forks>,
 }
 
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+        Mirror {
+            forks: Some(&self.forks),
+            ..self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+        }
     }
 
     /// Where the copy of `repo` stands among those in `folder`.
@@ -376,16 +383,6 @@ pub struct Mirror<'m> {
 impl Ancestry for Mirror<'_> {
     fn ran(&self, args: &[&str]) -> std::result::Result<Done, RunError> {
         self.git.process.run(&self.command(args))
-    }
-}
-
-impl<'m> Mirror<'m> {
-    /// The same, which keeps in `forks` where two commits part, and asks git for no pair that is kept there.
-    pub fn keeping(self, forks: &'m Forks) -> Self {
-        Self {
-            forks: Some(forks),
-            ..self
-        }
     }
 }
 
@@ -603,12 +600,11 @@ impl Mirror<'_> {
             return Ok(None);
         }
         let made = self.made_at()?;
-        if let (Some(forks), Some(made)) = (self.forks, &made)
-            && let Some(kept) = forks.told_by(made, &self.repo, (base, head))
-        {
-            return Ok(Some(kept));
-        }
-        match self.parted((base, head), made)? {
+        let kept = |forks: &Forks| {
+            made.as_ref()
+                .and_then(|made| forks.told_by(made, &self.repo, (base, head)))
+        };
+        match self.parted((base, head), made, kept)? {
             Parted::At(commit) => Ok(Some(commit)),
             Parted::Apart => Err(self.odd(base, head, "they share no commit")),
             Parted::NotHere => Ok(None),
@@ -661,7 +657,7 @@ impl Mirror<'_> {
     }
 
     /// Whether it holds each of `commits`.
-    fn has(&self, commits: &[&Sha]) -> Result<bool> {
+    pub fn has(&self, commits: &[&Sha]) -> Result<bool> {
         if !self.whole()? {
             return Ok(false);
         }
@@ -954,41 +950,52 @@ impl Mirror<'_> {
         })
     }
 
-    /// Where git tells that `head` left `base`, kept from then on as told by the copy that was made at `made`.
+    /// Where `head` left `base`, as `kept` finds it, else as git tells it, kept from then on as told by the copy that was
+    /// made at `made`. Of several who ask at once, one asks git.
     fn parted(
         &self,
-        (base, head): (&Sha, &Sha),
+        pair: (&Sha, &Sha),
         made: Option<FileStamp>,
+        kept: impl Fn(&Forks) -> Option<Sha>,
     ) -> Result<Parted> {
+        let Some(forks) = self.forks else {
+            return self.asked(pair);
+        };
+        if let Some(kept) = kept(forks) {
+            return Ok(Parted::At(kept));
+        }
+        forks.in_turn(&self.repo, pair, || {
+            if let Some(kept) = kept(forks) {
+                return Ok(Parted::At(kept));
+            }
+            let parted = self.asked(pair)?;
+            if let Parted::At(commit) = &parted {
+                forks.keep(&self.repo, pair, (commit, made));
+            }
+            Ok(parted)
+        })
+    }
+
+    /// Where git tells that `head` left `base`.
+    fn asked(&self, (base, head): (&Sha, &Sha)) -> Result<Parted> {
         let failed = |source| GitHubError::Run {
             command: format!("git merge-base {base} {head}"),
             source,
         };
         Ok(
             match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
-                Fork::At(commit) => {
-                    let commit = self.sha(&commit)?;
-                    if let Some(forks) = self.forks {
-                        forks.keep(&self.repo, (base, head), (&commit, made));
-                    }
-                    Parted::At(commit)
-                }
+                Fork::At(commit) => Parted::At(self.sha(&commit)?),
                 Fork::Apart => Parted::Apart,
                 Fork::NotHere => Parted::NotHere,
             },
         )
     }
 
-    /// Where `head` left `base`; none where the two share no commit. What is kept of them is told also where the copy lets
-    /// go of one.
+    /// Where `head` left `base`; none where the two share no commit. What another copy told of them is told also where this
+    /// one lacks them: [`Mirror::has`] says whether it does.
     pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
-        let kept = self
-            .forks
-            .and_then(|forks| forks.of(&self.repo, (base, head)));
-        if kept.is_some() {
-            return Ok(kept);
-        }
-        match self.parted((base, head), self.made_at()?)? {
+        let kept = |forks: &Forks| forks.of(&self.repo, (base, head));
+        match self.parted((base, head), self.made_at()?, kept)? {
             Parted::At(commit) => Ok(Some(commit)),
             Parted::Apart => Ok(None),
             Parted::NotHere => Err(GitHubError::Shape {

@@ -88,6 +88,7 @@ impl Common<'_> {
             copies: Mirrors {
                 folder: self.daemon.home.slack_sources(),
                 source: Source::github(FetchLogin::Nobody),
+                forks: Arc::default(),
             },
             github: self.github.clone(),
             pages: vec![Arc::new(told), self.versions.clone()],

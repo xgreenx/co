@@ -137,6 +137,7 @@ impl Desk {
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
+            forks: Arc::default(),
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let room = room(&root.join("messages"));

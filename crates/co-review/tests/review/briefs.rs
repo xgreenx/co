@@ -373,7 +373,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
     let limits = StaffLimits {
         limits: vec![Limit {
             member: member_name("dev-b"),
-            never: Never::Repos(vec![task.repos[0].parse()?]),
+            never: Never::Repos(vec![task.repos[0].clone()]),
             reason: "a test".into(),
         }],
         ..StaffLimits::default()

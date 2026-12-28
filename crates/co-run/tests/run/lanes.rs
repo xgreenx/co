@@ -421,6 +421,25 @@ fn a_command_that_picks_tests_says_which() {
     }
 }
 
+/// Breaks: leave out `--all`, and the member who does what the refusal of a merge says gets a run of some tests again; or
+/// give it to a command that `co run add` refuses it for.
+#[test]
+fn the_whole_run_of_a_command_is_asked_for_by_the_words_that_co_takes() {
+    for (words, asked) in [
+        (
+            "cargo test --workspace",
+            "--all \"why\" -- cargo test --workspace",
+        ),
+        (
+            "cargo test --workspace --test one",
+            "-- cargo test --workspace --test one",
+        ),
+        ("make test", "-- make test"),
+    ] {
+        assert_eq!(NamedTests::whole_run(words, "why"), asked);
+    }
+}
+
 /// Breaks: leave out the list, the free programs or the words after `--`.
 #[test]
 fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {

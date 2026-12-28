@@ -29,7 +29,11 @@ use std::{
 /// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
-/// Who calls whom at one commit.
+/// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
+pub(crate) const FORM: u32 = 1;
+
+/// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
+/// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// The commit.

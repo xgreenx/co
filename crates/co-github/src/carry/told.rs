@@ -157,14 +157,18 @@ impl ToldFiles {
         let Some(folder) = path.parent() else {
             return Ok(());
         };
-        if !folder.exists() {
-            // Those that something else made.
-            if let Some(all) = folder.parent() {
-                fs::remove_dir_all(all).if_there()?;
-            }
-            folder.make_own()?;
-        }
+        let first = !folder.exists();
+        folder.make_own()?;
         path.replace_with(text)?;
+        if first && let Some(all) = folder.parent() {
+            // Something else made the others. `all` stays: a comparison made meanwhile stands in it.
+            for other in fs::read_dir(all)? {
+                let other = other?.path();
+                if other != folder {
+                    fs::remove_dir_all(&other).if_there()?;
+                }
+            }
+        }
         self.trim(folder)
     }
 

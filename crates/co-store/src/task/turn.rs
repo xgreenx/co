@@ -75,6 +75,9 @@ pub struct Entry<'t> {
     said: Said<'t>,
     /// Whether the PR's recorded author of the time wrote it; false outside [`Task::thread`], which alone knows.
     own: bool,
+    /// Whether its change went from another commit then, so its writer was shown another difference; false outside
+    /// [`Task::thread`].
+    rebased: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +97,7 @@ impl<'t> Entry<'t> {
             event,
             said,
             own: false,
+            rebased: false,
         })
     }
 
@@ -360,10 +364,16 @@ impl Task {
         let named = self.first_name(on);
         let on = named.as_ref();
         let mut author = None;
-        let mut thread = Vec::new();
+        let mut base = None;
+        let mut thread: Vec<Entry<'_>> = Vec::new();
         let on_it = self.threads.get(on).into_iter().flatten();
         for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
+            if let Body::ChangeOpened(opened) = &event.body
+                && base.replace(&opened.base) != Some(&opened.base)
+            {
+                thread.iter_mut().for_each(|entry| entry.rebased = true);
+            }
             match Entry::of(event) {
                 Some(entry) if *entry.subject().of(self).first() == *on => {
                     thread.push(Entry {
@@ -833,6 +843,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// before it. One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
     ///
+    /// An approve of a change that no pull request shows counts while the change goes from the commit that it went from then.
+    ///
     /// An approve whose reviewer need not read what changed since counts too ([`Turns::looks`]).
     pub fn ballots(
         &mut self,
@@ -934,6 +946,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 None => {}
             }
             if entry.counted().is_none() || task.replaced(entry) {
+                continue;
+            }
+            // On GitHub `on_base` below tells it.
+            if linked.is_none() && entry.rebased && verdict.decision == Decision::Approve
+            {
                 continue;
             }
             let late = verdict.decision == Decision::Changes

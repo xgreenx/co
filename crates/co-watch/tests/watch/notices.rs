@@ -2484,29 +2484,29 @@ fn a_merge_is_recorded_in_each_task_whose_row_went_into_the_pr_and_told_once() {
     }
 }
 
-/// Break: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task.
+/// Breaks: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task; ask only whether an
+/// end is recorded, and PR 9, merged after it was opened again unseen, stays closed.
 #[test]
-fn a_reopened_pr_is_recorded_open_in_its_task() {
-    let github = FakeGitHub {
-        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
-        ..merged().answering_at_start()
-    };
-    let closed = |folder: &TaskFolder, task: &Task| {
-        let settled = PrSettled {
-            url: pull(URL).into(),
-            state: PrState::Closed,
+fn what_became_of_a_closed_pr_is_recorded_in_its_task() {
+    for state in [PrState::Open, PrState::Merged] {
+        let github = FakeGitHub {
+            settled: [(URL.to_owned(), settlement(state))].into(),
+            ..merged().answering_at_start()
         };
-        folder
-            .append(&task.id, &session(WATCHER), settled.into(), None)
-            .expect("a close");
-    };
-    let watched = Watched::with(github, false, closed);
+        let closed = |folder: &TaskFolder, task: &Task| {
+            let settled = PrSettled {
+                url: pull(URL).into(),
+                state: PrState::Closed,
+            };
+            folder
+                .append(&task.id, &session(WATCHER), settled.into(), None)
+                .expect("a close");
+        };
+        let watched = Watched::with(github, false, closed);
 
-    watched.event(Kind::PullRequest, Some(9));
-    assert_eq!(
-        watched.recorded(),
-        (watched.task, URL.to_owned(), PrState::Open)
-    );
+        watched.event(Kind::PullRequest, Some(9));
+        assert_eq!(watched.recorded(), (watched.task, URL.to_owned(), state));
+    }
 }
 
 #[test]

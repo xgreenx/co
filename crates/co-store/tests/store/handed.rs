@@ -15,6 +15,8 @@ use std::{
 use co_core::{
     Blocker,
     Body,
+    ChangeId,
+    ChangeName,
     Created,
 };
 use co_fixtures::{
@@ -44,6 +46,7 @@ use co_store::{
     task::{
         LoadError,
         NoCarry,
+        Task,
         TaskFile,
         Tasks,
     },
@@ -372,7 +375,7 @@ fn a_write_that_nobody_takes_changes_nothing() -> Outcome {
 
 /// Breaks: take a path with a line end, which begins a command of its own in git's stream; one that climbs out, or is
 /// hidden; one in capitals, which some disks find as another; a file that co makes from others; an older part of a log;
-/// a file among a task's threads that is no Markdown; a log's text put whole; a text for a task without its log; or half a line.
+/// a file among a task's threads that is no Markdown, or in capitals that name no change; a change's name elsewhere; a log's text put whole; a text for a task without its log; or half a line.
 #[test]
 fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
     let folder = TaskFolder::open();
@@ -397,6 +400,8 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         payload(r#"["T-0001/answers.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/threads/ada-app-1.txt","x\n"]"#, "", ""),
         payload(r#"["T-0001/threads/ada-app-1","x\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/C-one.md","x\n"]"#, "", ""),
+        payload(r#"["T-0001/C-0001.md","x\n"]"#, "", ""),
         payload(r#"["messages/0001.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/intake.md","mine"]"#, "", ""),
         payload(r#"["gripes/events.jsonl","{}"]"#, "", ""),
@@ -417,7 +422,10 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         matches!(taken, Err(Wrong::Shape(NotOurs::Path(_)))),
         "{taken:?}"
     );
+    let change: ChangeId = "C-0001".parse()?;
+    let thread = Task::thread_path(&ChangeName::from(change));
     let good = [
+        payload(&format!(r#"["T-0001/{thread}","x\n"]"#), "", "\"said\""),
         payload(r#"["T-0001/threads/ada-app-1.md","x\n"]"#, "", "\"said\""),
         payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\""),
     ];

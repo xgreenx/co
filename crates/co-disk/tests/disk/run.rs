@@ -24,6 +24,7 @@ use co_core::{
 use co_disk::{
     Cache,
     Disk,
+    KeepError,
     Kind,
     KindName,
     Ran,
@@ -305,6 +306,19 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
         .expect_err("a kept folder that is not there");
     assert!(refused.to_string().contains("work/adda"), "{refused}");
     assert!(home.is_there(&format!("{TARGET}/debug/deps/engine.o")));
+}
+
+/// Breaks: take a kept path for one that is gone, or that is there, where the system does not say.
+#[test]
+fn a_kept_path_that_does_not_read_stops_the_run_with_the_reason() {
+    let mut home = Home::new();
+    home.write("work/note", "a file");
+    home.rules.keep = vec!["work/note/deep".into()];
+    let why = home
+        .rules
+        .keep_holds(home.folder.path())
+        .expect_err("a path through a file");
+    assert!(matches!(why, KeepError::Unread { .. }), "{why}");
 }
 
 /// A machine whose `lsof` ends with this code and prints this, and whose Docker has no container.

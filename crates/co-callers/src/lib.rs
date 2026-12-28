@@ -19,7 +19,6 @@ mod checkout;
 mod commands;
 mod compiled;
 mod contracts;
-mod dependencies;
 mod doors;
 mod facts;
 mod fence;
@@ -32,10 +31,12 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
-mod loose;
 mod names;
 mod opened;
 mod page;
+mod parts;
+mod picks;
+mod ran;
 mod reaches;
 mod reader;
 mod rules;
@@ -83,6 +84,11 @@ pub use opened::{
     NoFolder,
     Opened,
     Started,
+};
+pub use ran::{
+    RECORD,
+    RanFunction,
+    Record,
 };
 pub use reaches::{
     Answer,

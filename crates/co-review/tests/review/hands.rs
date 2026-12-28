@@ -8,6 +8,7 @@ use std::{
 use co_core::{
     At,
     Body,
+    ChangeName,
     ChangeOpened,
     ChangeShown,
     Event,
@@ -15,6 +16,8 @@ use co_core::{
     LookOpened,
     LookTaken,
     PANEL,
+    PrSettled,
+    PrState,
     PrTagged,
     PrUntagged,
     PushLetGo,
@@ -755,6 +758,46 @@ fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
         let taken = case.writes(key, name)?;
         assert_eq!(taken.is_ok(), may, "{key}, {name}: {taken:?}");
     }
+    Ok(())
+}
+
+/// A change that a pull request shows ends by either of its names. Breaks: let a member say that a change is merged, which
+/// moves no main branch; or refuse each that is named by its number.
+#[test]
+fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
+    let case = Case::open()?;
+    let hands = |key: &str, url: ChangeName| {
+        let state = PrState::Merged;
+        case.adds(
+            key,
+            &case.log(),
+            &case.event(
+                key,
+                PrSettled {
+                    url: url.into(),
+                    state,
+                },
+            )?,
+        )
+    };
+    for key in ["developer", "team-lead", "manager"] {
+        let taken = hands(key, "C-0001".parse()?)?;
+        assert!(matches!(taken, Err(NotHanded::Kind { .. })), "{taken:?}");
+        hands(key, URL.parse()?)??;
+    }
+    let change = "C-0001".parse()?;
+    let opened = ChangeOpened {
+        change,
+        repo: REPO.parse()?,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    case.desk.write_as("developer", opened)?;
+    let url = pull(&format!("https://github.com/{REPO}/pull/4"));
+    case.desk
+        .write_as("developer", ChangeShown { change, url })?;
+    hands("developer", "C-0001".parse()?)??;
     Ok(())
 }
 

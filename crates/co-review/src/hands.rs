@@ -15,6 +15,7 @@ use co_core::{
     Designs,
     Event,
     MANAGER,
+    PrSettled,
     PrUntagged,
     Refusal,
     RoleNames,
@@ -281,6 +282,7 @@ impl Hands {
             | Body::PrJoined(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
             | Body::Message(_)
             | Body::Verdict(_)
@@ -425,6 +427,9 @@ impl Giver<'_> {
             Body::PrUntagged(untagged) if untagged.reason.is_some() => {
                 self.may_untag(task, path, untagged)?;
             }
+            Body::PrSettled(settled) => {
+                self.may_settle(task, path, settled, event.body.kind())?;
+            }
             Body::ChangeOpened(opened) => {
                 self.may_change(task, path, |opener| opener.may_open(opened))?;
             }
@@ -512,6 +517,22 @@ impl Giver<'_> {
         match holds && task.self_reviewer(change.as_ref()) != Some(own) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("the tag {importance} of {change}"))),
+        }
+    }
+
+    /// Refused where no pull request shows the change: the daemon merges that one, and nobody else says so.
+    fn may_settle(
+        &self,
+        task: &str,
+        path: &str,
+        settled: &PrSettled,
+        kind: &str,
+    ) -> Result<(), NotHanded> {
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        match settled.url.of(&task).link() {
+            Some(_) => Ok(()),
+            None => self.holds(Hands::Daemon, path, kind),
         }
     }
 

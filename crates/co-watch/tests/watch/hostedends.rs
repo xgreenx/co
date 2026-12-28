@@ -107,6 +107,7 @@ impl Desk {
             public: true,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         }
     }

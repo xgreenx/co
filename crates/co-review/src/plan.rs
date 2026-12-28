@@ -581,14 +581,9 @@ impl Planned {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let has = |task: &Task, repo: &Repo| {
-            task.repos
-                .iter()
-                .any(|own| own.eq_ignore_ascii_case(repo.as_str()))
-        };
         let known = tasks.iter().flat_map(|other| &other.repos);
-        let known = known.filter_map(|repo| repo.parse::<Repo>().ok());
-        let foreign: BTreeSet<Repo> = known.filter(|repo| !has(task, repo)).collect();
+        let foreign: BTreeSet<&Repo> =
+            known.filter(|repo| !task.repos.contains(repo)).collect();
         let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
         let mut said = Vec::new();
         for row in Plan::from(self.after.as_str()).open_rows() {
@@ -605,7 +600,7 @@ impl Planned {
                 }
                 let mut having = tasks
                     .iter()
-                    .filter(|other| other.open() && has(other, repo));
+                    .filter(|other| other.open() && other.repos.contains(repo));
                 let holder = match (having.next(), having.next()) {
                     (Some(one), None) => format!("; {} has it", one.id),
                     _ => String::new(),

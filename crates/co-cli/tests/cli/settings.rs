@@ -1971,6 +1971,47 @@ fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
     Ok(())
 }
 
+/// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
+/// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
+#[test]
+fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
+    let home = tempfile::tempdir()?;
+    fs::create_dir_all(home.path().join("work/ada"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |keep: &str, args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let rules = format!("repos = []\nclones = []\nkeep = [{keep}]\n");
+        fs::write(checkout.join("build/disk.toml"), rules)?;
+        let ran = installed
+            .typed()?
+            .args(args)
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        let said = String::from_utf8(ran.stdout)?;
+        assert!(!said.is_empty(), "{args:?}: {errors}");
+        Ok(said)
+    };
+    let gone =
+        "nothing goes while the settings keep what is not there: work/bob, work/eve\n";
+    for (args, before) in [
+        (&["disk"][..], "A run would stop: "),
+        (
+            &["settings", "check", "."][..],
+            "Nothing wrong: build/disk.toml: ",
+        ),
+    ] {
+        let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
+        assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
+        let held = said("\"work/ada\"", args)?;
+        assert!(!held.contains("nothing goes"), "{held}");
+    }
+    Ok(())
+}
+
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]
@@ -2170,6 +2211,65 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
                 said.contains("1 way into closed places") && !said.contains("shut");
             assert!(counted, "{other}, {args:?}: {said}");
         }
+    }
+    Ok(())
+}
+
+/// Breaks: take a sandboxed process for a terminal where no session names it; or for the lead whom its environment names.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() -> Outcome
+{
+    let home = tempfile::tempdir()?;
+    let shut = home.path().join("shut");
+    fs::create_dir(&shut)?;
+    symlink("/", shut.join("out"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
+    fs::write(build.join("shell.toml"), table)?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let tasks = tempfile::tempdir()?;
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let hire = hired(
+        "2026-12-17T09:00:00+00:00",
+        "local_team-lead",
+        "team-lead",
+        "team-lead",
+    );
+    fs::write(staff.join("events.jsonl"), hire + "\n")?;
+    let check = |mut co: Command, lead: bool| -> Result<_, Box<dyn Error>> {
+        co.args(["lock", "check", "--paths"])
+            .env("HOME", home.path())
+            .env("CO_STORE", tasks.path())
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove(HOST_SESSION);
+        if lead {
+            co.env(HOST_SESSION, "local_team-lead");
+        }
+        let ran = co.output()?;
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+        Ok((ran.status.code(), said))
+    };
+    for lead in [false, true] {
+        let (code, said) = check(Command::new(installed.program()?), lead)?;
+        assert!(
+            code == Some(3) && said.contains("out leads out of it"),
+            "{lead}, {code:?}: {said}"
+        );
+
+        let mut held = Command::new("/usr/bin/sandbox-exec");
+        held.args(["-p", "(version 1)(allow default)"])
+            .arg(installed.program()?);
+        let (code, said) = check(held, lead)?;
+        assert!(
+            code == Some(1)
+                && said.contains("ask a team lead to run it")
+                && !said.contains("shut"),
+            "{lead}, {code:?}: {said}"
+        );
     }
     Ok(())
 }

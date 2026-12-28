@@ -895,7 +895,7 @@ fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
         "{said}"
     );
     assert!(
-        said.contains(" s more for one to start. launchd starts the company"),
+        said.contains(" s more for one to start. If none runs, start it"),
         "{said}"
     );
 }

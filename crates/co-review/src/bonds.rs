@@ -11,6 +11,7 @@ use std::{
 
 use co_core::{
     Refusal,
+    Repo,
     TaskId,
 };
 use co_store::{
@@ -88,7 +89,7 @@ enum Unbound {
     /// No plan has the row it names.
     Nowhere,
     /// Both rows work in this repository alone, where one request can hold them.
-    Together(String),
+    Together(Repo),
 }
 
 impl fmt::Display for Unbound {
@@ -114,14 +115,13 @@ struct End<'e> {
 }
 
 impl End<'_> {
-    /// The repositories it works in, in lower case.
-    fn repos(&self) -> BTreeSet<String> {
-        let repos = self.task.works_in(self.row).into_iter();
-        repos.map(|repo| repo.to_lowercase()).collect()
+    /// The repositories it works in.
+    fn repos(&self) -> BTreeSet<Repo> {
+        self.task.works_in(self.row).into_iter().collect()
     }
 
     /// The one repository in which both this row and `other` work; none where either works in another too.
-    fn only_with(&self, other: &End<'_>) -> Option<String> {
+    fn only_with(&self, other: &End<'_>) -> Option<Repo> {
         let mut own = self.repos();
         (own.len() == 1 && own == other.repos())
             .then(|| own.pop_first())

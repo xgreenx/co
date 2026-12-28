@@ -15,7 +15,6 @@ use co_store::{
     called::called,
     raised::TaskQuestions,
     roster::{
-        CLAUDE,
         Member,
         Roster,
     },
@@ -130,7 +129,7 @@ impl Board<'_> {
     fn unoccupied<'m>(&self, roster: &'m Roster, role: &str) -> Vec<&'m str> {
         let members = roster.members().iter();
         let able = members.filter(|one| {
-            one.harness == CLAUDE && CompanyRoles::position_of(&one.role) == role
+            !one.is_launched() && CompanyRoles::position_of(&one.role) == role
         });
         able.filter(|one| self.now(one).in_work().rows.is_empty())
             .map(|one| one.name.as_str())

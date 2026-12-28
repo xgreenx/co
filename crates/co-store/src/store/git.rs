@@ -103,6 +103,8 @@ impl<'a> Git<'a> {
         argv.extend(
             Command::STEADY
                 .iter()
+                // A path is that path, not a pattern.
+                .chain(&["--literal-pathspecs"])
                 .chain(args)
                 .map(|arg| (*arg).to_owned()),
         );

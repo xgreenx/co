@@ -14,6 +14,7 @@ use co_core::{
     Env,
     Home,
     LIMITS,
+    NamesChange,
     ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
@@ -91,9 +92,18 @@ impl HeadCheck<'_> {
         pr: &PullRequestRef,
         sha: &Sha,
     ) -> Result<Files, Refusal> {
-        if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
-            return Ok(Files::Elsewhere);
+        match pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
+            true => self.merging_own(pr, sha),
+            false => Ok(Files::Elsewhere),
         }
+    }
+
+    /// [`HeadCheck::merging`] of `pr`, a change of the company's own repository.
+    pub(crate) fn merging_own(
+        &self,
+        pr: &impl NamesChange,
+        sha: &Sha,
+    ) -> Result<Files, Refusal> {
         let unchecked = |why: String| {
             Refusal::new(format!(
                 "{pr} is not merged: its merge is not checked: {why}"
