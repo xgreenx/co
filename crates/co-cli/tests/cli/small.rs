@@ -466,6 +466,7 @@ impl Office {
             tests: Box::new(Untold),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 

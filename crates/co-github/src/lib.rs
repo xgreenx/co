@@ -130,6 +130,7 @@ pub use github::{
         Checked,
         Commit,
         CommitError,
+        Proof,
     },
     connection::{
         ConnectionError,

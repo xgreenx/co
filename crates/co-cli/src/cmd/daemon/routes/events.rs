@@ -69,6 +69,8 @@ use crate::{
         daemon::{
             Daemon,
             common::Common,
+            moving::Moving,
+            own_runs::OwnRuns,
             present::{
                 AtLimits,
                 Present,
@@ -183,8 +185,11 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
-            room: self.room.clone(),
             stages: Arc::clone(&stages),
+            moving: Moving {
+                room: self.room.clone(),
+                runs: Arc::new(OwnRuns::of(home.clone())),
+            },
         });
         let table = Arc::new(WorkTable {
             talk: Arc::new(self.talk()),

@@ -300,7 +300,7 @@ impl Company<'_> {
         let store = self.store;
         let task_id: &TaskId = &of.task;
         let (id, plan) = (task_id.as_str(), HandFile::Plan.file());
-        let known = self.known_now()?;
+        let known = self.handing_now()?;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         let designed = store.write(|write| {
             let held = write.text(id, plan)?;

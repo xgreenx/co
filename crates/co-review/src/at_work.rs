@@ -28,6 +28,7 @@ use co_store::{
 
 use crate::{
     allowance::InWork,
+    at_rest::EachMoves,
     company::{
         Company,
         CompanyError,
@@ -47,6 +48,14 @@ pub(crate) struct Known {
     pub(crate) questions: TaskQuestions,
     /// How far the rows are, where somebody tells it.
     pub(crate) stages: Option<Stages>,
+}
+
+/// What the daemon tells before a write that gives a row to a member.
+#[derive(Clone)]
+pub(crate) struct Handing {
+    known: Known,
+    /// What moves the rows of each member on beside its own work.
+    moves: EachMoves,
 }
 
 /// Why a member is free: its open pieces, each with what it waits for.
@@ -125,13 +134,18 @@ impl InWork {
 }
 
 impl Board<'_> {
-    /// The names of the members of `role` among `roster` with nothing in work.
-    fn unoccupied<'m>(&self, roster: &'m Roster, role: &str) -> Vec<&'m str> {
+    /// The names of the members of `role` among `roster` with nothing in work beside what `moves` goes on with.
+    fn unoccupied<'m>(
+        &self,
+        roster: &'m Roster,
+        role: &str,
+        moves: &EachMoves,
+    ) -> Vec<&'m str> {
         let members = roster.members().iter();
         let able = members.filter(|one| {
             !one.is_launched() && CompanyRoles::position_of(&one.role) == role
         });
-        able.filter(|one| self.now(one).in_work().rows.is_empty())
+        able.filter(|one| self.in_hand(one, &moves.of(one)).rows.is_empty())
             .map(|one| one.name.as_str())
             .collect()
     }
@@ -146,11 +160,19 @@ impl Company<'_> {
         })
     }
 
-    /// [`Company::known_now`] for `rewrite`, where it gives a member a row; nothing else of a plan needs the daemon.
+    /// What is asked of the daemon before a write that gives a row to a member.
+    pub(crate) fn handing_now(&self) -> Result<Handing, CompanyError> {
+        Ok(Handing {
+            known: self.known_now()?,
+            moves: self.moves.moves(),
+        })
+    }
+
+    /// What is asked of the daemon before `rewrite`, where it gives a member a row; nothing else of a plan needs the daemon.
     pub(crate) fn known_for(
         &self,
         rewrite: &Rewrite<'_>,
-    ) -> Result<Option<Known>, CompanyError> {
+    ) -> Result<Option<Handing>, CompanyError> {
         if rewrite.file != HandFile::Plan {
             return Ok(None);
         }
@@ -158,7 +180,7 @@ impl Company<'_> {
         let roster = self.staff()?;
         let names = roster.members().iter().map(|member| &member.name).collect();
         let hands = !rewrite.handed(&held, &names).is_empty();
-        hands.then(|| self.known_now()).transpose()
+        hands.then(|| self.handing_now()).transpose()
     }
 
     /// Why `rewrite` is not written over the plan as `write` holds it: it gives a row to a member with a piece in work.
@@ -166,7 +188,7 @@ impl Company<'_> {
         &self,
         write: &Write<'_>,
         rewrite: &Rewrite<'_>,
-        known: Known,
+        Handing { known, moves }: Handing,
     ) -> Result<Option<Refusal>, CompanyError> {
         let task = rewrite.task_id.as_str();
         let held = write.text(task, TaskFile::Plan)?;
@@ -184,13 +206,13 @@ impl Company<'_> {
                 .members()
                 .iter()
                 .find(|member| member.name == **name)?;
-            let work = board.now(member).in_work().without(task, row);
+            let work = board.in_hand(member, &moves.of(member)).without(task, row);
             let hands = work.against(&here, row);
             if hands.is_empty() {
                 return None;
             }
             let role = CompanyRoles::position_of(&member.role);
-            let free = board.unoccupied(&roster, role);
+            let free = board.unoccupied(&roster, role, &moves);
             let free = match free.is_empty() {
                 true => format!("No {} is free now", called(role)),
                 false => format!("Free now: {}", free.join(", ")),

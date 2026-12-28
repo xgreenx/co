@@ -53,10 +53,15 @@ use co_messages::{
 };
 use co_review::{
     answers::AsksOwner,
+    at_rest::{
+        EachMoves,
+        EachMovesRoute,
+    },
     company::Company,
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
     tested::{
@@ -156,6 +161,16 @@ impl TellsStages for &crate::Company<'_> {
     }
 }
 
+impl TellsMoves for &crate::Company<'_> {
+    fn moves(&self) -> EachMoves {
+        let daemon = self.daemon();
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<EachMovesRoute>(daemon, &(), ANSWER)?));
+        told.inspect_err(|error| tracing::warn!(%error, "co: whose rows wait for an answer or a run is not known"))
+            .unwrap_or_default()
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -249,6 +264,7 @@ impl crate::Company<'_> {
             tests: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
+            moves: Box::new(self),
         })
     }
 

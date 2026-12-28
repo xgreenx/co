@@ -1432,6 +1432,26 @@ fn a_head_passes_once_each_of_its_workflows_ended() {
     );
 }
 
+/// A made-up answer for PRs 71 to 73, whose workflow skipped `browsers` while each was a draft: nothing ran since; it runs
+/// since the PR is ready; and it passed there.
+const SKIPPED: &str = include_str!("../checks/skipped-on-a-draft.json");
+
+/// A check that a draft skipped tests nothing, though GitHub counts it as passed, and says nothing beside the newer one of
+/// the same head. Breaks: take a skipped check for one that passed; or ask that each one of the name passed.
+#[test]
+fn a_check_skipped_on_a_draft_has_not_passed() {
+    let prs = [71, 72, 73]
+        .map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let script = ScriptedGh::new(&[Answer::ok(SKIPPED)]);
+    let checks = script
+        .gh()
+        .checks(&prs)
+        .and_then(Answers::whole)
+        .expect("the checks");
+    let passed = prs.each_ref().map(|pr| checks[pr].has_passed("browsers"));
+    assert_eq!(passed, [false, false, true]);
+}
+
 /// Right after a push GitHub may leave a suite of the head empty: that request is not told yet, and the others are. Breaks:
 /// refuse the whole answer; or pass over the empty suite, and a head whose workflow starts reads as passed.
 #[test]

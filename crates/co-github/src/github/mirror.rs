@@ -1005,13 +1005,18 @@ impl Mirror<'_> {
             "log",
             "--first-parent",
             "--reverse",
-            "--format=%H %s",
+            "--format=%H%x00%T%x00%P%x00%s",
             &range,
         ])?;
         let landing = |line: &str| {
-            let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
+            let mut parts = line.splitn(4, '\0');
+            let [commit, tree, parents, subject] =
+                [(); 4].map(|()| parts.next().unwrap_or_default());
+            let parent = parents.split(' ').find(|parent| !parent.is_empty());
             Ok(Landed {
                 commit: self.sha(commit)?,
+                tree: self.sha(tree)?,
+                parent: parent.map(|parent| self.sha(parent)).transpose()?,
                 pr: self.named(subject),
             })
         };
