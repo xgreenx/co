@@ -32,6 +32,26 @@ class Order:
     files: int
     # `tar`: the whole commit; `diff`: `git diff --binary --full-index` against the image's main.
     kind: str = "tar"
+    # The disk of a kept build folder: whether it is new, and when it was taken over. Behind the files lie `times` bytes of
+    # JSON: the time of each file that its branch changed.
+    folder: dict | None = None
+
+
+@dataclass(frozen=True)
+class Folder:
+    """A copy of a branch's build folder, for one machine to write."""
+
+    disk: Path
+    # When the copy's original was taken over, in nanoseconds; none for an empty disk.
+    taken: int | None
+    times: dict[str, int]
+
+    def arguments(self) -> list[str]:
+        # A raw file: nothing that is written into it can name another file of the server.
+        return [
+            "-drive", f"file={self.disk},if=none,id=folder,format=raw,cache=unsafe,discard=unmap",
+            "-device", "virtio-blk-pci,drive=folder,serial=folder",
+        ]
 
 
 @dataclass(frozen=True)
@@ -63,7 +83,7 @@ class Machine:
         self.folder, self.size, self.extra = folder, size, extra
         self.word = secrets.token_hex(24)
 
-    def input_disk(self, command: list[str], files, kind: str) -> Path:
+    def input_disk(self, command: list[str], files, kind: str, folder: Folder | None) -> Path:
         """The order and the files behind it, of `kind`. `files` yields bytes."""
         path = self.folder / "input"
         with path.open("wb") as disk:
@@ -72,8 +92,11 @@ class Machine:
             for piece in files:
                 disk.write(piece)
                 length += len(piece)
-            disk.truncate(PAGE + (length + 511) // 512 * 512 + 512)
-            order = json.dumps(asdict(Order(self.word, command, length, kind))).encode()
+            times = json.dumps(folder.times).encode() if folder else b""
+            disk.write(times)
+            disk.truncate(PAGE + (length + len(times) + 511) // 512 * 512 + 512)
+            hung = {"taken": folder.taken, "times": len(times)} if folder else None
+            order = json.dumps(asdict(Order(self.word, command, length, kind, hung))).encode()
             if len(order) >= PAGE:
                 raise ValueError("the command is too long")
             disk.seek(0)
@@ -89,7 +112,7 @@ class Machine:
         )
         return path
 
-    def arguments(self, disk: Path, order: Path) -> list[str]:
+    def arguments(self, disk: Path, order: Path, folder: Folder | None) -> list[str]:
         return [
             "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host",
             "-smp", str(self.size.threads), "-m", self.size.memory,
@@ -102,20 +125,21 @@ class Machine:
             "-device", "virtio-blk-pci,drive=order,serial=order",
             "-device", "virtio-serial-pci", "-chardev", "file,id=out,path=/dev/stdout",
             "-device", "virtserialport,chardev=out,name=build.out",
+            *(folder.arguments() if folder else []),
             *self.extra,
         ]
 
     def run(self, image: Path, command: list[str], files, write, gone=lambda: False, shut_down=False,
-            kind: str = "tar") -> int | None:
+            kind: str = "tar", folder: Folder | None = None) -> int | None:
         """The command's exit code, or BROKE where the machine ended without its last line.
 
         `write` gets the log as it comes; `gone` tells that nobody listens any longer. With `shut_down` the machine goes
         off by itself, so that its disk is whole afterwards; without, it is cut off at the last line.
         """
-        order = self.input_disk(command, files, kind)
+        order = self.input_disk(command, files, kind, folder)
         end = time.monotonic() + self.size.seconds
         with subprocess.Popen(
-            self.arguments(self.copy_of(image), order), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            self.arguments(self.copy_of(image), order, folder), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         ) as machine:
             try:
                 code = self.listen(machine.stdout.fileno(), end, write, gone)

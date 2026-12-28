@@ -41,6 +41,7 @@ mod pattern;
 mod point;
 mod pr_state;
 mod process;
+mod random;
 mod realpath;
 mod refusal;
 pub mod replace;
@@ -268,6 +269,10 @@ pub use process::{
     System,
     UNSTARTED,
     Wakes,
+};
+pub use random::{
+    RANDOM,
+    Random,
 };
 pub use realpath::Realpath;
 pub use refusal::{

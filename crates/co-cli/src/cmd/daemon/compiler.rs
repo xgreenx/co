@@ -103,6 +103,8 @@ use beside::{
 /// The clippy of ours that a program carries, packed by gzip; empty where its build was given none.
 #[derive(Clone, Copy, Debug)]
 pub struct Carried(pub &'static [u8]);
+/// The variable that names the program for cargo to start in the compiler's place, where `co callers make` is not that itself.
+pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 /// How long the daemon waits for one: it ends by itself before.
 pub const LONGEST: Duration = Duration::from_secs(95 * 60);
 /// A GB, as the settings count it.
@@ -159,8 +161,8 @@ pub struct OwnCompiler {
     pub env: Env,
     /// What the commits name of other repositories.
     pub submodules: Submodules,
-    /// Held while the clippy is laid down: two builds go on at a time.
-    pub laying: Mutex<()>,
+    /// The program that was laid beside the clippy, held while either is laid down: two builds go on at a time.
+    pub laying: Mutex<Option<PathBuf>>,
     /// How long one build may take, [`LONGEST`] unless a test says less.
     pub longest: Duration,
 }
@@ -200,7 +202,8 @@ impl Carried {
         let builds = Site::under_way(folder).map_err(folder.refused())?;
         for entry in fs::read_dir(folder).map_err(folder.refused())? {
             let entry = entry.map_err(folder.refused())?;
-            let serves = builds.iter().any(|asked| asked.clippy == entry.path());
+            let clippy = entry.path().with_extension("");
+            let serves = builds.iter().any(|asked| asked.clippy == clippy);
             if !serves && entry.file_name().to_string_lossy().starts_with(named) {
                 fs::remove_file(entry.path()).map_err(folder.refused())?;
             }
@@ -288,11 +291,12 @@ impl Compiles for OwnCompiler {
             folder: &folder,
             head_follows: !is_others,
         });
+        let laid = self.lays().map_err(for_now)?;
         let asked = Asked {
             commit: commit.clone(),
             others: is_others,
             gives_way: theirs,
-            clippy: self.lays().map_err(for_now)?,
+            clippy: laid.clippy,
             maker: MAKER.to_owned(),
             lent: brought.lent(&given),
             daemon: process::id(),
@@ -320,6 +324,7 @@ impl Compiles for OwnCompiler {
         let build = |at: &Path| {
             let begun = Begun {
                 asked: &asked,
+                before: &laid.before,
                 beside: &beside,
                 turn: &turn,
             };
@@ -660,6 +665,7 @@ impl OwnCompiler {
         let failed = |error: io::Error| folder.refused()(error);
         let Begun {
             asked,
+            before,
             beside,
             turn,
         } = begun;
@@ -675,6 +681,7 @@ impl OwnCompiler {
         let first = words.next().unwrap_or(self.program.as_os_str());
         let mut env = self.env();
         env.0.insert(CLIPPY.into(), asked.clippy.clone().into());
+        env.0.insert(BEFORE.into(), before.into());
         let mut child = Process::new(first)
             .args(words)
             .arg(beside.came())
@@ -717,14 +724,44 @@ impl OwnCompiler {
         Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(&why)))
     }
 
-    /// The clippy that a build compiles with, laid down where this program carries one.
-    fn lays(&self) -> Result<PathBuf, Refusal> {
+    /// What a build compiles with, laid down where this program carries the clippy.
+    fn lays(&self) -> Result<Laid, Refusal> {
         let folder = &self.folder;
         fs::create_dir_all(folder).map_err(folder.refused())?;
-        let laying = self.laying.lock().whole();
-        let clippy = self.clippy.serves(&self.env, &self.program, folder);
-        drop(laying);
-        clippy
+        let mut laid = self.laying.lock().whole();
+        let clippy = self.clippy.serves(&self.env, &self.program, folder)?;
+        let before = match clippy.parent() == Some(folder) {
+            true => self.lay_before(&clippy, &mut laid)?,
+            // Another clippy may come to stand at the same path.
+            false => self.program.clone(),
+        };
+        Ok(Laid { clippy, before })
+    }
+
+    /// This program beside `clippy`, whose path tells it from each other clippy. Cargo compiles each crate of a workspace again
+    /// where the program before the compiler has another path: so another version of this one compiles nothing again that
+    /// the same clippy read, and another clippy reads all of it anew. `laid` is the one that it laid there before.
+    fn lay_before(
+        &self,
+        clippy: &Path,
+        laid: &mut Option<PathBuf>,
+    ) -> Result<PathBuf, Refusal> {
+        let at = clippy.with_extension("co");
+        let own = self
+            .program
+            .canonicalize()
+            .map_err(self.program.refused())?;
+        if laid.as_ref() == Some(&own) && at.exists() {
+            return Ok(at);
+        }
+        // A build that goes on may start it at any moment, so it is whole at each.
+        let half = at.with_extension("half");
+        fs::remove_file(&half).if_there().map_err(half.refused())?;
+        // No second name of one file: macOS may tell the sandbox either, and it lets a program start by its path.
+        fs::copy(&own, &half).map_err(half.refused())?;
+        fs::rename(&half, &at).map_err(at.refused())?;
+        *laid = Some(own);
+        Ok(at)
     }
 
     /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of
@@ -821,9 +858,17 @@ impl OwnCompiler {
     }
 }
 
+/// What a build compiles with.
+struct Laid {
+    clippy: PathBuf,
+    /// The program that cargo starts in the compiler's place, which hands over to the clippy.
+    before: PathBuf,
+}
+
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
+    before: &'b Path,
     beside: &'b Beside,
     /// The turn at its repository, of which it gets a share.
     turn: &'b File,

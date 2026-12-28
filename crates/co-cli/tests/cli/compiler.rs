@@ -1,5 +1,7 @@
 //! The index that the daemon has this program compile, in a sandbox that `sandbox-exec` starts, which macOS alone has.
 
+#[cfg(target_os = "macos")]
+use std::collections::BTreeMap;
 use std::{
     env,
     error::Error,
@@ -15,6 +17,7 @@ use std::{
     num::ParseIntError,
     os::unix::{
         fs::{
+            MetadataExt as _,
             PermissionsExt as _,
             symlink,
         },
@@ -59,6 +62,8 @@ use co_cli::cmd::{
         },
     },
 };
+#[cfg(target_os = "macos")]
+use co_core::company::Settings;
 use co_core::{
     Build,
     CommandRunner as _,
@@ -101,6 +106,17 @@ use nix::{
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
+
+/// The clippy that compiles in these tests: the one that they are built with, else what `cargo build --release` makes in its
+/// folder.
+#[cfg(target_os = "macos")]
+const TESTED: &str = match option_env!("TESTED_CLIPPY") {
+    Some(named) => named,
+    None => concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.100.1/target/release/co-clippy"
+    ),
+};
 
 /// A script in the place of the program that compiles, which `never` has tell why the commit gives no index.
 fn script(does: &str) -> String {
@@ -534,7 +550,8 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     };
     let clippies = || -> io::Result<usize> {
         let laid = fs::read_dir(&next.folder)?.collect::<io::Result<Vec<_>>>()?;
-        Ok(laid.iter().filter(|entry| entry.path().is_file()).count())
+        // Each with the program that stands before it.
+        Ok(laid.iter().filter(|entry| entry.path().is_file()).count() / 2)
     };
     let station = next.folder.join("acme/station");
     next.keep_only(&[("acme/yard".parse()?, [].into())].into());
@@ -851,8 +868,52 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
         assert_eq!(why, Unmade::ByCommit(said.to_owned()));
         let entries = fs::read_dir(&compiler.folder)?.collect::<Result<Vec<_>, _>>()?;
         let files = entries.iter().filter(|entry| entry.path().is_file());
-        assert_eq!(files.count(), 1, "beside the folders that builds write in");
+        assert_eq!(files.count(), 2, "beside the folders that builds write in");
     }
+    Ok(())
+}
+
+/// Breaks: start the program before the compiler by a path that another version of this one has not, and cargo compiles all of
+/// a workspace again; keep the path where the clippy is another, and what that finds is not looked for; leave a program
+/// there that is no version of now; give one file two names, of which the sandbox may be told the other; or copy it for each
+/// build.
+#[test]
+fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let commit = "a".repeat(40).parse()?;
+    let stands = |version: &str, clippy: &str| -> Result<String, Box<dyn Error>> {
+        let program = world.path().join(format!("co-{version}"));
+        let tells = format!("never {version} by $CO_BEFORE_COMPILER");
+        fs::write(&program, script(&tells))?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+        let compiler = OwnCompiler {
+            program: program.clone(),
+            clippy: Carried(saying(clippy)?),
+            ..compiler(world.path(), &[])?
+        };
+        let at = (Place::Main, Pace::Awaited);
+        let builds = || -> Result<(String, u64), Box<dyn Error>> {
+            let made =
+                compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+            let Unmade::ByCommit(why) = made.expect_err("no commit") else {
+                return Err("it did not start".into());
+            };
+            let (says, path) = why.split_once(" by ").ok_or("no path")?;
+            assert_eq!(says, version, "each version makes its own indexes");
+            assert_eq!(fs::read(path)?, fs::read(&program)?, "{version}");
+            let laid = fs::metadata(path)?;
+            assert_eq!(laid.nlink(), 1, "it has one name");
+            Ok((path.to_owned(), laid.ino()))
+        };
+        let first = builds()?;
+        assert_eq!(builds()?, first, "it is laid once");
+        Ok(first.0)
+    };
+    let first = stands("1", "one lint")?;
+    assert_eq!(stands("2", "one lint")?, first);
+    let other = stands("3", "two lints")?;
+    assert_ne!(other, first);
+    assert!(!Path::new(&first).exists());
     Ok(())
 }
 
@@ -1038,12 +1099,7 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let bad = clone.commit_all("a call of nothing").parse()?;
     let mut env = Env::current();
     env.0.insert("STATION_TOKEN".into(), "a secret".into());
-    // The one that this test is built with, else what `cargo build --release` makes in the clippy's folder.
-    let clippy = option_env!("TESTED_CLIPPY").unwrap_or(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.100.1/target/release/co-clippy"
-    ));
-    env.0.insert("CO_CLIPPY".into(), clippy.into());
+    env.0.insert("CO_CLIPPY".into(), TESTED.into());
     let link = world.path().join("co-current");
     symlink(env!("CARGO_BIN_EXE_co"), &link)?;
     let compiler = OwnCompiler {
@@ -1072,6 +1128,69 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     assert_eq!(why, Unmade::ByCommit(ours.to_owned()), "a stranger's");
     let own = compiler.folder.join("acme/station/7/target");
     assert!(own.exists(), "it began as a copy of main's");
+    Ok(())
+}
+
+/// Breaks: compile again, for another version of this program, what the same clippy read; or keep what a clippy said once
+/// another one serves.
+#[cfg(target_os = "macos")]
+#[test]
+fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
+    fs::create_dir_all(clone.join("src"))?;
+    clone.init("main");
+    let manifest =
+        "[package]\nname = \"station\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"station\"\nversion = \"0.1.0\"\n";
+    fs::write(clone.join("Cargo.toml"), manifest)?;
+    fs::write(clone.join("Cargo.lock"), lock)?;
+    fs::write(clone.join("src/main.rs"), "fn main() {}\n")?;
+    let commit = clone.commit_all("a train").parse()?;
+    // The same clippy packed in two ways: only its digest tells it from the other.
+    let packed = |level| -> io::Result<Carried> {
+        let mut packed = GzEncoder::new(Vec::new(), level);
+        packed.write_all(&fs::read(TESTED)?)?;
+        Ok(Carried(packed.finish()?.leak()))
+    };
+    let (one, two) = (packed(Compression::fast())?, packed(Compression::none())?);
+    // What each crate left, with the time at which it was compiled.
+    let left = |version: &str,
+                clippy|
+     -> Result<BTreeMap<PathBuf, SystemTime>, Box<dyn Error>> {
+        let program = world.path().join(format!("co-{version}"));
+        fs::copy(env!("CARGO_BIN_EXE_co"), &program)?;
+        fs::write(Settings::made_note(&program), env!("CARGO_BIN_EXE_co"))?;
+        let compiler = OwnCompiler {
+            program,
+            clippy,
+            ..compiler(world.path(), &[])?
+        };
+        let at = (Place::Main, Pace::Awaited);
+        compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
+        let mut left = BTreeMap::new();
+        let mut folders = vec![compiler.folder.join("acme/station/main/target")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|ending| ending == "facts") {
+                    let made = fs::metadata(&path)?.modified()?;
+                    left.insert(path, made);
+                }
+            }
+        }
+        Ok(left)
+    };
+    let first = left("1", one)?;
+    assert!(!first.is_empty(), "the clippy left facts");
+    assert_eq!(left("2", one)?, first);
+    let of_other = left("2", two)?;
+    let anew = of_other
+        .iter()
+        .filter(|(path, made)| first.get(*path) != Some(made));
+    assert_eq!(anew.count(), first.len());
     Ok(())
 }
 
