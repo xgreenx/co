@@ -170,6 +170,34 @@ impl Files {
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
+    /// These files with what the patch `patch` changes in them, and the paths of what it changes, while the checkout stays as
+    /// it is.
+    pub fn patched(&self, patch: &Path) -> Result<(Files, Vec<PathBuf>), TreeError> {
+        let spare = tempfile::tempdir()?;
+        let index = spare.path().join("index");
+        let git = |args: &[&str]| Files::git(&self.clone, Some(index.as_os_str()), args);
+        // Git runs in the clone's top folder, and the patch is named from the caller's.
+        let patch = fs::canonicalize(patch)?;
+        git(&["read-tree", self.tree.as_str()])?;
+        git(&["apply", "--cached", "--", &patch.to_string_lossy()])?;
+        let tree = git(&["write-tree"])?.trim().parse()?;
+        let changed = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            self.tree.as_str(),
+        ];
+        let changed = git(&[&changed[..], &[Sha::as_str(&tree)]].concat())?;
+        let changed = changed.split_terminator('\0').map(PathBuf::from).collect();
+        let files = Files {
+            tree,
+            ..self.clone()
+        };
+        Ok((files, changed))
+    }
+
     /// Whether the files are those of its commit.
     pub fn is_committed(&self) -> Result<bool, TreeError> {
         let commit = self.commit.as_ref();
