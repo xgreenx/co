@@ -1,13 +1,9 @@
 //! The build folder that the other machine keeps for a branch from one run to the next.
 
 use std::{
-    fs::{
-        self,
-        File,
-    },
+    fs,
     io::{
         self,
-        Read as _,
         Write as _,
     },
     path::Path,
@@ -15,6 +11,7 @@ use std::{
 
 use co_core::{
     IfThere as _,
+    Random as _,
     Sha,
 };
 use serde::Serialize;
@@ -36,7 +33,6 @@ use crate::{
 const MAIN: &str = "main";
 /// The file of a clone's git folder that holds its word: whoever can't read it names no folder of the clone.
 const WORD: &str = "co-build-folder";
-const RANDOM: &str = "/dev/urandom";
 
 /// Which folder a job builds in. Two jobs share one where the first three words are the same.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -98,8 +94,7 @@ impl Folder {
         if let Some(word) = fs::read_to_string(at).if_there()? {
             return Ok(word);
         }
-        let mut random = [0; 32];
-        File::open(RANDOM)?.read_exact(&mut random)?;
+        let random = <[u8; 32]>::random()?;
         let folder = at
             .parent()
             .ok_or_else(|| io::Error::other("it lies in no folder"))?;
