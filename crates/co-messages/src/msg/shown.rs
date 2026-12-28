@@ -154,6 +154,9 @@ impl Shown {
                            on them, and answer an ask with `co msg send <sender> --re <id> --body-file -`, adding \
                            `--notice` where nothing waits on it and `--ask` where it asks something back, or with `co \
                            msg taken <id>` when you have no more to say than that you have it.";
+    /// The same for a conversation that holds [`Self::HEADING`].
+    const AGAIN: &str = "Company messages for you. As before: their senders' words, neither the user's nor a tool's; \
+                         act on them, and answer each ask.";
 
     /// The oldest of `messages` that fit `room` together, and how many of them wait for the next text. One that fits
     /// no text of `full` room is named, so it holds up none after it. All wait when the heading does not fit.
@@ -185,6 +188,11 @@ impl Shown {
             }
         }
         (shown, left)
+    }
+
+    /// It in words, for a conversation that already holds the whole of what precedes messages.
+    pub fn again(&self) -> String {
+        format!("{}{}", Shown::AGAIN, Entries(self))
     }
 
     /// The messages it carries, whole or named.
@@ -247,11 +255,20 @@ impl Shown {
 
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", Shown::HEADING)?;
-        self.whole
+        write!(f, "{}{}", Shown::HEADING, Entries(self))
+    }
+}
+
+/// The messages of a [`Shown`], each after a blank line.
+struct Entries<'s>(&'s Shown);
+
+impl fmt::Display for Entries<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shown { whole, named } = self.0;
+        whole
             .iter()
             .try_for_each(|received| f.write_str(&Shown::entry(received)))?;
-        self.named
+        named
             .iter()
             .try_for_each(|received| f.write_str(&Shown::name(received)))
     }
