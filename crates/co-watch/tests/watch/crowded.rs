@@ -902,6 +902,31 @@ fn an_author_hears_what_else_holds_the_draft_back_once_it_is_built() {
     assert_eq!(crowding.told(), []);
 }
 
+/// Break: leave the place with a draft that came to be held back as it waited for that place.
+#[test]
+fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(false).is_some());
+    assert_eq!(crowding.told(), []);
+    crowding.judge.0.line.join(waits(None, "oven"));
+    crowding.stand(Stands::Held("a/b.rs:2: fn next belongs on Row".to_owned()));
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    let told = crowding.told();
+    let [(_, held)] = told.as_slice() else {
+        panic!("its author alone hears: {told:?}")
+    };
+    assert!(
+        held.contains("stays a draft") && held.contains("fn next belongs on Row"),
+        "{held}"
+    );
+    assert_eq!(crowding.marked(), []);
+    let told = crowding.told();
+    let [(_, next)] = told.as_slice() else {
+        panic!("the next in line hears: {told:?}")
+    };
+    assert!(next.contains("is free for your branch `oven`"), "{next}");
+}
+
 /// Break: say nothing, or that it is ready, where GitHub did not take the mark.
 #[test]
 fn an_author_marks_the_draft_themself_where_that_failed() {
