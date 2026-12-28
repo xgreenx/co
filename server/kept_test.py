@@ -2,6 +2,8 @@
 
 python3 -I server/kept_test.py
 """
+import io
+import json
 import os
 import socket
 import subprocess
@@ -14,11 +16,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
 import folders  # noqa: E402
+import job  # noqa: E402
 import kept  # noqa: E402
 
 
-class Difference(unittest.TestCase):
-    """The files are read from what git itself writes."""
+class Listed(unittest.TestCase):
+    """The changed files are read from what git itself lists."""
 
     def setUp(self):
         place = tempfile.TemporaryDirectory()
@@ -26,7 +29,7 @@ class Difference(unittest.TestCase):
         self.place = Path(place.name)
         self.git("init", "-q")
         for name, text in {"a b/c d.rs": "one\n", "gone.rs": "gone\n", "mode.sh": "x\n", "same.rs": "same\n"}.items():
-            self.write(name, text.encode())
+            self.write(name, text)
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "main")
 
@@ -34,34 +37,37 @@ class Difference(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
         return subprocess.run(["git", "-C", str(self.place), *words], check=True, stdout=subprocess.PIPE, env=env).stdout
 
-    def write(self, name: str, content: bytes):
+    def write(self, name: str, text: str):
         path = self.place / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        path.write_text(text)
 
-    def difference(self) -> bytes:
+    def listed(self, *words) -> bytes:
         self.git("add", "-A")
-        return self.git("diff", "--cached", "--binary", "--full-index", "--no-renames", "HEAD")
+        return self.git("diff", "--cached", "--raw", "-z", *words, "--no-renames", "HEAD")
 
-    def test_each_changed_file_has_its_own_content(self):
-        """Breaks: read a name up to its first space; or take a line of a file for a header."""
-        self.write("a b/c d.rs", b"diff --git a/same.rs b/same.rs\nindex " + b"0" * 40 + b".." + b"1" * 40 + b"\n")
-        self.write("new.bin", bytes(range(256)) * 9)
+    def test_each_changed_file_has_its_own_mode_and_content(self):
+        """Breaks: read a name up to its first space; or go by the content alone, so that a changed mode is no change."""
+        self.write("a b/c d.rs", "two\n")
+        self.write("ta\tb.rs", "new\n")
         (self.place / "gone.rs").unlink()
         (self.place / "mode.sh").chmod(0o755)
-        found = kept.changed(self.difference())
-        self.assertEqual(found, {
-            "a b/c d.rs": self.git("hash-object", "a b/c d.rs").decode().strip(),
-            "new.bin": self.git("hash-object", "new.bin").decode().strip(),
-            "gone.rs": "0" * 40,
-            "mode.sh": None,
+        held = lambda name: self.git("hash-object", name).decode().strip()
+        self.assertEqual(kept.changed(self.listed("--no-abbrev")), {
+            "a b/c d.rs": f"100644 {held('a b/c d.rs')}",
+            "ta\tb.rs": f"100644 {held('ta' + chr(9) + 'b.rs')}",
+            "gone.rs": "000000 " + "0" * 40,
+            "mode.sh": f"100755 {held('mode.sh')}",
         })
+        self.assertEqual(kept.changed(b""), {})
 
-    def test_a_name_that_git_quotes_is_not_guessed(self):
-        """Break: pass over a header that does not match."""
-        self.write("ta\tb.rs", b"x\n")
-        with self.assertRaises(kept.Unread):
-            kept.changed(self.difference())
+    def test_what_is_not_git_s_whole_list_is_not_guessed(self):
+        """Breaks: take a short hash, which two contents may share; or a list that broke off."""
+        self.write("same.rs", "other\n")
+        whole = self.listed("--no-abbrev")
+        for listed in (self.listed("--abbrev=7"), whole[:-1], whole[:whole.index(b"\0") + 1], b"\xff\0a\0"):
+            with self.assertRaises(kept.Unread):
+                kept.changed(listed)
 
 
 class Times(unittest.TestCase):
@@ -93,10 +99,6 @@ class Times(unittest.TestCase):
         """Breaks: forget the path, so that what was made of the branch's text stands for main's; or count it as new each time."""
         self.assertEqual(self.times({"a": "1"}, {}), {"a": 2})
         self.assertEqual(self.times({"a": "1"}, {}, {}), {"a": 2})
-
-    def test_a_changed_mode_is_always_new(self):
-        """Break: compare two files without a hash as equal."""
-        self.assertEqual(self.times({"a": None}, {"a": None}), {"a": 2})
 
 
 class Store(unittest.TestCase):
@@ -188,6 +190,141 @@ class Store(unittest.TestCase):
             folders.copy(file.fileno(), self.place / "copy")
         self.assertEqual((self.place / "copy").stat().st_size, disk.stat().st_size)
         self.assertLess((self.place / "copy").stat().st_blocks * 512, 1 << 26)
+
+
+class Jobs(unittest.TestCase):
+    """What the machine of a job gets, and what stays of it. A stand-in for the machine writes the folder."""
+
+    def setUp(self):
+        place = tempfile.TemporaryDirectory()
+        self.addCleanup(place.cleanup)
+        self.place = Path(place.name)
+        (self.place / "store").mkdir()
+        self.image("1")
+        for patch in (
+            mock.patch.object(folders, "FREE", 0),
+            mock.patch.object(job, "FOLDER", 1 << 12),
+            mock.patch.object(job, "IMAGES", self.place / "images"),
+            mock.patch.object(job, "FOLDERS", str(self.place / "socket")),
+            mock.patch.object(job, "Machine", lambda *_: mock.Mock(run=self.runs)),
+            mock.patch.object(job, "used", lambda: ""),
+            mock.patch("builtins.print"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.service = socket.socket(socket.AF_UNIX)
+        self.addCleanup(self.service.close)
+        self.service.bind(str(self.place / "socket"))
+        self.service.listen()
+        kept_folders = folders.Folders(self.place / "store")
+
+        def serve():
+            while True:
+                try:
+                    call, _ = self.service.accept()
+                except OSError:
+                    return
+                folders.answer(kept_folders, call)
+
+        threading.Thread(target=serve, daemon=True).start()
+        self.code = 0
+
+    def image(self, name: str):
+        """A newer image of the repository, made from the commit of that digit."""
+        images = self.place / "images" / "ada"
+        images.mkdir(parents=True, exist_ok=True)
+        (images / f"loom.{name}.qcow2").touch()
+        (images / f"loom.{name}.commit").write_text(name * 40)
+        (images / "loom.qcow2").unlink(missing_ok=True)
+        (images / "loom.qcow2").symlink_to(f"loom.{name}.qcow2")
+
+    def runs(self, image, command, pieces, write, gone, kind, folder):
+        self.got = {"image": image.name, "kind": kind, "files": b"".join(pieces), "folder": folder}
+        if folder:
+            self.got["held"] = folder.disk.read_bytes().rstrip(b"\0")
+            folder.disk.write_bytes(command[0].encode())
+        return self.code
+
+    def job(self, says: str, files: dict[str, str] | None, head="a" * 40, repository="ada/loom", answer="tar", **folder) -> bytes:
+        """What the caller hears of a job that writes `says` into its folder, where `files` differ from main."""
+        listed = b"".join(f":100644 100644 {'0' * 40} {of} M\0{path}\0".encode() for path, of in (files or {}).items())
+        order = {"repository": repository, "commit": "c" * 40, "command": [says], "send": "tar",
+                 "folder": {"branch": "one", "kind": "tests", "who": "ada", "head": head, **folder}}
+        line = answer if files is None else f"{answer.split()[0]} {len(listed)}{answer[len(answer.split()[0]):]}"
+        came = json.dumps(order).encode() + b"\n" + line.encode() + b"\n" + listed + b"the files"
+        ours, theirs = socket.socketpair()
+        with ours, theirs, mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(came))), mock.patch("sys.stdout", theirs):
+            self.got = None
+            job.main()
+            theirs.close()
+            heard = b""
+            while piece := ours.recv(1 << 16):
+                heard += piece
+        return heard
+
+    def test_a_job_builds_on_what_the_last_one_of_its_branch_left(self):
+        """Breaks: hand in nothing; or give a content the time of each job that has it."""
+        self.assertTrue(self.job("first", {"x.rs": "1" * 40}).startswith(b"base " + b"1" * 40 + b" built none\n"))
+        first = self.got["folder"]
+        self.assertEqual((self.got["held"], first.taken, self.got["files"]), (b"", None, b"the files"))
+        heard = self.job("second", {"x.rs": "1" * 40, "y.rs": "2" * 40}, head="b" * 40)
+        self.assertTrue(heard.startswith(b"base " + b"1" * 40 + b" built " + b"a" * 40 + b"\n"), heard)
+        second = self.got["folder"]
+        self.assertEqual((self.got["held"], second.times["x.rs"]), (b"first", first.times["x.rs"]))
+        self.assertLess(first.times["x.rs"], second.taken)
+        self.assertLess(second.taken, second.times["y.rs"])
+
+    def test_nobody_else_gets_it(self):
+        """Break: leave any of the words, or the repository, out of the folder's name."""
+        self.job("first", {})
+        for other in ({"branch": "two"}, {"kind": "lints"}, {"who": "grace"}):
+            self.job("other", {}, **other)
+            self.assertEqual(self.got["held"], b"", other)
+
+    def test_a_new_line_of_history_begins_an_empty_folder(self):
+        """Break: read the word and go on with the old one."""
+        self.job("first", {"x.rs": "1" * 40})
+        self.job("second", {"x.rs": "1" * 40}, answer="diff anew")
+        self.assertEqual((self.got["held"], self.got["folder"].taken, self.got["kind"]), (b"", None, "diff"))
+
+    def test_a_folder_stays_over_its_own_image_while_that_stands(self):
+        """Breaks: hang it over the newest image; or keep it when its own is gone."""
+        self.job("first", {})
+        self.image("2")
+        self.assertTrue(self.job("second", {}).startswith(b"base " + b"1" * 40))
+        self.assertEqual((self.got["image"], self.got["held"]), ("loom.1.qcow2", b"first"))
+        (self.place / "images" / "ada" / "loom.1.qcow2").unlink()
+        self.assertTrue(self.job("third", {}).startswith(b"base " + b"2" * 40 + b" built none\n"))
+        self.assertEqual((self.got["image"], self.got["held"]), ("loom.2.qcow2", b""))
+
+    def test_a_command_cut_off_leaves_the_folder_before(self):
+        """Break: hand in whatever the machine wrote."""
+        self.job("first", {})
+        for self.code in (job.TIMED_OUT, job.BROKE):
+            self.job("cut", {})
+        self.code = 1
+        self.job("failed", {})
+        self.assertEqual(self.got["held"], b"first")
+        self.job("last", {})
+        self.assertEqual(self.got["held"], b"failed")
+
+    def test_a_job_without_a_list_builds_from_main_alone(self):
+        """Break: hang a folder whose files nobody told."""
+        self.job("first", {})
+        self.assertIn(b"\nended ", self.job("second", None))
+        self.assertIsNone(self.got["folder"])
+
+    def test_a_project_without_a_recipe_has_none(self):
+        """Break: give one to a repository that no recipe names."""
+        with mock.patch.object(job, "stranger", lambda *_: self.place / "images" / "ada" / "loom.1.qcow2"):
+            self.assertTrue(self.job("first", {}, repository="eve/loom").startswith(b"base none\n"))
+        self.assertIsNone(self.got["folder"])
+
+    def test_an_order_that_names_no_whole_folder_is_refused(self):
+        """Break: take a word that is missing for an empty one: two branches then share a folder."""
+        for wrong in ({"branch": ""}, {"kind": None}, {"head": "main"}):
+            self.assertEqual(self.job("first", {}, **wrong), b"refused: no such folder\n", wrong)
+        self.assertIsNone(self.got)
 
 
 if __name__ == "__main__":

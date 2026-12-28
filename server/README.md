@@ -13,7 +13,10 @@ A rented machine (Ubuntu 24.04) that runs the builds and tests of public reposit
 | `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day; tries it before a job gets it |
 | `host/stranger.py`, `units/build-stranger*` | makes the images of public projects without a recipe, as a user that can write no other image |
 | `guest/` | what goes into an image: the tools (`tools.sh`), `main` built, and the program that runs the job |
-| `end_test.py` | what a job makes of its own end, with a stand-in for qemu: `python3 -I server/end_test.py` |
+| `host/folders.py`, `units/build-folders*` | keeps the build folder of a branch from one job to the next, as a user of its own |
+| `host/kept.py` | which files of a branch the next job counts as new |
+| `kept_test.py` | who gets which folder, and what counts as new in it: `python3 -I server/kept_test.py` |
+| `end_test.py` | what a job makes of its own end, with a stand-in for qemu, then `kept_test.py`: `python3 -I server/end_test.py` |
 
 ## A job
 
@@ -36,10 +39,22 @@ The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's
 - **No network.** What `main` needs lies in the image.
 - **The log is strangers' text.** Take terminal escapes out before anybody reads it.
 
+## The build folder of a branch
+
+An order may name a folder: `"folder":{"branch":"…","kind":"tests","who":"…","head":"<40 hex>"}`. Its job then builds on what the last job with the same repository, branch, kind and `who` left in `target/`.
+
+- **The server answers** `base <40 hex> built <40 hex>`: the `main` below that folder, and the `head` of the job that left it, or `none`. The caller sends `diff <bytes>` or `tar <bytes>`, then as many bytes of `git diff --raw -z --no-abbrev --no-renames <base> <commit>`, then the files. With ` anew` behind the bytes the job begins an empty folder: for a branch whose history no longer holds the `head` that was told. A line without bytes gives a job without a folder.
+- **On the disk** lies only what the branch built beyond its image: an overlay over the image's `target/`. A folder is used over its own image alone, and goes with it.
+- **What is built again:** cargo goes by the time of each file. The server keeps, outside the disk, each path that the branch ever changed, with its content's hash and when that first came, and the machine sets these times. Another content is new, and so is `main`'s own once the branch goes back to it.
+- **A job writes into a copy.** The service takes it over after a command that ended by itself; after one that was cut off, the folder before it stays. Before a command starts, root in the machine sets each time that lies after the takeover back to it, so nothing passes for built that is not.
+- **Limits,** at the top of `host/folders.py`: 3 GB a folder, 60 folders, 200 GB together, two days without a job. The one used longest ago goes first.
+- **None** for a project without a recipe.
+- **What became of each:** `journalctl -u build-folders` and the journal of the job.
+
 ## What keeps jobs apart
 
 - **The image is only read.** It belongs to the user `base`; a job's machine writes into its own copy, which goes with the job.
-- **The job's process on the server** has a user of its own, no network, and sees no file of another job.
+- **The job's process on the server** has a user of its own, no network, and sees no file of another job. Of the kept build folders it gets the one that its order names, as an open file to read, and the server never mounts a disk that a job wrote.
 - **From outside** only port 22 answers, to two keys: the one that administers it, and the queue's, which starts `door.py` and nothing else.
 - **Making an image needs the network.** It reaches public web servers alone, and no job runs meanwhile in that machine.
 - **Other people's projects** have images of their own, below `/var/lib/build-server/strangers`. While such an image is made

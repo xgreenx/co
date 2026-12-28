@@ -4,9 +4,10 @@ The files are the commit's tar. An order with `"send": "diff"` first hears `base
 made from, or `base none`; then a line `diff` or `tar` comes, and the files of that kind: `git diff --binary --full-index`
 of that commit against the job's, or the tar.
 
-An order with a `folder` too, the words `branch`, `kind` and `who`, may build on what the last such job left: folders.py. It
-then hears `base <commit> built <commit>`: the `main` below that folder, and the commit whose build lies in it, or `none`. It
-answers `diff anew` where that commit is none of its own line, and the job begins an empty folder.
+An order with a `folder`, the words `branch`, `kind`, `who` and `head`, may build on what the last such job left: folders.py.
+It hears `base <commit> built <commit>`, whichever way its files come: the `main` below that folder, and the head whose build
+lies in it, or `none`. Its line `diff <bytes>` or `tar <bytes>` tells how long the list is that then comes before the files:
+kept.py. With `anew` behind it that head is none of its own line, and the job begins an empty folder.
 
 A public project without a recipe has an image for each set of packages that its files name, so its files come first. Each
 of its jobs says to stranger.py which one it needs; where that is not there yet, the job is refused.
@@ -38,6 +39,8 @@ IMAGES = Path("/var/lib/build-server/images")
 ASKS = "/run/build-stranger.sock"
 FOLDERS = folders.SOCKET
 LINE_LIMIT = 32_768
+# About 100,000 files.
+LIST_LIMIT = 16_000_000
 FILES_LIMIT = 200_000_000
 # How large a new folder may seem in its machine; folders.LARGEST is what the server keeps.
 FOLDER = 40 * 2**30
@@ -52,12 +55,18 @@ class Order:
     repository: str
     commit: str
     command: list[str]
-    # Whether the caller asks for the image's base before it sends the files.
+    # Whether the caller waits for the image's base before it sends the files.
     asks: bool
     # The repository's own image; none where it has no recipe.
     image: Path | None
     # The key of the branch's build folder; none where the caller asks for none.
     folder: str | None
+    # The commit that the caller calls the head of its branch.
+    head: str | None
+
+
+def commit_like(word) -> bool:
+    return isinstance(word, str) and re.fullmatch("[0-9a-f]{40}", word) is not None
 
 
 def order(line: bytes) -> Order:
@@ -68,26 +77,27 @@ def order(line: bytes) -> Order:
         raise Refused("the first line is no order") from error
     if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}", repository):
         raise Refused("no such repository")
-    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+    if not commit_like(commit):
         raise Refused("no commit")
     if not isinstance(command, list) or not command or not all(isinstance(w, str) and "\0" not in w for w in command):
         raise Refused("no command")
     sends = said.get("send", "tar")
     if sends not in ("tar", "diff"):
         raise Refused("no such way of sending")
-    asks = said.get("folder")
-    if asks is not None:
-        words = [asks.get(word) for word in ("branch", "kind", "who")] if isinstance(asks, dict) else []
-        if sends != "diff" or not words or not all(isinstance(word, str) and 0 < len(word) <= 300 for word in words):
+    folder = head = None
+    if "folder" in said:
+        asks = said["folder"] if isinstance(said["folder"], dict) else {}
+        *words, head = (asks.get(word) for word in ("branch", "kind", "who", "head"))
+        if not all(isinstance(word, str) and 0 < len(word) <= 300 for word in words) or not commit_like(head):
             raise Refused("no such folder")
-        asks = folders.key(repository, *words)
+        folder = folders.key(repository, *words)
     # GitHub reads a repository's name in any case, and so does the queue. A link names the image that stands.
     named = {str(image.relative_to(IMAGES)).lower(): image for image in IMAGES.glob("*/*.qcow2") if image.is_symlink()}
     image = named.get(f"{repository}.qcow2".lower())
     # The image that a new one may replace meanwhile: the base told is the one the machine starts from.
-    return Order(repository, commit, command, sends == "diff", image and image.resolve(strict=True),
+    return Order(repository, commit, command, sends == "diff" or folder is not None, image and image.resolve(strict=True),
                  # A project without a recipe has none.
-                 asks if image else None)
+                 folder if image else None, head)
 
 
 def stranger(asked: Order, files: Path) -> Path:
@@ -127,12 +137,23 @@ def base(image: Path) -> str:
     return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "none"
 
 
-def kind(line: bytes) -> tuple[str, bool]:
-    """What comes, and whether the branch's folder is of another line."""
-    said = line.rstrip(b"\n")
-    if said not in (b"diff", b"tar", b"diff anew"):
+@dataclass(frozen=True)
+class Coming:
+    """What the caller sends behind its line."""
+
+    # `diff` or `tar`.
+    kind: str
+    # How long the list of changed files before them is; none where none comes.
+    listed: int | None = None
+    # Whether the branch's folder is of another line.
+    anew: bool = False
+
+
+def coming(line: bytes) -> Coming:
+    said = re.fullmatch(rb"(diff|tar)(?: ([0-9]{1,8})( anew)?)?\n", line)
+    if not said or said[2] and int(said[2]) > LIST_LIMIT:
         raise Refused("no kind of files")
-    return said.decode().split()[0], said == b"diff anew"
+    return Coming(said[1].decode(), said[2] and int(said[2]), bool(said[3]))
 
 
 class Kept:
@@ -159,14 +180,9 @@ class Kept:
             self.state, below = None, newest
         return below
 
-    def hang(self, place: Path, image: Path, commit: str, difference: bytes, anew: bool) -> Folder | None:
-        """A copy for this job's machine; none for a difference whose files can't be told apart."""
+    def hang(self, place: Path, image: Path, head: str, files: dict[str, str], anew: bool) -> Folder:
+        """A copy for this job's machine, whose `files` differ from the main of `image`."""
         before = None if anew else self.state
-        try:
-            files = kept.changed(difference)
-        except kept.Unread as why:
-            print(f"no folder: {why}", file=sys.stderr)
-            return None
         path = place / "folder"
         if before:
             folders.copy(self.disk, path)
@@ -177,7 +193,7 @@ class Kept:
         now = time.time_ns()
         came = kept.came({file: kept.Came(*of) for file, of in before.files.items()} if before else {}, files, now)
         # Each job hands in the list that it began with: a job beside it may have had other files.
-        self.state = folders.State(image.name, commit, 0, {file: [of.content, of.at] for file, of in came.items()})
+        self.state = folders.State(image.name, head, 0, {file: [of.content, of.at] for file, of in came.items()})
         return Folder(path, before.taken if before else None, {file: of.at for file, of in came.items()})
 
     def hand_in(self, hung: Folder):
@@ -217,21 +233,25 @@ def main() -> int:
     began, word = time.monotonic(), secrets.token_hex(16)
     try:
         asked = order(source.readline(LINE_LIMIT))
-        image, command, sent, anew = asked.image, asked.command, "tar", False
+        image, command, sent = asked.image, asked.command, Coming("tar")
         branch, hung = Kept(asked.folder) if asked.folder else None, None
         if branch:
             image = branch.image(image)
         if asked.asks:
             built = f" built {branch.state.head if branch.state else 'none'}" if branch else ""
             write(f"base {base(image) if image else 'none'}{built}\n".encode())
-            sent, anew = kind(source.readline(LINE_LIMIT))
+            sent = coming(source.readline(LINE_LIMIT))
         with folder() as place:
+            if sent.listed is not None:
+                listed = source.read(sent.listed)
+                if branch:
+                    try:
+                        hung = branch.hang(Path(place), image, asked.head, kept.changed(listed), sent.anew)
+                    except kept.Unread as why:
+                        print(f"no folder: {why}", file=sys.stderr)
             pieces = files(source)
-            if branch and sent == "diff":
-                pieces = [b"".join(pieces)]
-                hung = branch.hang(Path(place), image, asked.commit, pieces[0], anew)
             if not image:
-                if sent != "tar":
+                if sent.kind != "tar":
                     raise Refused("a difference needs an image")
                 came = Path(place) / "files"
                 with came.open("wb") as tar:
@@ -241,7 +261,7 @@ def main() -> int:
             write(f"started {os.getpid()} {word}\n".encode())
             try:
                 code = Machine(Path(place), JOB, ["-nic", "none"]).run(
-                    image, command, pieces, write, lambda: bool(hangup.poll(0)), kind=sent, folder=hung,
+                    image, command, pieces, write, lambda: bool(hangup.poll(0)), kind=sent.kind, folder=hung,
                 )
             finally:
                 print(f"{used()}, {image.stem}, {json.dumps(command[0][:20])}", file=sys.stderr)

@@ -1,4 +1,4 @@
-"""What a job can make of its own end. A stand-in for qemu plays the machine.
+"""What a job can make of its own end, with a stand-in for qemu as the machine, then the tests of kept_test.py.
 
 python3 -I server/end_test.py
 """
@@ -15,8 +15,9 @@ from pathlib import Path
 from unittest import mock
 
 HOST = Path(__file__).resolve().parent / "host"
-sys.path.insert(0, str(HOST))
+sys.path[:0] = [str(HOST), str(HOST.parent)]
 import door  # noqa: E402
+import kept_test  # noqa: E402
 import stranger  # noqa: E402
 
 # Finds the order as the real machine does, then does what the test says.
@@ -345,6 +346,11 @@ class Checkout(unittest.TestCase):
             runner.bring_in()
             held = sorted(str(path.relative_to(checkout)) for path in checkout.rglob("*") if ".git" not in path.parts)
             self.assertEqual(held, ["added", "added/file", "kept", "kept/stays"])
+
+
+def load_tests(loader, tests, _):
+    tests.addTests(loader.loadTestsFromModule(kept_test))
+    return tests
 
 
 if __name__ == "__main__":
