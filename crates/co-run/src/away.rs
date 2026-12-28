@@ -465,8 +465,7 @@ impl Away<'_> {
                 // What `command` has before the member's own words leads to their folder.
                 let mut command = command;
                 command.truncate(command.len() - what.command.len());
-                let own = Nextest::instead(&git, &goes, what)?;
-                let mut own = own;
+                let mut own = Nextest::instead(&git, &goes, what)?;
                 Offers::asked_of(&mut own);
                 command.extend(match trials {
                     Some(trials) => trials.command(own, what.folder.components().count()),
