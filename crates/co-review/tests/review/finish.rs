@@ -32,7 +32,8 @@ use co_fixtures::{
         FakeGitHub,
     },
     pr,
-    tasks::pull,
+    pull,
+    tasks::numbered,
 };
 use co_ledger::{
     Signature,
@@ -232,7 +233,7 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
 fn a_merged_request_that_shows_a_change_ends_the_row() -> Outcome {
     let desk = desk(&["| A. one | free (developer) | | open |"])?;
     desk.co("dev-row").take(desk.id(), "A")?;
-    for body in co_fixtures::tasks::numbered(ONE) {
+    for body in numbered(ONE) {
         desk.write_as("dev-row", body)?;
     }
     let row = desk.co("dev-row").open_row(desk.id(), "A")?;
