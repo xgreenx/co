@@ -70,6 +70,12 @@ pub trait HearsComplete: Send + Sync {
     fn complete(&self, pr: &PullRequestRef);
 }
 
+/// Hears of a request whose merge the lints let go or keep, other than before.
+pub trait HearsLints: Send + Sync {
+    /// It is so of `pr`.
+    fn linted(&self, pr: &PullRequestRef);
+}
+
 /// A judgement that was made.
 #[derive(Clone)]
 struct Made {
@@ -159,9 +165,8 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
         let stop = self.0.staff.read(|index, roster| {
-            roster
-                .hold_of_merge(index.tasks(), pr)
-                .map(ToString::to_string)
+            let stop = roster.hold_of_merge(index.tasks(), pr);
+            stop.map(ToString::to_string)
         })?;
         Ok(Says {
             subject: Subject::on(&self.0.room, &self.0.staff, pr)?,
@@ -327,6 +332,15 @@ impl<J: LooksAtMerges> HearsComplete for MergeLooks<J> {
         });
         if let Err(why) = judged {
             tracing::warn!(%pr, %why, "co_watch::mergelooks: a reviewed request is not judged");
+        }
+    }
+}
+
+impl<J: LooksAtMerges> HearsLints for MergeLooks<J> {
+    fn linted(&self, pr: &PullRequestRef) {
+        if let Some(slot) = self.slots().get_mut(pr) {
+            slot.made.iter_mut().for_each(|made| made.moved = true);
+            slot.runs.iter_mut().for_each(|moved| *moved = true);
         }
     }
 }
