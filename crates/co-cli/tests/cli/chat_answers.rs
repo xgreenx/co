@@ -106,6 +106,10 @@ fn answers(
     runner: Arc<dyn CommandRunner + Send + Sync>,
     home: &Path,
 ) -> Outcome<Answers> {
+    let build = Build::at(home.join("build"));
+    fs::create_dir_all(home.join("build"))?;
+    let price = "[model.a-model]\npage = \"anthropic\"\ncard = { input = 1.0, write_5m = 1.25, write_1h = 2.0, read = 0.1, output = 5.0 }\n";
+    fs::write(home.join("build/prices.toml"), price)?;
     Ok(Answers {
         runner,
         claude: PathBuf::from("/opt/claude"),
@@ -114,7 +118,7 @@ fn answers(
         key: "made-up-key".parse()?,
         home: home.to_owned(),
         env: Env::current(),
-        prices: Prices::default(),
+        prices: Prices::of(&build)?,
         approvals: Config::load(&Build::compiled())?.approvals,
     })
 }
