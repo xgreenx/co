@@ -7,6 +7,7 @@ use std::{
     },
     fs,
     mem,
+    ops::Range,
     panic::{
         self,
         AssertUnwindSafe,
@@ -528,10 +529,10 @@ fn the_newest_main_is_compiled_once() {
     assert!(desk.shelf().holds(&last).expect("a look"));
 }
 
-/// Breaks: end each pass at an index that was cut short, so that its commit is never read again; or answer whoever asks
-/// by it with an error for good.
+/// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
+/// asks by it with an error for good.
 #[test]
-fn an_index_that_was_cut_short_is_made_anew() {
+fn a_damaged_index_is_made_anew() {
     // So large that its first line still reads from the half.
     let items: Vec<_> = (0..9000_u64)
         .map(|n| {
@@ -541,7 +542,24 @@ fn an_index_that_was_cut_short_is_made_anew() {
             )
         })
         .collect();
-    for part in [0, 1] {
+    let bytes = |place: Range<usize>| {
+        move |index: &mut Vec<u8>| {
+            index[place.clone()]
+                .iter_mut()
+                .for_each(|byte| *byte ^= 0xff);
+        }
+    };
+    let damages: [(&str, &dyn Fn(&mut Vec<u8>)); 6] = [
+        ("empty", &Vec::clear),
+        ("its first half", &|index| index.truncate(index.len() / 2)),
+        ("another beginning", &bytes(0..4)),
+        ("another first line", &bytes(40..60)),
+        ("another middle", &|index| {
+            bytes(index.len() / 2..index.len() / 2 + 40)(index)
+        }),
+        ("zeros", &|index| index.fill(0)),
+    ];
+    for (part, damage) in damages {
         let desk = Desk::new();
         let (origin, main) = desk.main_of("o/r");
         desk.project(&["o/r"]);
@@ -558,8 +576,9 @@ fn an_index_that_was_cut_short_is_made_anew() {
             .map(|file| file.expect("a file").path())
             .find(|file| file.to_string_lossy().contains(main.as_str()))
             .expect("an index");
-        let whole = fs::read(&file).expect("read");
-        fs::write(&file, &whole[..whole.len() / 2 * part]).expect("cut");
+        let mut index = fs::read(&file).expect("read");
+        damage(&mut index);
+        fs::write(&file, index).expect("written");
         let shelf = desk.shelf();
         let asked = Asked {
             clone: &origin,

@@ -39,11 +39,14 @@ use co_run::{
     What,
 };
 use co_watch::{
+    callersindex::{
+        Reviewed,
+        UnderReview,
+    },
     duty::Duty as _,
     recorded::{
         AddError,
         Adds,
-        InWork,
         Kept,
         Recordings,
     },
@@ -120,9 +123,13 @@ impl Queue {
 /// The repositories with an open request.
 struct Work(Mutex<BTreeSet<Repo>>);
 
-impl InWork for Work {
+impl Reviewed for Work {
     fn repositories(&self) -> BTreeSet<Repo> {
         self.0.lock().whole().clone()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        None
     }
 }
 
@@ -153,7 +160,7 @@ impl World {
             state: folder.path().join("state"),
             copies: folder.path().join("copies"),
             build: Build::at(&build),
-            work: Arc::clone(&work) as Arc<dyn InWork>,
+            work: Arc::clone(&work) as Arc<dyn Reviewed>,
             runs,
             adds: Arc::clone(&queue) as Arc<dyn Adds>,
             is_under_way: false,
@@ -368,8 +375,8 @@ fn a_commit_that_gave_no_record_is_not_tried_again() -> Outcome {
     let (run, commit) = world.pass(1)?.ok_or("no recording")?;
     assert_eq!(commit, second);
     world.queue.ends(run, "", End::Failed(Some(127)))?;
-    assert_eq!(world.pass(48)?, None);
     assert_eq!(world.pass(0)?, None);
+    assert_eq!(world.pass(48)?, None, "the rest is over");
     Ok(())
 }
 
@@ -395,6 +402,23 @@ fn a_repository_whose_machine_lacks_the_program_rests() -> Outcome {
     assert_eq!(commit, main);
     world.queue.ends(run, &main.output(), End::Passed)?;
     assert_eq!(world.pass(23)?, None);
+    Ok(())
+}
+
+/// Break: end the pass at a repository that fails.
+#[test]
+fn a_repository_that_fails_holds_back_no_other() -> Outcome {
+    let mut world = World::new()?;
+    let main = world.merges("one")?;
+    let named = std::mem::replace(&mut world.repo, "a/gone".parse()?);
+    world.work.0.lock().whole().insert(world.repo.clone());
+    fs::create_dir_all(world.copy())?;
+    world.copy().init("trunk");
+    world.merges("another")?;
+    fs::remove_dir_all(world.copy())?;
+    world.repo = named;
+    let (_, commit) = world.pass(0)?.ok_or("no recording")?;
+    assert_eq!(commit, main);
     Ok(())
 }
 
