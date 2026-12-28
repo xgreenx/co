@@ -25,7 +25,9 @@ impl Compiler {
     /// The one that reads the projects.
     pub const SERVES: Compiler = Compiler::V1_100_1;
 
-    /// Those that build a version of co: the one that reads the projects, and the next one, to which co itself moves first.
+    /// Those that build a version of co: the one that reads the projects, and the next one. One commit of co moves its
+    /// `rust-toolchain.toml`, the folder of its clippy and [`Compiler::SERVES`] to the next one together: a build takes the
+    /// clippy from the folder of the compiler that the commit names.
     pub const KNOWN: [Compiler; 2] = [Compiler::SERVES, Compiler::V1_101_0];
 
     /// Its number, by which rustup and the folder of its clippy name it.

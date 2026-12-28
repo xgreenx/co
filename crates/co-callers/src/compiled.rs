@@ -163,13 +163,16 @@ impl CompileError {
         why.lines().next().unwrap_or_default().to_owned()
     }
 
-    /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
-    /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
-    /// bound of the fence. Another try at the code of others would let them keep this machine at work.
+    /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, cargo has
+    /// nothing to compile, or it takes more memory or folder than the fence lets it. Anything else may pass, such as a network
+    /// that fails or, where people of ours wrote the code, a build that ran out of time. Another try at the code
+    /// of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
-            CompileError::Run(RunError::TooMuch { .. })
-            | CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
+            CompileError::Run(RunError::TooMuch { .. } | RunError::PastBound(_))
+            | CompileError::Nothing(NoWorkspace::Run(
+                RunError::TooMuch { .. } | RunError::PastBound(_),
+            )) => true,
             CompileError::Run(refused) => refused.names_a_place(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),

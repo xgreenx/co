@@ -49,7 +49,9 @@ impl Refuses for NoPart {}
 impl From<RunError> for NoPart {
     fn from(error: RunError) -> NoPart {
         match error {
-            RunError::TooMuch { .. } => NoPart::InCommit(error.to_string()),
+            RunError::TooMuch { .. } | RunError::PastBound(_) => {
+                NoPart::InCommit(error.to_string())
+            }
             _ => NoPart::ForNow(error.to_string()),
         }
     }
