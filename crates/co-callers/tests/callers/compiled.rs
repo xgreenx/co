@@ -1061,7 +1061,7 @@ fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clippy/check.sh");
         let mut check = Command::new("sh");
         check
-            .args([script, "1.100.1", "--offline"])
+            .args([script, "1.101.0", "--offline"])
             .current_dir(world.path())
             .env("CO_CLIPPY", &*crate::CLIPPY)
             .env("CARGO_TARGET_DIR", world.path().join("target"));

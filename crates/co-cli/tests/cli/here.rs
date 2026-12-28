@@ -106,8 +106,11 @@ fn a_version_takes_the_clippy_that_serves_only_where_its_code_is_the_same() -> O
         "program"
     );
     // The clippy that serves links the compiler that serves.
-    let next = Compiler::V1_101_0;
-    assert_eq!(main.begins_with(&other, next, serves, b"packed")?, "clippy");
+    let before = Compiler::V1_100_1;
+    assert_eq!(
+        main.begins_with(&other, before, serves, b"packed")?,
+        "clippy"
+    );
     // A program that carries none, and one of a commit that nobody knows.
     assert_eq!(main.begins_with(&other, SERVES, serves, b"")?, "clippy");
     assert_eq!(main.begins_with(&other, SERVES, None, b"packed")?, "clippy");

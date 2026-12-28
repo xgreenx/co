@@ -432,7 +432,7 @@ It says what the project gets and what is still missing; it then ends with 3. It
 
 | What the project gets | Where it comes from |
 |---|---|
-| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.100.1 --profile minimal`, and the project nothing |
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.101.0 --profile minimal`, and the project nothing |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, once the project stands in `projects.toml`, and passes over what changes no code. The main branch is read while a pull request is open there, and for four days after a member ran something in a clone or a branch was pushed; a folder kept for each request makes the next commit compile only what it changed |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
@@ -449,16 +449,16 @@ It says what the project gets and what is still missing; it then ends with 3. It
 
 ```sh
 cargo +nightly-2026-08-10 fmt --all -- --check
-clippy/check.sh 1.100.1 --locked --all-targets
+clippy/check.sh 1.101.0 --locked --all-targets
 cargo test --locked
 ```
 
-The second and some of the tests need our clippy, which `clippy/1.100.1` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
+The second and some of the tests need our clippy, which `clippy/1.101.0` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
 
 ```sh
-rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
-clippy/fetch.sh 1.100.1
-(cd clippy/1.100.1 && cargo build --release --locked)
+rustup component add --toolchain 1.101.0 rustc-dev llvm-tools
+clippy/fetch.sh 1.101.0
+(cd clippy/1.101.0 && cargo build --release --locked)
 ```
 
 The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.

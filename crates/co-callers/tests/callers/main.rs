@@ -78,13 +78,13 @@ pub(crate) const NOWHERE: &str = "/nowhere";
 pub(crate) static CLIPPY: LazyLock<PathBuf> = LazyLock::new(|| {
     let made = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../clippy/1.100.1/target/release/co-clippy"
+        "/../../clippy/1.101.0/target/release/co-clippy"
     );
     let clippy = PathBuf::from(option_env!("TESTED_CLIPPY").unwrap_or(made));
     assert!(
         clippy.is_file(),
-        "no clippy at {}. Build it: `rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools`, \
-         `sh clippy/fetch.sh 1.100.1`, then `cargo build --release --locked` in clippy/1.100.1",
+        "no clippy at {}. Build it: `rustup toolchain install 1.101.0 --profile minimal --component rustc-dev,llvm-tools`, \
+         `sh clippy/fetch.sh 1.101.0`, then `cargo build --release --locked` in clippy/1.101.0",
         clippy.display()
     );
     clippy

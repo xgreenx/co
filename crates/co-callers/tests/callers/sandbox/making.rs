@@ -254,10 +254,10 @@ fn a_program_that_left_a_link_in_its_place_is_not_taken() -> Outcome {
 
 #[test]
 fn a_commit_of_another_compiler_is_refused_before_anything_is_built() -> Outcome {
-    let version = Version::of(TRIES_NOTHING, BEFORE_NOTHING, "1.101.0")?;
+    let version = Version::of(TRIES_NOTHING, BEFORE_NOTHING, "1.102.0")?;
     let refused = version.made()?.map(drop);
     assert!(
-        matches!(&refused, Err(MakeError::OtherCompiler { named }) if named == "1.101.0"),
+        matches!(&refused, Err(MakeError::OtherCompiler { named }) if named == "1.102.0"),
         "{refused:?}"
     );
     assert!(!version.kept.path().join("clippy/target").exists());

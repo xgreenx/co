@@ -136,7 +136,7 @@ fn the_author_hears_once_of_each_head_that_does_not_build() {
         for part in [
             URL,
             head.as_str(),
-            "Rust 1.100.1",
+            "Rust 1.101.0",
             "error: no `Row`, at next.rs:1:19",
         ] {
             assert!(tell.text.contains(part), "{part}: {}", tell.text);
