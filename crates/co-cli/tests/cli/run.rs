@@ -10,7 +10,10 @@ use std::{
         BufRead as _,
         BufReader,
     },
-    os::unix::fs::MetadataExt as _,
+    os::unix::fs::{
+        MetadataExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -1411,11 +1414,15 @@ fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
     );
 }
 
-/// A session's PATH holds no folder with the real cargo or forge. Breaks: give a run in the clone, a run over a copy or a
+/// A session's PATH holds no folder with the real cargo or forge; its git is the machine's, since the one of the system may be
+/// older than co needs. Breaks: give a run in the clone, a run over a copy or a
 /// script by hand the PATH of whoever adds it.
 #[test]
 fn what_co_starts_finds_cargo_and_forge_where_the_caller_has_neither_on_path() {
     let script = "echo \"cargo $*\" >> \"$HOME/journal\"";
+    let own = tempfile::tempdir().expect("a folder");
+    let git = Env::current().real_tool("git", own.path());
+    symlink(git, own.path().join("git")).expect("its git");
     for (company, case) in [Case::scripted(""), Case::copied(script)] {
         let real = case.path(".cargo/bin/cargo");
         fs::rename(case.path("bin/cargo"), real).expect("the real cargo");
@@ -1430,7 +1437,7 @@ fn what_co_starts_finds_cargo_and_forge_where_the_caller_has_neither_on_path() {
         for words in [&test[..], &["hand", "./vendor.sh"]] {
             let ran = case
                 .command(&case.path("clone"), "ada", words)
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", format!("{}:/usr/bin:/bin", own.path().display()))
                 .output()
                 .expect("co runs");
             let said = String::from_utf8_lossy(&ran.stderr);

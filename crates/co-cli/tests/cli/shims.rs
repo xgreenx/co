@@ -902,7 +902,7 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     fs::write(clone.path().join("a.txt"), "one\n")?;
     clone.path().commit_paths(&["a.txt"], "a.txt");
     clone.path().holds_origins("trunk", "HEAD");
-    let bin = tempfile::tempdir()?;
+    let bin = short_home();
     let none_open = r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#;
     bin.path()
         .join("gh")
