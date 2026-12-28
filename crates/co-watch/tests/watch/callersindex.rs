@@ -137,6 +137,8 @@ struct Given {
     refused: Option<Sha>,
     /// Whether that may pass.
     may_pass: bool,
+    /// Whether each index lacks a part that another try may give.
+    lacks: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
     /// The commit whose build it dies at.
@@ -221,8 +223,11 @@ impl Compiles for Noted {
                 true => Unmade::ForNow(why.clone()),
                 false => Unmade::ByCommit(why.clone()),
             }),
-            None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
-                .expect("an index")),
+            None => Ok(match given.lacks {
+                true => Desk::index_of_part(commit),
+                false => Index::read(Desk::index(commit, &given.items).as_bytes())
+                    .expect("an index"),
+            }),
         }
     }
 
@@ -452,6 +457,14 @@ impl Desk {
     /// The index of `commit` with `items`, as it is written.
     fn index(commit: &Sha, items: &str) -> String {
         format!(r#"{{"commit":"{commit}","items":[{items}]}}"#)
+    }
+
+    /// The index of `commit` without its Rust, which another try may give.
+    fn index_of_part(commit: &Sha) -> Index {
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"gaps":["No Rust."],"later":true}}"#
+        );
+        Index::read(text.as_bytes()).expect("an index")
     }
 
     /// Keeps all that the duty makes for a request at `head`.
@@ -795,6 +808,61 @@ fn a_commit_that_does_not_compile_is_told_and_tried_once() {
     duty.pass(&mut KeepsNothing, Desk::at(3 * day))
         .expect("a pass");
     assert_eq!(desk.missing(), None);
+}
+
+/// Breaks: keep an index for good that lacks what another try may give; try it before an hour went; throw it away where that
+/// try gives nothing; go on after one that gave all; or leave the request with the traces of the first.
+#[test]
+fn an_index_that_lacks_a_part_serves_and_is_made_again() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    desk.compiler.set(|given| given.may_pass = true);
+    let no = "error: no";
+    for (minutes, refuses, lacks, asked, gaps) in [
+        (0, None, true, 1, 1),
+        (59, None, false, 1, 1),
+        (60, Some(no), false, 2, 1),
+        (119, None, false, 2, 1),
+        (120, None, false, 3, 0),
+        (24 * 60, None, true, 3, 0),
+    ] {
+        desk.compiler.set(|given| {
+            given.refuses = refuses.map(str::to_owned);
+            given.lacks = lacks;
+        });
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        assert!(desk.shelf().holds(&head).expect("a look"));
+        let traces = desk.traces().read(&head).expect("a look");
+        let traces = traces.expect("traces");
+        assert_eq!(traces.gaps.len(), gaps, "after {minutes}");
+    }
+}
+
+/// Breaks: leave main's index without a part though no code merged since; or build a commit without code for it before its
+/// hour.
+#[test]
+fn main_s_index_that_lacks_a_part_is_made_again() {
+    let desk = Desk::new();
+    let (_, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    for (minutes, lacks, asked) in [
+        (0, true, 1),
+        (50, false, 1),
+        (60, false, 2),
+        (120, false, 2),
+    ] {
+        desk.compiler.set(|given| given.lacks = lacks);
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        assert!(desk.shelf().holds(&main).expect("a look"));
+    }
 }
 
 /// The request's branch began at a commit that gives no index. Breaks: build that commit again for each later head; leave
