@@ -577,8 +577,14 @@ impl Project {
         }
     }
 
-    /// What is said of the contracts that its settings leave out; none where there are none.
+    /// What is said of the contracts that its settings leave out, or of a project without any; none where neither is so.
     pub(crate) fn left_out(&self) -> Option<String> {
+        if self.own.is_empty() && self.outside.is_empty() && self.lacking.is_none() {
+            return Some(format!(
+                "The project in `./{}` holds no contracts but tests, scripts and libraries.",
+                self.folder
+            ));
+        }
         let unread = unread(&self.folder, &self.outside);
         let why = format!("they lie outside of `{}{}`", self.folder, self.src);
         (!self.outside.is_empty()).then(|| format!("{unread}: {why}."))
