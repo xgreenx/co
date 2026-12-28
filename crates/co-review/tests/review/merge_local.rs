@@ -769,6 +769,21 @@ fn the_files_of_the_checkout_keep_the_line_ends_of_the_project() -> Outcome {
     Ok(())
 }
 
+/// `git replace` shows another commit in the place of one. Break: lay the files of that one.
+#[test]
+fn the_checkout_gets_the_files_of_the_commit_that_was_read() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    shop.git(&["switch", "-q", "-c", "other"]);
+    let other = shop.commits("brakes.txt", "gone\n")?;
+    shop.git(&["switch", "-q", "master"]);
+    shop.git(&["replace", &shop.head(), &other]);
+    shop.merges("team-lead", change)?;
+    let laid = fs::read_to_string(shop.folder().join("brakes.txt"))?;
+    assert_eq!(laid, "wide\n");
+    Ok(())
+}
+
 /// Breaks: merge as the settings of the branch say, which leaves the main branch where it is.
 #[test]
 fn a_branch_whose_settings_squash_takes_the_very_commit() -> Outcome {
