@@ -126,7 +126,7 @@ impl AskedHere {
     }
 
     /// Whether `point` is among its places.
-    pub(super) fn asks(&self, point: &AskedPoint) -> bool {
+    pub(crate) fn asks(&self, point: &AskedPoint) -> bool {
         let same =
             |one: &AskedPoint| one.set == point.set && one.place.id() == point.place.id();
         self.points.iter().any(same)
