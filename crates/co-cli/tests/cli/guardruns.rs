@@ -128,6 +128,7 @@ impl Case {
         let origin = folder.path().join("origin").join(format!("{REPO}.git"));
         fs::create_dir_all(&origin).expect("the repository");
         origin.init(TRUNK);
+        fs::write(origin.join("foundry.toml"), "").expect("a project of contracts");
         let nobody = Sha::try_from("0".repeat(40)).expect("a commit");
         let mut case = Case {
             folder,
