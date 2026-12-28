@@ -35,6 +35,16 @@ pub struct Steps {
     pub broken: usize,
 }
 
+impl Steps {
+    /// How many of `newest`, the newest first, reach past `most` of them to one with a text; none where no such one is
+    /// among them.
+    fn reach(newest: &[Step], most: usize) -> Option<usize> {
+        let before = newest.get(most..)?;
+        let text = before.iter().position(|step| step.did.has_text())?;
+        Some(most + text + 1)
+    }
+}
+
 /// One thing the member wrote or did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
@@ -158,6 +168,11 @@ impl Block {
 }
 
 impl Did {
+    /// Whether it carries words: of the member's own, or a file's name.
+    pub fn has_text(&self) -> bool {
+        !matches!(self, Self::Used(_) | Self::Ran(None))
+    }
+
     fn said(text: String) -> Option<Self> {
         (!text.trim().is_empty()).then_some(Self::Said(text))
     }
@@ -190,8 +205,9 @@ impl Tool {
 }
 
 impl Transcript {
-    /// The member's newest steps from `since` on, at most `most` of them, read from the transcript's end. Its
-    /// unfinished last line waits for the next read. None of a transcript that is gone.
+    /// The member's newest steps from `since` on, read from the transcript's end: `most` of them, and those before down to
+    /// the last one with a text, where there are more. Its unfinished last line waits for the next read. None of a transcript
+    /// that is gone.
     pub fn steps(&self, since: Timestamp, most: usize) -> io::Result<Option<Steps>> {
         let Some(file) = File::open(self.path()).if_there()? else {
             return Ok(None);
@@ -199,7 +215,7 @@ impl Transcript {
         let end = Place::end(&file)?.offset;
         let mut lines = Backwards::<Line>::before(file, end, &[ANSWER])?;
         let mut found = Steps::default();
-        while found.steps.len() < most {
+        while Steps::reach(&found.steps, most).is_none() {
             let Some(line) = lines.line()? else {
                 break;
             };
@@ -223,7 +239,9 @@ impl Transcript {
                 found.steps.extend(did.map(|did| Step { at, did }));
             }
         }
-        found.steps.truncate(most);
+        if let Some(reach) = Steps::reach(&found.steps, most) {
+            found.steps.truncate(reach);
+        }
         found.steps.reverse();
         Ok(Some(found))
     }

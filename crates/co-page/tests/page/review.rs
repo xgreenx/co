@@ -14,6 +14,7 @@ use std::{
 
 use co_core::{
     Build,
+    Finished,
     MANAGER,
     Refusal,
     WATCHER,
@@ -23,6 +24,7 @@ use co_fixtures::tasks::assigned;
 use co_messages::messages::{
     mailroom::Mailroom,
     record::{
+        MessageId,
         Record,
         Sent,
     },
@@ -162,9 +164,20 @@ impl Desk {
         self.did(second, &format!(r#"{{"type":"text","text":"{text}"}}"#));
     }
 
-    /// A message to the reader.
+    /// An ask to the reader.
     fn asked(&self, second: u32, by: &str, text: &str) {
-        let sent = Sent {
+        self.sends(second, by, text, |_| {});
+    }
+
+    /// A message to the reader, as `changed`.
+    fn sends(
+        &self,
+        second: u32,
+        by: &str,
+        text: &str,
+        changed: impl Fn(&mut Sent),
+    ) -> MessageId {
+        let mut sent = Sent {
             id: self.reviews.room.read(Mailroom::next_id),
             at: at(second),
             sender: by.into(),
@@ -184,8 +197,11 @@ impl Desk {
             offer: false,
             wake: None,
         };
+        changed(&mut sent);
+        let id = sent.id;
         let added = self.reviews.room.add(vec![Record::Sent(sent)]);
         added.expect("a message");
+        id
     }
 
     fn seats(&mut self, looks: Vec<Option<Vec<TakenSeat>>>) {
@@ -359,18 +375,20 @@ fn a_seat_or_hidden_work_that_changes_during_the_read_counts() {
     assert_eq!(desk.answer(), Review::NotShown);
 }
 
-/// Breaks: forget a call that came shortly before the seat; count one of long before, or one that is no call.
+/// Breaks: forget a call or a colleague's ask that the reader may still have had with the seat; count one of long before, or a
+/// notice.
 #[test]
 fn a_call_for_hidden_work_hides_the_chat() {
     let call = format!("Please review {HIDDEN}.");
     for (second, by, shown) in [
-        (TAKEN - 1801, WATCHER, true),
-        (TAKEN - 1799, WATCHER, false),
+        (1, WATCHER, false),
+        (1, "dev-1", false),
         (TAKEN + 1, WATCHER, false),
-        (TAKEN + 1, "dev-1", true),
+        (TAKEN + 1, "dev-1", false),
+        (TAKEN + 1, "dev-2", true),
     ] {
         let desk = Desk::open();
-        desk.asked(second, by, &call);
+        desk.sends(second, by, &call, |sent| sent.notice = by == "dev-2");
         let answer = desk.answer();
         assert_eq!(
             matches!(answer, Review::Chat(_)),
@@ -378,6 +396,79 @@ fn a_call_for_hidden_work_hides_the_chat() {
             "{by} at {second}: {answer:?}"
         );
     }
+}
+
+/// Breaks: count an ask that the reader's answer or verdict ended before the seat; or let one after it end the ask.
+#[test]
+fn an_ask_that_ended_before_the_seat_hides_nothing() {
+    let call = format!("Please review {HIDDEN}.");
+    for (second, shown) in [(TAKEN - 1, true), (TAKEN + 1, false)] {
+        let desk = Desk::open();
+        let id = desk.sends(TAKEN - 60, "dev-1", &call, |_| {});
+        desk.sends(second, REV, "Done.", |sent| {
+            sent.to = vec!["dev-1".into()];
+            (sent.answer, sent.reply) = (true, Some(id));
+        });
+        assert_eq!(matches!(desk.answer(), Review::Chat(_)), shown, "{second}");
+    }
+    for (judged, shown) in [(HIDDEN, true), (OPEN, false)] {
+        let desk = Desk::open();
+        desk.asked(TAKEN - 60, WATCHER, &call);
+        desk.page
+            .log("T-0008", TAKEN - 1, REV, verdict(judged).into());
+        assert_eq!(matches!(desk.answer(), Review::Chat(_)), shown, "{judged}");
+    }
+}
+
+/// Breaks: forget a hidden row once it is done or given back; count one that ended before the seat.
+#[test]
+fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
+    let answer = |end: Option<u32>| {
+        let mut desk = Desk::open();
+        desk.page.log("T-0004", 2, "local_dev", taken("Prices"));
+        let plan = "| subtask | owner | state |\n|---|---|---|\n| Prices of all | dev-1 | done |\n";
+        let folder = desk.page.home.path().join("tasks/T-0004");
+        fs::write(folder.join("plan.md"), plan).expect("a plan");
+        if let Some(second) = end {
+            let ended = Finished {
+                row: "Prices".into(),
+                results: Vec::new(),
+                dropped: None,
+                seen: None,
+                parts: Vec::new(),
+                met: Vec::new(),
+            };
+            desk.page.log("T-0004", second, "local_dev", ended.into());
+        }
+        desk.runs("local_dev");
+        let own = TakenSeat {
+            to: "local_dev".into(),
+            name: Some("dev-1".into()),
+            ..seat()
+        };
+        desk.seats(vec![Some(vec![own])]);
+        let ask = Ask {
+            reader: "dev-1".parse().expect("a name"),
+            ..ask()
+        };
+        desk.reviews.serve(ask).expect("an answer")
+    };
+    assert_eq!(answer(None), Review::NotShown, "nothing tells its end");
+    assert_eq!(answer(Some(TAKEN + 1)), Review::NotShown);
+    assert!(matches!(answer(Some(TAKEN - 1)), Review::Chat(_)));
+}
+
+/// Break: judge the first line shown by the line before it alone, which may have no text.
+#[test]
+fn a_split_name_whose_first_half_left_the_window_is_held() {
+    let desk = Desk::open();
+    desk.says(TAKEN + 1, "It is in T-0004.");
+    desk.did(TAKEN + 2, r#"{"type":"tool_use","name":"Grep","input":{}}"#);
+    desk.says(TAKEN + 3, "Prices");
+    for n in 1..ReviewRoute::MOST {
+        desk.says(TAKEN + 4, &format!("Line {n}."));
+    }
+    assert_eq!(desk.chat().lines[0].what, Doing::Said { text: Shown::Held });
 }
 
 /// Breaks: leave out what the reader wrote in a hidden task, or a hidden row it has; count a colleague's.

@@ -2,12 +2,14 @@
 //! what they do. Each answer is the whole chat, judged anew, and nothing of it is stored or logged.
 
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
 };
 
 use co_core::{
     At,
+    Body,
     Build,
     ChangeName,
     MemberName,
@@ -25,7 +27,10 @@ use co_ledger::Projects;
 use co_messages::{
     members::KeptStaff,
     messages::{
-        record::Sent,
+        record::{
+            MessageId,
+            Sent,
+        },
         room::Room,
     },
 };
@@ -61,9 +66,9 @@ use crate::{
     reader::Reader,
 };
 
-/// How long before a seat was taken a call for hidden work still counts as held then: a reader has a seat for a quarter
-/// of an hour, and once as long again.
-const HELD: SignedDuration = SignedDuration::from_mins(30);
+/// How long before a seat was taken an ask for hidden work still counts as held then, where nothing says that it ended: a
+/// seat that one member alone can fill stays theirs for hours.
+const HELD: SignedDuration = SignedDuration::from_hours(24);
 
 /// `page.review`: the chat of one reviewer for one request.
 pub struct ReviewRoute;
@@ -226,8 +231,25 @@ enum RawWhat {
     Did(Did),
 }
 
-/// What a member was asked: the messages to it, the oldest first.
-struct Mail(Vec<Sent>);
+impl RawWhat {
+    fn into_text(self) -> Option<String> {
+        match self {
+            RawWhat::Asked { text, .. } | RawWhat::Did(Did::Ran(text)) => text,
+            RawWhat::Did(Did::Said(text) | Did::Read(text) | Did::Changed(text)) => {
+                Some(text)
+            }
+            RawWhat::Did(Did::Used(_)) => None,
+        }
+    }
+}
+
+/// What a member was asked.
+struct Mail {
+    /// The messages to it, the oldest first.
+    sent: Vec<Sent>,
+    /// The asks that it answered before it had the seat.
+    answered: BTreeSet<MessageId>,
+}
 
 impl Ask {
     fn seat(&self, seats: &dyn Seats) -> Result<Option<TakenSeat>, Refusal> {
@@ -255,7 +277,7 @@ impl TakenSeat {
     fn lines(&self, mail: &Mail, steps: Vec<Step>) -> Vec<Raw> {
         let since = Timestamp::from(self.since);
         let asked = mail
-            .0
+            .sent
             .iter()
             .filter(|sent| Timestamp::from(sent.at) >= since);
         let mut lines: Vec<Raw> = asked
@@ -292,7 +314,8 @@ impl Reviews {
         Ok(members.into_iter().next())
     }
 
-    /// The steps of `member` since `since`, one more than an answer shows; none where its session cannot be read.
+    /// The steps of `member` since `since`, those that an answer shows and what they stand under; none where its session
+    /// cannot be read.
     fn steps(&self, member: &str, since: At) -> Result<Option<Steps>, Refusal> {
         let conversation = self.staff.read(|_, roster| {
             let running = roster.running.get(member)?;
@@ -303,7 +326,7 @@ impl Reviews {
         };
         Transcript::of_session(&self.projects, &conversation)
             .and_then(|found| match found {
-                Some(transcript) => transcript.steps(since.into(), ReviewRoute::MOST + 1),
+                Some(transcript) => transcript.steps(since.into(), ReviewRoute::MOST),
                 None => Ok(None),
             })
             .map_err(|error| {
@@ -312,21 +335,30 @@ impl Reviews {
             })
     }
 
-    /// The messages to `member` from `from` on.
-    fn mail(&self, member: &str, from: Timestamp) -> Result<Mail, Refusal> {
-        let mut mail = Vec::new();
+    /// The messages to `member` since `since` and for [`HELD`] before.
+    fn mail(&self, member: &str, since: Timestamp) -> Result<Mail, Refusal> {
+        let mut mail = Mail {
+            sent: Vec::new(),
+            answered: BTreeSet::new(),
+        };
         let written = self.room.read(|mailroom| mailroom.written());
         written
             .newest_of(member, |sent| {
-                let late = Timestamp::from(sent.at) >= from;
-                if late && sent.to.iter().any(|to| to == member) {
-                    mail.push(sent);
+                let at = Timestamp::from(sent.at);
+                if at < since - HELD {
+                    return false;
                 }
-                late
+                if sent.sender == member && at < since {
+                    mail.answered.extend(sent.reply);
+                }
+                if sent.to.iter().any(|to| to == member) {
+                    mail.sent.push(sent);
+                }
+                true
             })
             .map_err(|_| Refusal::new("the messages do not read"))?;
-        mail.reverse();
-        Ok(Mail(mail))
+        mail.sent.reverse();
+        Ok(mail)
     }
 }
 
@@ -341,8 +373,7 @@ struct Beside<'b> {
 }
 
 impl Beside<'_> {
-    /// Whether the member had such work since `since`: a seat it has now, a call of the watcher's, something it wrote in
-    /// a task, or a row it has.
+    /// Whether the member had such work since `since`: a seat it has now, an ask, something it wrote in a task, or a row.
     fn is_hidden(
         &self,
         seats: &[TakenSeat],
@@ -352,13 +383,49 @@ impl Beside<'_> {
         let seat = |seat: &&TakenSeat| {
             seat.to == self.member || seat.name.as_deref() == Some(self.name)
         };
-        let call = |sent: &Sent| {
-            sent.sender == WATCHER && self.reader.screen.names([sent.text.as_str()], &[])
+        let asked = |sent: &Sent| {
+            self.reader.screen.names([sent.text.as_str()], &[])
+                && self.held_ask(sent, mail, since)
         };
         Ok(seats.iter().filter(seat).any(|seat| self.hides_seat(seat))
-            || mail.0.iter().any(call)
+            || mail.sent.iter().any(asked)
             || self.tasks.iter().any(|task| self.wrote_hidden(task, since))
-            || self.has_hidden_row()?)
+            || self.had_hidden_row(since)?)
+    }
+
+    /// Whether `sent` was in the member's hands since `since`: it came later, or no answer and no verdict on a request that
+    /// it names ended it before. Later any word of the watcher's counts; a colleague's notice or answer asks for nothing.
+    fn held_ask(&self, sent: &Sent, mail: &Mail, since: Timestamp) -> bool {
+        let is_ask = !sent.notice && (!sent.answer || sent.asks_back);
+        let at = Timestamp::from(sent.at);
+        if at >= since {
+            return is_ask || sent.sender == WATCHER;
+        }
+        is_ask
+            && !mail.answered.contains(&sent.id)
+            && !PullRequestRef::linked(&sent.text)
+                .any(|pr| self.judged_between(&pr, at, since))
+    }
+
+    /// Whether the member gave a verdict on `pr` after `from` and before `until`.
+    fn judged_between(
+        &self,
+        pr: &PullRequestRef,
+        from: Timestamp,
+        until: Timestamp,
+    ) -> bool {
+        self.tasks.iter().any(|task| {
+            let given = task
+                .verdicts()
+                .rev()
+                .skip_while(|given| Timestamp::from(given.at) >= until);
+            given
+                .take_while(|given| Timestamp::from(given.at) >= from)
+                .any(|given| {
+                    task.member_id(given.session) == self.member
+                        && given.body.subject.of(task).link() == Some(pr)
+                })
+        })
     }
 
     fn names(&self, task: &Task, text: &str) -> bool {
@@ -383,29 +450,51 @@ impl Beside<'_> {
             .any(|line| line.map_or(true, |line| self.names(task, &line)))
     }
 
-    fn has_hidden_row(&self) -> Result<bool, Refusal> {
-        let taken = |task: &&Arc<Task>| {
-            task.open() && task.row_takes.values().any(|take| take.name == self.name)
-        };
-        let mut tasks = self.tasks.iter().filter(taken).peekable();
-        if tasks.peek().is_none() {
+    /// Whether the member had a hidden row at any time since `since`. One that the plan has no more is told by its id.
+    fn had_hidden_row(&self, since: Timestamp) -> Result<bool, Refusal> {
+        let had = self.tasks.iter().filter_map(|task| {
+            let rows = task.row_holders.keys().map(String::as_str);
+            let rows: BTreeSet<&str> =
+                rows.filter(|row| self.had_row(task, row, since)).collect();
+            (!rows.is_empty()).then_some((task, rows))
+        });
+        let mut had = had.peekable();
+        if had.peek().is_none() {
             return Ok(false);
         }
         let snapshot = self.staff.store().snapshot()?;
-        for task in tasks {
+        for (task, rows) in had {
             let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
-            let has = |id: &str| {
-                task.row_takes
-                    .get(id)
-                    .is_some_and(|take| take.name == self.name)
-            };
-            let open = plan.open_rows();
-            let mut own = open.iter().filter(|row| has(row.id()));
-            if own.any(|row| self.names(task, &row.line)) {
+            let mut lines = plan.every().iter().filter(|row| rows.contains(row.id()));
+            if rows.iter().any(|row| self.names(task, row))
+                || lines.any(|row| self.names(task, &row.line))
+            {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Whether the member had the row of id `row` at any time since `since`: no word of its end, or one since then.
+    fn had_row(&self, task: &Task, row: &str, since: Timestamp) -> bool {
+        if !task.took(row, self.member, Some(self.name)) {
+            return false;
+        }
+        let ends = task.events_of(row).map(|(_, event)| event);
+        let mut has = false;
+        for event in ends {
+            let takes = matches!(&event.body, Body::Taken(taken)
+                if taken.member == self.member || taken.name == self.name);
+            if has && !takes && Timestamp::from(event.at) >= since {
+                return true;
+            }
+            has = takes;
+        }
+        let merged = || {
+            let merged = task.merged_rows(None);
+            merged.get(row)?.iter().map(|(_, at)| *at).max()
+        };
+        has && merged().is_none_or(|at| Timestamp::from(at) >= since)
     }
 }
 
@@ -478,7 +567,7 @@ impl Serves for Reviews {
         };
         let since = Timestamp::from(seat.since);
         let steps = self.steps(&member, seat.since)?;
-        let mail = self.mail(&member, since - HELD)?;
+        let mail = self.mail(&member, since)?;
 
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
@@ -509,22 +598,21 @@ impl Serves for Reviews {
         let Steps { steps, broken } = steps;
         let mut lines = seat.lines(&mail, steps);
         let over = lines.len().saturating_sub(ReviewRoute::MOST);
-        // The last line left out is judged for what the first one shown stands under.
-        let mut lines = lines.split_off(over.saturating_sub(1)).into_iter();
+        let shown = lines.split_off(over);
         let change = seat.change.to_string();
         let mut judge = Judge {
             reader: &reader,
             about: [&change, &task.id, &task.title],
             repos: places.of_task(&task.id).unwrap_or_default(),
-            before: String::new(),
+            // The last text left out is what the first line shown stands under.
+            before: lines
+                .into_iter()
+                .rev()
+                .find_map(|line| line.what.into_text())
+                .unwrap_or_default(),
         };
-        if over > 0 {
-            for line in lines.by_ref().take(1) {
-                judge.line(line);
-            }
-        }
         Ok(Review::Chat(Chat {
-            lines: lines.map(|line| judge.line(line)).collect(),
+            lines: shown.into_iter().map(|line| judge.line(line)).collect(),
             more: over > 0,
             broken,
         }))

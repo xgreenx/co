@@ -172,7 +172,7 @@ fn a_line_written_late_does_not_hide_those_before_it() {
     assert_eq!(steps.steps, [said(5, "one"), said(6, "two")]);
 }
 
-/// Break: tell the oldest steps in place of the newest, or more than asked for from a line of several.
+/// Breaks: tell the oldest steps in place of the newest; end at one without a text; or read on past the first with one.
 #[test]
 fn only_the_newest_steps_are_told() {
     let transcripts = Transcripts::new();
@@ -183,8 +183,24 @@ fn only_the_newest_steps_are_told() {
         let read = transcript.steps(at(0), most).expect("it reads");
         read.expect("it is there").steps
     };
-    assert_eq!(newest(2), [said(2, "three"), said(3, "four")]);
+    assert_eq!(
+        newest(1),
+        [said(2, "three"), said(3, "four")],
+        "one more, with a text"
+    );
     assert_eq!(newest(4).len(), 4);
+    let search = r#"{"type":"tool_use","name":"Grep","input":{}}"#;
+    let lines = [
+        text(1, "one"),
+        text(2, "two"),
+        block(3, search),
+        text(4, "four"),
+    ];
+    let transcript = recorded(&transcripts, &lines);
+    let read = transcript.steps(at(0), 1).expect("it reads");
+    let read = read.expect("it is there").steps;
+    assert_eq!(read.first(), Some(&said(2, "two")));
+    assert_eq!(read.len(), 3);
 }
 
 /// Break: pass a broken line over without a word, or keep its text.
