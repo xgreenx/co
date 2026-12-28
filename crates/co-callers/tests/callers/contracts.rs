@@ -371,6 +371,13 @@ fn each_deployed_contract_answers_in_its_own_way() {
     }
 }
 
+/// Break: take a function without a body for one that answers a call.
+#[test]
+fn a_function_without_a_body_answers_no_call() {
+    let (name, ways) = way("src/Lines.sol", "external view virtual", "external virtual");
+    assert_eq!((name.as_str(), ways), ("Bare::root", Vec::new()));
+}
+
 /// Break: keep each call of a line by itself.
 #[test]
 fn two_calls_on_one_line_are_kept_once() {
@@ -468,6 +475,21 @@ fn a_type_leads_up_to_who_names_it() {
     let (name, ways) = way("src/Shop.sol", "address buyer;", "address payable buyer;");
     assert_eq!(name, "Shop::Order");
     assert_eq!(ways, ["Route Shop::place, untested: Shop::place?"]);
+}
+
+/// Break: say nothing where a line only goes.
+#[test]
+fn a_line_that_goes_and_stood_in_no_item_is_said() {
+    let using = "    using Sums for uint256;\n";
+    let more = format!("{using}    using Sums for uint128;\n");
+    let reaches = Clone::new().reaches(&[("src/Shop.sol", using, &more)]);
+    assert_eq!(reaches.changed, []);
+    let said = "The change is in contracts where no function, variable or type stands, at chain/src/Shop.sol:";
+    assert!(
+        reaches.gaps.iter().any(|gap| gap.starts_with(said)),
+        "{:?}",
+        reaches.gaps
+    );
 }
 
 /// Breaks: leave out what stands in no item; or the calls whose target nobody can tell.
@@ -781,7 +803,7 @@ fn a_project_that_does_not_read_leaves_the_others() {
 /// What solc answers with.
 #[derive(Serialize)]
 struct Answered {
-    sources: BTreeMap<&'static str, Tree>,
+    sources: BTreeMap<String, Tree>,
 }
 
 impl Answered {
@@ -795,8 +817,8 @@ impl Answered {
         };
         Answered {
             sources: [
-                ("lib/kit/src/Kit.sol", tree(library)),
-                ("src/Shop.sol", tree(own)),
+                ("lib/kit/src/Kit.sol".to_owned(), tree(library)),
+                ("src/Shop.sol".to_owned(), tree(own)),
             ]
             .into(),
         }
@@ -924,7 +946,7 @@ fn contracts_that_all_lead_to_each_other_are_not_followed() {
     }
 }
 
-/// Breaks: tell each function with the name of its contract, however long that is; or with its own.
+/// Breaks: tell each function with the name of its contract, however long that is; with its own; or with its file's.
 #[test]
 fn a_name_that_is_too_long_is_refused() {
     let long = "a".repeat(1_001);
@@ -932,12 +954,17 @@ fn a_name_that_is_too_long_is_refused() {
     let mut function = contract.clone();
     function.nodes[0].name.clone_from(&long);
     let contract = Part {
-        name: long,
+        name: long.clone(),
         ..contract
     };
-    for one in [contract, function] {
+    let [contract, function] =
+        [contract, function].map(|one| Answered::of(Vec::new(), vec![one]));
+    let mut file = Answered::of(Vec::new(), vec![Part::function(1, Vec::new())]);
+    let tree = file.sources.remove("src/Shop.sol").expect("the tree");
+    file.sources.insert(long, tree);
+    for answered in [contract, function, file] {
         assert_eq!(
-            Answered::of(Vec::new(), vec![one]).refused(),
+            answered.refused(),
             "a name in the contracts has more than 1000 bytes"
         );
     }

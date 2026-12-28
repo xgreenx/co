@@ -50,3 +50,8 @@ contract Pair {
         sum += one;
     }
 }
+
+/// It has the four bytes of `IRoots.root`, and nobody deploys or inherits it.
+abstract contract Bare {
+    function root() external view virtual returns (uint256);
+}

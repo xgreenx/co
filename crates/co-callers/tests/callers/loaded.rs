@@ -37,7 +37,7 @@ const MAIN_NAMES: &[Name] = &[
 
 const SHELL: &str = r#"import { useEffect, useLayoutEffect } from 'react'
 
-/* import('./worker') and useEffect(() => never()) are words here. */
+/* import('./tool') and useEffect(() => never()) are words here. */
 const pages = { paid: () => import('./paid') }
 
 export function Shell() {
@@ -327,7 +327,7 @@ fn an_effect_is_an_entry_point_and_a_comment_is_none() {
 }
 
 /// Breaks, each in turn: read no page of HTML; take a script of another site for one of the page; look for what
-/// `import()` loads by its whole name alone; or take what a test loads for an entry point.
+/// `import()` loads by its whole name alone; or take what a test loads, or a comment, for an entry point.
 #[test]
 fn what_is_loaded_begins_at_its_top_and_at_its_default() {
     let warm = ways("src/main.tsx", "  return 1", "  return 9");
@@ -338,8 +338,8 @@ fn what_is_loaded_begins_at_its_top_and_at_its_default() {
     assert_eq!(ways("src/tool.ts", "return 1", "return 9"), [""; 0]);
 }
 
-/// Breaks, each in turn: take `import()` in a comment for code; read no settings of the worker; leave the table of its routes to nobody; or take a class that they do
-/// not name for a durable object.
+/// Breaks, each in turn: read no settings of the worker; leave the table of its routes to nobody; or take a class that they
+/// do not name for a durable object.
 #[test]
 fn cloudflare_starts_a_worker_and_the_objects_that_its_settings_name() {
     for (old, new, by) in [

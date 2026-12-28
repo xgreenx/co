@@ -146,27 +146,51 @@ fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: walk to each name from the begin of its line; or look through all names, or all strings, for each listener. Then
-/// this takes hours.
+/// What the script tells of `a.js` with `names` in it, each by its line, its column and the number of what it means: the
+/// script itself, `a`, `f`, what `f` takes, `g`, and what the browser calls to have a listener called.
+fn told_of(names: &str) -> String {
+    format!(
+        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
+        "scip-typescript npm . . `a.js`/f.","scip-typescript npm . . `a.js`/f.(cb)","scip-typescript npm . . `a.js`/g().",
+        "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
+        "files":[{{"file":"a.js","names":[[1,0,0,1,2],{names}]}}],"finds":[],"unread":[]}}"#
+    )
+}
+
+/// Breaks: walk to each name from the begin of its line; or look through all names, or all strings, for each listener: then
+/// this takes hours. Or count a column in bytes.
 #[test]
 fn a_packed_script_is_read_in_one_pass() -> Outcome {
-    let (shown, heard) = ("const a = () => 1;", "x.addEventListener('click',a);");
-    let many = 5_000;
+    let shown = "/* \u{fc} \u{1f600} */const a = () => 1;";
+    let heard = "x.addEventListener('click',a);";
+    let (begins, many) = (shown.encode_utf16().count(), 5_000);
     let names = (0..many).map(|nth| {
-        let begins = shown.len() + nth * heard.len();
-        format!("[1,{},2],[1,{},1]", begins + 2, begins + 27)
+        let begins = begins + nth * heard.len();
+        format!("[1,{},5],[1,{},1]", begins + 2, begins + 27)
     });
     let names = names.collect::<Vec<_>>().join(",");
-    let facts = format!(
-        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
-        "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
-        "files":[{{"file":"a.js","names":[[1,0,0,1,1],[1,6,1,1,1],{names}]}}],"finds":[],"unread":[]}}"#
-    );
+    let facts = told_of(&format!("[1,{},1,1,1],{names}", begins - 12));
     let packed = format!("{shown}{}", heard.repeat(many));
     let station = Station::of(&[("package.json", "{}"), ("a.js", &packed)])?;
     let index = station.scripts(Place::that_writes(&facts)?.path())?;
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("click in a.js"), "{written}");
+    Ok(())
+}
+
+/// Breaks: take what is called behind a listener for a part of it; or read the names of a line in the order they are told.
+#[test]
+fn a_listener_is_what_stands_in_its_argument() -> Outcome {
+    let script = "const f = (cb) => { x.addEventListener('click',a); cb(); };\nfunction g() { f(b) }";
+    let station = Station::of(&[("package.json", "{}"), ("a.js", script)])?;
+    let names =
+        "[1,51,3],[1,47,1],[1,22,5],[1,11,3,1,1],[1,6,2,1,1],[2,9,4,2,2],[2,15,2]";
+    let index = station.scripts(Place::that_writes(&told_of(names))?.path())?;
+    let written = String::from_utf8(index.written()?)?;
+    assert!(
+        written.contains("click in a.js::f\"") && !written.contains("click in a.js::g"),
+        "{written}"
+    );
     Ok(())
 }
 
@@ -272,7 +296,8 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read by a compiler whose answers the script does not know; or take what this machine lacks for the commit's fault.
+/// Breaks: read by a compiler whose answers the script does not know; or take what this machine lacks for the commit's fault,
+/// by itself or beside what is that.
 #[test]
 fn a_program_that_is_not_there_is_named() -> Outcome {
     let refused = |place: &Path| -> Outcome<NoPart> {
@@ -288,6 +313,19 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
     let why = refused(crate::NOWHERE.as_ref())?;
     assert!(
         matches!(&why, NoPart::NotInstalled(why) if why.contains("/nowhere/node is not there")),
+        "{why:?}"
+    );
+    let station = Station::of(&[
+        ("package.json", "{}"),
+        ("page.ts", "1\n"),
+        ("foundry.toml", "[profile.default]\nsrc = \"/etc\"\n"),
+        ("src/Shop.sol", "contract Shop {}\n"),
+    ])?;
+    let why = station
+        .scripts(crate::NOWHERE.as_ref())
+        .expect_err("no index");
+    assert!(
+        matches!(&why, NoPart::NotInstalled(why) if why.contains("lead out of their repository")),
         "{why:?}"
     );
     Ok(())
