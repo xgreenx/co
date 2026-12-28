@@ -183,6 +183,7 @@ fn sent(n: u32, sender: &str, ago: Duration, text: &str) -> Sent {
         offer: false,
         wake: None,
         about: None,
+        teller: None,
     }
 }
 

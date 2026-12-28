@@ -224,6 +224,7 @@ impl WatcherNotice {
             offer: false,
             wake: Some(self.wake),
             about: None,
+            teller: None,
         }
     }
 }
