@@ -134,6 +134,37 @@ fn a_draft_s_author_hears_once_of_the_ready_request_it_will_conflict_with() {
     assert_eq!(desk.files(), None, "it merges into main still");
 }
 
+/// The kept answer says that they merge where git would find a conflict, so a second try shows. Break: try two heads again.
+#[test]
+fn two_heads_already_tried_are_not_tried_again() {
+    let mut desk = Desk::ahead();
+    desk.readies(OTHER.0, "the ready one\ntwo\n");
+    assert_eq!(desk.look(), [ahead()]);
+    let request = desk.told.0.get_mut(&pull(9)).expect("the request");
+    let met = request.meets.get_mut(&pull(10)).expect("the ready one");
+    met.files.clear();
+    desk.news.hear(&event(Kind::PullRequest, Some(9), None));
+    assert_eq!(desk.look(), []);
+}
+
+/// Break: keep what was tried with a request that has closed.
+#[test]
+fn a_ready_request_that_opens_again_is_told_again() {
+    let mut desk = Desk::ahead();
+    let open = desk.commits(10, "origin/main", "the ready one\ntwo\n");
+    desk.links_as(OTHER.0, 10, open.clone());
+    assert_eq!(desk.look(), [ahead()]);
+    let closed = Head {
+        state: PrState::Closed,
+        ..open.clone()
+    };
+    for (head, heard) in [(closed, vec![]), (open, vec![ahead()])] {
+        desk.stands(pull(10).to_string(), head);
+        desk.news.hear(&event(Kind::PullRequest, Some(10), None));
+        assert_eq!(desk.look(), heard);
+    }
+}
+
 /// Break: tell where the settings do not say so, or advise a branch on top of the ready one where its commits land anew, or none where
 /// they land as they are.
 #[test]
