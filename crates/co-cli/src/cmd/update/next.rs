@@ -49,6 +49,7 @@ use serde::{
 
 use super::{
     fetch::Version,
+    own::Own,
     proofs::Proofs,
     version::{
         At as _,
@@ -136,10 +137,32 @@ struct Answer<'a> {
     again: bool,
 }
 
-/// A version that is out.
+/// A version.
 struct Out {
     commit: Commit,
     version: Version,
+}
+
+/// What comes after the version that main names.
+enum Comes {
+    /// This one, whose program is there.
+    Out(Out),
+    /// This one, whose program this machine builds.
+    Own(Out),
+    /// Nothing, until a version may be built here.
+    Until(Timestamp),
+    /// Nothing.
+    Nothing,
+}
+
+impl Comes {
+    /// The version.
+    fn version(&self) -> Option<&Out> {
+        match self {
+            Comes::Out(next) | Comes::Own(next) => Some(next),
+            Comes::Until(_) | Comes::Nothing => None,
+        }
+    }
 }
 
 impl Way<'_> {
@@ -193,18 +216,25 @@ impl Way<'_> {
             self.goes_past_left(&mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
-        let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
-        if let Some(next) = &next {
+        let comes = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
+        if let Some(next) = comes.version() {
             self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
         if answer.done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
-        let Some(next) = next else {
-            let named = &stands.named;
-            out.print(format_args!("nothing newer than {named} is out\n"))?;
-            return Ok(End::Newest);
+        let own = matches!(comes, Comes::Own(_));
+        let next = match comes {
+            Comes::Out(next) | Comes::Own(next) => next,
+            Comes::Until(_) | Comes::Nothing => {
+                let named = &stands.named;
+                out.print(format_args!("nothing newer than {named} is out\n"))?;
+                return Ok(match comes {
+                    Comes::Until(at) => End::Until(at),
+                    _ => End::Newest,
+                });
+            }
         };
         if self.leaves_to_daemon(args).at(Stage::Checks)? {
             out.print(format_args!(
@@ -214,18 +244,33 @@ impl Way<'_> {
             ))?;
             return Ok(End::Answered);
         }
+        if own && !args.by_itself {
+            let version = &next.version;
+            out.print(format_args!(
+                "GitHub has no program of {version}: the daemon has this machine build it\n"
+            ))?;
+            return Ok(End::Until(Timestamp::now()));
+        }
         drop(lock);
-        let went = self.to(To::Version(next.version), stands, args, out);
+        let went = match own {
+            true => self.builds_own(&next.commit, out),
+            false => Ok(true),
+        };
+        if matches!(went, Ok(false)) {
+            return Ok(End::Newest);
+        }
+        let went =
+            went.and_then(|_| self.to(To::Version(next.version), stands, args, out));
         let lock = self.locks(KNOWN_LOCK)?;
         let mut known = self.known()?;
         let tried = went
             .as_ref()
-            .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
+            .map_or_else(|halt| halt.stage.is_some_and(Stage::leaves), |_| true);
         if tried && known.tried() {
             self.keep_known(&known)?;
         }
         let went = went.map_err(|halt| match halt.stage {
-            Some(Stage::Trial) => {
+            Some(stage) if stage.leaves() => {
                 known.leave(&next.commit.rev, halt.why.to_string());
                 match self.keep_known(&known) {
                     Ok(()) => Halt {
@@ -410,6 +455,9 @@ impl Way<'_> {
             if looks {
                 match self.ahead(watched, out) {
                     Ok(End::Newest) => {}
+                    Ok(End::Until(at)) => {
+                        kernel.wake_at(Some(at.min(until))).map_err(|e| deaf(&e))?;
+                    }
                     Ok(_) => looks = false,
                     // The call after this look meets it again, and tells whom it has to.
                     Err(halt) => {
@@ -419,6 +467,13 @@ impl Way<'_> {
             }
             loop {
                 match heard.recv().map_err(|e| deaf(&e))? {
+                    // It may be the time of the version after it alone.
+                    Input::Due if Timestamp::now() < until => {
+                        kernel.wake_at(Some(until)).map_err(|e| deaf(&e))?;
+                        if looks {
+                            break;
+                        }
+                    }
                     Input::Due => return Ok(()),
                     Input::Stopped(what) => return Err(deaf(&what)),
                     _ if looks => break,
@@ -571,9 +626,9 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// The newest version after `named` that is out, or that this machine built; none where a version that was left is newer
-    /// than all others. One whose request was closed is left from then on.
-    fn newest(&self, named: &Commit, known: &mut Known) -> Result<Option<Out>, Refusal> {
+    /// The newest version after `named` that is out or that this machine built, else what it builds itself; nothing where a
+    /// version that was left is newer than all others. One whose request was closed is left from then on.
+    fn newest(&self, named: &Commit, known: &mut Known) -> Result<Comes, Refusal> {
         let main = self.main();
         let url = named.url();
         let tip = main.tip(&url, "main")?;
@@ -584,13 +639,14 @@ impl Way<'_> {
             .update
             .github
             .merged(&named.repo, &tip, Some(&named.rev));
+        let mut without = Vec::new();
         for landed in merged.map_err(Refusal::of)? {
             if known
                 .left
                 .get(&landed.commit)
                 .is_some_and(|left| !left.again)
             {
-                return Ok(None);
+                break;
             }
             let commit = Commit {
                 repo: named.repo.clone(),
@@ -600,6 +656,7 @@ impl Way<'_> {
                 Some(ours) => ours.version().clone(),
                 None => {
                     let Some(version) = tags.version(&landed.commit) else {
+                        without.push(landed.commit);
                         continue;
                     };
                     let release = ReleaseRef {
@@ -608,6 +665,7 @@ impl Way<'_> {
                     };
                     let published = self.update.github.published(&release);
                     if !published.map_err(Refusal::of)? {
+                        without.push(landed.commit);
                         continue;
                     }
                     version
@@ -622,9 +680,19 @@ impl Way<'_> {
                     known.left[&landed.commit].why
                 )));
             }
-            return Ok(Some(Out { commit, version }));
+            return Ok(Comes::Out(Out { commit, version }));
         }
-        Ok(None)
+        Ok(match self.own(&named.repo, without)? {
+            Own::Now(rev) => Comes::Own(Out {
+                version: Version::of_main(&rev),
+                commit: Commit {
+                    repo: named.repo.clone(),
+                    rev,
+                },
+            }),
+            Own::From(at) => Comes::Until(at),
+            Own::Never => Comes::Nothing,
+        })
     }
 
     /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does

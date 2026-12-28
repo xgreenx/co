@@ -88,6 +88,10 @@ use super::{
         Offered,
         Requests,
     },
+    own::{
+        Builds,
+        InQueue,
+    },
     pin::{
         FOLDER,
         LOCKED,
@@ -112,6 +116,7 @@ use crate::{
     Context,
     cmd::{
         msg::Print as _,
+        run::Queue,
         toolchain::OwnToolchains,
     },
     git_in::GitIn,
@@ -225,6 +230,8 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
+    /// This machine builds it.
+    Build,
     Trial,
     Request,
     Merge,
@@ -239,6 +246,7 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
+            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
             Stage::Merge => "merge",
@@ -249,13 +257,21 @@ impl fmt::Display for Stage {
 }
 
 impl Stage {
+    /// Whether a version that fails here is left: nothing but another version, or an answer, changes how it ends.
+    pub(crate) fn leaves(self) -> bool {
+        matches!(self, Stage::Build | Stage::Trial)
+    }
+
     /// Whether a later call may pass what stopped here, as a question to GitHub that had no answer.
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
-                false
-            }
+            Stage::Answer
+            | Stage::Pin
+            | Stage::Build
+            | Stage::Trial
+            | Stage::Install
+            | Stage::Look => false,
         }
     }
 }
@@ -323,6 +339,9 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
+    /// How long the commits after the last version wait for GitHub's program, from when the first of them passed its checks,
+    /// before this machine builds the newest; without it none is built here.
+    pub here_after: Option<SignedDuration>,
 }
 
 /// The log that a look reads.
@@ -389,6 +408,8 @@ pub struct Way<'a> {
     pub requests: &'a dyn Requests,
     /// Who tries its program.
     pub trial: &'a dyn Tries,
+    /// Who builds a program that GitHub does not have.
+    pub builds: &'a dyn Builds,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
@@ -420,11 +441,18 @@ impl CliCommand for VersionArgs {
         let home = ctx.company.home()?.clone();
         let work = home.work();
         let trial = Trial::at(home, &main);
+        let toolchains = OwnToolchains::of(&work.join(BUILDS));
+        let queue = Queue::of(&ctx.company)?;
+        let builds = InQueue {
+            queue: &queue,
+            toolchains: toolchains.clone(),
+            env,
+        };
         let way = Way {
             update: Update {
                 checkout: main.clone(),
                 builds: work.join(BUILDS),
-                toolchains: OwnToolchains::of(&work.join(BUILDS)),
+                toolchains,
                 github: &github,
                 env,
                 tell: &tell,
@@ -434,6 +462,7 @@ impl CliCommand for VersionArgs {
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
+            builds: &builds,
             work: &work,
             up_within: UP_WITHIN,
         };
@@ -562,8 +591,13 @@ impl Way<'_> {
 
     /// Whether the settings have the daemon bring the versions.
     pub(crate) fn by_daemon(&self) -> Result<bool, Refusal> {
+        Ok(self.daemon()?.is_some())
+    }
+
+    /// How the daemon brings the versions; none where a member does.
+    pub(crate) fn daemon(&self) -> Result<Option<ByDaemon>, Refusal> {
         let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
-        Ok(trials.next.is_some())
+        Ok(trials.next)
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.

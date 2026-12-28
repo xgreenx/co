@@ -70,7 +70,7 @@ const FETCH: Duration = Duration::from_secs(10 * 60);
 /// The most bytes a program has.
 const LARGEST: u64 = 500_000_000;
 /// The workflow file that builds the program of each release.
-const WORKFLOW: &str = ".github/workflows/release.yml";
+pub(crate) const WORKFLOW: &str = ".github/workflows/release.yml";
 
 /// The pin's table that names a release.
 const TABLE: &str = "[package.metadata.co]";
@@ -137,6 +137,12 @@ impl Version {
                 commit: commit.clone(),
             }),
         }
+    }
+
+    /// The name of the state of `main` at `commit`.
+    pub(crate) fn of_main(commit: &Sha) -> Version {
+        let short: String = commit.as_str().chars().take(8).collect();
+        Version(format!("{}{short}", Version::STATE))
     }
 
     /// The address of its program for this platform among the releases of `repo`.
@@ -335,6 +341,16 @@ impl Release {
     /// The file of the workflow that builds each, as GitHub's events name it.
     pub(crate) fn workflow() -> &'static str {
         WORKFLOW.rsplit_once('/').map_or(WORKFLOW, |(_, file)| file)
+    }
+
+    /// That of `commit`, whose program with the SHA-256 `sum` this machine built.
+    pub(crate) fn built_here(commit: &Sha, sum: Sum) -> Release {
+        Release {
+            version: Version::of_main(commit),
+            commit: commit.clone(),
+            built: Some(Builder::Here),
+            sha256: BTreeMap::from([(Release::platform(), sum)]),
+        }
     }
 
     /// Its version.

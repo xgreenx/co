@@ -20,6 +20,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_github::{
+    Commit,
     Gh,
     KeptCarry,
 };
@@ -252,7 +253,7 @@ impl<'d> Common<'d> {
         let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
-            Release::workflow(),
+            (Release::workflow(), Commit::CHECKS),
             REPOSITORY.parse()?,
         );
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);

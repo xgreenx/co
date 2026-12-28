@@ -124,6 +124,20 @@ impl What {
         runner: &dyn CommandRunner,
     ) -> Result<What, Stays> {
         Ok(What {
+            tree: Some(Git { clone, runner }.tree_of(commit)?),
+            lane: Lane::Away,
+            server: Some(server.to_owned()),
+            ..What::by_itself((repo, clone, commit), command)
+        })
+    }
+
+    /// Work that the process which adds it does itself, on `commit` of `repo`, which the repository at `clone` holds:
+    /// `words` name it, and nothing starts them.
+    pub fn by_itself(
+        (repo, clone, commit): (&Repo, &Path, &Sha),
+        words: Vec<String>,
+    ) -> What {
+        What {
             owner: OURS.to_owned(),
             adder: Adder::default(),
             task: None,
@@ -133,19 +147,19 @@ impl What {
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
             branch: None,
-            tree: Some(Git { clone, runner }.tree_of(commit)?),
-            command,
-            lane: Lane::Away,
+            tree: None,
+            command: words,
+            lane: Lane::Main,
             front: None,
             alone: false,
             mac: None,
-            server: Some(server.to_owned()),
+            server: None,
             public: false,
             github: None,
             part: None,
             in_turn: None,
             picked: None,
-        })
+        }
     }
 
     /// The words that a machine starts, with the tests that it keeps to.

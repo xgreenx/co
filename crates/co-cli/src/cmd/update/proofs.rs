@@ -37,6 +37,7 @@ use super::{
         Release,
         Version,
     },
+    here::Built,
     next::LAST_CALL,
     pin::{
         LOCKED,
@@ -100,6 +101,19 @@ impl Versions {
         let mut commits = self.commits()?;
         commits.retain(|rev| self.program(rev).symlink_metadata().is_ok());
         Ok(commits)
+    }
+
+    /// Keeps `built`, the program that this machine built of `rev`, and its record last: a program without one was never
+    /// built.
+    pub(crate) fn keep_built(&self, rev: &Sha, built: Built) -> Result<(), Refusal> {
+        self.drop_built(rev)?;
+        let own = self.0.join(rev.as_str());
+        let record = serde_json::to_vec(&Release::built_here(rev, built.sum))
+            .map_err(Refusal::of)?;
+        fs::create_dir_all(&own)
+            .and_then(|()| self.program(rev).replace_synced(&built.program))
+            .and_then(|()| own.join(RELEASE).replace_synced(&record))
+            .map_err(|e| Refusal::new(format!("{}: {e}", own.display())))
     }
 
     /// Removes the program that this machine built of `rev`, its record first: a record alone would name a program that is

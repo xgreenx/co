@@ -27,6 +27,7 @@ use crate::{
 use co_core::{
     Command,
     CommandRunner,
+    Done,
     Refuses,
     RunError,
     Sha,
@@ -82,6 +83,9 @@ pub enum MakeError {
     /// It names none.
     #[error("its rust-toolchain.toml does not read: {0}")]
     NoCompiler(#[from] TomlError),
+    /// What the build needs of other machines did not come.
+    #[error("what it is built from was not fetched: {0}")]
+    Unfetched(RunError),
     /// A program gave no answer, or the code does not compile.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -152,6 +156,19 @@ struct Channel {
     channel: String,
 }
 
+impl Compiler {
+    /// Refused unless `named`, the `rust-toolchain.toml` of a commit, names this one.
+    pub fn builds(self, named: &str) -> Result<(), MakeError> {
+        let Chosen { toolchain } = toml::from_str(named)?;
+        match toolchain.channel == self.version() {
+            true => Ok(()),
+            false => Err(MakeError::OtherCompiler {
+                named: toolchain.channel,
+            }),
+        }
+    }
+}
+
 impl Making<'_> {
     /// Builds the clippy that the program carries, and answers it packed.
     pub fn clippy(&self) -> Result<Vec<u8>, MakeError> {
@@ -166,8 +183,11 @@ impl Making<'_> {
         let source = Command::new(words.map(str::to_owned), BUILD)
             .cwd(&at)
             .env(fenced.env().own_git());
-        let source = fenced.step(Step::Source, self.runner).run(&source)?;
-        source.checked()?;
+        fenced
+            .step(Step::Source, self.runner)
+            .run(&source)
+            .and_then(Done::checked)
+            .map_err(MakeError::Unfetched)?;
         // Its symbols take two thirds of it.
         let strip = [("CARGO_PROFILE_RELEASE_STRIP", "symbols")];
         self.cargo(&fenced, &at, &[], &strip)?;
@@ -224,12 +244,7 @@ impl Making<'_> {
         files.lay(&code, Whose::Others(self.bounds))?;
         let named = code.join("rust-toolchain.toml");
         let named = fs::read_to_string(&named).map_err(io_at(&named))?;
-        let Chosen { toolchain } = toml::from_str(&named)?;
-        if toolchain.channel != Compiler::SERVES.version() {
-            return Err(MakeError::OtherCompiler {
-                named: toolchain.channel,
-            });
-        }
+        Compiler::SERVES.builds(&named)?;
         let git = self.runner.apple_git(folder)?;
         let mut starts =
             vec![Started::at(git.parent().unwrap_or(&git).to_owned(), None)?];
@@ -304,7 +319,8 @@ impl Making<'_> {
                 .checked()
                 .map(drop)
         };
-        cargo(Step::Fetch, &["cargo", "fetch", "--locked"])?;
+        cargo(Step::Fetch, &["cargo", "fetch", "--locked"])
+            .map_err(MakeError::Unfetched)?;
         let build = ["cargo", "build", "--release", "--locked", "--offline"];
         cargo(Step::Compile, &[&build, what].concat())?;
         Ok(())

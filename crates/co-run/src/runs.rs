@@ -87,6 +87,10 @@ use crate::{
     lanes::Lane,
     parts::Parts,
     programs::KIND,
+    turn::{
+        Turn,
+        TurnError,
+    },
 };
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
@@ -1165,6 +1169,11 @@ impl Place {
     /// The run, as its process is told of it.
     pub fn entry(&self) -> &Entry {
         &self.entry
+    }
+
+    /// Takes the place for this process, which does the work itself and writes the run's output, the file beside the turn.
+    pub fn taken(self, runs: &Runs) -> Result<(Turn, File), TurnError> {
+        Ok((Turn::take(runs.clone(), self.entry, &self.lock)?, self.log))
     }
 
     /// Hands the place to a process of its own that outlives this one, in a session of its own: `command` with the

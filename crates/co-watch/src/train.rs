@@ -73,6 +73,8 @@ pub enum End {
     Live,
     /// Nothing newer is out.
     Newest,
+    /// Nothing newer is out, and this machine may build a version from then on.
+    Until(Timestamp),
     /// Somebody said what was done about what stopped the way, and it goes on with the next call.
     Answered,
     /// It opened this request.
@@ -113,23 +115,30 @@ pub trait Drives: Send + 'static {
     fn looked(&self);
 }
 
-/// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
-/// company's repository, which may name another version.
+/// Hears what may let the program go on: the end of the workflow that releases `co`, that of its tests on its main branch,
+/// after which a version may be built here, and a push to the main branch of the company's repository, which may name
+/// another version.
 pub struct TrainNews {
     program: Repo,
     releases: String,
+    tests: String,
     company: Repo,
     bell: Bell,
 }
 
 impl TrainNews {
-    /// What hears of `program`, whose workflow file `releases` builds a version, and of `company`, and what the duty
-    /// waits on.
-    pub fn of(program: Repo, releases: &str, company: Repo) -> (TrainNews, BellNews) {
+    /// What hears of `program`, whose workflow file `releases` builds a version and whose `tests` prove a commit, and of
+    /// `company`, and what the duty waits on.
+    pub fn of(
+        program: Repo,
+        (releases, tests): (&str, &str),
+        company: Repo,
+    ) -> (TrainNews, BellNews) {
         let (bell, rung) = Bell::hung();
         let news = TrainNews {
             program,
             releases: releases.to_owned(),
+            tests: tests.to_owned(),
             company,
             bell,
         };
@@ -143,10 +152,11 @@ impl Hears for TrainNews {
             Kind::WorkflowRun => {
                 event.repo == self.program
                     && !event.going
-                    && event
-                        .workflow
-                        .as_ref()
-                        .is_none_or(|file| *file == self.releases)
+                    && event.workflow.as_ref().is_none_or(|file| {
+                        *file == self.releases
+                            || *file == self.tests
+                                && event.branch.as_deref() == Some(MAIN)
+                    })
             }
             Kind::Push => {
                 event.repo == self.company && event.branch.as_deref() == Some(MAIN)
@@ -197,6 +207,8 @@ pub struct Train<D> {
     rung: BellNews,
     /// Whether this daemon started it yet.
     started: bool,
+    /// When it has something to do again, as its last call said; none once it started since.
+    until: Option<Timestamp>,
 }
 
 impl<D: Drives> Train<D> {
@@ -218,6 +230,7 @@ impl<D: Drives> Train<D> {
             last_call,
             rung,
             started: false,
+            until: None,
         })
     }
 
@@ -241,6 +254,10 @@ impl<D: Drives> Duty for Train<D> {
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(self.rung.taken())
+    }
+
+    fn next(&self, _now: Timestamp) -> Option<Timestamp> {
+        self.until
     }
 
     fn pass(
@@ -277,18 +294,25 @@ impl<D: Drives> Duty for Train<D> {
                         told.told = Some(why.clone());
                     }
                     End::Stopped(_) | End::Missed(_) | End::Waits => {}
-                    End::Live | End::Newest | End::Answered => told.told = None,
+                    End::Live | End::Newest | End::Until(_) | End::Answered => {
+                        told.told = None
+                    }
                 }
                 if matches!(end, End::Live | End::Stopped(_)) {
                     self.drives.looked();
                 }
                 told.missed = matches!(end, End::Missed(_));
+                self.until = match end {
+                    End::Until(at) => Some(*at),
+                    _ => None,
+                };
                 matches!(end, End::Live | End::Answered)
             }
         };
         told.read = new.map(|last| last.at).or(told.read);
         if first || again {
             self.drives.start().map_err(|e| self.failed(e))?;
+            self.until = None;
         }
         Ok(tells)
     }

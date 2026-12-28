@@ -59,6 +59,9 @@ impl Drives for Did {
     }
 }
 
+/// The files of the workflows that release a version and that check a commit.
+const FILES: (&str, &str) = ("release.yml", "ci.yml");
+
 fn repo(name: &str) -> Repo {
     name.parse().expect("a repository")
 }
@@ -79,8 +82,7 @@ impl Line {
     fn open() -> Line {
         let folder = TempDir::new().expect("a folder");
         let file = folder.path().join("next.json");
-        let (news, bell) =
-            TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
+        let (news, bell) = TrainNews::of(repo("acme/co"), FILES, repo("acme/company"));
         let did = Did::default();
         Line {
             train: Train::of(did.clone(), file.clone(), bell).expect("the duty"),
@@ -129,6 +131,24 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     assert_eq!(line.after(End::Answered).0, ["start"]);
     // What rang, or the hour.
     assert_eq!(line.pass().0, ["start"]);
+}
+
+/// Breaks: start at the end that names the time; look again no sooner than each hour; look again at that time once the call
+/// after it began.
+#[test]
+fn a_version_that_may_be_built_later_begins_at_its_time() {
+    let mut line = Line::open();
+    line.pass();
+    let (now, at) = (Timestamp::UNIX_EPOCH, Timestamp::from_second(300));
+    let at = at.expect("a time");
+
+    assert_eq!(line.after(End::Until(at)).0, [""; 0]);
+    assert_eq!(line.train.next(now), Some(at));
+    assert_eq!(line.pass().0, ["start"]);
+    assert_eq!(line.train.next(now), None);
+    line.after(End::Until(at));
+    line.after(End::Waits);
+    assert_eq!(line.train.next(now), None);
 }
 
 /// Break: tell of the same stop at each call.
@@ -183,7 +203,7 @@ fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
     line.after(End::Waits);
 
     let last = fs::read(&line.file).expect("the last call");
-    let (_, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
+    let (_, bell) = TrainNews::of(repo("acme/co"), FILES, repo("acme/company"));
     Train::of(line.did.clone(), line.file.clone(), bell).expect("the duty anew");
     assert_eq!(fs::read(&line.file).expect("the last call"), last);
 }
@@ -205,9 +225,10 @@ fn a_request_that_was_opened_is_offered_once() {
     assert_eq!(line.pass().0, ["start"]);
 }
 
-/// Breaks: ring at the start of a run; ring for another repository, another workflow or another branch.
+/// Breaks: ring at the start of a run; ring for another repository, another workflow or another branch; miss the end of the
+/// checks on main.
 #[test]
-fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
+fn the_end_of_a_release_or_of_its_checks_and_a_push_to_the_company_s_main_ring() {
     let line = Line::open();
     let mut bell = line
         .train
@@ -228,12 +249,20 @@ fn the_end_of_a_release_and_a_push_to_the_company_s_main_ring() {
     bell.wait().expect("it rang");
     line.news.hear(&pushed("acme/company", "main"));
     bell.wait().expect("it rang");
+    let checked = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        ..ended("acme/co", "ci.yml")
+    };
+    line.news.hear(&checked("main"));
+    bell.wait().expect("it rang");
 
     line.news.hear(&GitHubEvent {
         going: true,
         ..ended("acme/co", "release.yml")
     });
     line.news.hear(&ended("acme/co", "ci.yml"));
+    line.news.hear(&checked("a-branch"));
+    line.news.hear(&ended("acme/co", "other.yml"));
     line.news.hear(&ended("acme/other", "release.yml"));
     line.news.hear(&pushed("acme/co", "main"));
     line.news.hear(&pushed("acme/company", "tasks"));
