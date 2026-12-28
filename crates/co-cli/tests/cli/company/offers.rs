@@ -557,7 +557,7 @@ fn who_has_a_look_or_was_put_to_rest_is_not_free_between_two_turns() {
 
     let opened = LookOpened {
         row: "A".into(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
     };
     let given = LookGiven {
         row: "A".into(),

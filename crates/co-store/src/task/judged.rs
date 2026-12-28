@@ -29,7 +29,7 @@ impl<'c, C: Carries + ?Sized> Judged<'c, C> {
     /// `carry` for the PR `body` of `task` judges, a verdict's subject; for any other event, for no PR.
     pub(crate) fn of(task: &'c Task, body: &'c Body, carry: &'c mut C) -> Judged<'c, C> {
         let pr = match body {
-            Body::Verdict(verdict) => task.request_of(&verdict.subject),
+            Body::Verdict(verdict) => verdict.subject.of(task).link(),
             _ => None,
         };
         Judged { pr, carry }

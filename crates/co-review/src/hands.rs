@@ -434,7 +434,7 @@ impl Giver<'_> {
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
-            Body::PrHelped(help) => self.is(path, &help.name)?,
+            Body::PrHelped(help) => self.is(path, &help.help.name)?,
             Body::KeptBack(kept) => {
                 kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
             }
@@ -502,15 +502,16 @@ impl Giver<'_> {
         let PrUntagged {
             url, importance, ..
         } = untagged;
+        let change = url.of(&task).first();
         let own = task.member_id(self.asking.member.as_str());
         let called = task
-            .called_by_content(url, importance)
+            .called_by_content(change.as_ref(), importance)
             .into_iter()
             .flatten();
         let holds = called.flatten().any(|role| self.stands_as(role));
-        match holds && task.self_reviewer(url) != Some(own) {
+        match holds && task.self_reviewer(change.as_ref()) != Some(own) {
             true => Ok(()),
-            false => Err(self.theirs(&task, format!("the tag {importance} of {url}"))),
+            false => Err(self.theirs(&task, format!("the tag {importance} of {change}"))),
         }
     }
 

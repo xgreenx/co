@@ -44,7 +44,7 @@ impl Desk {
     /// `role`'s approve of the task's route.
     pub(crate) fn agree(&self, task_id: &str, role: &str) -> Outcome {
         let route = Verdict {
-            subject: Subject::Route,
+            subject: Subject::Route.into(),
             sha: None,
             ..verdict_of(role, Decision::Approve)
         };

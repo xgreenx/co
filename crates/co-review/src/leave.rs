@@ -23,6 +23,7 @@ use co_core::{
     QuestionId,
     Refusal,
     Repo,
+    Stored,
     TaskId,
 };
 use co_store::{
@@ -34,6 +35,7 @@ use co_store::{
     roster::Roster,
     store::Write,
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks as _,
@@ -283,7 +285,7 @@ impl Company<'_> {
                 changes: summary.changes,
                 because: None,
                 back: None,
-                handed_on: BTreeMap::new(),
+                handed_on: Stored::default(),
             };
             let words: Vec<&str> = left.row.split_whitespace().collect();
             let plan = write.plan(task_id.as_str())?;
@@ -293,10 +295,13 @@ impl Company<'_> {
             }
             if let Some(Back { why, goes_on }) = back {
                 self.clean(&why)?;
-                left.handed_on = self.handed_on(&task, &roster, going.id(), goes_on)?;
+                left.handed_on =
+                    self.handed_on(&task, &roster, going.id(), goes_on)?.into();
                 left.back = Some(why);
             }
-            let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
+            let shared = task
+                .unsettled_links()
+                .map(|(pr, _)| (pr, task.rows_of(pr, Of::Any)));
             let shared = shared.filter(|(_, rows)| {
                 rows.len() > 1 && rows.iter().any(|one| one == going.id())
             });
@@ -308,7 +313,7 @@ impl Company<'_> {
             let (mut after, row) = self.let_go(write, task_id, left, None)?;
             for pr in shared {
                 let left = PrRowLeft {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     row: row.id().to_owned(),
                 };
                 after = self.append(write, task_id.as_str(), left.into(), None)?;
@@ -328,7 +333,7 @@ impl Company<'_> {
     ) -> Result<BTreeMap<ChangeName, String>, Refusal> {
         let me = task.member_of(&self.session).unwrap_or(&self.session.id);
         let mine = task.unsettled_links().filter(|(pr, by)| {
-            *by == me && matches!(task.rows_of(*pr), [only] if only == row)
+            *by == me && matches!(task.rows_of(*pr, Of::Any), [only] if only == row)
         });
         let mine: Vec<&ChangeName> = mine.map(|(pr, _)| pr).collect();
         match (mine.first(), goes_on) {

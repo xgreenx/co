@@ -44,7 +44,7 @@ pub(crate) struct Closed {
 }
 
 /// Every task that loads, by id, and why each one that does not load does not.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Index {
     tasks: BTreeMap<String, Arc<Task>>,
     broken: BTreeMap<String, String>,

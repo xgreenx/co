@@ -4,7 +4,6 @@
 use std::{
     collections::HashMap,
     fmt::Debug,
-    num::NonZeroUsize,
     path::Path,
     sync::{
         Arc,
@@ -33,6 +32,10 @@ use super::{
 use crate::github::{
     Result,
     error::GitHubError,
+    forks::{
+        Forks,
+        KEPT,
+    },
     mirror::{
         Commits,
         MOST_COMMITS,
@@ -47,9 +50,6 @@ const FETCH: Duration = Duration::from_secs(60);
 
 /// How long a repository whose fetch ran out of time is asked of GitHub alone: each fetch would wait as long again.
 const LATE_REST: Duration = Duration::from_secs(60 * 60);
-
-/// How many answers of each kind are kept: a few pairs for each open request there is.
-const KEPT: NonZeroUsize = NonZeroUsize::new(2048).expect("not zero");
 
 /// Who tells of commits in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
@@ -130,8 +130,8 @@ pub struct Copies {
     lists: Kept<Arc<Compare>>,
     /// Whether the first holds the second.
     holds: Kept<bool>,
-    /// The commit that the two share.
-    forks: Kept<Sha>,
+    /// The commit that the two share: whatever is told of a pair finds it first.
+    forks: Forks,
     /// The commits that the second holds and the first lacks.
     commits: Kept<Commits>,
     /// How many they are.
@@ -150,7 +150,7 @@ impl Copies {
             held: Mutex::new(LruCache::new(KEPT)),
             lists: Kept::new(),
             holds: Kept::new(),
-            forks: Kept::new(),
+            forks: Forks::default(),
             commits: Kept::new(),
             ahead: Kept::new(),
         }
@@ -246,7 +246,11 @@ impl Copies {
         tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
     ) -> Result<T> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
-        let copy = self.mirrors.of(repo).within(self.fetch);
+        let copy = self
+            .mirrors
+            .of(repo)
+            .within(self.fetch)
+            .keeping(&self.forks);
         let reading = turn.read().whole();
         let held = tell(&copy)?;
         drop(reading);
@@ -317,9 +321,10 @@ impl TellsCompares for Copies {
     }
 
     fn fork(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
-        self.forks.or(repo, (base, head), || {
-            self.told(repo, &[base, head], |copy| copy.shared(base, head))
-        })
+        if let Some(kept) = self.forks.of(repo, (base, head)) {
+            return Ok(kept);
+        }
+        self.told(repo, &[base, head], |copy| copy.shared(base, head))
     }
 
     fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>> {

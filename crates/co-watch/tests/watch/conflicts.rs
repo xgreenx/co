@@ -733,7 +733,10 @@ fn a_paused_accounts_request_is_looked_at_once_its_limit_is_back() {
     let mut desk = Desk::open();
     let elsewhere = "https://github.com/elsewhere/shop/pull/3";
     let linked = PrLinked {
-        url: elsewhere.parse().expect("a pull request"),
+        url: elsewhere
+            .parse::<PullRequestRef>()
+            .expect("a pull request")
+            .into(),
         author: String::new(),
     };
     desk.tasks

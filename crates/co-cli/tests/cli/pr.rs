@@ -1,7 +1,6 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::{
         BTreeMap,
@@ -64,7 +63,10 @@ use co_core::{
 use co_fixtures::{
     Program,
     account,
-    github::Repo,
+    github::{
+        APP_LOGIN,
+        Repo,
+    },
     name,
     store::{
         git,
@@ -138,6 +140,7 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
         Task,
         Tasks,
     },
@@ -146,6 +149,8 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        FitsAsk,
+        FitsRoute,
         PlaceRoute,
         ThroughRoute,
     },
@@ -303,15 +308,7 @@ impl Case {
                 Err(why) => Answer::refused(&why.to_string()),
                 Ok(Some(outgoing)) if asked.route == SendRoute::NAME => {
                     sent.lock().expect("the messages").push(outgoing);
-                    Answer::of(&SentTo {
-                        id: "M-0001".parse().expect("an id"),
-                        to: Vec::new(),
-                        unopened: Vec::new(),
-                        passed_over: Vec::new(),
-                        draft: None,
-                        question: None,
-                        line: None,
-                    })
+                    Answer::of(&sent_to_nobody())
                 }
                 Ok(_) => Answer::of(&Vec::<Item>::new()),
             }
@@ -795,7 +792,7 @@ fn a_link_takes_how_to_see_each_row_live() {
         said("Lock", "co costs", "a line"),
     ];
     assert_eq!(looks(), of_both);
-    let mut rows = case.task().rows_of(&pull(NEW)).to_vec();
+    let mut rows = case.task().rows_of(&pull(NEW), Of::Any).to_vec();
     rows.sort();
     assert_eq!(rows, ["Door", "Lock"]);
 }
@@ -833,7 +830,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
-    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    assert_eq!(case.task().rows_of(&pull(NEW), Of::Any), ["Lights"]);
     let told = [format!(
         "{NEW} mends your {FIRST}, for Lights of {}.",
         case.task
@@ -2012,6 +2009,84 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     assert_eq!(joining.theirs(), after);
 }
 
+/// What the daemon answers a message that rang nobody.
+fn sent_to_nobody() -> SentTo {
+    SentTo {
+        id: "M-0001".parse().expect("an id"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: None,
+        question: None,
+        line: None,
+    }
+}
+
+/// Breaks: push what does not go together; ask of another branch, of no row or of nothing that it changes; or leave out the
+/// lead's reason, there or for the author.
+#[test]
+fn a_join_asks_whether_both_go_together() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.case.home = short_home();
+    let row = format!("{}/Bread", joining.case.task);
+    let fits = FitsAsk {
+        into: pull(URL),
+        branch: BRANCH.to_owned(),
+        own: None,
+        files: vec!["c.txt".to_owned()],
+        lines: Some(1),
+        rows: vec![row.parse().expect("a row")],
+        because: None,
+    };
+    let stand_in = StandIn {
+        home: joining.case.home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    let sent = Arc::clone(&joining.case.sent);
+    stand_in.serve(
+        move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
+            OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+            ThroughRoute::NAME => Answer::of(&None::<String>),
+            FitsRoute::NAME => {
+                let ask: FitsAsk = serde_json::from_str(asked.ask.get()).expect("an ask");
+                let why = ask.because.is_none().then_some("both are too large");
+                let because = None;
+                assert_eq!(FitsAsk { because, ..ask }, fits);
+                Answer::of(&why)
+            }
+            SendRoute::NAME => {
+                let one = serde_json::from_str(asked.ask.get()).expect("a message");
+                sent.lock().expect("the messages").push(one);
+                Answer::of(&sent_to_nobody())
+            }
+            other => Answer::refused(other),
+        },
+    );
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("nothing is joined: both are too large")
+            && ran.err.contains("--because"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs(), before);
+    let because = "each build waits for it";
+    let ran = joining.joins_with(&["--row", "Bread", "--because", because]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(!ran.out.contains("not checked"), "{}", ran.out);
+    assert_ne!(joining.theirs(), before);
+    let told = joining.case.inbox("developer");
+    assert!(
+        matches!(told.as_slice(), [one] if one.contains(because)),
+        "{told:?} {}",
+        ran.err
+    );
+}
+
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
 /// or leave the own request open.
 #[test]
@@ -2033,6 +2108,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         "{}",
         ran.out
     );
+    assert!(ran.out.contains("was not checked"), "{}", ran.out);
     let mut theirs: Vec<String> = joining.theirs().lines().map(str::to_owned).collect();
     theirs.sort();
     assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);
@@ -2053,7 +2129,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         ran.out
     );
     let task = joining.case.task();
-    assert_eq!(task.rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Bread"]);
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),
@@ -2129,10 +2205,13 @@ fn a_row_of_another_task_keeps_the_request_it_went_into() {
         let store = case.folder.store();
         let row_s = store.load(&other).expect("the row's task");
         let into: ChangeName = pull(URL).into();
-        assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
+        assert!(row_s.requests_of("Crumb", Of::Work).eq([&into]));
         assert!(row_s.prs.is_empty(), "the request stays with its own task");
         assert_eq!(row_s.merged(&into), !open);
-        assert_eq!(case.task().rows_of(&into), <[String; 0]>::default());
+        assert_eq!(
+            case.task().rows_of(&into, Of::Any),
+            <[String; 0]>::default()
+        );
     }
 }
 
@@ -2281,7 +2360,7 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert_eq!(ran.out, format!("{URL} merged and is for Bread too now\n"));
-    assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(joining.case.task().rows_of(&pull(URL), Of::Any), ["Bread"]);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     let calls = joining.case.gh_calls();
     let writes =
@@ -2306,7 +2385,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
     for (state, url, more, says) in cases {
         let joining = Joining::of("b.txt", "c.txt", &[], state);
         joining.plans();
-        let before = joining.case.task().rows_of(&pull(url)).to_vec();
+        let before = joining.case.task().rows_of(&pull(url), Of::Any).to_vec();
         let call = [&["pr", "join", url], more].concat();
         let ran = joining
             .case
@@ -2314,7 +2393,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
         assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
         assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
         assert_eq!(
-            joining.case.task().rows_of(&pull(url)),
+            joining.case.task().rows_of(&pull(url), Of::Any),
             before,
             "{state} {more:?}"
         );

@@ -1,9 +1,6 @@
-//! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
-//! such as rust-analyzer wrote of it.
-//!
-//! `co-callers compile <folder> <commit> <index>`: makes it out of what the reader of each language finds. Our clippy, which
-//! stands beside this program, reads Rust. The folder keeps the build for the next commit. `--fenced` before the folder does
-//! it in a sandbox of macOS, `--others` too, with code of other people.
+//! `co-callers compile <folder> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what the
+//! reader of each language finds. Our clippy, which stands beside this program, reads Rust. The folder keeps the build for
+//! the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of other people.
 //! As cargo's `RUSTC_WORKSPACE_WRAPPER` it hands over to the clippy.
 
 use co_callers::{
@@ -40,7 +37,6 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [scip, commit, index] => make(scip, commit, index),
         [word, folder, commit, index] if word == "compile" => {
             Whose::Ours.write_compiled(folder, commit, index)
         }
@@ -55,7 +51,7 @@ fn main() -> ExitCode {
             Whose::Others(Bounds::default()).write_compiled(folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile [--fenced|--others] <folder> <commit> <index>",
+            "co-callers compile [--fenced|--others] <folder> <commit> <index>",
         )),
     };
     match made {
@@ -66,16 +62,6 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// Writes the index of `commit`, whose SCIP file is `scip`, to `index`.
-fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
-    let bytes =
-        fs::read(scip).map_err(|error| Refusal::new(format!("{scip}: {error}")))?;
-    let commit = commit
-        .parse()
-        .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
-    Index::of(Path::new("."), commit, &bytes, &System::default())?.write_to(index)
 }
 
 /// Code that is compiled for its index.

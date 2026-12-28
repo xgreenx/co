@@ -1336,7 +1336,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     );
     let live = "live/shop.yaml";
     let said = |role: &str, decision, sha: &str, check: &str| Verdict {
-        subject: subject(&url),
+        subject: subject(&url).into(),
         sha: Some(commit_id(sha)),
         checks: vec![check.to_owned()],
         ..verdict_of(role, decision)
@@ -1871,7 +1871,7 @@ fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
             desk.write_as(
                 "developer",
                 PrRow {
-                    url: URL.parse()?,
+                    url: URL.parse::<PullRequestRef>()?.into(),
                     row: (*row).to_owned(),
                     beside: beside.iter().map(ToString::to_string).collect(),
                 },
@@ -2142,7 +2142,7 @@ fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
         let desk = Desk::open()?.approved(URL)?;
         let named = |url: &str, row: &str| -> Outcome<PrRow> {
             Ok(PrRow {
-                url: url.parse()?,
+                url: url.parse::<PullRequestRef>()?.into(),
                 row: row.to_owned(),
                 beside: Vec::new(),
             })
@@ -2150,7 +2150,7 @@ fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
         desk.write_as("developer", named(URL, "Fee")?)?;
         if let Some(row) = row {
             let link = PrLinked {
-                url: part.parse()?,
+                url: part.parse::<PullRequestRef>()?.into(),
                 author: String::new(),
             };
             desk.write_as("developer", link)?;
