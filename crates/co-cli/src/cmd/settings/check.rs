@@ -520,7 +520,7 @@ impl Found {
         // A new model may serve before its price is known: it is told, and holds no settings back.
         self.told.extend(unknown.map(|(key, model)| {
             let row = format!("{what}: `{key}` of `models` under `[claude]`");
-            NoPrice { row, model: &model }.to_string()
+            NoPrice { row, model }.to_string()
         }));
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
