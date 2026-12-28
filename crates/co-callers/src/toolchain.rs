@@ -11,22 +11,28 @@ use std::{
     process,
 };
 
-/// A version of the compiler for which there is a clippy of ours, in `clippy/<version>`. The clippy links the compiler
-/// itself, so it reads code with this version alone, whatever version the project names.
+/// A version of the compiler that this program builds with. A clippy of ours, in `clippy/<version>`, links the compiler
+/// itself, so it reads code with its own version alone, whatever version the project names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Compiler {
     /// Rust 1.100.1.
     V1_100_1,
+    /// Rust 1.101.0.
+    V1_101_0,
 }
 
 impl Compiler {
     /// The one that reads the projects.
     pub const SERVES: Compiler = Compiler::V1_100_1;
 
+    /// Those that build a version of co: the one that reads the projects, and the next one, to which co itself moves first.
+    pub const KNOWN: [Compiler; 2] = [Compiler::SERVES, Compiler::V1_101_0];
+
     /// Its number, by which rustup and the folder of its clippy name it.
     pub const fn version(self) -> &'static str {
         match self {
             Compiler::V1_100_1 => "1.100.1",
+            Compiler::V1_101_0 => "1.101.0",
         }
     }
 

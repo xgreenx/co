@@ -34,6 +34,8 @@ pub struct Here<'h> {
     pub history: &'h Path,
     /// The version's folder. Both builds go on below it, each in a folder of its own, and write nowhere else.
     pub folder: &'h Path,
+    /// The compiler that the version names.
+    pub compiler: Compiler,
     /// The compiler's folder, by its path without links.
     pub toolchain: &'h Path,
     /// The clippy that the program that runs carries.
@@ -68,7 +70,7 @@ impl Here<'_> {
         Ok(Built {
             sum: Sum::of(&program),
             program,
-            compiler: Compiler::SERVES,
+            compiler: self.compiler,
         })
     }
 
@@ -77,15 +79,18 @@ impl Here<'_> {
             clone: self.history,
             commit,
             folder,
+            compiler: self.compiler,
             toolchain: self.toolchain,
             bounds: Bounds::default(),
             runner: self.runner,
         }
     }
 
-    /// Whether the clippy that serves is built from what `commit` holds. A commit that git does not know differs.
+    /// Whether the clippy that serves is built from what `commit` holds, by the compiler that it links. A commit that git does not know differs.
     fn keeps_clippy(&self, commit: &Sha) -> Result<bool, MakeError> {
-        let Some(serves) = self.serves.filter(|_| !self.carried.packed.is_empty()) else {
+        let carries =
+            self.compiler == Compiler::SERVES && !self.carried.packed.is_empty();
+        let Some(serves) = self.serves.filter(|_| carries) else {
             return Ok(false);
         };
         let words = [

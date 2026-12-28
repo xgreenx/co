@@ -207,6 +207,7 @@ impl Version {
             clone: self.clone.path(),
             commit: &self.commit,
             folder,
+            compiler: Compiler::SERVES,
             toolchain: &toolchain,
             bounds: Bounds::default(),
             runner,
