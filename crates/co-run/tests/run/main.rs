@@ -87,6 +87,10 @@ use co_run::{
     Turn,
     What,
 };
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -1667,6 +1671,17 @@ fn the_oldest_programs_go_until_the_disk_has_room() {
         .expect("the disk");
     assert_eq!(stay(), [0, 0, 0, 1]);
     assert!(!machine.runs.short_of(0).expect("the disk"));
+}
+
+/// A little less than what is free, in the GB of 10^9 bytes in which macOS and Docker count. Break: count 2^30 bytes for one,
+/// and the disk is short of what it has.
+#[test]
+fn a_disk_is_short_by_the_gb_that_a_person_is_told() {
+    let machine = Machine::new();
+    let folder = machine.runs.folder();
+    let free = folder.free_space().expect("the disk") / Bytes::GB;
+    assert!(!machine.runs.short_of(free * 97 / 100).expect("the disk"));
+    assert!(machine.runs.short_of(free * 2 + 1).expect("the disk"));
 }
 
 /// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.

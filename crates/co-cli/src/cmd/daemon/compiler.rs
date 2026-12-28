@@ -105,8 +105,6 @@ pub struct Carried(pub &'static [u8]);
 pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 /// How long the daemon waits for one: it ends by itself before.
 pub const LONGEST: Duration = Duration::from_secs(95 * 60);
-/// A GB, as the settings count it.
-const GB: u64 = 1_000_000_000;
 /// This many GB beyond what a run of the queue needs are free where one starts: a build of 24 crates keeps 1.2 GB.
 const BEYOND_GB: u64 = 2;
 /// What starts a program behind all others: on macOS it gets the slow cores and the disk's leisure alone.
@@ -621,7 +619,7 @@ impl OwnCompiler {
         let folder = &self.folder;
         fs::create_dir_all(folder).map_err(folder.refused())?;
         let (free, least) = (
-            folder.free_space().map_err(folder.refused())? / GB,
+            folder.free_space().map_err(folder.refused())? / Bytes::GB,
             self.least()?,
         );
         if free < least {
@@ -818,8 +816,11 @@ impl OwnCompiler {
         }
         let failed = |error: io::Error| folder.refused()(error);
         let least = self.least()?;
-        self.give_until(folder, || Ok(self.folder.free_space()? / GB >= least))
-            .map_err(failed)?;
+        self.give_until(
+            folder,
+            || Ok(self.folder.free_space()? / Bytes::GB >= least),
+        )
+        .map_err(failed)?;
         let left = folder.held().map_err(failed)?;
         let added = match had {
             0 => 0,

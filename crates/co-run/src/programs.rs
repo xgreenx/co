@@ -23,7 +23,10 @@ use co_core::{
     IfThere as _,
     company::Settings,
 };
-use co_sys::FreeSpace as _;
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -49,9 +52,6 @@ const STAY: SignedDuration = SignedDuration::from_hours(24);
 
 /// How long they stay on a full disk too, so that whoever built one can start it.
 const FRESH: SignedDuration = SignedDuration::from_hours(2);
-
-/// The bytes of a GB, as `df -g` counts it.
-pub(crate) const GB: u64 = 1 << 30;
 
 impl Runs {
     /// The programs that run `id` built and that are still there.
@@ -183,7 +183,7 @@ impl Runs {
     pub fn short_of(&self, least: u64) -> Result<bool, RunsError> {
         let folder = self.folder();
         let free = folder.free_space().map_err(RunsError::io(folder))?;
-        Ok(free < least.saturating_mul(GB))
+        Ok(free < least.saturating_mul(Bytes::GB))
     }
 
     /// The runs of `listed` whose programs are kept.
