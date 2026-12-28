@@ -4,22 +4,48 @@ use std::collections::BTreeSet;
 
 /// The first word of such a file.
 const MAGIC: u64 = 0xff_6c_70_72_6f_66_72_81;
-/// The only form that is read: a new compiler may bring another one.
-const VERSION: u64 = 11;
-/// The words of the head.
+/// The forms that are read, as `InstrProfData.inc` of LLVM has them: a new compiler may bring another one.
+const FORMS: [Form; 2] = [
+    // LLVM 22.
+    Form {
+        version: 10,
+        head: 16,
+        delta: 10,
+        function: 64,
+        counters: 48,
+    },
+    // LLVM 23.
+    Form {
+        version: 11,
+        head: 19,
+        delta: 13,
+        function: 72,
+        counters: 56,
+    },
+];
+/// The words of the longest head.
 const HEAD: usize = 19;
 /// The bytes of a word.
 const WORD: usize = 8;
-/// The bytes of what stands for a function.
-const FUNCTION: usize = 72;
-/// Where in them the number of its counters stands.
-const COUNTERS: usize = 56;
+
+/// Where a version of the form has what is read here.
+struct Form {
+    version: u64,
+    /// The words of the head.
+    head: usize,
+    /// The word of the head that says how far the counters stood from the functions.
+    delta: usize,
+    /// The bytes of what stands for a function.
+    function: usize,
+    /// Where in them the number of its counters stands.
+    counters: usize,
+}
 
 /// Why the counts of a program do not read.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CountsError {
     /// It has another form.
-    #[error("a raw profile of version {VERSION} begins otherwise than with {0:x} {1:x}")]
+    #[error("no raw profile that is read here begins with {0:x} {1:x}")]
     Form(u64, u64),
     /// It ends too early.
     #[error("the raw profile is cut off")]
@@ -60,26 +86,26 @@ impl Counts<'_> {
         }
         let head = |word: usize| raw.word(word * WORD).ok_or(CountsError::Cut);
         let (magic, version) = (head(0)?, head(1)?);
-        if magic != MAGIC || version & 0xffff != VERSION {
-            return Err(CountsError::Form(magic, version));
-        }
+        let form = FORMS.iter().find(|form| form.version == version & 0xffff);
+        let form = form.filter(|_| magic == MAGIC);
+        let form = form.ok_or(CountsError::Form(magic, version))?;
         let size = |word: usize| {
             head(word)
                 .and_then(|size| usize::try_from(size).map_err(|_| CountsError::Cut))
         };
         let (ids, functions, padding) = (size(2)?, size(3)?, size(4)?);
-        let delta = head(13)?;
-        let first = HEAD * WORD + ids;
-        let counters = first + functions * FUNCTION + padding;
+        let delta = head(form.delta)?;
+        let first = form.head * WORD + ids;
+        let counters = first + functions * form.function + padding;
         let mut ran = BTreeSet::new();
-        for own in (0..functions).map(|number| number * FUNCTION) {
+        for own in (0..functions).map(|number| number * form.function) {
             let at = first + own;
             let name = raw.word(at).ok_or(CountsError::Cut)?;
             // Where its counters stand is told from its own place, as both stood in the program.
             let place = raw.word(at + 2 * WORD).ok_or(CountsError::Cut)?;
             let place = place.wrapping_sub(delta).wrapping_add(own as u64);
             let place = usize::try_from(place).map_err(|_| CountsError::Cut)?;
-            let many = raw.half(at + COUNTERS).ok_or(CountsError::Cut)? as usize;
+            let many = raw.half(at + form.counters).ok_or(CountsError::Cut)? as usize;
             let own = counters
                 .checked_add(place)
                 .and_then(|from| raw.get(from..from.checked_add(many * WORD)?))

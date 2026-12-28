@@ -339,6 +339,29 @@ fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
     assert!(said.contains("2 of its folders have one"), "{said}");
 }
 
+/// Breaks: read a form at the places of the other.
+#[test]
+fn the_counts_of_both_forms_are_read() {
+    // The words of the head, the one that says how far the counters stood, and the words of a function up to their number.
+    for (version, head, delta, before) in [(10_u64, 16, 10, 6), (11, 19, 13, 7)] {
+        let mut words = vec![0_u64; head];
+        words[0] = 0xff_6c_70_72_6f_66_72_81;
+        words[1] = version;
+        words[3] = 2;
+        words[delta] = 1000;
+        let size = 8 * (before as u64 + 2);
+        // Its counters stand where the word says, less its own place: one of the first function, two of the second.
+        for (name, place, many) in [(7, 1000, 1), (8, 1008 - size, 2)] {
+            let mut function = vec![0; before + 2];
+            (function[0], function[2], function[before]) = (name, place, many);
+            words.extend(function);
+        }
+        words.extend([0, 0, 5]);
+        let raw: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(Counts(&raw).ran(), Ok(BTreeSet::from([8])), "{version}");
+    }
+}
+
 #[test]
 fn counts_of_another_form_are_refused() {
     assert_eq!(Counts(&[0; 200]).ran(), Ok(BTreeSet::new()));
