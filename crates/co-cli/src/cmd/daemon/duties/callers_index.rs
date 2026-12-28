@@ -18,14 +18,18 @@ use co_watch::callersindex::{
 };
 
 use super::Starting;
-use crate::cmd::daemon::{
-    common::Common,
-    compiler::{
-        Carried,
-        LONGEST,
-        OwnCompiler,
+use crate::cmd::{
+    daemon::{
+        common::Common,
+        compiler::{
+            Carried,
+            LONGEST,
+            OwnCompiler,
+        },
+        copies::CopyUse,
     },
-    copies::CopyUse,
+    toolchain::OwnToolchains,
+    update::BUILDS,
 };
 
 impl Starting<'_> {
@@ -47,6 +51,7 @@ impl Starting<'_> {
                 folder: state.join("compiled"),
                 program,
                 clippy: Carried::OURS,
+                toolchains: OwnToolchains::of(&daemon.home.work().join(BUILDS)),
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),

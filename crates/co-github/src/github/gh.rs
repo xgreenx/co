@@ -7,11 +7,6 @@ use std::{
         HashMap,
         HashSet,
     },
-    fs::{
-        self,
-        DirEntry,
-    },
-    io,
     os::fd::BorrowedFd,
     path::{
         Path,
@@ -43,7 +38,6 @@ use serde::{
     Serialize,
     de::IgnoredAny,
 };
-use tempfile::TempDir;
 
 use crate::{
     carry::TellsCompares,
@@ -989,33 +983,6 @@ impl GitHub for Gh {
                 commit: commit.oid,
             })
             .collect())
-    }
-
-    /// `gh` unpacks the artifact into a folder of its own, removed again.
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
-        let what = format!("artifact {name} of run {} in {}", run.id, run.repo);
-        let kept = |source| GitHubError::Unpacked {
-            what: what.clone(),
-            source,
-        };
-        let folder = TempDir::new().map_err(kept)?;
-        let (id, repo) = (run.id.to_string(), run.repo.to_string());
-        let into = folder.path().to_string_lossy();
-        self.api.of(&run.repo).run(&[
-            "run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into,
-        ])?;
-        let files: io::Result<Vec<DirEntry>> =
-            fs::read_dir(folder.path()).map_err(kept)?.collect();
-        let files = files.map_err(kept)?;
-        let [file] = files.as_slice() else {
-            let answer = format!("{} files", files.len());
-            return Err(GitHubError::Shape { what, answer });
-        };
-        let bytes = file.metadata().map_err(kept)?.len();
-        if bytes > most {
-            return Err(GitHubError::TooLarge { what, bytes, most });
-        }
-        fs::read_to_string(file.path()).map_err(kept)
     }
 
     /// A job's id is its check run's.

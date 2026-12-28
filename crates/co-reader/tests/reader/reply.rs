@@ -92,7 +92,7 @@ impl CommandRunner for Claude {
 
 /// What the two look-ups of [`stream`] showed: a page, and a pull request.
 const LOOKS: [&str; 2] = [
-    r"#1\npage versions\n1: shop on mainnet: 1.4.2, see shop.example\n2: shop on testnet: 1.5.0\n",
+    r"#1\npage versions\n1: shop on production: 1.4.2, see shop.example\n2: shop on staging: 1.5.0\n",
     r"#2\nrequests\n1: https://github.com/ada/shop/pull/8 (merged since 2026-12-01T10:00:00+00:00) Faster refunds\n",
 ];
 
@@ -161,7 +161,7 @@ impl Desk {
                 pages: [("versions", SlackLevel::Company), ("work", SlackLevel::Work)]
                     .map(|(name, level)| Page {
                         name: name.to_owned(),
-                        text: "shop on mainnet: 1.4.2, see shop.example\nshop on testnet: 1.5.0\n".to_owned(),
+                        text: "shop on production: 1.4.2, see shop.example\nshop on staging: 1.5.0\n".to_owned(),
                         level,
                     })
                     .into(),
@@ -223,7 +223,7 @@ impl Desk {
 #[test]
 fn an_answer_leaves_with_the_places_that_show_it() {
     let desk = Desk::open();
-    let text = "Faster refunds are merged; mainnet runs 1.4.2.";
+    let text = "Faster refunds are merged; production runs 1.4.2.";
     let lines = r#"{"look":2,"line":1},{"look":1,"line":1},{"look":1,"line":2}"#;
     let (replied, _) = desk.asks(told(text, lines));
 
@@ -252,7 +252,7 @@ fn an_answer_whose_proof_was_not_shown_stays() {
         r#"{"look":4,"line":1}"#.to_owned(),
         format!(r#"{shown},{{"look":2,"line":2}}"#),
     ] {
-        let reply = desk.reply(told("Mainnet runs 1.4.2.", &proof));
+        let reply = desk.reply(told("Production runs 1.4.2.", &proof));
         assert!(
             matches!(reply, Err(ReplyError::Unproved { .. })),
             "{proof}: {reply:?}"
@@ -294,7 +294,7 @@ fn a_question_without_an_answer_is_said_to_have_none() {
 #[test]
 fn a_session_that_broke_off_or_had_no_look_ups_gives_no_answer() {
     let desk = Desk::open();
-    let whole = told("Mainnet runs 1.4.2.", r#"{"look":1,"line":1}"#);
+    let whole = told("Production runs 1.4.2.", r#"{"look":1,"line":1}"#);
 
     let unserved = desk.reply(whole.replace("mcp__look__", "other__"));
     assert!(

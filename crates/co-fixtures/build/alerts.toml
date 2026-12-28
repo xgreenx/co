@@ -5,9 +5,9 @@ to = "team-lead"
 daily = "07:00"
 
 [[cluster]]
-context = "acme-testnet"
-deployment = "testnet"
+context = "acme-staging"
+deployment = "staging"
 
 [[cluster]]
-context = "acme-mainnet"
-deployment = "mainnet"
+context = "acme-production"
+deployment = "production"

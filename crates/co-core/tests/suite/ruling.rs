@@ -186,7 +186,7 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
 /// Break: match a part of a line, any line instead of all, or take a rename or a file with no patch as read.
 #[test]
 fn a_row_with_lines_lets_a_change_of_those_whole_lines_alone_through() {
-    let said = [("release-operator", "on-testnet")];
+    let said = [("release-operator", "on-staging")];
     assert_eq!(held(INFRA, &[edited(SHOP, &[IMAGE, IMAGE])], &said), None);
     let lines = Some((SHOP.to_owned(), HeldBy::Lines));
     let hidden = format!("{IMAGE} # replicas: 9");

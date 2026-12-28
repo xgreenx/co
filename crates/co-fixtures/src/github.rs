@@ -266,8 +266,6 @@ pub struct FakeGitHub {
     pub workflow_runs: Mutex<BTreeMap<[String; 4], Vec<WorkflowRun>>>,
     /// The runs read alone, by their link.
     pub followed_runs: Mutex<BTreeMap<String, WorkflowRun>>,
-    /// The file each run kept, by the run's id and the artifact's name.
-    pub run_files: BTreeMap<(u64, String), String>,
     /// The commit and the workflow file that each program was built of, by its content.
     pub built_of: BTreeMap<Vec<u8>, (Commit, String)>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
@@ -457,8 +455,6 @@ pub enum Asked {
     FileTexts(String, Vec<String>, String),
     /// Whether a release is out.
     Published(ReleaseRef),
-    /// The file a run kept, by the run's id and the artifact's name.
-    RunFile(u64, String),
 }
 
 /// A local repository as the fake and the suites drive it.
@@ -1533,15 +1529,6 @@ impl GitHub for FakeGitHub {
         found
             .cloned()
             .ok_or_else(|| Self::none(format!("no {run}")))
-    }
-
-    fn run_file(&self, run: &RunRef, name: &str, _most: u64) -> Result<String> {
-        self.called("run_file", 1);
-        self.read(Asked::RunFile(run.id, name.to_owned()))?;
-        self.run_files
-            .get(&(run.id, name.to_owned()))
-            .cloned()
-            .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
     }
 
     fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {

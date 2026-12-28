@@ -901,7 +901,7 @@ fn a_change_needs_its_paths_groups_then_its_tags_then_the_gate_s() {
         },
         Case {
             repo: "acme/infra",
-            files: &["clusters/testnet/app.yaml"],
+            files: &["clusters/staging/app.yaml"],
             gate: GateName::Push,
             tags: &[],
             want: &[
