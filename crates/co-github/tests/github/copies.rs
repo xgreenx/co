@@ -18,7 +18,11 @@ use std::{
     path::PathBuf,
     process::Stdio,
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        Barrier,
+    },
+    thread,
     time::Duration,
 };
 
@@ -27,6 +31,7 @@ use co_core::{
     IfThere as _,
     PrState,
     Sha,
+    System,
     Verdict,
 };
 use co_fixtures::{
@@ -54,7 +59,6 @@ use co_github::{
     Copies,
     FetchLogin,
     FileDiff,
-    Forks,
     GitHub as _,
     GitHubError,
     Known,
@@ -63,6 +67,7 @@ use co_github::{
     Source,
     TellsCompares,
 };
+use co_sys::Used;
 use tempfile::TempDir;
 
 use crate::repo;
@@ -105,6 +110,7 @@ impl Shelf {
         Copies::of(Mirrors {
             folder: self.root.path().join("copies"),
             source: self.source(),
+            forks: Arc::default(),
         })
     }
 
@@ -489,6 +495,7 @@ fn no_program_that_a_copy_s_folder_names_is_started() {
     let mirrors = Mirrors {
         folder: shelf.root.path().join("copies"),
         source: shelf.source(),
+        forks: Arc::default(),
     };
     let copy = mirrors.of(&repo(REPO));
     let bases = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
@@ -954,24 +961,80 @@ fn a_list_of_the_files_keeps_where_the_two_commits_part() {
     assert!(copies.fork(&name, (&after, &before)).is_err());
 }
 
-/// A copy that keeps where two commits part starts no git for the same two again. Break: ask git each time.
+/// The copies of two folders that share where commits part ask git once for a pair, though the second lacks both commits.
+/// Break: keep it for each folder apart.
 #[test]
-fn a_copy_that_keeps_forks_asks_git_once_for_a_pair() {
+fn copies_that_share_their_forks_ask_git_once_for_a_pair() {
     let shelf = Shelf::open();
     let [before, _, after] = shelf.two_changes();
     let mirrors = Mirrors {
         folder: shelf.root.path().join("copies"),
         source: shelf.source(),
+        forks: Arc::default(),
     };
-    let forks = Forks::default();
     let name = repo(REPO);
-    let copy = || mirrors.of(&name).keeping(&forks);
-    copy().hold(&[&before, &after]).expect("it is fetched");
-    let first = copy().fork(&before, &after).expect("git tells it");
+    let copy = mirrors.of(&name);
+    copy.hold(&[&before, &after]).expect("it is fetched");
+    let first = copy.fork(&before, &after).expect("git tells it");
     assert_eq!(first.as_ref(), Some(&before));
-    shelf.gone();
-    assert_eq!(copy().fork(&before, &after).expect("it is kept"), first);
-    assert!(mirrors.of(&name).fork(&before, &after).is_err());
+    let folder = shelf.root.path().join("others");
+    let others = Mirrors {
+        folder: folder.clone(),
+        ..mirrors.clone()
+    };
+    let told = others.of(&name).fork(&before, &after);
+    assert_eq!(told.expect("it is kept"), first);
+    let apart = Mirrors {
+        folder,
+        forks: Arc::default(),
+        ..mirrors
+    };
+    assert!(apart.of(&name).fork(&before, &after).is_err());
+}
+
+/// Of several who ask of one pair at once, one starts git. Breaks: ask where commits part without a turn; or compare them
+/// without one, and each reads the patches.
+#[test]
+fn several_who_ask_of_a_pair_at_once_start_one_git() {
+    const ASKING: usize = 8;
+    System::tell_ended(Used::ended);
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let mirrors = Mirrors {
+        folder: shelf.root.path().join("copies"),
+        source: shelf.source(),
+        forks: Arc::default(),
+    };
+    let name = repo(REPO);
+    let copy = mirrors.of(&name);
+    copy.hold(&[&before, &after]).expect("it is fetched");
+    let begins = Barrier::new(ASKING);
+    let programs = |ask: &(dyn Fn() + Sync)| -> u64 {
+        thread::scope(|scope| {
+            let asks = (0..ASKING).map(|_| {
+                scope.spawn(|| {
+                    begins.wait();
+                    ask();
+                    Used::so_far().programs
+                })
+            });
+            let asks: Vec<_> = asks.collect();
+            asks.into_iter().map(|one| one.join().expect("told")).sum()
+        })
+    };
+    let forks = programs(&|| {
+        mirrors.of(&name).fork(&before, &after).expect("git tells");
+    });
+    assert_eq!(forks, 1);
+
+    let copies = Copies::of(mirrors);
+    let started = Used::so_far().programs;
+    copies.compared(&name, (&before, &between)).expect("told");
+    let alone = Used::so_far().programs - started;
+    let compares = programs(&|| {
+        copies.compared(&name, (&between, &after)).expect("told");
+    });
+    assert_eq!(compares, alone);
 }
 
 /// Who reads in the copy again gets the kept compare without git, and a copy made anew is given the commits first.
@@ -1159,6 +1222,7 @@ fn a_source_that_does_not_answer_in_time_is_asked_once_for_two_questions() {
             protocol: "git",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     })
     .fetching_within(Duration::from_secs(1));
     let (base, head) = (commit_id(&"a".repeat(40)), commit_id(&"b".repeat(40)));

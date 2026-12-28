@@ -33,8 +33,9 @@ use crate::github::{
     Result,
     error::GitHubError,
     forks::{
-        Forks,
         KEPT,
+        Pair,
+        Turns,
     },
     mirror::{
         Commits,
@@ -87,14 +88,21 @@ pub trait TellsCompares: Debug + Send + Sync {
 /// What git told of two commits of a repository, by the three: it never changes, so whoever asks for the same two again
 /// starts no git. The one asked for longest ago goes first.
 #[derive(Debug)]
-struct Kept<T>(Mutex<LruCache<(Repo, Sha, Sha), T>>);
+struct Kept<T> {
+    told: Mutex<LruCache<Pair, T>>,
+    turns: Turns,
+}
 
 impl<T: Clone> Kept<T> {
     fn new() -> Kept<T> {
-        Kept(Mutex::new(LruCache::new(KEPT)))
+        Kept {
+            told: Mutex::new(LruCache::new(KEPT)),
+            turns: Turns::default(),
+        }
     }
 
-    /// What is kept of `pair` in `repo`, else what `ask` answers, kept from then on.
+    /// What is kept of `pair` in `repo`, else what `ask` answers, kept from then on. Of several who ask at once, one runs
+    /// `ask`.
     fn or(
         &self,
         repo: &Repo,
@@ -102,12 +110,18 @@ impl<T: Clone> Kept<T> {
         ask: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let pair = (repo.clone(), one.clone(), other.clone());
-        if let Some(kept) = self.0.enter().get(&pair) {
-            return Ok(kept.clone());
+        let kept = || self.told.enter().get(&pair).cloned();
+        if let Some(kept) = kept() {
+            return Ok(kept);
         }
-        let told = ask()?;
-        self.0.enter().put(pair, told.clone());
-        Ok(told)
+        self.turns.with(&pair, || {
+            if let Some(kept) = kept() {
+                return Ok(kept);
+            }
+            let told = ask()?;
+            self.told.enter().put(pair.clone(), told.clone());
+            Ok(told)
+        })
     }
 }
 
@@ -124,14 +138,14 @@ pub struct Copies {
     late: Mutex<HashMap<Repo, Instant>>,
     /// Each compare with its lines.
     compares: Mutex<Compares>,
+    /// Whoever makes one that is not kept; begun only by who reads in the copy already, else two wait for each other.
+    comparing: Turns,
     /// When the copy was made that held both commits of a compare: they stay in it until it is made anew.
-    held: Mutex<LruCache<(Repo, Sha, Sha), FileStamp>>,
+    held: Mutex<LruCache<Pair, FileStamp>>,
     /// Each without them.
     lists: Kept<Arc<Compare>>,
     /// Whether the first holds the second.
     holds: Kept<bool>,
-    /// The commit that the two share: whatever is told of a pair finds it first.
-    forks: Forks,
     /// The commits that the second holds and the first lacks.
     commits: Kept<Commits>,
     /// How many they are.
@@ -147,10 +161,10 @@ impl Copies {
             fetch: FETCH,
             late: Mutex::default(),
             compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
+            comparing: Turns::default(),
             held: Mutex::new(LruCache::new(KEPT)),
             lists: Kept::new(),
             holds: Kept::new(),
-            forks: Forks::default(),
             commits: Kept::new(),
             ahead: Kept::new(),
         }
@@ -186,7 +200,7 @@ impl Copies {
     }
 
     /// The compare of `pair` in `copy`, that of `repo`; none where it lacks one of the two. git starts only for a pair that
-    /// is not kept, or that this copy was not seen to hold since it was made.
+    /// is not kept, or that this copy was not seen to hold since it was made; of several who ask at once, one starts it.
     fn compared_in(
         &self,
         copy: &Mirror<'_>,
@@ -195,20 +209,27 @@ impl Copies {
     ) -> Result<Option<Arc<Compare>>> {
         let pair = (repo.clone(), base.clone(), head.clone());
         let made = copy.made_at()?;
-        if made.is_some()
-            && self.held.enter().get(&pair) == made.as_ref()
-            && let Some(kept) = self.kept(repo, (base, head))
-        {
+        let held = || {
+            let held = made.is_some() && self.held.enter().get(&pair) == made.as_ref();
+            held.then(|| self.kept(repo, (base, head))).flatten()
+        };
+        if let Some(kept) = held() {
             return Ok(Some(kept));
         }
-        let Some(told) = copy.compare(base, head)?.map(Arc::new) else {
-            return Ok(None);
-        };
-        if let Some(made) = made {
-            self.held.enter().put(pair.clone(), made);
-        }
-        self.compares.enter().put(pair, Ok(Arc::clone(&told)));
-        Ok(Some(told))
+        self.comparing.with(&pair, || {
+            if let Some(kept) = held() {
+                return Ok(Some(kept));
+            }
+            let Some(told) = copy.compare(base, head)?.map(Arc::new) else {
+                return Ok(None);
+            };
+            if let Some(made) = made {
+                self.held.enter().put(pair.clone(), made);
+            }
+            let kept = Ok(Arc::clone(&told));
+            self.compares.enter().put(pair.clone(), kept);
+            Ok(Some(told))
+        })
     }
 
     /// The compare that is kept of `pair` in `repo`.
@@ -246,11 +267,7 @@ impl Copies {
         tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
     ) -> Result<T> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
-        let copy = self
-            .mirrors
-            .of(repo)
-            .within(self.fetch)
-            .keeping(&self.forks);
+        let copy = self.mirrors.of(repo).within(self.fetch);
         let reading = turn.read().whole();
         let held = tell(&copy)?;
         drop(reading);
@@ -321,7 +338,7 @@ impl TellsCompares for Copies {
     }
 
     fn fork(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
-        if let Some(kept) = self.forks.of(repo, (base, head)) {
+        if let Some(kept) = self.mirrors.forks.of(repo, (base, head)) {
             return Ok(kept);
         }
         self.told(repo, &[base, head], |copy| copy.shared(base, head))

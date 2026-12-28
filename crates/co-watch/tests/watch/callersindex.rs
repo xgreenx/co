@@ -46,7 +46,6 @@ use co_fixtures::github::{
 };
 use co_github::{
     FetchLogin,
-    Forks,
     Mirror,
     Mirrors,
     Source,
@@ -332,11 +331,12 @@ impl Desk {
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
-            forks: Forks::default(),
             beside: Mirrors {
                 folder: self.state.path().join("beside"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
             newest: BTreeMap::new(),
             build: Build::at(build),

@@ -68,6 +68,7 @@ impl Installed {
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
+            forks: Arc::default(),
         }
     }
 
