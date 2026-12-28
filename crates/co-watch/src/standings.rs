@@ -289,6 +289,8 @@ struct Kept<T> {
     read: Timestamp,
     /// When GitHub was asked.
     asked: Timestamp,
+    /// Whether an event had just moved it then: the answer may be older than the event.
+    lagging: bool,
 }
 
 impl<T> Kept<T> {
@@ -298,6 +300,7 @@ impl<T> Kept<T> {
             told,
             read: at,
             asked: at,
+            lagging: false,
         }
     }
 
@@ -758,10 +761,12 @@ impl Look<'_> {
             prs,
             Standing::kept_ci,
             |pr, kept| {
-                let moved = moved.checks_moved(pr, &kept.told)
-                    || reviewed_at
-                        .get(pr)
-                        .is_some_and(|sha| **sha != kept.told.head);
+                let moved = kept.is_some_and(|kept| {
+                    moved.checks_moved(pr, &kept.told)
+                        || reviewed_at
+                            .get(pr)
+                            .is_some_and(|sha| **sha != kept.told.head)
+                });
                 // Whoever reads them keeps them for as long as they stand.
                 if moved { Heard::Moved } else { Heard::Nothing }
             },
@@ -866,14 +871,15 @@ impl Look<'_> {
     }
 
     /// What `last` holds on each of `prs`, and what `read` answers on those it holds nothing of or that moved since, by
-    /// `heard`. One that is the same is as new as this look while the repository's events come here. Once
-    /// one is too old all of its account are read, so that they grow old together. One that the answer leaves out is
-    /// untold; one that was not read stays as `last` has it, with its time.
+    /// `heard`. One that is the same is as new as this look while the repository's events come here, but for one that was
+    /// asked for right after an event. Once one is too old, all of its account are read that are not the same, so that
+    /// they grow old together. One that the answer leaves out is untold; one that was not read stays as `last` has it, with
+    /// its time.
     fn renewed<T: Clone>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
         last: impl Fn(&Standing) -> Option<Kept<T>>,
-        heard: impl Fn(&PullRequestRef, &Kept<T>) -> Heard,
+        heard: impl Fn(&PullRequestRef, Option<&Kept<T>>) -> Heard,
         read: impl FnOnce(&[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
     ) -> ByPr<Kept<T>> {
         let (told, now) = (self.last, self.outside.now);
@@ -881,7 +887,8 @@ impl Look<'_> {
         let held = |pr: &PullRequestRef| {
             let mut one = last(told.of(pr)?)?;
             let age = now.duration_since(one.asked).unsigned_abs();
-            if heard(pr, &one) == Heard::Same && follows(&pr.repo, age) {
+            let same = !one.lagging && heard(pr, Some(&one)) == Heard::Same;
+            if same && follows(&pr.repo, age) {
                 one.read = now;
             }
             Some((pr.clone(), one))
@@ -889,22 +896,29 @@ impl Look<'_> {
         let mut kept: ByPr<Kept<T>> = prs.iter().filter_map(held).collect();
         let old = kept.iter().filter(|(_, one)| !one.within(PERIOD, now));
         let old: BTreeSet<&str> = old.map(|(pr, _)| pr.repo.owner()).collect();
+        let moved = |pr: &PullRequestRef| heard(pr, kept.get(pr)) == Heard::Moved;
         let due = prs.iter().filter(|pr| {
-            old.contains(pr.repo.owner())
-                || kept
-                    .get(*pr)
-                    .is_none_or(|one| heard(pr, one) == Heard::Moved)
+            let grown = |one: &Kept<T>| one.read != now && old.contains(pr.repo.owner());
+            kept.get(*pr).is_none_or(grown) || moved(pr)
         });
         let due: Vec<PullRequestRef> = due.cloned().collect();
+        // One read again with its account soon after the event may still be older than it.
+        let still = |one: &Kept<T>| one.lagging && one.within(PERIOD, now);
+        let lags = |pr: &&PullRequestRef| moved(pr) || kept.get(*pr).is_some_and(still);
+        let lagging: BTreeSet<PullRequestRef> =
+            due.iter().filter(lags).cloned().collect();
         if !due.is_empty()
             && let Some((answer, unread)) = self.ask_many(&due, read)
         {
             kept.retain(|pr, _| !due.contains(pr) || unread.why(pr).is_some());
-            kept.extend(
-                answer
-                    .into_iter()
-                    .map(|(pr, told)| (pr, Kept::asked(told, now))),
-            );
+            kept.extend(answer.into_iter().map(|(pr, told)| {
+                let lagging = lagging.contains(&pr);
+                let one = Kept {
+                    lagging,
+                    ..Kept::asked(told, now)
+                };
+                (pr, one)
+            }));
         }
         kept
     }
@@ -933,14 +947,15 @@ impl Look<'_> {
             prs,
             |standing| standing.state.clone(),
             |pr, state| {
-                let worked_out = state.working() && !state.within(SOON, outside.now);
-                if worked_out
-                    || moved.moves(pr, checks.get(pr))
-                    || reviewed.contains(pr)
-                    || pushed(pr)
-                {
+                let working = state.is_some_and(Kept::working);
+                let since = state.is_some_and(|state| {
+                    working && !state.within(SOON, outside.now)
+                        || reviewed.contains(pr)
+                        || pushed(pr)
+                });
+                if since || moved.moves(pr, checks.get(pr)) {
                     Heard::Moved
-                } else if !state.working() && checks.get(pr).is_some_and(Ci::announced) {
+                } else if !working && checks.get(pr).is_some_and(Ci::announced) {
                     Heard::Same
                 } else {
                     Heard::Nothing

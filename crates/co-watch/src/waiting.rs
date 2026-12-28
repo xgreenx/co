@@ -121,6 +121,8 @@ impl<T> From<Option<T>> for Heard<T> {
 struct Asked<T> {
     heard: Heard<T>,
     at: Timestamp,
+    /// Whether an event had just moved it then: the answer may be older than the event.
+    lagging: bool,
 }
 
 impl<T> Default for Asked<T> {
@@ -128,20 +130,35 @@ impl<T> Default for Asked<T> {
         Asked {
             heard: Heard::Unasked,
             at: Timestamp::MIN,
+            lagging: false,
         }
     }
 }
 
 impl<T> Asked<T> {
-    /// Whether it is as old as [`PERIOD`] at `now`.
-    fn old(&self, now: Timestamp) -> bool {
-        age(self.at, now) >= PERIOD
+    /// Nothing, as an event moved it.
+    fn moved() -> Asked<T> {
+        Asked {
+            lagging: true,
+            ..Asked::default()
+        }
     }
 
-    /// Takes it out once it is old at `now`, but for what GitHub said and `follows` has stand at its age.
+    /// Whether it was asked and is as old as [`PERIOD`] at `now`.
+    fn old(&self, now: Timestamp) -> bool {
+        !matches!(self.heard, Heard::Unasked) && age(self.at, now) >= PERIOD
+    }
+
+    /// Whether it is what GitHub said, not right after an event, and `follows` has it stand at its age at `now`.
+    fn stands(&self, now: Timestamp, follows: impl FnOnce(Duration) -> bool) -> bool {
+        !self.lagging
+            && matches!(self.heard, Heard::Said(_))
+            && follows(age(self.at, now))
+    }
+
+    /// Takes it out once it is old at `now`, unless it stands by `follows`.
     fn renew(&mut self, now: Timestamp, follows: impl FnOnce(Duration) -> bool) {
-        let said = matches!(self.heard, Heard::Said(_));
-        if self.old(now) && !(said && follows(age(self.at, now))) {
+        if self.old(now) && !self.stands(now, follows) {
             *self = Asked::default();
         }
     }
@@ -373,10 +390,18 @@ impl Waiting {
             found,
         } = mem::take(&mut *self.moved.lock().whole());
         let mut memory = self.memory();
-        memory.requests.retain(|pr, _| !named.contains(pr));
+        for pr in &named {
+            let moved = Known {
+                state: Asked::moved(),
+                activity: Asked::moved(),
+                open: Asked::moved(),
+                owners: Vec::new(),
+            };
+            memory.requests.insert(pr.clone(), moved);
+        }
         for (pr, known) in &mut memory.requests {
             if repos.contains(&pr.repo) {
-                known.state = Asked::default();
+                known.state = Asked::moved();
             }
         }
         if let Some((_, read)) = &mut memory.searches {
@@ -396,7 +421,8 @@ impl Waiting {
             known.activity.renew(now, follows);
             known.open.renew(now, follows);
             known.owners.retain(|ruled| age(ruled.at, now) < PERIOD);
-            !known.is_empty()
+            // What is asked next of one that an event named keeps that it was moved.
+            named.contains(pr) || !known.is_empty()
         });
     }
 
@@ -404,9 +430,8 @@ impl Waiting {
     fn settled(&self, outside: Outside<'_>, now: Timestamp) -> BTreeSet<PullRequestRef> {
         let old = |(pr, known): (&PullRequestRef, &Known)| {
             let state = &known.state;
-            let stands = matches!(state.heard, Heard::Said(_))
-                && state.old(now)
-                && (outside.follows)(&pr.repo, age(state.at, now));
+            let stands = state.old(now)
+                && state.stands(now, |age| (outside.follows)(&pr.repo, age));
             stands.then(|| pr.clone())
         };
         let old: Vec<PullRequestRef> =
@@ -508,13 +533,13 @@ impl Look<'_> {
         standing.and_then(Standing::told).map(held)
     }
 
-    /// What `held` finds for each of `prs`, and where this look asks, what `read` tells of the others, kept by `keep`.
+    /// What `held` finds for each of `prs`, and where this look asks, what `read` tells of the others, kept where `keeps` says.
     fn each<T: Clone>(
         &self,
         prs: &[PullRequestRef],
         held: impl Fn(&PullRequestRef, Option<&Known>) -> Heard<T>,
         read: impl FnOnce(&dyn GitHub, &[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
-        keep: impl Fn(&mut Known, Asked<T>),
+        keeps: impl Fn(&mut Known) -> &mut Asked<T>,
     ) -> Result<Answers<T>, GitHubError> {
         let mut told = ByPr::default();
         let mut unread = Unread::default();
@@ -549,11 +574,10 @@ impl Look<'_> {
                     Some(error) => Heard::Unread(Arc::clone(error)),
                     None => news.get(pr).cloned().into(),
                 };
-                let one = Asked {
-                    heard,
-                    at: self.now,
-                };
-                self.keep(pr, |known| keep(known, one));
+                self.keep(pr, |known| {
+                    let one = keeps(known);
+                    (one.heard, one.at) = (heard, self.now);
+                });
             }
             told.extend(news);
             unread.extend(lacking);
@@ -610,7 +634,7 @@ impl Tells for Look<'_> {
             prs,
             held,
             |github, prs| github.merge_states(prs),
-            |known, one| known.state = one,
+            |known| &mut known.state,
         )
     }
 
@@ -628,7 +652,7 @@ impl Tells for Look<'_> {
             prs,
             held,
             |github, prs| github.activity(prs),
-            |known, one| known.activity = one,
+            |known| &mut known.activity,
         )
     }
 
@@ -642,7 +666,7 @@ impl Tells for Look<'_> {
             prs,
             held,
             |github, prs| github.pr_states(prs),
-            |known, one| known.open = one,
+            |known| &mut known.open,
         )
     }
 

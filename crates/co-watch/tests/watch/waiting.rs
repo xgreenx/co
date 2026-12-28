@@ -371,6 +371,31 @@ fn an_unmoved_request_is_read_again_after_an_hour_where_events_come() {
     assert_eq!(case.look(), BTreeMap::new());
 }
 
+/// Break: keep for an hour what GitHub answered right after an event, which may be older than it: of the request that the
+/// event names, or the merge state where it names another.
+#[test]
+fn an_answer_right_after_its_event_is_read_again_after_five_minutes() {
+    let mut case = Case::new();
+    case.quiet();
+    case.stands = STANDS;
+    let reads = |case: &Case, minutes: i64| {
+        case.passes(minutes * 60);
+        let calls = case.look();
+        ["merge_states", "activity"].map(|read| calls.contains_key(read))
+    };
+    case.look();
+    let mut elsewhere = GitHubEvent::merged(&pull(pr!(41)), &commit_id("aa"));
+    elsewhere.kind = Kind::CheckSuite;
+    case.waiting.hear(&elsewhere);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    let state = [true, false];
+    assert_eq!(asked, [state, state, [false; 2], [false; 2]]);
+
+    case.hears(Kind::PullRequestReview, false);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    assert_eq!(asked, [[true; 2], [true; 2], [false; 2], [false; 2]]);
+}
+
 /// Breaks: take a request that a used-up limit left unread for one that is gone; answer from memory without its name; or
 /// not ask for it again at the next look.
 #[test]

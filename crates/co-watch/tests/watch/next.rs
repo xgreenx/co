@@ -2214,6 +2214,68 @@ fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
     assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
 }
 
+/// Breaks: ask about every request of an account each five minutes because a check of one runs; or leave out one of those
+/// that no event tells of; or keep for an hour an answer that was read again with another soon after its event.
+#[test]
+fn a_request_whose_check_runs_has_no_unmoved_one_asked_about() {
+    let other = "https://github.com/ada/company/pull/77";
+    let mut desk = Desk::open();
+    desk.follows = true;
+    desk.named.insert(pull(other));
+    let began = desk.now;
+    let mut both = github(ci(HEAD, RollupState::Success, &[]));
+    let state = both.merge_state[URL].clone();
+    both.merge_state.insert(other.to_owned(), state);
+    let runs = ci("cc", RollupState::Pending, &[]);
+    both.ci.insert(other.to_owned(), runs);
+    let none = MovedRepos::default();
+    let mut told = desk.look(&both, &mut NoCarry, &Told::default(), &none);
+    let mut asks = |follows: bool, minute: u64, moved: &MovedRepos| {
+        desk.follows = follows;
+        desk.now = began + Duration::from_secs(minute * 60);
+        both.take_calls();
+        told = desk.look(&both, &mut NoCarry, &told, moved);
+        let calls = both.take_calls();
+        calls.get("merge_states").map_or(0, |called| called.items)
+    };
+    assert_eq!([6, 12, 18].map(|minute| asks(true, minute, &none)), [1; 3]);
+    assert_eq!(asks(false, 24, &none), 2);
+
+    // Read again with the other one four minutes after its event, its answer may still be the one before it.
+    assert_eq!(asks(true, 25, &moved(Kind::PullRequestReview)), 1);
+    assert_eq!(
+        [29, 34, 39].map(|minute| asks(true, minute, &none)),
+        [2, 2, 1]
+    );
+}
+
+/// Break: keep for an hour what GitHub answered right after an event, which may be older than it.
+#[test]
+fn an_answer_right_after_its_event_is_asked_for_again_after_five_minutes() {
+    let mut desk = Desk::open();
+    desk.follows = true;
+    let began = desk.now;
+    let mut github = github(ci(HEAD, RollupState::Success, &[]));
+    github.activities.insert(URL.to_owned(), quiet());
+    let none = MovedRepos::default();
+    let mut told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+    let mut moved = moved(Kind::PullRequestReview);
+    moved.hear(&event(Kind::IssueComment));
+    let mut asks = |minute: u64, moved: &MovedRepos| {
+        desk.now = began + Duration::from_secs(minute * 60);
+        github.take_calls();
+        told = desk.look(&github, &mut NoCarry, &told, moved);
+        let calls = github.take_calls();
+        ["merge_states", "activity"]
+            .map(|read| calls.get(read).map_or(0, |called| called.calls))
+    };
+    assert_eq!(asks(1, &moved), [1, 1]);
+    assert_eq!(
+        [5, 7, 13, 55].map(|minute| asks(minute, &none)),
+        [[0, 0], [1, 1], [0, 0], [0, 0]]
+    );
+}
+
 /// Breaks: date what an event moved by a look that could not read it again; or have looks in quick succession put off the
 /// next ask for a merge state that GitHub is working out.
 #[test]
