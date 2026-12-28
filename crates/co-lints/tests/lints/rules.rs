@@ -144,7 +144,6 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
     ];
     for path in ["src/a.ts", "page/b.tsx", "tool.mjs", "old.cjs"] {
         assert_eq!(reads(path), scripts, "{path}");
-        assert!(Lint::is_compiled(path), "{path}");
     }
     let rust = reads("src/a.rs");
     assert!(rust.contains(&"ask-in-loop") && !rust.contains(&"unused-code"));
@@ -162,7 +161,7 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
             "open-list-loop",
         ]
     );
-    assert!(!Lint::is_compiled("notes.md"));
+    assert!(reads("notes.md").is_empty());
 }
 
 /// Break: refuse the sums of compilers that the settings of an earlier version hold.

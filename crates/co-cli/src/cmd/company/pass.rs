@@ -19,8 +19,8 @@ use crate::{
 };
 
 /// Let files pass that the lints can't read for a fault of the tool (team lead), so that the PR or change goes on before the
-/// mend. It holds for these files at each later push too, but not for what a lint finds there, nor once the change itself
-/// keeps a lint from reading them.
+/// mend. It holds for these files at each later push too, on a request from outside at this commit alone; but not for what a
+/// lint finds there, nor once the change itself keeps a lint from reading them.
 #[derive(Debug, Args)]
 pub struct PassArgs {
     /// The PR's link, or a change's number, `C-0001`.
@@ -55,9 +55,10 @@ impl Command for PassArgs {
         } = self;
         let place = &ctx.company;
         let mut co = place.judging(place.store(&checked)?)?;
-        let unread = place.unread_by_tool(&change, co.store.as_ref())?;
+        let (unread, sha) = place.unread_by_tool(&change, co.store.as_ref())?;
         let pass = LintsPass {
             change,
+            sha,
             files,
             because,
         };

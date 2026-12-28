@@ -91,6 +91,7 @@ impl Readies {
             lints: LintsServed {
                 linter: daemon.linter.clone(),
                 reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+                looks: daemon.head_looks.clone(),
             },
             store: Arc::clone(daemon.store.reading()),
             settings: daemon.settings.clone(),
@@ -164,7 +165,8 @@ impl Marks for Readies {
         let linted = LintAsk::of(&read).map(|ask| self.lints.serve(ask));
         let linted = linted.transpose().map_err(Refusal::of)?;
         if let Some(linted) = &linted {
-            let passed = self.store.tasks().map_err(Refusal::of)?.lints_passed(pr);
+            let tasks = self.store.tasks().map_err(Refusal::of)?;
+            let passed = tasks.lints_passed(pr, head);
             match linted.stops(&rules, &passed) {
                 Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
                 Some(gap) => return Ok(Stands::Held(gap.told(pr))),
