@@ -58,6 +58,15 @@ pub(crate) struct Piece {
 }
 
 impl Piece {
+    /// It, whose rows keep the points that they have in line, where it stands there as `in_line`.
+    pub(crate) fn keeping(self, in_line: Option<&Piece>) -> Piece {
+        let before = in_line.map_or(&[][..], |one| &one.rows);
+        Piece {
+            rows: Counted::kept(before, self.rows),
+            ..self
+        }
+    }
+
     /// Whether one of `files` is a workflow's.
     pub(crate) fn has_workflow(files: &[String]) -> bool {
         files.iter().any(|file| file.starts_with(WORKFLOWS))
