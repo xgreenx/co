@@ -138,6 +138,43 @@ pub struct Said<'w> {
     doubts: Vec<String>,
 }
 
+impl Judgment<'_> {
+    /// The decision it gives; refused where it names none, or says beside its typed fields what those hold.
+    fn decided(&self) -> Result<Decision, Refusal> {
+        let covers = Verdict::COVERS;
+        let misnamed = |check: &&String| {
+            check.starts_with(covers)
+                && Verdict::covers(slice::from_ref(*check)).is_none()
+        };
+        let bad: Vec<&str> = self
+            .checks
+            .iter()
+            .filter(misnamed)
+            .map(String::as_str)
+            .collect();
+        if !bad.is_empty() {
+            return Err(Refusal::new(format!(
+                "--checks {}: {covers} names one decision id, as {covers}P-0001.",
+                bad.join(", ")
+            )));
+        }
+        if self.typed.is_some()
+            && (self.decision.is_some() || self.text.is_some() || !self.note.is_empty())
+        {
+            return Err(Refusal::new(
+                "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
+            ));
+        }
+        match (self.typed, self.decision) {
+            (Some(typed), _) => Ok(typed.decision()),
+            (None, Some(decision)) => Ok(decision),
+            (None, None) => Err(Refusal::new(
+                "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
+            )),
+        }
+    }
+}
+
 impl Said<'_> {
     /// The most characters of the first line that are shown.
     const SHOWN: usize = 200;
@@ -364,44 +401,7 @@ impl Company<'_> {
     /// PR GitHub reports merged or closed
     /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
-        let covers = Verdict::COVERS;
-        let misnamed = |check: &&String| {
-            check.starts_with(covers)
-                && Verdict::covers(slice::from_ref(*check)).is_none()
-        };
-        let bad: Vec<&str> = asked
-            .checks
-            .iter()
-            .filter(misnamed)
-            .map(String::as_str)
-            .collect();
-        if !bad.is_empty() {
-            return Err(Refusal::new(format!(
-                "--checks {}: {covers} names one decision id, as {covers}P-0001.",
-                bad.join(", ")
-            ))
-            .into());
-        }
-        if asked.typed.is_some()
-            && (asked.decision.is_some()
-                || asked.text.is_some()
-                || !asked.note.is_empty())
-        {
-            return Err(Refusal::new(
-                "--findings holds the decision and the findings: name no decision, --body-file or --note beside it.",
-            )
-            .into());
-        }
-        let decision = match (asked.typed, asked.decision) {
-            (Some(typed), _) => typed.decision(),
-            (None, Some(decision)) => decision,
-            (None, None) => {
-                return Err(Refusal::new(
-                    "name the decision, approve or changes, or the review's typed fields with --findings <file>.",
-                )
-                .into());
-            }
-        };
+        let decision = asked.decided()?;
         let subject = asked.subject;
         if let Some(change) = subject.change() {
             self.warm(asked.task_id, &change, asked.sha);
@@ -426,6 +426,26 @@ impl Company<'_> {
                 }
             })
         })
+    }
+
+    /// Why [`Company::verdict`] would not record `asked`, whatever else keeps it from the record;
+    /// none where nothing would. Nothing is written.
+    pub fn unrecordable(&mut self, asked: &Judgment<'_>) -> Option<CompanyError> {
+        let decision = match asked.decided() {
+            Ok(decision) => decision,
+            Err(why) => return Some(why.into()),
+        };
+        let store = self.store;
+        let mut passes = false;
+        let tried: Result<(), CompanyError> = self.carried(|company| {
+            store.write(|write| {
+                company.judge(write, asked, asked.subject, decision)?;
+                passes = true;
+                // Only an error keeps a write from the store.
+                Err(Refusal::new("tried, not recorded").into())
+            })
+        });
+        tried.err().filter(|_| !passes)
     }
 
     /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again

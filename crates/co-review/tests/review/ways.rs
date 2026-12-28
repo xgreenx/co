@@ -303,6 +303,38 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a draft go whose author was not asked about its ways, since it had no index at the link; or hold one that has
+/// none yet.
+#[test]
+fn a_draft_is_asked_about_its_ways_once_it_has_an_index() -> Outcome {
+    let case = Case::of_ways()?;
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    let stays = |index: &dyn Callers| {
+        let co = case.desk.co("developer");
+        co.stays_draft(&case.github, pr, index, None)
+    };
+    let none = Index(Answer::NoIndex {
+        head: commit_id(HEAD),
+        why: None,
+    });
+    let said = case.follow(&none, None)?;
+    assert!(
+        said.contains("`gh pr ready` asks it once it has one"),
+        "{said}"
+    );
+    assert_eq!(stays(&none)?, None);
+    let near = index(vec![way("co near", 10, &[])]);
+    let why = stays(&near)?.ok_or("nobody asked about the way")?;
+    assert_eq!(
+        places(&why),
+        ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
+    );
+    let answer = r#"{"answers": [{"set": "ways", "place": 1, "question": "tested", "shown": "src/net.rs:2"}]}"#;
+    case.follow(&near, Some(answer))?;
+    assert_eq!(stays(&near)?, None);
+    Ok(())
+}
+
 /// Breaks: tell of an altered name before one that is gone; leave out where it is used, or how many are not told; keep it
 /// back that no command is looked for, or that the compiler never saw a file; or tell the author again beside its answers.
 #[test]

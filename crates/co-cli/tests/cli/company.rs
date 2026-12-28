@@ -272,14 +272,6 @@ const PLAN: &str = concat!(
     ": docs/flow.md | 2 | open |\n"
 );
 
-/// A plan with one row free for a team lead.
-const PLAN_FOR_LEAD: &str = concat!(
-    "| row | owner | files | state |\n|---|---|---|---|\n\
-| B. the lead's part | free (team-lead) | ",
-    name!(),
-    ": docs/flow.md | open |\n"
-);
-
 /// A questions.md with one question waiting on the owner and one answered.
 const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 - **Situation**: a new neighbour rings.\n- **Choice**: the courier or the guest.\n- **Example**: one ring.\n\
@@ -1025,7 +1017,8 @@ const POINTED: &str = "| task | owner | files it owns | points | state |\n|---|-
 const ROW_A: &str = "| A. `next_owners` | dry-developer | `build/co/task.py` | open |";
 
 /// Breaks: tell a row whole, and a column added to the plan sends each member every word of its rows again; tell of
-/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped.
+/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped;
+/// tell of its points too.
 #[test]
 fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let case = Case::new();
@@ -1044,12 +1037,13 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     case.plan(&POINTED.replace("| 5 |", "|  |"));
     assert_eq!(post.waiting(), 0, "an empty column says nothing");
     case.plan(POINTED);
-    assert_eq!(post.mail("developer"), told("A, points: 5"));
-    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
     assert_eq!(
-        post.mail("developer"),
-        told("A, points: (empty)\nA, state: dropped")
+        post.waiting(),
+        0,
+        "how much work it is says nothing of what to build"
     );
+    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("developer"), told("A, state: dropped"));
     case.plan(&POINTED.replace("open", "dropped"));
     assert_eq!(
         post.waiting(),
@@ -1407,6 +1401,7 @@ fn review_ask(id: &str, key: &str, pr: &str) -> Item {
             pr: pr.parse().expect("a pull request"),
             sender: format!("local_{key}"),
         }),
+        left: Vec::new(),
     }
 }
 
@@ -1420,6 +1415,7 @@ fn watcher_ask(id: &str) -> Item {
             pr: URL.parse().expect("a pull request"),
             sender: WATCHER.to_owned(),
         }),
+        left: Vec::new(),
     }
 }
 

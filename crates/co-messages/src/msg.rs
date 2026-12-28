@@ -1,5 +1,6 @@
 //! The daemon's answers to `co msg` and to the queue, one route each.
 
+pub mod acted;
 pub mod answer_files;
 pub mod awaited;
 pub mod begun;

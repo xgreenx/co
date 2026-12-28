@@ -738,6 +738,7 @@ fn read_ask() -> Item {
         from: member_name("dev-2"),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
+        left: Vec::new(),
     }
 }
 

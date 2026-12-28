@@ -24,6 +24,7 @@ use co_ledger::decisions::{
     Wanted,
 };
 use co_messages::question::Whom;
+use co_review::answers::NoCallers;
 use co_store::{
     log::LogRow as _,
     raised::Answer,
@@ -182,7 +183,9 @@ impl Case {
     fn held_back(&self) -> Outcome<String> {
         let pr = self.github.prs.get(URL).ok_or("the request")?;
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, pr, None)?.unwrap_or_default())
+        Ok(co
+            .stays_draft(&self.github, pr, &NoCallers, None)?
+            .unwrap_or_default())
     }
 
     /// A merge of PR 9 needs a review of the developer, the team lead and the architect.

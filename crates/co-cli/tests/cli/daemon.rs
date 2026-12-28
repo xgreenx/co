@@ -1961,6 +1961,12 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
         "{text}"
     );
     assert!(!text.contains(&first), "{text}");
+    // The conversation holds what precedes messages; it stands whole again once this one is compacted.
+    assert!(
+        text.starts_with("Company messages for you. As before: ")
+            && text.lines().next().is_some_and(|line| line.len() < 150),
+        "{text}"
+    );
 
     for id in [&first, &second] {
         let read = lab.run_as("local_peer", &["msg", "read", id]);

@@ -146,6 +146,7 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     lints::{
@@ -942,13 +943,12 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         &checkout.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [took, last]);
+    assert_eq!(case.inbox("team-lead"), [last]);
     assert_eq!(
         (case.inbox("developer"), case.inbox("manager")),
         (vec![], vec![])
@@ -1351,11 +1351,38 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     assert!(!printed(None).1, "GitHub is asked");
 }
 
-/// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
-/// Break: leave it out.
+/// Several links have a block each, and none stands for the request of the folder's branch. Breaks: ask of the first alone;
+/// or end at the one that is not told.
 #[test]
-fn a_state_has_what_the_settings_check_finds_at_the_merge() {
-    let printed = |found: Option<&str>| {
+fn a_state_tells_of_each_link_and_without_one_of_the_branch_s_own() {
+    let case = Case::alone();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let home = case.home.path();
+    let stands =
+        |args: &[&str]| case.co("developer", &[&["pr", "state"], args].concat(), home);
+
+    let both = stands(&[SHOP, NEW]);
+    let blocks: Vec<&str> = both
+        .out
+        .split("\n\n")
+        .filter_map(|block| block.lines().next())
+        .collect();
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(blocks, [format!("{SHOP}: open"), format!("{NEW}: open")]);
+
+    assert_eq!(
+        stands(&[]).code,
+        Some(1),
+        "no request of this folder's branch"
+    );
+}
+
+/// What the settings check finds at a request's merge stands in its state, and so does its place in line; nothing does
+/// where the daemon tells none.
+/// Break: leave one out.
+#[test]
+fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
+    let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
             text: format!("{NEW}: open\n"),
@@ -1363,6 +1390,7 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             head: None,
         };
         let (kept, found) = (Some(kept), found.map(str::to_owned));
+        let place = place.map(str::to_owned);
         let stand_in = StandIn {
             home: case.home.path(),
             tasks: case.folder.root(),
@@ -1371,17 +1399,20 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             move |asked: Request<IgnoredAny>| match asked.route.as_str() {
                 StateRoute::NAME => Answer::of(&kept),
                 FilesRoute::NAME => Answer::of(&found),
+                PlaceRoute::NAME => Answer::of(&place),
                 _ => Answer::of(&Vec::<Item>::new()),
             },
         );
         case.co("developer", &["pr", "state", NEW], case.home.path())
             .out
     };
-    let bare = printed(None);
+    let bare = printed(None, None);
     assert_eq!(
-        printed(Some("a stale command")),
+        printed(Some("a stale command"), None),
         format!("{bare}a stale command\n")
     );
+    let waits = "it waits in line for a place, 1 before it";
+    assert_eq!(printed(None, Some(waits)), format!("{bare}{waits}\n"));
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the
@@ -1432,7 +1463,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         "{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: "
     );
     let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
-    let asked = format!("{NEW}: open\nhead: {after} into main\n");
+    let asked = format!("{NEW}: open\ntitle: One\nhead: {after}, {BRANCH} into main\n");
     for (keeps, told) in [(true, kept), (false, asked)] {
         let pushed = printed(&before, &after, keeps);
         assert!(pushed.starts_with(&new), "{pushed}");

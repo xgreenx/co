@@ -146,6 +146,8 @@ pub struct Envelope {
 pub enum Kind {
     /// It wakes each recipient and waits in its queue until answered, handed on or parked.
     Ask,
+    /// An ask whose sender waits for words: no other write of its reader's answers it.
+    Question,
     /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
     /// that names no such message is an ask.
     Answer,
@@ -158,6 +160,13 @@ pub enum Kind {
     /// A free plan row offered to its recipient: it wakes the recipient, needs no answer and enters no queue, so
     /// the recipient's `co take` goes through.
     Offer,
+}
+
+impl Kind {
+    /// Whether it waits in its recipient's queue.
+    pub fn asks(self) -> bool {
+        matches!(self, Kind::Ask | Kind::Question)
+    }
 }
 
 /// A message: its envelope and its text.
@@ -220,6 +229,8 @@ impl Received {
             Kind::Offer
         } else if sent.closes() {
             Kind::Answer
+        } else if sent.wants_words() {
+            Kind::Question
         } else {
             Kind::Ask
         };

@@ -117,6 +117,7 @@ use co_store::{
     },
 };
 use co_watch::{
+    acted::Acted,
     approved::Approved,
     authorless::Authorless,
     calls::{
@@ -366,6 +367,7 @@ impl Tells for FakeGitHub {
             stacked_on: None,
             into_default: true,
             by_itself: false,
+            landed: None,
             methods: ALL_METHODS,
         };
         self.merge_state.insert(url.to_owned(), merge);
@@ -782,6 +784,13 @@ impl Company {
         }
     }
 
+    fn acted(&self) -> Acted {
+        Acted {
+            sends: self.desk.duties.sends.clone(),
+            staff: self.staff(),
+        }
+    }
+
     fn unbegun(&self) -> Unbegun<AtRest> {
         Unbegun {
             sends: self.desk.duties.sends.clone(),
@@ -998,6 +1007,7 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::rowfree)
         .hold(Company::gripes)
         .hold(Company::unjudged)
+        .hold(Company::acted)
         .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)

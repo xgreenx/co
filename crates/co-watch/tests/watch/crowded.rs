@@ -93,6 +93,7 @@ use co_watch::{
         FirstRoute,
         Marks,
         OpenPulls,
+        PlaceRoute,
         PutFirst,
         Stands,
         ThroughRoute,
@@ -112,6 +113,7 @@ use co_watch::{
         First,
         PlaceLine,
         Tip,
+        Together,
         Waited,
     },
     prs::Hears as _,
@@ -685,6 +687,23 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         assert_eq!(judge.drafted(&wired, ""), None, "one file of many");
         assert_eq!(judge.drafted(&["a.rs"], LAST), None, "it says why");
     }
+}
+
+/// Breaks: join two changes that share less than half of the files of the smaller one, or only those that share one file.
+#[test]
+fn a_change_that_shares_half_of_its_files_fits() {
+    let crowding = Crowding::new(vec![OpenPull {
+        files: ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..drafts(12, "")
+    }]);
+    let judge = &crowding.judge;
+    let two_of_four = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs"], "");
+    let why = two_of_four.expect("half of it");
+    assert!(why.contains(&format!("`co pr join {LEADS}`")), "{why}");
+    let two_of_five = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs", "z.rs"], "");
+    assert_eq!(two_of_five, None, "less than half");
 }
 
 /// Breaks: go by the files alone, and two changes of one feature stand beside each other; or go by the task, and each one
@@ -1526,7 +1545,6 @@ fn a_change_put_first_reads_whose_place_it_waits_behind() {
     let first = First {
         by: "dry-team-lead".to_owned(),
         because: "each build waits for it".to_owned(),
-        told: false,
     };
     crowding.judge.0.line.join(Finished {
         first: Some(first),
@@ -2418,13 +2436,6 @@ fn a_team_lead_puts_a_change_first_in_line() {
     assert_eq!(first(&crowding, "team-lead", "sign"), Ok(0));
     assert_eq!(crowding.in_line(), ["sign", "oven", "door"]);
 
-    let told = crowding.told();
-    assert!(
-        told.len() == 1
-            && told[0].0 == "local_peer"
-            && told[0].1.contains("each build waits for it."),
-        "{told:?}"
-    );
     assert_eq!(crowding.told(), []);
     let why = crowding
         .judge
@@ -2454,6 +2465,56 @@ fn a_team_lead_puts_a_change_first_in_line() {
     );
 }
 
+/// Breaks: count what waits behind it, what waits elsewhere, what is not built, or what goes into another's request; do not
+/// say whose word goes first; or say a place of a request that waits in no line.
+#[test]
+fn a_request_reads_where_it_waits_in_line() {
+    let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let place = |number: u32| {
+        let pr = pull(&format!("https://github.com/{REPO}/pull/{number}"));
+        Answer::<PlaceRoute>::answer(&crowding.judge.0, &asking("local_peer"), pr)
+            .expect("an answer")
+    };
+    crowding.judge.0.line.join(waits(None, "oven"));
+    crowding.judge.0.line.join(Finished {
+        repo: HIDDEN.parse().expect("a repository"),
+        ..waits(None, "roof")
+    });
+    crowding.judge.0.line.join(Finished {
+        together: Some(Together {
+            into: "oven".to_owned(),
+            heard: Vec::new(),
+        }),
+        ..waits(None, "tile")
+    });
+    crowding.judge.0.line.join(Finished {
+        unbuilt: true,
+        ..waits(None, "wall")
+    });
+    crowding.judge.0.line.join(waits(Some(URL), "door"));
+    crowding.judge.0.line.join(waits(None, "sign"));
+    let number = pull(URL).number.try_into().expect("a number");
+    assert_eq!(
+        place(number).as_deref(),
+        Some("it waits in line for a place, 1 before it")
+    );
+    assert_eq!(place(5), None);
+    let put = PutFirst {
+        branch: "sign".to_owned(),
+        repo: None,
+        because: "each build waits for it.".to_owned(),
+    };
+    let first =
+        Answer::<FirstRoute>::answer(&crowding.judge.0, &asking("local_team-lead"), put);
+    assert_eq!(first.ok(), Some(0));
+    assert_eq!(
+        place(number).as_deref(),
+        Some(
+            "it waits in line for a place, 2 before it (`sign` goes first, by dry-team-lead: each build waits for it.)"
+        )
+    );
+}
+
 /// Breaks: let the word of a team lead go at a push; let the branch hold a place while its author works on it; or keep the
 /// word past its time.
 #[test]
@@ -2465,7 +2526,6 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
     let first = First {
         by: "dry-team-lead".to_owned(),
         because: "each build waits for it.".to_owned(),
-        told: true,
     };
     crowding.judge.0.line.join(Finished {
         first: Some(first),
@@ -2538,7 +2598,6 @@ fn a_push_before_the_draft_opens_keeps_its_place() {
         first: Some(First {
             by: "dry-team-lead".to_owned(),
             because: "each build waits for it.".to_owned(),
-            told: true,
         }),
         ..waits(None, "sign")
     });
@@ -2935,6 +2994,7 @@ fn merges(status: MergeStatus) -> MergeState {
         stacked_on: None,
         into_default: true,
         by_itself: false,
+        landed: None,
         methods: ALL_METHODS,
     }
 }

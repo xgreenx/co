@@ -101,7 +101,6 @@ impl Move<'_> {
             to: vec![to.to_owned()],
             address: directory.label(to).to_owned(),
             answer: false,
-            asks_back: ask.sender == WATCHER,
             follows: None,
             reply: Some(ask.id),
             moved_from: Some(self.from.to_owned()),

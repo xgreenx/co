@@ -285,7 +285,8 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer()
     // The command's answer first: one that asked another socket leaves the daemon waiting for a connect.
     assert_eq!(
         String::from_utf8(out.stdout)?,
-        "sent M-0001 to dev-1: dev-1; rang the session of dev-1\n"
+        "sent M-0001 to dev-1: dev-1; rang the session of dev-1\n\
+         it names no request and no row, so its reader has to answer or take it: `--notice` sends one that asks nothing\n"
     );
     assert_eq!(out.status.code(), Some(0));
     let request = served.join().map_err(|_| "the daemon's thread panicked")?;

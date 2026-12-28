@@ -188,6 +188,7 @@ pub use github::{
         MergeMethods,
         MergeState,
         Merged,
+        MergedAs,
         Note,
         OpenPull,
         Opened,

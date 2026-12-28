@@ -516,7 +516,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
     let send = Send {
         to: "dev-3".to_owned(),
         body_file: body("send-citing", "as M-74001 and M-74002 say\n"),
-        notice: false,
+        notice: true,
         no_deadline: false,
         re: None,
         ask: false,
@@ -1226,7 +1226,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
         to: "developer".to_owned(),
-        body_file: body("send-deaf", "the text\n"),
+        body_file: body("send-deaf", "T-0001/Menu is yours\n"),
         notice: false,
         no_deadline: false,
         re: None,
@@ -2084,6 +2084,62 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
     let (outgoing, out) = Merging::of("merging", text).sent(|_, _, _| {});
     assert!(outgoing.merge.is_some());
     assert!(!out.contains("merges nothing"), "{out}");
+}
+
+/// Break: say it of every ask; or of a notice or an ask for words, which no write takes.
+#[test]
+fn an_ask_that_names_nothing_is_told_to_its_writer() {
+    let sent = |text: &str, notice: bool, ask: bool| {
+        let sent = SentTo {
+            id: id("M-0002"),
+            to: vec![recipient("lead-1", false)],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            draft: None,
+            question: None,
+            line: None,
+        };
+        let member = Member::with(Scripted::new().then(&sent));
+        let send = Send {
+            to: "lead-1".to_owned(),
+            body_file: body("send", text),
+            notice,
+            no_deadline: false,
+            re: None,
+            ask,
+            merge: None,
+            sha: None,
+            joint: false,
+            by_itself: false,
+            after: Vec::new(),
+            file: Vec::new(),
+        };
+        let ran = member.run(Msg::Send(send)).expect("the message goes out");
+        ran.out
+            .lines()
+            .skip(1)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let nameless = "The bill prints the day.";
+    assert_eq!(
+        sent(nameless, false, false),
+        [
+            "it names no request and no row, so its reader has to answer or take it: `--notice` sends one that asks nothing"
+        ]
+    );
+    for (text, notice, ask) in [
+        (nameless, true, false),
+        (nameless, false, true),
+        ("T-0001/Menu is yours.", false, false),
+        (
+            "https://github.com/acme/site/pull/12 is open.",
+            false,
+            false,
+        ),
+    ] {
+        assert!(sent(text, notice, ask).is_empty(), "{text}");
+    }
 }
 
 #[test]
