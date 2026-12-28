@@ -532,6 +532,7 @@ fn as_many_programs_start_for_many_files_as_for_two() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the log of a clone that never stood on a commit, such as a bare one made empty and fetched into.
 #[test]
 fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
     let bench = Bench::open()?;
@@ -542,6 +543,10 @@ fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
         (job.repo.as_str(), &job.command),
         ("acme/tool", &what.command)
     );
+    assert_eq!(bench.goes(&what)?, Goes::There);
+
+    fs::remove_file(bench.folder().join(".git/logs/HEAD"))?;
+    bench.git(&["symbolic-ref", "HEAD", "refs/heads/none"])?;
     assert_eq!(bench.goes(&what)?, Goes::There);
     Ok(())
 }
