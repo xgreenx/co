@@ -32,7 +32,7 @@ pub mod present;
 pub mod pressing;
 pub mod readies;
 pub mod reads;
-mod removable;
+pub mod removable;
 pub mod rests;
 pub mod routes;
 pub mod serves;
