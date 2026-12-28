@@ -145,6 +145,28 @@ impl Clone {
         clone
     }
 
+    /// One whose compiler prints `trees` of whatever it is asked.
+    pub(crate) fn printing(trees: &str) -> Clone {
+        let clone = Clone::new();
+        write(clone.home.path(), &format!("{KEPT}/trees.json"), trees);
+        clone
+    }
+
+    /// A commit of a project that holds `files`, by their paths in it, and no other.
+    pub(crate) fn holding(&self, files: &[(&str, &str)]) -> Sha {
+        let chain = self.folder.path().join("chain");
+        if chain.exists() {
+            fs::remove_dir_all(&chain).expect("it goes");
+        }
+        for (path, text) in files.iter().chain(&[("foundry.toml", "")]) {
+            write(&chain, path, text);
+        }
+        let folder = self.folder.path();
+        folder.run(&["add", "-A"]);
+        folder.run(&["commit", "-q", "--allow-empty", "-m", "the contracts"]);
+        folder.head().parse().expect("a commit")
+    }
+
     /// Puts what stands in for solc where forge would.
     fn install(&self, version: &str) {
         let kept = self.home.path().join(".svm").join(version);
@@ -159,7 +181,7 @@ impl Clone {
     }
 
     /// The index of `commit`, or why there is none.
-    fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
+    pub(crate) fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
         self.read_on(&Machine::default(), commit)
     }
 
@@ -715,6 +737,20 @@ fn contracts_of_too_much_text_are_not_read() {
     write(clone.folder.path(), "chain/src/Large.sol", &large);
     let refused = clone.read(&clone.commit(&[])).expect_err("no index");
     assert_eq!(refused.to_string(), "the contracts take more than 64 MB");
+}
+
+/// Break: hold all that git tells of the libraries.
+#[test]
+fn libraries_of_too_many_names_are_not_read() {
+    let clone = Clone::new();
+    let named = format!("[submodule \"kit\"]\n\tpath = {}\n", "k".repeat(16 << 20));
+    write(clone.folder.path(), ".gitmodules", &named);
+    let refused = clone.read(&clone.commit(&[]));
+    let why = "the names of its libraries take more than 16 MB";
+    assert!(
+        matches!(&refused, Err(NoPart::InCommit(said)) if said == why),
+        "{refused:?}"
+    );
 }
 
 /// Breaks: take the first or the last line that is about an import; or hand solc a target as it is written, by which it

@@ -116,6 +116,7 @@ impl TryFrom<String> for Place {
 /// A file.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Unit {
+    pub(crate) src: Place,
     /// What it declares.
     pub(crate) nodes: Vec<Declared>,
 }
@@ -322,6 +323,7 @@ pub(crate) enum Statement {
     },
     #[serde(rename = "ForStatement")]
     For {
+        src: Place,
         initialization_expression: Option<Box<Statement>>,
         condition: Option<Expression>,
         loop_expression: Option<Box<Statement>>,
@@ -329,11 +331,13 @@ pub(crate) enum Statement {
     },
     #[serde(rename = "WhileStatement")]
     While {
+        src: Place,
         condition: Expression,
         body: Box<Statement>,
     },
     #[serde(rename = "DoWhileStatement")]
     DoWhile {
+        src: Place,
         condition: Expression,
         body: Box<Statement>,
     },

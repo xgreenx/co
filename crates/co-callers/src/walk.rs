@@ -16,6 +16,7 @@ use crate::{
         Names,
     },
     index::Index,
+    texts::MOST_TEXT,
     traces::Traces,
 };
 use co_core::{
@@ -299,7 +300,8 @@ impl Asked<'_> {
         let ends = [self.base.as_str(), self.head.as_str(), "--"];
         let command = Command::git(fixed.iter().chain(&ends), GIT)
             .cwd(self.clone)
-            .env(Env::current().real().for_repo());
+            .env(Env::current().real().for_repo())
+            .at_most("the lines that the change touches", MOST_TEXT);
         let done = runner.run(&command)?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

@@ -4,13 +4,20 @@
 use crate::{
     Answer,
     Asked,
+    Files,
     Find,
     Found,
     Index,
     Read,
     Source,
+    Switched,
     Traces,
     Uses,
+    contracts::{
+        self,
+        Contracts,
+        Guard,
+    },
     index::MAKER,
     script::holds_code,
 };
@@ -589,6 +596,35 @@ impl Shelf {
         })
     }
 
+    /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
+    /// did not read the contracts of both its sides.
+    pub fn switched(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Vec<Switched>>, ShelfError> {
+        let sides = (self.read(&asked.head)?, self.bases().read(&asked.base)?);
+        let (Some(head), Some(base)) = sides else {
+            return Ok(None);
+        };
+        let of = |commit| Files {
+            clone: asked.clone,
+            commit,
+            runner,
+        };
+        let guards = |index: &Index| Some(index.lints.as_ref()?.guards()?.to_vec());
+        let Some(now) = guards(&head) else {
+            return Ok(None);
+        };
+        let before = match guards(&base) {
+            Some(before) => before,
+            None if Contracts::is_among(&of(&asked.base).paths()?) => return Ok(None),
+            None => Vec::new(),
+        };
+        let added = Guard::since(&now, &before);
+        Ok(Some(Switched::all(added, &of(&asked.head))?))
+    }
+
     /// The index of the nearest commit before the base that has one.
     fn before(
         &self,
@@ -768,14 +804,14 @@ impl Unread for Asked<'_> {
         };
         let is_linted = |file: &str| {
             let lints = index.lints.as_ref();
-            lints.is_some_and(|lints| lints.has_read_script(file))
+            lints.is_some_and(|lints| lints.has_read(file))
         };
         let missed: Vec<&str> = touched
             .iter()
             .copied()
             .filter(|file| {
                 file.ends_with(".rs") && !is_read(file)
-                    || holds_code(file) && !is_linted(file)
+                    || (holds_code(file) || contracts::is_asked(file)) && !is_linted(file)
             })
             .collect();
         if missed.is_empty() {

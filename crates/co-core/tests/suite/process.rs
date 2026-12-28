@@ -166,6 +166,23 @@ fn of_a_guests_output_the_first_part_is_kept() {
     assert_eq!(done.stderr, b"end\n");
 }
 
+/// Breaks: hold all that a command tells and refuse nothing; or refuse what takes just as much as it may.
+#[test]
+fn a_command_that_tells_more_than_it_may_is_refused() {
+    let told = |most: u64| {
+        let argv = ["printf", "seven b"].map(String::from);
+        let command =
+            Command::new(argv, Duration::from_secs(60)).at_most("the words", most);
+        System::default().run(&command)
+    };
+    assert_eq!(told(7).expect("it ends").stdout, b"seven b");
+    let refused = told(6);
+    assert!(
+        matches!(refused, Err(RunError::TooMuch { most: 6, .. })),
+        "{refused:?}"
+    );
+}
+
 /// A command holds no pipe of one that starts beside it, whose input would else stay open. Break: let commands start side by
 /// side on macOS.
 #[test]
