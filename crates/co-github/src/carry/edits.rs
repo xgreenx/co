@@ -133,12 +133,15 @@ pub struct Step {
     pub changed: BTreeSet<String>,
     /// The files it did not bring before.
     pub new: BTreeSet<String>,
-    /// The first of them that every reviewer reads.
+    /// The first of them that its reviewer reads whatever its approve names.
     pub all_read: Option<String>,
+    /// Those, changed or new, that only reviewers in other positions read; in neither of the two above.
+    #[serde(default)]
+    pub others: BTreeSet<String>,
 }
 
 impl Step {
-    /// Every file of it.
+    /// Every file of it that its reviewer reads.
     pub fn files(&self) -> impl Iterator<Item = &str> {
         self.changed.iter().chain(&self.new).map(String::as_str)
     }

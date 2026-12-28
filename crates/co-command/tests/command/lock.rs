@@ -645,6 +645,42 @@ fn a_program_that_leaves_the_lock_does_not_start_and_a_free_one_does() -> Outcom
     Ok(())
 }
 
+/// A toolchain's program that `outside` names by a pattern starts from no path, link or other program, and a copy of it
+/// in a folder that no pattern names does. Break: leave the pattern out of the profile, and each line lists the tests.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_program_closed_by_a_pattern_starts_from_its_copy_alone() -> Outcome {
+    let home = Home::open()?;
+    let real = home.folder.join("rustup/toolchains/stable/bin/cargo");
+    let copy = home.folder.join("copies/cargo");
+    // The program of these tests, which `--list` ends at once.
+    for at in [&real, &copy] {
+        fs::create_dir_all(at.parent().ok_or("no folder")?)?;
+        fs::copy(std::env::current_exe()?, at)?;
+    }
+    fs::create_dir_all(home.folder.join("bin"))?;
+    symlink(&real, home.folder.join("bin/cargo"))?;
+    let lock: Lock = toml::from_str(&TABLE.replace(
+        "outside = [\"/usr/bin/ssh\"]",
+        "outside = [\"/usr/bin/ssh\", \"~/rustup/toolchains/*/bin/cargo\"]",
+    ))?;
+    home.lock.lay(&lock)?;
+    // The PATH of the second line holds nothing else: a shell goes on to the next cargo after a refused one.
+    for line in [
+        "rustup/toolchains/stable/bin/cargo --list",
+        "PATH=$PWD/rustup/toolchains/stable/bin; cargo --list",
+        "bin/cargo --list",
+        "sh -c 'exec rustup/toolchains/stable/bin/cargo --list'",
+        "/usr/bin/env rustup/toolchains/stable/bin/cargo --list",
+    ] {
+        let (went, said) = home.runs("member", line)?;
+        assert!(!went && said.contains("not permitted"), "{line}: {said}");
+    }
+    let (went, said) = home.runs("member", "copies/cargo --list")?;
+    assert!(went && said.contains(": test"), "{said}");
+    Ok(())
+}
+
 /// Break: leave this machine's sign-in port open in the profile, and each `ssh` gets as far as the port's answer.
 #[test]
 #[cfg(target_os = "macos")]

@@ -121,6 +121,8 @@ pub const ALL_METHODS: MergeMethods = MergeMethods {
     squash: true,
 };
 
+/// The sample's owner, `[owner] login` of its settings.
+pub const OWNER_LOGIN: &str = "ada";
 /// The sample's App, `[app] login` of its settings, as `gh` gives it.
 pub const APP_LOGIN: &str = "app/ada-s-agent";
 /// The same as the REST API gives it.

@@ -17,7 +17,6 @@ use co_core::{
     Refusal,
     Verdict,
     Whole as _,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     cost::{
@@ -29,6 +28,7 @@ use co_fixtures::{
     },
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         TRUNK,
         app,
     },
@@ -190,7 +190,7 @@ impl Complete {
             vec!["tests".to_owned()];
         let touched = Touched {
             commits: vec![
-                commit(OLDER, BEFORE, Some(Login::from(&*OWNER_LOGIN)))?,
+                commit(OLDER, BEFORE, Some(Login::from(OWNER_LOGIN)))?,
                 commit(HEAD, MADE, Some(app()))?,
             ],
             notes: Vec::new(),

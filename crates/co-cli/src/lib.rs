@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub mod claude;
     pub mod company;
+    pub mod compiles;
     mod counted;
     pub mod daemon;
     pub mod disk;
@@ -25,6 +26,7 @@ pub mod cmd {
     mod doers;
     pub mod env_file;
     pub mod hook;
+    pub mod init;
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
@@ -128,6 +130,7 @@ use cmd::{
     disk::DiskArgs,
     docker::DockerArgs,
     hook::HookArgs,
+    init::InitArgs,
     knowledge::KnowledgeArgs,
     ledger::LedgerArgs,
     limits::LimitsArgs,
@@ -236,9 +239,6 @@ use std::{
 /// The exit code of a command whose answer is no, or that nothing came to. 0 is yes or done, 1 says `co` refused or
 /// failed, and 2 that the call was wrong.
 pub const NO: u8 = 3;
-
-/// The exit code of a command that something kept from its answer which passes, as `sysexits.h` numbers it.
-pub const NOT_NOW: u8 = 75;
 
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
 const CO_STORE: &str = "CO_STORE";
@@ -653,6 +653,10 @@ impl Cli {
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
+        // It writes the settings: none are read before.
+        if let Area::Init(args) = &self.command {
+            return args.run();
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
@@ -754,6 +758,9 @@ pub enum Area {
     Daemon(DaemonArgs),
     /// The server of the owner's page, which its proxy hands each request to on a Unix socket.
     Page(PageArgs),
+    /// Makes a company of an empty folder below the home folder: its git repository, the sample's tables, its settings
+    /// and a copy of this program.
+    Init(InitArgs),
     /// Installs the co that main names as bin/co-current.
     Update(UpdateArgs),
     /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
@@ -839,6 +846,8 @@ impl Command for Area {
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
+            // It runs before any settings, store or queue are read.
+            Area::Init(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Lock(args) => args.queue(),
@@ -903,6 +912,8 @@ impl Command for Area {
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
             Area::Page(args) => checked.hand(ctx, args),
+            // `Cli::run` makes the company before anything is read.
+            Area::Init(args) => Ok(args.run()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),

@@ -91,6 +91,9 @@ use crate::{
 
 mod git;
 mod push_stop;
+mod tools;
+
+pub use tools::Tools;
 
 use git::GitArgs;
 
@@ -211,23 +214,53 @@ impl Checkout {
         self.0.join("bin").join("builds")
     }
 
-    /// The line that puts this checkout's `bin/shims`, and its `bin/builds` where it has one, first on PATH, each
-    /// single-quoted for the shell.
-    pub fn export(&self) -> Vec<u8> {
+    /// The line that puts this checkout's `bin/shims`, its `bin/builds` where it has one, and the folder of links of
+    /// `tools` first on PATH, and takes the folders `tools` hides off it; each path single-quoted for the shell. Claude
+    /// Code sources it before each Bash command, and again from each later start's file, so it leaves a PATH that
+    /// already begins with them as it is.
+    pub fn export(&self, tools: &Tools) -> Vec<u8> {
         let builds = Some(self.builds()).filter(|builds| builds.is_dir());
-        let mut line = b"export PATH=".to_vec();
-        for folder in iter::once(self.shims()).chain(builds) {
-            line.push(b'\'');
-            for &byte in folder.as_os_str().as_bytes() {
-                match byte {
-                    b'\'' => line.extend_from_slice(b"'\\''"),
-                    byte => line.push(byte),
-                }
-            }
-            line.extend_from_slice(b"':");
+        let mut first = Vec::new();
+        for folder in iter::once(self.shims())
+            .chain(builds)
+            .chain(iter::once(tools.folder.clone()))
+        {
+            first.extend_from_slice(&folder.quoted());
+            first.push(b':');
         }
-        line.extend_from_slice(b"\"$PATH\"\n");
+        let [cargo, foundry] = &tools.hidden;
+        let mut line = b"case \":$PATH:\" in :".to_vec();
+        line.extend_from_slice(&first);
+        line.extend_from_slice(
+            b"*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v ORS=: -v a=",
+        );
+        line.extend_from_slice(&cargo.quoted());
+        line.extend_from_slice(b" -v b=");
+        line.extend_from_slice(&foundry.quoted());
+        line.extend_from_slice(b" '$0 != a && $0 != b'); export PATH=");
+        line.extend_from_slice(&first);
+        line.extend_from_slice(b"\"${PATH%:}\" ;; esac\n");
         line
+    }
+}
+
+/// A path as the shell reads it.
+trait Quoted {
+    /// It single-quoted.
+    fn quoted(&self) -> Vec<u8>;
+}
+
+impl Quoted for Path {
+    fn quoted(&self) -> Vec<u8> {
+        let mut quoted = vec![b'\''];
+        for &byte in self.as_os_str().as_bytes() {
+            match byte {
+                b'\'' => quoted.extend_from_slice(b"'\\''"),
+                byte => quoted.push(byte),
+            }
+        }
+        quoted.push(b'\'');
+        quoted
     }
 }
 
@@ -547,6 +580,7 @@ impl RealGh<'_> {
         }
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let mut unbuilt = None;
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(
@@ -564,12 +598,11 @@ impl RealGh<'_> {
                     )));
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
-                    return Ok(Some(format!(
+                    unbuilt = Some(format!(
                         "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
-                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
-                         once the build gives them nothing to look at",
+                         its way",
                         own.reference
-                    )));
+                    ));
                 }
                 let tip = Tip {
                     branch: own.head_branch,
@@ -593,9 +626,19 @@ impl RealGh<'_> {
             text: text.to_owned(),
             tip,
             draft: opening.kind == OpeningKind::Drafted,
+            unbuilt: unbuilt.is_some(),
         };
-        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
-        Ok(crowded)
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED);
+        // What is not built stays a draft, also by a daemon that knows no such change or does not answer.
+        match unbuilt {
+            Some(unbuilt) => Ok(Some(match crowded {
+                Ok(Some(line)) => format!("{unbuilt}. {line}"),
+                Ok(None) | Err(_) => {
+                    format!("{unbuilt}. Send the command again once it is built")
+                }
+            })),
+            None => Ok(crowded?),
+        }
     }
 
     /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder

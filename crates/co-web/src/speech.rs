@@ -37,6 +37,7 @@ use std::{
 };
 
 use co_core::{
+    StartsAlone as _,
     Whole as _,
     attached::Sum,
 };
@@ -236,7 +237,7 @@ impl Recording {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn();
+            .start_alone();
         let mut child = started?;
         let (sound, pieces) = mpsc::sync_channel::<Vec<u8>>(QUEUED);
         if let Some(mut input) = child.stdin.take() {

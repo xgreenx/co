@@ -43,6 +43,7 @@ use co_core::{
     AsSeen as _,
     Repo,
     Sha,
+    StartsAlone as _,
     Whole as _,
     daemon::{
         RESTART,
@@ -436,7 +437,7 @@ impl Reach {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null());
-                let mut child = command.spawn()?;
+                let mut child = command.start_alone()?;
                 let (Some(input), Some(output)) =
                     (child.stdin.take(), child.stdout.take())
                 else {

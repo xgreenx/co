@@ -23,11 +23,11 @@ use co_core::{
     Refusal,
     Sha,
     Verdict,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         Since,
         TRUNK,
         app,
@@ -182,7 +182,7 @@ impl Shop<'_> {
             checks: Vec::new(),
             clean,
             pushed: None,
-            approval: done(&OWNER_LOGIN),
+            approval: done(OWNER_LOGIN),
             merge: done("acme[bot]"),
             lands: false,
             keeps: false,
@@ -209,7 +209,7 @@ impl Shop<'_> {
             own: true,
             by_itself: false,
             pushes: vec![
-                push(PushKind::Moved, Login::from(&*OWNER_LOGIN), OLD, HEAD),
+                push(PushKind::Moved, Login::from(OWNER_LOGIN), OLD, HEAD),
                 push(PushKind::BranchCreation, app(), &"0".repeat(40), OLD),
             ],
             required: vec![RequiredRun {
@@ -623,7 +623,7 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
 /// Break: approve what somebody outside opened.
 #[test]
 fn a_request_the_app_did_not_open_is_not_approved() -> Outcome {
-    for opener in [Login::from("bo"), Login::from(&*OWNER_LOGIN)] {
+    for opener in [Login::from("bo"), Login::from(OWNER_LOGIN)] {
         let mut shop = Shop::open()?;
         shop.github
             .ci
