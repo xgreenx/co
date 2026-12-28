@@ -422,25 +422,32 @@ struct Refusing(HashSet<Id>);
 impl Refusing {
     /// Those of `functions`. One that only calls itself refuses nothing.
     fn among(functions: &[&Function], limits: &Limits<'_>) -> Result<Refusing, NoPart> {
-        let mut refusing = Refusing::default();
-        let mut open: Vec<(Id, &Block)> = functions
-            .iter()
-            .filter_map(|function| Some((function.id, function.body.as_ref()?)))
-            .collect();
-        loop {
-            limits.hold(0)?;
-            let known = refusing.0.len();
-            open.retain(|(id, body)| {
-                let ends = refusing.all_end(&body.statements) == Some(true);
-                if ends {
-                    refusing.0.insert(*id);
-                }
-                !ends
-            });
-            if refusing.0.len() == known {
-                return Ok(refusing);
+        let bodies = functions.iter();
+        let bodies =
+            bodies.filter_map(|function| Some((function.id, function.body.as_ref()?)));
+        let bodies: HashMap<Id, &Block> = bodies.collect();
+        let mut callers: HashMap<Id, Vec<Id>> = HashMap::new();
+        for (id, body) in &bodies {
+            for statement in &body.statements {
+                statement.calls(&mut |called| {
+                    callers.entry(called).or_default().push(*id);
+                });
             }
         }
+        let mut refusing = Refusing::default();
+        // After the first round only who calls one that was just found is asked again.
+        let mut open: HashSet<Id> = bodies.keys().copied().collect();
+        while !open.is_empty() {
+            limits.hold(0)?;
+            open.retain(|id| {
+                let body = bodies.get(id).filter(|_| !refusing.0.contains(id));
+                body.is_some_and(|body| refusing.all_end(&body.statements) == Some(true))
+            });
+            refusing.0.extend(&open);
+            let found = open.iter().filter_map(|id| callers.get(id));
+            open = found.flatten().copied().collect();
+        }
+        Ok(refusing)
     }
 
     /// Whether what `call` calls never comes back.
@@ -734,6 +741,35 @@ impl InProject for str {
 }
 
 impl Statement {
+    /// Tells `hear` which function each statement in it calls, where that may end it.
+    fn calls(&self, hear: &mut impl FnMut(Id)) {
+        match self {
+            Statement::Expression {
+                expression: Expression::FunctionCall(call),
+            } => {
+                if let Some(called) = call.expression.names() {
+                    hear(called);
+                }
+            }
+            Statement::Block(block) | Statement::UncheckedBlock(block) => {
+                for statement in &block.statements {
+                    statement.calls(hear);
+                }
+            }
+            Statement::If {
+                true_body,
+                false_body,
+                ..
+            } => {
+                true_body.calls(hear);
+                if let Some(other) = false_body {
+                    other.calls(hear);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Whether it is a call of a function by its bare name, with nothing but names given to it.
     fn only_calls(&self) -> bool {
         let is_name = |part: &Expression| matches!(part, Expression::Identifier { .. });
