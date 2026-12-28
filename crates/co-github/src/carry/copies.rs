@@ -17,7 +17,6 @@ use std::{
 };
 
 use co_core::{
-    FileStamp,
     Repo,
     Sha,
     Whole as _,
@@ -138,14 +137,13 @@ pub struct Copies {
     fetch: Duration,
     /// When a fetch of each repository last ran out of its time.
     late: Mutex<HashMap<Repo, Instant>>,
-    /// Each compare with its lines.
+    /// Each compare with its lines, by the commit where its two part and the head: a head is compared with many bases, and
+    /// what it changes is told by where it left them.
     compares: Mutex<Compares>,
     /// Whoever makes one that is not kept; begun only by who reads in the copy already, else two wait for each other.
     comparing: Turns,
     /// The same on disk, for the next start.
     files: ToldFiles,
-    /// When the copy was made that held both commits of a compare: they stay in it until it is made anew.
-    held: Mutex<LruCache<Pair, FileStamp>>,
     /// Each without them.
     lists: Kept<Arc<Compare>>,
     /// Whether the first holds the second.
@@ -167,7 +165,6 @@ impl Copies {
             compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
             comparing: Turns::default(),
             files: ToldFiles::new(),
-            held: Mutex::new(LruCache::new(KEPT)),
             lists: Kept::new(),
             holds: Kept::new(),
             commits: Kept::new(),
@@ -225,36 +222,39 @@ impl Copies {
         })
     }
 
-    /// The compare of `pair` in `copy`, that of `repo`; none where it lacks one of the two. git starts only for a pair that
-    /// is not kept, or that this copy was not seen to hold since it was made; of several who ask at once, one starts it.
+    /// The compare of `pair` in `copy`, that of `repo`; none where it lacks one of the two. git tells where the two part
+    /// unless this copy did since it was made, and compares only what is not kept; of several who ask at once, one starts it.
     fn compared_in(
         &self,
         copy: &Mirror<'_>,
         repo: &Repo,
         (base, head): (&Sha, &Sha),
     ) -> Result<Option<Arc<Compare>>> {
-        let pair = (repo.clone(), base.clone(), head.clone());
-        let made = copy.made_at()?;
-        let held = || {
-            let held = made.is_some() && self.held.enter().get(&pair) == made.as_ref();
-            held.then(|| self.kept(repo, (base, head))).flatten()
+        let Some(start) = copy.shared(base, head)? else {
+            return Ok(None);
         };
-        if let Some(kept) = held() {
+        let since = (repo.clone(), start.clone(), head.clone());
+        let kept = || self.compares.enter().get(&since)?.ok();
+        if let Some(kept) = kept() {
             return Ok(Some(kept));
         }
-        self.comparing.with(&pair, || {
-            if let Some(kept) = held() {
+        self.comparing.with(&since, || {
+            if let Some(kept) = kept() {
                 return Ok(Some(kept));
+            }
+            if let Some(filed) = self.filed(copy, repo, (&start, head))? {
+                return Ok(Some(filed));
             }
             let Some(told) = copy.compare(base, head)?.map(Arc::new) else {
                 return Ok(None);
             };
-            if let Some(made) = made {
-                self.held.enter().put(pair.clone(), made);
-            }
             let kept = Ok(Arc::clone(&told));
-            self.compares.enter().put(pair.clone(), kept);
+            self.compares.enter().put(since.clone(), kept);
+            // After a start it is not known where a head left a base, so the compare is found by either commit.
             self.files.keep(copy.git_dir(), repo, (base, head), &told);
+            if start != *base {
+                self.files.keep(copy.git_dir(), repo, (&start, head), &told);
+            }
             Ok(Some(told))
         })
     }
@@ -269,17 +269,25 @@ impl Copies {
         if !copy.whole()? {
             return Ok(None);
         }
-        let filed = self.files.read(copy.git_dir(), repo, (base, head));
-        Ok(filed.map(Arc::new).inspect(|told| {
-            let pair = (repo.clone(), base.clone(), head.clone());
-            self.compares.enter().put(pair, Ok(Arc::clone(told)));
-        }))
+        let Some(told) = self.files.read(copy.git_dir(), repo, (base, head)) else {
+            return Ok(None);
+        };
+        let start = told.start(repo, (base, head))?;
+        let told = Arc::new(told);
+        let forks = &self.mirrors.forks;
+        if forks.of(repo, (base, head)).is_none() {
+            forks.keep(repo, (base, head), (&start, None));
+        }
+        let since = (repo.clone(), start, head.clone());
+        self.compares.enter().put(since, Ok(Arc::clone(&told)));
+        Ok(Some(told))
     }
 
-    /// The compare that is kept of `pair` in `repo`.
+    /// The compare that is kept of `pair` in `repo`; none too where it is not known where the two part.
     fn kept(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Option<Arc<Compare>> {
-        let pair = (repo.clone(), base.clone(), head.clone());
-        self.compares.enter().get(&pair)?.ok()
+        let start = self.mirrors.forks.of(repo, (base, head))?;
+        let since = (repo.clone(), start, head.clone());
+        self.compares.enter().get(&since)?.ok()
     }
 
     /// What `read` makes of the copy of `repo`, by its git folder, the commit that the two of `pair` share and what the
@@ -294,10 +302,7 @@ impl Copies {
             let Some(compare) = self.compared_in(copy, repo, (base, head))? else {
                 return Ok(None);
             };
-            let start = compare.merge_base.parse().map_err(|_| GitHubError::Shape {
-                what: format!("the copy of {repo} for {base} and {head}"),
-                answer: format!("{} is no commit", compare.merge_base),
-            })?;
+            let start = compare.start(repo, (base, head))?;
             Ok(Some(read(copy.git_dir(), &start, &compare)))
         })
     }
@@ -363,6 +368,16 @@ impl Copies {
             _ => self.late.enter().remove(repo),
         };
         fetched
+    }
+}
+
+impl Compare {
+    /// The commit where the two of `pair` in `repo` part, whose compare this is.
+    fn start(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
+        self.merge_base.parse().map_err(|_| GitHubError::Shape {
+            what: format!("the copy of {repo} for {base} and {head}"),
+            answer: format!("{} is no commit", self.merge_base),
+        })
     }
 }
 

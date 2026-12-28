@@ -1095,6 +1095,44 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
     assert_eq!(read().expect("it is kept"), (first, false));
 }
 
+/// A head compared with two bases that it left at one commit is compared once, whether its first compare was made or read
+/// from disk. Breaks: keep a compare by the base asked for, in memory or on disk; or don't keep where the two part of one
+/// that disk tells.
+#[test]
+fn two_bases_that_a_head_left_at_one_commit_share_its_compare() {
+    let shelf = Shelf::open();
+    let [start, head, _] = shelf.two_changes();
+    let origin = shelf.origin();
+    origin.run(&["checkout", "-q", "-B", "main-goes-on", start.as_str()]);
+    let bases = ["b.txt", "c.txt"].map(|file| {
+        shelf.write(file, "one\n");
+        shelf.commit(file)
+    });
+    let name = repo(REPO);
+    let copies = shelf.copies();
+    let first = copies.compared(&name, (&bases[0], &head));
+    let first = first.expect("git tells it");
+    assert_eq!(first.merge_base, start.as_str());
+    copies
+        .fork(&name, (&bases[1], &head))
+        .expect("the copy brings the other base");
+
+    let (programs, second) = started(|| copies.compared(&name, (&bases[1], &head)));
+    assert_eq!((programs, second.expect("it is kept")), (0, first.clone()));
+
+    let copies = shelf.copies();
+    let ask = |base| copies.compared(&name, (base, &head));
+    let (programs, second) = started(|| ask(&bases[1]));
+    assert_eq!(second.expect("disk tells it"), first);
+    assert_eq!(programs, 2, "git tells its version and where the two part");
+
+    let copies = shelf.copies();
+    let ask = || copies.compared(&name, (&bases[0], &head));
+    assert_eq!(ask().expect("disk tells it"), first);
+    shelf.gone();
+    assert_eq!(ask().expect("it is kept"), first);
+}
+
 impl Shelf {
     /// The files of the kept compares.
     fn filed(&self) -> Vec<PathBuf> {
@@ -1133,7 +1171,7 @@ fn a_new_start_compares_nothing_again() {
     let reading = || copies.reading(&name, (&before, &after), |_, _, _| ());
     let (programs, read) = started(reading);
     read.expect("git tells it");
-    assert!(programs > 1, "git shows the commits");
+    assert_eq!(programs, 1, "git shows the commits");
 }
 
 /// Compares made at once in a copy that keeps none of this git are all kept, and those of something else go. Each round is
