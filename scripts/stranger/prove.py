@@ -5,8 +5,9 @@
 
 The program and all it starts run under `sandbox.sb`, with a new home, no network, no `gh` and nothing of the user's own
 home. `co start` alone runs outside, since it refuses whom a sandbox holds; the member that it becomes is inside. Two
-members do the work: a developer takes the first task's row, commits, opens the change and merges it, a reviewer gives the verdict. The developer's
-own verdict must not count. It prints how long each step took, in the summary of a GitHub job too.
+members do the work: a developer takes the first task's row, commits, opens the change and merges it, a reviewer gives
+the verdict. The developer's own verdict must not count. It prints how long each step took, in the summary of a GitHub job
+too.
 
 co keeps its state below the home that the user database names, so the user may have no company yet.
 """
