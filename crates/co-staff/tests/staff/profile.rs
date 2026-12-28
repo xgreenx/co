@@ -73,6 +73,7 @@ fn a_company_takes_a_tool_back_and_adds_one() {
     };
     let shipped = WakeServers::default();
     let mut expected = shipped.unused_tools();
+    assert!(expected.contains(&"Skill"), "{expected:?}");
     expected.retain(|tool| *tool != "Skill");
     expected.push("WebSearch");
 
