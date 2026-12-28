@@ -42,6 +42,8 @@ const KEPT: [&str; 3] = [
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 /// The first that is told below which folder it reads.
 const TOLD_WHERE: Version = Version([0, 6, 9]);
+/// The first that knows the word of a block as `block.prevrandao`.
+const RENAMED_WORD: Version = Version([0, 8, 18]);
 /// The output that holds a file's syntax tree.
 const TREE: &str = "ast";
 
@@ -116,6 +118,11 @@ impl Version {
     /// Whether it is of an older line, which may read what a newer one refuses: 0.7.6 beside 0.8.0.
     pub(crate) fn is_older_line(self, than: Version) -> bool {
         self.0[..2] < than.0[..2]
+    }
+
+    /// Whether it knows the word of a block as `block.difficulty` alone.
+    pub(crate) fn is_before_prevrandao(self) -> bool {
+        self < RENAMED_WORD
     }
 
     /// The oldest version that each part of `bounds` names as one it holds.

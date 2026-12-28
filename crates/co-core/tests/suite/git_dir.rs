@@ -17,6 +17,7 @@ use co_core::{
     Done,
     GitDir,
     NamedBy,
+    Origin,
     RunError,
 };
 use co_fixtures::{
@@ -186,6 +187,22 @@ fn a_clone_is_of_the_repository_that_its_origin_leads_to() -> Outcome {
     main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
     copy.run(&["remote", "set-url", "origin", "https://github.com/ada/shop"]);
     assert!(is_one(&copy)?);
+    Ok(())
+}
+
+/// Breaks: take a clone of another host for one without an origin; or one of GitHub for any other.
+#[test]
+fn a_clone_tells_whether_its_origin_is_on_github() -> Outcome {
+    let clone = Clone::open()?;
+    let main = clone.main();
+    let git = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(git.origin_at(), None);
+    main.run(&["remote", "add", "origin", "git@gitlab.com:ada/shop.git"]);
+    assert_eq!(git.origin_at(), Some(Origin::Elsewhere));
+    assert_eq!(git.github_origin(), None);
+    main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
+    let shop = "ada/shop".parse()?;
+    assert_eq!(git.origin_at(), Some(Origin::GitHub(shop)));
     Ok(())
 }
 

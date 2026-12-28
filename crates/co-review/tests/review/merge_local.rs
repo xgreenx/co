@@ -331,6 +331,21 @@ fn a_reviewed_change_goes_into_the_main_branch_and_ends() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave out that an origin did not get the merge; or say so of a repository without one.
+#[test]
+fn a_merge_names_the_checkout_whose_origin_did_not_get_it() -> Outcome {
+    let shop = Shop::open()?;
+    let merged = shop.merges("team-lead", shop.reviewed()?)?;
+    assert_eq!(merged.unpushed, None);
+
+    let shop = Shop::open()?;
+    let origin = "https://s3same@gitlab.com/lin/shop.git";
+    shop.git(&["remote", "add", "origin", origin]);
+    let merged = shop.merges("team-lead", shop.reviewed()?)?;
+    assert_eq!(merged.unpushed, Some(shop.folder().canonicalize()?));
+    Ok(())
+}
+
 /// Breaks: merge the branch as it stands, in place of the commit that was approved.
 #[test]
 fn a_commit_after_the_last_verdict_stays_out() -> Outcome {

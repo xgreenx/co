@@ -76,6 +76,15 @@ impl Address {
     }
 }
 
+/// Where the remote `origin` of a checkout is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// This repository on GitHub.
+    GitHub(Repo),
+    /// Another host, a folder, or an address that does not read as one of GitHub.
+    Elsewhere,
+}
+
 impl GitDir {
     /// The git folders of the checkout holding `path`, found as git finds them: the nearest `.git` up from it, then a
     /// linked work tree's `gitdir:` line and its `commondir`. None for a layout these files do not answer, such as a
@@ -168,6 +177,12 @@ impl GitDir {
     /// The GitHub repository the remote `origin` names in the shared `config`; none without one, or of another host.
     pub fn github_origin(&self) -> Option<Repo> {
         self.origin_address()?.github()
+    }
+
+    /// Where the remote `origin` is; none without one.
+    pub fn origin_at(&self) -> Option<Origin> {
+        let address = self.origin_address()?;
+        Some(address.github().map_or(Origin::Elsewhere, Origin::GitHub))
     }
 
     /// Where the shared `config` says that the remote `origin` is; none without one.

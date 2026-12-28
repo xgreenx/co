@@ -18,6 +18,7 @@ use co_core::{
     CommandRunner as _,
     Env,
     GateName,
+    GitDir,
     Group,
     Home,
     MANAGER,
@@ -124,6 +125,9 @@ pub struct LocalMerge {
     pub settings: Option<String>,
     /// Its branch, where that has commits which no reviewer read and which stay out.
     pub ahead: Option<String>,
+    /// Its checkout, where that has an `origin`: this merge pushes nothing there.
+    #[serde(default)]
+    pub unpushed: Option<PathBuf>,
 }
 
 /// What a merge asks beside the store and git.
@@ -333,6 +337,9 @@ impl Company<'_> {
                 unasked,
                 settings,
                 ahead: ahead.then(|| opened.branch.clone()),
+                unpushed: GitDir::of(&place.folder(local.home))
+                    .filter(|git| git.origin_at().is_some())
+                    .map(|git| git.checkout().to_owned()),
             },
         })
     }

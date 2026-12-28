@@ -315,6 +315,8 @@ impl Alone {
         fs::write(&gate, &wider)?;
         fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
         fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+        let origin = "https://s3same@gitlab.com/ada/company.git";
+        git(&self.main, &["config", "remote.origin.url", origin]);
         let before = self.head();
 
         // A daemon reads the settings of the checkout as it starts.
@@ -350,12 +352,21 @@ impl Alone {
         assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
         assert_eq!(self.head(), mended);
         assert_eq!(fs::read_to_string(&edited)?, wider);
+        let push = format!(" push origin {}`", self.trunk);
+        assert!(
+            merged.out.contains("Nothing was pushed to its origin")
+                && merged.out.contains(&push)
+                && !merged.out.contains("s3same"),
+            "{}",
+            merged.out
+        );
         Ok(())
     }
 }
 
 /// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
-/// refuses; or leave a change to the lints' next pass, a minute away, as it is opened and as it is mended.
+/// refuses; leave a change to the lints' next pass, a minute away, as it is opened and as it is mended; or merge without a
+/// word that its origin got nothing.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     Alone::open("main")?.merges_by_its_main_branch()
