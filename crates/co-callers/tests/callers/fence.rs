@@ -1445,3 +1445,13 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
     assert!(index.contains("nobody uses `spare`"), "{index}");
     Ok(())
 }
+
+/// Break: take a manifest that asks for a nightly for a package that nobody can have.
+#[test]
+fn a_manifest_of_others_that_asks_for_a_nightly_is_read() -> Outcome {
+    let manifest = "cargo-features = [\"profile-rustflags\"]\n\n[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\n";
+    let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
+    project.compiled(Bounds::default())??;
+    Ok(())
+}
