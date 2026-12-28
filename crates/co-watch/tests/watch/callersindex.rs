@@ -740,6 +740,43 @@ fn a_head_that_changes_no_code_is_not_compiled() {
     }
 }
 
+/// The paths of the head are more than are read of a change. Break: take that for a head that touches no code.
+#[test]
+fn a_head_whose_changes_git_does_not_tell_is_compiled() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let blob = origin.run(&["hash-object", "-w", "src/lib.rs"]);
+    let blob = blob.as_bytes().chunks(2).map(|two| {
+        let two = str::from_utf8(two).expect("letters");
+        u8::from_str_radix(two, 16).expect("a byte")
+    });
+    let path = "a".repeat(17 << 20);
+    let tree: Vec<u8> = format!("100644 {path}\0")
+        .into_bytes()
+        .into_iter()
+        .chain(blob)
+        .collect();
+    fs::write(origin.join(".git/long"), tree).expect("written");
+    let tree = origin.run(&[
+        "hash-object",
+        "-w",
+        "--literally",
+        "-t",
+        "tree",
+        ".git/long",
+    ]);
+    let head = origin.run(&["commit-tree", &tree, "-p", "trunk", "-m", "long"]);
+    origin.run(&["update-ref", "refs/pull/7/head", &head]);
+
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    let request = desk.request(&head.parse().expect("a commit"));
+    duty.reviewed = Arc::new(Open(vec![request]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let asked = desk.compiler.asked();
+    assert!(asked.iter().any(|(_, commit)| *commit == head), "{asked:?}");
+}
+
 /// Breaks: compile main for a text or for the version of a dependency; leave it alone for good, and a request with code has
 /// nothing to be compared with; or leave it alone though code changed before the last commit.
 #[test]
