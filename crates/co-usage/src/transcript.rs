@@ -20,6 +20,7 @@ use crate::{
         object,
     },
     mail::MessageNumber,
+    prices::Prices,
     refs::{
         COMMAND,
         Carried,
@@ -208,12 +209,13 @@ impl Record<'_> {
     }
 
     /// Adds an assistant record to `turn`: its request's tokens under the request's id, and its tool calls.
-    fn add_to(&self, turn: &mut Turn, content: &Content<'_>) {
+    fn add_to(&self, turn: &mut Turn, content: &Content<'_>, prices: &Prices) {
         let Some(message) = &self.message else {
             return;
         };
         if let Some(usage) = &message.usage {
-            let tokens = usage.tokens(message.model.as_deref().unwrap_or_default());
+            let tokens =
+                usage.tokens(prices, message.model.as_deref().unwrap_or_default());
             match self.request.as_deref().or(message.id.as_deref()) {
                 Some(id) => turn.request(id.to_owned(), tokens),
                 None => turn.bill(tokens),
@@ -256,7 +258,7 @@ pub struct SessionGrowth {
 impl SessionRead {
     /// Adds one line of the transcript: a prompt starts a turn, the rest extend the last; a line that is no record
     /// counts nothing.
-    pub fn take(&mut self, line: &[u8], grown: &mut SessionGrowth) {
+    pub fn take(&mut self, line: &[u8], prices: &Prices, grown: &mut SessionGrowth) {
         let Some(record) = object::<Record<'_>>(line) else {
             return;
         };
@@ -265,7 +267,7 @@ impl SessionRead {
         if record.sidechain == Some(true) {
             return;
         }
-        self.extend(&record, &content, grown);
+        self.extend(&record, &content, prices, grown);
         // A prompt starts its turn before the messages it carries are that turn's.
         let brought = record.brought(&content);
         for message in Carried::all(&brought) {
@@ -281,6 +283,7 @@ impl SessionRead {
         &mut self,
         record: &Record<'_>,
         content: &Content<'_>,
+        prices: &Prices,
         grown: &mut SessionGrowth,
     ) {
         let at = record.at();
@@ -309,7 +312,7 @@ impl SessionRead {
         // The turn runs until the last record before the next prompt: requests, tool results, commands.
         turn.reach(at);
         if record.is("assistant") {
-            record.add_to(turn, content);
+            record.add_to(turn, content, prices);
         } else if record.is("user") {
             for block in content
                 .blocks()
@@ -431,7 +434,7 @@ pub struct AgentRead {
 
 impl AgentRead {
     /// Adds one line of the transcript; a line that is no record counts nothing.
-    pub fn take(&mut self, line: &[u8]) {
+    pub fn take(&mut self, line: &[u8], prices: &Prices) {
         let Some(record) = object::<Record<'_>>(line) else {
             return;
         };
@@ -451,7 +454,7 @@ impl AgentRead {
                 }
             }
         } else if record.is("assistant") {
-            record.add_to(&mut self.turn, &content);
+            record.add_to(&mut self.turn, &content, prices);
         }
     }
 

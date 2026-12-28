@@ -254,17 +254,21 @@ fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {
 }
 
 /// The files with a part of their own, each read by the daemon where the App has a file.
-const PARTS: [&str; 9] = [
+const PARTS: [&str; 10] = [
     "alerts.toml",
     "budget.toml",
     "checks.toml",
     "deploys.toml",
     "issues.toml",
+    "prices.toml",
     "reader.toml",
     "reviews.toml",
     "runs.toml",
     "second-look.toml",
 ];
+
+/// What a model of the company's costs.
+const PRICE: &str = "[model.a-model]\npage = \"anthropic\"\ncard = { input = 1.0, write_5m = 1.25, write_1h = 2.0, read = 0.1, output = 5.0 }\n";
 
 /// The files that hold, among other things, what the process is built on.
 const BUILT_ON: [&str; 5] = [
@@ -296,6 +300,7 @@ fn each_part_goes_by_its_file_as_the_daemon_runs() -> Outcome {
             // The sample's say nothing.
             "budget.toml" => "accounts = \"budget.json\"\n".to_owned(),
             "checks.toml" => "[room]\nupdate_gb = 3\n".to_owned(),
+            "prices.toml" => PRICE.to_owned(),
             _ => compiled(name)?,
         };
         let (app, reader) = (compiled("app.toml")?, compiled("reader.toml")?);

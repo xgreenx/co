@@ -143,6 +143,25 @@ fn what_is_ready_stands_against_who_is_free_for_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a member whose only row waits for its run out of who is free; or count one whose run names no row, which
+/// `co take` refuses too.
+#[test]
+fn a_member_whose_row_waits_is_free_for_what_is_ready() -> Outcome {
+    let desk = Desk::staffed()?;
+    let rows = [
+        ("Mix", OWN, "1", "a.rs", "any"),
+        ("Oven", FREE, "5", "b.rs", "any"),
+    ];
+    desk.runs_for("dev-a", Some("Mix"))?;
+    assert_eq!(
+        desk.split(&rows)?.ready["developer"].members,
+        ["dev-a", "dev-b"]
+    );
+    desk.runs_for("dev-a", None)?;
+    assert_eq!(desk.split(&rows)?.ready["developer"].members, ["dev-b"]);
+    Ok(())
+}
+
 /// Break: leave out the check for a count that says nothing, and a small plan reads five lines; or name each of many files.
 #[test]
 fn each_count_that_says_something_has_its_line() -> Outcome {

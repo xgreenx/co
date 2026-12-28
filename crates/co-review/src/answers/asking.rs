@@ -19,6 +19,7 @@ use co_callers::{
 };
 use co_core::{
     At,
+    CompanyRoles,
     DEVELOPER,
     Decision,
     Group,
@@ -132,15 +133,20 @@ pub struct ToldAuthor {
     pub left: BTreeSet<StillAsks>,
 }
 
-/// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
-/// auditor where one group is the auditor's alone, else a developer.
-fn judge_of(groups: &[Group]) -> &'static str {
+/// The one role of a company with `roles` that judges the answers about calls where a merge needs a review of each of
+/// `groups`: the security auditor where one group is the auditor's alone, else a developer, or who has that role's duties
+/// where the company has none.
+fn judge_of(groups: &[Group], roles: &CompanyRoles) -> &'static str {
     let auditors = |group: &Group| {
         !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR)
     };
-    match groups.iter().any(auditors) {
+    let judge = match groups.iter().any(auditors) {
         true => SECURITY_AUDITOR,
         false => DEVELOPER,
+    };
+    match roles.gives(&[judge.to_owned()]) {
+        true => judge,
+        false => roles.holder(judge),
     }
 }
 
@@ -856,7 +862,7 @@ impl Company<'_, Store> {
                 .into()),
             };
         }
-        let judge = judge_of(&live.required);
+        let judge = judge_of(&live.required, &self.config.roles);
         let points_judge = task
             .point_judge(pr, &live.required, &self.gone()?)
             .unwrap_or(judge);

@@ -31,6 +31,7 @@ use crate::{
     contracts::{
         Laid,
         code::Declared,
+        solc::Version,
         tree::{
             Id,
             Node,
@@ -58,6 +59,8 @@ pub(crate) struct Said {
     pub(crate) read: BTreeSet<String>,
     pub(crate) places: Vec<Place>,
     pub(crate) guards: Vec<Guard>,
+    /// The files of `read` that read the word of their block.
+    pub(crate) read_word: BTreeSet<String>,
 }
 
 impl Said {
@@ -67,22 +70,34 @@ impl Said {
             read,
             mut places,
             mut guards,
+            read_word,
         } = more;
         if !self.read.is_disjoint(&read) {
             let of = |one: &Place| (one.file.clone(), one.line, one.lint.clone());
             let told: HashSet<_> = self.places.iter().map(of).collect();
             places.retain(|one| !told.contains(&of(one)));
-            guards.retain(|one| !self.guards.contains(one));
+            guards.retain(|one| {
+                let mut known = self.guards.iter_mut();
+                let same = known.find(|known| known.is_of(one));
+                // What the older compiler knows both read.
+                same.map(|known| known.word = known.word.max(one.word))
+                    .is_none()
+            });
         }
         self.read.extend(read);
         self.places.extend(places);
         self.guards.extend(guards);
+        self.read_word.extend(read_word);
     }
 }
 
 impl From<Said> for Lints {
     fn from(said: Said) -> Lints {
-        Lints::of_contracts(Places::of(said.places, said.read), said.guards)
+        Lints::of_contracts(
+            Places::of(said.places, said.read),
+            said.guards,
+            said.read_word,
+        )
     }
 }
 
@@ -138,8 +153,12 @@ impl<'l, 't> Look<'l, 't> {
         }
     }
 
-    /// What the lints find; the calls are followed through `units`.
-    pub(crate) fn tell(&self, units: &BTreeMap<String, Unit>) -> Result<Said, NoPart> {
+    /// What the lints find; the calls are followed through `units`, which the compiler of `version` made.
+    pub(crate) fn tell(
+        &self,
+        units: &BTreeMap<String, Unit>,
+        version: Version,
+    ) -> Result<Said, NoPart> {
         let places = [
             self.followed(units)?,
             self.unused()?,
@@ -151,14 +170,18 @@ impl<'l, 't> Look<'l, 't> {
         ];
         let project = self.laid.project;
         let read = project.own.iter();
+        let read_word = self.own().filter(|(_, node)| node.reads_word());
         Ok(Said {
+            read_word: read_word
+                .map(|(path, _)| format!("{}{path}", project.folder))
+                .collect(),
             read: read
                 .map(|path| format!("{}{path}", project.folder))
                 .collect(),
             places: places.into_iter().flatten().collect(),
             // Forge tries them by the project's tests.
             guards: match project.has_settings {
-                true => Guard::all(project, units, &self.laid.code.limits)?,
+                true => Guard::all(project, units, version, &self.laid.code.limits)?,
                 false => Vec::new(),
             },
         })

@@ -478,7 +478,7 @@ impl Checkout {
     }
 
     /// Whether it holds each of `commits`, asked once for all.
-    fn holds_all(&self, commits: &[&Sha]) -> bool {
+    pub fn holds_all(&self, commits: &[&Sha]) -> bool {
         let named: Vec<String> = commits
             .iter()
             .map(|commit| format!("{commit}^{{commit}}"))
@@ -516,7 +516,7 @@ impl Checkout {
 
     /// Whether it is a clone of `repo`, by its origin.
     fn is_of(&self, repo: &Repo) -> bool {
-        let origin = GitDir::of(&self.path).and_then(|git| git.origin());
+        let origin = GitDir::of(&self.path).and_then(|git| git.github_origin());
         origin.as_ref() == Some(repo)
     }
 

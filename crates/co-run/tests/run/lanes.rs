@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     Build,
+    Home,
     Repo,
 };
 use co_fixtures::github::Repo as _;
@@ -313,7 +314,7 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
         assert!(!lanes.leaves(&bound), "{bound:?}");
     }
     fs::write(clone.join("tested"), "edited since\n").expect("an edit");
-    let files = Files::of(&clone).expect("the files");
+    let files = Files::of(&clone, &Home::at("/nowhere")).expect("the files");
     let edited = What {
         tree: Some(files.tree),
         ..engine

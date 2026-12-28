@@ -14,7 +14,6 @@ mod work;
 pub use catalog::{
     Catalog,
     CatalogError,
-    MODELS,
     Pin,
     Position,
     Read,

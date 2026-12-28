@@ -118,7 +118,7 @@ pub enum BuildError {
     #[error(transparent)]
     Git(#[from] RunError),
     /// The entry points do not read.
-    #[error("`{RULES}` does not read: {0}")]
+    #[error("`{RULES}` does not read: {}: {}", .0.to_string().lines().next().unwrap_or_default(), .0.message())]
     Rules(#[from] TomlError),
     /// They are not held at once.
     #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]

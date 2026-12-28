@@ -349,6 +349,9 @@ pub enum StopKind {
     ToRead,
     /// Whoever merges reads which checks failed or still run.
     Checks,
+    /// A check failed or still runs that no rule requires, and each that one requires passed. `co pr merge` tells it and
+    /// merges.
+    Beside,
 }
 
 impl StopKind {
@@ -380,7 +383,8 @@ impl StopKind {
             | StopKind::Approval
             | StopKind::Run
             | StopKind::ToRead
-            | StopKind::Checks => false,
+            | StopKind::Checks
+            | StopKind::Beside => false,
         }
     }
 
@@ -394,6 +398,7 @@ impl StopKind {
                 | StopKind::Run
                 | StopKind::ToRead
                 | StopKind::Checks
+                | StopKind::Beside
         )
     }
 }
@@ -464,7 +469,8 @@ pub struct Mergeable<'a> {
     method: MergeMethod,
     /// The branch it goes into, as its merge was judged.
     base: String,
-    unnamed: Vec<String>,
+    /// What the merge tells beside itself, a line each.
+    told: Vec<String>,
     /// The owner's yes, where the merge is theirs.
     yes: Option<Yes>,
     /// The task that links it and the facts its pinned line moves on, where all four hold.
@@ -510,7 +516,7 @@ impl Mergeable<'_> {
             Seen::Done { by, .. } => Ok(Merged {
                 method: self.method,
                 by,
-                unnamed: self.unnamed,
+                told: self.told,
                 yes,
                 approved: false,
                 trunk: None,
@@ -542,8 +548,9 @@ pub struct Merged {
     pub method: MergeMethod,
     /// Whose login GitHub shows for it.
     pub by: Option<String>,
-    /// A line for each test run the repo asks for its files that nothing names.
-    pub unnamed: Vec<String>,
+    /// A line for each test run the repo asks for its files that nothing names, and one for the checks that failed or
+    /// still run and that no rule requires.
+    pub told: Vec<String>,
     /// The owner's yes it merged by; none for a merge that was the company's.
     pub yes: Option<Yes>,
     /// Whether it was approved from the owner's account just before.
@@ -1065,8 +1072,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Err(refusal.into());
         }
         let method = self.method(request, &state.standing.merge)?;
-        let unnamed = stops.into_iter().filter(|stop| stop.kind == StopKind::Run);
-        let unnamed = unnamed.map(|stop| stop.why).collect();
+        let told = stops
+            .into_iter()
+            .filter(|stop| matches!(stop.kind, StopKind::Run | StopKind::Beside));
+        let told = told.map(|stop| stop.why).collect();
         // GitHub's silence here writes no facts: the stops above told it.
         let pinned = match (
             &state.reviews,
@@ -1081,7 +1090,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             request,
             method,
             base: state.standing.ci.base.clone(),
-            unnamed,
+            told,
             yes: yeses.pop(),
             pinned,
         })
@@ -1096,7 +1105,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut stop = self.lints.stops(change, sha, &UnreadFiles::default());
         // The task's log is read only where a team lead may have let something pass.
         if let Ok(Some(Gap::Tool(_))) = stop {
-            stop = self.lints.stops(change, sha, &self.lints_passed(change)?);
+            stop = self
+                .lints
+                .stops(change, sha, &self.lints_passed(change, sha)?);
         }
         let (kind, why) = match stop {
             Ok(None) => return Ok(None),
@@ -1128,8 +1139,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let passes = state.standing.ci.passes_the_rules();
         let stops = self.stops(github, request, state)?;
         let alone = stops.iter().all(|stop| match stop.kind {
-            StopKind::Unread | StopKind::ToRead | StopKind::Approval => true,
-            StopKind::Checks | StopKind::Denied => passes,
+            StopKind::Unread
+            | StopKind::ToRead
+            | StopKind::Approval
+            | StopKind::Beside => true,
+            StopKind::Denied => passes,
             _ => false,
         });
         Ok(Some(match alone {
@@ -1237,11 +1251,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             // Read again at the merge, where the store's reviews are not at hand.
             let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
             let lacks = state.approved.lacks_beside(pin);
-            stops.extend(
-                lacks.map(|lacks| {
-                    Stop::new(StopKind::Review, format!("{pr} has {lacks}."))
-                }),
-            );
+            if let Some(lacks) = lacks {
+                let yes = self.asks_a_yes(&pr.clone().into(), sha)?;
+                let why = format!("{pr} has {lacks}.{yes}");
+                stops.push(Stop::new(StopKind::Review, why));
+            }
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));
@@ -1250,11 +1264,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .unread(request.look(state.at))
                 .map(|why| Stop::new(StopKind::ToRead, why)),
         );
+        let ci = &state.standing.ci;
+        let kind = match ci.passes_the_rules() {
+            true => StopKind::Beside,
+            false => StopKind::Checks,
+        };
         let checks = state.unread_checks(request.look(state.at));
-        stops.extend(checks.map(|why| Stop::new(StopKind::Checks, why)));
-        // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub: a merge by
-        // itself passes over checks that no rule requires.
-        let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
+        stops.extend(checks.map(|why| Stop::new(kind, why)));
+        // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub.
+        let may_pass = stops
+            .iter()
+            .all(|stop| matches!(stop.kind, StopKind::Checks | StopKind::Beside));
         if let (true, Some((task_id, _))) = (may_pass, &state.reviews) {
             let at = AskedAt {
                 task_id,

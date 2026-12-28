@@ -306,6 +306,7 @@ impl Reader for TypeScript<'_> {
             BuildError::TooMuch => error.into(),
             error => unquoted(error.into()),
         })?;
+        index.gaps.extend(told.gap());
         let linted = read.iter().filter(|path| holds_code(path)).cloned();
         index.lints = Some(Lints::of_scripts(Places::of(told.finds, linted.collect())));
         index.files = Some(read);
@@ -333,6 +334,23 @@ struct Told {
     finds: Vec<Place>,
     /// The scripts that the compiler gave nothing of.
     unread: BTreeSet<String>,
+    /// The settings files that do not read whole.
+    broken: BTreeSet<String>,
+}
+
+impl Told {
+    /// What the settings that do not read whole may cost, in one line for them all.
+    fn gap(&self) -> Option<String> {
+        let first = self.broken.first()?;
+        let more = match self.broken.len() - 1 {
+            0 => String::new(),
+            1 => ", nor does one more".to_owned(),
+            more => format!(", nor do {more} more"),
+        };
+        Some(format!(
+            "In JavaScript and TypeScript a call through an import may be missing: `{first}` does not read whole{more}."
+        ))
+    }
 }
 
 /// The names in a script.

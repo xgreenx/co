@@ -832,7 +832,8 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     /// Has a thread of its own build the head of one stranger's request of `repos` that is due, behind the queue as main waits:
-    /// each request in its turn, and one that was stopped again. It begins once every head of ours is built.
+    /// each request in its turn, a draft behind those that are ready, and one that was stopped again. It begins once every head
+    /// of ours is built.
     fn build_stranger_s(
         &mut self,
         repos: &BTreeSet<Repo>,
@@ -858,10 +859,13 @@ impl<G: GitHub> CallersIndex<G> {
             }
         }
         let had_its_turn = |name: &ReviewName| self.last_stranger.as_ref() >= Some(name);
-        let Some(next) = due
-            .into_iter()
-            .min_by_key(|request| (had_its_turn(&request.name), request.name.clone()))
-        else {
+        let Some(next) = due.into_iter().min_by_key(|request| {
+            (
+                request.draft,
+                had_its_turn(&request.name),
+                request.name.clone(),
+            )
+        }) else {
             self.stranger_waits = None;
             return Ok(());
         };

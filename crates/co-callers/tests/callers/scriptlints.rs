@@ -90,7 +90,7 @@ fn place(file: &str, line: u32, lint: &str, of: &[&str], size: Option<u32>) -> S
 /// The index of a page of the scripts `a.ts` and `b.ts`, of which the script tells `places`.
 fn index(places: &[String]) -> Outcome<Index> {
     let facts = format!(
-        "{{\"symbols\":[],\"files\":[],\"finds\":[{}],\"unread\":[]}}",
+        "{{\"symbols\":[],\"files\":[],\"finds\":[{}],\"unread\":[],\"broken\":[]}}",
         places.join(",")
     );
     let station =
@@ -205,8 +205,9 @@ fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {
         }
         let files = (0..told).map(|nth| format!(r#"{{"file":"{nth}.ts","names":[]}}"#));
         let files = files.collect::<Vec<_>>().join(",");
-        let facts =
-            format!(r#"{{"symbols":[],"files":[{files}],"finds":[],"unread":[]}}"#);
+        let facts = format!(
+            r#"{{"symbols":[],"files":[{files}],"finds":[],"unread":[],"broken":[]}}"#
+        );
         let refused = station.scripts(Place::that_writes(&facts)?.path());
         assert_eq!(
             refused.expect_err("no index").to_string(),
@@ -223,7 +224,7 @@ fn told_of(names: &str) -> String {
         r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
         "scip-typescript npm . . `a.js`/f.","scip-typescript npm . . `a.js`/f.(cb)","scip-typescript npm . . `a.js`/g().",
         "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
-        "files":[{{"file":"a.js","names":[[1,0,0,1,2],{names}]}}],"finds":[],"unread":[]}}"#
+        "files":[{{"file":"a.js","names":[[1,0,0,1,2],{names}]}}],"finds":[],"unread":[],"broken":[]}}"#
     )
 }
 
@@ -270,13 +271,37 @@ fn a_listener_is_what_stands_in_its_argument() -> Outcome {
 fn a_script_that_the_compiler_left_out_is_not_read() -> Outcome {
     let station =
         Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
-    let facts = r#"{"symbols":[],"files":[],"finds":[],"unread":["b.ts"]}"#;
+    let facts = r#"{"symbols":[],"files":[],"finds":[],"unread":["b.ts"],"broken":[]}"#;
     let index = station.scripts(Place::that_writes(facts)?.path())?;
     let written = String::from_utf8(index.written()?)?;
     assert!(
         written.contains("a.ts") && !written.contains("b.ts"),
         "{written}"
     );
+    Ok(())
+}
+
+/// Breaks, each in turn: say nothing of settings that do not read; or name each of them.
+#[test]
+fn settings_that_do_not_read_are_told_in_one_line() -> Outcome {
+    let gap = |broken: &str| -> Outcome<Option<String>> {
+        let station = Station::of(&[("package.json", "{}"), ("a.ts", "1\n")])?;
+        let facts = format!(
+            r#"{{"symbols":[],"files":[],"finds":[],"unread":[],"broken":[{broken}]}}"#
+        );
+        let index = station.scripts(Place::that_writes(&facts)?.path())?;
+        let written = String::from_utf8(index.written()?)?;
+        let after = written.split_once("may be missing: ");
+        let line = after.and_then(|(_, rest)| rest.split_once("whole"));
+        Ok(line.and_then(|(first, rest)| {
+            Some(format!("{first}whole{}", rest.split_once('.')?.0))
+        }))
+    };
+    assert_eq!(gap("")?, None);
+    let one = "`a/tsconfig.json` does not read whole";
+    assert_eq!(gap(r#""a/tsconfig.json""#)?.as_deref(), Some(one));
+    let all = gap(r#""a/tsconfig.json","b/tsconfig.json","c/tsconfig.json""#)?;
+    assert_eq!(all, Some(format!("{one}, nor do 2 more")));
     Ok(())
 }
 
@@ -337,7 +362,7 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
         Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
     let index = |finds: &str, unread: &str| -> Outcome<Index> {
         let facts = format!(
-            "{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[{unread}]}}"
+            "{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[{unread}],\"broken\":[]}}"
         );
         let place = Place::that_writes(&facts)?;
         Ok(station.scripts_at(&station.commit()?, place.path())?)
@@ -375,8 +400,9 @@ fn of_the_contracts_not_read_only_a_deployed_one_is_named() -> Outcome {
     let mut files = vec![("package.json", "{}"), ("a.ts", "1\n")];
     files.extend(contracts.map(|file| (file, "contract Lamp {}\n")));
     let station = Station::of(&files)?;
-    let place =
-        Place::that_writes("{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}")?;
+    let place = Place::that_writes(
+        "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[],\"broken\":[]}",
+    )?;
     let before = station.scripts_at(&station.commit()?, place.path())?;
     for file in contracts {
         fs::write(
@@ -420,8 +446,9 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     fs::write(station.code().join("a.ts"), "3\n")?;
     let head = station.commit()?;
     let index = |commit: &Sha, finds: &str| -> Outcome<Index> {
-        let facts =
-            format!("{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[]}}");
+        let facts = format!(
+            "{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[],\"broken\":[]}}"
+        );
         Ok(station.scripts_at(commit, Place::that_writes(&facts)?.path())?)
     };
     let find = place("a.ts", 1, "loop-in-loop", &["lamp"], None);
@@ -540,7 +567,8 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     fs::write(station.code().join("a.ts"), "4\n")?;
     let main = station.commit()?;
     let index = |commit: &Sha| -> Outcome<Index> {
-        let facts = "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}";
+        let facts =
+            "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[],\"broken\":[]}";
         Ok(station.scripts_at(commit, Place::that_writes(facts)?.path())?)
     };
     let state = tempfile::tempdir()?;

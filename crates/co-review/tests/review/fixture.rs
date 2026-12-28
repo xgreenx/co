@@ -72,6 +72,10 @@ use co_review::{
         AsksOwner,
         GivenAnswers,
     },
+    at_rest::{
+        EachMoves,
+        Moves,
+    },
     company::{
         Company,
         CompanyError,
@@ -79,6 +83,7 @@ use co_review::{
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
     merge::{
@@ -228,7 +233,10 @@ pub(crate) struct RunsOf(
 impl Default for RunsOf {
     fn default() -> RunsOf {
         RunsOf(
-            RefCell::new(tested::Tested::Passed(vec![7])),
+            RefCell::new(tested::Tested::Passed {
+                runs: vec![7],
+                left: None,
+            }),
             RefCell::default(),
         )
     }
@@ -262,6 +270,16 @@ pub(crate) struct StagesOf(pub(crate) RefCell<Option<Stages>>);
 
 impl TellsStages for &StagesOf {
     fn stages(&self) -> Option<Stages> {
+        self.0.borrow().clone()
+    }
+}
+
+/// What moves the members' rows on, as a test says it.
+#[derive(Default)]
+pub(crate) struct MovesOf(pub(crate) RefCell<EachMoves>);
+
+impl TellsMoves for &MovesOf {
+    fn moves(&self) -> EachMoves {
         self.0.borrow().clone()
     }
 }
@@ -339,6 +357,8 @@ pub(crate) struct Desk {
     pub(crate) owner: PutToOwner,
     /// How far the rows are; nobody tells it until a test does.
     pub(crate) stages: StagesOf,
+    /// What moves the rows of the members on; nothing until a test says.
+    pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -409,6 +429,7 @@ impl Desk {
             ),
             owner: PutToOwner::default(),
             stages: StagesOf::default(),
+            moves: MovesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
@@ -716,6 +737,11 @@ impl Desk {
         self
     }
 
+    /// The company has `roles` alone, each of which reviews.
+    pub(crate) fn has_roles<'r>(&mut self, roles: impl IntoIterator<Item = &'r str>) {
+        self.config.roles = CompanyRoles::of(roles.into_iter().map(|role| (role, false)));
+    }
+
     /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
     pub(crate) fn calling(self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
         let row = format!("[role.{role}]\n");
@@ -811,6 +837,17 @@ impl Desk {
         Ok(())
     }
 
+    /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
+    pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let moves = Moves {
+            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
+            ..Moves::default()
+        };
+        let session = member(key).id;
+        *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
+        Ok(())
+    }
+
     /// The company as the member `key` acts through it, with no GitHub to carry verdicts.
     pub(crate) fn co(&self, key: &str) -> Company<'_> {
         Company {
@@ -824,6 +861,7 @@ impl Desk {
             tests: Box::new(&self.tests),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
+            moves: Box::new(&self.moves),
         }
     }
 

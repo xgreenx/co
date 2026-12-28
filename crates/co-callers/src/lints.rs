@@ -2,6 +2,7 @@
 
 mod asks;
 mod copies;
+mod free;
 mod packages;
 mod places;
 mod stored;
@@ -14,10 +15,12 @@ pub use self::asks::{
 use self::{
     asks::Asks,
     copies::Copied,
+    free::Values,
     stored::Changes as _,
     uncalled::Uncalled,
 };
 pub(crate) use self::{
+    free::TypeRow,
     packages::{
         Lock,
         Module,
@@ -43,6 +46,7 @@ use crate::{
 };
 use co_facts::{
     Find,
+    Free,
     Stored,
 };
 use serde::{
@@ -54,9 +58,6 @@ use std::collections::{
     HashMap,
     HashSet,
 };
-
-/// The most letters of what a lint says of a place, which others may have written.
-const MOST: usize = 1000;
 
 /// What the lints find in a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,20 +82,23 @@ pub(crate) struct Lints {
     /// The checks of the contracts that refuse a call.
     #[serde(default)]
     guards: Vec<Guard>,
+    /// The files of the contracts that read the word of their block.
+    #[serde(default)]
+    read_word: BTreeSet<String>,
 }
 
 impl Index {
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
     /// the two was made without the lints. What loses its last caller may stand in a file that the change leaves alone.
+    /// What they say is cut; a file has its whole path, by which whoever tells of others' code sees that it is not shown whole.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
         let mut finds = after.since(lints, touched);
         finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
         finds.sort_unstable();
         for find in &mut finds {
-            find.file.cut();
-            find.key.cut_to(MOST);
-            find.says.cut_to(MOST);
+            find.key.cut_says();
+            find.says.cut_says();
         }
         Some(finds)
     }
@@ -125,6 +129,10 @@ impl Lints {
         let finds: BTreeSet<&Find> =
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
+        let values = Values(&rules.types);
+        let free: BTreeSet<&Free> =
+            with_scripts().flat_map(|facts| &facts.free).collect();
+        finds.extend(free.into_iter().filter_map(|free| values.finds(free)));
         let packages = Packages {
             own: &rules.package,
             leads: &compiled.leads,
@@ -171,11 +179,17 @@ impl Lints {
         }
     }
 
-    /// Those of a repository's contracts: the places they found, and the `guards`.
-    pub(crate) fn of_contracts(contracts: Places, guards: Vec<Guard>) -> Lints {
+    /// Those of a repository's contracts: the places they found, the `guards`, and the files that `read_word`, the one of
+    /// their block.
+    pub(crate) fn of_contracts(
+        contracts: Places,
+        guards: Vec<Guard>,
+        read_word: BTreeSet<String>,
+    ) -> Lints {
         Lints {
             contracts: Some(contracts),
             guards,
+            read_word,
             ..Lints::default()
         }
     }
@@ -184,6 +198,11 @@ impl Lints {
     pub(crate) fn has_read(&self, file: &str) -> bool {
         let mut all = self.scripts.iter().chain(&self.contracts);
         self.built.contains(file) || all.any(|places| places.has_read(file))
+    }
+
+    /// Whether the contracts in `file` read the word of their block; none where no compiler read them.
+    pub(crate) fn reads_word(&self, file: &str) -> Option<bool> {
+        self.has_read(file).then(|| self.read_word.contains(file))
     }
 
     /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
@@ -201,6 +220,7 @@ impl Lints {
         self.contracts = self.contracts.take().or(more.contracts);
         self.built.extend(more.built);
         self.guards.extend(more.guards);
+        self.read_word.extend(more.read_word);
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it.

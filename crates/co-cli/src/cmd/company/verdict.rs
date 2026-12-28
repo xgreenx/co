@@ -249,7 +249,8 @@ impl VerdictArgs {
     ) -> Option<AtHand> {
         let named = self.clone.clone().or_else(|| {
             let here = env::current_dir().ok()?;
-            (GitDir::of(&here)?.origin().as_ref() == Some(&pr.repo)).then_some(here)
+            (GitDir::of(&here)?.github_origin().as_ref() == Some(&pr.repo))
+                .then_some(here)
         })?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
         let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
@@ -600,6 +601,11 @@ impl VerdictArgs {
         let opened = held
             .as_ref()
             .and_then(|task| Some((task, task.unshown(&self.subject)?)));
+        let here = opened.map(|(_, opened)| {
+            let commits = [&opened.base, &opened.head];
+            place.holding(self.here()?, &opened.repo, &commits)
+        });
+        let here = here.transpose()?;
         let bare = self.decision.is_none() && typed.is_none() && text.is_none();
         if let Some(pr) = pr
             && bare
@@ -643,11 +649,11 @@ impl VerdictArgs {
                 };
                 Live::read(&reads, pr, Some(sha))
             }
-            (None, Some(sha)) => match opened {
-                Some((task, opened)) => {
-                    Some(Live::opened(task, opened, sha, &self.here()?))
+            (None, Some(sha)) => match (opened, &here) {
+                (Some((task, opened)), Some(here)) => {
+                    Some(Live::opened(task, opened, sha, here))
                 }
-                None => None,
+                _ => None,
             },
             _ => None,
         };
@@ -683,7 +689,6 @@ impl VerdictArgs {
             None => None,
         };
         let clone = pr.and_then(|pr| self.at_hand((github, &source), pr, live.as_ref()));
-        let here = opened.map(|_| self.here()).transpose()?;
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let taken = self.taken(place);
         let reading = self.reading(place, taken);

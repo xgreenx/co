@@ -8,6 +8,7 @@ mod compiled;
 mod contracts;
 mod doors;
 mod form;
+mod free;
 mod guards;
 mod holes;
 mod lints;
@@ -27,6 +28,7 @@ mod solidity;
 mod suites;
 mod uses;
 mod versions;
+mod words;
 
 use co_callers::{
     Answer,

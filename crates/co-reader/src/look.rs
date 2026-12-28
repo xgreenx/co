@@ -49,9 +49,16 @@ use co_store::store::ReadStore;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::server::Looks;
+use crate::{
+    programs::{
+        Asks,
+        Programs,
+    },
+    server::Looks,
+};
 
-/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}`.
+/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}` and the
+/// programs whose help is read `{programs}`.
 const LOOKS: &str = include_str!("looks.json");
 /// How long one git command or one command's help may take.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -63,43 +70,6 @@ const LINE: usize = 300;
 const DECISIONS: usize = 25;
 const COMMITS: &str = "-30";
 pub(crate) const LINES: usize = 400;
-/// The programs whose help is read. A program that starts what stands behind its own words, such as
-/// `docker run alpine reboot --help`, is asked by its `help` command, or for one command alone.
-const PROGRAMS: [Program; 9] = [
-    Program::new("co", Asks::Help, 4),
-    Program::new("gh", Asks::Help, 3),
-    // `git help <command>` opens a manual page; `-h` prints the options, and exits 129.
-    Program::new("git", Asks::Short, 1),
-    // `cargo help <command>` opens a manual page too.
-    Program::new("cargo", Asks::Short, 1),
-    Program::new("kubectl", Asks::Help, 3),
-    Program::new("docker", Asks::Help, 2),
-    Program::new("forge", Asks::Help, 2),
-    Program::new("cast", Asks::Help, 2),
-    Program::new("anvil", Asks::Help, 1),
-];
-
-/// A program whose help is read.
-struct Program {
-    name: &'static str,
-    asks: Asks,
-    /// The most words its command has.
-    words: usize,
-}
-
-impl Program {
-    const fn new(name: &'static str, asks: Asks, words: usize) -> Program {
-        Program { name, asks, words }
-    }
-}
-
-/// How a program is asked about a command.
-enum Asks {
-    /// `help` before the command.
-    Help,
-    /// `-h` behind it.
-    Short,
-}
 
 /// One look-up, as a tool call names it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -281,13 +251,17 @@ pub struct World<'w> {
     pub runner: &'w dyn CommandRunner,
     /// The co whose help is read.
     pub co: PathBuf,
+    /// The programs whose help is read, co among them.
+    pub programs: Programs,
     /// The caller's environment, in which git and the commands run past the company's shims.
     pub env: Env,
 }
 
 impl Looks for World<'_> {
     fn list(&self) -> String {
-        LOOKS.replace("{owner}", &OWNER)
+        LOOKS
+            .replace("{owner}", &OWNER)
+            .replace("{programs}", &self.programs.to_string())
     }
 
     fn called(&self, params: &str) -> Result<String, LookError> {
@@ -619,7 +593,7 @@ impl World<'_> {
         let Some((program, rest)) = words.split_first() else {
             return Err(LookError::refused("give a command, such as: co pr link"));
         };
-        let Some(known) = PROGRAMS.iter().find(|known| known.name == *program) else {
+        let Some(known) = self.programs.named(program) else {
             return Err(LookError::refused(format!("no help is read of {program}")));
         };
         if !rest.iter().all(plain) || rest.len() > known.words {
@@ -632,7 +606,7 @@ impl World<'_> {
             Asks::Help => (&["help"], &[]),
             Asks::Short => (&[], &["-h"]),
         };
-        let program = match known.name {
+        let program = match *program {
             "co" => self.co.display().to_string(),
             name => name.to_owned(),
         };

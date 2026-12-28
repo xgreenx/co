@@ -5,6 +5,7 @@ use crate::{
     lints::{
         Module,
         Package,
+        TypeRow,
     },
 };
 use co_core::Globs;
@@ -22,6 +23,9 @@ pub(crate) struct Rules {
     pub(crate) package: Vec<Package>,
     /// The same of the packages of npm.
     pub(crate) module: Vec<Module>,
+    /// Its own words on types whose form does not tell whether they hold a value alone.
+    #[serde(rename = "type")]
+    pub(crate) types: Vec<TypeRow>,
     /// What of it serves tests alone.
     pub(crate) tests: ForTests,
 }
@@ -77,6 +81,7 @@ impl Default for Rules {
             package: Vec::new(),
             module: Vec::new(),
             tests: ForTests::default(),
+            types: Vec::new(),
         }
     }
 }
