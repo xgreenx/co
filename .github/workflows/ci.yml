@@ -228,19 +228,26 @@ jobs:
         env:
           LIVE: ${{ runner.temp }}/versions.live
         run: |
-          if [ ! -s "$LIVE" ]; then
+          # The ref moves with each version that went live, one without a release at GitHub too. A repository without the ref,
+          # such as a fork, has its newest live release.
+          commit=$(git ls-remote origin refs/served/main | cut -f 1)
+          if [ -n "$commit" ]; then
+            name=main-${commit:0:8}
+          elif [ -s "$LIVE" ]; then
+            name=$(cat "$LIVE")
+            # An annotated tag names its commit on the line that ends in `^{}`.
+            commit=$(git ls-remote origin "refs/tags/$name" "refs/tags/$name^{}" |
+              awk '{ named = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : named }')
+          else
             echo "::error::No version that went live is named: the trial of the one that serves cannot run."
             exit 1
           fi
-          tag=$(cat "$LIVE")
-          # An annotated tag names its commit on the line that ends in `^{}`.
-          commit=$(git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}" |
-            awk '{ named = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : named }')
           if [ -z "$commit" ]; then
-            echo "::error::GitHub names $tag as the version that went live, and origin has no such tag."
+            echo "::error::GitHub names $name as the version that went live, and origin has no such tag."
             exit 1
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Version that serves: $name, $commit"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Restore the program of the version that serves
@@ -253,7 +260,7 @@ jobs:
           key: co-serving-${{ runner.os }}-${{ runner.arch }}-${{ steps.serving.outputs.commit }}
 
       - name: Build the program of the version that serves
-        # From its tag, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
+        # From its commit, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
         if: env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.serving.outputs.commit }}
@@ -281,10 +288,10 @@ jobs:
         # change's trial may ask other things.
         if: env.TRIAL == 'true'
         env:
-          TAG: ${{ steps.serving.outputs.tag }}
+          VERSION: ${{ steps.serving.outputs.name }}
         run: |
           if ! target/debug/examples/trial --serving ~/.cache/co-serving/co; then
-            echo "::error::$TAG, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $TAG asks it, or first bring a version live that asks the new way."
+            echo "::error::$VERSION, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $VERSION asks it, or first bring a version live that asks the new way."
             exit 1
           fi
 
