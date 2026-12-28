@@ -30,6 +30,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    iter,
 };
 
 /// The variable by which code finds the files of its package.
@@ -38,6 +39,8 @@ const HOME: &str = "CARGO_MANIFEST_DIR";
 const HOME_IN_A_PATH: &str = "$CARGO_MANIFEST_DIR/";
 /// The type by which code reads the manifests of the whole workspace, and by them each package.
 const WORKSPACE: &str = "MetadataCommand";
+/// What a build script prints before a path to be built again for: it is built again for nothing else then.
+const BUILT_FOR: &str = "rerun-if-changed=";
 /// The file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
 
@@ -134,7 +137,7 @@ impl Tests {
         let scripts = links.packages.iter().filter_map(|(folder, package)| {
             let text = scripts.get(&script(folder))?;
             let lines: Vec<&str> = text.lines().collect();
-            Some((package.clone(), paths.read(&lines, folder, folder, true)))
+            Some((package.clone(), paths.read_by_script(&lines, folder)))
         });
         let scripts = scripts.collect();
         for (piece, reads) in links.pieces.iter_mut().zip(read) {
@@ -217,20 +220,43 @@ impl<'l> Paths<'l> {
             for (number, lines) in text.own_lines(&pieces) {
                 let for_tests = self.links.piece(number).is_some_and(|one| one.for_tests);
                 if let Some(read) = read.get_mut(number as usize) {
-                    *read = self.read(&lines, home, beside, for_tests);
+                    *read = self.read(&lines, home, &[home, beside], for_tests);
                 }
             }
         }
         read
     }
 
-    /// What `lines` may read, code of a file in the folder `beside` of the package at `home`. A word alone is a path in code
-    /// that serves the tests or a build: elsewhere it is mostly none.
+    /// What `lines` may read, the build script of the package at `home`. It finds the folders above by code, so what it names
+    /// may stand in each of them. Where it names a file and says what it is built again for, it reads no other of its package.
+    fn read_by_script(&self, lines: &[&str], home: &str) -> BTreeSet<Reads> {
+        let folders =
+            iter::successors(Some(home), |folder| match folder.rsplit_once('/') {
+                Some((above, _)) => Some(above),
+                None => (!folder.is_empty()).then_some(""),
+            });
+        let folders: Vec<&str> = folders.collect();
+        let mut read = self.read(lines, home, &folders, true);
+        let of_home = Reads {
+            path: home.to_owned(),
+            code: false,
+        };
+        let is_told = lines.iter().any(|line| line.contains(BUILT_FOR));
+        let own = Ids::led(home, SCRIPT);
+        let names = |one: &Reads| *one != of_home && Some(&one.path) != own.as_ref();
+        if is_told && read.iter().any(names) {
+            read.remove(&of_home);
+        }
+        read
+    }
+
+    /// What `lines` may read, code of the package at `home` that finds files from each of the `folders`. A word alone is a
+    /// path in code that serves the tests or a build: elsewhere it is mostly none.
     fn read(
         &self,
         lines: &[&str],
         home: &str,
-        beside: &str,
+        folders: &[&str],
         for_tests: bool,
     ) -> BTreeSet<Reads> {
         let has = |word: &str| lines.iter().any(|line| line.contains(word));
@@ -247,7 +273,8 @@ impl<'l> Paths<'l> {
         let texts = lines
             .iter()
             .flat_map(|line| line.split('"').skip(1).step_by(2))
-            .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text));
+            .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text))
+            .map(|text| text.split_once(BUILT_FOR).map_or(text, |(_, path)| path));
         let mut stays = true;
         for text in texts {
             let out = text.leads() || finds_home && text.contains("..");
@@ -255,12 +282,8 @@ impl<'l> Paths<'l> {
             if !out && !(text.is_named() && (for_tests || text.contains(['/', '.']))) {
                 continue;
             }
-            let led = [home, beside].map(|from| Ids::led(from, text));
-            let found: BTreeSet<String> = led
-                .into_iter()
-                .flatten()
-                .filter(|to| self.stands(to))
-                .collect();
+            let led = folders.iter().filter_map(|from| Ids::led(from, text));
+            let found: BTreeSet<String> = led.filter(|to| self.stands(to)).collect();
             match found.is_empty() {
                 false => {
                     read.extend(found.into_iter().map(|path| Reads { path, code: out }));
