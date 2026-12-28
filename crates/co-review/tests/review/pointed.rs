@@ -514,6 +514,33 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     Ok(())
 }
 
+/// Break: count the points among the questions that a change is asked at one time, and its merge passes over them.
+#[test]
+fn a_merge_waits_for_a_point_whatever_the_limit() -> Outcome {
+    let mut case = Case::of_points()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let caller = Entry {
+        set: "public",
+        question: "caller",
+        shown: Some("src/net.rs:1"),
+        ..FIRST
+    };
+    let left = case.link("developer", Some(&[caller]))?;
+    assert!(!left.contains("Who calls it?"), "{left}");
+    let stops = case.stops()?;
+    assert!(
+        stops
+            .iter()
+            .any(|stop| stop.why.contains("wait for the author's answers")),
+        "{stops:?}"
+    );
+    Ok(())
+}
+
 /// Break: let a merge pass over the owner's answer.
 #[test]
 fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
