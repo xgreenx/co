@@ -101,9 +101,11 @@ impl Rounds for Round {
 /// What the duty asked of GitHub, and how GitHub answers.
 #[derive(Clone, Default)]
 pub(crate) struct Site {
-    asked: Arc<Mutex<Vec<String>>>,
+    pub(crate) asked: Arc<Mutex<Vec<String>>>,
     /// The status that GitHub refuses with.
     refuses: Arc<Mutex<Option<u16>>>,
+    /// The commits of the approvals that a dead run left, by the link of the request; none where GitHub gives no answer.
+    pub(crate) left: Arc<Mutex<BTreeMap<String, Option<Vec<Sha>>>>>,
 }
 
 impl Site {
@@ -148,6 +150,16 @@ impl Acting for Site {
     ) -> Result<bool, ActError> {
         self.asks(format!("take back {approvals:?} {pr} {head}"))
             .map(|()| true)
+    }
+
+    fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        let link = pr.to_string();
+        self.asked.lock().whole().push(link.clone());
+        match self.left.lock().whole().get_mut(&link) {
+            None => Ok(Vec::new()),
+            Some(None) => Err(ActError::Stands("no answer".to_owned())),
+            Some(Some(commits)) => Ok(mem::take(commits)),
+        }
     }
 }
 

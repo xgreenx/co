@@ -1,7 +1,7 @@
 //! Approvals that a dead run left: where they are looked for, and who hears of what.
 
 use std::{
-    mem,
+    collections::BTreeMap,
     sync::{
         Arc,
         Mutex,
@@ -9,23 +9,14 @@ use std::{
 };
 
 use co_core::{
-    Doer,
     MANAGER,
     PrLinked,
     PrSettled,
     PrState,
     PullRequestRef,
-    Sha,
+    Whole as _,
 };
 use co_fixtures::tasks::session;
-use co_github::{
-    Act,
-    ActError,
-    Acting,
-    Before,
-    HeldBack,
-    Seen,
-};
 use co_messages::messages::record::Wake;
 use co_watch::{
     duty::{
@@ -35,7 +26,10 @@ use co_watch::{
     leftapprovals::LeftApprovalsDuty,
 };
 
-use crate::duties::Desk;
+use crate::{
+    appapprovals::Site,
+    duties::Desk,
+};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LEFT: &str = "https://github.com/acme/site/pull/12";
@@ -43,43 +37,6 @@ const UNREAD: &str = "https://github.com/acme/site/pull/13";
 const MERGED: &str = "https://github.com/acme/site/pull/14";
 const ELSEWHERE: &str = "https://github.com/acme/other/pull/15";
 const NOW: &str = "2026-12-08T12:00:00Z";
-
-/// GitHub: one approval is left on [`LEFT`], and [`UNREAD`] gives no answer.
-#[derive(Clone, Default)]
-struct Left {
-    looked: Arc<Mutex<Vec<String>>>,
-    taken: Arc<Mutex<bool>>,
-}
-
-impl Acting for Left {
-    fn before(&self, _: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
-        Err(ActError::NoStart)
-    }
-
-    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
-        panic!("{act:?} was started")
-    }
-
-    fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
-        panic!("{act:?} was read")
-    }
-
-    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
-        None
-    }
-
-    fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
-        let url = pr.to_string();
-        self.looked.lock().expect("the looks").push(url.clone());
-        match &*url {
-            UNREAD => Err(ActError::Stands("no answer".to_owned())),
-            _ if mem::replace(&mut *self.taken.lock().expect("the approval"), true) => {
-                Ok(Vec::new())
-            }
-            _ => Ok(vec![HEAD.parse().expect("a commit")]),
-        }
-    }
-}
 
 impl Desk {
     /// The staffed task links `url`.
@@ -115,7 +72,14 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
     desk.tasks
         .append("T-0001", &session("local_manager"), merged.into(), None)
         .expect("the merge");
-    let github = Left::default();
+    // One approval is left on [`LEFT`], and [`UNREAD`] gives no answer.
+    let github = Site {
+        left: Arc::new(Mutex::new(BTreeMap::from([
+            (LEFT.to_owned(), Some(vec![HEAD.parse().expect("a commit")])),
+            (UNREAD.to_owned(), None),
+        ]))),
+        ..Site::default()
+    };
     let mut duty = LeftApprovalsDuty {
         acting: github.clone(),
         repos: vec!["acme/site".parse().expect("a repository")],
@@ -139,7 +103,7 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
     };
     assert_eq!(address, MANAGER);
     assert!(text.contains(HEAD) && text.contains(LEFT), "{text}");
-    let mut looked = github.looked.lock().expect("the looks").clone();
+    let mut looked = github.asked.lock().whole().clone();
     looked.sort();
     assert_eq!(looked, [LEFT, UNREAD]);
     let failed: Vec<bool> = duty
