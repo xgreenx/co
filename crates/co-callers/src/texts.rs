@@ -120,16 +120,12 @@ impl Files<'_> {
             *places.entry(id).or_default() += 1;
         }
         let asks = places.keys().map(|id| format!("{id}\n")).collect();
-        let told = self.asked("--batch-check=%(objecttype) %(objectsize)", asks)?;
-        let told = String::from_utf8_lossy(&told);
-        // `blob <size>`; a submodule is a commit, or missing.
-        let laid = places
-            .values()
-            .zip(told.lines())
-            .filter_map(|(places, told)| {
-                let size: u64 = told.strip_prefix("blob ")?.parse().ok()?;
-                Some(size.max(1).next_multiple_of(BLOCK).saturating_mul(*places))
-            });
+        let sizes = self.sized(asks)?;
+        let laid = places.values().zip(sizes).filter_map(|(places, size)| {
+            // A submodule has none.
+            let blocks = size?.max(1).next_multiple_of(BLOCK);
+            Some(blocks.saturating_mul(*places))
+        });
         Ok(laid.fold(0, u64::saturating_add))
     }
 
@@ -194,6 +190,17 @@ impl Files<'_> {
         Ok(self.runner.run(&command)?.checked()?.stdout)
     }
 
+    /// The bytes of what each line of `asks` names, in their order; none where it is no file.
+    fn sized(&self, asks: String) -> Result<Vec<Option<u64>>, RunError> {
+        let told = self.asked("--batch-check=%(objecttype) %(objectsize)", asks)?;
+        let told = String::from_utf8_lossy(&told);
+        // `blob <size>`, or `<what was asked> missing`.
+        let sizes = told
+            .lines()
+            .map(|told| told.strip_prefix("blob ")?.parse().ok());
+        Ok(sizes.collect())
+    }
+
     /// The lines that ask git for `files`.
     fn asks(&self, files: &[&str]) -> String {
         let files = files.iter();
@@ -214,16 +221,10 @@ impl Files<'_> {
         files: impl IntoIterator<Item = &'f str>,
     ) -> Result<BTreeMap<&'f str, u64>, RunError> {
         let files = Files::askable(files);
-        let told = self.asked(
-            "--batch-check=%(objecttype) %(objectsize)",
-            self.asks(&files),
-        )?;
-        let told = String::from_utf8_lossy(&told);
-        // `blob <size>`, or `<what was asked> missing`.
-        let sizes = files.into_iter().zip(told.lines());
+        let sizes = self.sized(self.asks(&files))?;
+        let sizes = files.into_iter().zip(sizes);
         Ok(sizes
-            .filter_map(|(file, told)| Some((file, told.strip_prefix("blob ")?)))
-            .filter_map(|(file, size)| Some((file, size.parse().ok()?)))
+            .filter_map(|(file, size)| Some((file, size?)))
             .collect())
     }
 
