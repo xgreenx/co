@@ -330,7 +330,8 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
 }
 
 /// Breaks: read the link as a commit; look for the request in the folder that the reader stands in; or start
-/// from main, or from the newest commit of the branch that the request goes into, and what others changed counts as its own.
+/// from main, or from the newest commit of the branch that the request goes into, and what others changed counts as its own; or leave out
+/// what to type once its head is built.
 #[test]
 fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
     let world = World::new()?;
@@ -361,6 +362,8 @@ fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
     let refused = world.co_elsewhere(ends, &["of", REQUEST])?;
     let not_built = format!("no call paths at {short}: it is not built");
     assert!(refused.stderr.contains(&not_built), "{refused}");
+    let again = format!("ask again then, `co callers of {REQUEST}`");
+    assert!(refused.stderr.contains(&again), "{refused}");
 
     let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
         "tested":false,"callers":[]}"#;

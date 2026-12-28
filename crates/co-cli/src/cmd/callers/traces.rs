@@ -84,7 +84,7 @@ impl TracesArgs {
                 return Ok(traces);
             }
         }
-        Err(followed.no_index()?)
+        Err(followed.no_index(&format!("co callers traces {}", self.of))?)
     }
 
     fn write(&self, traces: &Traces, kept: bool, out: &mut dyn Write) -> io::Result<()> {
