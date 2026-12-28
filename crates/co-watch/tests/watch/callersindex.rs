@@ -76,7 +76,6 @@ use co_watch::{
         IndexHeard,
         IndexNews,
         KeepsNothing,
-        Main,
         Pace,
         Place,
         ReviewBase,
@@ -87,6 +86,7 @@ use co_watch::{
     duty::Duty as _,
     event::GitHubEvent,
     hook::Kind,
+    mainnames::MainNames,
     openchanges::{
         Here,
         ReviewName,
@@ -398,11 +398,8 @@ impl Desk {
         let head = Desk::commit("b");
         self.settle(&head);
         let mut duty = self.duty(FakeGitHub::new(), slice::from_ref(&head));
-        let main = Main {
-            name: "as-it-was".to_owned(),
-            asked: Desk::at(0),
-        };
-        duty.mains.insert(self.repo.clone(), main);
+        duty.mains
+            .keep(self.repo.clone(), "as-it-was".to_owned(), Desk::at(0));
         duty
     }
 
@@ -434,7 +431,7 @@ impl Desk {
             runs: self.runs(),
             heard,
             compiler: Arc::new(self.compiler.clone()),
-            mains: BTreeMap::new(),
+            mains: MainNames::default(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,
@@ -2391,6 +2388,8 @@ fn a_change_of_this_computer_is_built_from_its_checkout() {
     assert!(traces.holds(&head).expect("a look"));
     let newest = desk.state.path().join("copies/this.computer/shop.git");
     assert_eq!(newest.run(&["rev-parse", "trunk"]), main.as_str());
+    // The name of a main branch is asked for anew each hour.
+    duty.pass(&mut KeepsNothing, Desk::at(61)).expect("a pass");
     assert_eq!(duty.github.take_calls(), BTreeMap::new());
 }
 

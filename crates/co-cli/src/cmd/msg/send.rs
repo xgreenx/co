@@ -28,6 +28,7 @@ use co_core::{
 use co_github::{
     Answers,
     FileDiff,
+    GitHub,
     GitHubError,
     RequiredChecks,
 };
@@ -123,10 +124,6 @@ impl BodyFile {
     }
 }
 
-/// The branch a merge line's head merges into, its repository's main, by its full ref so a tag of that name cannot
-/// answer for it.
-const MAIN: &str = "refs/heads/main";
-
 /// `co msg send`.
 #[derive(Debug, Args)]
 pub struct Send {
@@ -206,9 +203,9 @@ impl Send {
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let text = self.body_file.read()?;
         let files = self.stored(mail)?;
-        let mut merge = self.merge_ask(mail.github)?;
-        let landing = match &mut merge {
-            Some(merge) => {
+        let (mut merge, checks) = self.merge_ask(mail.github)?.unzip();
+        let landing = match merge.as_mut().zip(checks) {
+            Some((merge, checks)) => {
                 let table = (mail.merges)()?;
                 let own = mail.from.owns(&merge.pr.repo);
                 let files = match own || table.asks_runs(&merge.pr.repo) {
@@ -228,7 +225,7 @@ impl Send {
                         false => table.method_of(&merge.pr.repo),
                     },
                     by_itself: merge.by_itself.clone(),
-                    checks: HeadChecks::of(mail.github, merge)?,
+                    checks,
                     unnamed,
                     settings,
                 })
@@ -347,9 +344,12 @@ impl Send {
         (mail.outbox)()?.store_all(&self.file, mail.daemon)
     }
 
-    /// The merge line `--merge` and `--sha` ask, with the main commit its head was tested on: the merge base of the
-    /// head and its repository's main as GitHub holds them now. None without `--merge`.
-    fn merge_ask(&self, github: &Opener<'_>) -> Result<Option<MergeAsk>, Refusal> {
+    /// The merge line `--merge` and `--sha` ask, with how the checks of its head stand, and the commit that this was tested
+    /// on: the merge base of the head and the branch that it goes into, as GitHub holds them now. None without `--merge`.
+    fn merge_ask(
+        &self,
+        github: &Opener<'_>,
+    ) -> Result<Option<(MergeAsk, HeadChecks)>, Refusal> {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
@@ -358,16 +358,22 @@ impl Send {
                 "{pr} cannot wait for its own merge: --after names another one."
             )));
         }
-        let tested_on = github()?
-            .merge_base(&pr.repo, MAIN, &sha)
+        let github = github()?;
+        let (base, checks) = HeadChecks::of(&*github, &pr, &sha);
+        let tested_on = base
+            .map_or_else(|| github.repo_default_branch(&pr.repo), Ok)
+            // By its full name, for which no tag can answer.
+            .and_then(|base| {
+                github.merge_base(&pr.repo, &format!("refs/heads/{base}"), &sha)
+            })
             .map(String::from)
             .map_err(|e| {
                 Refusal::new(format!(
-                    "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                    "cannot read the commit {sha} was tested on, its merge base with the branch of {} that it goes into: {e}",
                     pr.repo
                 ))
             })?;
-        Ok(Some(MergeAsk {
+        let merge = MergeAsk {
             pr,
             sha,
             tested_on,
@@ -376,7 +382,8 @@ impl Send {
             by_itself: self.by_itself.then(|| ByItself {
                 after: self.after.clone(),
             }),
-        }))
+        };
+        Ok(Some((merge, checks)))
     }
 }
 
@@ -512,26 +519,28 @@ enum HeadChecks {
 }
 
 impl HeadChecks {
-    /// The checks of the head `merge` names, by one read of its pull request.
-    fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
-        Ok(
-            match github()?
-                .checks(slice::from_ref(&merge.pr))
-                .and_then(Answers::whole)
-            {
-                Ok(mut read) => match read.remove(&merge.pr) {
-                    Some(ci) if ci.head.as_str().starts_with(&merge.sha) => {
-                        HeadChecks::Read {
-                            checks: ci.required_checks(),
-                            head: ci.head,
-                        }
-                    }
-                    Some(ci) => HeadChecks::Moved(ci.head),
-                    None => HeadChecks::Unshown,
-                },
-                Err(e) => HeadChecks::Unread(e),
+    /// Those of the head `sha` of `pr`, by one read of it, and the branch that it goes into where it was read.
+    fn of(
+        github: &dyn GitHub,
+        pr: &PullRequestRef,
+        sha: &str,
+    ) -> (Option<String>, HeadChecks) {
+        let read = github.checks(slice::from_ref(pr)).and_then(Answers::whole);
+        let ci = match read {
+            Ok(mut read) => match read.remove(pr) {
+                Some(ci) => ci,
+                None => return (None, HeadChecks::Unshown),
             },
-        )
+            Err(e) => return (None, HeadChecks::Unread(e)),
+        };
+        let checks = match ci.head.as_str().starts_with(sha) {
+            true => HeadChecks::Read {
+                checks: ci.required_checks(),
+                head: ci.head,
+            },
+            false => HeadChecks::Moved(ci.head),
+        };
+        (Some(ci.base), checks)
     }
 
     /// The pull request's whole head, where it is the one the merge line names.

@@ -84,6 +84,7 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind,
+    mainnames::MainNames,
     openchanges::{
         HeadNews,
         Here,
@@ -108,8 +109,6 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
-/// How long the name of a main branch stands: another branch can become the main one while the old one stays.
-const NAMED: Duration = Duration::from_secs(60 * 60);
 /// Why a repository of no project here has no index.
 const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 
@@ -314,7 +313,7 @@ pub struct CallersIndex<G> {
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
-    pub mains: BTreeMap<Repo, Main>,
+    pub mains: MainNames,
     /// When the main branch of each was last looked at.
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
@@ -445,15 +444,6 @@ pub struct Newest {
     pub came: Timestamp,
 }
 
-/// The main branch of a repository, as GitHub named it.
-#[derive(Clone, Debug)]
-pub struct Main {
-    /// Its name.
-    pub name: String,
-    /// When GitHub was asked for it.
-    pub asked: Timestamp,
-}
-
 /// The newest commits of the branches that a request is compared with.
 struct Ends {
     /// Of the main branch.
@@ -526,7 +516,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         kept = kept.and(self.fetch_beside(&projects, &pushed, now));
         for repo in &repos {
             if self.here.compiles(&projects, repo) {
-                if !self.mains.contains_key(repo) {
+                if self.mains.last(repo).is_none() {
                     kept = kept.and(self.main_of(repo, now).map(drop));
                 }
                 kept = kept.and(self.watched(repo).forget());
@@ -664,23 +654,17 @@ impl<G: GitHub> CallersIndex<G> {
         }
     }
 
-    /// The same, asked for at least every [`NAMED`].
+    /// The same as GitHub told it of late: what it named is kept.
     fn main_of(
         &mut self,
         repo: &Repo,
         now: Timestamp,
     ) -> Result<String, CallersIndexError> {
-        let named = self.mains.get(repo);
-        if let Some(main) = named.filter(|main| main.asked + NAMED > now) {
-            return Ok(main.name.clone());
+        if let Some(place) = self.here.place(repo) {
+            self.mains.keep(repo.clone(), place.main.clone(), now);
+            return Ok(place.main.clone());
         }
-        let name = self.named_main(repo)?;
-        let main = Main {
-            name: name.clone(),
-            asked: now,
-        };
-        self.mains.insert(repo.clone(), main);
-        Ok(name)
+        Ok(self.mains.of(repo, &*self.github, now)?)
     }
 
     /// Who waits for the index of a head, among the requests of `projects`.
@@ -712,7 +696,7 @@ impl<G: GitHub> CallersIndex<G> {
                 turns.lines.keep_only(&waiting);
             }
             let next = due.requests.iter().find(|one| {
-                self.mains.contains_key(one.name.repo())
+                self.mains.last(one.name.repo()).is_some()
                     && !tried.contains(&Head::of(one))
             });
             let Some(next) = next else {
@@ -761,7 +745,7 @@ impl<G: GitHub> CallersIndex<G> {
         let main = self.main_of(repo, now)?;
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
             // It may have another name by now: the next look asks.
-            self.mains.remove(repo);
+            self.mains.forget(repo);
         });
         let Some(newest) = due? else {
             self.looked.insert(repo.clone(), now);
@@ -822,7 +806,7 @@ impl<G: GitHub> CallersIndex<G> {
         }
         let mut due = Vec::new();
         for repo in repos {
-            if self.here.compiles(projects, repo) && self.mains.contains_key(repo) {
+            if self.here.compiles(projects, repo) && self.mains.last(repo).is_some() {
                 due.extend(self.waiting(projects).heads(repo, false, now)?);
             }
         }
@@ -1003,13 +987,18 @@ impl<G: GitHub> Watched<'_, G> {
         copy: &Mirror<'_>,
         request: &UnderReview,
     ) -> Result<Option<Ends>, CallersIndexError> {
-        let Some(main) = self.duty.mains.get(self.repo) else {
+        let Some(main) = self.duty.mains.last(self.repo) else {
             return Ok(None);
         };
-        let bases = request.base.branch().into_iter().chain([&main.name]);
-        let bases = bases.cloned().collect();
+        let bases = request
+            .base
+            .branch()
+            .into_iter()
+            .map(String::as_str)
+            .chain([main]);
+        let bases = bases.map(str::to_owned).collect();
         let gone = Watched::<G>::bring(copy, &bases, &[request])?;
-        let main = copy.base(&main.name)?;
+        let main = copy.base(main)?;
         let base = match &request.base {
             // A merge deleted it, and what it held is in main.
             ReviewBase::Branch(name) if gone.contains(name) => main.clone(),
@@ -1124,9 +1113,10 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(());
         }
         let copy = self.copy();
-        let main = self.duty.mains.get(self.repo).map(|main| &main.name);
+        let main = self.duty.mains.last(self.repo);
         let bases = due.iter().filter_map(|(request, _)| request.base.branch());
-        let bases = bases.chain(main).cloned().collect();
+        let bases = bases.map(String::as_str).chain(main);
+        let bases = bases.map(str::to_owned).collect();
         let requests: Vec<&UnderReview> =
             due.iter().map(|(request, _)| *request).collect();
         let gone = Watched::<G>::bring(&copy, &bases, &requests)?;
@@ -1136,7 +1126,7 @@ impl<G: GitHub> Watched<'_, G> {
                 ReviewBase::Branch(name) => {
                     // What a base held that a merge deleted is in main.
                     let main = main.filter(|_| gone.contains(name));
-                    copy.base(main.unwrap_or(name))
+                    copy.base(main.unwrap_or(name.as_str()))
                 }
                 ReviewBase::Commit(commit) => Ok(commit.clone()),
             };

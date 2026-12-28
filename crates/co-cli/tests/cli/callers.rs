@@ -97,7 +97,7 @@ impl World {
         fs::write(clone.join("src/main.rs"), CODE)?;
         fs::write(clone.join("callers.toml"), "entry = []\n")?;
         let base = clone.commit_all("a station");
-        clone.run(&["update-ref", "refs/remotes/origin/main", &base]);
+        clone.holds_origins("main", &base);
         Ok(World { folder, base })
     }
 
@@ -527,7 +527,9 @@ fn what_is_missing_is_named_with_the_next_command() -> Outcome {
     clone.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
     let refused = world.co(&["of"])?;
     assert!(
-        refused.stderr.contains("does not know origin's main"),
+        refused
+            .stderr
+            .contains("does not know origin's default branch"),
         "{refused}"
     );
     assert!(refused.stderr.contains("`--since <commit>`"), "{refused}");
@@ -712,7 +714,7 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::write(clone.join("src/args.rs"), args("dry_run"))?;
     fs::write(clone.join("send.sh"), "send --dry-run\n")?;
     let base = clone.commit_all("an option");
-    clone.run(&["update-ref", "refs/remotes/origin/main", &base]);
+    clone.holds_origins("main", &base);
     fs::write(clone.join("src/args.rs"), args("trial"))?;
     let head = clone.commit_all("another name");
     let told = world.co(&["uses"])?;
@@ -770,7 +772,7 @@ fn a_file_that_the_compiler_never_saw_is_told_as_not_read() -> Outcome {
         "origin",
         "https://github.com/acme-labs/indexer.git",
     ]);
-    clone.run(&["update-ref", "refs/remotes/origin/main", &world.base]);
+    clone.holds_origins("main", &world.base);
     fs::write(clone.join("src/aside.rs"), "struct Aside;\n")?;
     fs::write(clone.join("src/new.rs"), "struct New;\n")?;
     let head = clone.commit_all("two files");
@@ -791,24 +793,14 @@ fn a_file_that_the_compiler_never_saw_is_told_as_not_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a change from `main` in a repository that calls its main branch otherwise; or go by the branch that the
-/// clone was told of once it is gone.
+/// Breaks: count a change from `main` in a repository that calls its default branch otherwise.
 #[test]
 fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
-    for (branch, named) in [("master", "master"), ("main", "gone")] {
+    for branch in ["master", "main"] {
         let world = World::new()?;
         let clone = world.folder.path().join("station");
         clone.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
-        clone.run(&[
-            "update-ref",
-            &format!("refs/remotes/origin/{branch}"),
-            &world.base,
-        ]);
-        clone.run(&[
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            &format!("refs/remotes/origin/{named}"),
-        ]);
+        clone.holds_origins(branch, &world.base);
         fs::write(clone.join("src/more.rs"), "fn more() {}\n")?;
         let head = clone.commit_all("a function");
         let told = world.co(&["uses"])?;

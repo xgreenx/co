@@ -379,7 +379,7 @@ impl<'l> Taken<'l> {
             name: self.by.to_owned(),
             row: self.row.id().to_owned(),
             waits: Vec::new(),
-            branch: place.and_then(|place| place.pushed),
+            branch: place.and_then(|place| place.pushed.ok().flatten()),
             done: done.join("; "),
             left: String::new(),
             tried: String::new(),
