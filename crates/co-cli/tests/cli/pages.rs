@@ -272,7 +272,7 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
     let looked = |row: &str, found: Found| {
         let opened = LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::new(),
+            requests: BTreeSet::new().into(),
         };
         let ended = LookEnded {
             row: row.to_owned(),

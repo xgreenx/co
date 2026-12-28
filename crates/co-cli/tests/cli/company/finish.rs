@@ -48,6 +48,36 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
 }
 
+/// Break: name the free rows to every member whose last row ends, and one put to rest is woken with work.
+#[test]
+fn a_member_put_to_rest_hears_of_its_ended_row_alone() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    case.plan(
+        "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
+         | 1 | open |\n",
+    );
+    let rests = case.co(
+        "manager",
+        &["staff", "rest", "dev-ring", "--because", "a test"],
+        "",
+    );
+    assert_eq!(rests.code, Some(0), "{}", rests.err);
+    post.mail("dev-ring");
+    let ran = case.finished("manager", "A");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let mail = post.mail("dev-ring");
+    let ended = mail
+        .iter()
+        .filter(|(_, text)| text.contains(" done. Did you learn"));
+    let ended: Vec<_> = ended.collect();
+    let [(Kind::Notice, text)] = ended[..] else {
+        panic!("{mail:?}");
+    };
+    assert!(!text.contains("co take"), "{text}");
+}
+
 /// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
 #[test]
 fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {

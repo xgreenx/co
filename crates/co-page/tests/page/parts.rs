@@ -16,6 +16,7 @@ use co_core::{
     Decision,
     PrRow,
     PrState,
+    PullRequestRef,
     TaskId,
     Verdict,
     daemon::Serves as _,
@@ -170,7 +171,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!(pr.rows, Vec::<String>::new());
 
     let named = PrRow {
-        url: OPEN.parse().expect("a link"),
+        url: OPEN.parse::<PullRequestRef>().expect("a link").into(),
         row: "Cart".into(),
         beside: vec!["Shelf".into()],
     };

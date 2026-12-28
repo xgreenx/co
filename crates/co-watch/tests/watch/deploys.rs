@@ -21,6 +21,7 @@ use co_core::{
     StaffLimits,
 };
 use co_fixtures::{
+    assert_alike,
     github::FakeGitHub,
     logs::Warnings,
     settings::settings,
@@ -341,7 +342,7 @@ fn the_line_holds_the_row_s_words_and_github_s_times() {
         started: at("2026-12-20T09:50:00+00:00"),
         ended: at("2026-12-20T09:58:00+00:00"),
     };
-    assert_eq!(
+    assert_alike!(
         task.events.last().map(|event| &event.body),
         Some(&line.into())
     );

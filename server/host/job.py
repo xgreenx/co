@@ -164,6 +164,8 @@ class Kept:
         with suppress(OSError, ValueError, TypeError):
             said, self.disk = self.call({"of": key})
             self.state = said["state"] and folders.State(**said["state"])
+        # When the folder that stands was taken over, also where this job can't build in it.
+        self.found = self.state.taken if self.state else None
 
     @staticmethod
     def call(what: dict, disk: int | None = None) -> tuple[dict, int | None]:
@@ -203,7 +205,7 @@ class Kept:
     def hand_in(self, hung: Folder):
         with hung.disk.open("rb") as disk:
             state = replace(self.state, taken=time.time_ns())
-            print(self.call({"take": self.key, "state": asdict(state)}, disk.fileno())[0]["did"], file=sys.stderr)
+            print(self.call({"take": self.key, "state": asdict(state), "found": self.found}, disk.fileno())[0]["did"], file=sys.stderr)
 
     def drop(self):
         """Ends the folder: one that breaks its machine would break that of each later job too."""

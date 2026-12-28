@@ -12,7 +12,6 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
-use co_store::roster::Roster;
 
 use crate::fixture::{
     Desk,
@@ -40,9 +39,9 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
         };
         desk.write_as("dev-row", link)?;
     }
-    let busy = desk.co("manager").busy(&Roster::of(desk.store())?)?;
+    let busy = desk.busy()?;
     assert!(
-        busy.keys().all(|member| member == "local_dev-row"),
+        busy.iter().all(|member| member == "local_dev-row"),
         "{busy:?}"
     );
     Ok(!busy.is_empty())
@@ -56,12 +55,7 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
     desk.hire("dev-row", "developer", "claude")?;
     let rows = "| T. the docs | dev-row | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n";
     fs::write(desk.path("plan.md"), format!("{HEAD}{rows}"))?;
-    let busy = || -> Outcome<bool> {
-        Ok(!desk
-            .co("manager")
-            .busy(&Roster::of(desk.store())?)?
-            .is_empty())
-    };
+    let busy = || -> Outcome<bool> { Ok(!desk.busy()?.is_empty()) };
     for url in [pull(pr!(21)), pull(pr!(22))] {
         let link = PrLinked {
             url: url.clone().into(),

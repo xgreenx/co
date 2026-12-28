@@ -15,6 +15,7 @@ use crate::{
         Now,
         Parts,
     },
+    ran::Record,
     tests::{
         Affected,
         Lined as _,
@@ -93,11 +94,13 @@ struct Found {
 }
 
 impl Tests {
-    /// The tests that the change from its commit to the files of `tree` in `clone` can affect; none without a list of the code.
+    /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by
+    /// `record`, what each of them ran there, where there is one; none without a list of the code.
     pub(crate) fn picked(
         &self,
         clone: &Path,
         tree: &Sha,
+        record: Option<&Record>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Affected>, RunError> {
         let Some(links) = &self.links else {
@@ -152,7 +155,7 @@ impl Tests {
         }
         change.take(&differing);
         affected.all = affected.all + change.found.new.len() - change.found.gone.len();
-        affected.picked = change.found.picked(links);
+        affected.picked = change.found.picked(links, record);
         Ok(Some(affected))
     }
 }
@@ -557,7 +560,7 @@ impl Segments for str {
 }
 
 impl Found {
-    fn picked(self, links: &Links) -> Picked {
+    fn picked(self, links: &Links, record: Option<&Record>) -> Picked {
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {
             let using = of.iter().filter(|(_, used)| used.contains(package));
@@ -577,6 +580,7 @@ impl Found {
             .collect();
         above.extend(by_tests);
         let ways = Ways::of(links);
+        let ran = record.map(|record| record.among(links));
         let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;
         for (number, piece) in links.numbered() {
@@ -586,8 +590,14 @@ impl Found {
             if self.gone.contains(&number) {
                 continue;
             }
+            let test = Test {
+                program: program.clone(),
+                name: piece.called(),
+            };
             let runs = above.contains(&piece.package) || {
-                let mark = ways.walk(number, &mut seen);
+                let ran = ran.as_ref();
+                let ran = ran.and_then(|ran| Some((ran.by(&test)?, ran)));
+                let mark = ways.walk(number, ran, &mut seen);
                 let meets = |of: &BTreeSet<u32>| {
                     of.iter().any(|one| seen.get(*one as usize) == Some(&mark))
                 };
@@ -595,10 +605,7 @@ impl Found {
                     || self.added.iter().any(|needs| needs.iter().all(meets))
             };
             if runs {
-                tests.insert(Test {
-                    program: program.clone(),
-                    name: piece.called(),
-                });
+                tests.insert(test);
             }
         }
         Picked::Some {

@@ -30,6 +30,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     github::Repo as _,
     store::{
         Clones,
@@ -190,7 +191,7 @@ fn a_log_in_parts_reads_whole_from_the_branch() -> Outcome {
     branch
         .root
         .commit_paths(&paths.each_ref().map(String::as_str), "a cut");
-    assert_eq!(branch.store.snapshot()?.load(&task)?, whole);
+    assert_alike!(branch.store.snapshot()?.load(&task)?, whole);
     Ok(())
 }
 

@@ -249,7 +249,7 @@ impl Merges {
         merges.write(
             "team-lead",
             Verdict {
-                subject: subject(OWNERS),
+                subject: subject(OWNERS).into(),
                 ..verdict_of("team-lead", Decision::Approve)
             },
         );
@@ -457,7 +457,7 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     };
     merges.write("developer", linked);
     let approve = Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         required: groups(&["developer", "team-lead"]).into(),
         ..verdict_of("developer", Decision::Approve)
     };
@@ -504,7 +504,7 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     merges.write(
         "team-lead",
         Verdict {
-            subject: subject(OWNERS),
+            subject: subject(OWNERS).into(),
             ..verdict_of("team-lead", Decision::Approve)
         },
     );

@@ -23,6 +23,7 @@ use co_store::{
     called::called,
     task::{
         Asking,
+        Of,
         Task,
     },
 };
@@ -116,7 +117,7 @@ impl<'a> Lifter<'a> {
             && task.events.iter().any(|event| {
                 task.brings(&event.body, pr) && task.member_id(&event.session) == member
             });
-        let its = task.rows_of(pr);
+        let its = task.rows_of(pr, Of::Any);
         let mut rows = self.plan.rows().into_iter();
         linked
             || task.self_reviewer(pr) == Some(member)

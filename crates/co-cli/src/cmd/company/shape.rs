@@ -234,7 +234,7 @@ impl Command for ShapeArgs {
                 };
                 let asked = ShapeAsked {
                     row: posed.row,
-                    pr: ask.code.clone().map(ChangeName::from),
+                    pr: ask.code.clone().map(|code| ChangeName::from(code).into()),
                     seconds,
                     answer,
                     failed,

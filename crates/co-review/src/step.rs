@@ -295,7 +295,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 && held == (state == PrState::Open)
             {
                 let settled = PrSettled {
-                    url: url.clone(),
+                    url: url.clone().into(),
                     state,
                 };
                 return Ok(Some(settled.into()));

@@ -7,6 +7,7 @@ use crate::{
         Reads,
         StandsFor,
     },
+    ran::Ran,
     texts::{
         Files,
         Ids,
@@ -27,6 +28,7 @@ use std::{
         BTreeMap,
         BTreeSet,
         HashMap,
+        HashSet,
     },
 };
 
@@ -354,6 +356,8 @@ pub(crate) struct Ways<'l> {
 
 /// The way of one test.
 struct Way<'s> {
+    /// The functions that it ran, and what the record knows of the others; none where nothing recorded it.
+    ran: Option<(&'s HashSet<u32>, &'s Ran<'s>)>,
     /// The mark of the test.
     mark: u32,
     /// The last test that met each piece.
@@ -365,8 +369,14 @@ struct Way<'s> {
 }
 
 impl Way<'_> {
-    /// Meets `number`, unless it did.
+    /// Meets `number`, unless it did, or its record says that the test does not run it.
     fn meet(&mut self, number: u32) {
+        if let Some((own, ran)) = self.ran
+            && ran.knows(number)
+            && !own.contains(&number)
+        {
+            return;
+        }
         if let Some(seen) = self.seen.get_mut(number as usize)
             && *seen != self.mark
         {
@@ -418,9 +428,16 @@ impl<'l> Ways<'l> {
 
     /// Marks in `seen` with the mark that it gives all that `test` may run. What stands for a trait's item counts where the
     /// test calls the item by the trait and also reaches the types that it needs. `seen` holds the mark of the last test that
-    /// met each piece.
-    pub(crate) fn walk(&self, test: u32, seen: &mut [u32]) -> u32 {
+    /// met each piece. By what a record says that the test ran, that is all it runs of the functions which any test ran:
+    /// from them on it follows what no record tells of, a constant, a type or a trait.
+    pub(crate) fn walk(
+        &self,
+        test: u32,
+        ran: Option<(&HashSet<u32>, &Ran<'_>)>,
+        seen: &mut [u32],
+    ) -> u32 {
         let mut way = Way {
+            ran,
             // No piece is met yet by a test of the number 0.
             mark: test + 1,
             seen,
@@ -428,6 +445,9 @@ impl<'l> Ways<'l> {
             waits: HashMap::new(),
         };
         way.meet(test);
+        for number in ran.into_iter().flat_map(|(own, _)| own) {
+            way.meet(*number);
+        }
         while let Some(number) = way.open.pop() {
             let waited = way.waits.remove(&number).into_iter().flatten();
             let outside = self.outside.get(&number).into_iter().flatten().copied();

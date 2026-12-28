@@ -5,6 +5,8 @@
 #![deny(missing_docs)]
 
 #[cfg(feature = "test-helpers")]
+mod alike;
+#[cfg(feature = "test-helpers")]
 mod any_system;
 #[cfg(feature = "test-helpers")]
 pub mod clock;
@@ -48,6 +50,8 @@ pub mod tasks;
 #[cfg(feature = "test-helpers")]
 pub mod transcript;
 
+#[cfg(feature = "test-helpers")]
+pub use alike::written_out;
 #[cfg(feature = "test-helpers")]
 pub use any_system::AnySystem;
 #[cfg(feature = "test-helpers")]

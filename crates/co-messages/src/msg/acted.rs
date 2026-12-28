@@ -14,6 +14,7 @@ use co_core::{
     ChangeName,
     Event,
     PullRequestRef,
+    Stored,
     WATCHER,
     pattern,
     regex::Regex,
@@ -239,16 +240,17 @@ impl Done {
             let row = Row::id_of(row).to_owned();
             Some(Named::Row(Subtask { task, row }))
         };
-        let change = |name: &ChangeName| Named::of_change(task, name);
+        let change =
+            |name: &Stored<ChangeName>| Named::of_change(task, &name.of(task).first());
         let mut author = None;
         let (deed, on): (Deed, Vec<Named>) = match &event.body {
             Body::Verdict(verdict) => {
-                let Some(name) = verdict.subject.change() else {
+                let Some(name) = verdict.subject.of(task).first().change() else {
                     return Vec::new();
                 };
                 let by = task.prs.get(&name);
                 author = by.map(|author| task.member_id(author).to_owned());
-                (Deed::Verdict, change(&name))
+                (Deed::Verdict, Named::of_change(task, &name))
             }
             Body::PrLinked(linked) => (Deed::Link, change(&linked.url)),
             Body::ChangeShown(shown) => (Deed::Link, change(&shown.change.into())),
