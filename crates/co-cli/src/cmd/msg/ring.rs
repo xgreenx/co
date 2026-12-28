@@ -361,7 +361,7 @@ impl Read<'_> {
             questions: &**questions,
             stages: &**stages,
         };
-        let due = fresh.due(store, tells, *allowance, work);
+        let due = fresh.due(store, tells, (*allowance, None), work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()
