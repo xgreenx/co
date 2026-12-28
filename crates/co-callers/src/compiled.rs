@@ -674,7 +674,7 @@ impl Brought {
     }
 }
 
-/// Where cargo keeps what a build script printed, beside the folder of what it made: since 1.100, and before.
+/// Where cargo keeps what a build script printed, beside the folder of what it made: as 1.100 lays it out, and as older ones do.
 const PRINTED: [&str; 2] = ["run/stdout", "output"];
 
 /// What cargo runs a build script again for.
