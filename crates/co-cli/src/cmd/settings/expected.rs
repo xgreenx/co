@@ -247,7 +247,7 @@ enum Piece {
     /// A message with this text.
     Message(String),
     /// A plan row in these repositories.
-    Row(Vec<String>),
+    Row(Vec<Repo>),
     /// Any at all: whether the member is off.
     Any,
 }

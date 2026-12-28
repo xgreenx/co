@@ -22,6 +22,7 @@ use co_core::{
     Decision,
     PrLinked,
     PullRequestRef,
+    Repo,
     Resolved,
     RouteName,
     Routed,
@@ -301,6 +302,12 @@ impl TaskFolder {
 /// The pull request at `url`.
 pub fn pull(url: &str) -> PullRequestRef {
     url.parse().expect("a pull request")
+}
+
+/// The repositories of `names`, as a task holds them.
+pub fn repositories(names: &[&str]) -> Vec<Repo> {
+    let names = names.iter().map(|name| name.parse());
+    names.collect::<Result<_, _>>().expect("repositories")
 }
 
 /// The subject `text` names.

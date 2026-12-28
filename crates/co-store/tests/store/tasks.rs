@@ -47,6 +47,7 @@ use co_fixtures::{
         commit_id,
         numbered,
         pull,
+        repositories,
         session,
         step,
         subject,
@@ -1131,7 +1132,7 @@ fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
 fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
-    assert_eq!(task.repos, [REPO]);
+    assert_eq!(task.repos, repositories(&[REPO]));
     let manager = session("local_manager");
     let added = ReposAdded {
         repos: vec![ADDED.into()],
@@ -1139,7 +1140,7 @@ fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed(
     let task = folder
         .append(&task.id, &manager, added.into(), None)
         .expect("a write");
-    assert_eq!(task.repos, [REPO, ADDED]);
+    assert_eq!(task.repos, repositories(&[REPO, ADDED]));
     assert!(
         folder
             .file(&task.id, TaskFile::Status.name())
@@ -1151,7 +1152,34 @@ fn a_repo_added_to_a_running_task_reaches_its_status_and_leaves_it_when_removed(
     let task = folder
         .append(&task.id, &manager, removed.into(), None)
         .expect("a write");
-    assert_eq!(task.repos, [REPO]);
+    assert_eq!(task.repos, repositories(&[REPO]));
+}
+
+/// Breaks: give the task up for a name that is no repository; keep the name; or let whoever is bound to such a one work in
+/// every repository.
+#[test]
+fn a_name_that_is_no_repository_costs_the_log_nothing_else() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let manager = session("local_manager");
+    let added = ReposAdded {
+        repos: vec!["no repository".into(), "Acme/Tools".into()],
+    };
+    folder
+        .append(&task.id, &manager, added.into(), None)
+        .expect("a write");
+    let owner = Assigned {
+        role: "code-owner".to_owned(),
+        member: "local_owner".to_owned(),
+        name: "own-1".to_owned(),
+        repo: Some("no repository".to_owned()),
+        reviews: String::new(),
+    };
+    let task = folder
+        .append(&task.id, &manager, owner.into(), None)
+        .expect("a write");
+    assert_eq!(task.repos, repositories(&[REPO, "acme/tools"]));
+    assert_eq!(task.repos_of(&session("local_owner")), []);
 }
 
 #[test]

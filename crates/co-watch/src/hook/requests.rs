@@ -48,12 +48,7 @@ pub struct Reviews {
 impl Reviews {
     /// Whether `pr` is on one of the accounts.
     fn covers(&self, pr: &PullRequestRef) -> bool {
-        let owner = pr.repo.as_str().split('/').next();
-        owner.is_some_and(|owner| {
-            self.owners
-                .iter()
-                .any(|account| account.eq_ignore_ascii_case(owner))
-        })
+        self.owners.iter().any(|account| pr.repo.is_of(account))
     }
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening

@@ -195,7 +195,7 @@ impl<G: GitHub> Crowd<G> {
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
             tells.extend(self.build(&repo, now));
-            let few = Few::of(&rows, repo.as_str());
+            let few = Few::of(&rows, &repo);
             let called = self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open);
                 let places = Places {

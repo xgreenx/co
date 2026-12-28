@@ -348,7 +348,7 @@ impl Hears for Waiting {
         let mut moved = self.moved.lock().whole();
         moved.repos.insert(event.repo.clone());
         moved.named.extend(event.request());
-        let searched = |account: &&str| account.eq_ignore_ascii_case(event.repo.owner());
+        let searched = |account: &&str| event.repo.is_of(account);
         moved.found |= self.accounts.iter().any(searched)
             && !matches!(
                 event.kind,

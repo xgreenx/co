@@ -1,5 +1,6 @@
 //! `recall.toml` and `projects.toml`, as the ledger reads them.
 
+use co_fixtures::tasks::repositories;
 use std::fs;
 
 use co_core::Build;
@@ -97,7 +98,7 @@ fn a_project_names_the_texts_from_before_its_record() {
     let build = Build::compiled();
     let projects = Projects::of(&build).expect("projects.toml reads");
     let older = |repos: &[&str]| -> Vec<String> {
-        let older = projects.older(repos.iter().copied(), &build);
+        let older = projects.older(&repositories(repos), &build);
         older
             .expect("a home")
             .iter()
@@ -106,7 +107,7 @@ fn a_project_names_the_texts_from_before_its_record() {
     };
     let garden = "garden began before its record, which begins 2026-11-21; read first: docs/keys.md; gone: docs/plants.md";
     assert_eq!(older(&["acme/site", "Acme/Garden"]), [garden]);
-    assert_eq!(older(&["acme/site", "no repository"]), Vec::<String>::new());
+    assert_eq!(older(&["acme/site", "acme/shop"]), Vec::<String>::new());
 }
 
 /// Break: read a table without its files, and a project says that it began earlier with nothing to read.
