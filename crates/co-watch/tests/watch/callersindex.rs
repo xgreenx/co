@@ -37,8 +37,8 @@ use co_core::{
     Build,
     PullRequestRef,
     Repo,
-    Serves as _,
     Sha,
+    daemon::Serves as _,
 };
 use co_fixtures::github::{
     FakeGitHub,

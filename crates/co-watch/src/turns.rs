@@ -20,10 +20,12 @@ use co_core::{
     Build,
     PullRequestRef,
     Repo,
-    Route,
-    Serves,
     Sha,
     Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
 };
 use co_ledger::Projects;
 use jiff::{
