@@ -329,7 +329,8 @@ impl<'tcx> Visitor<'tcx> for Round<'tcx> {
     }
 
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-        let line = self.tcx.lines(expr.span).1;
+        // What it gives may ask, on a line below its first.
+        let line = self.tcx.lines(expr.span).2;
         match &expr.kind {
             ExprKind::Loop(..) => {
                 self.inner.insert(expr.hir_id);

@@ -398,6 +398,19 @@ pub fn asks_for_one(buns: &[Bun]) -> bool {
     false
 }
 
+pub fn asks_in_its_answer(buns: &[Bun]) -> bool {
+    for bun in buns {
+        if cool(1) {
+            continue;
+        }
+        return match cool(2) {
+            true => false,
+            false => Oven.heat(bun),
+        };
+    }
+    false
+}
+
 pub fn asks_after_the_last(buns: &[Bun]) -> bool {
     let mut last = false;
     for bun in buns {
