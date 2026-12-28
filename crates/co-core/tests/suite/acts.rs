@@ -3,7 +3,7 @@
 use std::{
     env,
     fs,
-    num::NonZeroU64,
+    num::NonZeroU32,
     path::{
         Path,
         PathBuf,
@@ -52,7 +52,7 @@ fn a_program_s_folders_are_whole_paths() {
         read(&format!("[program]\n{text}"), true).map(|acts| acts.program().clone())
     };
     let own = setup("path = [\"/opt/tools\"]\nseconds = 600").expect("the tables");
-    assert_eq!(own.seconds.map(NonZeroU64::get), Some(600));
+    assert_eq!(own.seconds.map(NonZeroU32::get), Some(600));
     assert_eq!(
         own.path.expect("folders")[0].as_ref(),
         Path::new("/opt/tools")

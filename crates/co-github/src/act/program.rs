@@ -4,7 +4,6 @@ use std::{
     env,
     fs,
     io,
-    num::NonZeroU64,
     os::{
         fd::BorrowedFd,
         unix::fs::{
@@ -203,7 +202,10 @@ impl Programs {
             Ok(env) => env,
             Err(e) => return Ended::Refused(e.to_string()),
         };
-        let seconds = self.setup.seconds.map_or(SECONDS, NonZeroU64::get);
+        let seconds = self
+            .setup
+            .seconds
+            .map_or(SECONDS, |seconds| seconds.get().into());
         let deadline = Duration::from_secs(seconds);
         let command = Command::new([program.to_string_lossy().into_owned()], deadline)
             .cwd(&self.home)

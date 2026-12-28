@@ -8,7 +8,7 @@ use std::{
     fmt,
     fs,
     io,
-    num::NonZeroU64,
+    num::NonZeroU32,
     path::{
         Component,
         Path,
@@ -324,7 +324,7 @@ pub struct ProgramSetup {
     /// Where it finds other programs; none where the company leaves it to `co`.
     pub path: Option<Vec<SearchFolder>>,
     /// The seconds after which it is ended with all it started; none where the company leaves it to `co`.
-    pub seconds: Option<NonZeroU64>,
+    pub seconds: Option<NonZeroU32>,
 }
 
 /// The accounts a company has: the owner's, and its App's where it has one.

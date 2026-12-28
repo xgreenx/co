@@ -15,7 +15,7 @@ use std::{
         self,
         ErrorKind,
     },
-    num::NonZeroU64,
+    num::NonZeroU32,
     os::unix::fs::{
         PermissionsExt,
         symlink,
@@ -1414,7 +1414,7 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
 
     company.setup.path = None;
     company.program("sleep 60");
-    company.setup.seconds = NonZeroU64::new(1);
+    company.setup.seconds = NonZeroU32::new(1);
     let began = Instant::now();
     start(&mut company);
     assert!(
