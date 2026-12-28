@@ -38,6 +38,11 @@ use co_core::{
     },
     pattern,
 };
+use co_ledger::reviews::{
+    NeededReview,
+    ReviewStands,
+    TellsReviews,
+};
 use co_messages::{
     answer::Answer,
     envelope::{
@@ -159,8 +164,29 @@ pub struct Followed {
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
+    /// Its reviews that are in.
+    pub given: Vec<NeededReview>,
     /// The reviewers whose changes stand at its newest commit, by name: its author has to push where there is one.
     pub changes: Vec<String>,
+}
+
+impl From<&OpenSeat> for NeededReview {
+    fn from(seat: &OpenSeat) -> NeededReview {
+        let since = seat.since;
+        let stands = match &seat.to {
+            Some(by) => ReviewStands::Read {
+                by: by.clone(),
+                since,
+            },
+            None if seat.waits => ReviewStands::WaitsForDesign,
+            None if seat.able.is_empty() => ReviewStands::NobodyCan,
+            None => ReviewStands::Free { since },
+        };
+        NeededReview {
+            group: seat.group.clone(),
+            stands,
+        }
+    }
 }
 
 /// A request with a seat that waits for the answer about its design.
@@ -202,18 +228,32 @@ pub struct CallBoard {
     waits: Arc<WaitBell>,
 }
 
+impl TellsReviews for CallBoard {
+    fn reviews(&self) -> BTreeMap<PullRequestRef, Vec<NeededReview>> {
+        let followed = self.followed.lock().whole();
+        let reviews = followed.iter().filter_map(|(change, one)| {
+            let open = one.seats.iter().map(NeededReview::from);
+            let all = open.chain(one.given.iter().cloned()).collect();
+            Some((change.pull_request()?.clone(), all))
+        });
+        reviews.collect()
+    }
+}
+
 impl CallBoard {
-    /// Shows `followed` and `drafts` in place of what the pass before left.
+    /// Shows `followed` and `drafts` in place of what the pass before left, and tells whether a review stands otherwise.
     pub fn show(
         &self,
         followed: BTreeMap<ChangeName, Followed>,
         drafts: BTreeMap<PullRequestRef, String>,
-    ) {
+    ) -> bool {
+        let before = self.reviews();
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
         if !self.waiting().is_empty() {
             self.waits.bell.ring();
         }
+        self.reviews() != before
     }
 
     /// What has a duty look while a seat waits for the answer about its design; the first who asks takes it.
@@ -630,6 +670,7 @@ impl SeatTakes {
             seat.text = text.clone();
         });
         drop(turn);
+        self.sends.room.moved(Part::Seats);
         Ok(text)
     }
 }

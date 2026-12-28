@@ -1,34 +1,53 @@
 //! `page.table`: all unfinished work, each task and row where it stands.
 
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
 use co_core::{
+    Decision,
     PrState,
     PullRequestRef,
     Refusal,
     RowCancelled,
     TimePart,
+    Verdict,
     daemon::Serves,
 };
-use co_fixtures::orders::Orders as _;
-use co_ledger::stages::{
-    Ask,
-    LateAnswer,
-    Stages,
-    StagesRoute,
-    Standing,
-    StepsDone,
+use co_fixtures::{
+    orders::Orders as _,
+    tasks::linked,
+};
+use co_ledger::{
+    reviews::{
+        NeededReview,
+        ReviewStands,
+        TellsReviews,
+    },
+    stages::{
+        Ask,
+        LateAnswer,
+        Stages,
+        StagesRoute,
+        Standing,
+        StepsDone,
+    },
 };
 use co_messages::{
     msg::press::routes::KeepsSeen as _,
     word::Word,
 };
 use co_page::table::{
+    Answered,
     Awaited,
     Awaits,
     LateLine,
+    Named,
     Plain,
     RequestState,
+    Review,
+    Stands,
     Sum,
     Table,
     TableRoute,
@@ -48,6 +67,7 @@ use crate::{
         at,
         created,
         settled,
+        verdict,
     },
     mail::Desk,
     talk::{
@@ -59,6 +79,16 @@ use crate::{
 /// Before anything was said.
 const BEGAN: &str = "2026-01-01T00:00:00Z";
 const PR: &str = "https://github.com/acme/shop/pull/";
+
+/// The reviews that the daemon tells of.
+#[derive(Clone, Default)]
+struct Called(BTreeMap<PullRequestRef, Vec<NeededReview>>);
+
+impl TellsReviews for Called {
+    fn reviews(&self) -> BTreeMap<PullRequestRef, Vec<NeededReview>> {
+        self.0.clone()
+    }
+}
 
 /// What the daemon tells of the stages.
 struct Told(Result<Stages, &'static str>);
@@ -77,15 +107,39 @@ impl Desk {
         self.work_table(stages).serve(()).expect("a table")
     }
 
+    /// The reviews of `pr`, the one request of the one row, as `called` tells of them.
+    fn reviews(&self, pr: &str, called: Called) -> Option<Vec<Review>> {
+        let till = standing(Stage::InReview, "waits for its reviewers", &[pr]);
+        let stages = Stages {
+            rows: [("T-0001/Till".parse().expect("a key"), till)].into(),
+            before: [].into(),
+            failed: None,
+            at: Some(at(90)),
+        };
+        let table = self.called_table(Ok(stages), called).serve(());
+        let table = table.expect("a table");
+        table.epics[0].rows[0].facts.requests[0].reviews.clone()
+    }
+
     /// The route over this company, whose rows stand at `stages`.
     pub(crate) fn work_table(
         &self,
         stages: Result<Stages, &'static str>,
     ) -> impl Serves<Route = TableRoute, Error = Refusal> + use<> {
+        self.called_table(stages, Called::default())
+    }
+
+    /// The same while the reviews stand as `called` tells.
+    fn called_table(
+        &self,
+        stages: Result<Stages, &'static str>,
+        called: Called,
+    ) -> impl Serves<Route = TableRoute, Error = Refusal> + use<> {
         WorkTable {
             talk: Arc::new(self.said.route()),
             seen: Arc::clone(&self.seen),
             stages: Arc::new(Told(stages)),
+            reviews: Arc::new(called),
         }
     }
 }
@@ -525,4 +579,87 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
 
     page.log("T-0001", 120, "owner", cancelled(None).into());
     assert_eq!(table().facts.cancelled, []);
+}
+
+/// Breaks: leave a review with its first reader; tell a verdict that the store has only once the reviewers' caller looked;
+/// show the author's own, or the standing one as an earlier one; call a reader that the page can't name nobody; or call a
+/// review free that nobody told of.
+#[test]
+fn a_request_shows_who_reads_it_and_what_was_answered_before() {
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
+    for (session, name) in [("local_dev", "dev-1"), ("local_two", "dev-2")] {
+        page.hire(session, name);
+    }
+    page.write(
+        "T-0001",
+        "plan.md",
+        &plan(&["Till | dev-1 | any | 5 | | | | open"]),
+    );
+    let pr = format!("{PR}8");
+    page.log("T-0001", 5, "local_dev", linked(&pr));
+    for (minute, session, decision) in [
+        (6, "local_dev", Decision::Approve),
+        (10, "local_two", Decision::Changes),
+    ] {
+        let given = Verdict {
+            decision,
+            ..verdict(&pr)
+        };
+        page.log("T-0001", minute, session, given.into());
+    }
+    assert_eq!(desk.reviews(&pr, Called::default()), None);
+    let known = |name: &str| Named::Known(name.parse().expect("a name"));
+    let asked = Answered {
+        by: known("dev-2"),
+        decision: Decision::Changes,
+        at: at(10),
+    };
+    let read = |by: &str, since| ReviewStands::Read {
+        by: by.to_owned(),
+        since: at(since),
+    };
+    let given = ReviewStands::Given {
+        by: "local_two".to_owned(),
+        decision: Decision::Changes,
+        at: at(10),
+    };
+    let now = |by| Stands::Read { by, since: at(20) };
+    for (told, stands, before) in [
+        (given, Stands::Given(asked.clone()), vec![]),
+        (read("local_two", 9), Stands::Given(asked.clone()), vec![]),
+        (
+            read("local_two", 20),
+            now(known("dev-2")),
+            vec![asked.clone()],
+        ),
+        (
+            read("local_dev", 20),
+            now(known("dev-1")),
+            vec![asked.clone()],
+        ),
+        (
+            read("local_gone", 20),
+            now(Named::Held),
+            vec![asked.clone()],
+        ),
+        (
+            ReviewStands::Free { since: at(20) },
+            Stands::Free { since: at(20) },
+            vec![asked.clone()],
+        ),
+        (ReviewStands::NobodyCan, Stands::NobodyCan, vec![asked]),
+    ] {
+        let called = NeededReview {
+            group: vec!["developer".to_owned()],
+            stands: told.clone(),
+        };
+        let called = Called([(pr.parse().expect("a request"), vec![called])].into());
+        let shown = Review {
+            group: vec![text("developer")],
+            stands,
+            before,
+        };
+        assert_eq!(desk.reviews(&pr, called), Some(vec![shown]), "{told:?}");
+    }
 }

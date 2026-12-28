@@ -189,6 +189,7 @@ impl Common<'_> {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
+            reviews: Arc::new(self.board.clone()),
         });
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))

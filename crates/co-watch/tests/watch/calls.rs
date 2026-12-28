@@ -80,6 +80,10 @@ use co_github::{
     OpenPull,
     RollupState,
 };
+use co_ledger::reviews::{
+    ReviewStands,
+    TellsReviews as _,
+};
 use co_messages::{
     answer::Answer,
     doubles::{
@@ -101,6 +105,7 @@ use co_messages::{
             Record,
             Wake,
         },
+        room::Part,
         taken::Taken as Marked,
     },
     send::Sending,
@@ -1291,6 +1296,67 @@ fn the_first_take_gets_the_seat() {
     assert_eq!(seats.called(), Vec::<String>::new());
     assert_eq!([FIRST, SECOND].map(|member| seats.open(member)), [1, 0]);
     assert!(seats.take(SECOND, Some(URL)).is_err(), "after a look too");
+}
+
+/// Breaks: leave a seat with its first reader once it passed on; keep an approve that a push made old; say anything of a
+/// request before the first look; leave a change of it without a word to the page; or send one where nothing changed.
+#[test]
+fn the_reviews_of_a_request_show_how_each_stands_and_who_reads() {
+    let at = |at: &str| At::from(at.parse::<jiff::Timestamp>().expect("a moment"));
+    let free = |since| ReviewStands::Free { since: at(since) };
+    let read = |by: &str, since| ReviewStands::Read {
+        by: by.to_owned(),
+        since: at(since),
+    };
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    let mut rung = 0;
+    let mut shows = |seats: &Seats, now: [&ReviewStands; 2], rings: u64| {
+        let reviews = seats.duty.board.reviews().remove(&pull(URL));
+        let reviews: BTreeMap<Group, ReviewStands> = reviews
+            .expect("its reviewers are called")
+            .into_iter()
+            .map(|one| (one.group, one.stands))
+            .collect();
+        let of = |role: &str| &reviews[&vec![role.to_owned()]];
+        assert_eq!([of("developer"), of("team-lead")], now);
+        rung += rings;
+        assert_eq!(seats.desk.room.moves(Part::Seats), rung, "{now:?}");
+    };
+    assert_eq!(seats.duty.board.reviews(), BTreeMap::new());
+    seats.called();
+    shows(&seats, [&free(NOW), &free(NOW)], 1);
+    seats.called();
+    shows(&seats, [&free(NOW), &free(NOW)], 0);
+    seats.take(FIRST, None).unwrap();
+    shows(&seats, [&read(FIRST, NOW), &free(NOW)], 1);
+
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    let given = ReviewStands::Given {
+        by: LEAD.to_owned(),
+        decision: Decision::Approve,
+        at: at(AT),
+    };
+    shows(&seats, [&read(FIRST, NOW), &given], 1);
+
+    let later = "2026-12-17T10:20:00Z";
+    seats.desk.at(later);
+    seats.is(SECOND, "developer", Presence::Idle);
+    seats.called();
+    shows(&seats, [&free(later), &given], 1);
+    seats.take(SECOND, None).unwrap();
+    shows(&seats, [&read(SECOND, later), &given], 1);
+
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.called();
+    shows(&seats, [&read(SECOND, later), &read(LEAD, later)], 1);
+
+    let last = "2026-12-17T10:35:00Z";
+    seats.desk.at(last);
+    seats.is(LEAD, "team-lead", Presence::Off);
+    seats.called();
+    shows(&seats, [&free(last), &ReviewStands::NobodyCan], 1);
 }
 
 /// Break: take the first request of the list, and the one that waits longest goes on waiting.

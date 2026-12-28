@@ -8,10 +8,13 @@ use std::{
 
 use co_core::{
     At,
+    Decision,
     MemberName,
+    PullRequestRef,
     QuestionId,
     Refusal,
     Repo,
+    RoleKey,
     TaskId,
     TimePart,
     WordId,
@@ -23,6 +26,11 @@ use co_core::{
 use co_ledger::{
     Projects,
     decisions::RowName,
+    reviews::{
+        NeededReview,
+        ReviewStands,
+        TellsReviews,
+    },
     stages::{
         self,
         LateAnswer,
@@ -57,6 +65,7 @@ use co_store::{
         Task,
     },
 };
+use indexmap::IndexMap;
 use serde::{
     Deserialize,
     Serialize,
@@ -302,6 +311,66 @@ pub struct Requested {
     pub link: PrLink,
     /// How far it is.
     pub state: RequestState,
+    /// The reviews that it needs, those that wait first; none where `co` calls nobody for it, or has not looked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<Vec<Review>>,
+}
+
+/// A review that a request needs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    /// The roles, any of which gives it.
+    pub group: Vec<Line>,
+    /// How it stands.
+    #[serde(flatten)]
+    pub stands: Stands,
+    /// What each reviewer answered last in it before that, oldest first.
+    pub before: Vec<Answered>,
+}
+
+/// How a review stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stands", rename_all = "snake_case")]
+pub enum Stands {
+    /// It is in, and counts at the newest commit.
+    Given(Answered),
+    /// Somebody reads.
+    Read {
+        /// Who.
+        by: Named,
+        /// Since when.
+        since: At,
+    },
+    /// Whoever of the role is free may take it.
+    Free {
+        /// Since when.
+        since: At,
+    },
+    /// It begins once the question about the design is answered.
+    WaitsForDesign,
+    /// Nobody can take it as things stand.
+    NobodyCan,
+}
+
+/// A member, where the page may name them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Named {
+    /// Their name.
+    Known(MemberName),
+    /// The page does not name them.
+    Held,
+}
+
+/// A reviewer's answer on a request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    /// Who.
+    pub by: Named,
+    /// Approve or changes.
+    pub decision: Decision,
+    /// When.
+    pub at: At,
 }
 
 /// How far a request is.
@@ -363,6 +432,8 @@ pub struct WorkTable<S, A> {
     pub seen: Arc<Seen>,
     /// Who tells how far each row is.
     pub stages: Arc<S>,
+    /// Who tells how the requests' reviews stand.
+    pub reviews: Arc<dyn TellsReviews>,
 }
 
 impl<S, A> Serves for WorkTable<S, A>
@@ -397,6 +468,7 @@ where
             Ok(stages) => (Some(stages), None),
             Err(refusal) => (None, Some(refusal.to_string())),
         };
+        let reviews = self.reviews.reviews();
         let words = self.talk.words.all()?;
         let upto = self.seen.upto()?;
         let open = tasks.iter().filter(|task| task.open());
@@ -408,6 +480,7 @@ where
                         reader: &reader,
                         lineup: &lineup,
                         stages: stages.as_ref(),
+                        reviews: &reviews,
                         questions: &questions,
                         places: &places,
                     },
@@ -476,6 +549,7 @@ struct Told<'t> {
     lineup: &'t Lineup,
     /// None where nobody tells them.
     stages: Option<&'t Stages>,
+    reviews: &'t BTreeMap<PullRequestRef, Vec<NeededReview>>,
     questions: &'t TaskQuestions,
     places: &'t Places,
 }
@@ -723,15 +797,84 @@ impl<'t> Open<'t> {
                 .screen
                 .names([pr.to_string().as_str()], &[])
         });
-        let requested = shown.map(|pr| Requested {
-            link: pr.clone().into(),
-            state: match standing.drafts.contains(pr) {
+        let requested = shown.map(|pr| {
+            let state = match standing.drafts.contains(pr) {
                 true => RequestState::Draft,
                 false if self.task.merged(pr) => RequestState::Merged,
                 false => RequestState::Open,
-            },
+            };
+            let reviews = match state {
+                RequestState::Merged => None,
+                RequestState::Draft | RequestState::Open => self.reviews(pr),
+            };
+            Requested {
+                link: pr.clone().into(),
+                state,
+                reviews,
+            }
         });
         requested.collect()
+    }
+
+    /// The reviews that `pr` needs, those that wait first, each with what was answered in it before.
+    fn reviews(&self, pr: &PullRequestRef) -> Option<Vec<Review>> {
+        let told = self.told.reviews.get(pr)?;
+        let author = self.task.self_reviewer(pr);
+        let thread = self.task.thread(&pr.into());
+        let mut last: IndexMap<(&str, &RoleKey), (Decision, At)> = IndexMap::new();
+        for entry in &thread {
+            let member = self.task.member_id(&entry.event.session);
+            if let Some(verdict) = entry.counted().filter(|_| author != Some(member)) {
+                let seat = (member, &verdict.role);
+                last.shift_remove(&seat);
+                last.insert(seat, (verdict.decision, entry.event.at));
+            }
+        }
+        let named = |session: &str| {
+            let member = self.told.reader.named(session);
+            member.map_or(Named::Held, Named::Known)
+        };
+        let reviews = told.iter().filter_map(|told| {
+            let answers = || {
+                let of_it = last.iter().filter(|((_, role), _)| role.is_in(&told.group));
+                of_it.map(|(&(member, _), &(decision, at))| (member, decision, at))
+            };
+            let answered = |(member, decision, at): (&str, Decision, At)| Answered {
+                by: named(member),
+                decision,
+                at,
+            };
+            let stands = match &told.stands {
+                ReviewStands::Given { by, decision, at } => {
+                    Stands::Given(answered((by, *decision, *at)))
+                }
+                // The store has a verdict at once, and who calls the reviewers at its next look.
+                ReviewStands::Read { by, since } => {
+                    match answers().find(|(member, _, at)| member == by && at >= since) {
+                        Some(given) => Stands::Given(answered(given)),
+                        None => Stands::Read {
+                            by: named(by),
+                            since: *since,
+                        },
+                    }
+                }
+                ReviewStands::Free { since } => Stands::Free { since: *since },
+                ReviewStands::WaitsForDesign => Stands::WaitsForDesign,
+                ReviewStands::NobodyCan => Stands::NobodyCan,
+            };
+            let before = answers().map(answered);
+            let before = before.filter(|one| stands != Stands::Given(one.clone()));
+            Some(Review {
+                group: told
+                    .group
+                    .iter()
+                    .map(|role| self.line(role))
+                    .collect::<Option<_>>()?,
+                before: before.collect(),
+                stands,
+            })
+        });
+        Some(reviews.collect())
     }
 
     /// `late` as the page shows it; none where its text may not be shown.
