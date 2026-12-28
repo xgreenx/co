@@ -79,9 +79,9 @@ pub enum LintMode {
 }
 
 impl Lint {
-    /// Rust, what [`Script::READS`], and contracts.
-    const ALL_CODE: &'static [&'static str] = &[
-        ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".sol",
+    /// Rust, and what [`Script::READS`].
+    const RUST_AND_SCRIPTS: &'static [&'static str] = &[
+        ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
     ];
     /// What [`Script::READS`], and contracts.
     const SCRIPTS_AND_CONTRACTS: &'static [&'static str] = &[
@@ -212,7 +212,7 @@ impl Lint {
             question: "Can one ask give all, or can they run side by side?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Lint::ALL_CODE,
+            compiled: Lint::RUST_AND_SCRIPTS,
             finds: Finds::InChange,
         },
         Lint {

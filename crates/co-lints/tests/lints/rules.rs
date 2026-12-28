@@ -149,7 +149,6 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
             "value-written-twice",
             "unused-code",
             "copied-block",
-            "ask-in-loop",
             "loosened-check",
             "contract-hole",
             "open-list-loop",

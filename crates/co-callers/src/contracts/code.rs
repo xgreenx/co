@@ -22,7 +22,7 @@ use std::{
 /// The most links between the contracts of a project that are held: far more than code that somebody wrote has.
 const MOST_LINKS: usize = 2_000_000;
 /// The most values that are noted on the way through all calls, each with what it comes from: far more too.
-const MOST_NOTES: usize = 10_000_000;
+const MOST_NOTES: usize = 2_000_000;
 /// The most bytes in the name of a contract, of what it declares or of its file: each function is told with all three.
 const LONGEST: usize = 1_000;
 

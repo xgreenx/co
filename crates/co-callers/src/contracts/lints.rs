@@ -135,7 +135,6 @@ impl<'l, 't> Look<'l, 't> {
             self.doubles()?,
             self.flags()?,
             self.nested()?,
-            self.asked_again()?,
         ];
         let project = self.laid.project;
         let read = project.own.iter();

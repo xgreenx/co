@@ -91,7 +91,7 @@ fn flags_that_are_set_against_each_other_are_one_state() {
 
 /// Breaks: name a walk over a list that the owner alone makes longer, over one that its caller fills for itself, over one
 /// that only the constructor or an initializer fills, or in a call that costs no gas; or a loop over a list of each row, or one that moves the
-/// outer loop on; or a call of another contract in each round, or one that changes what it calls.
+/// outer loop on.
 #[test]
 fn loops_that_others_make_longer_are_named_and_those_with_an_end_are_not() {
     let finds = brought(("src/Loops.sol", include_str!("solidity/src/Loops.sol")));
@@ -99,11 +99,7 @@ fn loops_that_others_make_longer_are_named_and_those_with_an_end_are_not() {
         .iter()
         .map(|find| find.split(' ').next().unwrap_or_default())
         .collect();
-    assert_eq!(
-        lints,
-        ["open-list-loop", "loop-in-loop", "ask-in-loop"],
-        "{finds:?}"
-    );
+    assert_eq!(lints, ["open-list-loop", "loop-in-loop"], "{finds:?}");
 }
 
 /// Breaks: name what is reached by a sign, a `using`, a modifier, a base, an interface, as a value, or in assembly alone; or
@@ -168,4 +164,29 @@ fn what_a_file_uses_that_was_not_read_is_not_named() {
         !finds.iter().any(|find| find.contains("_lost")),
         "{finds:?}"
     );
+}
+
+/// Breaks: follow calls to any depth, or any number of values on their way through them.
+#[test]
+fn contracts_whose_calls_have_no_end_are_not_read() {
+    let clone = Clone::printing(TREES);
+    for (file, why) in [
+        (
+            ("src/Deep.sol", include_str!("solidity/src/Deep.sol")),
+            "a call of the contracts goes more than 100 functions deep",
+        ),
+        (
+            ("src/Wide.sol", include_str!("solidity/src/Wide.sol")),
+            "the calls of the contracts pass on more than 2000000 values",
+        ),
+    ] {
+        let commit = clone.holding(&[file]);
+        let index = clone.read(&commit).expect("the ways are read");
+        let text = String::from_utf8(index.written().expect("it writes")).expect("text");
+        assert!(
+            text.contains(why),
+            "{why}: {}",
+            &text[text.len().saturating_sub(400)..]
+        );
+    }
 }
