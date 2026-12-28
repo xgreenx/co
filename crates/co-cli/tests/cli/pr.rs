@@ -2544,6 +2544,54 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     );
 }
 
+/// Break: tell the author at each approve, complete or not.
+#[test]
+fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert!(
+        ran.out
+            .contains("It needs the approve of: developer, team-lead."),
+        "{}",
+        ran.out
+    );
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let in_now = format!("{}: every review of C-0001 is in.", case.task);
+    let heard_after = |key: &str| {
+        let words = [
+            "verdict",
+            &case.task,
+            "C-0001",
+            "--sha",
+            &head,
+            "--findings",
+            &review,
+        ];
+        let ran = case.co(key, &words, &at);
+        assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+        let heard = case.inbox("developer");
+        heard.into_iter().filter(|text| *text == in_now).count()
+    };
+    assert_eq!(heard_after("developer"), 0);
+    assert_eq!(heard_after("team-lead"), 1);
+}
+
 /// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
 /// Breaks: take an approve at another commit than its head; ask GitHub for a number; print all of it, or nothing of what it
 /// is for, to who read it before; or link the request beside the change.
