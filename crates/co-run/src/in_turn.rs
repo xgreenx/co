@@ -93,6 +93,24 @@ impl InTurn {
         names.map(str::to_owned).collect()
     }
 
+    /// Whether a test of `file`, by its path in the project, may have run with the word that changes nothing, by the `log`
+    /// of the run: not where each of them was skipped.
+    pub fn may_have_run(log: &str, file: &str) -> bool {
+        let told = log.rfind(&format!("\n{HEAD}")).and_then(|to| log.get(..to));
+        let (mut within, mut seen, mut ran) = (false, false, false);
+        for line in told.unwrap_or_default().lines() {
+            let suite = line
+                .strip_prefix("Ran ")
+                .and_then(|line| line.split_once(" for "));
+            if let Some((_, suite)) = suite {
+                within = suite.rsplit_once(':').is_some_and(|(path, _)| path == file);
+                seen |= within;
+            }
+            ran |= within && (line.starts_with("[PASS") || line.starts_with("[FAIL"));
+        }
+        ran || !seen
+    }
+
     /// What became of each word by the `log` of the run; none where it ended before the first of them. A test can print
     /// anything, but nothing of a test comes after the last head.
     pub fn heard(&self, log: &str) -> Option<Vec<Heard>> {

@@ -107,7 +107,7 @@ pub struct Switched {
     /// Its contracts that read the word of the block, whose answers a switch would change.
     pub reads_word: Vec<String>,
     /// Its tests that set the block, which switches each guard on again.
-    sets_block: Vec<String>,
+    pub sets_block: Vec<String>,
 }
 
 impl Switched {
@@ -180,13 +180,6 @@ impl Switched {
 
     /// What the lint `lint` says of the guards at the indices for which `missed` holds: no test misses them.
     pub fn finds(&self, lint: &str, missed: impl Fn(usize) -> bool) -> Vec<Find> {
-        let on_again = match self.sets_block.as_slice() {
-            [] => String::new(),
-            files => format!(
-                "; {} set the block, which switches it on again, so look there by hand",
-                files.join(", ")
-            ),
-        };
         let guards = self.guards.iter().enumerate();
         guards
             .filter(|(index, _)| missed(*index))
@@ -198,7 +191,7 @@ impl Switched {
                     lint: lint.to_owned(),
                     key: format!("{within}: {words}"),
                     says: format!(
-                        "without `{words}` in `{within}` every test passes{on_again}"
+                        "with `{words}` off in `{within}`, every test still passes"
                     ),
                 }
             })

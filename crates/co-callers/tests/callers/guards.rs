@@ -96,9 +96,9 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
     assert_eq!(
         finds[0].says,
-        "without `revert Late(spare)` in `Vault.open` every test passes; chain/test/Dice.t.sol set the block, which \
-         switches it on again, so look there by hand"
+        "with `revert Late(spare)` off in `Vault.open`, every test still passes"
     );
+    assert_eq!(project.sets_block, ["chain/test/Dice.t.sol"]);
     assert_eq!(project.reads_word, ["chain/Dice.sol"]);
     assert_eq!(project.words().len(), named.len());
     assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);

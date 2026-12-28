@@ -203,16 +203,25 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             _ => format!("{guard} noticed\n"),
         })
         .collect();
-    let tried = format!("\nin turn: {}\nleft out old|setUp\n{tried}", guards + 1);
-    let said = ends(Some(End::Passed), &tried);
+    let head = format!("\nin turn: {}\n", guards + 1);
+    // A test that fails anyway may hold them.
+    let said = ends(
+        Some(End::Passed),
+        &format!("{head}left out old|setUp\n{tried}"),
+    );
+    assert!(
+        said.contains("old, setUp fail with every guard on too"),
+        "{said}"
+    );
+    assert!(!said.contains("You decide."), "{said}");
+    let said = ends(Some(End::Passed), &format!("{head}{tried}"));
     for words in [
-        "Which test do you add, or why can the guard go?",
+        "You decide.",
         "chain/src/Vault.sol:13",
         "chain/src/Vault.sol:17",
         "1 of the guards below ./chain/:",
         "look at these by hand",
         "a revert in assembly",
-        "which fail with every guard on too: old, setUp",
     ] {
         assert!(said.contains(words), "{words}\n{said}");
     }

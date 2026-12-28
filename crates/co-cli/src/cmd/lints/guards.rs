@@ -52,7 +52,7 @@ pub(crate) struct Guards<'c, 'e> {
 
 /// What is known of the guards of one project.
 enum Tried {
-    /// What the tests noticed of each, and the tests that fail with all of them on too.
+    /// What the tests noticed of each, and which tests may hold one all the same, a text for each reason.
     Heard(Vec<Heard>, Vec<String>),
     /// Nothing yet, with the reason.
     Not(String),
@@ -100,18 +100,25 @@ impl Guards<'_, '_> {
                 continue;
             }
             match self.tried(&queue, &runs, change, project)? {
-                Tried::Heard(heard, left_out) => {
-                    if !left_out.is_empty() {
+                Tried::Heard(heard, unheard) => {
+                    let of = |index: usize| heard.get(index).copied();
+                    let missed = project.finds(Lint::UNTESTED_GUARD.name, |index| {
+                        of(index) == Some(Heard::Missed)
+                    });
+                    if unheard.is_empty() {
+                        finds.extend(missed);
+                    } else if !missed.is_empty() {
+                        // Nothing is known of them yet.
+                        ended = false;
+                        let places = missed.iter().map(|find| {
+                            format!("{}:{} {}", find.file, find.line, find.key)
+                        });
                         linted.by_hand.push(format!(
-                            "the guards below ./{} that only these tests hold, which fail with every guard on too: {}",
-                            project.folder,
-                            left_out.join(", ")
+                            "{}: no test misses them, but {}",
+                            places.collect::<Vec<_>>().join(", "),
+                            unheard.join(", and ")
                         ));
                     }
-                    let of = |index: usize| heard.get(index).copied();
-                    finds.extend(project.finds(Lint::UNTESTED_GUARD.name, |index| {
-                        of(index) == Some(Heard::Missed)
-                    }));
                     let untried = project.words().len()
                         - heard.iter().filter(|one| **one != Heard::Unsure).count();
                     if untried > 0 {
@@ -183,7 +190,7 @@ impl Guards<'_, '_> {
             State::Ended(End::Passed) => {
                 let log = queue.runs.output(id)?;
                 match turn.heard(&log) {
-                    Some(heard) => Tried::Heard(heard, InTurn::left_out(&log)),
+                    Some(heard) => Tried::Heard(heard, Guards::unheard(&log, project)),
                     None => Tried::Not(format!("run {id} told nothing of them")),
                 }
             }
@@ -195,6 +202,24 @@ impl Guards<'_, '_> {
                 ))
             }
         })
+    }
+
+    /// The tests that may hold a guard that none misses by the `log` of a run over `project`, a text for each reason.
+    fn unheard(log: &str, project: &Switched) -> Vec<String> {
+        let left_out = InTurn::left_out(log);
+        let blocks = project.sets_block.iter().filter(|path| {
+            let file = path.strip_prefix(&project.folder).unwrap_or(path);
+            InTurn::may_have_run(log, file)
+        });
+        let blocks: Vec<&str> = blocks.map(String::as_str).collect();
+        [
+            (left_out.join(", "), "fail with every guard on too"),
+            (blocks.join(", "), "set the block, where each guard stands"),
+        ]
+        .into_iter()
+        .filter(|(tests, _)| !tests.is_empty())
+        .map(|(tests, why)| format!("{tests} {why}"))
+        .collect()
     }
 
     /// Adds the run, whose files are those of the tree `head` but for what `turn` lays.
