@@ -42,6 +42,10 @@ use co_run::What;
 use co_sys::FileLock;
 use co_watch::train::End;
 use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::{
     fetch::Version,
@@ -76,12 +80,22 @@ const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
 /// What a build holds until its end, in the folder of the versions, and what it says, beside it.
 const LOCK: &str = "build.lock";
 const LOG: &str = "build.log";
-/// Why the last build gave no program without a fault of the code, until a call tells it.
+/// The builds that were put off since the last program or fault of the code: a [`PutOff`].
 const MISSED: &str = "build-missed";
+/// As many builds put off in a row are told, as with the calls of the daemon that miss a step.
+const TOLD_AT: u32 = 2;
 /// When a build ended last, which the daemon follows.
 const BUILT: &str = "built";
 /// The file in which a commit names its compiler.
 const COMPILER: &str = "rust-toolchain.toml";
+
+/// The builds in a row that gave no program, with nothing that says that the code was at fault.
+#[derive(Default, Serialize, Deserialize)]
+struct PutOff {
+    times: u32,
+    /// What ended the last one, or the one that is told: other words would be told anew.
+    why: String,
+}
 
 /// A version that this machine builds.
 pub struct Wanted {
@@ -276,14 +290,10 @@ impl Way<'_> {
         newest.map(|commit| self.wanted(commit)).transpose()
     }
 
-    /// Has this machine build `next` beside this call, which holds the turn of the versions, and says so. Where the last build
-    /// was put off, the end says why, though another begins.
+    /// Has this machine build `next` beside this call, which holds the turn of the versions, and says so. Once
+    /// [`TOLD_AT`] builds in a row were put off, each call stops with the same words until a build ends well, though another
+    /// one begins: the daemon tells them once.
     pub(crate) fn has_built(&self, next: &Out, out: &mut dyn Write) -> Result<End, Halt> {
-        let missed = self.folder().join(MISSED);
-        let put_off = fs::read_to_string(&missed).if_there().at(Stage::Fetch)?;
-        if put_off.is_some() {
-            fs::remove_file(&missed).at(Stage::Fetch)?;
-        }
         let lock = FileLock::try_open(&self.folder().join(LOCK)).at(Stage::Fetch)?;
         if lock.is_some() {
             drop(lock);
@@ -293,7 +303,35 @@ impl Way<'_> {
             "GitHub has no program of {}: this machine builds it\n",
             next.version
         ))?;
-        put_off.map_or(Ok(End::Newest), |why| Err(why).at(Stage::Fetch))
+        let PutOff { times, why } = self.put_off().at(Stage::Fetch)?;
+        if times < TOLD_AT {
+            return Ok(End::Newest);
+        }
+        let told = format!(
+            "{TOLD_AT} builds in a row gave no program, and another goes on: {why}"
+        );
+        Err(told).at(Stage::Build)
+    }
+
+    /// The builds that were put off since the last one that ended well.
+    fn put_off(&self) -> Result<PutOff, Refusal> {
+        let file = self.folder().join(MISSED);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        let Some(text) = fs::read(&file).if_there().map_err(unread)? else {
+            return Ok(PutOff::default());
+        };
+        serde_json::from_slice(&text).map_err(|e| unread(e.into()))
+    }
+
+    /// Counts a build that ended with `why`.
+    fn puts_off(&self, why: &Refusal) -> Result<(), Refusal> {
+        let mut put_off = self.put_off()?;
+        if put_off.times < TOLD_AT {
+            put_off.why = Tail(&why.to_string()).to_string();
+        }
+        put_off.times = put_off.times.saturating_add(1);
+        let text = serde_json::to_string(&put_off).map_err(Refusal::of)?;
+        self.writes(MISSED, &text)
     }
 
     /// Builds the version that comes next and keeps its program, unless another build goes on. A program that is there, or
@@ -315,9 +353,7 @@ impl Way<'_> {
                 match why {
                     Unbuilt::Elsewhere(_) => return Ok(()),
                     // The run's output in the queue holds all of it.
-                    Unbuilt::Later(why) => {
-                        return self.writes(MISSED, &Tail(&why.to_string()));
-                    }
+                    Unbuilt::Later(why) => return self.puts_off(&why),
                     Unbuilt::Faulty(why) => {
                         let why = Tail(&why.to_string()).to_string();
                         let why = format!("this machine does not build it: {why}");
@@ -326,6 +362,10 @@ impl Way<'_> {
                 }
             }
         }
+        let missed = self.folder().join(MISSED);
+        fs::remove_file(&missed)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", missed.display())))?;
         self.writes(BUILT, &Timestamp::now())
     }
 

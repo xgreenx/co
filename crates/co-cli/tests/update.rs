@@ -5421,11 +5421,7 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
 
     let long = format!("{}no program", "Compiling one more\n".repeat(100));
     fails(Unbuilt::Faulty(MakeError::Refused(long)));
-    let end = versions.once();
-    assert!(
-        matches!(&end, End::Missed(why) if why.contains("disk")),
-        "{end:?}"
-    );
+    assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "the daemon hears of its end");
     let end = versions.once();
     assert!(
@@ -5439,6 +5435,49 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), newest);
     assert!(matches!(versions.end(), End::Stopped(_)));
     assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while
+/// the third goes on; tell each in words of its own; go on counting after a program.
+#[test]
+fn builds_put_off_in_a_row_stop_the_way_until_one_gives_a_program() {
+    let mut versions = Versions::without_releases([true; 3]);
+    let fails = |versions: &Versions, why| {
+        let why = Unbuilt::Later(Refusal::new(why));
+        versions.here.fails.lock().whole().push(why);
+    };
+    let stop = |end: End| match end {
+        End::Stopped(why) => why,
+        end => panic!("it goes on: {end:?}"),
+    };
+
+    fails(&versions, "the disk is full");
+    assert_eq!(versions.once(), End::Newest);
+    assert!(!versions.built());
+    assert_eq!(versions.once(), End::Newest);
+    fails(&versions, "it took too long");
+    assert!(!versions.built());
+    let told = stop(versions.once());
+    assert!(told.contains("it took too long"), "{told}");
+    // The third one goes on.
+    assert_eq!(stop(versions.once()), told);
+    fails(&versions, "no network");
+    assert!(!versions.built());
+    assert_eq!(stop(versions.once()), told);
+
+    assert!(versions.built(), "a program");
+    versions.approved = true;
+    assert!(matches!(versions.once(), End::Opened(_)));
+    versions.merged(1);
+    assert_eq!(versions.once(), End::Live);
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    versions.commits[1] = program.commit_all("five");
+    versions.here.passed.push(true);
+    fails(&versions, "the disk is full");
+    assert_eq!(versions.once(), End::Newest);
+    assert!(!versions.built());
+    assert_eq!(versions.once(), End::Newest);
 }
 
 /// The build of the next version goes on beside the look at the one that serves. Breaks: build in the call that looks, so that
