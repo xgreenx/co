@@ -991,7 +991,7 @@ fn a_look_goes_on_about_the_parts_that_nobody_saw() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let plan = desk.store().plan(&desk.task)?;
     let row = plan.of_id("A").next().ok_or("the row")?;
-    assert_eq!(Company::parts_to_see(&task, row)?, "3. It rings.\n");
+    assert_eq!(task.parts_left(row).to_string(), "3. It rings.\n");
     assert!(plan.open_row("A").is_none());
 
     let settled = desk.looks(seen(&[])?)?;

@@ -537,15 +537,6 @@ impl Company<'_> {
         })
     }
 
-    /// The parts of `row` that a look at it still has to see, each with its number, a line each; nothing of a row of one.
-    pub fn parts_to_see(task: &Task, row: &Row) -> Result<String, Refusal> {
-        let look = task.open_look(row.id());
-        let parts = look
-            .map(|look| Parts::of(task, row, look, &[]))
-            .transpose()?;
-        Ok(parts.map_or(String::new(), |parts| parts.to_string()))
-    }
-
     /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:
     /// the watcher gives it to a member at rest then. What was `shown` already stays seen, and the look goes on about the
     /// other parts alone. Refused for a moment that passed, or later than [`LONGEST`] from now, and where nothing is left
@@ -584,7 +575,7 @@ impl Company<'_> {
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &*self.staff()?, &row, look)?;
             let parts = Parts::of(&task, &row, look, shown)?;
-            if !shown.is_empty() && parts.unseen().next().is_none() {
+            if !shown.is_empty() && parts.unseen() == 0 {
                 return Err(Refusal::new(format!(
                     "each part of row {} of {task_id} was seen: `co look works` ends the look.",
                     row.id()
