@@ -573,10 +573,8 @@ impl OwnCompiler {
         let command = Command::new(words, Builds::LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
-        for line in said
-            .lines()
-            .filter(|line| line.contains(" INFO co_callers"))
-        {
+        let is_step = |line: &&str| line.contains(" INFO co_callers");
+        for line in said.lines().filter(is_step) {
             tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
         }
         if done.code == Some(NO.into()) {
@@ -589,13 +587,17 @@ impl OwnCompiler {
         }
         if !done.succeeded() {
             // Its log may stand before what it says at its end.
-            let last = said.lines().rfind(|line| !line.trim().is_empty());
-            let why = last.unwrap_or("the build ended without a word");
+            let mut lines = said.lines().filter(|line| !is_step(line));
+            let last = lines.rfind(|line| !line.trim().is_empty());
+            let why = match done.signal {
+                Some(signal) => format!("signal {signal} ended the build"),
+                None => last.unwrap_or("the build ended without a word").to_owned(),
+            };
             if is_others {
                 // Another try may end this program the same way.
-                return Ok(Err(Unmade::ByCommit(why.to_owned())));
+                return Ok(Err(Unmade::ByCommit(why)));
             }
-            return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(why)));
+            return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(&why)));
         }
         let index = Index::read(&fs::read(&file).map_err(failed)?)
             .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?;
@@ -644,22 +646,55 @@ impl OwnCompiler {
         Ok(left)
     }
 
-    /// Removes what the build in `folder` left where it is too much, and what each left where the queue's runs need the
-    /// room.
+    /// Removes what the build in `folder` left where it is too much, and where the queue's runs need the room as much as
+    /// they lack.
     fn give_back(&self, folder: &Path) -> Result<(), Refusal> {
         if !self.folder.exists() {
             return Ok(());
         }
         let failed = |error: io::Error| folder.refused()(error);
-        if self.folder.free_space().map_err(failed)? / GB < self.least()? {
-            for (_, folder) in self.left().map_err(failed)? {
-                fs::remove_dir_all(folder).if_there().map_err(failed)?;
-            }
-        } else if folder.exists() {
+        let least = self.least()?;
+        self.give_until(folder, || Ok(self.folder.free_space()? / GB >= least))
+            .map_err(failed)?;
+        if folder.exists() {
             let left =
                 Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
             if left / GB >= MOST_GB {
                 fs::remove_dir_all(folder).if_there().map_err(failed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
+    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next` goes last, and
+    /// one that builds now stays.
+    pub fn give_until(
+        &self,
+        next: &Path,
+        mut enough: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        if enough()? {
+            return Ok(());
+        }
+        let mut folders = Vec::new();
+        for (_, of_repo) in self.left()? {
+            for folder in Folders::of(&of_repo)? {
+                if folder.file_name() == Some(SITE.as_ref()) {
+                    continue;
+                }
+                let used = fs::metadata(folder.join(LOCK)).if_there()?;
+                let used = used.map(|lock| lock.modified()).transpose()?;
+                let is_main = folder.file_name() == Some(MAIN.as_ref());
+                folders.push((folder == next, is_main, used, folder));
+            }
+        }
+        folders.sort();
+        for (.., folder) in folders {
+            tracing::warn!(folder = %folder.display(), "the disk lacks room, so what a build left goes");
+            folder.let_go();
+            if enough()? {
+                break;
             }
         }
         Ok(())

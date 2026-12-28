@@ -33,6 +33,7 @@ mod ids;
 mod json;
 mod launchd;
 mod lenient;
+mod live;
 mod okapi;
 mod orbit;
 mod pattern;
@@ -208,6 +209,7 @@ pub use lenient::{
     Lenient,
     Object,
 };
+pub use live::Live;
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{
@@ -296,6 +298,7 @@ pub use seen::{
 };
 pub use settings_stamp::SettingsStamp;
 pub use sha::{
+    LOCAL_MAIN,
     NotASha,
     ORIGIN_MAIN,
     Sha,

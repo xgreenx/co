@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use co_core::Refusal;
 use co_watch::pace::{
     Budget,
@@ -11,7 +13,7 @@ use crate::cmd::daemon::{
 };
 
 impl Starting<'_> {
-    /// Starts [`Pace`], where the settings name the file of the accounts.
+    /// Starts [`Pace`], for the file of the accounts that the settings name.
     pub(crate) fn pace(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
@@ -19,22 +21,17 @@ impl Starting<'_> {
             tally,
             ..
         } = self.common;
-        if let Budget {
-            accounts: Some(file),
-            counted,
-        } = daemon.parts.budget.clone()
-        {
-            let spending = TallySpending {
-                tally: tally.clone(),
-                standings: daemon.standings(room),
-            };
-            let pace = Pace {
-                file: daemon.home.path().join(file),
-                counted: counted.map(|counted| daemon.home.path().join(counted)),
-                spending,
-            };
-            self.start(pace)?;
-        }
-        Ok(())
+        let home = daemon.home.clone();
+        let spending = TallySpending {
+            tally: tally.clone(),
+            standings: Arc::new(daemon.standings(room)),
+        };
+        self.start_live(&daemon.parts.budget, move |Budget { accounts, counted }| {
+            Some(Pace {
+                file: home.path().join(accounts.as_ref()?),
+                counted: counted.as_ref().map(|counted| home.path().join(counted)),
+                spending: spending.clone(),
+            })
+        })
     }
 }

@@ -138,7 +138,6 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
-    SET_FILES,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -148,6 +147,7 @@ use co_core::{
     company::{
         PROGRAM_REPOSITORY,
         REPOSITORY,
+        remote,
     },
     daemon::{
         Route,
@@ -165,6 +165,7 @@ use co_fixtures::{
         Repo as _,
         opened,
     },
+    renamed::Renamed,
     settings::settings,
     staff::hired,
     store::GitStore,
@@ -217,7 +218,6 @@ use co_watch::{
         End,
         LastCall,
     },
-    watched::WatchedRows,
 };
 use co_web::Served;
 use jiff::{
@@ -2439,12 +2439,16 @@ fn a_build_that_takes_too_long_is_cut_off_in_words() {
     assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
 }
 
-/// The daemon reads docs/org.md by a path that goes up from the settings. Breaks: ask git for that path as it is, and every
-/// merge restarts the daemon; or wait for a build where the daemon goes on.
+/// The daemon reads files of docs/ by paths that go up from the settings, and docs/org.md at each use. Breaks: ask git for
+/// such a path as it is, and every merge restarts the daemon; wait for a build where the daemon goes on; or take
+/// docs/org.md for one it read at its start.
 #[test]
 fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() {
     let checkout = Checkout::open();
-    checkout.reading(Job::Daemon, &["build/../docs/org.md"]);
+    checkout.reading(
+        Job::Daemon,
+        &["build/../docs/org.md", "build/../docs/start.md"],
+    );
     let docs = checkout.root.join("docs");
     fs::create_dir(&docs).expect("docs");
     let merge = |file: &str, text: &str| {
@@ -2453,6 +2457,7 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() 
         checkout.merged();
     };
     merge("org.md", "one");
+    merge("start.md", "one");
     checkout.update(&[("LOADED", "1")]);
     let kicks = checkout.kicks().len();
     let (begun, _) = checkout.indexes();
@@ -2464,6 +2469,10 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() 
     assert_eq!(checkout.kicks().len(), kicks);
 
     merge("org.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("start.md", "three");
     checkout.update(&[("LOADED", "1")]);
     assert_eq!(checkout.kicks()[kicks..], [Job::Daemon.kickstart()]);
 }
@@ -2551,14 +2560,14 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.push("build/limits.toml");
+    read.extend(["build/expected.toml", "build/limits.toml"]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
     checkout.reading(Job::Daemon, &read);
     checkout.reading(Job::Page, &["build/questions.toml"]);
     checkout.started(EVERY_JOB);
-    for file in &files {
+    for file in read.iter().filter(|file| **file != "build/limits.toml") {
         fs::write(checkout.root.join(file), "new").expect("a setting");
     }
     checkout.root.commit_paths(&["build"], "new");
@@ -3019,6 +3028,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "fresh.toml",
             "harness.toml",
             "lanes.toml",
             "lints.toml",
@@ -3036,22 +3046,10 @@ fn only_the_files_the_services_read_once_restart_them() {
             "slack.toml",
             "tests.toml",
             "times.toml",
-            "triggers.toml"
+            "triggers.toml",
+            "wake.toml"
         ]
     );
-}
-
-/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
-/// `AsItRuns` that it does not take, and its change counts only from the next start, though the update calls it taken.
-#[test]
-fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
-    let taken = Setting::ALL
-        .into_iter()
-        .filter(|setting| setting.when_read() == Read::AsItRuns)
-        .map(Setting::file);
-    let set = SET_FILES.into_iter().chain([WatchedRows::FILE]);
-    let set = set.filter(|file| *file != Setting::Roles.file());
-    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the
@@ -3947,7 +3945,7 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     assert_eq!(ran.told(), [checkout.tree().failed(Step::OffMain)]);
     assert!(
-        ran.err.contains("HEAD is not in origin/main"),
+        ran.err.contains("HEAD is not in refs/remotes/origin/main"),
         "{}",
         ran.err
     );
@@ -3955,6 +3953,25 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// The suite runs this again as a program of such a company, whose checkout has another main of an `origin`. Break: ask
+/// origin's main whether it holds HEAD.
+#[test]
+fn a_company_without_a_remote_serves_what_its_own_main_holds() {
+    if remote() {
+        let alone = Renamed::alone().expect("the company");
+        let test = "a_company_without_a_remote_serves_what_its_own_main_holds";
+        return alone.passes(&[test]).expect("its suite");
+    }
+    let checkout = Checkout::open();
+    fs::write(checkout.root.join("build/rust/lib.rs"), "local").expect("the file");
+    checkout.git(&["commit", "-qam", "local"]);
+
+    let ran = checkout.update(&[]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.serves(), format!("built {}", checkout.tree()));
 }
 
 /// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
@@ -3978,7 +3995,7 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
 
     assert!(
         ran.err
-            .contains("git cannot tell whether HEAD is in origin/main"),
+            .contains("git cannot tell whether HEAD is in refs/remotes/origin/main"),
         "{}",
         ran.err
     );

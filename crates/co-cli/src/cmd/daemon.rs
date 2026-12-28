@@ -13,6 +13,7 @@ pub mod free;
 pub mod fresh;
 pub mod gaps;
 mod givesback;
+mod have_rows;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;
@@ -118,7 +119,6 @@ use co_github::{
     Known,
     Mirrors,
     Part,
-    SecondLook,
     TellsCompares,
     Work,
 };
@@ -249,7 +249,10 @@ use hearing::StoreHearing;
 use installed::Installed;
 use now::Now;
 use open_files::OpenFiles;
-use parts::Parts;
+use parts::{
+    Parts,
+    PartsOf,
+};
 use pressing::{
     LiveStages,
     Tended,
@@ -630,7 +633,7 @@ pub struct Daemon {
     serves: Serves,
     /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody, and
     /// for a rehearsal what reaches nothing outside it.
-    parts: Parts,
+    parts: Arc<Parts>,
 }
 
 impl Daemon {
@@ -721,14 +724,15 @@ impl Daemon {
         let copies = Arc::new(copies.holding(PATCHES));
         let known =
             Known::new(state).compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
-        let second_look =
-            SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
-        let parts = match serves {
-            Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
-            Serves::Copy(_) => Parts::default(),
-            Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
-        };
+        let parts = Parts::of(match serves {
+            Serves::Company => PartsOf::Company {
+                main: Build::at(main.join(BUILD)),
+                own: build.clone(),
+            },
+            Serves::Copy(_) => PartsOf::Copy(build.clone()),
+            Serves::Rehearsal(_) => PartsOf::Rehearsal(Build::at(main.join(BUILD))),
+        });
         let github = Arc::new(serves.github(
             &main,
             GitHubParts {
@@ -739,7 +743,7 @@ impl Daemon {
             },
         ));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
-            .looking(second_look);
+            .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
             linter: Linter {
@@ -758,7 +762,7 @@ impl Daemon {
             settings,
             store,
             id,
-            parts,
+            parts: Arc::new(parts),
             stamps: Arc::new(Stamps::of(main.join(CLAUDE_SETTINGS))),
             main,
             serves,
@@ -1020,7 +1024,7 @@ impl Daemon {
     /// task or the company has no App.
     fn reviews(&self) -> Option<Reviews> {
         Some(Reviews {
-            task: self.parts.reviews.clone()?,
+            task: self.parts.reviews.clone(),
             owners: self
                 .parts
                 .app
@@ -1039,19 +1043,18 @@ impl Daemon {
         staff: &Arc<KeptStaff>,
         clock: Arc<SystemClock>,
     ) -> Result<Option<Reports>, Refusal> {
-        let Some((rows, config)) = self.parts.issues.clone() else {
+        if self.serves != Serves::Company {
             return Ok(None);
-        };
+        }
         let sends = Arc::new(self.sends(room, staff, clock.clone()));
         let reader = ReportReader {
             runner: Arc::new(System::default()),
             program: self.home.claude(),
-            model: config.model,
             env: Env::current(),
             folder: PathBuf::from("/"),
         };
         Ok(Some(Reports {
-            rows,
+            watched: self.parts.issues.clone(),
             reader,
             sends,
             clock,

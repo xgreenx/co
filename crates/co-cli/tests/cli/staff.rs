@@ -54,6 +54,7 @@ use co_review::{
     fresh::FreshStart,
     new_features::Touches,
 };
+use co_staff::card::Pinned;
 use co_store::{
     log::LogRow as _,
     raised::{
@@ -75,9 +76,17 @@ use co_store::{
 use std::{
     cell::Cell,
     error::Error,
-    fs,
+    fs::{
+        self,
+        File,
+    },
     os::unix::fs::PermissionsExt,
+    path::Path,
     slice,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use crate::msg::Scripted;
@@ -207,7 +216,12 @@ impl Hall {
             start,
         };
         let card = CardArgs { hook, co: None };
-        card.text(&desk, CO, || Ok(PIN.to_owned()))
+        card.text(&desk, CO, |_| {
+            Ok(Pinned {
+                pin: PIN.to_owned(),
+                file: None,
+            })
+        })
     }
 
     /// A decision the owner took on `said`, recorded by the manager.
@@ -651,12 +665,49 @@ fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
     let card = hall.card("developer", true)?.text;
     let line = card.strip_prefix(&bare).ok_or("the card comes first")?;
     assert!(line.contains(&format!("`{}`", list.display())), "{line}");
+    assert!(!line.contains("cut it"), "{line}");
+
+    fs::write(&list, "a line\n".repeat(3_000))?;
+    let card = hall.card("developer", true)?.text;
+    assert!(card.contains("It holds 21 KB"), "{card}");
+    assert!(card.contains("cut it to 16 KB"), "{card}");
     Ok(())
 }
 
-/// A member whose conversation began empty reads its note from the last one, before its list of open work; and one whose
+/// Of its list of open work and its note, a member reads the newer one alone. Breaks: name the list beside a newer note;
+/// name a note older than the list; or name a note where no list is kept.
+#[test]
+fn a_member_reads_the_newer_of_its_list_and_its_note() -> Outcome {
+    let hall = Hall::open();
+    hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
+    let work = hall.home.work().join("dev-1");
+    fs::create_dir_all(&work)?;
+    let (list, note) = (work.join("open.md"), work.join("next.md"));
+    let bare = hall.card("developer", true)?.text;
+    fs::write(&note, "a row goes on\n")?;
+    assert_eq!(hall.card("developer", true)?.text, bare, "no list");
+    fs::write(&list, "- a watch to start again\n")?;
+    let written = |file: &Path, seconds| {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        File::options().write(true).open(file)?.set_modified(at)
+    };
+    for (listed, noted, named, other) in [(20, 10, &list, &note), (10, 20, &note, &list)]
+    {
+        written(&list, listed)?;
+        written(&note, noted)?;
+        let card = hall.card("developer", true)?.text;
+        assert!(
+            card.contains(&format!("read `{}` next", named.display())),
+            "{card}"
+        );
+        assert!(!card.contains(&other.display().to_string()), "{card}");
+    }
+    Ok(())
+}
+
+/// A member whose conversation began empty reads its note from the last one, in place of an older list of open work; and one whose
 /// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
-/// Breaks: name the note at every start, or one written before the last conversation; leave the failed write out.
+/// Breaks: call the note the last conversation's at every start, or one written before that; leave the failed write out.
 #[test]
 fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
 -> Outcome {
@@ -675,18 +726,18 @@ fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_writt
     fs::write(&note, "the row ended; nothing is left\n")?;
     let named = format!("read `{}` first", note.display());
     let card = empty(since)?.text;
-    let (first, then) = (card.find(&named), card.find("open.md"));
-    assert!(first.is_some() && first < then, "{card}");
+    assert!(card.contains(&named), "{card}");
+    assert_eq!(card.matches("next.md").count(), 1, "{card}");
+    assert!(!card.contains("open.md"), "the note is newer: {card}");
+    let newer = format!("read `{}` next", note.display());
     for start in [
         Start::Same,
         Start::Other,
         Start::Empty("2999-01-01T00:00:00+00:00".parse()?),
     ] {
-        assert_eq!(
-            hall.started(&member, true, start.clone())?.text,
-            bare,
-            "{start:?}"
-        );
+        let card = hall.started(&member, true, start.clone())?.text;
+        assert!(card.contains(&newer), "{start:?}: {card}");
+        assert!(!card.contains(&named), "{start:?}: {card}");
     }
 
     let failed = hall.started(

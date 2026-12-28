@@ -48,12 +48,14 @@ impl Desk {
             "[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n"
         );
         fs::write(build.join("roles.toml"), roles).unwrap();
-        WeeklyRuns::of(
-            &Build::at(build),
+        let build = Build::at(build);
+        Ok(WeeklyRuns::of(
+            WeeklyRuns::schedules(&build)?,
+            build,
             Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
             Arc::clone(self.store.reading()),
             Runs::at(queue).unwrap(),
-        )
+        ))
     }
 
     /// Whom a turn at `now` told of a run by `every`, and the time each is told to cover.

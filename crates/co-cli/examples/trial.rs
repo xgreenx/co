@@ -48,7 +48,7 @@ fn main() -> io::Result<ExitCode> {
             return Err(io::Error::other("`--serving` takes one program"));
         };
         company.serves(serving)?;
-        let tried = company.tried_by_serving(home.path())?;
+        let tried = company.tried_by_serving(&[], home.path())?;
         io::stdout().write_all(&tried.stdout)?;
         io::stderr().write_all(&tried.stderr)?;
         return Ok(match tried.status.success() {

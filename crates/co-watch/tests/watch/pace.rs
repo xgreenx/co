@@ -107,6 +107,36 @@ fn noon() -> Timestamp {
     NOON.parse().expect("a time")
 }
 
+/// Breaks: take any answer for a limit, or a limit from before; or ask for a file that no setting names.
+#[test]
+fn a_limit_counts_that_an_account_reached_since() {
+    let desk = Desk::new(None);
+    let home = Home::at(desk.folder.path());
+    let (at, name) = (noon().as_second(), "budget.json");
+    let budget = Budget {
+        accounts: Some(name.into()),
+        counted: None,
+    };
+    let limited = |accounts: &str| {
+        let text = format!(r#"{{"accounts": {{{accounts}}}}}"#);
+        fs::write(desk.folder.path().join(name), text).expect("the file");
+        budget.limited_since(&home, noon()).expect("it reads")
+    };
+    let account = |status: &str, checked: i64| {
+        format!(r#""a": {{"status": {status}, "checked": {checked}}}"#)
+    };
+    assert!(limited(&account(r#""rejected""#, at + 1)));
+    assert!(
+        !limited(&account(r#""rejected""#, at)),
+        "it was at it before"
+    );
+    for open in [r#""allowed""#, r#""allowed_warning""#, "null"] {
+        assert!(!limited(&account(open, at + 1)), "{open}");
+    }
+    let none = Budget::default().limited_since(&home, noon());
+    assert!(!none.expect("nothing to read"));
+}
+
 /// Half of the week has passed at 84 hours left. Break: compare each account with its own week, and the first pass
 /// tells; or keep no time, and each change of the file tells again.
 #[test]
