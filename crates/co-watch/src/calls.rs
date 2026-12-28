@@ -207,9 +207,22 @@ pub struct Calls<G, A> {
     pub looked: Looked,
 }
 
+/// What a request calls members for as it stands now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Calling {
+    /// The reviews that its route names.
+    Reviews,
+    /// A design from each role that it names: it is a design, and a draft still.
+    Designs,
+    /// Nothing: it is any other draft, or it merged or closed.
+    Nothing,
+}
+
 /// How the reviews of a request stand at one commit.
 #[derive(Clone, Debug)]
 struct Reviews {
+    /// What they are called for.
+    calling: Calling,
     /// Its open seats.
     vacant: Vec<Vacant>,
     /// Whose changes stand, by name, so that its author has to push.
@@ -242,8 +255,6 @@ struct Known {
     /// How many events its task had.
     events: usize,
     sha: Sha,
-    /// Whether it was a draft: a design calls others then than once it is ready.
-    draft: bool,
     /// The roles that it called as a design.
     design: Vec<Group>,
     reviews: Reviews,
@@ -252,14 +263,18 @@ struct Known {
 impl Looked {
     /// Whether the open seats of `one`, which calls somebody, are not known at its commit, its task's last event and `set`.
     fn moved(&self, one: &Open, set: &Arc<SettingsSet>) -> bool {
-        let Some(live) = self.live.get(&one.change).filter(|live| live.calls(one)) else {
+        let Some(live) = self.live.get(&one.change) else {
             return false;
         };
+        let calling = live.calling(one);
+        if calling == Calling::Nothing {
+            return false;
+        }
         let known = self.vacant.get(&one.change).filter(|_| self.found_by(set));
         known.is_none_or(|known| {
             known.events != one.events
                 || known.sha != live.sha
-                || known.draft != live.draft
+                || known.reviews.calling != calling
                 || known.design != one.design
         })
     }
@@ -270,15 +285,32 @@ impl Looked {
     }
 }
 
+/// Whether the author of a request is done with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Draft,
+    Ready,
+    /// It merged or closed.
+    Over,
+}
+
+impl Stage {
+    fn of(head: &Head) -> Stage {
+        match (head.state, head.draft) {
+            (PrState::Open, true) => Stage::Draft,
+            (PrState::Open, false) => Stage::Ready,
+            (PrState::Merged | PrState::Closed, _) => Stage::Over,
+        }
+    }
+}
+
 /// How a request or a change stands now.
 #[derive(Debug, Clone)]
 struct Live {
     sha: Sha,
     /// Whether our App, the owner or a member opened it.
     ours: bool,
-    /// Whether it is open and no draft.
-    ready: bool,
-    draft: bool,
+    stage: Stage,
     /// The files it changes, both names of a renamed one; none for a change that no request shows.
     files: Vec<String>,
     read: Timestamp,
@@ -290,16 +322,19 @@ impl Live {
         Live {
             sha: opened.head.clone(),
             ours: true,
-            ready: true,
-            draft: false,
+            stage: Stage::Ready,
             files: Vec::new(),
             read: now,
         }
     }
 
-    /// Whether `one`, which stands so, calls anybody.
-    fn calls(&self, one: &Open) -> bool {
-        self.ready || self.draft && !one.design.is_empty()
+    /// What `one`, which stands so, calls for.
+    fn calling(&self, one: &Open) -> Calling {
+        match self.stage {
+            Stage::Ready => Calling::Reviews,
+            Stage::Draft if !one.design.is_empty() => Calling::Designs,
+            Stage::Draft | Stage::Over => Calling::Nothing,
+        }
     }
 }
 
@@ -535,8 +570,7 @@ impl Open {
 pub(crate) struct Round<'a> {
     open: &'a Open,
     sha: &'a Sha,
-    /// Whether it is a design that is a draft still.
-    draft: bool,
+    calling: Calling,
     /// Whether it was a draft at the last pass and is ready now, or the other way round: who has an ask of then has none.
     turned: bool,
     /// Whether our App or the owner opened it.
@@ -608,7 +642,7 @@ impl Words {
         let Round {
             open,
             sha,
-            draft,
+            calling,
             members,
             sides,
             brief,
@@ -633,7 +667,7 @@ impl Words {
                  for {minutes} more."
             ),
         };
-        if *draft {
+        if *calling == Calling::Designs {
             let rows: Vec<String> = open
                 .rows
                 .iter()
@@ -806,10 +840,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
         let (heads, mut unread) =
             Answers::past_limit(self.github.heads(&due), &due)?.apart();
-        let is_ready = |head: &Head| head.state == PrState::Open && !head.draft;
         let asked: Vec<PullRequestRef> = heads
             .iter()
-            .filter(|(_, head)| is_ready(head))
+            .filter(|(_, head)| Stage::of(head) == Stage::Ready)
             .map(|(pr, _)| pr.clone())
             .collect();
         let mut paths = ByPr::new();
@@ -824,10 +857,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if unread.why(&pr).is_some() {
                 continue;
             }
-            let ready = is_ready(&head);
+            let stage = Stage::of(&head);
             let files = match paths.remove(&pr).flatten() {
                 Some(paths) => Ok(paths),
-                None if ready => self.alone(&pr),
+                None if stage == Stage::Ready => self.alone(&pr),
                 None => Ok(Vec::new()),
             };
             let files = match files {
@@ -840,8 +873,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let live = Live {
                 sha: head.sha,
                 ours: head.author.opened_by_us(),
-                ready,
-                draft: head.state == PrState::Open && head.draft,
+                stage,
                 files,
                 read: now,
             };
@@ -876,7 +908,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     fn reviews(
         &self,
         config: &Config,
-        (open, live): (&Open, &Live),
+        (open, live, calling): (&Open, &Live, Calling),
         task: &Task,
         carry: &mut Carry<'_>,
     ) -> Result<Reviews, CarryError> {
@@ -893,7 +925,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let every = config.whatever_it_changes(&open.repo, &live.files, &tags);
             groups.retain(|group| !every.contains(&group));
         }
-        if live.draft {
+        if calling == Calling::Designs {
             groups.clone_from(&open.design);
         }
         // A request's merge takes no manager's verdict.
@@ -973,15 +1005,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
         });
         Ok(Reviews {
+            calling,
             vacant: vacant.collect(),
             changes,
             sides: pr
                 .pull_request()
                 .map(|pr| self.sides.sides(&open.task, pr))
                 .unwrap_or_default(),
-            brief: match live.draft && !open.design.is_empty() {
-                true => self.sides.brief(&open.task, &open.rows),
-                false => String::new(),
+            brief: match calling {
+                Calling::Designs => self.sides.brief(&open.task, &open.rows),
+                Calling::Reviews | Calling::Nothing => String::new(),
             },
         })
     }
@@ -1045,7 +1078,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 unknown.insert(one.change.to_string());
                 continue;
             };
-            if !live.calls(one) {
+            let calling = live.calling(one);
+            if calling == Calling::Nothing {
                 continue;
             }
             let before = self.looked.vacant.get(&one.change);
@@ -1055,7 +1089,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 if pushed {
                     self.written(one, task, live, &mut carry);
                 }
-                self.reviews(&set.config, (one, live), task, &mut carry)
+                self.reviews(&set.config, (one, live, calling), task, &mut carry)
             };
             let reviews = match (same, &one.changed) {
                 (Some(known), _) => Ok(known.reviews.clone()),
@@ -1079,7 +1113,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     let known = Known {
                         events: one.events,
                         sha: live.sha.clone(),
-                        draft: live.draft,
                         design: one.design.clone(),
                         reviews: reviews.clone(),
                     };
@@ -1248,7 +1281,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             at: now.into(),
             text: String::new(),
             nobody: false,
-            draft: round.draft,
+            draft: round.calling == Calling::Designs,
             longer: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
@@ -1424,7 +1457,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             last.is_some_and(|last| last.longer && last.to.as_ref() == Some(&to));
         Some(Call {
             group: group.clone(),
-            draft: round.draft,
+            draft: round.calling == Calling::Designs,
             longer: longer || self.board.keeps(pr, group, &to),
             to: Some(to),
             at,
@@ -1546,11 +1579,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 calls.insert(url, before);
                 continue;
             }
-            let Some(Reviews {
-                vacant: seats,
-                changes,
-                sides,
-                brief,
+            let Some(&Reviews {
+                calling,
+                vacant: ref seats,
+                ref changes,
+                ref sides,
+                ref brief,
             }) = vacant.get(&one.change)
             else {
                 continue;
@@ -1566,18 +1600,19 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 continue;
             }
             let live = self.looked.live.get(&one.change);
-            let told = live.map(|live| (live.sha.clone(), live.draft, live.ours));
-            let Some((sha, draft, ours)) = told else {
+            let told = live.map(|live| (live.sha.clone(), live.ours));
+            let Some((sha, ours)) = told else {
                 continue;
             };
             let rows = match &mut rows {
                 Some(rows) => rows,
                 none => none.insert(self.attendance.rows()?),
             };
+            let draft = calling == Calling::Designs;
             let round = Round {
                 open: one,
                 sha: &sha,
-                draft,
+                calling,
                 turned: before.iter().any(|call| call.draft != draft),
                 ours,
                 members: &members,
@@ -1628,7 +1663,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             self.looked
                 .live
                 .get(&one.change)
-                .is_some_and(|live| live.draft)
+                .is_some_and(|live| live.stage == Stage::Draft)
         };
         let drafts = open.iter().filter(draft).filter_map(|one| {
             Some((one.change.pull_request()?.clone(), one.author.clone()))
