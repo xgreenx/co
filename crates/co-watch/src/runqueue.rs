@@ -105,6 +105,21 @@ impl AtOnce for dyn GitHub + '_ {
     }
 }
 
+/// How a job ended for the files it ran on.
+trait Broke {
+    /// Whether it failed or ran out of its time. One that somebody stopped says nothing of its files.
+    fn broke(&self) -> bool;
+}
+
+impl Broke for JobAttempt {
+    fn broke(&self) -> bool {
+        matches!(
+            self.conclusion,
+            Some(Conclusion::Failure | Conclusion::TimedOut)
+        )
+    }
+}
+
 /// What the jobs say of a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Said {
@@ -194,9 +209,15 @@ impl Said {
         if tests.iter().any(|job| job.conclusion.is_none()) {
             return Ok(Said::Going(run));
         }
+        // The log of a job that its time limit cut off lacks what had not run, which only a command for whole crates does
+        // not ask about by name.
+        let failed = |job: &&&JobAttempt| {
+            let cut_off = job.conclusion == Some(Conclusion::TimedOut);
+            job.broke() && (named.whole_crates() || !cut_off)
+        };
         let failed: Vec<String> = tests
             .iter()
-            .filter(|job| job.conclusion == Some(Conclusion::Failure))
+            .filter(failed)
             .map(|job| job.name.clone())
             .collect();
         let passed = |job: &&&JobAttempt| job.conclusion == Some(Conclusion::Success);
@@ -404,9 +425,7 @@ impl Asked<'_> {
         let red = jobs
             .0
             .values()
-            .filter(|job| {
-                job.name != self.ci.check && job.conclusion == Some(Conclusion::Failure)
-            })
+            .filter(|job| job.name != self.ci.check && job.broke())
             .map(|job| job.name.clone())
             .collect::<Vec<_>>();
         Ok(if red.is_empty() {
