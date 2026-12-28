@@ -47,7 +47,6 @@ use co_callers::{
     Source,
     Started,
     Step,
-    Submodule,
     Trace,
     Way,
     Whose,
@@ -163,9 +162,6 @@ pub struct MakeArgs {
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
-    /// A submodule to lay among its files: its commit, its folder there and a git folder that holds it, a line each.
-    #[arg(long = "submodule")]
-    submodules: Vec<Submodule>,
     /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
     #[arg(long)]
     starts: Vec<Started>,
@@ -444,7 +440,6 @@ impl MakeArgs {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
             },
-            submodules: &self.submodules,
             opened: Opened {
                 starts: &self.starts,
                 reads: &self.reads,

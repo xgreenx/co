@@ -3,7 +3,6 @@
 
 mod calls;
 mod code;
-mod libraries;
 mod project;
 mod solc;
 mod tree;
@@ -22,10 +21,6 @@ use crate::{
         code::{
             Code,
             Deployed,
-        },
-        libraries::{
-            Store,
-            Whole,
         },
         project::Project,
         solc::{
@@ -49,6 +44,10 @@ use crate::{
         Cut as _,
         How,
         Item,
+    },
+    libraries::{
+        Store,
+        Whole,
     },
     texts::Texts,
 };
@@ -161,11 +160,11 @@ impl NoContracts {
 }
 
 impl Fence {
-    /// Refuses contracts once the time of the build is up.
+    /// Refuses code once the time of the build is up.
     pub(crate) fn has_time(&self) -> Result<(), NoPart> {
         match self.is_over() {
             true => Err(NoPart::InCommit(
-                "the contracts take longer to read than a build may".to_owned(),
+                "its code takes longer to read than a build may".to_owned(),
             )),
             false => Ok(()),
         }

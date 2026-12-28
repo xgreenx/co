@@ -78,6 +78,7 @@ impl Reader for Build<'_> {
             let why = error.sentence();
             match error {
                 CompileError::NoNetwork => NoPart::NoNetwork(why),
+                CompileError::Submodules(why) => why,
                 error if self.whose.is_others() || error.lies_in_commit() => {
                     NoPart::InCommit(why)
                 }

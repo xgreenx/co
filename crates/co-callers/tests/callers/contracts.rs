@@ -65,13 +65,31 @@ const FILES: [(&str, &str); 7] = [
 
 /// This machine with GitHub in a folder of its own.
 #[derive(Default)]
-struct Machine {
+pub(crate) struct Machine {
     /// The repositories by their addresses.
     serves: Vec<(&'static str, PathBuf)>,
     /// What git says where none has the address; as of one that needs a sign-in without it.
     says: Option<&'static str>,
     /// The addresses that were fetched from.
     fetched: Mutex<Vec<String>>,
+}
+
+impl Machine {
+    /// One that finds `folder` at `address`.
+    pub(crate) fn serving(address: &'static str, folder: &Path) -> Machine {
+        Machine {
+            serves: vec![(address, folder.to_owned())],
+            ..Machine::default()
+        }
+    }
+
+    /// One whose git finds nothing and `says` why.
+    pub(crate) fn saying(says: &'static str) -> Machine {
+        Machine {
+            says: Some(says),
+            ..Machine::default()
+        }
+    }
 }
 
 impl CommandRunner for Machine {
@@ -103,7 +121,7 @@ impl CommandRunner for Machine {
 }
 
 /// A repository that names others as its submodules.
-trait Linked {
+pub(crate) trait Linked {
     /// Commits all with each of `modules`: its path here, its address and its commit.
     fn commit_with(&self, modules: &[(String, &str, &str)]) -> Sha;
 }
@@ -187,7 +205,6 @@ impl Clone {
             compiler: Compiler::SERVES,
             typescript: nowhere,
             whose,
-            submodules: &[],
             opened: Opened::default(),
         };
         Readers::of(build, self.home.path()).index(commit, machine)

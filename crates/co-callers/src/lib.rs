@@ -26,6 +26,7 @@ mod fenced;
 mod graph;
 mod index;
 mod known;
+mod libraries;
 mod lines;
 mod lints;
 mod loaded;
@@ -111,10 +112,6 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
-};
-pub use submodules::{
-    NoSubmodule,
-    Submodule,
 };
 pub use texts::Files;
 pub use toolchain::{

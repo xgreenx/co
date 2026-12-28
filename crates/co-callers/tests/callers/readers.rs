@@ -148,7 +148,6 @@ impl Station {
             compiler: Compiler::SERVES,
             typescript,
             whose: Whose::Ours,
-            submodules: &[],
             opened: Opened::default(),
         };
         with(Readers::of(build, self.kept.path()))

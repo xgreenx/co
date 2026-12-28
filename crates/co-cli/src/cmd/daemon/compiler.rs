@@ -41,7 +41,7 @@ use std::{
     },
 };
 
-use super::submodules::Submodules;
+use super::lacking::Lacking;
 use crate::cmd::compiles::{
     Given,
     Machine,
@@ -157,8 +157,6 @@ pub struct OwnCompiler {
     pub build: Build,
     /// The environment of this program.
     pub env: Env,
-    /// What the commits name of other repositories.
-    pub submodules: Submodules,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
     /// How long one build may take, [`LONGEST`] unless a test says less.
@@ -265,22 +263,22 @@ impl Compiles for OwnCompiler {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
-        let mut brought = self.submodules.of(copy, commit, place).map_err(for_now)?;
+        let mut lacking = Lacking::default();
         // Read again for each: what stood there at the last build may be another folder now.
         let given = Machine::of(&self.build)
             .and_then(|table| table.given(&self.build, &self.home));
         // Most projects need none of it, so their builds go on.
         let mut given = given.unwrap_or_else(|error| {
-            brought.lacks(error.to_string());
+            lacking.lacks(error.to_string());
             Given::default()
         });
         for refused in &given.refused {
-            brought.lacks(refused.to_string());
+            lacking.lacks(refused.to_string());
         }
         if matches!(place, Place::Stranger(_)) && !given.reads.is_empty() {
             // They may hold what is ours alone, and a stranger's build can carry it into its index.
             given.reads.clear();
-            brought
+            lacking
                 .withheld("a folder of `[reads]`, which the builds of others do not get");
         }
         let is_others = matches!(place, Place::Stranger(_));
@@ -294,7 +292,7 @@ impl Compiles for OwnCompiler {
             gives_way: theirs,
             clippy: self.lays().map_err(for_now)?,
             maker: MAKER.to_owned(),
-            lent: brought.lent(&given),
+            lent: given.words(),
             daemon: process::id(),
         };
         let beside = Beside::of(&folder);
@@ -310,7 +308,7 @@ impl Compiles for OwnCompiler {
                 strangers.leave();
             }
             give_back();
-            return made.map_err(|why| brought.told(why));
+            return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
             (true, _) => Begins::Others,
@@ -332,7 +330,7 @@ impl Compiles for OwnCompiler {
                 site.build(&folder, build)
             });
             drop(turn);
-            return made.map_err(|why| brought.told(why));
+            return made.map_err(|why| lacking.told(why));
         }
         // What the last build left may be what the disk lacks for this one.
         give_back();
@@ -343,7 +341,7 @@ impl Compiles for OwnCompiler {
             .unwrap_or_else(|error| Err(for_now(error)));
         give_back();
         drop(turn);
-        made.map_err(|why| brought.told(why))
+        made.map_err(|why| lacking.told(why))
     }
 
     fn stop(&self, repo: &Repo, number: u64) {

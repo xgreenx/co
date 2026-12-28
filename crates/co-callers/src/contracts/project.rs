@@ -6,13 +6,13 @@ use crate::{
     contracts::{
         NoContracts,
         is_test,
-        libraries::Whole,
         solc::{
             Installed,
             Solc,
             Version,
         },
     },
+    libraries::Whole,
     texts::Texts,
 };
 use co_core::{

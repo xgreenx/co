@@ -170,16 +170,6 @@ impl Source {
             .map(drop)
     }
 
-    /// Brings `commit` of `repo`, without what it stands on, into a new bare repository in the empty folder at `path`.
-    pub fn bring_alone(&self, repo: &Repo, commit: &Sha, path: &Path) -> Result<()> {
-        let mut copy = self.at(repo, path.to_owned());
-        // It keeps there that the commit stands on nothing.
-        copy.git.env.0.remove(OsStr::new(SHALLOW));
-        copy.git(&["init", "--quiet", "--bare", "--template=", "."])?;
-        let call = [&FETCH[..], &["--depth=1"]].concat();
-        copy.asks(&call, &[commit.as_str().to_owned()]).map(drop)
-    }
-
     /// The settings of a fetch: this protocol alone and no other address than the one named, every object checked, and
     /// git's tidying done before it ends.
     fn settings(&self) -> Vec<String> {

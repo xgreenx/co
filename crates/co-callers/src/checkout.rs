@@ -2,8 +2,8 @@
 
 use crate::{
     Files,
-    Submodule,
     Whose,
+    submodules::Submodule,
 };
 use co_core::{
     Command,

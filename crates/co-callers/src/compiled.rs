@@ -5,11 +5,14 @@ use crate::{
     BuildError,
     Files,
     Index,
+    NoPart,
     Opened,
-    Submodule,
     checkout::CheckoutError,
     facts::Target,
-    fence::Bounds,
+    fence::{
+        Bounds,
+        Fence,
+    },
     fenced::{
         Fenced,
         FencedError,
@@ -18,6 +21,10 @@ use crate::{
         Step,
         Toolchain,
         Written as _,
+    },
+    libraries::{
+        Brought,
+        Store,
     },
     toolchain::{
         CLIPPY,
@@ -111,6 +118,17 @@ pub enum CompileError {
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
+    /// The submodules that the commit names gave no answer.
+    #[error(transparent)]
+    Submodules(#[from] NoPart),
+    /// It does not compile, and files that it names are not there.
+    #[error("{}; it was built without {without}", why.sentence())]
+    Lacking {
+        /// What was said of it.
+        why: Box<CompileError>,
+        /// The submodules that are not to be had, each with the reason.
+        without: String,
+    },
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -151,6 +169,8 @@ impl CompileError {
         match self {
             CompileError::Run(refused) => refused.names_a_place(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
+            CompileError::Lacking { why, .. } => why.lies_in_commit(),
+            CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
@@ -359,8 +379,6 @@ pub struct Build<'b> {
     pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
-    /// The submodules to lay among the files. Another that the commit names stays an empty folder.
-    pub submodules: &'b [Submodule],
     /// What of this machine it starts and reads in the fence.
     pub opened: Opened<'b>,
 }
@@ -372,15 +390,24 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
-        let Workspaces { folders, locked } = Workspaces::of(self.clone, commit, runner)?;
+        let Workspaces {
+            folders,
+            locked,
+            linked,
+        } = Workspaces::of(self.clone, commit, runner)?;
+        let began = Instant::now();
         let files = Files {
             clone: self.clone,
             commit,
             runner,
         };
-        files.lay_with(&self.code(), self.whose, self.submodules)?;
+        let brought = match linked {
+            true => self.brought(&files, began)?,
+            false => Brought::default(),
+        };
+        files.lay_with(&self.code(), self.whose, &brought.held)?;
         let mut so_far = SoFar {
-            began: Instant::now(),
+            began,
             done: BTreeSet::new(),
             left: Left::default(),
             room: MOST_FACTS,
@@ -408,6 +435,15 @@ impl Build<'_> {
                     let linked = Unread::for_now(linked.to_string());
                     so_far.compiled.unread.insert(folder, linked);
                 }
+                Err(why @ (CompileError::Run(_) | CompileError::Theirs(_))) => {
+                    return Err(match brought.without(self.whose.is_others()) {
+                        None => why,
+                        Some(without) => CompileError::Lacking {
+                            why: Box::new(why),
+                            without,
+                        },
+                    });
+                }
                 other => other?,
             }
         }
@@ -420,6 +456,25 @@ impl Build<'_> {
             })
         });
         Ok(compiled)
+    }
+
+    /// The submodules that `files` name, fetched in the fence of a build that `began` where it needs one.
+    fn brought(
+        &self,
+        files: &Files<'_>,
+        began: Instant,
+    ) -> Result<Brought, CompileError> {
+        let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
+        let fence = match self.whose.bounds() {
+            None => None,
+            Some(bounds) => {
+                let within = (bounds, began);
+                let fence = Fence::around(&folder, Vec::new(), within, files.runner);
+                Some(fence.map_err(FencedError::from)?)
+            }
+        };
+        let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
+        Ok(store.brought(files)?)
     }
 
     /// The index of `commit`, which the clone holds.

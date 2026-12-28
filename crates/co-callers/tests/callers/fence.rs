@@ -63,7 +63,10 @@ use tempfile::TempDir;
 use crate::{
     code,
     compiled::Written as _,
-    contracts,
+    contracts::{
+        self,
+        Linked as _,
+    },
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -146,7 +149,6 @@ impl Project {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose,
-            submodules: &[],
             opened,
         };
         Ok(build.run(&commit.parse()?, runner))
@@ -341,7 +343,6 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
             processes: 256,
             folder: Bytes(12 * Bytes::GB),
         }),
-        submodules: &[],
         opened: Opened::default(),
     };
     let index = build.index(&clone.head().parse()?, &System::default())?;
@@ -464,6 +465,32 @@ fn a_project_without_a_lock_file_gets_one_in_the_checkout_alone() -> Outcome {
     project.build_at(&commit, whose)??;
     assert!(fs::read_to_string(&ours)?.contains("version = \"1.0.0\""));
     assert!(!committed.exists());
+    Ok(())
+}
+
+/// Break: keep the fence from fetching a submodule, or cargo in it from reading one.
+#[test]
+fn a_submodule_is_fetched_and_built_in_the_fence() -> Outcome {
+    let project = Project::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { path = \"lib/cfg-if\" }\n",
+        ),
+        (
+            "src/lib.rs",
+            "cfg_if::cfg_if! { if #[cfg(all())] { pub fn one() {} } }\n",
+        ),
+        ("Cargo.lock", ""),
+    ])?;
+    let at = project.clone.path();
+    fs::remove_file(at.join("Cargo.lock"))?;
+    let named = (
+        "lib/cfg-if".to_owned(),
+        "https://github.com/rust-lang/cfg-if",
+        "3510ca6abea34cbbc702509a4e50ea9709925eda",
+    );
+    let commit = at.commit_with(&[named]);
+    project.build_at(commit.as_str(), Whose::Others(Bounds::default()))??;
     Ok(())
 }
 
@@ -1098,7 +1125,6 @@ impl Page {
             compiler: Compiler::SERVES,
             typescript: self.place.path(),
             whose: Whose::Others(Bounds::default()),
-            submodules: &[],
             opened: Opened::default(),
         };
         let commit = self.code.path().commit_all("a page").parse()?;
@@ -1264,7 +1290,7 @@ fn contracts_of_others_are_read_in_time() -> Outcome {
     };
     assert_eq!(
         refused.to_string(),
-        "the contracts take longer to read than a build may"
+        "its code takes longer to read than a build may"
     );
     Ok(())
 }
@@ -1301,7 +1327,6 @@ fn the_real_compiler_of_scripts_reads_in_the_fence() -> Outcome {
         compiler: Compiler::SERVES,
         typescript: place.path(),
         whose: Whose::Fenced(Bounds::default()),
-        submodules: &[],
         opened: Opened::default(),
     };
     let commit = code.path().commit_all("a page").parse()?;

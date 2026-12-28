@@ -1,6 +1,9 @@
 //! The workspaces of cargo that a commit holds, read from the names of its files: nothing is checked out for it.
 
-use crate::texts::Files;
+use crate::{
+    libraries::MODULES,
+    texts::Files,
+};
 use co_core::{
     CommandRunner,
     RunError,
@@ -29,6 +32,8 @@ pub(crate) struct Workspaces {
     pub(crate) folders: Vec<String>,
     /// Whether the commit holds the `Cargo.lock` of each; else it holds none, and cargo chooses the versions.
     pub(crate) locked: bool,
+    /// Whether the commit names submodules, whose files a workspace may ask for.
+    pub(crate) linked: bool,
 }
 
 impl Workspaces {
@@ -76,6 +81,10 @@ impl Workspaces {
             }
         }
         folders.sort_by_key(|folder| folder.matches('/').count());
-        Ok(Workspaces { folders, locked })
+        Ok(Workspaces {
+            folders,
+            locked,
+            linked: paths.iter().any(|path| path == MODULES),
+        })
     }
 }

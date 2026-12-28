@@ -27,9 +27,9 @@ use co_callers::{
     CompileError,
     Compiler,
     Index,
+    NoPart,
     Opened,
     Reaches,
-    Submodule,
     Whose,
 };
 use co_core::{
@@ -43,7 +43,13 @@ use co_core::{
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
-use crate::Told as _;
+use crate::{
+    Told as _,
+    contracts::{
+        Linked as _,
+        Machine,
+    },
+};
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -598,7 +604,6 @@ impl Program {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
-            submodules: &[],
             opened: Opened::default(),
         }
     }
@@ -1134,77 +1139,157 @@ fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave a submodule out; keep the files of one that the commit names no more; or keep one at the commit before; or follow
-/// a link out of the files.
-#[test]
-fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
-    let library = tempfile::tempdir()?;
-    library.path().init("main");
-    let manifest =
-        "[package]\nname = \"cups\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-    library.path().put("Cargo.toml", manifest)?;
-    let mut commits = Vec::new();
-    for name in ["fills", "empties"] {
-        library
+/// The library that the program of [`with_cups`] asks for, by the commits of its two versions.
+struct Cups {
+    folder: TempDir,
+    commits: Vec<Sha>,
+}
+
+impl Cups {
+    const ADDRESS: &str = "https://github.com/acme/cups";
+
+    fn new() -> Outcome<Cups> {
+        let folder = tempfile::tempdir()?;
+        folder.path().init("main");
+        folder
             .path()
-            .put("src/lib.rs", &format!("pub fn {name}() {{}}\n"))?;
-        commits.push(library.path().commit_all(name).parse::<Sha>()?);
+            .run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        folder.path().put(
+            "Cargo.toml",
+            "[package]\nname = \"cups\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )?;
+        let mut commits = Vec::new();
+        for name in ["fills", "empties"] {
+            let text = format!("pub fn {name}() {{}}\n");
+            folder.path().put("src/lib.rs", &text)?;
+            commits.push(folder.path().commit_all(name).parse()?);
+        }
+        Ok(Cups { folder, commits })
     }
-    let program = Program::of(&[
-        ("Cargo.toml", &manifest.replace("cups", "one")),
-        ("src/lib.rs", ""),
-    ])?;
-    program.write(
-        "Cargo.toml",
-        "[workspace]\n[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncups = { path = \"lib/cups\" }\n",
-    )?;
+
+    /// The machine that finds it on GitHub.
+    fn served(&self) -> Machine {
+        Machine::serving(Cups::ADDRESS, self.folder.path())
+    }
+}
+
+/// A program that asks for the library in `lib/cups`.
+fn with_cups() -> Outcome<Program> {
+    let manifest = "[workspace]\n[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
+    let asks = format!("{manifest}[dependencies]\ncups = {{ path = \"lib/cups\" }}\n");
+    program.write("Cargo.toml", &asks)?;
     program.write(
         "Cargo.lock",
         "version = 4\n\n[[package]]\nname = \"cups\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"one\"\nversion = \"0.1.0\"\ndependencies = [\n \"cups\",\n]\n",
     )?;
-    let built = |text: &str, submodules: &[Submodule]| -> Outcome<Result<(), String>> {
+    Ok(program)
+}
+
+const FILLS: &str = "pub fn one() {\n    cups::fills();\n}\n";
+
+/// Breaks: leave a submodule out; keep the files of one that the commit names no more; keep one at the commit before; fetch
+/// again what is there; or take away what lies outside of the files.
+#[test]
+fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
+    let (cups, program) = (Cups::new()?, with_cups()?);
+    let built = |text: &str, commit: Option<usize>, on: &Machine| -> Outcome<_> {
         program.write("src/lib.rs", text)?;
-        let commit = program.path().commit_all("next").parse()?;
-        let build = Build {
-            submodules,
-            ..program.build()
-        };
-        let made = build.run(&commit, &System::default()).map(drop);
+        let named = commit.map(|commit| cups.commits[commit].as_str());
+        let named = named.map(|commit| ("lib/cups".to_owned(), Cups::ADDRESS, commit));
+        let commit = program.path().commit_with(named.as_slice());
+        let made = program.build().run(&commit, on).map(drop);
         Ok(made.map_err(|error| error.to_string()))
     };
-    let at = |path: &str, commit: usize| {
-        Submodule::at(path, commits[commit].clone(), library.path().join(".git"))
-    };
-    let (first, second) = ([at("lib/cups", 0)?], [at("lib/cups", 1)?]);
-    let (fills, empties) = (
-        "pub fn one() {\n    cups::fills();\n}\n",
-        "pub fn one() {\n    cups::empties();\n}\n",
+    let (served, nowhere) = (cups.served(), Machine::default());
+    let empties = "pub fn one() {\n    cups::empties();\n}\n";
+    assert_eq!(built(FILLS, Some(0), &served)?, Ok(()));
+    assert_eq!(built(empties, Some(1), &served)?, Ok(()));
+    // Both are there now, so nothing is asked of GitHub.
+    assert!(
+        built(FILLS, Some(1), &nowhere)?.is_err(),
+        "it has that name no more"
     );
-    assert_eq!(built(fills, &first)?, Ok(()));
-    assert_eq!(built(empties, &second)?, Ok(()));
-    assert!(built(fills, &second)?.is_err(), "it has that name no more");
-    assert!(built(empties, &[])?.is_err(), "nothing of it stays");
+    assert!(
+        built(empties, None, &nowhere)?.is_err(),
+        "nothing of it stays"
+    );
     // Whatever stands in the list, nothing goes but below the files.
     let outside = program.kept.path().join("outside");
+    let own = program.kept.path().join("code/.git/own");
     fs::create_dir(&outside)?;
-    let list = program.kept.path().join("code/.git/submodules-laid");
-    fs::write(list, format!("../outside\n{}\n", outside.display()))?;
-    assert_eq!(built(fills, &first)?, Ok(()));
-    assert!(outside.exists());
-    for path in [
-        "../out",
-        "/out",
-        "lib/../../out",
-        ".git/hooks",
-        "lib/.GIT",
+    fs::create_dir(&own)?;
+    let list = [
+        "../outside",
+        &outside.display().to_string(),
+        "lib/../../outside",
+        ".git/own",
+        ".GIT/own",
         "",
+    ];
+    let laid = program.kept.path().join("code/.git/submodules-laid");
+    fs::write(laid, list.join("\n"))?;
+    assert_eq!(built(FILLS, Some(0), &nowhere)?, Ok(()));
+    assert!(outside.exists() && own.exists());
+    Ok(())
+}
+
+/// Breaks: build without what gave no answer now; tell it as the fault of the commit; or hide that a
+/// submodule was missing.
+#[test]
+fn a_build_tells_which_submodule_it_lacked() -> Outcome {
+    let (cups, program) = (Cups::new()?, with_cups()?);
+    program.write("src/lib.rs", FILLS)?;
+    let refused = |address: &str, machine: Machine| {
+        let named = ("lib/cups".to_owned(), address, cups.commits[0].as_str());
+        let commit = program.path().commit_with(&[named]);
+        let made = program.build().run(&commit, &machine).map(drop);
+        made.expect_err("the library is not there")
+    };
+    let closed = refused(Cups::ADDRESS, Machine::default());
+    let why = closed.sentence();
+    assert!(
+        why.contains("the submodule `lib/cups`: https://github.com/acme/cups does not give it to everybody"),
+        "{why}"
+    );
+    let away = "fatal: unable to access: Could not resolve host: github.com";
+    let away = refused("https://github.com/acme/cups.git", Machine::saying(away));
+    assert!(
+        matches!(away, CompileError::Submodules(NoPart::NoNetwork(_))),
+        "{away}"
+    );
+    assert!(!away.lies_in_commit());
+    for address in [
+        "https://github.com.evil/acme/cups",
+        "ext::sh -c whoami",
+        "../cups",
     ] {
-        assert!(at(path, 0).is_err(), "{path}");
+        let why = refused(address, Machine::default()).sentence();
+        assert!(why.contains("its address is none"), "{address}: {why}");
     }
-    symlink(library.path(), program.path().join("away"))?;
-    let refused = built(fills, &[at("away/cups", 0)?])?.expect_err("a link leads out");
+    Ok(())
+}
+
+/// Break: lay a submodule's files where a link of the commit leads: a disk that takes both for one name has the link in the
+/// folder's place.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_submodule_is_not_laid_behind_a_link_of_the_commit() -> Outcome {
+    let (cups, program) = (Cups::new()?, with_cups()?);
+    program.write("src/lib.rs", FILLS)?;
+    let outside = tempfile::tempdir()?;
+    symlink(outside.path(), program.path().join("away"))?;
+    program.path().run(&["add", "away"]);
+    let named = (
+        "Away/cups".to_owned(),
+        Cups::ADDRESS,
+        cups.commits[0].as_str(),
+    );
+    let commit = program.path().commit_with(&[named]);
+    let refused = program.build().run(&commit, &cups.served()).map(drop);
+    let refused = refused.expect_err("a link leads out").to_string();
     assert!(refused.contains("leads out of its files"), "{refused}");
-    assert!(!library.path().join("cups").exists());
+    assert_eq!(fs::read_dir(outside.path())?.count(), 0);
     Ok(())
 }
 
@@ -1778,7 +1863,6 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
-            submodules: &[],
             opened: Opened::default(),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);
