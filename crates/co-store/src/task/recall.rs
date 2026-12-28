@@ -27,9 +27,9 @@ use super::{
 /// Why a reviewer whose approve was given at an earlier commit reads the request again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Recall {
-    /// Its approve names no file: it was not asked, or co had none to offer.
+    /// A file changed, and its approve names none: it was not asked, or co had none to offer.
     Unasked,
-    /// This file changed, which every reviewer reads.
+    /// This file changed, which it reads whatever its approve names.
     AllRead(String),
     /// This file is new.
     New(String),
@@ -84,13 +84,15 @@ pub(crate) struct Recalls<'a, 't> {
 }
 
 impl<'t> Recalls<'_, 't> {
-    /// Who reads for all what no approve names: whoever last asked for a change, else a team lead, else a developer, of
-    /// those that approved; none where nobody did.
-    fn one(&self) -> Option<Seat<'t>> {
-        let approves = |seat: &Seat<'t>| {
-            let whole = self.tally.whole.get(seat);
-            self.tally.stepped.contains_key(seat)
-                || whole.is_some_and(|verdict| verdict.decision == Decision::Approve)
+    /// Who reads `file` for all, which no approve names: whoever last asked for a change, else a team lead, else a
+    /// developer, of those that approved and whose position reads it; none where nobody did.
+    fn one(&self, file: &str) -> Option<Seat<'t>> {
+        let approves = |seat: &Seat<'t>| match self.tally.stepped.get(seat) {
+            Some((_, step)) => !step.others.contains(file),
+            None => {
+                let whole = self.tally.whole.get(seat);
+                whole.is_some_and(|verdict| verdict.decision == Decision::Approve)
+            }
         };
         let mut asked = self.thread.iter().rev();
         let asked = asked.find(|(seat, verdict)| {
@@ -113,7 +115,6 @@ impl<'t> Recalls<'_, 't> {
 
     /// Each reviewer whose last verdict was given at an earlier commit, with why it reads the request again.
     pub(crate) fn looks(self) -> Vec<Look<'t>> {
-        let one = self.one();
         let last: IndexMap<Seat<'t>, &'t Verdict> = self.thread.iter().copied().collect();
         let asking = last
             .iter()
@@ -161,7 +162,7 @@ impl<'t> Recalls<'_, 't> {
                         return Some(Recall::Refused);
                     }
                     if verdict.back.is_empty() {
-                        return Some(Recall::Unasked);
+                        return step.files().next().map(|_| Recall::Unasked);
                     }
                     if let Some(file) = &step.all_read {
                         return Some(Recall::AllRead(file.clone()));
@@ -169,12 +170,14 @@ impl<'t> Recalls<'_, 't> {
                     if let Some(file) = step.new.first() {
                         return Some(Recall::New(file.clone()));
                     }
-                    if let Some(file) = step.changed.iter().find(|file| back.hold(file)) {
+                    let mut files = step.changed.iter().chain(&step.others);
+                    if let Some(file) = files.find(|file| back.hold(file)) {
                         return Some(Recall::Named(file.clone()));
                     }
-                    let unnamed = step.changed.iter().find(|file| !named(file))?;
-                    (one == Some((member, role)))
-                        .then(|| Recall::Unnamed(unnamed.clone()))
+                    let unnamed = step.changed.iter().find(|file| {
+                        !named(file) && self.one(file) == Some((member, role))
+                    })?;
+                    Some(Recall::Unnamed(unnamed.clone()))
                 };
                 Look {
                     member,
