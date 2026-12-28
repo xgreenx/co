@@ -42,7 +42,10 @@ use co_fixtures::{
     },
     tasks::REPO,
 };
-use co_lints::Linted;
+use co_lints::{
+    Linted,
+    Origin,
+};
 use co_run::{
     Adder,
     End,
@@ -94,7 +97,10 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     daemon.serve(
         move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
             LintRoute::NAME => Answer::of(&Linted {
-                outside: is_outside.load(Ordering::Relaxed),
+                origin: match is_outside.load(Ordering::Relaxed) {
+                    true => Origin::Outside,
+                    false => Origin::Ours,
+                },
                 ..Linted::default()
             }),
             // Its queue is empty.
