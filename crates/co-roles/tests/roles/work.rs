@@ -678,6 +678,31 @@ fn a_worktree_inside_a_bare_clone_or_a_git_folder_is_checked() -> Outcome {
     b.removed()
 }
 
+/// Git removes no locked worktree. Break: remove a worktree through its repository where the folder holds that too.
+#[test]
+fn a_locked_worktree_goes_with_its_clone_in_the_folder() -> Outcome {
+    let b = Bench::new()?;
+    let wt = b.mine().join("wt");
+    b.cloned("clone")?
+        .run(&["worktree", "add", "-q", "--detach", "--lock", &wt.arg()]);
+    b.removed()
+}
+
+/// Break: look at the submodules of every repository whose git folder is outside, a worktree or not.
+#[test]
+fn a_submodule_in_a_git_folder_outside_that_stays_is_not_checked() -> Outcome {
+    let b = Bench::new()?;
+    b.with_submodule()?;
+    let kept = b.tmp().join("kept.git");
+    let separate = format!("--separate-git-dir={}", kept.arg());
+    let clone = b.clone("clone", &["--recurse-submodules", &separate], None)?;
+    clone.join("lib").commit("in the submodule")?;
+    clone.run(&["submodule", "deinit", "-q", "-f", "lib"]);
+    b.removed()?;
+    assert!(kept.join("modules/lib").exists());
+    Ok(())
+}
+
 #[test]
 fn a_copied_worktree_is_refused_before_anything_goes() -> Outcome {
     let b = Bench::new()?;
