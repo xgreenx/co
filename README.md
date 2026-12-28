@@ -146,7 +146,7 @@ The page then shows both tasks. Its address and its owner stand under `[site]` i
 
 ## Set up a company
 
-A company is a folder below your home: a git repository of its own, with its settings in `build`. It needs no server and no account, and git 2.42 or later: where `git version` names an older one, `brew install git` on a Mac brings a newer one.
+A company is a folder below your home: a git repository of its own, with its settings in `build`. It needs no server and no account.
 
 1. **Get the program:** [download it](#download) or [build it](#build).
 2. **Make the company** in an empty folder. `--project` names a git repository of yours that it works on, once for each; the project gets no file:
