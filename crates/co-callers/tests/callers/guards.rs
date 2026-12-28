@@ -18,6 +18,13 @@ const OWN: &str = include_str!("guards/lib/Own.sol");
 const TREES: &str = include_str!("guards/trees.json");
 const DEEP: &str = include_str!("guards/Deep.sol");
 const DEEP_TREES: &str = include_str!("guards/deep.json");
+/// Contracts of which two read the word of their block, and one has a guard.
+const WORD: [(&str, &str); 3] = [
+    ("src/Dice.sol", include_str!("guards/word/Dice.sol")),
+    ("src/Drum.sol", include_str!("guards/word/Drum.sol")),
+    ("src/Till.sol", include_str!("guards/word/Till.sol")),
+];
+const WORD_TREES: &str = include_str!("guards/word/trees.json");
 /// The lint's name.
 const LINT: &str = "untested-guard";
 
@@ -334,4 +341,51 @@ fn only_a_project_of_contracts_can_have_guards_unread() {
     assert_eq!(added("tests/texts/Vault.sol"), Some(0));
     folder.put("chain/foundry.toml", "").expect("written");
     assert_eq!(added("chain/src/Vault.sol"), None);
+}
+
+/// Breaks, each in turn: write the new name of the word for a compiler that knows the old one alone, or the old one for a
+/// newer compiler; set the word of a chain before the merge as that of a later one; or take a comment or a field of that name for the word, or miss it in assembly.
+#[test]
+fn the_word_of_the_block_is_what_the_compiler_calls_it() {
+    let project = |version: &str, chain: &str| {
+        let clone = Clone::printing(WORD_TREES);
+        clone.answers(version, WORD_TREES, &[]);
+        let settings = format!(
+            "[profile.default]\nsolc = \"{version}\"\nevm_version = \"{chain}\"\n"
+        );
+        let settings = [("foundry.toml", settings.as_str())];
+        let kept = tempfile::tempdir().expect("a folder");
+        let shelf = Shelf::of(kept.path(), &"acme/tills".parse().expect("a repository"));
+        let [base, head] = [&WORD[..2], &WORD[..]].map(|files| {
+            let commit = clone.alone(&[&settings, files].concat());
+            let index = clone.read(&commit).expect("an index");
+            shelf.keep(&index, None).expect("kept");
+            commit
+        });
+        let clone = clone.folder.path();
+        let asked = Asked { clone, base, head };
+        let switched = shelf.switched(&asked, &System::default());
+        let switched = switched.expect("an answer").expect("both sides were read");
+        <[Switched; 1]>::try_from(switched).expect("one project")
+    };
+    let random = (
+        "--block-prevrandao",
+        "0x0000000000000000000000000000000000000000000000006775617264000001",
+    );
+    let difficulty = ("--block-difficulty", "7454971902113611777");
+    for (version, chain, name, (option, word)) in [
+        ("0.8.15", "paris", "difficulty", random),
+        ("0.8.15", "london", "difficulty", difficulty),
+        ("0.8.18", "london", "difficulty", difficulty),
+        ("0.8.18", "paris", "prevrandao", random),
+    ] {
+        let [project] = project(version, chain);
+        let text = project.files.values().next().expect("a file");
+        let reads = format!("return block.{name} != 0x");
+        assert!(text.contains(&reads), "{version} {chain}: {text}");
+        assert_eq!((project.option(), &*project.words()[0]), (option, word));
+        let read = project.reads_word.iter();
+        let read: Vec<_> = read.filter_map(|path| path.rsplit('/').next()).collect();
+        assert_eq!(read, ["Dice.sol", "Drum.sol"], "{version} {chain}");
+    }
 }

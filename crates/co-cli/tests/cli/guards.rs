@@ -148,8 +148,8 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         .map(|find| format!("{}:{} {}", find.file, find.line, find.key));
     let turn = InTurn {
         tree: laid,
-        option: Switched::OPTION.to_owned(),
-        first: Switched::first(),
+        option: switched.option().to_owned(),
+        first: switched.first(),
         words: switched.words(),
         names: names.collect(),
         sets: switched.sets_block,
