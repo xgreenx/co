@@ -252,21 +252,22 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     );
 }
 
-/// Break: take the first of two decisions, or a text that is no id.
+/// Breaks: read the first of several decisions alone; read none of several; or take a no for a yes.
 #[test]
-fn checks_name_the_one_decision_that_covers_a_change() {
-    let covers = |checks: &[&str]| {
+fn checks_say_of_each_decision_whether_it_covers_a_change() {
+    let says = |checks: &[&str], id: &str| {
         let checks: Vec<String> =
             checks.iter().map(|check| (*check).to_owned()).collect();
-        Verdict::covers(&checks)
+        let id = id.parse().expect("an id");
+        (Verdict::covers(&checks, id), Verdict::denies(&checks, id))
     };
-    assert_eq!(
-        covers(&["build", "covers:P-0002", "covers:P-0002"]),
-        "P-0002".parse().ok()
-    );
-    assert_eq!(covers(&["covers:P-0002", "covers:P-0003"]), None);
-    assert_eq!(covers(&["covers:the drop"]), None);
-    assert_eq!(covers(&["build"]), None);
+    let two = ["build", "covers:P-0002", "covers:P-0003"];
+    assert_eq!(says(&two, "P-0002"), (true, false));
+    assert_eq!(says(&two, "P-0003"), (true, false));
+    assert_eq!(says(&two, "P-0001"), (false, false));
+    let noes = ["covers:P-0001", "not-covered:P-0002", "not-covered:P-0003"];
+    assert_eq!(says(&noes, "P-0003"), (false, true));
+    assert_eq!(says(&noes, "P-0001"), (true, false));
 }
 
 /// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
@@ -286,18 +287,18 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let covers = |check: &str| {
-        Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string())
+    let covers = |check: &str, id: &str| {
+        let id = id.parse().expect("an id");
+        Verdict::covers(&["build".to_owned(), check.to_owned()], id)
     };
     for check in named {
-        assert_eq!(
-            covers(check).as_deref(),
-            check.strip_prefix(Verdict::COVERS),
-            "{check}"
-        );
+        let id = check.strip_prefix(Verdict::COVERS).expect("the word");
+        assert!(covers(check, id), "{check}");
     }
     for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
-        assert_eq!(covers(check), None, "{check:?}");
+        for id in ["P-0001", "P-0002", "P-0042", "P-0427", "P-12345"] {
+            assert!(!covers(check, id), "{check:?}: {id}");
+        }
     }
 }
 

@@ -6,6 +6,7 @@ pub mod common;
 pub mod compiler;
 pub mod contentseats;
 pub mod copies;
+pub mod decided;
 pub mod deciding;
 pub mod designs;
 pub mod duties;
@@ -17,6 +18,7 @@ pub mod gaps;
 mod givesback;
 pub mod guardruns;
 mod have_rows;
+pub mod headtests;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;
@@ -182,10 +184,7 @@ use co_store::{
     },
     task::Task,
 };
-use co_sys::{
-    ThisThread,
-    Used,
-};
+use co_sys::ThisThread;
 use co_usage::Tally;
 use co_watch::{
     dockerkeep::{
@@ -805,7 +804,7 @@ impl Daemon {
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
-        System::tell_ended(Used::ended);
+        System::tell_ended(Work::ended);
         System::count_beside(Part::counts_beside);
         let writer = Writer::hold(&self.folder())
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
@@ -1019,6 +1018,7 @@ impl Daemon {
                 build: self.build.clone(),
                 reach,
                 carry: Arc::clone(&self.carry),
+                yes: self.yes(),
                 clock,
             },
             ledgers: Ledgers {

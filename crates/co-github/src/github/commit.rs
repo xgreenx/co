@@ -80,6 +80,15 @@ pub struct Commit {
     pub rev: Sha,
 }
 
+/// Commits of a main branch, by how their checks stand.
+#[derive(Debug, Default)]
+pub struct Checked {
+    /// Those that passed.
+    pub passed: BTreeSet<Sha>,
+    /// Those whose checks have not ended.
+    pub under_way: BTreeSet<Sha>,
+}
+
 /// What a workflow's runs say of the files they tested.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
@@ -95,17 +104,20 @@ impl Commit {
     /// The file of the workflow whose run checks a commit, as GitHub's events name it.
     pub const CHECKS: &'static str = "ci.yml";
 
-    /// Those of the newest commits of `repo`'s main that passed their checks. [`Commit::prove`] says it of one for sure.
-    pub fn passed_on_main(
+    /// How the checks of the newest commits of `repo`'s main stand. [`Commit::prove`] says of one for sure that it passed.
+    pub fn checked_on_main(
         repo: &Repo,
         github: &(impl GitHub + ?Sized),
-    ) -> Result<BTreeSet<Sha>, GitHubError> {
-        let runs = github.runs(repo, Commit::CHECKS, "push", Some(MAIN))?;
-        Ok(runs
-            .into_iter()
-            .filter(|run| run.conclusion == Some(Conclusion::Success))
-            .map(|run| run.head)
-            .collect())
+    ) -> Result<Checked, GitHubError> {
+        let mut checked = Checked::default();
+        for run in github.runs(repo, Commit::CHECKS, "push", Some(MAIN))? {
+            match run.conclusion {
+                Some(Conclusion::Success) => checked.passed.insert(run.head),
+                None => checked.under_way.insert(run.head),
+                Some(_) => false,
+            };
+        }
+        Ok(checked)
     }
 
     /// Its repository's address.

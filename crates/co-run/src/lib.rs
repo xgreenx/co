@@ -31,6 +31,7 @@ mod room;
 mod runs;
 mod silent;
 mod tree;
+mod trials;
 mod turn;
 
 pub use away::{
@@ -138,6 +139,11 @@ pub use runs::{
 pub use tree::{
     Files,
     TreeError,
+};
+pub use trials::{
+    Trial,
+    Trials,
+    Tried,
 };
 pub use turn::{
     Follow,

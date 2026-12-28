@@ -383,6 +383,11 @@ impl Away<'_> {
             Some(hosted) => hosted.picked(&git, tree, &what.command)?,
             None => None,
         };
+        let trials = what.picked.as_ref().filter(|picked| picked.tries());
+        let laid = trials
+            .map(|trials| trials.laid(&git, tree, &self.leaves.pins))
+            .transpose()?;
+        let tree = laid.as_ref().unwrap_or(tree);
         let files = || {
             let shown = match look {
                 Some(look) => look.came(),
@@ -463,7 +468,10 @@ impl Away<'_> {
                 let own = Nextest::instead(&git, &goes, what)?;
                 let mut own = own;
                 Offers::asked_of(&mut own);
-                command.extend(own);
+                command.extend(match trials {
+                    Some(trials) => trials.command(own, what.folder.components().count()),
+                    None => own,
+                });
                 (goes, command)
             }
         };

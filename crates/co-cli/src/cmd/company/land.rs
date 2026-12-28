@@ -50,13 +50,17 @@ impl fmt::Display for Told {
             main,
             head,
             runs,
+            unasked,
             settings,
             ahead,
         } = &self.0;
         let at = head.short_sha();
         writeln!(f, "{change} is merged: {main} of {repo} holds {at}.")?;
         match runs.as_slice() {
-            [] => writeln!(f, "Its files ask for no test run.")?,
+            [] => {
+                let why = unasked.as_deref().unwrap_or("its files ask for none");
+                writeln!(f, "No test was asked: {why}.")?;
+            }
             runs => {
                 let runs: Vec<String> = runs.iter().map(u64::to_string).collect();
                 writeln!(f, "Passed on its files: run {}.", runs.join(", "))?;

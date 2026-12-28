@@ -4,6 +4,7 @@ mod ahead;
 mod back;
 mod by_change;
 mod clock;
+mod covers;
 mod file;
 mod judge;
 mod judged;
@@ -121,6 +122,12 @@ pub use co_github::{
     CarryError,
     MergeState,
     NoCarry,
+};
+pub use covers::{
+    Instead,
+    Lacks,
+    Uncovered,
+    WordAsked,
 };
 pub use file::TaskFile;
 pub use judge::{
@@ -592,16 +599,22 @@ impl Task {
         if !matches!(created, Some(Body::Created(_))) {
             return Err(TaskError::Uncreated);
         }
-        let mut task = Task {
+        let task = Task {
             id: id.to_owned(),
             events: Vec::with_capacity(events.len()),
             ..Task::default()
         };
-        for (number, event) in (1..).zip(events) {
-            task.apply(event)
+        task.grown(events)
+    }
+
+    /// This task with `events`, the next ones of its log.
+    pub(crate) fn grown(mut self, events: Vec<Arc<Event>>) -> Result<Task, TaskError> {
+        for event in events {
+            let number = self.events.len() + 1;
+            self.apply(event)
                 .map_err(|source| TaskError::Step { number, source })?;
         }
-        Ok(task)
+        Ok(self)
     }
 
     pub(crate) fn apply(&mut self, mut event: Arc<Event>) -> Result<(), StepError> {
@@ -795,6 +808,12 @@ impl Task {
                 let url = mend.url.of(&*self).first().into_owned();
                 let merged = mend.mends.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| request.repairs(merged));
+            }
+            Body::PrDecided(decided) => {
+                let url = decided.url.of(&*self).first().into_owned();
+                self.request_becomes(&url, |request| {
+                    request.decides(decided.decision);
+                });
             }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());

@@ -310,6 +310,37 @@ fn a_closed_part_of_a_log_is_read_once() -> Outcome {
     Ok(())
 }
 
+/// A log that grew gives its new lines alone, to the index and to a write. Breaks: read the lines from before once more; or
+/// take a line without its end for a whole one in a write.
+#[test]
+fn a_log_that_grew_gives_its_new_lines_alone() -> Outcome {
+    let logs = readers()?;
+    let (id, name) = ("T-0001".parse()?, "T-0001");
+    let before = logs.updated()?;
+    let before = &before.task(&id).ok_or("no task")?.events;
+    let holds = |events: &[Arc<Event>]| {
+        let mut pairs = before.iter().zip(events);
+        pairs.all(|(was, is)| Arc::ptr_eq(was, is))
+    };
+    logs.write(name, &[("local_member", noted("execution", "second"))])?;
+    let index = logs.store.index()?;
+    let after = &index.task(&id).ok_or("no task")?.events;
+    assert_eq!(after.len(), before.len() + 1);
+    assert!(holds(after), "the index");
+    let written = logs.store.write(|write| write.load(name))?;
+    assert_eq!(written.events.len(), after.len());
+    assert!(holds(&written.events), "a write");
+
+    let log = logs.root.join(name).join("events.jsonl");
+    let whole = fs::read_to_string(&log)?;
+    fs::write(&log, format!("{whole}{{\"at\""))?;
+    let kept = logs.store.index()?;
+    let kept = kept.task(&id).ok_or("no task")?;
+    assert_eq!(kept.events.len(), after.len());
+    assert!(logs.store.write(|write| write.load(name)).is_err());
+    Ok(())
+}
+
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
 /// `done` is open, in the index kept current as in a whole fold.
 #[test]
