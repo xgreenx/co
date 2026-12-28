@@ -287,6 +287,22 @@ fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
     Ok(())
 }
 
+/// Break: leave why a build failed to its log alone, where whoever waits for it has to guess the line that says it.
+#[test]
+fn a_build_that_fails_writes_why() -> Outcome {
+    let world = World::new()?;
+    let make = ["make", "../nowhere", &world.base, "../build.came"];
+    let made = world.co(&make)?;
+    assert_eq!(made.code, Some(1), "{made}");
+    let came = fs::read(world.folder.path().join("build.came"))?;
+    let Came::Failed(why) = serde_json::from_slice(&came)? else {
+        return Err("it did not fail".into());
+    };
+    assert_eq!(made.stderr, format!("co: {why}\n"), "{made}");
+    assert!(why.contains("../nowhere"), "{why}");
+    Ok(())
+}
+
 /// Breaks: answer by the index of the base; or keep an index by hand where another session reads it, or in the daemon's
 /// folder.
 #[test]

@@ -502,8 +502,17 @@ impl KeepArgs {
 
 impl MakeArgs {
     /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
-    /// program that would read the code. A build that was stopped, or that something else kept from its end, writes nothing.
+    /// program that would read the code. A build that was stopped writes nothing.
     fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        self.made(ctx).inspect_err(|why| {
+            let came = Came::Failed(why.to_string());
+            if let Err(error) = came.write(&self.came, None) {
+                tracing::warn!(%error, "why a build failed is not written");
+            }
+        })
+    }
+
+    fn made(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
