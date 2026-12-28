@@ -67,6 +67,7 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Files,
@@ -342,6 +343,7 @@ impl Machine {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         }
     }
