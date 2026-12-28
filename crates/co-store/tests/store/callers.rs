@@ -22,7 +22,10 @@ use co_core::{
     SessionRecords,
     company::LAUNCHD_PREFIX,
 };
-use co_store::roster::Callers;
+use co_store::roster::{
+    Callers,
+    StartedPrograms,
+};
 use tempfile::TempDir;
 
 /// When the launcher started, in seconds since the epoch, as the kernel gives it.
@@ -128,6 +131,7 @@ impl Launched for LauncherRecord {
                 folder: dir.path().join("co-harness"),
                 launchd,
             },
+            started: StartedPrograms::of(dir.path()),
         };
         (dir, callers)
     }
@@ -210,4 +214,33 @@ fn a_process_under_no_recorded_launcher_names_no_member() {
             .expect("no record"),
         LauncherRecord::default()
     );
+}
+
+/// A command below a started program is its member's, also where a claude runs between the two, and one below another
+/// process with the same pid is nobody's. Breaks: go by the pid alone; or name the claude in a started program for itself.
+#[test]
+fn a_process_under_a_started_program_is_its_members() {
+    let (_dir, callers) = LauncherRecord::default().callers(running(LAUNCHER));
+    let program = proc(LAUNCHER, 1, STARTED);
+    let cook = "cook-1".parse().expect("a name");
+    callers
+        .started
+        .keep(&cook, &program.start())
+        .expect("the record is kept");
+    let claude = proc(30000, LAUNCHER, STARTED + 1);
+    let record = format!(
+        r#"{{"pid": 30000, "procStart": "{}", "sessionId": "c-1"}}"#,
+        claude.start().started
+    );
+    fs::write(callers.records.0.join("30000.json"), record)
+        .expect("the record is written");
+    assert_eq!(
+        callers.session(&chain()).map(|(id, _)| id),
+        Some("local_cook-1".to_owned())
+    );
+    let later = [
+        proc(31000, LAUNCHER, STARTED + 300),
+        proc(LAUNCHER, 1, STARTED + 60),
+    ];
+    assert_eq!(callers.session(&later), None);
 }

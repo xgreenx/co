@@ -53,7 +53,10 @@ use co_page::{
     written::Written,
 };
 use co_run::Runs;
-use co_store::roster::Callers;
+use co_store::roster::{
+    Callers,
+    StartedPrograms,
+};
 use co_usage::{
     Places,
     Tally,
@@ -142,6 +145,8 @@ pub struct Common<'d> {
     pub clock: Arc<SystemClock>,
     /// What names the member behind a request.
     pub identify: Arc<dyn Identify>,
+    /// Whose session runs a process.
+    pub callers: Callers,
     /// What each session was delivered and may not have read.
     pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
@@ -257,6 +262,7 @@ impl<'d> Common<'d> {
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
+            started: StartedPrograms::of(&daemon.home.state_dir(&daemon.id)),
         };
         let deliveries = Deliveries::open(
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
@@ -367,7 +373,8 @@ impl<'d> Common<'d> {
             written: Arc::default(),
             ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
             tally: Arc::new(tally),
-            identify: Arc::new(Walk::of(callers, staff.clone())),
+            identify: Arc::new(Walk::of(callers.clone(), staff.clone())),
+            callers,
             deliveries: Arc::new(deliveries),
             runs: Arc::new(runs),
             runs_heard,
