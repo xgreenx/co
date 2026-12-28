@@ -142,7 +142,7 @@ pub enum ReviewBase {
 
 impl ReviewBase {
     /// The branch, where it is one.
-    fn branch(&self) -> Option<&String> {
+    pub fn branch(&self) -> Option<&String> {
         match self {
             ReviewBase::Branch(name) => Some(name),
             ReviewBase::Commit(_) => None,
