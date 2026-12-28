@@ -41,14 +41,19 @@ This text is for `main`, and a command it names may be newer than your program. 
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin &&
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256 &&
 shasum -a 256 -c co-aarch64-apple-darwin.sha256 &&
-gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co &&
 chmod +x co-aarch64-apple-darwin &&
 ./co-aarch64-apple-darwin --version
 ```
 
-`shasum` says `OK` when the file arrived whole. `gh attestation verify` checks GitHub's signed record that this repository built it; it needs [`gh`](https://cli.github.com), signed in.
+`shasum` says `OK` when the file arrived whole.
 
-**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After the two checks, and before you start it for the first time, take the mark off:
+**With [`gh`](https://cli.github.com), signed in,** you can also check GitHub's signed record that this repository built it. Do so before the `chmod` line:
+
+```sh
+gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
+```
+
+**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After `shasum`, and before you start it for the first time, take the mark off:
 
 ```sh
 xattr -d com.apple.quarantine co-aarch64-apple-darwin
