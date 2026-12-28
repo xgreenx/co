@@ -593,7 +593,7 @@ impl<'c> Change<'c> {
             return Some((file.trim_end_matches(".rs").to_owned(), made.clone()));
         }
         // Several may share a module: then the pieces of the file are of several crates.
-        let (crates, paths): (BTreeSet<&str>, Vec<&str>) = self
+        let (crates, places): (BTreeSet<&str>, Vec<&str>) = self
             .met(file)
             .filter_map(|piece| piece.name.split_once(' '))
             .unzip();
@@ -608,9 +608,9 @@ impl<'c> Change<'c> {
             };
             // `mod all { mod more; }` in `all.rs` has the module `all::more` in `all/more.rs`.
             let module = name.trim_end_matches(".rs");
-            let is_within = paths
+            let is_within = places
                 .iter()
-                .any(|path| path.split("::").next() == Some(module));
+                .any(|place| place.split('/').next() == Some(module));
             let folder = if is_own && !is_within { own } else { above };
             (is_met && file.is_below(folder)).then(|| (folder.to_owned(), made))
         };
