@@ -409,6 +409,9 @@ pub struct ShapeAsked {
     /// The request whose code it read; none where it read a shape in words, before the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<Stored<ChangeName>>,
+    /// The commit of that request; none where the version that wrote it kept none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Sha>,
     /// Its answer; none where none came in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,

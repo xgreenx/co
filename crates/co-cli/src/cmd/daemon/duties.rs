@@ -14,6 +14,7 @@ mod costs;
 mod crowded;
 mod days;
 mod deploys;
+mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
@@ -169,6 +170,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["gripes"],
         start: |starting| starting.gripes(),
+    },
+    Timed {
+        names: &["design-asks"],
+        start: |starting| starting.design_asks(),
     },
     Timed {
         names: &["design-drafts"],
