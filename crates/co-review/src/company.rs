@@ -161,6 +161,7 @@ use crate::{
         Takes,
         Taking,
     },
+    tested::TellsTested,
     wanted::{
         Filled,
         Wanted,
@@ -409,6 +410,8 @@ pub struct Company<'a, S = Store> {
     pub holds: Box<dyn Holds + 'a>,
     /// What the lints keep from its merge.
     pub lints: Box<dyn HeadLints + 'a>,
+    /// Whether the tests of a request passed that GitHub runs no check of.
+    pub tests: Box<dyn TellsTested + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
@@ -426,6 +429,7 @@ impl<'a, S> Company<'a, S> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }

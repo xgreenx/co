@@ -90,6 +90,7 @@ use crate::{
         Standing,
         State,
     },
+    tested::Tested,
     verdict::Writer,
 };
 
@@ -1180,6 +1181,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "{pr} is {}.",
                 RequiredChecks::Untested(untested)
             )));
+        }
+        if let Some(Tested::Owed(why)) = &state.tests {
+            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
         }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.

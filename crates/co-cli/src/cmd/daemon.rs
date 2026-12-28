@@ -17,6 +17,7 @@ pub mod gaps;
 mod givesback;
 pub mod guardruns;
 mod have_rows;
+pub mod headtests;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;

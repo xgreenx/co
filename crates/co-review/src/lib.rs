@@ -82,6 +82,7 @@ pub mod step;
 pub mod steps;
 pub mod take;
 pub mod tell;
+pub mod tested;
 pub mod untaken;
 pub mod verdict;
 pub mod wanted;
