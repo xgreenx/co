@@ -64,7 +64,6 @@ use co_watch::{
         Unmade,
     },
     duty::Duty as _,
-    ends::Builds,
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
@@ -137,10 +136,6 @@ struct Given {
     asked: Vec<(String, String)>,
     /// The folder of each, and who waited for it.
     places: Vec<(Place, Pace)>,
-    /// The daemon's folder, by which a restart looks for builds as each begins.
-    state: Option<PathBuf>,
-    /// What it found.
-    under_way: Vec<String>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
     /// The stranger's request whose build is to stop.
@@ -187,11 +182,6 @@ impl Compiles for Noted {
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
-        if let Some(state) = &given.state {
-            let halted = Builds::of(state).halt().expect("the lock");
-            let under_way = halted.under_way().expect("the builds");
-            given.under_way.extend(under_way);
-        }
         self.1.notify_all();
         if given.dies || given.dies_at.as_ref() == Some(commit) {
             drop(given);
@@ -977,35 +967,6 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
-/// Breaks: begin a build of ours or of a stranger's that no restart knows of, or beside a restart that waits; or keep for
-/// built what was not.
-#[test]
-fn a_restart_knows_of_each_build_and_holds_back_the_next() {
-    let mut yard = Yard::new();
-    let state = yard.desk.state.path().to_owned();
-    let theirs = yard.request(2, 2);
-    let ours = UnderReview {
-        ours: true,
-        ..yard.request(6, 3)
-    };
-    let open = [theirs, ours];
-    let halted = Builds::of(&state).halt().expect("the lock");
-    yard.duty.reviewed = Arc::new(Open(open.to_vec()));
-    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
-    passed.expect("a pass");
-    yard.settle();
-    assert_eq!(yard.desk.compiler.asked(), []);
-    drop(halted);
-
-    yard.desk.compiler.set(|given| given.state = Some(state));
-    let both = [Place::Request(6), Place::Stranger(2)];
-    assert_eq!(yard.pass(1, &open), both);
-    yard.settle();
-    let under_way = yard.desk.compiler.0.lock().expect("it").under_way.clone();
-    let [theirs, ours] = open.map(|one| format!("o/r at {}", one.head));
-    assert_eq!(under_way, [ours, theirs]);
-}
-
 /// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep
 /// what it gives for that request alone.
 #[test]
@@ -1049,11 +1010,11 @@ fn a_stranger_s_head_is_built_once_though_its_base_fails() {
 #[test]
 fn a_stranger_s_request_that_does_not_come_keeps_no_other_back() {
     let mut yard = Yard::new();
-    let gone = UnderReview {
-        base: "gone".to_owned(),
-        ..yard.request(2, 2)
+    let missing = UnderReview {
+        pr: "https://github.com/o/r/pull/2".parse().expect("a request"),
+        ..yard.request(3, 3)
     };
-    let open = [gone, yard.request(3, 3)];
+    let open = [missing, yard.request(3, 3)];
     yard.duty.reviewed = Arc::new(Open(open.to_vec()));
     let told = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
     assert!(told.is_err(), "it does not come");
@@ -1145,6 +1106,28 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         desk.compiler.asked(),
         [("p/q".to_owned(), there.to_string())]
     );
+}
+
+/// Break: fail where the base of a request is gone, as it is once a merge deleted it, in place of comparing with main.
+#[test]
+fn a_request_whose_base_is_gone_is_compared_with_main() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    let stacked = UnderReview {
+        base: "gone".to_owned(),
+        ..desk.request(&head)
+    };
+    duty.reviewed = Arc::new(Open(vec![stacked]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let kept = desk
+        .shelf()
+        .note(&head)
+        .expect("a look")
+        .expect("it is read");
+    assert!(kept.base.is_some(), "a commit of main");
+    let traces = TraceShelf::of(desk.state.path(), &desk.pr());
+    assert!(traces.holds(&head).expect("a look"));
 }
 
 /// Two repositories whose main branches have no index, each with one request.

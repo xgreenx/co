@@ -2,6 +2,7 @@
 
 use crate::{
     Files,
+    Submodule,
     Whose,
 };
 use co_core::{
@@ -27,6 +28,9 @@ const GIT: Duration = Duration::from_secs(60);
 /// What git holds while it writes its settings, the list of files and the commit.
 const LOCKS: [&str; 3] = ["config.lock", "index.lock", "HEAD.lock"];
 
+/// The file in the checkout's git folder that names the submodules laid in it, a line each.
+const LAID: &str = "submodules-laid";
+
 /// Why the files of a commit do not lie there.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CheckoutError {
@@ -45,15 +49,18 @@ pub(crate) enum CheckoutError {
 
 impl Refuses for CheckoutError {}
 
+impl CheckoutError {
+    /// Of a path, the error that names it.
+    fn at(path: &Path) -> impl FnOnce(io::Error) -> CheckoutError + use<> {
+        let path = path.to_owned();
+        move |source| CheckoutError::Io { path, source }
+    }
+}
+
 impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
     pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
-        let failed = |path: &Path| {
-            let path = path.to_owned();
-            move |source| CheckoutError::Io { path, source }
-        };
-        fs::create_dir_all(folder).map_err(failed(folder))?;
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
         let env = match whose.is_others() {
@@ -61,9 +68,63 @@ impl Files<'_> {
             // The files of others name filters, of which only this user's settings could make programs.
             true => env.own_git(),
         };
+        self.lay_by(folder, &env, true)
+    }
+
+    /// The same with `submodules` among them, each at its own commit, and without any other that a checkout before had.
+    pub(crate) fn lay_with(
+        &self,
+        folder: &Path,
+        whose: Whose,
+        submodules: &[Submodule],
+    ) -> Result<(), CheckoutError> {
+        // Git leaves the files of a submodule that the commit names no more, and cargo would find them.
+        let laid = folder.join(".git").join(LAID);
+        let before = fs::read_to_string(&laid)
+            .if_there()
+            .map_err(CheckoutError::at(&laid))?;
+        let before = before.iter().flat_map(|paths| paths.lines());
+        for path in before.filter(|path| Submodule::may_lie_at(path)) {
+            let is_named = submodules.iter().any(|one| one.path() == path);
+            if !is_named
+                && !leads_away(folder, path).map_err(CheckoutError::at(folder))?
+            {
+                let gone = folder.join(path);
+                fs::remove_dir_all(&gone)
+                    .if_there()
+                    .map_err(CheckoutError::at(&gone))?;
+            }
+        }
+        self.lay(folder, whose)?;
+        let paths = submodules.iter().map(|one| format!("{}\n", one.path()));
+        // Before their files, so that a build which is cut leaves none unknown.
+        fs::write(&laid, paths.collect::<String>()).map_err(CheckoutError::at(&laid))?;
+        for one in submodules {
+            let at = folder.join(one.path());
+            if leads_away(folder, one.path()).map_err(CheckoutError::at(&at))? {
+                let out = io::Error::other("a link of the commit leads out of its files");
+                return Err(CheckoutError::at(&at)(out));
+            }
+            let files = Files {
+                clone: &one.git_dir,
+                commit: &one.commit,
+                runner: self.runner,
+            };
+            files.lay_by(&at, &Env::current().real().own_git(), false)?;
+        }
+        Ok(())
+    }
+
+    /// Brings the checkout in `folder` to them by a git of `env`. A link of the commit is one on the disk too where it has
+    /// `links`; else it is a file that holds where it leads.
+    fn lay_by(&self, folder: &Path, env: &Env, links: bool) -> Result<(), CheckoutError> {
+        let failed = CheckoutError::at;
+        fs::create_dir_all(folder).map_err(failed(folder))?;
+        let links = format!("core.symlinks={links}");
         let git = |args: &[&str], at: &Path| {
+            let args = [&["-c", &links], args].concat();
             self.runner
-                .run(&Command::git(args, GIT).cwd(at).env(env.clone()))
+                .run(&Command::git(&args, GIT).cwd(at).env(env.clone()))
         };
         let objects = [
             "rev-parse",
@@ -89,4 +150,18 @@ impl Files<'_> {
         git(&["update-ref", "--no-deref", "HEAD", &commit], folder)?.checked()?;
         Ok(())
     }
+}
+
+/// Whether a link stands on the way from `code` to `path` below it, or at its end.
+fn leads_away(code: &Path, path: &str) -> io::Result<bool> {
+    let mut at = code.to_owned();
+    for part in Path::new(path) {
+        at.push(part);
+        match fs::symlink_metadata(&at).if_there()? {
+            Some(found) if found.is_symlink() => return Ok(true),
+            Some(_) => {}
+            None => break,
+        }
+    }
+    Ok(false)
 }

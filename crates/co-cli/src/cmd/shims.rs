@@ -547,6 +547,7 @@ impl RealGh<'_> {
         }
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let mut unbuilt = None;
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(
@@ -564,6 +565,7 @@ impl RealGh<'_> {
                     )));
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    // From this ask on, its build goes before those that nobody asked for.
                     let wait = match self.company.turn(&own) {
                         Ok(Some(wait)) => wait.to_string(),
                         Ok(None) => "its build has just ended".to_owned(),
@@ -571,12 +573,10 @@ impl RealGh<'_> {
                             format!("how long its build takes is not known: {why}")
                         }
                     };
-                    return Ok(Some(format!(
-                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, and the builds that \
-                         nobody waits for stand behind it now: {wait}. Send the command again after that. It goes through \
-                         once they have looked, or once the build gives them nothing to look at",
+                    unbuilt = Some(format!(
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet; {wait}",
                         own.reference
-                    )));
+                    ));
                 }
                 let tip = Tip {
                     branch: own.head_branch,
@@ -600,9 +600,19 @@ impl RealGh<'_> {
             text: text.to_owned(),
             tip,
             draft: opening.kind == OpeningKind::Drafted,
+            unbuilt: unbuilt.is_some(),
         };
-        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
-        Ok(crowded)
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED);
+        // What is not built stays a draft, also by a daemon that knows no such change or does not answer.
+        match unbuilt {
+            Some(unbuilt) => Ok(Some(match crowded {
+                Ok(Some(line)) => format!("{unbuilt}. {line}"),
+                Ok(None) | Err(_) => {
+                    format!("{unbuilt}. Send the command again once it is built")
+                }
+            })),
+            None => Ok(crowded?),
+        }
     }
 
     /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder

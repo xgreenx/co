@@ -159,6 +159,7 @@ use co_watch::{
 };
 use jiff::SignedDuration;
 use serde::{
+    Deserialize,
     Serialize,
     de::IgnoredAny,
 };
@@ -2426,6 +2427,63 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
+/// What the shim asks the daemon at `gh pr ready`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadyAsk {
+    Lint(LintAsk),
+    Turn(turns::Head),
+    Crowd(Box<CrowdAsk>),
+}
+
+/// Breaks: refuse a draft that is not built before the daemon hears of it, so that its author asks again; or leave out
+/// that its build is what it waits for.
+#[test]
+fn a_draft_that_is_not_built_is_put_in_line() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
+        ReadyAsk::Lint(ask) => {
+            assert!(URL.contains(ask.repo.as_str()), "{}", ask.repo);
+            Answer::of(&Linted {
+                waits: true,
+                unbuilt: true,
+                ..Linted::default()
+            })
+        }
+        ReadyAsk::Turn(of) => {
+            assert_eq!(of.pr.to_string(), URL);
+            Answer::of(&Some(Wait {
+                begun: false,
+                before: 0,
+                takes: Some(SignedDuration::ZERO),
+                own: None,
+            }))
+        }
+        ReadyAsk::Crowd(ask) => {
+            assert!(ask.unbuilt);
+            assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
+            Answer::of(&Some("It waits in line"))
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let call = ["gh-app", "gh", "pr", "ready", URL];
+    let said = case.co("developer", &call, &joining.checkout.path()).err;
+    assert!(
+        said.contains(
+            "have not looked at its last commit yet; its build is next. It waits in line"
+        ),
+        "{said}"
+    );
+}
+
 /// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
 /// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
@@ -2508,7 +2566,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     let said = ready();
     assert!(
         said.contains("stays a draft: the compiler's lints have not looked")
-            && said.contains(": 2 builds stand before its own and take about 8 minutes."),
+            && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
     for passes in ["a build that failed for now", "a file that does not read"] {

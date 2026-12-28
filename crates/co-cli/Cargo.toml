@@ -77,7 +77,7 @@ tracing.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
 co-store = { workspace = true, features = ["named-origin"] }
-# nix: the named pipes that hold a transcript read open in the hearing tests.
+# nix: the named pipes and the signals of the tests.
 nix.workspace = true
 
 [lints]

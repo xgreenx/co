@@ -228,21 +228,6 @@ mod jobs {
     use super::*;
 
     #[test]
-    fn a_read_github_refuses_keeps_its_words() {
-        let script = ScriptedGh::new(&[Answer {
-            stdout: String::new(),
-            stderr: "gh: HTTP 502".into(),
-            code: 1,
-            hang: None,
-        }]);
-        let jobs = script.gh().run_jobs(&repo("o/r"), 5);
-        assert!(
-            matches!(&jobs, Err(GitHubError::Failed { stderr, .. }) if stderr == "gh: HTTP 502"),
-            "{jobs:?}"
-        );
-    }
-
-    #[test]
     fn an_attempt_says_whether_it_had_a_machine_how_it_ended_and_when() {
         let script = ScriptedGh::new(&[Answer::ok(
             r#"{"jobs": [

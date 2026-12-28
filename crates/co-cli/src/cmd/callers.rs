@@ -7,15 +7,18 @@ use std::{
         self,
         Write as _,
     },
-    fs::{
-        self,
-        File,
-    },
+    fs,
+    io,
     path::{
         Path,
         PathBuf,
     },
-    process::ExitCode,
+    process::{
+        self,
+        ExitCode,
+    },
+    sync::mpsc,
+    thread,
     time::Duration,
 };
 
@@ -33,14 +36,18 @@ use co_callers::{
     Compiler,
     Found,
     Index,
+    Lent,
     NoPart,
     ORIGIN_HEAD,
+    Opened,
     Reaches,
     Readers,
     ScriptPrograms,
     Shelf,
     Source,
+    Started,
     Step,
+    Submodule,
     Trace,
     Way,
     Whose,
@@ -73,9 +80,10 @@ use crate::{
     Command,
     Company,
     Context,
-    NO,
-    NOT_NOW,
-    cmd::daemon::compiler::Carried,
+    cmd::daemon::compiler::{
+        Carried,
+        beside::Came,
+    },
 };
 
 mod followed;
@@ -89,8 +97,6 @@ use uses::{
     UsesArgs,
 };
 
-/// The file in the folder of a build that is held while it goes on.
-pub(crate) const LOCK: &str = "lock";
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -145,18 +151,30 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
-/// `co callers make <folder> <commit> <index>`
+/// `co callers make <folder> <commit> <came>`
 #[derive(Debug, Args)]
 pub struct MakeArgs {
     /// The folder that keeps the build for the next commit, and holds nothing else.
     folder: PathBuf,
     /// The commit.
     commit: Sha,
-    /// The file the index goes into.
-    index: PathBuf,
+    /// The file that tells at the end what came of it, with the index beside it. No build may write there.
+    came: PathBuf,
     /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
     #[arg(long)]
     others: bool,
+    /// A submodule to lay among its files: its commit, its folder there and a git folder that holds it, a line each.
+    #[arg(long = "submodule")]
+    submodules: Vec<Submodule>,
+    /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
+    #[arg(long)]
+    starts: Vec<Started>,
+    /// A folder that it reads, by its path without links, after the variable that names it and a `=`.
+    #[arg(long)]
+    reads: Vec<Lent>,
+    /// How long it may take, in seconds.
+    #[arg(long, default_value_t = 90 * 60)]
+    longest: u64,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -403,17 +421,14 @@ impl KeepArgs {
 }
 
 impl MakeArgs {
-    /// Ends with [`NO`] where the commit itself gives no index, and prints why. Other people's code gives none whatever ends
-    /// its build. With [`NOT_NOW`] it ends where this machine lacks the network, or the program that would read the code.
+    /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
+    /// program that would read the code. A build that was stopped, or that something else kept from its end, writes nothing.
     fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
         };
-        // One that a daemon started before its end may still compile here.
-        let lock = self.folder.join(LOCK);
-        let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
-        let held = held.map_err(refused(&lock))?;
+        self.ends_in_time().map_err(refused(&self.folder))?;
         let program = env::current_exe().map_err(refused(Path::new("this program")))?;
         let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
         let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
@@ -429,28 +444,50 @@ impl MakeArgs {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
             },
+            submodules: &self.submodules,
+            opened: Opened {
+                starts: &self.starts,
+                reads: &self.reads,
+            },
         };
         let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
         let readers = Readers::of(build, home.path());
         let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
-            Err(why @ NoPart::ForNow(_)) => return Err(why.into()),
             Err(why) => {
-                writeln!(ctx.out, "{why}")
-                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-                let code = match why {
-                    NoPart::InCommit(_) => NO,
-                    _ => NOT_NOW,
+                let came = match why {
+                    NoPart::InCommit(why) => Came::Never(why),
+                    NoPart::NotInstalled(why) | NoPart::NoNetwork(why) => {
+                        Came::NotNow(why)
+                    }
+                    why @ NoPart::ForNow(_) => return Err(why.into()),
                 };
-                return Ok(ExitCode::from(code));
+                came.write(&self.came, None).map_err(refused(&self.came))?;
+                return Ok(ExitCode::SUCCESS);
             }
         };
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
-        fs::write(&self.index, index).map_err(refused(&self.index))?;
-        drop((held, laid));
+        let came = Came::Index.write(&self.came, Some(&index));
+        came.map_err(refused(&self.came))?;
+        drop(laid);
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Has this program end once it took too long, whoever waits for it. What it left running in the sandbox is ended before
+    /// the next build there.
+    fn ends_in_time(&self) -> io::Result<()> {
+        let longest = Duration::from_secs(self.longest);
+        let wait = move || {
+            let (never, ended) = mpsc::channel::<()>();
+            ended.recv_timeout(longest).ok();
+            drop(never);
+            tracing::error!(?longest, "the build of an index took too long");
+            process::exit(1);
+        };
+        let named = thread::Builder::new().name("co build's end".to_owned());
+        named.spawn(wait).map(drop)
     }
 }
 

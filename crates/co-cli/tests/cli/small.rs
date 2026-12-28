@@ -35,13 +35,13 @@ use co_core::{
     PullRequestRef,
     Refusal,
     TaskId,
-    company::OWNER_LOGIN,
     daemon::Request,
 };
 use co_fixtures::{
     github::{
         ALL_METHODS,
         FakeGitHub,
+        OWNER_LOGIN,
         Repo as _,
         ci_at,
         opened,
@@ -528,7 +528,7 @@ pub(crate) fn github(
     let activity = Activity {
         pushed: None,
         notes: Vec::new(),
-        opener: Login::from(&*OWNER_LOGIN),
+        opener: Login::from(OWNER_LOGIN),
     };
     github.activities.insert(pr.to_owned(), activity);
     Ok(github)
@@ -580,7 +580,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         reviews: None,
     })?;
     let mut pr = opened(FIRST.parse()?, HEAD);
-    pr.author = Login::from(&*OWNER_LOGIN);
+    pr.author = Login::from(OWNER_LOGIN);
     pr.bot = false;
     pr.head_branch = BRANCH.to_owned();
     let link = Link {

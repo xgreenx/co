@@ -5,6 +5,8 @@ use crate::{
     BuildError,
     Files,
     Index,
+    Opened,
+    Submodule,
     checkout::CheckoutError,
     facts::Target,
     fence::Bounds,
@@ -357,6 +359,10 @@ pub struct Build<'b> {
     pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
+    /// The submodules to lay among the files. Another that the commit names stays an empty folder.
+    pub submodules: &'b [Submodule],
+    /// What of this machine it starts and reads in the fence.
+    pub opened: Opened<'b>,
 }
 
 impl Build<'_> {
@@ -372,7 +378,7 @@ impl Build<'_> {
             commit,
             runner,
         };
-        files.lay(&self.code(), self.whose)?;
+        files.lay_with(&self.code(), self.whose, self.submodules)?;
         let mut so_far = SoFar {
             began: Instant::now(),
             done: BTreeSet::new(),
@@ -617,6 +623,7 @@ impl Build<'_> {
             program: self.program,
             clippy: self.clippy,
             others: self.whose.is_others(),
+            opened: self.opened,
             bounds,
             began: so_far.began,
         });
