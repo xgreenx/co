@@ -1,5 +1,5 @@
 {
-  "alerts": {"told": {"firing": {"mainnet": {}, "testnet": {}}}, "posted": []},
+  "alerts": {"told": {"firing": {"production": {}, "staging": {}}}, "posted": []},
   "approved": {"told": {"https://github.com/acme/site/pull/1": {"draft": "2026-01-05T10:00:00Z", "told": null}}, "posted": []},
   "authorless": {"told": {}, "posted": []},
   "callers-index": {"told": null, "posted": []},

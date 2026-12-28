@@ -276,6 +276,15 @@ impl<'r> Crew<'r> {
     }
 }
 
+/// What a company asks of a row before anybody is offered it, beside its points.
+#[derive(Default)]
+pub(crate) struct OfferNeeds {
+    /// The rows with steps; none where a row is offered without them too.
+    steps: Option<Listed>,
+    /// Whether it says which features it serves, since its take is refused otherwise.
+    feature: bool,
+}
+
 /// The open tasks as one read has them, in the order of the company's list.
 pub(crate) struct Board<'r> {
     /// Who was put to rest.
@@ -290,8 +299,8 @@ pub(crate) struct Board<'r> {
     /// The points that a member may hold.
     pub(crate) allowance: u8,
     hold: Option<&'r Hold>,
-    /// The rows with steps; none where a row is offered without them too.
-    listed: Option<Listed>,
+    /// What it asks of a row that it offers.
+    needs: OfferNeeds,
     /// How far the rows are, where somebody told it.
     stages: Option<Stages>,
 }
@@ -352,14 +361,14 @@ impl<'r> Board<'r> {
             places,
             allowance,
             hold,
-            listed: None,
+            needs: OfferNeeds::default(),
             stages: None,
         })
     }
 
-    /// The same, where a row that is not among `listed` is offered to nobody.
-    pub(crate) fn offering(self, listed: Option<Listed>) -> Board<'r> {
-        Board { listed, ..self }
+    /// The same, where a row that lacks one of `needs` is offered to nobody.
+    pub(crate) fn offering(self, needs: OfferNeeds) -> Board<'r> {
+        Board { needs, ..self }
     }
 
     /// The same with how far its rows are.
@@ -387,17 +396,17 @@ impl<'r> Board<'r> {
         }
     }
 
-    /// Whether `row` of `task` has the steps that an offer needs.
-    pub(crate) fn listed(&self, task: &Task, row: &Row) -> bool {
-        self.listed
-            .as_ref()
-            .is_none_or(|listed| listed.has(&task.id, row.id()))
+    /// Whether `row` of `task` has what an offer needs beside its points.
+    pub(crate) fn meets_needs(&self, task: &Task, row: &Row) -> bool {
+        let steps = self.needs.steps.as_ref();
+        steps.is_none_or(|steps| steps.has(&task.id, row.id()))
+            && !(self.needs.feature && row.names_no_feature)
     }
 
-    /// Whether `row` of `task` may be offered at all: it has points, and steps where they are asked for, and the owner's
-    /// hold lets it go on.
+    /// Whether `row` of `task` may be offered at all: it has points and what else an offer needs, and the owner's hold lets
+    /// it go on.
     fn offered(&self, task: &Task, row: &Row) -> bool {
-        row.points.is_some() && self.listed(task, row) && self.goes_on(task, row)
+        row.points.is_some() && self.meets_needs(task, row) && self.goes_on(task, row)
     }
 
     /// Whether the owner's hold lets `row` of `task` go on.
@@ -521,13 +530,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Crew::of(roster, self.config.routing.allowance)
     }
 
-    /// The rows with steps that `store` holds, of those of `open`; none where a row is offered without them too.
-    pub(crate) fn listed(&self, store: &impl Tasks, open: &Open) -> Option<Listed> {
+    /// What an offer of a row of `open` needs, with the steps that `store` holds.
+    pub(crate) fn offer_needs(
+        &self,
+        store: &impl Tasks,
+        open: &Open,
+    ) -> Result<OfferNeeds, CompanyError> {
         let tasks = open.tasks().iter().map(|task| &**task);
-        self.config
-            .routing
-            .asks_steps
-            .then(|| Listed::of(store, tasks))
+        let asks_steps = self.config.routing.asks_steps;
+        Ok(OfferNeeds {
+            steps: asks_steps.then(|| Listed::of(store, tasks)),
+            feature: self.asks_before_code()?,
+        })
     }
 
     /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
@@ -540,9 +554,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
-        let listed = self.listed(store, &open);
+        let needs = self.offer_needs(store, &open)?;
         let board = Board::of(self.crew(roster), open, plan, &told)?;
-        Ok(board.offering(listed).told(self.stages.stages()))
+        Ok(board.offering(needs).told(self.stages.stages()))
     }
 
     /// The open tasks of `open` under `write`, with the owners of their rows among `roster` and the questions and the
@@ -554,10 +568,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &'r Roster,
         known: Known,
     ) -> Result<Board<'r>, CompanyError> {
-        let listed = self.listed(write, &open);
+        let needs = self.offer_needs(write, &open)?;
         let plan = |id: &str| write.plan(id);
         let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
-        Ok(board.offering(listed).told(known.stages))
+        Ok(board.offering(needs).told(known.stages))
     }
 
     /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions and the

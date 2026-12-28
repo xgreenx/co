@@ -157,12 +157,7 @@ use co_watch::{
     published::Releases,
     recalls::Pushes,
     reminders::DueReminders,
-    resolved::{
-        Offer,
-        Offering,
-        Resolved,
-        Vacancy,
-    },
+    resolved::Resolved,
     rowfree::{
         Limits,
         Rowfree,
@@ -203,6 +198,7 @@ use crate::{
     },
     duties::Desk,
     program::Programs,
+    resolved::AtWork,
 };
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -270,19 +266,6 @@ impl Owner for NobodyAsks {
 
     fn ask(&self, _: Asking) -> Result<QuestionId, Refusal> {
         Err(Refusal::new("nobody is asked here"))
-    }
-}
-
-/// Offers no row to anybody.
-struct ToNobody;
-
-impl Offering for ToNobody {
-    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
-        Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
-    }
-
-    fn asks_steps(&self) -> bool {
-        false
     }
 }
 
@@ -712,13 +695,13 @@ impl Company {
         }
     }
 
-    fn resolved(&self) -> Resolved<ToNobody> {
+    fn resolved(&self) -> Resolved<AtWork> {
         Resolved {
             store: Arc::clone(self.desk.store.reading()),
             staff: self.staff(),
             settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.desk.room),
-            offers: ToNobody,
+            offers: AtWork,
         }
     }
 

@@ -71,9 +71,10 @@ fn a_note_gets_a_free_row_in_a_table_of_its_own_at_the_plans_end() -> Outcome {
         "| **N-0007.** `git push`: refuse a branch behind its remote. Without it: \"! [rejected] a \\| b (fetch \
          first)\" (N-0007). First look whether it is worth a program: count it over 7 days of sessions. One \
          that refuses something goes live only with the owner's word on that count. The notes serve until the row is `done`, and stay if it is `dropped`. Notes: N-0007. | free (developer) | \
-         {PROGRAM_REPOSITORY} | open |\n"
+         {PROGRAM_REPOSITORY} | none | open |\n"
     );
-    let head = "| task | owner | files it owns | state |\n|---|---|---|---|\n";
+    let head =
+        "| task | owner | files it owns | feature | state |\n|---|---|---|---|---|\n";
     assert_eq!(after, format!("{HELD}\n{HEADING}\n\n{head}{row}"));
     let plan = Plan::from(after.as_str());
     assert_eq!(plan.misshapen(), Vec::<String>::new());
@@ -124,7 +125,7 @@ fn a_second_note_on_the_command_joins_the_open_row_and_none_is_asked_twice() -> 
         taken.replace("Notes: N-0007.", "Notes: N-0007, N-0010.")
     );
     let dropped = two.replace(
-        &format!("{PROGRAM_REPOSITORY} | open"),
+        &format!("{PROGRAM_REPOSITORY} | none | open"),
         &format!("{PROGRAM_REPOSITORY} | dropped"),
     );
     for held in [&two, &dropped] {
@@ -147,19 +148,19 @@ fn a_row_a_lead_wrote_into_is_still_its_note_s() -> Outcome {
     );
     let (before, _) = open.split_once("`git push`").ok_or("a row")?;
     let anew = format!(
-        "{before}Count the refused pushes. | dev-4 | {PROGRAM_REPOSITORY} | open |\n"
+        "{before}Count the refused pushes. | dev-4 | {PROGRAM_REPOSITORY} | none | open |\n"
     );
     for held in [&counted, &anew] {
         for state in ["open", "dropped"] {
             let held = held.replace(
-                &format!("{PROGRAM_REPOSITORY} | open"),
-                &format!("{PROGRAM_REPOSITORY} | {state}"),
+                &format!("{PROGRAM_REPOSITORY} | none | open"),
+                &format!("{PROGRAM_REPOSITORY} | none | {state}"),
             );
             assert_eq!(push("N-0007")?.into_plan(&held), held);
         }
         let done = held.replace(
-            &format!("{PROGRAM_REPOSITORY} | open"),
-            &format!("{PROGRAM_REPOSITORY} | done"),
+            &format!("{PROGRAM_REPOSITORY} | none | open"),
+            &format!("{PROGRAM_REPOSITORY} | none | done"),
         );
         assert_eq!(built(held, &done), ["N-0007".parse()?].into());
     }
@@ -183,8 +184,8 @@ fn a_row_closed_as_done_names_its_notes_and_a_dropped_one_none() -> Outcome {
     let open = push("N-0009")?.into_plan(&push("N-0007")?.into_plan(HELD));
     let with = |state: &str| {
         open.replace(
-            &format!("{PROGRAM_REPOSITORY} | open"),
-            &format!("{PROGRAM_REPOSITORY} | {state}"),
+            &format!("{PROGRAM_REPOSITORY} | none | open"),
+            &format!("{PROGRAM_REPOSITORY} | none | {state}"),
         )
     };
     let notes = |ids: &[&str]| ids.iter().map(|id| id.parse()).collect::<Result<_, _>>();

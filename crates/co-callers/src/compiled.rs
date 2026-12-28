@@ -398,6 +398,9 @@ pub struct Build<'b> {
     pub clippy: &'b Path,
     /// The compiler that it is of.
     pub compiler: Compiler,
+    /// The folder of that compiler, by its path without links, so that no program is looked up by its name to find it. Without
+    /// it rustup is asked, by the rustc that `PATH` names.
+    pub toolchain: Option<&'b Path>,
     /// The folder of the programs that read scripts, as [`crate::ScriptPrograms::place`] tells it.
     pub typescript: &'b Path,
     /// Whose code the clone holds.
@@ -711,6 +714,7 @@ impl Build<'_> {
             workspace: folder,
             built: self.target(),
             compiler: self.compiler,
+            toolchain: self.toolchain,
             program: self.program,
             clippy: self.clippy,
             others: self.whose.is_others(),
@@ -733,7 +737,8 @@ impl Build<'_> {
             Some(fenced) => fenced.env(),
             None => {
                 // Cargo may name the compiler without its folder, in which the clippy finds its libraries.
-                let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
+                let toolchain =
+                    Toolchain::of(self.compiler, self.toolchain, self.folder, runner)?;
                 let mut env = Env::current().for_repo();
                 env.0
                     .insert("RUSTC".into(), toolchain.program("rustc").into());

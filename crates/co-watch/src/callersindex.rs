@@ -211,8 +211,9 @@ pub trait Compiles: Send + Sync {
     /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
     fn stop(&self, repo: &Repo, number: u64);
 
-    /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not.
-    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>);
+    /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not. All
+    /// of a repository stays whose open requests are not known, which it names with none.
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>);
 }
 
 /// What tells the duty of a push.
@@ -485,18 +486,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
         let mut kept = self.note_work(&mut turns, &pushed, now);
         let repos = self.in_work(&turns, &projects);
-        let open: Option<BTreeMap<Repo, BTreeSet<u64>>> = repos
-            .iter()
-            .map(|repo| {
-                let requests = self.reviewed.under_review(repo)?;
-                let numbers = requests.iter().map(|request| request.pr.number);
-                Some((repo.clone(), numbers.collect()))
-            })
-            .collect();
-        // While the requests are not known, neither is what no build needs any more. After a start no repository is.
-        if let Some(open) = open.filter(|open| !open.is_empty()) {
-            self.compiler.keep_only(&open);
-        }
         kept = kept.and(self.fetch_beside(&projects, &pushed, now));
         for repo in &repos {
             if projects.of_repo(repo).next().is_some() {
@@ -551,12 +540,38 @@ impl<G: GitHub> CallersIndex<G> {
     /// the open requests there are known.
     fn in_work(&self, turns: &Turns, projects: &Projects) -> BTreeSet<Repo> {
         let mut repos = self.reviewed.repositories();
-        let worked = turns.lines.worked.repositories().filter(|repo| {
-            projects.of_repo(repo).next().is_some()
-                && self.reviewed.under_review(repo).is_some()
-        });
+        let worked = CallersIndex::<G>::worked_in(turns, projects)
+            .filter(|repo| self.reviewed.under_review(repo).is_some());
         repos.extend(worked.cloned());
         repos
+    }
+
+    /// Those of `projects` that `turns` say somebody works in.
+    fn worked_in<'t>(
+        turns: &'t Turns,
+        projects: &'t Projects,
+    ) -> impl Iterator<Item = &'t Repo> {
+        let worked = turns.lines.worked.repositories();
+        worked.filter(|repo| projects.of_repo(repo).next().is_some())
+    }
+
+    /// Has what the builds left go of each repository out of work, and of each request that is not open any more.
+    fn let_ended_go(&self, turns: &Turns, projects: &Projects) {
+        let mut repos = self.reviewed.repositories();
+        repos.extend(CallersIndex::<G>::worked_in(turns, projects).cloned());
+        let open: BTreeMap<_, Option<BTreeSet<_>>> = repos
+            .into_iter()
+            .map(|repo| {
+                let requests = self.reviewed.under_review(&repo);
+                let numbers = requests
+                    .map(|open| open.iter().map(|request| request.pr.number).collect());
+                (repo, numbers)
+            })
+            .collect();
+        // After a start the requests of none are known, and so neither is which repository is out of work.
+        if open.values().any(Option::is_some) {
+            self.compiler.keep_only(&open);
+        }
     }
 
     /// When we last pushed to an open request of `repo`.
@@ -632,7 +647,8 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     /// Builds the head of each open request of ours that is due and not among `tried`, in the order that [`Waiting::ours`]
-    /// gives before each build: one that comes while another is built has its turn too.
+    /// gives before each build: one that comes while another is built has its turn too. What no build needs any more goes
+    /// before each as well, since in a busy hour one always comes.
     fn build_ours(
         &self,
         (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
@@ -641,6 +657,7 @@ impl<G: GitHub> CallersIndex<G> {
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
         loop {
+            self.let_ended_go(turns, projects);
             let due = self.waiting(projects).ours(&turns.lines, now)?;
             kept = kept.and(due.read);
             if due.known {

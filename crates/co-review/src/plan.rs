@@ -30,7 +30,6 @@ use co_store::{
         Roster,
         Session,
     },
-    spec::COLUMNS,
     steps::{
         RowList,
         RowStep,
@@ -497,19 +496,15 @@ impl Planned {
         new.map(|row| row.id().to_owned()).collect()
     }
 
-    /// The ids of the open rows the write added or changed that say nothing of a feature, an empty cell or no column for
-    /// it: a row that builds none says so with `–`.
+    /// The ids of the open rows the write added or changed that say nothing of a feature: a row that builds none says so
+    /// with [`SERVES_NONE`](co_store::spec::SERVES_NONE).
     pub fn featureless(&self) -> Vec<String> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
         let (added, after) = (self.added(), Plan::from(self.after.as_str()));
-        let silent = |row: &Row| {
-            let line = after.lines().find(|line| line.text() == row.line);
-            line.is_none_or(|line| line.cell(COLUMNS[1]).is_none_or(str::is_empty))
-        };
         let rows = after.open_rows().into_iter();
-        rows.filter(|row| added.contains(&row.line) && silent(row))
+        rows.filter(|row| added.contains(&row.line) && row.names_no_feature)
             .map(|row| row.id().to_owned())
             .collect()
     }

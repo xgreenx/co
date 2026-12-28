@@ -119,8 +119,8 @@ impl KnownChecks for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the pinned versions, of the titles of the requests the page lists, and of the page's state, for
-    /// which `beside` tells the topics of other handlers.
+    /// of a wake's end, of the titles of the requests the page lists, and of the page's state, for which `beside` tells
+    /// the topics of other handlers.
     pub fn events(
         &self,
         arrived: SyncSender<()>,
@@ -282,7 +282,6 @@ impl Common<'_> {
             }),
             table,
             Arc::new(streams),
-            self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
             crews,
