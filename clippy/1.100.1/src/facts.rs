@@ -843,11 +843,19 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
     }
 
     fn add(&mut self, id: DefId, span: Span, how: How) {
-        let Some(id) = id.as_local().map_or(Some(id), |own| {
+        let Some(item) = id.as_local().map_or(Some(id), |own| {
             self.tcx.item_of(own).map(LocalDefId::to_def_id)
         }) else {
             return;
         };
+        // A closure or a `static` inside of a function, as `tracing` writes one, does not run that function.
+        let runs = |id: DefId| {
+            matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
+        };
+        if runs(item) && !runs(id) {
+            return;
+        }
+        let id = item;
         let path = self.tcx.path_of(id);
         if !self.tcx.is_standard(id) || TOLD.contains(&path.as_str()) {
             self.uses.insert(Used {
@@ -935,10 +943,6 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             _ => How::Named,
         };
         let id = instance.def_id();
-        // It is no use of the item that it stands in.
-        if self.tcx.def_kind(id) == DefKind::Closure && !self.tcx.is_coroutine(id) {
-            return;
-        }
         self.add(id, span, how);
         if !id.is_local() {
             self.handed((id, instance.args), span, &mut HashSet::new());

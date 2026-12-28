@@ -456,10 +456,14 @@ impl Pan {
 }
 
 pub fn asks_before_its_closure(buns: &[Bun]) {
+    static LOW: u8 = 1;
     let is_raw = |_: &Bun| cool(1);
     Oven.heat(&Bun);
     for bun in buns {
         is_raw(bun);
+    }
+    for _bun in buns {
+        cool(LOW);
     }
 }
 
@@ -651,8 +655,8 @@ fn a_change_of_a_stored_form_is_named_by_its_type() {
 /// Breaks: leave out what asks in another crate or by its trait, a closure that runs for each item, or a loop that an error
 /// alone ends, that ends before it asks, or that only keeps the answer. Or take a range, a list in the code, an `Option` or a
 /// loop that passes its items over for one; ask where nothing waits for the answer, where it ends the loop or goes into the
-/// next ask, where a comment gives the reason, where the answer may be there already, or where a closure is called whose
-/// function asks.
+/// next ask, where a comment gives the reason, where the answer may be there already, or where a closure or a
+/// `static` is used whose function asks.
 #[test]
 fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
     assert_eq!(
