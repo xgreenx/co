@@ -4,7 +4,10 @@ use std::{
     cell::Cell,
     fs,
     os::unix::fs::PermissionsExt as _,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -93,6 +96,7 @@ struct Machine {
     /// Since when the last one was asked for.
     since: Cell<Option<At>>,
     settings: Files,
+    lints: Files,
 }
 
 impl AsksBeforeMerge for Machine {
@@ -113,6 +117,11 @@ impl AsksBeforeMerge for Machine {
 
     fn settings(&self, _: &ChangeName, _: &Sha) -> Result<Files, Refusal> {
         Ok(self.settings.clone())
+    }
+
+    fn lints(&self, _: &Path, _: (&Sha, &Sha), paths: &[&str]) -> Result<Files, Refusal> {
+        assert!(!paths.is_empty(), "nothing to read");
+        Ok(self.lints.clone())
     }
 }
 
@@ -137,6 +146,7 @@ impl Shop {
                 run: None,
                 since: Cell::default(),
                 settings: Files::Elsewhere,
+                lints: Files::Clean("nothing".to_owned()),
             },
         };
         let repos = vec![repo.to_owned()];
@@ -529,6 +539,20 @@ fn a_fault_of_the_company_s_settings_stops_its_own_change_alone() -> Outcome {
     shop.asks.settings = fault;
     let change = shop.reviewed()?;
     shop.merges("team-lead", change)?;
+    Ok(())
+}
+
+/// Breaks: merge a place that a lint refuses; or keep it to itself which files no lint read.
+#[test]
+fn a_place_that_a_lint_refuses_stops_the_merge() -> Outcome {
+    let mut shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    shop.asks.lints = Files::Faulty("fn next belongs on Row".to_owned());
+    let why = shop.refuses(change)?;
+    assert!(why.contains("fn next belongs on Row"), "{why}");
+    let unread = "the lints did not read `a.rs`".to_owned();
+    shop.asks.lints = Files::Pass(unread.clone());
+    assert_eq!(shop.merges("team-lead", change)?.unread, Some(unread));
     Ok(())
 }
 

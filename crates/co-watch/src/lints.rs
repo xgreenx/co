@@ -104,6 +104,8 @@ const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits 
 const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
 /// What is said of them where a head waits for a build that no pass makes.
 const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
+/// What is said of them for a change that no pull request shows.
+const UNSHOWN: &str = "the compiler's lints look at the commits of pull requests alone";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -248,6 +250,22 @@ impl Linter {
                 );
                 Ok(linted)
             })?
+    }
+
+    /// What the lints of `rules` say of the change of the files `paths` in `clone` from `start` to `head`, which no pull request
+    /// shows: those that a compiler reads files for did not look.
+    pub fn unshown(
+        &self,
+        rules: &LintRules,
+        clone: &Path,
+        sides: (&Sha, &Sha),
+        paths: &[&str],
+    ) -> Result<Linted, LintError> {
+        let same = paths.iter().map(|path| (*path, *path));
+        let mut linted = Linter::read((rules, &self.reader), clone, sides, same)?;
+        let touched = paths.iter().copied().collect();
+        linted.miss_compiled(rules, &touched, &Gap::Tool(UNSHOWN.to_owned()));
+        Ok(linted)
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the

@@ -157,7 +157,8 @@ impl Alone {
     }
 }
 
-/// Breaks: read who merges from the checkout's files, or from the change that is to be merged.
+/// Breaks: read who merges from the checkout's files, or from the change that is to be merged; or merge a place that a lint
+/// refuses.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     let company = Alone::open()?;
@@ -165,6 +166,9 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     let gate = company.own.join("build/approvals.toml");
     let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
     fs::write(&gate, &wider)?;
+    let large = format!("function page() {{\n{}}}\n", "  go();\n".repeat(201));
+    fs::write(company.own.join("page.ts"), large)?;
+    git(&company.own, &["add", "page.ts"]);
     git(&company.own, &["commit", "-qam", "A developer merges"]);
     let head = git(&company.own, &["rev-parse", "HEAD"]).trim().to_owned();
     let before = git(&company.main, &["rev-parse", "main"]);
@@ -212,6 +216,11 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
         assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
     }
     refuses("manager", "local_dev");
+    let lints = company.main.join("build/lints.toml");
+    let stood = fs::read_to_string(&lints)?;
+    fs::write(&lints, "[lint.growing-function]\nmode = \"refuse\"\n")?;
+    refuses("page.ts:1: `page`", "local_boss");
+    fs::write(&lints, stood)?;
     let merged = merge("local_boss");
     assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
     assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), head);
