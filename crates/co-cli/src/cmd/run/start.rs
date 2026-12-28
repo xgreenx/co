@@ -300,6 +300,25 @@ impl Asked {
         lanes.formatter(&repo).map(str::to_owned)
     }
 
+    /// Its verb and the first word that points `program` past the clone it starts in, by [`Program::past_clone`].
+    fn past_clone(&self, program: Program) -> Option<(&str, &str)> {
+        let verb = self.verb.as_deref()?;
+        let past = program.past_clone(verb);
+        // A short option takes its value right after it too, as `-C../other`.
+        let names = |word: &str, option: &str| {
+            word.strip_prefix(option).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('=') || !option.starts_with("--")
+            })
+        };
+        let option = self
+            .command
+            .iter()
+            .map(String::as_str)
+            .take_while(|word| *word != "--")
+            .find(|word| past.iter().any(|option| names(word, option)))?;
+        Some((verb, option))
+    }
+
     /// Whether it asks for help, or with no command for a version or a list.
     fn asks(&self) -> bool {
         let asks = |word: &str| {
@@ -360,23 +379,10 @@ impl CliCommand for StartCommand {
                 .verb
                 .as_deref()
                 .is_none_or(|verb| program.light().contains(&verb));
-            if let Some(verb) = asked.verb.as_deref() {
-                let past = program.past_clone(verb);
-                let named = judged.iter().take_while(|word| *word != "--").find(|word| {
-                    past.iter().any(|option| {
-                        // A short option takes its value right after it too, as `-C../other`.
-                        let short = !option.starts_with("--");
-                        word.as_str() == *option
-                            || word
-                                .strip_prefix(option)
-                                .is_some_and(|rest| rest.starts_with('=') || short)
-                    })
-                });
-                if let Some(option) = named {
-                    return Err(Refusal::new(format!(
-                        "`{name} {verb}` writes in the clone it starts in alone: leave out `{option}`"
-                    )));
-                }
+            if let Some((verb, option)) = asked.past_clone(program) {
+                return Err(Refusal::new(format!(
+                    "`{name} {verb}` writes in the clone it starts in alone: leave out `{option}`"
+                )));
             }
             if light || asked.asks() || lanes.free(&judged) {
                 return match program {

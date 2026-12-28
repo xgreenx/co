@@ -208,7 +208,7 @@ impl Lint {
             question: "Two programs that start at once on macOS can hold each other's pipes. Does this one wait its turn?",
             starts: LintMode::Off,
             reads: &[],
-            in_rust: true,
+            compiled: RUST,
             finds: Finds::InChange,
         },
         Lint {
