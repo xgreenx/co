@@ -465,6 +465,7 @@ impl Reader {
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
+            | Body::LintsPassed(_)
             | Body::Message(_)
             | Body::Pinned(_)
             | Body::Standing(_)

@@ -2220,11 +2220,8 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a sandboxed process for a terminal where no session names it; or for the lead whom its environment names.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() -> Outcome
-{
+/// A home whose place `~/shut` a link leads out of, and a company whose lock closes that place.
+fn shut_place() -> Result<(TempDir, Installed), Box<dyn Error>> {
     let home = tempfile::tempdir()?;
     let shut = home.path().join("shut");
     fs::create_dir(&shut)?;
@@ -2235,6 +2232,15 @@ fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() 
     let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
     fs::write(build.join("shell.toml"), table)?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    Ok((home, installed))
+}
+
+/// Breaks: take a sandboxed process for a terminal where no session names it; or for the lead whom its environment names.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() -> Outcome
+{
+    let (home, installed) = shut_place()?;
     let tasks = tempfile::tempdir()?;
     let staff = tasks.path().join(FOLDER);
     fs::create_dir(&staff)?;
@@ -2276,6 +2282,38 @@ fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() 
             "{lead}, {code:?}: {said}"
         );
     }
+    Ok(())
+}
+
+/// Breaks: take a store that is there and does not open for none; or refuse where none stands yet.
+#[test]
+fn a_store_that_does_not_open_leaves_nobody_a_terminal() -> Outcome {
+    let (home, installed) = shut_place()?;
+    let folder = tempfile::tempdir()?;
+    let [unopened, missing] = ["round", "missing"].map(|name| folder.path().join(name));
+    symlink("round", &unopened)?;
+    let check = |tasks: &Path| -> Result<_, Box<dyn Error>> {
+        let ran = installed
+            .typed()?
+            .args(["lock", "check", "--paths"])
+            .env("HOME", home.path())
+            .env("CO_STORE", tasks)
+            .output()?;
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+        Ok((ran.status.code(), said))
+    };
+
+    let (code, said) = check(&unopened)?;
+    let refused = said.contains("cannot tell who runs as a member")
+        && said.contains(&unopened.display().to_string())
+        && !said.contains("shut");
+    assert!(code == Some(1) && refused, "{code:?}: {said}");
+
+    let (code, said) = check(&missing)?;
+    assert!(
+        code == Some(3) && said.contains("out leads out of it"),
+        "{code:?}: {said}"
+    );
     Ok(())
 }
 

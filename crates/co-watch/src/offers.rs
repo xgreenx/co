@@ -26,6 +26,7 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    UnreadFiles,
     Whole as _,
 };
 use co_github::{
@@ -187,7 +188,8 @@ impl Hears for OfferNews {
     }
 }
 
-/// What GitHub's answer about a request was read for: another line, verdict or hold, or the end of a press, makes it old.
+/// What GitHub's answer about a request was read for: another line, verdict, hold or pass of
+/// a file, or the end of a press, makes it old.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Subject {
     /// The last open merge line of each member; of a followed one its author's alone, who alone asks for its merge. None
@@ -201,6 +203,8 @@ pub(crate) struct Subject {
     pressed: bool,
     /// Whether its task asks the owner about each merge.
     asks: bool,
+    /// The files that a team lead let pass unread.
+    passed: UnreadFiles,
 }
 
 impl Subject {
@@ -224,6 +228,7 @@ impl Subject {
                 .items_on(pr)
                 .any(|item| mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
+            passed: UnreadFiles::default(),
         }
     }
 
@@ -235,6 +240,8 @@ impl Subject {
         self.lines.retain(|line| author == Some(&line.by));
         self.said = task.map_or(0, |task| task.thread(&on).len());
         self.asks = task.is_some_and(|task| !task.merges_without_owner());
+        let passed = task.and_then(|task| task.lints_passed.get(pr));
+        self.passed = passed.cloned().unwrap_or_default();
     }
 
     /// `pr`, whether anybody asks for its merge or not, with what the tasks that `staff` holds say of it.

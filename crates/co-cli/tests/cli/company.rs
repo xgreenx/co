@@ -125,6 +125,10 @@ use co_github::{
     Known,
     Source,
 };
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::{
     envelope::{
         Envelope,
@@ -240,6 +244,10 @@ use co_watch::{
     },
     event::ApprovedRoute,
     lastmerge::Looks as _,
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
     pointed::{
         PointAsk,
         PointRoute,
@@ -355,6 +363,7 @@ enum Written {
     Laid(LaidName),
     Question(Box<Asking>),
     Begun(NamedFiles),
+    Lints(LintAsk),
     Point(PointAsk),
 }
 
@@ -577,6 +586,13 @@ impl Case {
                     let mut queue = taken.1.lock().expect("the queue");
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
+                }
+                (LintRoute::NAME, Some(Written::Lints(change)), _) => {
+                    let mut linted = Linted::default();
+                    let lint = "free-function".parse().expect("a lint's name");
+                    let why = format!("the disk is full at {}", change.head);
+                    linted.miss(lint, "a/b.rs", Gap::Tool(why));
+                    Answer::of(&linted)
                 }
                 (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),

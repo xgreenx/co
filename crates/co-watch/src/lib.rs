@@ -48,6 +48,7 @@ pub mod leadless;
 pub mod leftapprovals;
 pub mod leftbranches;
 pub mod leftrows;
+pub mod lint_gaps;
 pub mod lints;
 pub mod listed;
 pub mod mainnames;

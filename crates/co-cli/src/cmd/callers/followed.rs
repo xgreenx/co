@@ -324,10 +324,7 @@ impl Followed {
 
     /// Whether `shelf` says that no build gives an index of `commit`.
     fn is_never(shelf: &Shelf, commit: &Sha) -> Result<bool, Refusal> {
-        Ok(match shelf.note(commit)? {
-            Some(note) => !note.has_index() && !note.is_tried_again(),
-            None => false,
-        })
+        Ok(shelf.note(commit)?.is_some_and(|note| note.is_never_read()))
     }
 
     /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, else that it `waits`, and

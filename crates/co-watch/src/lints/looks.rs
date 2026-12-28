@@ -23,6 +23,7 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    UnreadFiles,
     Whole as _,
     daemon::{
         Route,
@@ -38,15 +39,19 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-
-use crate::{
-    callersindex::UnderReview,
-    turns::Head,
+use serde::{
+    Deserialize,
+    Serialize,
 };
+
+use crate::callersindex::UnderReview;
 
 /// What is said before they have looked at a request.
 const NO_LOOK: &str = "the lints have not looked at its last commit yet";
-/// How long after a look that did not read all the next one is where nothing came: what the tool lacked then may be there.
+/// How long after the first look that did not read all the second one is where nothing came: a machine under load ends
+/// some of them.
+const SOON: SignedDuration = SignedDuration::from_mins(5);
+/// How long after each later one the next is: what the tool lacked then may be there.
 const AGAIN: SignedDuration = SignedDuration::from_hours(1);
 
 /// What the compiler's builds gave of a head and of the commit where its branch began: from it comes what a second look at
@@ -68,12 +73,6 @@ impl Builds {
             base: base.flatten(),
         })
     }
-
-    /// Whether one of them failed and is tried again, which may go on for long.
-    pub(crate) fn are_tried_again(&self) -> bool {
-        let both = [&self.head, &self.base];
-        both.into_iter().flatten().any(Note::is_tried_again)
-    }
 }
 
 /// What the lints said, and what they had for it.
@@ -85,6 +84,10 @@ pub(crate) struct Said {
     pub(crate) builds: Builds,
     /// When they looked.
     pub(crate) at: Timestamp,
+    /// Whether they had looked with the same builds before.
+    pub(crate) again: bool,
+    /// Whether the request was a draft then or since.
+    pub(crate) draft: bool,
     /// What they said.
     pub(crate) linted: Linted,
 }
@@ -92,7 +95,11 @@ pub(crate) struct Said {
 impl Said {
     /// Whether another look at `now` may say more, with the `builds` there are by then.
     fn is_open(&self, builds: &Builds, now: Timestamp) -> bool {
-        self.linted.has_gaps() && (self.builds != *builds || self.at + AGAIN <= now)
+        let wait = match self.again {
+            true => AGAIN,
+            false => SOON,
+        };
+        self.linted.has_gaps() && (self.builds != *builds || self.at + wait <= now)
     }
 }
 
@@ -110,6 +117,8 @@ struct Look {
 #[derive(Clone, Debug, Default)]
 struct Looks {
     repos: BTreeSet<Repo>,
+    /// Those of them of which nobody read yet which requests are open.
+    unknown: BTreeSet<Repo>,
     of: BTreeMap<PullRequestRef, Look>,
 }
 
@@ -124,10 +133,10 @@ impl HeadLooks {
     }
 
     /// Keeps the looks at the requests that are `open` in `repos` alone, but for one at another commit, into another
-    /// branch or by other settings than `rules`.
+    /// branch or by other settings than `rules`. Which are open in the `unknown` of them nobody read yet.
     pub(crate) fn keep_only(
         &self,
-        repos: BTreeSet<Repo>,
+        (repos, unknown): (BTreeSet<Repo>, BTreeSet<Repo>),
         open: &[UnderReview],
         rules: &LintRules,
     ) {
@@ -143,19 +152,23 @@ impl HeadLooks {
                 .map_or((None, None), |look| (look.said, look.fault));
             let look = Look {
                 request: request.clone(),
-                said: said.filter(|said| said.rules == *rules),
+                said: said.filter(|said| said.rules == *rules).map(|said| Said {
+                    draft: said.draft || request.draft,
+                    ..said
+                }),
                 fault,
             };
             (request.pr.clone(), look)
         });
         *looks = Some(Looks {
             repos,
+            unknown,
             of: kept.collect(),
         });
     }
 
-    /// Whether they are to look at `request` at `now`, with the `builds` there are of it: they did not yet, or a second look
-    /// may say more.
+    /// Whether they are to look at `request` at `now`, with the `builds` there are of it: they did not yet, or did while it was a
+    /// draft, of which its author hears nothing, or a second look may say more.
     pub(crate) fn is_due(
         &self,
         request: &UnderReview,
@@ -165,13 +178,23 @@ impl HeadLooks {
         let looks = self.looks();
         let look = looks.as_ref().and_then(|looks| looks.of.get(&request.pr));
         let said = look.and_then(|look| look.said.as_ref());
-        said.is_none_or(|said| said.is_open(builds, now))
+        said.is_none_or(|said| {
+            let is_ready_now = said.draft && !request.draft;
+            is_ready_now || said.is_open(builds, now)
+        })
     }
 
     /// Keeps what they `said` of `request`; gives whether that lets it merge or keeps it, other than before.
     pub(crate) fn look(&self, request: &UnderReview, said: Said) -> bool {
-        let before = self.stops(&request.pr, &request.head);
+        let none = UnreadFiles::default();
+        let before = self.stops(&request.pr, &request.head, &none);
         if let Some(looks) = self.looks().as_mut() {
+            let last = looks.of.get(&request.pr);
+            let last = last.and_then(|look| look.said.as_ref());
+            let said = Said {
+                again: last.is_some_and(|last| last.builds == said.builds),
+                ..said
+            };
             let look = Look {
                 request: request.clone(),
                 said: Some(said),
@@ -179,7 +202,7 @@ impl HeadLooks {
             };
             looks.of.insert(request.pr.clone(), look);
         }
-        before != self.stops(&request.pr, &request.head)
+        before != self.stops(&request.pr, &request.head, &none)
     }
 
     /// Keeps why the lints could not look at `pr`, which waits for the next try.
@@ -189,9 +212,15 @@ impl HeadLooks {
         }
     }
 
-    /// Why `pr` does not merge at `head` by what they said; none where they keep nothing, which is all that is said of a
-    /// stranger's request and of a repository that nobody watches. One that opened since their last pass waits.
-    pub fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Option<Gap> {
+    /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
+    /// nothing, which is all that is said of a stranger's request and of a repository that nobody watches. One that opened
+    /// since their last pass waits.
+    pub fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Option<Gap> {
         let not_yet = || Some(Gap::NotYet(NO_LOOK.to_owned()));
         let looks = self.looks();
         let Some(looks) = looks.as_ref() else {
@@ -209,7 +238,7 @@ impl HeadLooks {
             return None;
         }
         match said {
-            Some(said) if request.head == *head => said.linted.stops(&said.rules),
+            Some(said) if request.head == *head => said.linted.stops(&said.rules, passed),
             None if request.head == *head => match fault {
                 Some(fault) => Some(Gap::NotYet(format!(
                     "the lints could not look at its last commit, and try again: {fault}"
@@ -221,12 +250,55 @@ impl HeadLooks {
     }
 }
 
+impl HeadLooks {
+    /// The files of each open request that a lint which refuses by `rules` can't read for a fault of the tool, with its last
+    /// commit; none before the first look at the open requests.
+    pub fn unread_by_tool(
+        &self,
+        rules: &LintRules,
+    ) -> Option<Vec<(PullRequestRef, Sha, UnreadFiles)>> {
+        let looks = self.looks();
+        let unread = looks.as_ref()?.of.values().filter_map(|look| {
+            let files = look.said.as_ref()?.linted.unread_by_tool(rules);
+            let UnderReview { pr, head, .. } = &look.request;
+            (!files.0.is_empty()).then(|| (pr.clone(), head.clone(), files))
+        });
+        Some(unread.collect())
+    }
+
+    /// Whether nothing is left to tell of `pr` by `rules`: it is not open, or the lints looked and the tool keeps no file from
+    /// them. Not so while it waits for its look, or while nobody read which requests are open in its repository.
+    pub(crate) fn is_settled(&self, pr: &PullRequestRef, rules: &LintRules) -> bool {
+        let looks = self.looks();
+        let Some(looks) = looks.as_ref() else {
+            return false;
+        };
+        let Some(look) = looks.of.get(pr) else {
+            return !looks.unknown.contains(&pr.repo);
+        };
+        let said = look.said.as_ref();
+        said.is_some_and(|said| said.linted.unread_by_tool(rules).0.is_empty())
+    }
+}
+
+/// The commit of a request that [`LintStopsRoute`] is asked about.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StopsAsk {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// Its commit.
+    pub sha: Sha,
+    /// The files that a team lead let pass there.
+    #[serde(default)]
+    pub passed: UnreadFiles,
+}
+
 /// `pr.lint-stops`: why a request does not merge at a commit by what the lints say of it.
 pub struct LintStopsRoute;
 
 impl Route for LintStopsRoute {
     const NAME: &'static str = "pr.lint-stops";
-    type Ask = Head;
+    type Ask = StopsAsk;
     type Answer = Option<Gap>;
     const WRITES: bool = false;
 }
@@ -235,7 +307,7 @@ impl Serves for HeadLooks {
     type Route = LintStopsRoute;
     type Error = Refusal;
 
-    fn serve(&self, Head { pr, sha }: Head) -> Result<Option<Gap>, Refusal> {
-        Ok(self.stops(&pr, &sha))
+    fn serve(&self, ask: StopsAsk) -> Result<Option<Gap>, Refusal> {
+        Ok(self.stops(&ask.pr, &ask.sha, &ask.passed))
     }
 }

@@ -198,9 +198,9 @@ impl Note {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
     }
 
-    /// Whether it was not read for something that may pass, and another try comes.
-    pub fn is_tried_again(&self) -> bool {
-        matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
+    /// Whether no build gives an index of it.
+    pub fn is_never_read(&self) -> bool {
+        matches!(self.reading, Reading::None(NoIndex::Never(_)))
     }
 
     /// Whether it was not read, as the head of a request that touches no code.

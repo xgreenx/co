@@ -531,17 +531,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What an offer of a row of `open` needs, with the steps that `store` holds.
-    pub(crate) fn offer_needs(
-        &self,
-        store: &impl Tasks,
-        open: &Open,
-    ) -> Result<OfferNeeds, CompanyError> {
+    pub(crate) fn offer_needs(&self, store: &impl Tasks, open: &Open) -> OfferNeeds {
         let tasks = open.tasks().iter().map(|task| &**task);
         let asks_steps = self.config.routing.asks_steps;
-        Ok(OfferNeeds {
+        OfferNeeds {
             steps: asks_steps.then(|| Listed::of(store, tasks)),
-            feature: self.asks_before_code()?,
-        })
+            feature: self.asks_before_code(),
+        }
     }
 
     /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
@@ -554,7 +550,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
-        let needs = self.offer_needs(store, &open)?;
+        let needs = self.offer_needs(store, &open);
         let board = Board::of(self.crew(roster), open, plan, &told)?;
         Ok(board.offering(needs).told(self.stages.stages()))
     }
@@ -568,7 +564,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &'r Roster,
         known: Known,
     ) -> Result<Board<'r>, CompanyError> {
-        let needs = self.offer_needs(write, &open)?;
+        let needs = self.offer_needs(write, &open);
         let plan = |id: &str| write.plan(id);
         let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
         Ok(board.offering(needs).told(known.stages))
