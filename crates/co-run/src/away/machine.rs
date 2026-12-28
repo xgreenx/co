@@ -79,6 +79,11 @@ static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
 const UNAPPLIED: &str =
     "the difference does not apply to the main of the build server's image";
+/// What the machine says last where it gives a job up: its end says nothing of the code.
+const GIVEN_UP: [&str; 2] = [
+    "the build server's image lacks what these files need",
+    "the build server's machine ran out of memory",
+];
 
 /// How each test runner tells what it ran: every number of a match counts.
 static RESULTS: [LazyLock<Regex>; 6] = [
@@ -598,6 +603,10 @@ impl<W: Write> Heard<'_, W> {
             .map(i32::from);
         if code.is_none() && self.job.shown.is_some() && unapplied {
             return Ok(None);
+        }
+        let given_up = last.filter(|last| GIVEN_UP.contains(&last.as_str()));
+        if let (None, Some(why)) = (code, given_up) {
+            return Err(Stays::Here(why));
         }
         // The call ends with the job's code too.
         let ended = code.filter(|code| call.code() == Some(*code));

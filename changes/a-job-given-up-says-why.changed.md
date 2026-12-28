@@ -1,0 +1,1 @@
+- **A run that the build server gives up says why:** its image lacks what the files need, or its memory ran out. It said that the machine was lost.

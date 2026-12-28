@@ -267,6 +267,26 @@ fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     Ok(())
 }
 
+/// Breaks: call the machine lost, or hear those words from a job that came to its end.
+#[test]
+fn a_job_that_the_machine_gives_up_runs_here_for_its_reason() -> Outcome {
+    let bench = Bench::cargo()?;
+    for why in [
+        "the build server's image lacks what these files need",
+        "the build server's machine ran out of memory",
+    ] {
+        assert_eq!(bench.says(&[STARTED, why], 70)?.0, here(why));
+        let red = [
+            STARTED,
+            why,
+            "test result: FAILED. 1 passed; 1 failed",
+            &ended(101),
+        ];
+        assert_eq!(bench.says(&red, 101)?.0, Ok(101));
+    }
+    Ok(())
+}
+
 #[test]
 fn what_the_machine_cannot_answer_runs_here() -> Outcome {
     let lacks = || here("the other machine lacks a dependency of this commit");
