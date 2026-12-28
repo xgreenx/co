@@ -47,6 +47,8 @@ pub struct Files {
     pub repo: Option<Repo>,
     /// Its commit; none before the first.
     pub commit: Option<Sha>,
+    /// The branch it stands on; none where it stands on a commit by itself.
+    pub branch: Option<String>,
     /// The tree of its files: tracked ones as they stand, and new ones git does not ignore.
     pub tree: Sha,
 }
@@ -135,6 +137,13 @@ impl Files {
             commit: Files::git(&clone, None, &["rev-parse", "--verify", "HEAD^{commit}"])
                 .ok()
                 .and_then(|id| id.trim().parse().ok()),
+            branch: Files::git(
+                &clone,
+                None,
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            )
+            .ok()
+            .map(|name| name.trim().to_owned()),
             clone,
             tree,
         })

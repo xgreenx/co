@@ -460,8 +460,25 @@ impl<'a> Objects<'a> {
         ])
     }
 
+    /// The files in which `commit` differs from `base`, as [`Changed`](super::Changed) has them.
+    pub(crate) fn listed(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
+        self.written(&[
+            "diff",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+            base.as_str(),
+            commit.as_str(),
+        ])
+    }
+
     /// Whether `commit` is `head` or one before it.
-    fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
+    pub(crate) fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
         let asked = [
             "merge-base",
             "--is-ancestor",

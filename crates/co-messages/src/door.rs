@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     At,
     MANAGER,
+    RANDOM,
     Refusal,
     Way,
     daemon::Route,
@@ -62,7 +63,6 @@ pub use desk::{
     TakeNewRoute,
     TakeOffRoute,
 };
-pub(crate) use pass::Random;
 pub use pass::{
     BrowserLabel,
     EntryCode,
@@ -267,7 +267,7 @@ impl DoorError {
     /// The system gave no random bytes.
     fn undrawn(source: io::Error) -> DoorError {
         DoorError::Io {
-            place: pass::RANDOM.into(),
+            place: RANDOM.into(),
             source,
         }
     }
