@@ -63,6 +63,11 @@ impl Manifest {
         toml::from_str(&fs::read_to_string(folder.join("Cargo.toml")).ok()?).ok()
     }
 
+    /// Whether it is the root of a workspace.
+    pub(crate) fn is_workspace(&self) -> bool {
+        self.workspace.is_some()
+    }
+
     /// Whether it is one package that takes no code but its own and the registry's.
     pub(crate) fn alone(&self) -> bool {
         let workspace = self.workspace.iter();

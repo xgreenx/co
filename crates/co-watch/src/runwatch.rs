@@ -106,6 +106,13 @@ static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)
 /// The compiler's or cargo's line of an error, and the place that the compiler names under it.
 static ERROR: LazyLock<Regex> = pattern!(r"^error(?:\[E\d+\])?: .");
 static ERROR_PLACE: LazyLock<Regex> = pattern!(r"^\s*--> (\S+:\d+:\d+)$");
+/// A test that panicked, and where; its words stand below.
+static PANIC: LazyLock<Regex> =
+    pattern!(r"^\s*thread '([^']+)' (?:\(\d+\) )?panicked at (\S+:\d+:\d+):$");
+/// How many lines below an error or a panic are searched for its place and its words.
+const UNDER: usize = 8;
+/// How many of its last lines stand for a log that names no place.
+const LAST: usize = 5;
 /// How many tests ended, as cargo's own runner, nextest and Playwright sum them up.
 static TALLY: LazyLock<Regex> = pattern!(
     r"^test result: \w+\. (\d+) passed; (\d+) failed;|^\s+Summary \[ *[\d.]+s\] (\d+) tests? run:|^  (\d+) (?:passed|failed|flaky)(?: \([\d.]+\w+\))?$"
@@ -590,6 +597,50 @@ impl JobLog<'_> {
             error = format!("{} {error}", &place[1]);
         }
         Some(JobLog::short(error))
+    }
+
+    /// What failed, each with its place: the compiler's errors, the tests that panicked, and the other failed tests by name;
+    /// where it holds none of them, its last lines.
+    pub fn places(&self) -> Vec<String> {
+        let lines: Vec<String> = self.lines().collect();
+        let mut places = Vec::new();
+        let mut panicked = BTreeSet::new();
+        let mut add = |place: String| {
+            let place = JobLog::short(place);
+            // A crate's code and its tests are two builds, which name one place twice.
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        };
+        for (at, line) in lines.iter().enumerate() {
+            let below = lines[at + 1..].iter().take(UNDER);
+            if ERROR.is_match(line) {
+                let mut below = below.take_while(|line| !ERROR.is_match(line));
+                if let Some(found) = below.find_map(|line| ERROR_PLACE.captures(line)) {
+                    add(format!("{} {line}", &found[1]));
+                }
+            } else if let Some(found) = PANIC.captures(line) {
+                let why = below.map(|line| line.trim()).find(|line| !line.is_empty());
+                panicked.insert(found[1].to_owned());
+                add(format!(
+                    "{} {}: {}",
+                    &found[2],
+                    &found[1],
+                    why.unwrap_or_default()
+                ));
+            }
+        }
+        let named = self.failed_tests().into_iter();
+        for test in named.filter(|test| !panicked.iter().any(|name| test.contains(name)))
+        {
+            add(test);
+        }
+        if places.is_empty() {
+            let said = lines.iter().filter(|line| !line.trim().is_empty());
+            let last: Vec<&String> = said.rev().take(LAST).collect();
+            places.extend(last.into_iter().rev().cloned().map(JobLog::short));
+        }
+        places
     }
 
     /// The last line that says anything; none of an empty log.

@@ -85,6 +85,23 @@ impl Stopped {
             .transpose()
     }
 
+    /// The task and the id of the open row that `owner` owns; none where it owns no row or several.
+    pub(crate) fn one_row(
+        store: &ReadStore,
+        owner: &str,
+    ) -> Result<Option<(TaskId, String)>, Refusal> {
+        let mut own = Vec::new();
+        for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
+            let rows = store.plan(&task.id)?.open_rows().into_iter();
+            let rows = rows.filter(|row| row.owned_by(owner));
+            own.extend(rows.map(|row| (task.id.clone(), row.id().to_owned())));
+        }
+        match own.as_slice() {
+            [(task, row)] => Ok(task.parse().ok().map(|task| (task, row.clone()))),
+            _ => Ok(None),
+        }
+    }
+
     /// `hold` for `owner`, with the unfinished rows it owns.
     fn with(store: &ReadStore, owner: &str, hold: Hold) -> Result<Stopped, Refusal> {
         let mut owned = Vec::new();

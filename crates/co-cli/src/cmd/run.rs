@@ -75,7 +75,6 @@ use co_run::{
     Files,
     Follow,
     GITHUB,
-    GRACE,
     Goes,
     Host,
     Job,
@@ -85,6 +84,7 @@ use co_run::{
     Lanes,
     Look,
     Machine,
+    OfPush,
     Out,
     Parts,
     Place,
@@ -148,8 +148,10 @@ use crate::{
 
 mod affected;
 pub mod hand;
+mod named;
 pub mod names;
 pub mod order;
+pub(crate) mod push;
 pub mod start;
 pub(crate) mod stopped;
 
@@ -242,6 +244,9 @@ pub struct AddArgs {
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
+    /// The run whose push it is a check of.
+    #[arg(skip)]
+    push: Option<u64>,
 }
 
 /// `co run list`.
@@ -314,6 +319,15 @@ struct StaffHold {
 }
 
 impl StaffHold {
+    /// The stop as it stands for `what`.
+    fn of(company: &Company<'_>, what: &What) -> Result<StaffHold, Refusal> {
+        Ok(StaffHold {
+            store: Arc::clone(company.reader()?),
+            what: what.clone(),
+            said: Cell::new(false),
+        })
+    }
+
     /// Waits for the next write to the staff log.
     fn changed(&self) -> Result<(), Refusal> {
         let (inputs, heard) = mpsc::channel();
@@ -493,11 +507,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// The turn of `what` for this process, once it has come. Refused where somebody took it out before.
     fn turn(&self, what: What) -> Result<(Turn, fs::File), Refusal> {
         let places = Lanes::of(self.company.build())?.places();
-        let stop = StaffHold {
-            store: Arc::clone(self.company.reader()?),
-            what: what.clone(),
-            said: Cell::new(false),
-        };
+        let stop = StaffHold::of(self.company, &what)?;
         let place = self.runs.add(what, SystemClock.now().into())?;
         let id = place.id();
         let (mut turn, log) = place.taken(&self.runs)?;
@@ -525,7 +535,8 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
-        if what.mac.is_some() || what.github == Some(Host::Linux) {
+        // A push waits for no machine of GitHub.
+        if what.mac.is_some() || what.push.is_some() || what.github == Some(Host::Linux) {
             return Ok(false);
         }
         match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
@@ -540,7 +551,11 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// machine's time.
     fn answers<'w>(what: &'w What, lanes: &'w Lanes) -> Option<(&'w Repo, &'w Ci)> {
         // Linux has no test that a Mac of GitHub's runs, whatever else the words pick there.
-        if what.alone || what.mac.is_some() || what.github == Some(Host::Mac) {
+        if what.alone
+            || what.mac.is_some()
+            || what.push.is_some()
+            || what.github == Some(Host::Mac)
+        {
             return None;
         }
         let repo = what.repo.as_ref()?;
@@ -840,8 +855,8 @@ impl fmt::Display for Told {
 
 /// What became of a command given to the queue.
 enum Added {
-    /// It waits in the queue; where and how, in words.
-    Queued(String),
+    /// It waits in the queue by this number; where and how, in words.
+    Queued(u64, String),
     /// GitHub's jobs answered it, so nothing waits.
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
@@ -851,7 +866,7 @@ enum Added {
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Added::Queued(said) | Added::Nothing(said) => f.write_str(said),
+            Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -904,32 +919,41 @@ struct Ground {
 }
 
 impl AddArgs {
-    /// Adds the run, and behind it those that the settings put beside it.
+    /// `command` for `row`, a row of a task, with nothing else said of it.
+    fn of(
+        (task, row): (Option<TaskId>, Option<String>),
+        command: Vec<String>,
+    ) -> AddArgs {
+        AddArgs {
+            task,
+            row,
+            front: None,
+            mac: None,
+            server: None,
+            public: false,
+            all: None,
+            trial: false,
+            command,
+            push: None,
+        }
+    }
+
+    /// Adds the run, unless a push does what it asks for.
     fn run(self, queue: &Queue<'_, '_>) -> Result<Added, Refusal> {
         let lanes = Lanes::of(queue.company.build())?;
-        let asked = self.clone();
-        let ground = OnceCell::new();
-        let (repo, added) = self.add(queue, &lanes, &ground)?;
-        let (repo, mut said) = match (repo, added) {
-            (Some(repo), Added::Queued(said)) => (repo, said),
-            (_, added) => return Ok(added),
-        };
-        for command in lanes.beside(&repo, &asked.command) {
-            let words = command.join(" ");
-            let beside = AddArgs {
-                command,
-                all: None,
-                trial: false,
-                ..asked.clone()
-            };
-            // The run that was asked for waits already, so what stops this one is said and stops nothing.
-            let line = match beside.add(queue, &lanes, &ground) {
-                Ok((_, beside)) => format!("beside it `{words}`: {beside}"),
-                Err(why) => format!("beside it `{words}` does not run: {why}\n"),
-            };
-            said.push_str(&line);
+        lanes.admits(&self.command)?;
+        let ground = self.ground(queue, &lanes)?;
+        queue.leaves_to_push(&self, &ground.files, &lanes)?;
+        let anew = self.all.is_some() || self.trial || self.mac.is_some();
+        if !anew
+            && let Some(run) = queue.push_ran(&self.command, &ground.files, &lanes)?
+        {
+            return Ok(Added::Nothing(format!(
+                "nothing runs: these words passed on this commit when it was pushed, in run {run}\n"
+            )));
         }
-        Ok(Added::Queued(said))
+        let (_, added) = self.add(queue, &lanes, &ground)?;
+        Ok(added)
     }
 
     /// What the runs of this call share, as it is now.
@@ -947,12 +971,12 @@ impl AddArgs {
         })
     }
 
-    /// Adds this one alone, over `shared`; gives the repository it runs in, where that is known.
+    /// Adds it over `ground`.
     fn add(
         self,
         queue: &Queue<'_, '_>,
         lanes: &Lanes,
-        shared: &OnceCell<Ground>,
+        ground: &Ground,
     ) -> Result<(Option<Repo>, Added), Refusal> {
         lanes.admits(&self.command)?;
         let front = self
@@ -960,13 +984,6 @@ impl AddArgs {
             .as_deref()
             .map(|reason| lanes.front(reason))
             .transpose()?;
-        let ground = match shared.get() {
-            Some(ground) => ground,
-            None => {
-                let ground = self.ground(queue, lanes)?;
-                shared.get_or_init(|| ground)
-            }
-        };
         let files = ground.files.clone();
         self.mac
             .as_deref()
@@ -976,9 +993,12 @@ impl AddArgs {
         let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
-            queue.unnamed(&files, &self.command)?;
+            // The hook of a push has searched its commits, and the folder may hold other files by now.
+            if self.push.is_none() {
+                queue.unnamed(&files, &self.command)?;
+            }
         }
-        let sends = self.server.is_some();
+        let sends = self.server.is_some() && self.push.is_none();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
@@ -1026,6 +1046,7 @@ impl AddArgs {
             in_turn: None,
             picked,
             trial: self.trial,
+            push: self.push.map(OfPush::Checks),
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
@@ -1067,7 +1088,9 @@ impl AddArgs {
         };
         let new = match (&what.repo, lanes.leaving()) {
             (Some(repo), Some(leaves))
-                if lane == Lane::Away && leaves.changes_of(repo) =>
+                if lane == Lane::Away
+                    && leaves.changes_of(repo)
+                    && what.push.is_none() =>
             {
                 what.new_files()?
             }
@@ -1165,7 +1188,7 @@ impl AddArgs {
             starts.display(),
             log.display()
         );
-        Ok((repo, Added::Queued(said)))
+        Ok((repo, Added::Queued(id, said)))
     }
 }
 
@@ -1314,7 +1337,7 @@ impl OutArgs {
         };
         let id = self.id;
         let pushed = queue.runs.commit_on_github(id)?;
-        let mut said = match queue.runs.take_out(id, &out, GRACE)? {
+        let mut said = match queue.runs.take_out_whole(id, &out)? {
             true => format!("run {id} is out\n"),
             false => format!(
                 "run {id} is out, but something it started goes on and keeps its turn: end it by hand\n"
@@ -1418,6 +1441,7 @@ impl HoldArgs {
             github: None,
             in_turn: None,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
         })?;
@@ -1431,6 +1455,9 @@ impl TurnArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<ExitCode, Refusal> {
         let entry: Entry = serde_json::from_str(&self.entry)
             .map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
+        if let Some(target) = entry.target().cloned() {
+            return queue.pushes(entry, &target);
+        }
         let what = entry.what.clone();
         // A hold goes alone, so it needs no settings, and starts where they do not read.
         let (places, least, quiet, silence) = if what.command.is_empty() {
@@ -1446,11 +1473,7 @@ impl TurnArgs {
                 lanes.silence(&what.command),
             )
         };
-        let stop = StaffHold {
-            store: Arc::clone(queue.company.reader()?),
-            what: what.clone(),
-            said: Cell::new(false),
-        };
+        let stop = StaffHold::of(queue.company, &what)?;
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?
             .heeding(quiet)
             .ended_after(silence);
