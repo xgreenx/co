@@ -376,7 +376,7 @@ impl OfArgs {
             }
             .to_string());
         }
-        Err(followed.no_index()?)
+        Err(followed.no_index(&format!("co callers of {}", self.of))?)
     }
 }
 
