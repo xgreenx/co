@@ -1256,6 +1256,55 @@ fn a_short_run_that_is_next_goes_before_the_long_one_whatever_went_meanwhile() {
     machine.leaves(long);
 }
 
+/// Break: let a suite that GitHub's machines give back wait as a long one. The short one then lets it go first, it waits for
+/// the long one before it, and that one sleeps until the short one is gone.
+#[test]
+fn a_suite_that_github_gives_back_goes_before_the_long_one_that_sleeps_on_a_short_one() {
+    let machine = Machine::new();
+    let add = |what| {
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let standing = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, looks);
+        standing.expect("a look")
+    };
+    let long = add(machine.suite("Ada", false));
+    let full = machine.path("full");
+    fs::write(&full, "").expect("a file");
+    let asked = machine.talking("asked").command.remove(2);
+    let again = machine.talking("again").command.remove(2);
+    let script = machine.path("github.sh");
+    let text = format!(
+        "#!/bin/sh\nif [ -e '{}' ]; then {asked}; exit 75; fi\n{again}\n",
+        full.display()
+    );
+    script.script(&text).expect("a script");
+    let github = What {
+        github: Some(Host::Linux),
+        ..machine.suite("Ben", false)
+    };
+    let back = machine.add_with(github, &[(AWAY, &script)]);
+    machine.started("asked");
+    let short = add(machine.suite("Cy", true));
+    let on_short = Standing::Behind(vec![(short.id(), Lane::Away)]);
+    assert_eq!(
+        (standing(&long), standing(&short)),
+        (on_short, Standing::First(1))
+    );
+    fs::remove_file(&full).expect("they have room");
+    machine.go("asked");
+    machine.started("again");
+    machine.go("again");
+    assert_eq!(machine.ended(back), State::Ended(End::Passed));
+    assert_eq!(standing(&short), Standing::First(1));
+    machine.leaves(short);
+    machine.leaves(long);
+}
+
 /// Break: let a short run wait for a long one while a run waits whose process orders by number alone: that one may wait
 /// for the short one.
 #[test]
