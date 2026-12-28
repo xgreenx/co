@@ -51,8 +51,6 @@ use crate::main_head::MainHead;
 
 /// The folder of the pages written for telling.
 const TOLD: &str = "told/";
-/// The branch of [`SlackRevision::Main`].
-const MAIN: &str = "main";
 /// How old a whole shelf may be.
 pub const PERIOD: Duration = Duration::from_secs(300);
 /// How old a shelf may be that lacks a source.
@@ -180,8 +178,9 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
 
     /// The files of `repo`'s main branch and, where it tells of them, the requests its own people opened.
     fn stock(&self, repo: &Repo, requests: bool) -> Result<Stock, GitHubError> {
+        let main = self.github.repo_default_branch(repo)?;
         let copy = self.copies.of(repo);
-        copy.fetch(&BTreeSet::from([MAIN.to_owned()]), &BTreeSet::new())?;
+        copy.fetch(&BTreeSet::from([main.clone()]), &BTreeSet::new())?;
         let newest = if requests {
             self.github.newest(repo)?
         } else {
@@ -190,7 +189,7 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
         let requests = newest.into_iter().filter(|one| one.opened_inside());
         Ok(Stock {
             git_dir: copy.git_dir().to_owned(),
-            commit: copy.base(MAIN)?,
+            commit: copy.base(&main)?,
             requests: requests
                 .map(|one| Request {
                     link: one.pr,

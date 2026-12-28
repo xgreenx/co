@@ -2,19 +2,31 @@
 
 mod asks;
 mod copies;
+mod packages;
 mod places;
 mod stored;
 mod uncalled;
 
-pub(crate) use self::places::{
-    Place,
-    Places,
+pub use self::asks::{
+    IN_LOOP,
+    NOT_KNOWN,
 };
 use self::{
     asks::Asks,
     copies::Copied,
     stored::Changes as _,
     uncalled::Uncalled,
+};
+pub(crate) use self::{
+    packages::{
+        Lock,
+        Package,
+        Packages,
+    },
+    places::{
+        Place,
+        Places,
+    },
 };
 use crate::{
     compiled::Compiled,
@@ -85,12 +97,13 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so.
+    /// program where `served` says so. `packages` are the project's own rows of what asks.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
         items: &[Item],
         served: &[bool],
+        packages: &[Package],
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
@@ -103,7 +116,11 @@ impl Lints {
         let finds: BTreeSet<&Find> =
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
-        let asks = Asks::of(&compiled.facts, known);
+        let packages = Packages {
+            own: packages,
+            leads: &compiled.leads,
+        };
+        let asks = Asks::of(&compiled.facts, known, packages);
         finds.extend(asks.in_loops());
         finds.extend(asks.starts());
         finds.sort_unstable();

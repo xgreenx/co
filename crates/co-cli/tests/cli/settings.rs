@@ -321,6 +321,11 @@ impl Checkout {
 
     /// `co settings lay` of it with `args`: what it printed.
     fn lay(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8(self.laid(args)?.stdout)?)
+    }
+
+    /// The same, with what it said beside.
+    fn laid(&self, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         let installed = Installed::with(&settings("office"))?;
         let ran = Command::new(installed.program()?)
             .args(["settings", "lay"])
@@ -332,7 +337,7 @@ impl Checkout {
             "{}",
             String::from_utf8_lossy(&ran.stderr)
         );
-        Ok(String::from_utf8(ran.stdout)?)
+        Ok(ran)
     }
 
     /// Makes it a git repository.
@@ -920,6 +925,71 @@ fn a_company_without_the_owner_s_login_is_told_what_does_not_count() -> Outcome 
         said.contains("Nothing wrong: build/company.toml: no `login` under `[owner]`"),
         "{said}"
     );
+    Ok(())
+}
+
+/// Breaks: say nothing, and co looks for a branch that origin lacks; or say nothing where the clone was never told.
+#[test]
+fn a_company_is_told_that_origin_calls_its_main_branch_otherwise() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path();
+    folder.init("trunk");
+    folder.commit_paths(&["build"], "the company");
+    let said = checkout.said()?;
+    assert!(
+        said.contains("this clone does not know origin's default branch: `git remote set-head origin -a`"),
+        "{said}"
+    );
+    folder.holds_origins("trunk", "HEAD");
+    let told = "Nothing wrong: build/company.toml: co takes main for the company's main branch, and origin's default \
+                branch is trunk: write `main = \"trunk\"` under `[company]`";
+    let said = checkout.said()?;
+    assert!(said.contains(told), "{said}");
+
+    let named = checkout.turned(
+        "build/company.toml",
+        "[company]\n",
+        "[company]\nmain = \"trunk\"\n",
+    )?;
+    let said = named.said()?;
+    assert!(!said.contains("origin's default branch is"), "{said}");
+    Ok(())
+}
+
+/// Origin's default branch goes into the settings by itself, in a clone that was never told of it too. Breaks: leave that to
+/// a person; write over a line that stands; or leave `main`, by which co works, where origin has it.
+#[test]
+fn a_company_s_main_branch_is_written_where_origin_has_no_main() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path();
+    let origin = tempfile::tempdir()?;
+    origin.path().init("trunk");
+    origin
+        .path()
+        .run(&["commit", "-q", "--allow-empty", "-m", "the first"]);
+    folder.init("trunk");
+    let origins = origin.path().display().to_string();
+    folder.run(&["remote", "add", "origin", &origins]);
+    let file = folder.join("build/company.toml");
+    let before = fs::read_to_string(&file)?;
+    let named = before.replacen("[company]\n", "[company]\nmain = \"trunk\"\n", 1);
+
+    // The hook after a merge holds the branch too.
+    let laid = "build/company.toml\nbuild/git-hooks/post-merge\n";
+    assert_eq!(checkout.lay(&[])?, laid);
+    assert_eq!(fs::read_to_string(&file)?, named);
+    assert_eq!(checkout.lay(&[])?, "");
+
+    let other = before.replacen("[company]\n", "[company]\nmain = \"main\"\n", 1);
+    fs::write(&file, &other)?;
+    let said = String::from_utf8(checkout.laid(&[])?.stderr)?;
+    assert!(!said.contains("the main branch"), "{said}");
+    assert_eq!(fs::read_to_string(&file)?, other);
+
+    fs::write(&file, &before)?;
+    origin.path().run(&["branch", "main"]);
+    checkout.lay(&[])?;
+    assert_eq!(fs::read_to_string(&file)?, before);
     Ok(())
 }
 

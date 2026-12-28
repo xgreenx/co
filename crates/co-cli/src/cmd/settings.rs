@@ -9,6 +9,7 @@ mod extras;
 pub mod follow;
 pub mod head;
 pub mod kept;
+mod own_main;
 mod project;
 pub mod staff;
 
@@ -121,6 +122,7 @@ use thiserror::Error;
 
 use self::{
     check::Found,
+    own_main::OWN,
     project::RustProject,
     staff::StaffRoll,
 };
@@ -171,7 +173,8 @@ enum Alone {
         folder: Option<PathBuf>,
     },
     /// Lay the launcher, the git shim, git's hooks and their settings, and the sandbox of Slack in a checkout where
-    /// another text stands or none, each by a rename over the old file; print each it laid.
+    /// another text stands or none, each by a rename over the old file; print each it laid. Where origin has no branch
+    /// `main` and `company.toml` names none, it writes origin's default branch there.
     Lay {
         /// The checkout; without it the main one.
         folder: Option<PathBuf>,
@@ -300,6 +303,23 @@ impl Command for SettingsArgs {
                     true => ExitCode::SUCCESS,
                     false => ExitCode::FAILURE,
                 });
+            }
+            if !hooks {
+                match own_main::named(&root, ctx.company.env()) {
+                    Ok(None) => {}
+                    Ok(Some(main)) => {
+                        ctx.out.print(format_args!("{OWN}\n"))?;
+                        writeln!(
+                            io::stderr(),
+                            "co settings lay: {OWN} names origin's default branch, {main}, now: commit it"
+                        )
+                        .ok();
+                    }
+                    Err(e) => {
+                        writeln!(io::stderr(), "co settings lay: the main branch: {e}")
+                            .ok();
+                    }
+                }
             }
             let places = Places::at(&root).map_err(|e| refused(&e))?;
             if !hooks {
