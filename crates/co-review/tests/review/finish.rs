@@ -32,8 +32,10 @@ use co_fixtures::{
         FakeGitHub,
     },
     pr,
-    pull,
-    tasks::numbered,
+    tasks::{
+        numbered,
+        pull,
+    },
 };
 use co_ledger::{
     Signature,
