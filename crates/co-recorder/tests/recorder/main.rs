@@ -305,7 +305,7 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     assert_eq!(record.commit.to_string(), commit);
 }
 
-/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; or take one of two.
+/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; or take one of two workspaces.
 #[test]
 fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
     let root = TempDir::new().unwrap();
