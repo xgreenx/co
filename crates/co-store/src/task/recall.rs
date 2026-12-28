@@ -1,9 +1,6 @@
 //! Who reads a request again after a push, by the files that each approve names.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
 use co_core::{
     DEVELOPER,
@@ -37,8 +34,6 @@ pub enum Recall {
     Named(String),
     /// This file changed, no approve names it, and one reviewer reads it for all.
     Unnamed(String),
-    /// Another member asks for a change in the same position.
-    Refused,
     /// It asked for a change itself.
     Asked,
 }
@@ -51,7 +46,6 @@ impl fmt::Display for Recall {
             Recall::New(file) => write!(f, "new {file}"),
             Recall::Named(file) => write!(f, "named {file}"),
             Recall::Unnamed(file) => write!(f, "nobody named {file}"),
-            Recall::Refused => f.write_str("its position asks for a change"),
             Recall::Asked => f.write_str("asked for a change"),
         }
     }
@@ -76,8 +70,7 @@ type Seat<'t> = (&'t str, &'t str);
 /// What decides who reads a request again: the verdicts that count at its head and those given before it.
 pub(crate) struct Recalls<'a, 't> {
     pub(crate) tally: &'a Tally<'t>,
-    /// The thread's entries, oldest first, without the author's own and those of a member up to a `changes` that another
-    /// review lifted.
+    /// The thread's reviews, oldest first, without the author's own and those whose place another member of the role took.
     pub(crate) thread: Vec<(Seat<'t>, &'t Verdict)>,
     /// The head.
     pub(crate) sha: Option<&'a Sha>,
@@ -116,10 +109,6 @@ impl<'t> Recalls<'_, 't> {
     /// Each reviewer whose last verdict was given at an earlier commit, with why it reads the request again.
     pub(crate) fn looks(self) -> Vec<Look<'t>> {
         let last: IndexMap<Seat<'t>, &'t Verdict> = self.thread.iter().copied().collect();
-        let asking = last
-            .iter()
-            .filter(|(_, verdict)| verdict.decision == Decision::Changes);
-        let refusing: BTreeSet<&str> = asking.map(|((_, role), _)| *role).collect();
         // Those that need no list: what they read stands, or they asked for a change.
         let plain = last.iter().filter(|(seat, verdict)| {
             verdict.sha.as_ref() != self.sha && !self.tally.stepped.contains_key(*seat)
@@ -158,9 +147,6 @@ impl<'t> Recalls<'_, 't> {
             .map(|(&(member, role), (verdict, step))| {
                 let back = BackFiles::of(&verdict.back);
                 let recall = || {
-                    if refusing.contains(role) {
-                        return Some(Recall::Refused);
-                    }
                     if verdict.back.is_empty() {
                         return step.files().next().map(|_| Recall::Unasked);
                     }
@@ -216,19 +202,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .change()
             .and_then(|change| task.self_reviewer(&change));
         let thread = task.thread(subject);
-        let entries = thread.iter().take(until.unwrap_or(usize::MAX));
+        let end = until.unwrap_or(usize::MAX);
+        let entries = thread.iter().take(end);
         let mut given: Vec<(Seat<'t>, &'t Verdict)> = Vec::new();
         for entry in entries {
-            let Some(verdict) = entry.counted() else {
+            let Some(verdict) = entry.counted().filter(|_| entry.stands(end)) else {
                 continue
             };
-            let role = verdict.role.as_str();
-            given.retain(|((member, position), _)| {
-                *position != role || !verdict.lifts.contains_key(*member)
-            });
             let member = task.member_id(&entry.event.session);
             if Some(member) != author {
-                given.push(((member, role), verdict));
+                given.push(((member, verdict.role.as_str()), verdict));
             }
         }
         Recalls {
