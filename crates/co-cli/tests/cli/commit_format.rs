@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    os::unix::fs::symlink,
     path::PathBuf,
 };
 
@@ -341,7 +342,8 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
 }
 
 /// Breaks: start the Biome that the clone brings, or one of another release; say nothing where it does not read its
-/// settings; leave the lockfile out of the copies of what is staged in part; or stop a commit where Biome is not there.
+/// settings; format a file above which no settings stand, or one through a link; leave the lockfile out of the copies of
+/// what is staged in part; or stop a commit where Biome is not there.
 #[test]
 fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
     let clone = Clone::open("");
@@ -354,12 +356,11 @@ fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
         clone.folder.run(&["add", "."]);
         clone.commits(&[])
     };
-    clone.writes("other.ts", "no  settings\n");
     let said = commits("a  one\n");
     assert!(said.contains("no `pnpm-lock.yaml` names"), "{said}");
 
     let locked = "packages:\n\n  '@biomejs/biome@2.6.11':\n    resolution: {}\n";
-    clone.writes("web/pnpm-lock.yaml", locked);
+    clone.writes("pnpm-lock.yaml", locked);
     clone.has(".local/share/co-biome/2.5.8/biome", "another", 0);
     let said = commits("a  two\n");
     assert!(
@@ -370,6 +371,10 @@ fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
     assert_eq!(clone.case.journal(), "");
 
     clone.has(".local/share/co-biome/2.6.11/biome", "biome", 0);
+    clone.writes("other.ts", "no  settings\n");
+    let outside = clone.case.path("outside.ts");
+    fs::write(&outside, "not  its own\n").expect("a file");
+    symlink(&outside, clone.folder.join("web/src/link.ts")).expect("a link");
     let formatted = "co: formatted for this commit: web/src/a.ts\n";
     assert_eq!(commits("a  three\n"), formatted);
     assert_eq!(clone.committed("web/src/a.ts"), "a three\n");
@@ -385,6 +390,8 @@ fn scripts_are_formatted_by_the_biome_of_the_lockfile_that_no_clone_brings() {
     });
     assert_eq!(clone.case.journal(), told.concat().repeat(2));
     assert_eq!(clone.committed("other.ts"), "no  settings\n");
+    let left = fs::read_to_string(&outside).expect("the file");
+    assert_eq!(left, "not  its own\n");
 
     let refuses =
         "#!/bin/sh\nprintf 'biome.json:2:1\\n  × Found an unknown key\\n' >&2\nexit 1\n";
