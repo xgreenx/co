@@ -1518,7 +1518,7 @@ fn examples_and_benches_are_read_as_tests_are() -> Outcome {
         ("src/inner.rs", "pub fn shown() {}\n"),
         (
             "examples/shows.rs",
-            "fn main() {\n    top::opens();\n    left();\n}\n\nfn left() {\n    let cups = 1;\n    println!(\"{}\", cups);\n    return;\n}\n",
+            "struct Cup;\n\nfn main() {\n    top::opens();\n    fill(&Cup);\n}\n\nfn fill(_cup: &Cup) {}\n",
         ),
         ("examples/broken.rs", "fn main() {\n    missing();\n}\n"),
         ("examples/late.rs", "fn main() {}\n"),
@@ -1534,13 +1534,13 @@ fn examples_and_benches_are_read_as_tests_are() -> Outcome {
         "`examples/broken.rs` was not read: error",
         "`benches/night.rs` was not read: error",
         "`examples/late.rs` was not read: cargo compiles it only with `more`.",
-        r#""name":"left","at":{"file":"examples/shows.rs""#,
+        r#""name":"fill","at":{"file":"examples/shows.rs""#,
         r#""lacks":[]"#,
     ] {
         assert!(index.contains(told), "{told}: {index}");
     }
-    let finds = index.split(r#""lints":"#).nth(1).unwrap_or_default();
-    assert!(finds.contains("examples/shows.rs"), "{finds}");
+    let find = r#""finds":[{"file":"examples/shows.rs","line":8,"lint":"free-function""#;
+    assert!(index.contains(find), "{index}");
     Ok(())
 }
 
@@ -1869,6 +1869,34 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
         refused.sentence(),
         "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
     );
+    Ok(())
+}
+
+/// Breaks: tell of a build script only that it failed, and not what it lacks; or take a line that it wrote before that.
+#[test]
+fn a_build_script_that_fails_is_told_in_its_own_words() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ])?;
+    for ends in [
+        "panic!(\"llvm-config is not installed\\nsee the README\")",
+        "{ eprintln!(\"llvm-config is not installed\"); std::process::exit(1) }",
+    ] {
+        let script =
+            format!("fn main() {{\n    eprintln!(\"looks for it\");\n    {ends}\n}}\n");
+        program.write("build.rs", &script)?;
+        let commit = program.clone.path().commit_all("a script").parse()?;
+        let told = program.refused(&commit).sentence();
+        assert!(
+            told.starts_with("error: failed to run custom build command for `top v0.1.0")
+                && told.ends_with("`: llvm-config is not installed"),
+            "{told}"
+        );
+    }
     Ok(())
 }
 
