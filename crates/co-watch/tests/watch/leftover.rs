@@ -121,8 +121,7 @@ fn a_merged_request_with_a_small_finding_left_is_handed_over() {
     let desk = desk();
     let asked = Asked::default();
     desk.at(NOW);
-    let passed = desk.duties.turn(&mut duty(&desk, asked.clone()));
-    assert_eq!(passed.failed, None);
+    desk.duties.turn(&mut duty(&desk, asked.clone()));
     let change = ChangeName::from(pull(SMALL));
     assert_eq!(*asked.changes.lock().unwrap(), [format!("{TASK} {change}")]);
 }

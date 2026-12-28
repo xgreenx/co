@@ -249,14 +249,6 @@ impl<'a> Place<'a> {
             })
     }
 
-    /// The first file it names: of `files`, the one it names earliest; else its first word before a `:line`.
-    fn first<'f>(&self, files: &'f [String]) -> Option<&'f str> {
-        let named = files
-            .iter()
-            .filter_map(|file| Some((self.names(file)?, file.as_str())));
-        named.min_by_key(|(at, _)| *at).map(|(_, file)| file)
-    }
-
     /// Its first word before a `:line`.
     pub(crate) fn word(&self) -> Option<&'a str> {
         let word = self
@@ -927,18 +919,6 @@ impl Numbers {
     /// Each of `numbers` once.
     fn distinct(numbers: impl Iterator<Item = usize>) -> Numbers {
         Numbers(Numbers::counted(numbers).into_keys().collect())
-    }
-
-    /// Those of `numbers` that come more than once.
-    fn repeated(numbers: impl Iterator<Item = usize>) -> Numbers {
-        let counts = Numbers::counted(numbers);
-        Numbers(
-            counts
-                .into_iter()
-                .filter(|(_, count)| *count > 1)
-                .map(|(n, _)| n)
-                .collect(),
-        )
     }
 
     fn counted(numbers: impl Iterator<Item = usize>) -> BTreeMap<usize, usize> {
