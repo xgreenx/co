@@ -107,4 +107,5 @@ impl Choice {
 }
 
 /// How the caller gets every test all the same.
-const EVERY: &str = "`--all \"<why>\"` runs every one";
+const EVERY: &str =
+    "`--all \"<why>\"` runs every one, with those in the comments of the code";

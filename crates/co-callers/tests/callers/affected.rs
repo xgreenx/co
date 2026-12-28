@@ -580,6 +580,7 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         Change("Cargo.toml", "\"3\"\n", profile),
         Change("yard/Cargo.toml", "loud = \"1.0.0\"", tall),
         Change(".config/nextest.toml", "", "[profile.default]\n"),
+        Change("more/Cargo.toml", "", "[package]\nname = \"more\"\n"),
     ];
     for change in of_all {
         let found = base.affected(&change)?;
@@ -600,6 +601,39 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     }
     let of_a_text = base.picked(&Change("README.md", "A kit", "One kit"))?;
     assert!(of_a_text.is_empty(), "{of_a_text:?}");
+    Ok(())
+}
+
+/// Break: look for the callers of a macro that the compiler starts: who calls it does not name it in what is compiled.
+#[test]
+fn a_macro_of_the_compiler_s_picks_every_test() -> Outcome {
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"makes\", \"kit\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "makes/Cargo.toml",
+            "[package]\nname = \"makes\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nproc-macro = true\n",
+        ),
+        (
+            "makes/src/lib.rs",
+            "use proc_macro::TokenStream;\n\n#[proc_macro]\npub fn one(_: TokenStream) -> TokenStream {\n    TokenStream::new()\n}\n",
+        ),
+        (
+            "kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nmakes = { path = \"../makes\" }\n",
+        ),
+        (
+            "kit/src/lib.rs",
+            "makes::one!();\n\n#[test]\nfn it_stands() {}\n",
+        ),
+    ])?;
+    let found = base.affected(&Change("makes/src/lib.rs", "::new()", "::default()"))?;
+    assert!(
+        matches!(&found.picked, Picked::All(why) if why.contains("`makes/src/lib.rs`")),
+        "{found:?}"
+    );
     Ok(())
 }
 

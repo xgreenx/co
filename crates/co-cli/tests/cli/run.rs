@@ -2494,7 +2494,7 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
 /// all of them run; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
-    let (company, case) = Case::scripted("");
+    let (_company, case) = Case::scripted("");
     let clone = case.path("clone");
     let lib = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
     let tests = "#[test]\nfn reads_one() {\n    engine::one();\n}\n\n#[test]\nfn reads_two() {\n    engine::two();\n}\n";
@@ -2513,7 +2513,17 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     clone.run(&["update-ref", "refs/remotes/origin/main", &main]);
     fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
     let every = ["add", "--", "cargo", "test", "--workspace"];
-    let said = case.passes("ada", &every);
+    // GitHub's jobs answer a run of all tests, but for one that this machine alone answers.
+    let here = [
+        "add",
+        "--mac",
+        "macos",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+    ];
+    let said = case.passes("ada", &here);
     let none = format!(
         "all tests run: no commit of main at or before {} has",
         &main[..7]
@@ -2521,7 +2531,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(said.contains(&none), "{said}");
     case.ended(1);
 
-    let store = StoreId::of(company.at("").as_path()).expect("a store");
+    let store = StoreId::of(case.folder.root()).expect("a store");
     let state = Home::at(case.home.path()).state_dir(&store);
     let index = TWO_TESTS.replace("COMMIT", &main);
     let index = Index::read(index.as_bytes()).expect("an index");
@@ -2537,6 +2547,8 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let all = [
         "add",
+        "--mac",
+        "macos",
         "--all",
         "the last one",
         "--",

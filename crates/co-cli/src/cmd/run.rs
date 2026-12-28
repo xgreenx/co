@@ -989,7 +989,11 @@ impl AddArgs {
                     _ => None,
                 };
                 wait.map(|why| lanes.leaves_to_ci(&what, &why))
-                    .transpose()?;
+                    .transpose()
+                    .map_err(|refusal| match tests.trim_end() {
+                        "" => refusal,
+                        tests => refusal.and(Refusal::new(tests)),
+                    })?;
                 Told(said).to_string()
             }
         };
