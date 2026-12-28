@@ -100,34 +100,57 @@ impl<'t> Loosened<'t> {
         limits: &Limits<'_>,
     ) -> Result<BTreeSet<Loosened<'t>>, NoPart> {
         let entries = contract.entries.iter().copied().zip(calls);
-        let setters: Vec<(&Function, &Seen)> =
-            entries.filter(|(entry, _)| entry.sets(code)).collect();
+        let setters = Setters {
+            code,
+            limits,
+            all: entries.filter(|(entry, _)| entry.sets(code)).collect(),
+        };
         let mut loosened = BTreeSet::new();
-        for (checker, call) in &setters {
-            let checks = call.checks.iter();
+        for checker in &setters.all {
+            let checks = checker.1.checks.iter();
             for check in checks.filter(|check| !check.on.contains(&Origin::Caller)) {
-                let stores = call.under(check);
-                let Some(check_at) = check.at.filter(|_| !stores.is_empty()) else {
-                    continue;
-                };
-                for field in check.on.fields().filter(|field| !call.writes(field)) {
-                    limits.hold(0)?;
-                    let others = setters.iter().filter(|(setter, other)| {
-                        setter.id != checker.id
-                            && other.writes(field)
-                            && other.callers() == call.callers()
-                            && !other.looks_at(&stores)
-                    });
-                    loosened.extend(others.map(|(setter, _)| Loosened {
-                        setter_at: setter.src,
-                        check_at,
-                        setter: setter.called(),
-                        changes: code.named([field]),
-                        checker: checker.called(),
-                        stores: code.named(stores.iter().copied()),
-                    }));
-                }
+                loosened.extend(setters.loosen(*checker, check)?);
             }
+        }
+        Ok(loosened)
+    }
+}
+
+/// The entries of a contract that set what it stores, each with what it does.
+struct Setters<'c, 't> {
+    code: &'c Code<'t>,
+    limits: &'c Limits<'c>,
+    all: Vec<(&'t Function, &'c Seen)>,
+}
+
+impl<'t> Setters<'_, 't> {
+    /// Those that change what `check` of `checker` looks at, and don't look at what it stores.
+    fn loosen(
+        &self,
+        (checker, call): (&'t Function, &Seen),
+        check: &Check,
+    ) -> Result<Vec<Loosened<'t>>, NoPart> {
+        let mut loosened = Vec::new();
+        let stores = call.under(check);
+        let Some(check_at) = check.at.filter(|_| !stores.is_empty()) else {
+            return Ok(loosened);
+        };
+        for field in check.on.fields().filter(|field| !call.writes(field)) {
+            self.limits.hold(0)?;
+            let others = self.all.iter().filter(|(setter, other)| {
+                setter.id != checker.id
+                    && other.writes(field)
+                    && other.callers() == call.callers()
+                    && !other.looks_at(&stores)
+            });
+            loosened.extend(others.map(|(setter, _)| Loosened {
+                setter_at: setter.src,
+                check_at,
+                setter: setter.called(),
+                changes: self.code.named([field]),
+                checker: checker.called(),
+                stores: self.code.named(stores.iter().copied()),
+            }));
         }
         Ok(loosened)
     }

@@ -136,51 +136,61 @@ impl Look<'_, '_> {
     fn unused_imports(&self) -> Result<Vec<Place>, NoPart> {
         let mut places = Vec::new();
         for (path, tree) in self.own() {
-            let Some(text) = self.laid.project.texts.get(path) else {
-                continue;
-            };
-            let imports = || {
-                tree.all(Role::Other)
-                    .filter(|one| one.is("ImportDirective"))
-            };
             // One that holds nothing else is there for whoever imports it.
             let hands_all_on = tree
                 .all(Role::Other)
                 .filter(|one| !one.kind.is_empty())
                 .all(|one| matches!(&*one.kind, "ImportDirective" | "PragmaDirective"));
-            if hands_all_on {
-                continue;
+            if let Some(text) = self.laid.project.texts.get(path)
+                && !hands_all_on
+            {
+                places.extend(self.unused_imports_of(path, tree, text)?);
             }
-            let mut rest = text.clone().into_bytes();
-            for import in imports() {
-                let to = import.src.start + import.src.length;
-                if let Some(bytes) = rest.get_mut(import.src.start..to) {
-                    bytes.fill(b' ');
-                }
+        }
+        Ok(places)
+    }
+
+    /// The same of the file at `path`, whose text is `text`.
+    fn unused_imports_of(
+        &self,
+        path: &str,
+        tree: &Node,
+        text: &str,
+    ) -> Result<Vec<Place>, NoPart> {
+        let imports = || {
+            tree.all(Role::Other)
+                .filter(|one| one.is("ImportDirective"))
+        };
+        let mut rest = text.as_bytes().to_vec();
+        for import in imports() {
+            let to = import.src.start + import.src.length;
+            if let Some(bytes) = rest.get_mut(import.src.start..to) {
+                bytes.fill(b' ');
             }
-            let rest = String::from_utf8_lossy(&rest);
-            for import in imports() {
-                for alias in import.all(Role::Other) {
-                    // One import can name each word of a long text.
-                    self.has_time()?;
-                    let foreign = alias.all(Role::Other).map(|one| one.name.as_str());
-                    let own = [alias.name.as_str()]
-                        .into_iter()
-                        .filter(|name| !name.is_empty());
-                    let Some(name) = own.chain(foreign).next() else {
-                        continue;
-                    };
-                    if holds(&rest, name) || self.hands_on(path, name) {
-                        continue;
-                    }
-                    let asks = Asks {
-                        lint: "unused-code",
-                        of: vec![format!("import {name}")],
-                        size: None,
-                        says: format!("nobody uses `{name}`, which this file imports"),
-                    };
-                    places.extend(self.place(import.src, asks));
+        }
+        let rest = String::from_utf8_lossy(&rest);
+        let mut places = Vec::new();
+        for import in imports() {
+            for alias in import.all(Role::Other) {
+                // One import can name each word of a long text.
+                self.has_time()?;
+                let foreign = alias.all(Role::Other).map(|one| one.name.as_str());
+                let own = [alias.name.as_str()]
+                    .into_iter()
+                    .filter(|name| !name.is_empty());
+                let Some(name) = own.chain(foreign).next() else {
+                    continue;
+                };
+                if holds(&rest, name) || self.hands_on(path, name) {
+                    continue;
                 }
+                let asks = Asks {
+                    lint: "unused-code",
+                    of: vec![format!("import {name}")],
+                    size: None,
+                    says: format!("nobody uses `{name}`, which this file imports"),
+                };
+                places.extend(self.place(import.src, asks));
             }
         }
         Ok(places)
