@@ -2510,7 +2510,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
     // Longer than what is added to it later, so that this is read alone.
-    let text = "two\n".repeat(40);
+    let text = "two\n".repeat(400);
     let first = checkout.commit("b.txt", &text);
     case.gh(&first, &"b".repeat(40));
     let said = case.tools.path().join("text.md");
