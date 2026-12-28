@@ -357,15 +357,14 @@ impl Disk<'_> {
         let Examined::Goes(goods) = goods else {
             return Ok(goods);
         };
-        if let Some(why) = used(using) {
-            return Ok(Examined::Stays(why));
-        }
         let kept = match &self.unpressed {
             Some(unpressed) => {
                 unpressed.keeps(&goods.paths, self.clone_around(folder))?
             }
             None => None,
         };
+        // Asked last: no lock holds packages, and a program may start while each file's time is read.
+        let kept = kept.or_else(|| used(using));
         Ok(kept.map_or(Examined::Goes(goods), Examined::Stays))
     }
 

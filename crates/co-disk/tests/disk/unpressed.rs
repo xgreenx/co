@@ -24,6 +24,7 @@ use co_disk::{
     Look,
     Unpressed,
     Users,
+    UsersError,
 };
 use jiff::SignedDuration;
 use toml::de::Error as TomlError;
@@ -42,6 +43,16 @@ fn by_itself(kinds: &str) -> Result<ByItself, TomlError> {
 impl Home {
     /// A look for a run without a press, two days from now, which lets `kinds` go but for what `closed` names.
     fn unpressed(&self, kinds: &str, closed: &dyn Fn(&Path) -> bool) -> Look {
+        self.unpressed_beside(kinds, closed, &Ok(Users::default()))
+    }
+
+    /// The same beside `users`.
+    fn unpressed_beside(
+        &self,
+        kinds: &str,
+        closed: &dyn Fn(&Path) -> bool,
+        users: &Result<Users, UsersError>,
+    ) -> Look {
         let rules = by_itself(kinds).expect("the settings");
         let now = SystemClock.now() + SignedDuration::from_hours(48);
         let disk = Disk {
@@ -54,8 +65,7 @@ impl Home {
                 closed,
             }),
         };
-        disk.look(now.into(), &Ok(Users::default()))
-            .expect("a look")
+        disk.look(now.into(), users).expect("a look")
     }
 
     /// Why the clone's build folder stays.
@@ -91,9 +101,29 @@ fn a_build_folder_stays_while_somebody_builds_or_works_in_its_clone() {
     home.touch("work/ada/engine/target/debug/deps/engine.o");
     assert_eq!(home.kept(&|_| false), "it was written to lately");
 
+    for file in ["index", "HEAD"] {
+        let home = Home::new();
+        home.touch(&format!("work/ada/engine/.git/{file}"));
+        assert_eq!(
+            home.kept(&|_| false),
+            "somebody worked in its clone lately",
+            "{file}"
+        );
+    }
+}
+
+/// Break: ask who uses a folder before its files are read: whoever starts in the clone meanwhile loses its packages.
+#[test]
+fn who_uses_a_folder_is_asked_after_its_files_are_read() {
     let home = Home::new();
-    home.touch("work/ada/engine/.git/index");
-    assert_eq!(home.kept(&|_| false), "somebody worked in its clone lately");
+    let why = |home: &Home| {
+        let nobody_knows = Err(UsersError::NoFiles);
+        let look = home.unpressed_beside(r#""builds""#, &|_| false, &nobody_knows);
+        look.kinds[0].stays[0].why.clone()
+    };
+    assert!(why(&home).starts_with("we can't tell who uses it"));
+    home.touch("work/ada/engine/target/debug/deps/engine.o");
+    assert_eq!(why(&home), "it was written to lately");
 }
 
 /// Break: ask of the folder alone.
