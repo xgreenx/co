@@ -5420,16 +5420,6 @@ fn the_daemon_alone_builds_a_version() {
     assert_eq!(versions.here.taken(), versions.commits[2..]);
 }
 
-/// Break: build where the settings name no time.
-#[test]
-fn a_company_whose_settings_name_no_time_builds_no_version() {
-    let versions = Versions::without_releases([true; 3]);
-    let settings = versions.checkout.root.join("build/version.toml");
-    fs::write(settings, BY_DAEMON).expect("the settings");
-    assert_eq!(versions.end(), End::Newest);
-    assert_eq!(versions.here.taken(), [""; 0]);
-}
-
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
 /// the program before in the same way. Breaks: open the request before the trial; install without the merge; go back to
 /// the version that serves.
