@@ -1,1 +1,0 @@
-- **A write that is handed over adds only Markdown files to a task's `threads/`:** a file of another kind there is refused.
