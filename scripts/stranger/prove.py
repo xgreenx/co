@@ -38,7 +38,7 @@ echo 'Our first change.' > first.txt
 git add first.txt
 git commit -m 'The first change'
 git rev-parse HEAD > {home}/head.new
-{co} change open {task}
+echo 'Our first change.' | {co} change open {task} --body-file -
 {co} verdict {task} {change} approve --sha "$(cat {home}/head.new)" || echo 'an author has no verdict'
 for _ in $(seq {refused}); do
   if {co} change merge {change}; then

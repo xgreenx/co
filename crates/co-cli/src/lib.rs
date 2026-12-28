@@ -202,6 +202,7 @@ use co_messages::{
         Handing,
     },
     members::KeptStaff,
+    msg::acted::LeftOf,
     queue::{
         Item,
         QueueCheck,
@@ -379,12 +380,15 @@ impl fmt::Display for Open<'_> {
         )?;
         for item in self.0 {
             match item {
-                Item::Ask { id, from, at, .. } => write!(
+                Item::Ask {
+                    id, from, at, left, ..
+                } => write!(
                     f,
-                    "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}), say only that you \
+                    "\n- ask {id} from {from} at {at}{}: answer it (co msg send {from} --re {id}), say only that you \
                      have it (co msg taken {id}), hand it on (co msg hand {id} <member>) or park it (co msg park \
                      {id} --until \
                      <event> --reason <why>)",
+                    LeftOf(left),
                 )?,
                 Item::Unread { id, from, at, .. } => write!(
                     f,

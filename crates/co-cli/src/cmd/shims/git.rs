@@ -1,4 +1,5 @@
-//! `co git`: the real git, run in place of this process with the words of a call that the shim did not judge itself.
+//! `co git`: the real git, run in place of this process with the words of a call that the shim did not judge itself. The
+//! files that a commit takes are formatted first.
 
 use std::{
     env,
@@ -16,8 +17,12 @@ use co_command::git::{
     GitShim,
 };
 use co_core::Refusal;
+use co_run::Lanes;
 
-use super::push_stop::Held;
+use super::{
+    format::Format,
+    push_stop::Held,
+};
 use crate::{
     Company,
     cmd::roles::CHECKOUT,
@@ -60,6 +65,18 @@ impl GitArgs {
         if let Some(advice) = git.advice(&call)? {
             // Standard error may be closed; git still runs.
             writeln!(io::stderr(), "co: {advice}").ok();
+        }
+        let format = Format::before(git, &call, &cwd, || Ok(Lanes::of(company.build())?));
+        let said = match format {
+            Ok(Some(format)) => format.run(),
+            Ok(None) => Ok(None),
+            Err(why) => Err(why),
+        };
+        if let Some(said) = said
+            .unwrap_or_else(|why| Some(format!("this commit is not formatted: {why}")))
+        {
+            // Standard error may be closed; git still runs.
+            writeln!(io::stderr(), "co: {said}").ok();
         }
         Err(git.exec(&call).into())
     }

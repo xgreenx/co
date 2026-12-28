@@ -10,10 +10,9 @@
 use std::collections::BTreeSet;
 
 use co_core::{
-    Body,
+    ChangeName,
     MANAGER,
     NamesChange,
-    PullRequestRef,
     Refusal,
     RoleKey,
     Scope,
@@ -33,12 +32,12 @@ use crate::findings::{
     Lift,
 };
 
-/// A review by `member` in `role` of the request `pr`, as it lifts others' `changes`.
+/// A review by `member` in `role` of the change `pr`, as it lifts others' `changes`.
 pub(crate) struct Lifter<'a> {
     pub(crate) task: &'a Task,
     /// The task's plan.
     pub(crate) plan: &'a Plan,
-    pub(crate) pr: &'a PullRequestRef,
+    pub(crate) pr: &'a ChangeName,
     pub(crate) member: &'a str,
     /// The member's name, as a plan has it.
     pub(crate) name: &'a str,
@@ -103,7 +102,7 @@ impl<'a> Lifter<'a> {
         })
     }
 
-    /// Whether the member linked the request once, or owns a plan row that it is for. Who linked an outside person's
+    /// Whether the member opened the change or linked it once, or owns a plan row that it is for. Who linked an outside person's
     /// request is not its author.
     fn has_a_part(&self) -> bool {
         let Lifter {
@@ -115,12 +114,12 @@ impl<'a> Lifter<'a> {
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
-                matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url))
-                    && task.member_id(&event.session) == member
+                task.brings(&event.body, pr) && task.member_id(&event.session) == member
             });
         let its = task.rows_of(pr);
         let mut rows = self.plan.rows().into_iter();
         linked
+            || task.self_reviewer(pr) == Some(member)
             || rows.any(|row| its.iter().any(|id| id == row.id()) && row.owned_by(name))
     }
 
@@ -175,7 +174,7 @@ impl<'a> Lifter<'a> {
     /// Each standing `changes` in `role` on `pr` of a member other than `member`.
     pub(crate) fn others(
         task: &'a Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         member: &str,
         role: &RoleKey,
     ) -> Vec<Asking<'a>> {

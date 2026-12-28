@@ -1,0 +1,1 @@
+- **What precedes company messages stands whole once in a conversation,** and again after a compaction. Before later ones it is one line.

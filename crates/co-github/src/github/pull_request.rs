@@ -229,6 +229,18 @@ pub struct MergeState {
     pub methods: MergeMethods,
     /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
     pub by_itself: bool,
+    /// Its merge; none while it is not merged.
+    #[serde(default)]
+    pub landed: Option<MergedAs>,
+}
+
+/// The merge of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedAs {
+    /// When it merged.
+    pub at: At,
+    /// The commit it made on the base branch.
+    pub commit: Sha,
 }
 
 /// The merge methods a repo's settings allow.

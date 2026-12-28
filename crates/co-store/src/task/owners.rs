@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use crate::Row;
 use co_core::{
+    ChangeName,
     MANAGER,
+    NamesChange as _,
     PrState,
     PullRequestRef,
     REVIEWER,
@@ -38,7 +40,7 @@ use crate::{
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
-/// move the task still needs. `on` splits each owner's moves by the PR a move is on, none for a move on the task
+/// move the task still needs. `on` splits each owner's moves by the change a move is on, none for a move on the task
 /// as a whole, with its reasons.
 #[derive(Clone, Debug, Default)]
 pub struct Owners {
@@ -46,29 +48,25 @@ pub struct Owners {
     pub by: IndexMap<String, String>,
     /// Why the task rests, when nobody owns a move.
     pub held: String,
-    /// Each owner's reasons by the PR the move is on, none for the task as a whole.
-    pub on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>>,
+    /// Each owner's reasons by the change the move is on, none for the task as a whole.
+    pub on: IndexMap<String, IndexMap<Option<ChangeName>, IndexSet<String>>>,
     /// The PRs whose turn is not known, as GitHub did not tell which earlier verdicts count.
     pub unread: Vec<PullRequestRef>,
 }
 
-/// A move some members own: why, and the PR it is on, none for the task as a whole.
+/// A move some members own: why, and the change it is on, none for the task as a whole.
 struct Found {
     members: Vec<String>,
     why: String,
-    pr: Option<PullRequestRef>,
+    on: Option<ChangeName>,
 }
 
 impl Found {
-    fn new(
-        members: &[&str],
-        why: impl Into<String>,
-        pr: Option<&PullRequestRef>,
-    ) -> Found {
+    fn new(members: &[&str], why: impl Into<String>, on: Option<&ChangeName>) -> Found {
         Found {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             why: why.into(),
-            pr: pr.cloned(),
+            on: on.cloned(),
         }
     }
 }
@@ -84,9 +82,14 @@ impl Owners {
     /// Each move `found` names, by its members; a move whose members are all gone falls to `managers`, who staff it
     /// again.
     fn of(found: impl IntoIterator<Item = Found>, managers: &[&str]) -> Owners {
-        let mut on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>> =
+        let mut on: IndexMap<String, IndexMap<Option<ChangeName>, IndexSet<String>>> =
             IndexMap::new();
-        for Found { members, why, pr } in found {
+        for Found {
+            members,
+            why,
+            on: change,
+        } in found
+        {
             let members = if members.is_empty() {
                 managers.iter().map(|m| (*m).to_owned()).collect()
             } else {
@@ -95,18 +98,18 @@ impl Owners {
             for member in members {
                 on.entry(member)
                     .or_default()
-                    .entry(pr.clone())
+                    .entry(change.clone())
                     .or_default()
                     .insert(why.clone());
             }
         }
-        let told = |subjects: &IndexMap<Option<PullRequestRef>, IndexSet<String>>| {
+        let told = |subjects: &IndexMap<Option<ChangeName>, IndexSet<String>>| {
             let whys = subjects
                 .iter()
-                .flat_map(|(pr, whys)| whys.iter().map(move |why| (pr, why)));
+                .flat_map(|(on, whys)| whys.iter().map(move |why| (on, why)));
             let whys: IndexSet<String> = whys
-                .map(|(pr, why)| match pr {
-                    Some(pr) => format!("{pr}: {why}"),
+                .map(|(on, why)| match on {
+                    Some(change) => format!("{change}: {why}"),
                     None => why.clone(),
                 })
                 .collect();
@@ -265,7 +268,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
     }
 
-    /// Each open PR's turn; `idle` when no PR is open.
+    /// Each open change's turn, a PR's by its link; `idle` when none is open.
     fn pr_owners(
         &mut self,
         managers: &[&'t str],
@@ -275,19 +278,21 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let gone = moves.staffing.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        for pr in task.unsettled_prs() {
-            match self.pr_moves(pr, managers, moves) {
+        for change in task.unsettled() {
+            let shown = task.shown_by(change).cloned().map(ChangeName::from);
+            let change = shown.as_ref().unwrap_or(change);
+            match self.pr_moves(change, managers, moves) {
                 Ok((moved, rests)) => {
                     found.extend(moved);
                     held.extend(rests);
                 }
                 Err(error) => {
                     // Each ask for the moves comes by here: whoever asks tells of what is `unread`.
-                    tracing::debug!(%error, %pr, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
+                    tracing::debug!(%error, %change, "co_store::task::Turns::pr_owners: whose move the change is is not known");
                     held.push(format!(
-                        "{pr}: GitHub did not tell which earlier verdicts count"
+                        "{change}: GitHub did not tell which earlier verdicts count"
                     ));
-                    unread.push(pr.clone());
+                    unread.extend(change.pull_request().cloned());
                 }
             }
         }
@@ -302,10 +307,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Owners { unread, ..owners }
     }
 
-    /// The moves an open PR's turn gives, and why it rests where it gives none.
+    /// The moves an open change's turn gives, and why it rests where it gives none.
     fn pr_moves(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &ChangeName,
         managers: &[&'t str],
         moves: &Moves<'_>,
     ) -> Result<(Vec<Found>, Vec<String>), C::Error> {
@@ -322,7 +327,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
         match turn.who {
-            Who::Author if outside && !task.thread(&pr.into()).is_empty() => {
+            Who::Author if outside && !task.thread(&pr.subject()).is_empty() => {
                 held.push(format!("{pr} waits on its outside author"));
             }
             Who::Author => found.push(Found::new(&developer, "its author", Some(pr))),
@@ -330,13 +335,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 held.push(format!("{pr} waits on its outside author's merge"))
             }
             Who::Merge => {
-                let state = moves.merges.state(pr);
+                let Some(link) = pr.pull_request() else {
+                    // GitHub knows nothing of it, so nobody but the lead merges its branch.
+                    found.push(Found::new(&notify, "your merge", Some(pr)));
+                    return Ok((found, held));
+                };
+                let state = moves.merges.state(link);
                 match Self::merge_stop(state.as_ref()) {
                     Some(Stop::Rests(rest)) => held.push(format!("{pr} {rest}")),
                     Some(Stop::Authors(fix)) => {
                         found.push(Found::new(&developer, fix, Some(pr)))
                     }
-                    None => match moves.merges.owner(pr, state.as_ref()) {
+                    None => match moves.merges.owner(link, state.as_ref()) {
                         None => {
                             held.push(format!("{pr}: whose merge it is is not read yet"))
                         }

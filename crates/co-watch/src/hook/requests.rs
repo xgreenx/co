@@ -148,10 +148,12 @@ impl<G: GitHub> Requests<G> {
             let unlinked: Vec<PullRequestRef> =
                 covered.filter(unlinked).cloned().collect();
             let asked: HashSet<&PullRequestRef> = unlinked.iter().collect();
-            let verdicts = index.tasks().flat_map(|task| task.verdicts());
-            let verdicts = verdicts.filter(|verdict| verdict.body.beside.is_none());
-            let judged = verdicts.filter_map(|verdict| {
-                let pr = verdict.body.subject.pull_request()?;
+            let verdicts = index
+                .tasks()
+                .flat_map(|task| task.verdicts().map(move |verdict| (task, verdict)));
+            let verdicts = verdicts.filter(|(_, verdict)| verdict.body.beside.is_none());
+            let judged = verdicts.filter_map(|(task, verdict)| {
+                let pr = task.request_of(&verdict.body.subject)?;
                 let sha = verdict.body.sha.clone()?;
                 asked.contains(pr).then_some((pr.clone(), sha, verdict.at))
             });

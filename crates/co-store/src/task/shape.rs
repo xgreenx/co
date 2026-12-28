@@ -32,7 +32,10 @@ impl Task {
     /// What was answered about the code of `pr`, for all of its rows. None where nobody asked, or no answer came in time.
     pub fn shape_in_code(&self, pr: &impl NamesChange) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {
-            told.asked.pr.as_ref().is_some_and(|asked| pr.is(asked))
+            told.asked
+                .pr
+                .as_ref()
+                .is_some_and(|asked| self.is_one(pr, asked))
                 && told.asked.answer.is_some()
         })
     }
@@ -47,7 +50,10 @@ impl Task {
             let asked = &told.asked;
             asked.row == row
                 && asked.answer.is_some()
-                && asked.pr.as_ref().is_some_and(|other| !pr.is(other))
+                && asked
+                    .pr
+                    .as_ref()
+                    .is_some_and(|other| !self.is_one(pr, other))
         })
     }
 

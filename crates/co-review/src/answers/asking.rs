@@ -26,6 +26,7 @@ use co_core::{
     Refusal,
     SECURITY_AUDITOR,
     Sha,
+    Subject,
 };
 use co_github::{
     Answers,
@@ -181,7 +182,8 @@ impl fmt::Display for Unindexed {
             Some(why) => write!(f, "no call paths: {why}"),
             None => write!(
                 f,
-                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                "who calls what you changed is not asked: the code has no index at {} yet. `gh pr ready` asks it \
+                 once it has one.",
                 self.head
             ),
         }
@@ -776,23 +778,34 @@ impl Company<'_, Store> {
     /// calls and lints the security auditor where a review group is the auditor's alone, else a developer; about points
     /// the role [`PointJudge::point_judge`] names, else that same one. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
-    /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
+    /// live head, or for a change that no pull request shows; `linted` gives what the lints say of it, asked for the one
+    /// that judges alone.
     pub fn weigh(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
         linted: impl FnOnce() -> Option<Linted>,
     ) -> Result<Weighed, CompanyError> {
+        let shown = match asked.subject {
+            Subject::Change(_) => {
+                let task = self.store.as_ref().load(asked.task_id)?;
+                task.link_of(asked.subject).map(Subject::PullRequest)
+            }
+            _ => None,
+        };
+        let asked = &Judgment {
+            subject: shown.as_ref().unwrap_or(asked.subject),
+            ..*asked
+        };
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
             Some(questions) => {
                 let mut weighed = self.weigh_by(github, asked, linted, &questions)?;
-                if weighed.refused.is_none() {
-                    let owned = self.weigh_reviewer(github, asked, &questions);
-                    weighed.said.push_str(&owned.said);
-                    weighed.judged.extend(owned.rows);
-                    weighed.refused = owned.refused;
-                }
+                let owned = self.weigh_reviewer(github, asked, &questions);
+                weighed.said.push_str(&owned.said);
+                weighed.judged.extend(owned.rows);
+                let refused = [weighed.refused.take(), owned.refused];
+                weighed.refused = refused.into_iter().flatten().reduce(Refusal::and);
                 weighed
             }
             None => Weighed::default(),

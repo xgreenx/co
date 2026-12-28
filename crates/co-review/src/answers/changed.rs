@@ -55,7 +55,7 @@ use crate::company::{
 };
 
 /// The answer by which the owner lets a point be built as proposed.
-const YES: &str = "yes";
+pub(crate) const YES: &str = "yes";
 
 /// Puts a point that would be built otherwise to the owner.
 pub trait AsksOwner {
@@ -190,7 +190,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The questions of the task `task_id`, with how each was answered.
-    fn told_in(&self, task_id: &str) -> Result<TaskQuestions, CompanyError> {
+    pub(crate) fn told_in(&self, task_id: &str) -> Result<TaskQuestions, CompanyError> {
         let task: TaskId = task_id
             .parse()
             .map_err(|_| Refusal::new(format!("{task_id} is no task")))?;

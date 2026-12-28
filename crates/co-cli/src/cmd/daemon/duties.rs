@@ -1,5 +1,6 @@
 //! The watcher's timed duties, each on its thread: a file for each, which says itself where it does not start.
 
+mod acted;
 mod alerts;
 mod approved;
 mod authorless;
@@ -91,6 +92,10 @@ struct Timed {
 
 /// Every duty but [`Starts`], which tells of those that did not start.
 const TIMED: &[Timed] = &[
+    Timed {
+        names: &["acted"],
+        start: |starting| starting.acted(),
+    },
     Timed {
         names: &["alerts", "daily"],
         start: |starting| starting.alerts(),

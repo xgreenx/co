@@ -23,6 +23,7 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     URL,
+    numbered,
     step,
 };
 use co_messages::messages::room::Part;
@@ -135,6 +136,19 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     assert_eq!(given.hears(None)?, all, "each keeps its number");
     assert_eq!(given.hears(Some(all[1].0))?, all[2..]);
     assert_eq!(given.hears(Some(all[3].0))?, []);
+    Ok(())
+}
+
+/// Break: tell the requests that were linked alone, and none that shows a change opened before it.
+#[test]
+fn a_thread_hears_of_a_request_that_shows_a_change() -> Outcome {
+    let given = Given::open()?;
+    for body in numbered(URL) {
+        given.writes(body)?;
+    }
+    let kinds = given.kinds(None)?;
+    let request = URL.parse()?;
+    assert_eq!(kinds[1..], [TaskNewsKind::RequestOpened { request }]);
     Ok(())
 }
 

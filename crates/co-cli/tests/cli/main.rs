@@ -17,6 +17,7 @@ mod claude;
 mod cli;
 mod closed;
 mod command;
+mod commit_format;
 mod company;
 mod compiler;
 mod contentseats;

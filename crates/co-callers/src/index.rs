@@ -5,6 +5,7 @@ use crate::{
     Place,
     Source,
     lints::Lints,
+    tests::Tests,
 };
 use co_core::Sha;
 use co_facts::{
@@ -54,6 +55,9 @@ pub struct Index {
     /// The types whose names clap or serde reads; none where nothing was compiled.
     #[serde(default)]
     pub(crate) shapes: Option<Vec<Shape>>,
+    /// Its tests, until a shelf keeps them apart from it; none where nothing was compiled, or other people wrote the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tests: Option<Tests>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,

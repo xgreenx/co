@@ -27,6 +27,7 @@ use co_fixtures::{
     pr,
     tasks::{
         URL,
+        numbered,
         pull,
         subject,
         verdict_of,
@@ -438,6 +439,35 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
         .advance(&desk.task, &states(&[(URL, PrState::Merged)]))?;
     desk.nothing_from(&["manager"])?;
     assert_eq!(desk.step_of(&desk.task)?, Step::Done);
+    Ok(())
+}
+
+/// A change opened at learning, or shown there by its request, moves the task back to execution. Breaks: look for a link
+/// alone; or for the opening alone.
+#[test]
+fn a_change_opened_or_shown_at_learning_moves_the_task_back() -> Outcome {
+    for shown_later in [false, true] {
+        let desk = Desk::open()?;
+        let [opened, shown] = numbered(OTHER);
+        let (before, after) = match shown_later {
+            true => (Some(opened), shown),
+            false => (None, opened),
+        };
+        if let Some(body) = before {
+            desk.write_as("developer", body)?;
+        }
+        for step in [Step::Knowledge, Step::Learning] {
+            desk.co("manager").step(&desk.task, step, "")?;
+        }
+        desk.write_as("developer", after)?;
+        let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+        assert_eq!(task.step(), Step::Execution, "shown later: {shown_later}");
+        let steps = desk.steps(&desk.task)?;
+        assert_eq!(
+            steps.last(),
+            Some(&("execution".to_owned(), "auto: C-0001 linked".to_owned()))
+        );
+    }
     Ok(())
 }
 

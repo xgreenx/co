@@ -50,7 +50,7 @@ static REMOTE: LazyLock<Regex> = pattern!(
     r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
 );
 
-/// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
+/// Branches a reviewed push never lands on and no change is opened of; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
 /// git push resolves a destination without refs/ against the remote's refs, so heads/main lands on refs/heads/main.
 const REF_PREFIXES: [&str; 4] = ["refs/", "heads/", "tags/", "remotes/"];
@@ -285,7 +285,7 @@ impl Equivalent<ChangeName> for PullRequestRef {
 }
 
 /// Whatever names a change: its name, or the pull request that shows it.
-pub trait NamesChange: Hash + Equivalent<ChangeName> {
+pub trait NamesChange: Hash + Equivalent<ChangeName> + fmt::Display {
     /// What a verdict on the change judges.
     fn subject(&self) -> Subject;
     /// The name as a record holds it.
@@ -455,10 +455,15 @@ pub struct PushRef {
 }
 
 impl PushRef {
+    /// Whether `branch` is one that a repository's work goes into, on which no change stands.
+    pub fn is_trunk(branch: &str) -> bool {
+        UNPUSHED_BRANCHES.contains(&branch.fold().as_str())
+    }
+
     /// Why no push may be judged for this branch: a name git refuses as a branch, or one no reviewed push lands on.
     pub fn refusal(&self, runner: &impl CommandRunner) -> Result<(), Refusal> {
         let folded = self.branch.fold();
-        if UNPUSHED_BRANCHES.contains(&folded.as_str())
+        if PushRef::is_trunk(&self.branch)
             || REF_PREFIXES.iter().any(|p| folded.starts_with(p))
         {
             return Err(Refusal::new(format!(
@@ -536,6 +541,15 @@ impl Subject {
             | Subject::Release(_)
             | Subject::Push(_)
             | Subject::Route => None,
+        }
+    }
+
+    /// The name of the change it is; none for any other.
+    pub fn change(&self) -> Option<ChangeName> {
+        match self {
+            Subject::Change(number) => Some(ChangeName::Number(*number)),
+            Subject::PullRequest(pr) => Some(ChangeName::PullRequest(pr.clone())),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         }
     }
 }

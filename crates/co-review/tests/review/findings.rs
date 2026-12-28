@@ -337,6 +337,35 @@ fn a_where_names_a_path_with_parentheses_spaces_or_commas() -> Outcome {
     Ok(())
 }
 
+/// Break: return at the first of them, and each costs its reviewer a try.
+#[test]
+fn a_refusal_names_every_reason_at_once() -> Outcome {
+    let doc = Doc {
+        components: vec![],
+        ..Doc::of(
+            "approve",
+            &[Found {
+                place: "docs/none.md:1",
+                ..KEPT
+            }],
+        )
+    };
+    let refusal = Desk::new()?
+        .refusal(&doc, &files(), &[])?
+        .unwrap_or_default();
+    let starts = [
+        "components is empty",
+        "finding 1: where",
+        "approve with 1 finding",
+    ];
+    let lines: Vec<&str> = refusal.lines().collect();
+    assert_eq!(lines.len(), starts.len(), "{refusal}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{refusal}");
+    }
+    Ok(())
+}
+
 /// An empty components list is refused. Break: drop the components check in `Findings::refusal`, and an
 /// approve listing none is taken.
 #[test]

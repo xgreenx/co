@@ -96,6 +96,7 @@ impl Orphans {
                 stacked_on: None,
                 into_default: true,
                 by_itself: false,
+                landed: None,
                 methods: MergeMethods {
                     rebase: true,
                     merge: true,

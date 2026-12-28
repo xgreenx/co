@@ -35,6 +35,7 @@ use crate::{
         taken::Taken,
     },
     msg::{
+        acted::Act,
         notices::{
             NoticeError,
             WatcherSends,
@@ -91,6 +92,7 @@ impl Answer<TakenRoute> for Sending {
             by: member.to_owned(),
             to: to.to_owned(),
             at: self.now(),
+            acts: Vec::new(),
         };
         self.room
             .append(
@@ -121,6 +123,7 @@ impl WatcherSends {
                 by: WATCHER.to_owned(),
                 to: WATCHER.to_owned(),
                 at,
+                acts: Vec::new(),
             };
             ids.into_iter().map(|id| Record::Taken(taken(id))).collect()
         };
@@ -145,23 +148,37 @@ pub struct TakenBy {
     pub by: String,
     /// Since when.
     pub at: At,
+    /// The member's writes that took it; none for a mark the member gave itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acts: Vec<Act>,
 }
 
-/// The marks on one line, by who has the messages: `dev-9 M-0001, M-0002; dev-4 M-0003`.
+impl fmt::Display for TakenBy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.id)?;
+        for (n, act) in self.acts.iter().enumerate() {
+            write!(f, " {} {act}", if n == 0 { "by" } else { "and" })?;
+        }
+        Ok(())
+    }
+}
+
+/// The marks on one line, by who has the messages: `dev-9 M-0001, M-0002; dev-4 M-0003 by the verdict on …`.
 pub struct ByMember<'a>(pub &'a [TakenBy]);
 
 impl fmt::Display for ByMember<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut members: Vec<(&str, Vec<String>)> = Vec::new();
-        for TakenBy { id, by, .. } in self.0 {
-            match members.iter_mut().find(|(member, _)| member == by) {
-                Some((_, ids)) => ids.push(id.to_string()),
-                None => members.push((by.as_str(), vec![id.to_string()])),
+        for mark in self.0 {
+            let by = mark.by.as_str();
+            match members.iter_mut().find(|(member, _)| *member == by) {
+                Some((_, marks)) => marks.push(mark.to_string()),
+                None => members.push((by, vec![mark.to_string()])),
             }
         }
         let members: Vec<String> = members
             .into_iter()
-            .map(|(member, ids)| format!("{} {}", called(member), ids.join(", ")))
+            .map(|(member, marks)| format!("{} {}", called(member), marks.join(", ")))
             .collect();
         f.write_str(&members.join("; "))
     }
@@ -185,6 +202,7 @@ impl Takers for Reading {
             id: mark.id,
             by: directory.label(&mark.by).to_owned(),
             at: mark.at,
+            acts: mark.acts,
         };
         Ok(marks.into_iter().map(named).collect())
     }

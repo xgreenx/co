@@ -23,6 +23,7 @@ use co_ledger::decisions::{
 use co_review::{
     change::Checkout,
     diff::{
+        Change,
         DiffAsk,
         Whole,
     },
@@ -58,12 +59,12 @@ const INTAKE: &str = "- **Goal**: Nobody enters the shop at night.\n- **Repos**:
 impl Clone {
     /// What `key` is handed beside the change.
     fn handed(&self, key: &str) -> Outcome<Option<String>> {
-        let pr = self.pr();
+        let change = Change::try_from(&self.pr())?;
         let clone = Checkout::at(&self.path);
         Ok(self.bench.co(key).handed(&DiffAsk {
-            pr: &pr,
+            change: &change,
             clone: &clone,
-            whole: &Whole::of(&pr, &clone)?,
+            whole: &Whole::of(&change, &clone)?,
             since: false,
             on_behalf: None,
         })?)

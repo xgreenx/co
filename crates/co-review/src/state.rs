@@ -51,6 +51,7 @@ use co_github::{
     Look,
     MergeState,
     MergeStatus,
+    MergedAs,
     Note,
     RequiredChecks,
     RollupState,
@@ -532,7 +533,7 @@ impl Standing {
         }
     }
 
-    /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
+    /// The head's checks: the ones that failed or run by name, the ones billing kept from starting apart. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
     pub(crate) fn checks(&self) -> String {
         let required = self.ci.required_checks();
@@ -569,7 +570,14 @@ impl Standing {
             (true, Some(RollupState::Success)) => {
                 format!("{} passed", self.ci.passed.len())
             }
-            (true, Some(state)) => state.to_string(),
+            (true, Some(state)) => {
+                let running = named("running", self.ci.running.iter().collect());
+                [Some(state.to_string()), running]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<String>>()
+                    .join("; ")
+            }
         }
     }
 
@@ -1001,7 +1009,7 @@ impl fmt::Display for State {
     }
 }
 
-/// The lines that name a pull request, how it stands and its head.
+/// The lines that name a pull request, how it stands, its title and its head, and its merge.
 pub(crate) struct Opening<'s>(pub(crate) &'s Standing);
 
 impl fmt::Display for Opening<'_> {
@@ -1009,7 +1017,18 @@ impl fmt::Display for Opening<'_> {
         let Standing { pr, ci, merge, .. } = self.0;
         let draft = if ci.draft { ", draft" } else { "" };
         writeln!(f, "{pr}: {}{draft}", merge.state)?;
-        writeln!(f, "head: {} into {}", ci.head, ci.base)
+        if !ci.title.is_empty() {
+            writeln!(f, "title: {}", one_line(&ci.title))?;
+        }
+        let (branch, base) = (one_line(&ci.branch), one_line(&ci.base));
+        match branch.is_empty() {
+            true => writeln!(f, "head: {} into {base}", ci.head)?,
+            false => writeln!(f, "head: {}, {branch} into {base}", ci.head)?,
+        }
+        match &merge.landed {
+            Some(MergedAs { at, commit }) => writeln!(f, "merged: at {at} as {commit}"),
+            None => Ok(()),
+        }
     }
 }
 

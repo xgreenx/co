@@ -48,6 +48,7 @@ use co_messages::{
         Picked,
     },
     messages::record::What,
+    msg::acted::Named,
     queue::{
         QueueCheck,
         Resolve,
@@ -146,8 +147,9 @@ pub struct Send {
     /// answer asks nothing back, unless `--ask` does. One `to` never sent you is answered by a new message.
     #[arg(long, conflicts_with = "no_deadline")]
     pub re: Option<MessageId>,
-    /// With `--re`: the answer asks one back, such as new work, and stays open for its reader until answered.
-    #[arg(long, requires = "re", conflicts_with = "notice")]
+    /// It asks for words back: it stays open for its reader until answered, whatever verdict, link or take of theirs is on
+    /// what it names. With `--re`, the answer asks one back, such as new work.
+    #[arg(long, conflicts_with_all = ["notice", "merge"])]
     pub ask: bool,
     /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. They see a picture,
     /// open a PDF or a text, and save any other. It is taken from your own work folder; a text is refused where the
@@ -186,9 +188,13 @@ impl Send {
         QueueCheck::Resolve
     }
 
-    /// What it asks of its recipients: a notice with `--notice`, else an ask.
+    /// What it asks of its recipients: a notice with `--notice`, words with `--ask`, else an ask.
     pub fn kind(&self) -> Kind {
-        if self.notice { Kind::Notice } else { Kind::Ask }
+        match (self.notice, self.ask) {
+            (true, _) => Kind::Notice,
+            (false, true) => Kind::Question,
+            (false, false) => Kind::Ask,
+        }
     }
 
     /// Whether it asks something new, no answer and no merge line.
@@ -247,6 +253,10 @@ impl Send {
             .flatten();
         let held = !self.notice && (self.ask || self.re.is_none());
         let unheld = !held && self.to != OWNER_WORD && asks(&text);
+        let nameless = self.asks_anew()
+            && !self.ask
+            && self.to != OWNER_WORD
+            && Named::in_text(&text).is_empty();
         let (sent, told) = match self.re {
             Some(item) => {
                 let answer = Resolve::Re {
@@ -281,10 +291,12 @@ impl Send {
                     no_deadline: self.no_deadline,
                     merge,
                 };
-                let told = match (aimless, unheld) {
-                    (true, _) => Some(Told::Aimless),
-                    (false, true) => Some(Told::Unheld { notice: true }),
-                    (false, false) => None,
+                let told = if aimless {
+                    Some(Told::Aimless)
+                } else if unheld {
+                    Some(Told::Unheld { notice: true })
+                } else {
+                    nameless.then_some(Told::Nameless)
                 };
                 (ask::<SendRoute>(mail.daemon, &outgoing, ANSWER)?, told)
             }
@@ -368,12 +380,14 @@ impl Send {
     }
 }
 
-/// What the sender of an answer reads under the line of its send.
+/// What a sender reads under the line of its send.
 enum Told<'a> {
     /// It asks something, and its reader owes it no answer; whether it went as a notice.
     Unheld { notice: bool },
     /// A merge line that doesn't say what gets better and for whom.
     Aimless,
+    /// An ask that names nothing its reader could write on.
+    Nameless,
     /// `to` never sent the sender `item`.
     New { item: MessageId, to: &'a str },
 }
@@ -395,6 +409,11 @@ impl fmt::Display for Told<'_> {
                 "it doesn't say what gets better and for whom. Where the merge is the owner's, it joins the owner's list \
                  only with one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
                 What::EXAMPLE
+            ),
+            Told::Nameless => writeln!(
+                f,
+                "it names no request and no row, so its reader has to answer or take it: `--notice` sends one that asks \
+                 nothing"
             ),
             Told::New { item, to } => writeln!(
                 f,

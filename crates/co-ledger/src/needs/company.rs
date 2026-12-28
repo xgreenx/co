@@ -142,7 +142,7 @@ impl<'t> Company<'t> {
             .filter(|(pr, task, _)| {
                 let (mut none, merge) = (NoCarry, Who::Merge);
                 let mut turns = task.turns(&mut none);
-                let Ok(turn) = turns.turn(pr);
+                let Ok(turn) = turns.turn(*pr);
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };

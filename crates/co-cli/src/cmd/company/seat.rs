@@ -1,10 +1,10 @@
-//! `co pr take`: a review taken.
+//! `co pr take` and `co change take`: a review taken.
 
 use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{
-    PullRequestRef,
+    ChangeName,
     Refusal,
     daemon::ask,
 };
@@ -21,13 +21,13 @@ use crate::{
     },
 };
 
-/// Take a review: the seat of this PR that is open to your role, or without a link the one that has waited longest. It
+/// Take a review: the seat of this change that is open to your role, or without a link the one that has waited longest. It
 /// prints what the ask says that you get for it, and your verdict ends that ask. A second time, for a review of yours that
 /// takes longer, it keeps the seat for as long again.
 #[derive(Debug, Args)]
 pub struct SeatArgs {
-    /// https://github.com/<owner>/<repo>/pull/<n>
-    url: Option<PullRequestRef>,
+    /// https://github.com/<owner>/<repo>/pull/<n>, or the number of a change, `C-0001`
+    url: Option<ChangeName>,
 }
 
 impl Command for SeatArgs {

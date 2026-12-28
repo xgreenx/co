@@ -1,0 +1,1 @@
+- **`co pr state` tells what `gh pr view` and `gh pr checks` were asked for:** the title, the branch, which checks run, and when and as which commit it merged. It takes several links, and without one it tells of the request of the folder's branch.

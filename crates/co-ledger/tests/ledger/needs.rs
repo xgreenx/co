@@ -338,6 +338,7 @@ impl Case {
             into_default: stacked_on.is_none(),
             methods: ALL_METHODS,
             by_itself: false,
+            landed: None,
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }

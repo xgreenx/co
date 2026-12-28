@@ -522,6 +522,7 @@ pub(crate) fn github(
         stacked_on: None,
         into_default: true,
         by_itself: false,
+        landed: None,
         methods: ALL_METHODS,
     };
     github.merge_state.insert(pr.to_owned(), state);

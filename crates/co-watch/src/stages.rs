@@ -24,7 +24,6 @@ use std::{
 use co_core::{
     At,
     Build,
-    ChangeName,
     Clock,
     OneLine as _,
     PrState,
@@ -188,7 +187,10 @@ pub(crate) trait OfRow {
 
 impl OfRow for Task {
     fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
-        let shown = self.prs_of(row).iter().filter_map(ChangeName::pull_request);
+        let shown = self
+            .prs_of(row)
+            .iter()
+            .filter_map(|name| self.shown_by(name));
         shown.filter(|pr| {
             let settled = self.settled.get(*pr).map(|settled| settled.body.state);
             settled != Some(PrState::Closed)
@@ -433,9 +435,10 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         };
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
-            let linked =
-                open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(*pr)));
-            let linked = linked.filter_map(ChangeName::pull_request);
+            let linked = open.flat_map(|task| {
+                let merged = task.pr_rows.keys().filter(|pr| task.merged(*pr));
+                merged.filter_map(|name| task.shown_by(name))
+            });
             linked
                 .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
                 .cloned()

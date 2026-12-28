@@ -157,6 +157,7 @@ fn told(status: MergeStatus) -> MergeState {
         into_default: true,
         methods: ALL_METHODS,
         by_itself: false,
+        landed: None,
     }
 }
 
