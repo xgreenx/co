@@ -19,7 +19,10 @@ use crate::{
         Guard,
     },
     index::MAKER,
-    ran::Record,
+    ran::{
+        RECORD,
+        Record,
+    },
     script::holds_code,
     tests::Tests,
 };
@@ -92,8 +95,9 @@ const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
 const TESTS: &str = ".tests-2.gz";
-/// The ending of the file of what the tests of a commit ran. The record says its own form.
-const RAN: &str = ".ran.gz";
+/// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
+const RAN: &str = ".ran-1.gz";
+const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// The file that names the newest commit of main.
@@ -742,6 +746,41 @@ impl Shelf {
         path.pack(&record.written().map_err(garbled(&path))?)
     }
 
+    /// Which commits at or before `commit` of the repository at `clone` have a list of their tests, and which a record of what
+    /// these ran.
+    pub fn recorded(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Recorded, ShelfError> {
+        let (listed, records) = (self.kept(TESTS)?, self.kept(RAN)?);
+        if listed.is_empty() {
+            return Ok(Recorded::default());
+        }
+        let asked = Asked {
+            clone,
+            base: commit.clone(),
+            head: commit.clone(),
+        };
+        let before = asked.before(runner)?;
+        let last = before.iter().enumerate().find_map(|(behind, commit)| {
+            // Without the list of its tests a record picks nothing.
+            let kept = records
+                .get(commit)
+                .filter(|_| listed.contains_key(commit))?;
+            Some(LastRecord {
+                commit: commit.clone(),
+                behind,
+                written: kept.written,
+            })
+        });
+        let listed = before
+            .into_iter()
+            .find(|commit| listed.contains_key(commit));
+        Ok(Recorded { listed, last })
+    }
+
     fn path_of_record(&self, commit: &Sha) -> PathBuf {
         self.folder.join(format!("{commit}{RAN}"))
     }
@@ -796,6 +835,26 @@ impl Shelf {
         }
         Ok(kept)
     }
+}
+
+/// What is kept of the tests of a line of commits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// The nearest commit with a list of its tests.
+    pub listed: Option<Sha>,
+    /// The nearest record of what the tests ran.
+    pub last: Option<LastRecord>,
+}
+
+/// A record of what the tests of a commit ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRecord {
+    /// The commit.
+    pub commit: Sha,
+    /// How many commits came after it.
+    pub behind: usize,
+    /// When it was kept.
+    pub written: SystemTime,
 }
 
 /// The traces of a pull request, one file for each head it had. They stay once it is merged, so that a later fault can be

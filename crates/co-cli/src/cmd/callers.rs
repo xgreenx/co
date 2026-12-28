@@ -112,7 +112,8 @@ pub enum CallersArgs {
     /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
     /// other repositories: a command, an option, a field or a word that is read.
     Uses(UsesArgs),
-    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them.
+    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them. What a test
+    /// has another machine or a container run is not known.
     Tests(TestsArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.

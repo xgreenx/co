@@ -71,8 +71,30 @@ pub struct Lanes {
     quiet: Quietly,
     /// When a run without output is ended; never without it.
     silent: Option<Silent>,
+    /// How old what each test ran may get before it is recorded anew.
+    #[serde(default)]
+    record: Renewal,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+}
+
+/// How old the record of what each test ran may get. It is made anew once either is passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Renewal {
+    /// How many commits of the main branch may come after it.
+    pub commits: usize,
+    /// How long it stands. After that a recording goes to its end, whoever waits.
+    pub after: SignedDuration,
+}
+
+impl Default for Renewal {
+    fn default() -> Renewal {
+        Renewal {
+            commits: 20,
+            after: SignedDuration::from_hours(24),
+        }
+    }
 }
 
 /// Why a run may stay here though GitHub's jobs would answer it.
@@ -516,6 +538,21 @@ impl Lanes {
     /// How long a run of `command` may say nothing before it is ended; none for as long as it needs.
     pub fn silence(&self, command: &[String]) -> Option<SignedDuration> {
         self.silent.as_ref()?.of(command)
+    }
+
+    /// How old what each test ran may get.
+    pub fn renewal(&self) -> Renewal {
+        self.record
+    }
+
+    /// Whether the other machine takes runs of `command` in `repo`.
+    pub fn sends_command(&self, repo: &Repo, command: &[String]) -> bool {
+        self.sends(repo).is_some_and(|(leaves, _)| {
+            leaves
+                .programs
+                .iter()
+                .any(|program| program.starts(command))
+        })
     }
 
     /// The GB that stay free on the disk before any program that a run built.

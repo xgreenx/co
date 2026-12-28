@@ -120,10 +120,12 @@ pub use sent::{
 };
 pub use shelf::{
     Brought,
+    LastRecord,
     MainBranch,
     NoIndex,
     Note,
     Reading,
+    Recorded,
     Shelf,
     ShelfError,
     TraceShelf,

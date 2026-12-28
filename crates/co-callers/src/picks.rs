@@ -136,6 +136,7 @@ impl Tests {
             head: tree.clone(),
             picked: Picked::All(String::new()),
             all: known.count(),
+            recorded: record.is_some(),
             left_out: self.left_out.iter().cloned().collect(),
         };
         let why = match self.lacks.first() {

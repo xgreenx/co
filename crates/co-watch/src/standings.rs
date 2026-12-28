@@ -53,6 +53,7 @@ use co_github::{
     MergeStatus,
     Part as Worker,
     Recorder,
+    RequiredChecks,
     Unread,
 };
 use co_messages::{
@@ -468,6 +469,14 @@ impl Told {
     /// When the last look began that read all of `pr`, else the first; none before one.
     fn looked_at(&self, pr: &PullRequestRef) -> Option<Timestamp> {
         self.behind.get(pr).copied().unwrap_or(self.at)
+    }
+
+    /// Whether the checks of a request run that is no draft.
+    pub(crate) fn awaits_checks(&self) -> bool {
+        let checks = self.requests.values().filter_map(|one| one.ci.as_ref());
+        checks
+            .filter(|ci| !ci.draft)
+            .any(|ci| matches!(ci.required_checks(), RequiredChecks::Running(_)))
     }
 
     /// Each repository of which it knows a request.

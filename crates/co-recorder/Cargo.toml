@@ -13,7 +13,8 @@ layer = 2
 [lib]
 test = false
 
-[dependencies]
+# It records on Linux alone.
+[target.'cfg(target_os = "linux")'.dependencies]
 co-callers.workspace = true
 co-core.workspace = true
 flate2.workspace = true

@@ -71,6 +71,7 @@ pub mod queues;
 pub mod quiet;
 pub mod quote;
 pub mod recalls;
+pub mod recorded;
 pub mod reminders;
 pub mod request;
 pub mod resolved;

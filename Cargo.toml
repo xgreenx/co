@@ -28,7 +28,6 @@ co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
 co-page = { path = "crates/co-page" }
 co-reader = { path = "crates/co-reader" }
-co-recorder = { path = "crates/co-recorder" }
 co-research = { path = "crates/co-research" }
 co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
