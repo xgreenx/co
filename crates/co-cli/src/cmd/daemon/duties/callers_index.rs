@@ -39,6 +39,7 @@ impl Starting<'_> {
     /// Starts [`CallersIndex`].
     pub(crate) fn callers_index(&mut self) -> Result<(), Refusal> {
         let Common {
+            carry,
             daemon,
             indexes_heard,
             ..
@@ -71,6 +72,8 @@ impl Starting<'_> {
             runs,
             heard: indexes_heard.clone(),
             mains: MainNames::default(),
+            carry: Arc::clone(carry),
+            fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,

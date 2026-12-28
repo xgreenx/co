@@ -345,3 +345,43 @@ fn a_look_answers_for_the_sentences_that_the_row_ended_with() {
     let row = open.of_id("Menu").next().expect("the row");
     assert_eq!(task.looked_parts(row), ["Menu"]);
 }
+
+/// Breaks: ask for a part again that the last look saw; go on so after a further merge, or after a look that saw the row
+/// work whole; or number the parts that are left anew.
+#[test]
+fn a_look_at_the_same_requests_goes_on_about_what_the_last_did_not_see() {
+    let plan = Plan::from(
+        PLAN.replace("Menu", "Menu. It opens. It lists. It prints.")
+            .as_str(),
+    );
+    let row = plan.of_id("Menu").next().expect("the row");
+    let left = |unsaid: &[&str], found: Found, prs: &[&str]| {
+        let case = Case::new();
+        case.opened(&[ONE]);
+        let ended = LookEnded {
+            row: "Menu".into(),
+            found,
+            shown: vec![PartSeen {
+                says: "It lists.".to_owned(),
+                saw: "two dishes".to_owned(),
+            }],
+            unsaid: unsaid.iter().map(|says| (*says).to_owned()).collect(),
+        };
+        case.after("local_other", ended);
+        let left = case.opened(prs).parts_left(row);
+        (left.to_string(), left.options())
+    };
+    let works = || Found::Works("it opens".to_owned());
+    let fails = Found::Fails("no printer".to_owned());
+    let some = "1. It opens.\n3. It prints.\n".to_owned();
+    let options = " --seen \"1=<what it showed>\" --seen \"3=<what it showed>\"";
+    let missing = ["It opens.", "It prints."];
+    assert_eq!(
+        left(&missing, works(), &[ONE]),
+        (some.clone(), options.to_owned())
+    );
+    assert_eq!(left(&[], fails, &[ONE]).0, some);
+    let all = "1. It opens.\n2. It lists.\n3. It prints.\n";
+    assert_eq!(left(&missing, works(), &[ONE, TWO]).0, all);
+    assert_eq!(left(&[], works(), &[ONE]).0, all);
+}
