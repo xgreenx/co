@@ -56,6 +56,8 @@ pub use carry::{
     CarryQuestion,
     CarryRoute,
     Copies,
+    Hook,
+    Hooks,
     KeptCarry,
     Known,
     Lent,
