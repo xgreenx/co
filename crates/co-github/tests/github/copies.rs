@@ -1,6 +1,7 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         File,
@@ -684,6 +685,9 @@ fn a_copy_tells_each_kind_of_change() {
     assert_eq!(told("new link"), ("added as 120000", None, 1, true));
     assert_eq!(told("new.sh"), ("added as 100755", None, 1, true));
 
+    for kept in shelf.filed() {
+        fs::remove_file(kept).expect("it goes");
+    }
     let listed = shelf.copies().listed(&repo(REPO), (&base, &head));
     let listed = listed.expect("the copy tells").files.clone();
     let bare = compare.files.iter().map(|file| FileDiff {
@@ -1345,7 +1349,7 @@ fn the_compares_on_disk_hold_so_many_bytes_at_most() {
 #[test]
 fn a_list_that_is_kept_is_no_compare() {
     let shelf = Shelf::open();
-    let [before, _, after] = shelf.two_changes();
+    let [before, between, after] = shelf.two_changes();
     let copies = shelf.copies();
     let name = repo(REPO);
     let list = || copies.listed(&name, (&before, &after));
@@ -1354,12 +1358,102 @@ fn a_list_that_is_kept_is_no_compare() {
     let compare = copies.compare(&name, (&before, &after));
     assert!(compare.expect("git tells it").files[0].patch.is_some());
 
-    let copies = shelf.copies();
-    let list = || copies.listed(&name, (&before, &after));
-    list().expect("git tells it");
+    let list = || copies.listed(&name, (&between, &after));
+    let first = list().expect("git tells it");
     shelf.gone();
     assert_eq!(list().expect("it is kept"), first);
-    assert!(copies.compare(&name, (&before, &after)).is_err());
+    assert!(copies.compare(&name, (&between, &after)).is_err());
+}
+
+/// Break: look on disk for a compare with its lines alone.
+#[test]
+fn a_list_of_the_files_is_told_by_a_compare_on_disk() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let first = shelf.compared(&before, &after).expect("git tells it");
+    let copies = shelf.copies();
+    let list = || copies.listed(&repo(REPO), (&before, &after));
+    let (programs, listed) = started(list);
+    assert_eq!((programs, listed.expect("it is kept")), (1, first));
+    let holds = |newer, older| copies.holds(&repo(REPO), newer, older);
+    let (programs, held) =
+        started(|| (holds(&after, &before).ok(), holds(&before, &after).ok()));
+    assert_eq!((programs, held), (0, (Some(true), Some(false))));
+}
+
+/// Breaks: ask git for a text that it told; keep it by its path alone; or ask again for a file that is not there.
+#[test]
+fn a_text_is_asked_of_git_once() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    shelf.write("b.txt", "b\n");
+    let first = shelf.commit("start");
+    shelf.write("a.txt", "two\n");
+    let second = shelf.commit("the change");
+    let copies = shelf.copies();
+    let text = |at: &Sha, path: &str| {
+        let texts = copies.texts(&repo(REPO), at, &[path]).expect("git tells");
+        texts[path].clone()
+    };
+    let told = || {
+        [
+            text(&first, "a.txt"),
+            text(&second, "a.txt"),
+            text(&first, "none"),
+        ]
+    };
+    let one = told();
+    assert_eq!(
+        one,
+        [Some("one\n".to_owned()), Some("two\n".to_owned()), None]
+    );
+    assert_eq!(started(told), (0, one));
+    let both = ["a.txt", "b.txt"];
+    let (programs, texts) = started(|| copies.texts(&repo(REPO), &first, &both));
+    let texts = texts.expect("git tells the other");
+    let texts = both.map(|path| texts[path].as_deref());
+    assert_eq!((programs, texts), (2, [Some("one\n"), Some("b\n")]));
+}
+
+/// Breaks: keep every text that was read; or count the text alone, without its path.
+#[test]
+fn the_texts_that_are_kept_take_so_many_bytes_at_most() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    shelf.write("b.txt", "two\n");
+    let head = shelf.commit("start");
+    // One of them with its path takes 9.
+    let copies = shelf.copies().holding(10);
+    let asks = |path| started(|| copies.texts(&repo(REPO), &head, &[path]).is_ok()).0;
+    assert!(asks("a.txt") > 0);
+    assert_eq!(asks("a.txt"), 0);
+    assert!(asks("b.txt") > 0);
+    assert_eq!(asks("b.txt"), 0);
+    assert!(asks("a.txt") > 0, "it left for the other");
+}
+
+/// The place of a ref is a file of the copy itself. Breaks: ask git for it; or look for a checkout above the copy, whose
+/// branch has the same name.
+#[test]
+fn a_branch_of_a_copy_is_read_from_its_own_files() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let head = shelf.commit("start");
+    let above = shelf.root.path().to_owned();
+    above.init(TRUNK);
+    fs::write(above.join("b.txt"), "other\n").expect("a file");
+    above.commit_paths(&["b.txt"], "another repository");
+    let mirrors = Mirrors {
+        folder: shelf.root.path().join("copies"),
+        source: shelf.source(),
+        forks: Arc::default(),
+    };
+    let name = repo(REPO);
+    let copy = mirrors.of(&name);
+    copy.fetch(&[TRUNK.to_owned()].into(), &BTreeSet::new())
+        .expect("it is fetched");
+    let (programs, at) = started(|| copy.base(TRUNK));
+    assert_eq!((programs, at.expect("the branch")), (0, head));
 }
 
 /// Breaks: count no bytes, and long patches fill the memory of a program that runs for days; or let go of a pair while there

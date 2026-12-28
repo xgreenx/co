@@ -21,6 +21,10 @@ use std::{
         Arc,
         Condvar,
         Mutex,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
     },
     time::Duration,
 };
@@ -50,6 +54,8 @@ use co_fixtures::github::{
 };
 use co_github::{
     FetchLogin,
+    KeptCarry,
+    Known,
     Mirror,
     Mirrors,
     Source,
@@ -77,7 +83,7 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     mainnames::MainNames,
-    prs::Hears as _,
+    prs::Hears,
     turns::{
         Head,
         OrderlyEnd,
@@ -362,6 +368,8 @@ impl Desk {
             heard,
             compiler: Arc::new(self.compiler.clone()),
             mains: MainNames::default(),
+            carry: self.carry(|| Duration::ZERO),
+            fetched: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,
@@ -428,6 +436,19 @@ impl Desk {
     }
 
     /// What GitHub tells of a push to `branch` of `repo`.
+    /// What hears GitHub's events, by `clock`.
+    fn carry(
+        &self,
+        clock: impl Fn() -> Duration + Send + Sync + 'static,
+    ) -> Arc<KeptCarry> {
+        let known = Known::new(self.state.path().join("known"));
+        Arc::new(KeptCarry::new(
+            Arc::new(FakeGitHub::new()),
+            known,
+            Box::new(clock),
+        ))
+    }
+
     fn push(repo: &str, branch: &str) -> GitHubEvent {
         GitHubEvent {
             delivery: None,
@@ -543,6 +564,140 @@ fn the_newest_main_is_compiled_once() {
     assert_eq!(desk.compiler.asked(), all);
     assert!(desk.shelf().holds(&first).expect("a look"));
     assert!(desk.shelf().holds(&last).expect("a look"));
+}
+
+/// A main branch that is looked at, and what tells of its pushes.
+struct Told {
+    desk: Desk,
+    origin: PathBuf,
+    /// The minutes of the clock by which events are heard.
+    minutes: Arc<AtomicU64>,
+    /// How many of them pass after each look at that clock.
+    pace: Arc<AtomicU64>,
+    carry: Arc<KeptCarry>,
+    duty: CallersIndex<FakeGitHub>,
+}
+
+impl Told {
+    fn new() -> Told {
+        let desk = Desk::new();
+        let (origin, _) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let head = Desk::commit("b");
+        desk.settle(&head);
+        let minutes = Arc::new(AtomicU64::new(0));
+        let pace = Arc::new(AtomicU64::new(0));
+        let (clock, passes) = (Arc::clone(&minutes), Arc::clone(&pace));
+        let carry = desk.carry(move || {
+            let passed = passes.load(Ordering::Relaxed);
+            Duration::from_secs(60 * clock.fetch_add(passed, Ordering::Relaxed))
+        });
+        let duty = CallersIndex {
+            carry: Arc::clone(&carry),
+            ..desk.duty(FakeGitHub::new(), &[head])
+        };
+        Told {
+            desk,
+            origin,
+            minutes,
+            pace,
+            carry,
+            duty,
+        }
+    }
+
+    /// GitHub tells at `minute` that `branch` moved.
+    fn push(&self, minute: u64, branch: &str) {
+        self.minutes.store(minute, Ordering::Relaxed);
+        let event = GitHubEvent {
+            delivery: Some(
+                "0a1b2c3d-0000-4000-8000-000000000001"
+                    .parse()
+                    .expect("a delivery id"),
+            ),
+            ..Desk::push("o/r", branch)
+        };
+        Hears::hear(&*self.carry, &event);
+    }
+
+    /// The newest commit that a pass knows which began at `began` and looks at `minute`.
+    fn newest(&mut self, began: u64, minute: u64) -> Sha {
+        self.minutes.store(minute, Ordering::Relaxed);
+        self.duty
+            .pass(&mut KeepsNothing, Desk::at(began))
+            .expect("a pass");
+        match self.desk.shelf().main().expect("a look") {
+            Some(MainBranch::At(newest)) => newest,
+            other => panic!("no newest commit: {other:?}"),
+        }
+    }
+}
+
+/// Breaks: fetch a branch that no event moved; or read the copy where a push was told, where no event came yet, where one may
+/// be lost, or an hour after the fetch.
+#[test]
+fn a_main_branch_is_fetched_where_a_push_may_have_moved_it() {
+    let mut told = Told::new();
+    told.newest(0, 0);
+    let second = Desk::merged(&told.origin, 4);
+    assert_eq!(told.newest(10, 10), second, "no event came yet");
+    told.push(12, "other");
+    assert_eq!(told.newest(20, 20), second);
+    let third = Desk::merged(&told.origin, 5);
+    assert_eq!(told.newest(30, 30), second, "an event would have told");
+    told.push(35, "trunk");
+    assert_eq!(told.newest(40, 40), third);
+    let fourth = Desk::merged(&told.origin, 6);
+    assert_eq!(told.newest(50, 50), third);
+    told.carry.missed();
+    assert_eq!(told.newest(60, 60), fourth, "one may be lost");
+    told.push(62, "other");
+    assert_eq!(told.newest(70, 70), fourth);
+    let fifth = Desk::merged(&told.origin, 7);
+    assert_eq!(told.newest(120, 120), fourth);
+    assert_eq!(told.newest(130, 130), fifth, "an hour after the fetch");
+}
+
+/// Break: tell the time of a fetch by when its pass began.
+#[test]
+fn a_push_during_a_long_pass_has_main_fetched_at_the_next_look() {
+    let mut told = Told::new();
+    told.push(0, "other");
+    told.newest(0, 5);
+    let second = Desk::merged(&told.origin, 4);
+    told.push(8, "trunk");
+    assert_eq!(told.newest(10, 30), second);
+}
+
+/// Break: tell the time of a fetch by its end.
+#[test]
+fn a_push_while_main_is_fetched_has_it_fetched_at_the_next_look() {
+    let mut told = Told::new();
+    told.push(0, "other");
+    told.pace.store(1, Ordering::Relaxed);
+    told.newest(0, 5);
+    let second = Desk::merged(&told.origin, 4);
+    told.push(5, "trunk");
+    assert_eq!(told.newest(10, 10), second);
+}
+
+/// Breaks: take the fetch of a branch for its place in the copy; or that of one branch for another's.
+#[test]
+fn a_main_branch_that_the_copy_let_go_is_fetched_again() {
+    let mut told = Told::new();
+    told.push(0, "other");
+    let first = told.newest(0, 5);
+    let copy = told.duty.mirrors.of(&told.desk.repo).git_dir().to_owned();
+    copy.run(&["update-ref", "-d", "refs/heads/trunk"]);
+    assert_eq!(told.newest(10, 15), first);
+    told.origin.run(&["branch", "-m", "trunk", "next"]);
+    // The copy knows the other branch from before.
+    copy.run(&["update-ref", "refs/heads/next", first.as_str()]);
+    let second = Desk::merged(&told.origin, 4);
+    told.duty
+        .mains
+        .keep(told.desk.repo.clone(), "next".to_owned(), Desk::at(20));
+    assert_eq!(told.newest(20, 25), second);
 }
 
 /// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
