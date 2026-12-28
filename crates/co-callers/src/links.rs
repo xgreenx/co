@@ -313,9 +313,10 @@ impl Target {
             let name = below.split('/').next()?;
             Some(name.trim_end_matches(".rs"))
         };
-        match (named("tests/"), named("src/bin/")) {
-            (Some(name), _) => format!("{}::{name}", self.package),
-            (_, Some(name)) => format!("{}::bin/{name}", self.package),
+        match (named("tests/"), named("src/bin/"), named("examples/")) {
+            (Some(name), ..) => format!("{}::{name}", self.package),
+            (_, Some(name), _) => format!("{}::bin/{name}", self.package),
+            (.., Some(name)) => format!("{}::example/{name}", self.package),
             _ if self.library => self.package.clone(),
             _ if self.package.replace('-', "_") == self.name => {
                 format!("{0}::bin/{0}", self.package)

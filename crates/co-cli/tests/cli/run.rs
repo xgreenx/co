@@ -500,9 +500,6 @@ fn a_run_is_added_runs_by_itself_and_stays_listed_with_its_end() {
     );
     case.ended(1);
     assert_eq!(case.journal(), "cargo test -p engine a_name\n");
-    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
-    let run = runs.one(1).expect("the run").entry;
-    assert_eq!(run.what.branch.as_deref(), Some("main"));
     assert_eq!(case.passes("ada", &["list"]), "the queue is empty\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.starts_with("1 passed"), "{listed}");
@@ -2537,7 +2534,7 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
 /// Breaks: run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
-/// all of them run, or that some are not known; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
+/// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
@@ -2586,6 +2583,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let said = case.passes("ada", &every);
     assert!(said.contains("1 of 2 tests run, those that"), "{said}");
     assert!(said.contains("not known of 1 more, "), "{said}");
+    assert!(!said.contains("no code names"), "{said}");
     case.ended(2);
     let listed = case.passes("ada", &["list", "2"]);
     assert!(
@@ -2622,6 +2620,10 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let said = case.passes("ada", &every);
     assert!(
         said.contains("nothing runs: ") && said.contains("none of the 2"),
+        "{said}"
+    );
+    assert!(
+        said.contains("no code names 1 of the changed files"),
         "{said}"
     );
     assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 4);

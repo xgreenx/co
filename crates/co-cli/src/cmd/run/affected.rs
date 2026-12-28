@@ -87,11 +87,18 @@ impl Choice {
             Picked::All(why) => return Err(Refusal::new(why)),
             Picked::Some { tests, whole } => (tests, whole),
         };
-        let unknown = match affected.left_out.len() {
+        let unread = match affected.unread.len() {
             0 => String::new(),
             many => format!(
+                "no code names {many} of the changed files, and a test that puts the path of one together as it runs does not \
+                 run for it: `co callers tests` names them\n"
+            ),
+        };
+        let unknown = match affected.left_out.len() {
+            0 => unread,
+            many => format!(
                 "not known of {many} more, which are not compiled where the index was made, and they do not run: \
-                 `co callers tests` names them\n"
+                 `co callers tests` names them\n{unread}"
             ),
         };
         if tests.is_empty() {

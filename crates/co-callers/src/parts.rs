@@ -110,6 +110,8 @@ pub(crate) struct Differs<'p> {
     pub(crate) key: &'p Key,
     /// Its places before; none where it is new.
     pub(crate) was: Vec<RangeInclusive<u32>>,
+    /// Whether it was a test in each of these places.
+    pub(crate) was_test: bool,
     pub(crate) now: Now,
 }
 
@@ -289,6 +291,7 @@ impl Parts {
             Some(Differs {
                 key,
                 was: was.iter().map(|part| part.lines.clone()).collect(),
+                was_test: !was.is_empty() && was.iter().all(|part| part.is_test),
                 now: match is.is_empty() {
                     true => Now::Gone,
                     false if is_test(is) => Now::Test,

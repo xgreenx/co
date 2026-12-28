@@ -43,7 +43,6 @@ impl Bench {
                 commit: COMMIT.parse()?,
                 shown: None,
                 hosted: None,
-                folder: None,
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
             },
             kept: 2_000_000,
@@ -87,7 +86,7 @@ impl Bench {
         let mut log = Vec::new();
         let ended = machine.run(
             &self.job,
-            |_| Ok(Parcel::Tar(b"the files".to_vec()).into()),
+            |_| Ok(Parcel::Tar(b"the files".to_vec())),
             &self.waits(),
             &mut log,
         );
