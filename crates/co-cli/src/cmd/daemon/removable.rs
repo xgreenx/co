@@ -14,11 +14,11 @@ use co_disk::{
 use crate::cmd::hook::shelltoml::ShellToml;
 
 /// The paths that the lock in the settings of `build` closes or keeps in `home`.
-pub struct LockedPaths {
+pub(crate) struct LockedPaths {
     /// The company's settings.
-    pub build: Build,
+    pub(crate) build: Build,
     /// The account's home.
-    pub home: PathBuf,
+    pub(crate) home: PathBuf,
 }
 
 impl Closes for LockedPaths {
