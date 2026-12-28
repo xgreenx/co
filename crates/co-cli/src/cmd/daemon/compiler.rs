@@ -347,7 +347,7 @@ impl Compiles for OwnCompiler {
                 .and_then(|()| begin())
                 .and_then(|()| folder.held().map_err(folder.refused()));
             let (made, had) = match begun {
-                Ok(had) => (site.build(&folder, &build), had),
+                Ok(had) => (site.build(&folder, build), had),
                 Err(error) => (Err(error), 0),
             };
             let made = made.unwrap_or_else(|error| Err(for_now(error)));
