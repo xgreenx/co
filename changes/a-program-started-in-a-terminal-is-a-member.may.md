@@ -4,3 +4,5 @@
   - **Refused:** a start from inside a member's session or from a macOS sandbox, a name that somebody else has, and a role
     that `[lock]` of `shell.toml` leaves out.
   - **Without `[lock]`,** nothing tells a program that left its session behind from one that you started.
+  - **The daemon keeps which process runs as whom** in `started` in its state, `~/.local/state/co/<id>`. Name `started` in
+    `kept` of your `[lock]` and lay the lock before you take this version.
