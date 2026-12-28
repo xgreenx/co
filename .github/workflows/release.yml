@@ -371,10 +371,16 @@ jobs:
       # fails is not published. A state of main is, and `stranger` turns the run red.
       - name: Go a stranger's way with it
         id: stranger
+        # So that the job's own limit never ends it: a state of main would then not be published.
+        timeout-minutes: 10
         continue-on-error: ${{ needs.number.outputs.version == 'no' }}
         run: |
           # The way needs git 2.42 or newer, which Apple ships with Xcode 26.
           xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ ! -d "$xcode" ]; then
+            echo "::error::this machine has no Xcode 26, so its git is too old for the stranger's way"
+            exit 1
+          fi
           sudo -n xcode-select -s "$xcode"
           /usr/bin/git --version
           python3 -I scripts/stranger/prove.py "$RUNNER_TEMP/release/$PROGRAM"
@@ -424,16 +430,18 @@ jobs:
     env: *env
     steps: *steps
 
+  # For a state of main, which has no third try. A version's build fails by the step itself.
   stranger:
     name: A stranger's way
     needs: [build, build-second]
     if: ${{ !cancelled() && contains(needs.*.outputs.stranger, 'failure') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
+    permissions: {}
     steps:
       - name: Say that it was not gone to its end
         run: |
-          echo "::error::the program does not go from an empty folder to a merged change: the log of its build names the step"
+          echo "::error::the program did not go from an empty folder to a merged change: the log of its build says why"
           exit 1
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.

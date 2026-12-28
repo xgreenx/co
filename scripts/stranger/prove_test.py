@@ -111,6 +111,12 @@ class Proof(unittest.TestCase):
             for rules, let in (
                 ("", "the sandbox let `/usr/bin/nc"),
                 ("(deny network*)(deny process-exec* (regex #\"/gh$\"))", "the sandbox let `/bin/cat"),
+                (
+                    "(deny network*)(deny process-exec* (regex #\"/gh$\"))"
+                    '(deny file-read-data file-write* (subpath (param "USER")))'
+                    '(allow file-read* file-write* (subpath (param "HOME")))',
+                    "the sandbox let `/bin/ls",
+                ),
             ):
                 profile.write_text(f"(version 1)(allow default){rules}")
                 with self.subTest(let), mock.patch.object(prove, "PROFILE", profile):

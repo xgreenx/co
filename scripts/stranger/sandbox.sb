@@ -15,6 +15,9 @@
 (allow file-read* file-write* (subpath (param "HOME")) (subpath (string-append (param "USER") "/.cache/co"))
   (subpath (string-append (param "USER") "/.local/state/co")))
 
+; No library or setting that somebody installed.
+(deny file-read* file-write* (subpath "/opt/homebrew") (subpath "/usr/local"))
+
 ; So no `gh` and nothing else that somebody installed.
 (deny process-exec*)
 (allow process-exec* (subpath (param "HOME")) (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin")

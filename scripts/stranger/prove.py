@@ -28,6 +28,8 @@ PROFILE = Path(__file__).resolve().with_name("sandbox.sb")
 # The user's home, as co finds it whatever $HOME says, and the folders co makes there.
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 KEPT = ".cache/co", ".local/state/co"
+# Where people install what macOS lacks. A stranger may have neither.
+INSTALLED = "/opt/homebrew", "/usr/local"
 # One command, and the work of both members.
 CALL, WORK = 120, 300
 # How many seconds a merge without the reviewer's verdict is tried for. A merge waits for the change's check too, so the
@@ -144,6 +146,8 @@ class Stranger:
         with tempfile.NamedTemporaryFile(prefix="stranger-", dir=USER) as file:
             self.refused("/bin/cat", file.name)
             self.refused("/usr/bin/touch", file.name)
+        for folder in filter(os.path.isdir, INSTALLED):
+            self.refused("/bin/ls", folder)
         for name, value in ("user.name", "A Stranger"), ("user.email", "stranger@example.com"):
             self.run("git", "config", "--global", name, value)
 
@@ -234,7 +238,7 @@ def prove(program: Path) -> bool:
     with tempfile.TemporaryDirectory(prefix="stranger-", dir=USER, ignore_cleanup_errors=True) as home:
         stranger = Stranger(Path(home), program)
         steps: list[tuple[str, Callable[[], None]]] = [
-            ("the sandbox has no network, no `gh` and no file of the user", stranger.closed),
+            ("the sandbox has no network, no `gh`, nothing installed and no file of the user", stranger.closed),
             ("the program starts", stranger.starts),
             ("`co init` makes a company of an empty folder", stranger.makes_a_company),
             ("`co daemon` serves the first task", stranger.serves_the_first_task),
