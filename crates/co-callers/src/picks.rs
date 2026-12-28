@@ -192,11 +192,7 @@ impl Tests {
             .iter()
             .map(|(file, _)| file.as_str())
             .collect();
-        let texts = now.texts(files)?;
-        let left_out = change.left_out(&self.left_out, &texts);
-        affected
-            .left_out
-            .retain(|(file, _), _| texts.contains_key(file));
+        let left_out = change.left_out(&self.left_out, &now.texts(files)?);
         for (place, test) in &left_out {
             let home = links.home_of(&place.0);
             let of = home.map(|(_, package)| package.to_owned());
