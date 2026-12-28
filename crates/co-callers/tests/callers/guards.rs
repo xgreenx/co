@@ -43,7 +43,8 @@ fn looked(before: &[(&str, &str)]) -> Option<Vec<Switched>> {
 
 /// Breaks: any rule of what a guard is. No guard: a modifier that writes or that ends after the function; a check whose
 /// condition moves tokens; a refusal that has an `else` behind it, or no condition before it; a library's modifier whose
-/// check names what the contract may not know; a check in a function that has to set the pointer it gives back.
+/// check names what the contract may not know; a check in a function that has to set the pointer it gives back; a call of a
+/// function that may come back, or of which nothing says that it refuses.
 #[test]
 fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     let projects = switched(&[]);
@@ -65,7 +66,11 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "22 Vault.pay: open",
             "24 Vault.pay: revert Zero()",
             "25 Vault.pay: revert Late(amount)",
-            "39 half: revert()",
+            "31 Vault.early: _late(until)",
+            "33 Vault.close: early",
+            "34 Vault.close: _late(by)",
+            "41 Vault._late: revert Late(by)",
+            "62 half: revert()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
@@ -101,6 +106,34 @@ fn a_switch_stands_right_before_what_refuses() {
 #[test]
 fn a_guard_that_stood_before_gets_no_switch() {
     assert!(switched(&[("src/Vault.sol", VAULT)]).is_empty());
+}
+
+/// Breaks: compare a guard without its condition, or a modifier by its name; ask about one that is only laid out anew, or
+/// about the others of the same words.
+#[test]
+fn a_guard_whose_condition_changed_is_new() {
+    let asked = |stood: &str, stands: &str| {
+        // The tree tells places, so both sides are as long.
+        assert_eq!(stood.len(), stands.len());
+        assert_eq!(VAULT.matches(stands).count(), 1, "{stands}");
+        let projects = switched(&[("src/Vault.sol", &VAULT.replace(stands, stood))]);
+        let finds = projects.iter().flat_map(|one| one.finds(LINT, |_| true));
+        finds.map(|found| found.key).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        asked("amount > 8", "amount > 9"),
+        ["Vault.pay: revert Late(amount)"]
+    );
+    assert_eq!(asked("by > 9", "by > 8"), ["Vault._late: revert Late(by)"]);
+    assert_eq!(
+        asked("by < until", "by > until"),
+        ["Vault.close: _late(by)"]
+    );
+    assert_eq!(
+        asked("spare < until", "spare > until"),
+        ["Vault.open: revert Late(spare)", "Vault.pay: open"]
+    );
+    assert_eq!(asked("(end ==0 )", "(end == 0)"), [""; 0]);
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.

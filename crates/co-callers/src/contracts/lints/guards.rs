@@ -41,7 +41,8 @@ use std::{
 /// switches off guard 1. No test sets it by chance.
 const WORD: u128 = 0x6775_6172_6400_0000;
 
-/// A check that refuses a call: a `revert` below an `if`, a `require`, or a modifier that only checks.
+/// A check that refuses a call: a `revert` below an `if`, or the call of a function there that never comes back; a
+/// `require`; or a modifier that only checks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Guard {
     /// The folder of its project in the repository, which ends in a slash or is empty.
@@ -53,6 +54,9 @@ pub(crate) struct Guard {
     within: String,
     /// How it is written.
     words: String,
+    /// What decides whether it refuses, without spaces: the condition of its `if`, or a modifier's checks. Empty for a
+    /// `require`, whose words hold it.
+    decides: String,
     /// How it is switched off.
     off: Off,
 }
@@ -145,13 +149,16 @@ impl Guard {
     /// changed.
     pub(crate) fn all(project: &Project, units: &BTreeMap<String, Unit>) -> Vec<Guard> {
         let mut modifiers = HashMap::new();
+        let mut refusing = Refusing::default();
         let mut files = HashMap::new();
         for (path, unit) in units {
             files.insert(unit.src.source, path.as_str());
+            refusing.add(&unit.nodes);
             for node in &unit.nodes {
                 let Declared::ContractDefinition(contract) = node else {
                     continue;
                 };
+                refusing.add(&contract.nodes);
                 modifiers.extend(contract.nodes.iter().filter_map(|node| match node {
                     Declared::ModifierDefinition(modifier) => {
                         Some((modifier.id, modifier))
@@ -169,6 +176,7 @@ impl Guard {
                 file: path,
                 text,
                 modifiers: &modifiers,
+                refusing: &refusing,
                 files: &files,
                 project,
                 within: String::new(),
@@ -179,7 +187,7 @@ impl Guard {
         guards
     }
 
-    /// Those of `now` without those that stood `before` in the same function and words.
+    /// Those of `now` without those that stood `before` in the same function and words, and refused by the same condition.
     pub(crate) fn since(now: &[Guard], before: &[Guard]) -> Vec<Guard> {
         let mut stood: HashMap<_, usize> = HashMap::new();
         for guard in before {
@@ -197,9 +205,9 @@ impl Guard {
         new.cloned().collect()
     }
 
-    /// Its file, its function and its words, by which it is the same in another commit.
-    fn known(&self) -> [&str; 3] {
-        [&self.file, &self.within, &self.words]
+    /// Its file, its function, its words and what decides it, by which it is the same in another commit.
+    fn known(&self) -> [&str; 4] {
+        [&self.file, &self.within, &self.words, &self.decides]
     }
 
     /// The files that change for its switch.
@@ -329,15 +337,105 @@ impl Twin {
     }
 }
 
+/// The functions of a project and its libraries, asked which of them refuse every call.
+#[derive(Default)]
+struct Refusing<'t>(HashMap<Id, &'t Function>);
+
+impl<'t> Refusing<'t> {
+    fn add(&mut self, nodes: &'t [Declared]) {
+        self.0.extend(nodes.iter().filter_map(|node| match node {
+            Declared::FunctionDefinition(function) => Some((function.id, function)),
+            _ => None,
+        }));
+    }
+
+    /// Whether what `call` calls never comes back: each way through it ends in a refusal.
+    fn refuses(&self, call: &Call) -> bool {
+        self.ends(call, &mut Vec::new())
+    }
+
+    /// The same, asked from within the functions `asked`: one that only calls itself refuses nothing.
+    fn ends(&self, call: &Call, asked: &mut Vec<Id>) -> bool {
+        if call.expression.kind().calls("revert") {
+            return true;
+        }
+        let called = call
+            .expression
+            .names()
+            .and_then(|id| self.0.get(&id).copied());
+        let Some(Function {
+            id,
+            body: Some(body),
+            ..
+        }) = called
+        else {
+            return false;
+        };
+        if asked.contains(id) {
+            return false;
+        }
+        asked.push(*id);
+        let ends = self.all_end(&body.statements, asked) == Some(true);
+        asked.pop();
+        ends
+    }
+
+    /// Whether `statements` end in a refusal; none where one of them may leave the function in another way.
+    fn all_end(&self, statements: &[Statement], asked: &mut Vec<Id>) -> Option<bool> {
+        for statement in statements {
+            if self.ends_at(statement, asked)? {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
+    /// The same of one.
+    fn ends_at(&self, statement: &Statement, asked: &mut Vec<Id>) -> Option<bool> {
+        match statement {
+            Statement::Revert { .. } => Some(true),
+            Statement::Expression {
+                expression: Expression::FunctionCall(call),
+            } => Some(self.ends(call, asked)),
+            Statement::Expression { .. } | Statement::Declaration { .. } => Some(false),
+            Statement::Block(block) | Statement::UncheckedBlock(block) => {
+                self.all_end(&block.statements, asked)
+            }
+            Statement::If {
+                true_body,
+                false_body,
+                ..
+            } => {
+                let first = self.ends_at(true_body, asked)?;
+                let other = match false_body {
+                    Some(other) => self.ends_at(other, asked)?,
+                    None => false,
+                };
+                Some(first && other)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// How a statement stands below an `if`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Below {
+enum Below<'t> {
     /// Not at all.
     None,
-    /// As one of its branches, or within one.
-    Branch,
-    /// Bare before an `else`, which would belong to a condition put there.
-    BeforeElse,
+    /// As one of the branches that this condition parts, or within one.
+    Branch(&'t str),
+    /// The same, bare before an `else`, which would belong to a condition put there.
+    BeforeElse(&'t str),
+}
+
+impl<'t> Below<'t> {
+    fn condition(self) -> &'t str {
+        match self {
+            Below::None => "",
+            Below::Branch(condition) | Below::BeforeElse(condition) => condition,
+        }
+    }
 }
 
 /// Goes through a file for its guards.
@@ -345,6 +443,7 @@ struct Walk<'t, 'g> {
     file: &'t str,
     text: &'t str,
     modifiers: &'g HashMap<Id, &'t Function>,
+    refusing: &'g Refusing<'t>,
     /// The path of each file, by the number that a place gives.
     files: &'g HashMap<i64, &'t str>,
     project: &'t Project,
@@ -410,7 +509,7 @@ impl<'t> Walk<'t, '_> {
             .peekable();
         let is_guard = checks.peek().is_some()
             && checks
-                .all(|check| check.only_checks() && (!foreign || check.only_calls()));
+                .all(|check| self.only_checks(check) && (!foreign || check.only_calls()));
         let Some(twin) = Twin::of(text, whole).filter(|_| is_guard) else {
             return;
         };
@@ -420,46 +519,51 @@ impl<'t> Walk<'t, '_> {
         };
         let into = format!("{}{into}", self.project.folder);
         let Place { start, length, .. } = named.modifier_name.src;
+        let decides = twin.checks.clone();
         let off = Off::Modifier {
             named: start + length,
             twin,
             into: (into, stands.start + stands.length - brace),
         };
-        self.add(start, &modifier.name, off);
+        self.add(start, &modifier.name, &decides, off);
     }
 
-    fn all(&mut self, statements: &'t [Statement], below: Below) {
+    fn all(&mut self, statements: &'t [Statement], below: Below<'t>) {
         for statement in statements {
             self.statement(statement, below);
         }
     }
 
-    fn statement(&mut self, statement: &'t Statement, below: Below) {
+    fn statement(&mut self, statement: &'t Statement, below: Below<'t>) {
         match statement {
             Statement::Block(block) | Statement::UncheckedBlock(block) => {
                 let below = match below {
-                    Below::None => Below::None,
-                    Below::Branch | Below::BeforeElse => Below::Branch,
+                    Below::BeforeElse(condition) => Below::Branch(condition),
+                    Below::None | Below::Branch(_) => below,
                 };
                 self.all(&block.statements, below);
             }
             Statement::If {
+                condition,
                 true_body,
                 false_body,
                 ..
             } => {
+                let stands = condition.place().and_then(|place| {
+                    self.text.get(place.start..place.start + place.length)
+                });
+                let condition = stands.unwrap_or_default();
+                let last = match below {
+                    Below::BeforeElse(_) => Below::BeforeElse(condition),
+                    _ => Below::Branch(condition),
+                };
                 let first = match false_body {
-                    Some(_) => Below::BeforeElse,
-                    None if below == Below::BeforeElse => below,
-                    None => Below::Branch,
+                    Some(_) => Below::BeforeElse(condition),
+                    None => last,
                 };
                 self.statement(true_body, first);
                 if let Some(other) = false_body {
-                    let other_is = match below {
-                        Below::BeforeElse => below,
-                        _ => Below::Branch,
-                    };
-                    self.statement(other, other_is);
+                    self.statement(other, last);
                 }
             }
             Statement::For { body, .. }
@@ -472,44 +576,63 @@ impl<'t> Walk<'t, '_> {
             }
             Statement::Revert {
                 error_call: Expression::FunctionCall(call),
-            } if below == Below::Branch => {
+            } if matches!(below, Below::Branch(_)) => {
                 let before = self.text.get(..call.src.start).unwrap_or_default();
                 if let Some(before) = before.trim_end().strip_suffix("revert") {
-                    self.call(before.len(), call);
+                    self.call(before.len(), call, below);
                 }
             }
             Statement::Expression {
                 expression: Expression::FunctionCall(call),
             } => {
                 let kind = call.expression.kind();
-                let guards = match below {
-                    Below::BeforeElse => false,
-                    Below::Branch if kind.calls("revert") => true,
-                    // What its condition changes has to happen while it is off too.
-                    _ => {
-                        kind.calls("require")
-                            && call.arguments.first().is_some_and(Expression::only_reads)
+                let start = call.src.start;
+                match below {
+                    Below::BeforeElse(_) => {}
+                    Below::Branch(_) if self.refusing.refuses(call) => {
+                        self.call(start, call, below);
                     }
-                };
-                if guards {
-                    self.call(call.src.start, call);
+                    // What its condition changes has to happen while it is off too.
+                    _ if kind.calls("require")
+                        && call.arguments.first().is_some_and(Expression::only_reads) =>
+                    {
+                        self.call(start, call, Below::None);
+                    }
+                    _ => {}
                 }
             }
             _ => {}
         }
     }
 
+    /// Whether `statement` refuses the call or does nothing.
+    fn only_checks(&self, statement: &Statement) -> bool {
+        match statement {
+            Statement::If {
+                condition,
+                true_body,
+                false_body: None,
+                ..
+            } => {
+                let ends = self.refusing.ends_at(true_body, &mut Vec::new());
+                condition.only_reads() && (true_body.reverts() || ends == Some(true))
+            }
+            Statement::Expression { expression } => expression.only_reads(),
+            _ => false,
+        }
+    }
+
     /// The guard that begins at `start` and ends with `call`.
-    fn call(&mut self, start: usize, call: &Call) {
+    fn call(&mut self, start: usize, call: &Call, below: Below<'_>) {
         let words = self
             .text
             .get(start..call.src.start + call.src.length)
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.add(start, &words, Off::Statement(start));
+        self.add(start, &words, below.condition(), Off::Statement(start));
     }
 
-    fn add(&mut self, start: usize, words: &str, off: Off) {
+    fn add(&mut self, start: usize, words: &str, decides: &str, off: Off) {
         let before = self.text.get(..start).unwrap_or_default();
         let folder = &self.project.folder;
         self.guards.push(Guard {
@@ -518,6 +641,7 @@ impl<'t> Walk<'t, '_> {
             line: u32::try_from(before.matches('\n').count() + 1).unwrap_or(u32::MAX),
             within: self.within.clone(),
             words: words.to_owned(),
+            decides: decides.split_whitespace().collect(),
             off,
         });
     }
@@ -532,20 +656,6 @@ impl Statement {
             Statement::Expression { expression: Expression::FunctionCall(call) }
                 if is_name(&call.expression) && call.arguments.iter().all(is_name)
         )
-    }
-
-    /// Whether it refuses the call or does nothing.
-    fn only_checks(&self) -> bool {
-        match self {
-            Statement::If {
-                condition,
-                true_body,
-                false_body: None,
-                ..
-            } => condition.only_reads() && true_body.reverts(),
-            Statement::Expression { expression } => expression.only_reads(),
-            _ => false,
-        }
     }
 }
 
@@ -562,6 +672,7 @@ impl Expression {
             Expression::UnaryOperation {
                 operator,
                 sub_expression,
+                ..
             } => {
                 !matches!(operator.as_str(), "++" | "--" | "delete")
                     && sub_expression.only_reads()
@@ -570,6 +681,7 @@ impl Expression {
                 condition,
                 true_expression,
                 false_expression,
+                ..
             } => [condition, true_expression, false_expression]
                 .iter()
                 .all(|part| part.only_reads()),

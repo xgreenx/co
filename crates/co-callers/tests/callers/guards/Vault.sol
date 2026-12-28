@@ -27,6 +27,29 @@ contract Vault is Own {
         if (amount == 7) revert Zero(); else until++;
         revert Zero();
     }
+
+    modifier early() { if (until > 7) _late(until); _; }
+
+    function close(uint256 by) external early {
+        if (by > until) _late(by);
+        if (by == 1) _may(by);
+        if (by == 2) _again(by);
+        until = by;
+    }
+
+    function _late(uint256 by) private pure {
+        if (by > 8) revert Late(by);
+        _zero();
+    }
+
+    function _zero() private pure { revert Zero(); }
+
+    function _may(uint256 by) private pure {
+        if (by > 5) return;
+        revert Late(by);
+    }
+
+    function _again(uint256 by) private pure { _again(by); }
 }
 
 struct Kept { uint256 sum; }
