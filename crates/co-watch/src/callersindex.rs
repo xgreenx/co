@@ -584,7 +584,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         }
         let mut tried = BTreeSet::new();
         kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, now));
-        kept = kept.and(self.build_pointed(now));
+        kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, now));
         let mut followed: Vec<_> = repos.iter().cloned().collect();
         if !followed.is_empty() {
             turns.lines.cut_mains.keep_only(&followed);
@@ -599,7 +599,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             kept = kept.and(self.keep(&repo, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
             kept = kept.and(self.build_ours((&mut turns, &mut tried), &named, now));
-            kept = kept.and(self.build_pointed(now));
+            kept = kept.and(self.build_pointed((&mut turns, &mut tried), &named, now));
         }
         kept.and(self.build_stranger_s(&repos, now))
             .map(|()| Vec::new())
@@ -810,11 +810,16 @@ impl<G: GitHub> CallersIndex<G> {
             .and(turns.save().map_err(CallersIndexError::from))
     }
 
-    /// Builds each change that a command handed over: whoever typed it waits, so no run of the queue goes first. One that
-    /// fails keeps none of the others back.
-    fn build_pointed(&self, now: Timestamp) -> Result<(), CallersIndexError> {
+    /// Builds each change that a command handed over: whoever typed it waits, so no run of the queue goes first. A request of
+    /// ours that came meanwhile waits for one of them alone. One that fails keeps none of the others back.
+    fn build_pointed(
+        &self,
+        (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
+        named: &Named,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
-        for pointed in Pointed::all(&self.members)? {
+        for pointed in Pointed::all(&self.members, now)? {
             let built = self.build_one_pointed(&pointed, now).or_else(|error| {
                 let (repo, head) = (&pointed.repo, &pointed.head);
                 tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");
@@ -836,6 +841,7 @@ impl<G: GitHub> CallersIndex<G> {
             self.heard.ends.ended.notify_all();
             kept = kept.and(built.map_err(Into::into));
             kept = kept.and(gone.map_err(Into::into));
+            kept = kept.and(self.build_ours((&mut *turns, &mut *tried), named, now));
         }
         kept
     }

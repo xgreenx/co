@@ -422,6 +422,38 @@ impl Shelf {
         Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
     }
 
+    /// Whether another build tells no more of what `asked` brings: its head has an index, and so has the commit that it is
+    /// compared with or one before, or that gives none at `now`.
+    pub fn compares(
+        &self,
+        asked: &Asked<'_>,
+        now: Timestamp,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, ShelfError> {
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        if !shelf.holds(&asked.head)? {
+            return Ok(false);
+        }
+        let bases = shelf.bases();
+        Ok(!bases.is_due(&asked.base, None, now)?
+            || bases
+                .last_indexed(asked.clone, &asked.base, runner)?
+                .is_some())
+    }
+
+    /// Why the head of `asked` was not read, where it touches no code since another commit than the asked one.
+    pub fn passed_over(&self, asked: &Asked<'_>) -> Result<Option<String>, ShelfError> {
+        let note = self.note(&asked.head)?;
+        let note = note.filter(|note| note.is_untouched_since_another(Some(&asked.base)));
+        Ok(note.and_then(|note| note.base).map(|by| {
+            format!(
+                "it is not read, since it changes no code since {}, which it was compared with: ask in a clone of it, where a \
+                 change from another commit is read too",
+                by.short_sha()
+            )
+        }))
+    }
+
     /// Whether the index of `commit`, compared with `base`, may still come: nobody read it yet, or what stood in the way may
     /// pass.
     pub fn waits(&self, commit: &Sha, base: Option<&Sha>) -> Result<bool, ShelfError> {
@@ -823,18 +855,10 @@ impl Shelf {
         };
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(head) = shelf.read(&asked.head)? else {
-            let note = self.note(&asked.head)?;
-            if let Some(Note { base: Some(by), .. }) = note
-                .as_ref()
-                .filter(|note| note.is_untouched_since_another(Some(&asked.base)))
-            {
-                return Ok(not(format!(
-                    "it is not read, since it changes no code since {}, which it was compared with: ask in a clone of it, where a \
-                     change from another commit is read too",
-                    by.short_sha()
-                )));
+            if let Some(why) = self.passed_over(asked)? {
+                return Ok(not(why));
             }
-            let reading = note.map(|note| note.reading);
+            let reading = self.note(&asked.head)?.map(|note| note.reading);
             let why = match reading {
                 Some(Reading::Index { .. }) => return Ok(Brought::NotYet),
                 Some(Reading::None(why @ NoIndex::NotNow { .. })) => {
@@ -853,13 +877,18 @@ impl Shelf {
             });
         };
         let bases = shelf.bases();
+        let mut never = None;
         let base = match bases.read(&asked.base)? {
             None => {
-                let why = bases.note(&asked.base)?.map(|note| note.reading);
-                if let Some(Reading::None(why @ NoIndex::NotNow { .. })) = why {
+                let reading = bases.note(&asked.base)?.map(|note| note.reading);
+                if let Some(Reading::None(why)) = reading {
+                    let passes = matches!(why, NoIndex::NotNow { .. });
                     let why = why.into_why();
                     let why = format!("the commit where the branch began: {why}");
-                    return Ok(Brought::Again(why));
+                    if passes {
+                        return Ok(Brought::Again(why));
+                    }
+                    never = Some(why);
                 }
                 bases.before(asked, runner)?
             }
@@ -867,9 +896,10 @@ impl Shelf {
         };
         let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
         let Some((mut finds, base)) = brought else {
-            return Ok(match shelf.is_own() {
-                true => not(NO_BASE.to_owned()),
-                false => Brought::NotYet,
+            return Ok(match never {
+                Some(why) => not(why),
+                None if shelf.is_own() => not(NO_BASE.to_owned()),
+                None => Brought::NotYet,
             });
         };
         // An older base has the calls that others took out since.

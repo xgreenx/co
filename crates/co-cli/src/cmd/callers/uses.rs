@@ -31,11 +31,7 @@ use co_github::{
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
-use super::followed::{
-    Answered,
-    Change,
-    Makers,
-};
+use super::followed::Change;
 use crate::{
     Context,
     cmd::daemon::copies::{
@@ -116,15 +112,11 @@ impl UsesArgs {
     pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
         let here = &followed.here;
-        let indexed = followed.told(Makers::Daemon, ctx, |shelf| {
-            Ok(shelf.holds(&followed.head)?.then(|| shelf.clone()))
-        });
-        let shelf = match indexed {
-            Ok(Answered::Now(shelf)) => shelf,
-            Ok(Answered::Waits(_)) => followed.knowing()?.clone(),
+        let shelf = match followed.compared(ctx) {
+            Ok((shelf, _)) => shelf,
             Err(error) => {
                 tracing::warn!(%error, "co callers: the names are read without an index");
-                followed.knowing()?.clone()
+                followed.knowing(&followed.head)?.clone()
             }
         };
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());

@@ -25,7 +25,7 @@ use super::{
     followed::{
         Answered,
         Change,
-        Makers,
+        Needs,
     },
 };
 use crate::Context;
@@ -92,17 +92,14 @@ impl TracesArgs {
 
     fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
-        let traces = followed.told(Makers::Anybody, ctx, |shelf| {
-            match shelf.traces(&followed.asked(), &System::default())? {
-                None => followed.lacks(),
-                traces => Ok(traces),
-            }
+        let traces = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(shelf.traces(&followed.asked(), &System::default())?)
         })?;
         match traces {
             Answered::Now(traces) => Ok(traces),
             Answered::Waits(waits) => {
                 let again = format!("co callers traces {}", self.of);
-                Err(followed.no_index(waits, &again)?)
+                Err(followed.no_index(&waits, &again)?)
             }
         }
     }

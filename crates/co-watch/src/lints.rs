@@ -251,7 +251,7 @@ impl Linter {
                 };
                 let shelf = Shelf::of(&self.state, repo);
                 Linter::by_compiler(
-                    (&shelf, &rules, built),
+                    (&shelf, &rules, &built),
                     &asked,
                     &touched,
                     &mut linted,
@@ -280,7 +280,7 @@ impl Linter {
     /// indexes on `shelf` tell. While its head waits for its build they have not looked. A change of files that no compiler
     /// reads brings nothing.
     pub fn by_compiler(
-        (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
+        (shelf, rules, built): (&Shelf, &LintRules, &HeadBuild),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
@@ -318,6 +318,9 @@ impl Linter {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
+                HeadBuild::Not(why) => {
+                    Gap::Tool(format!("the compiler's lints did not look: {why}"))
+                }
             },
             Ok(Brought::Not {
                 why,
@@ -458,7 +461,7 @@ impl Route for LintRoute {
 }
 
 /// When a head without an index is built.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HeadBuild {
     /// Within minutes: it is one of ours.
     Soon,
@@ -466,6 +469,8 @@ pub enum HeadBuild {
     Last,
     /// Never, as far as whoever asks waits for it.
     Never,
+    /// Not by itself, for this reason, in one sentence.
+    Not(String),
 }
 
 /// Answers [`LintRoute`].

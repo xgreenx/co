@@ -13,6 +13,13 @@ use std::{
         PathBuf,
     },
     process::Command,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
 };
 
 use co_callers::{
@@ -301,6 +308,11 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
         (false, Pointing::Soon),
     ];
     let handed = pack.clone();
+    // The tests are told by the commit that the change starts from alone.
+    let start = Pointed {
+        head: pointed.base.clone(),
+        ..pointed.clone()
+    };
     let tasks = world.folder.path().join("tasks");
     StandIn {
         home: world.folder.path(),
@@ -308,7 +320,7 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     }
     .serve(move |asked: Request<PointAsk>| {
         assert_eq!(asked.route, PointRoute::NAME);
-        if asked.ask.pointed != pointed {
+        if ![&pointed, &start].contains(&&asked.ask.pointed) {
             return Answer::refused("another change");
         }
         if handed.exists() {
@@ -359,8 +371,7 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
 }
 
 /// Breaks: want a pull request of the change; tell what stood there before it; pass over what the compiler's lints did not look
-/// at; call a change without code one
-/// without finds; or say that they found nothing where none is on.
+/// at, or have it wait for a daemon that does not run, or ask in a clone where it is asked in one; call a change without code one without finds; or say that they found nothing where none is on.
 #[test]
 fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let mut world = World::new()?;
@@ -384,7 +395,14 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     assert_eq!(found.code, Some(0), "{found}");
     assert!(found.stdout.contains("- small.ts:1: `f`"), "{found}");
     assert!(!found.stdout.contains("- large.ts:1"), "{found}");
-    assert!(found.stdout.contains("have not looked yet"), "{found}");
+    assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
+    assert!(!found.stdout.contains("a minute or two"), "{found}");
+    let other = "a".repeat(40).parse()?;
+    let untouched = NoIndex::Never(Why::Untouched);
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
+    shelf.keep_none(&head.parse()?, Some(&other), untouched)?;
+    let found = world.co(&["lints", "--since", &base])?;
+    assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
 
     fs::write(clone.join("notes.txt"), "a note\n")?;
     clone.commit_all("a note");
@@ -420,10 +438,101 @@ fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     Ok(())
 }
 
-/// Break: have a change without code wait for its turn to be built, behind the builds of others.
+/// Breaks: count an index of the last commit for the answer from every commit; hand over again what was built; wait for a
+/// build that goes on no more, or say no word of a daemon's that has not begun; or keep to itself why a build gave none.
+#[test]
+fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let clone = world.folder.path().join("station");
+    let grown = |name: &str| -> Outcome<String> {
+        fs::write(clone.join(format!("src/{name}.rs")), "fn f(_: &Row) {}\n")?;
+        Ok(clone.commit_all(name))
+    };
+    let later = grown("one")?;
+    grown("two")?;
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    let members = Home::at(world.folder.path())
+        .members_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
+    let pointed = members.join("pointed/acme/station");
+    let builds = Arc::new(AtomicUsize::new(0));
+    let (built, base, asks) = (shelf.clone(), world.base.clone(), pointed);
+    let first = later.clone();
+    let count = Arc::clone(&builds);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(move |asked: Request<PointAsk>| {
+        let Pointed { base: from, head, .. } = &asked.ask.pointed;
+        let pack = asks.join(format!("{from}-{head}.pack"));
+        if !asked.ask.waits || !pack.exists() {
+            return Answer::of(&Pointing::Rests);
+        }
+        fs::remove_file(&pack).expect("taken");
+        count.fetch_add(1, Ordering::Relaxed);
+        for commit in [from, head] {
+            let holds = match commit.as_str() {
+                commit if commit == base => &[][..],
+                commit if commit == first => &["one"],
+                _ => &["one", "two"],
+            };
+            let finds: Vec<String> = holds.iter().map(|name| {
+                format!(r#"{{"file":"src/{name}.rs","line":1,"lint":"free-function","key":"{name}","says":"fn {name}"}}"#)
+            })
+            .collect();
+            let index = format!(
+                r#"{{"commit":"{commit}","items":[],"files":null,"lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
+                finds.join(",")
+            );
+            let index = Index::read(index.as_bytes()).expect("an index");
+            built.keep(&index, None).expect("kept");
+        }
+        Answer::of(&Pointing::Rests)
+    });
+    let lints = |since: &str| -> Outcome<[bool; 2]> {
+        let told = world.co(&["lints", "--since", since])?;
+        assert_eq!(told.code, Some(0), "{told}");
+        Ok(["src/one.rs:1", "src/two.rs:1"].map(|at| told.stdout.contains(at)))
+    };
+    assert_eq!(lints(&later)?, [false, true]);
+    assert_eq!(lints(&world.base)?, [true, true]);
+    assert_eq!(lints(&later)?, [false, true]);
+    assert_eq!(builds.load(Ordering::Relaxed), 2);
+
+    let none = world.co(&["tests"])?;
+    assert!(none.stderr.contains("its build gave none"), "{none}");
+    let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
+    shelf.keep_none(&world.base.parse()?, None, never.clone())?;
+    let none = world.co(&["tests"])?;
+    let said = "has a list of its tests: error: no `Rail`\n";
+    assert!(none.stderr.contains(said), "{none}");
+    let gap = world.co(&["lints"])?;
+    assert!(gap.stdout.contains("began: error: no `Rail`"), "{gap}");
+    let three = grown("three")?;
+    shelf.keep_none(&three.parse()?, None, never)?;
+    let gap = world.co(&["lints"])?;
+    assert!(
+        gap.stdout.contains("did not look: error: no `Rail`"),
+        "{gap}"
+    );
+    Ok(())
+}
+
+/// Breaks: have a change without code wait for its turn to be built, behind the builds of others; hand it over from one
+/// command; or keep the tests from it, which may read a text.
 #[test]
 fn a_change_without_code_is_told_so_before_anything_is_built() -> Outcome {
     let world = World::new()?;
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(|_: Request<PointAsk>| Answer::of(&Pointing::Rests));
     let clone = world.folder.path().join("station");
     fs::write(clone.join("README.md"), "A station.\n")?;
     let head = clone.commit_all("a text");
@@ -441,6 +550,15 @@ fn a_change_without_code_is_told_so_before_anything_is_built() -> Outcome {
         let said = "co: co callers: the change touches no code that can be read here\n";
         assert_eq!(told.stderr, said, "{told}");
     }
+    let uses = world.co(&["uses"])?;
+    assert_eq!((uses.code, &*uses.stderr), (Some(0), ""), "{uses}");
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let pointed = members.join("pointed/acme/station");
+    assert!(!pointed.exists(), "nothing is handed over");
+    world.co(&["tests"])?;
+    let start = pointed.join(format!("{0}-{0}.pack", world.base));
+    assert!(start.exists(), "a test may read the text");
     Ok(())
 }
 

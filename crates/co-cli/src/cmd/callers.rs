@@ -101,7 +101,7 @@ mod uses;
 use followed::{
     Answered,
     Change,
-    Makers,
+    Needs,
 };
 use lints::LintsArgs;
 use tests::TestsArgs;
@@ -405,17 +405,19 @@ impl Ancestry for Here {
 impl OfArgs {
     fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
-        let reaches = followed.told(Makers::Anybody, ctx, |shelf| {
-            match shelf.reaches(&followed.asked(), &System::default())? {
-                Answer::Reaches(reaches) => Ok(Some(reaches)),
-                Answer::NoIndex { .. } => followed.lacks(),
-            }
+        let reaches = followed.told(Needs::Calls, ctx, |shelf| {
+            Ok(
+                match shelf.reaches(&followed.asked(), &System::default())? {
+                    Answer::Reaches(reaches) => Some(reaches),
+                    Answer::NoIndex { .. } => None,
+                },
+            )
         })?;
         let reaches = match reaches {
             Answered::Now(reaches) => reaches,
             Answered::Waits(waits) => {
                 let again = format!("co callers of {}", self.of);
-                return Err(followed.no_index(waits, &again)?);
+                return Err(followed.no_index(&waits, &again)?);
             }
         };
         Named {

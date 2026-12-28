@@ -212,7 +212,7 @@ impl Sought<'_> {
         let mut linted = Linter::read((rules, &reader), clone, (base, head), sides)
             .map_err(|error| error.to_string())?;
         Linter::by_compiler(
-            (shelf, rules, built),
+            (shelf, rules, &built),
             &self.asked,
             &self.touched,
             &mut linted,

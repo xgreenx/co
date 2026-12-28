@@ -1,7 +1,10 @@
 //! What a command points at in a clone: it is handed over whole, built as other people's code, and answered by itself.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        File,
+    },
     os::unix::fs::symlink,
     path::PathBuf,
     slice,
@@ -33,6 +36,7 @@ use co_watch::{
         KeepsNothing,
         Pace,
         Place,
+        UnderReview,
     },
     duty::Duty as _,
     pointed::{
@@ -42,8 +46,10 @@ use co_watch::{
         Pointing,
     },
 };
+use jiff::Timestamp;
 
 use crate::callersindex::{
+    Comes,
     Desk,
     Open,
 };
@@ -211,6 +217,68 @@ fn a_file_that_is_no_pack_of_its_commits_is_refused_alone() {
     assert_eq!(clone.holds(&alone.head), [true, false]);
 }
 
+/// Breaks: leave what a killed command packed; take away what one still packs; or take away what no command laid there.
+#[test]
+fn what_a_killed_command_packed_goes_once_no_packing_is_as_old() {
+    let clone = Clone::new();
+    clone.hands_over(&clone.pointed);
+    let folder = clone.members().join("pointed/far/away");
+    let [laid, other] = ["laid-Xy12", "notes"].map(|name| folder.join(name));
+    for made in [&laid, &other] {
+        fs::create_dir(made).expect("a folder");
+        fs::write(made.join("tmp_pack_1"), "half").expect("written");
+        let made = File::open(made).expect("the folder");
+        made.set_modified(Desk::at(0).into()).expect("its time");
+    }
+    let stands = |minutes| {
+        let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        [&laid, &other].map(|made| made.exists())
+    };
+    assert_eq!(stands(9), [true, true]);
+    assert_eq!(stands(10), [false, true]);
+    assert_eq!(clone.holds(&clone.pointed.head), [true, false]);
+}
+
+/// Break: build all that was handed over before a request of ours is looked for again.
+#[test]
+fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() {
+    let clone = Clone::new();
+    let next = Pointed {
+        head: Desk::head(&clone.path, 3),
+        ..clone.pointed.clone()
+    };
+    for pointed in [&clone.pointed, &next] {
+        clone.hands_over(pointed);
+    }
+    let [first, second] = {
+        let mut heads = [&clone.pointed.head, &next.head];
+        heads.sort();
+        heads
+    };
+    let (origin, main) = clone.desk.main_of("p/q");
+    let comes = UnderReview {
+        pr: "https://github.com/p/q/pull/7".parse().expect("a request"),
+        ..clone.desk.request(&Desk::head(&origin, 2))
+    };
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..comes.clone()
+    };
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Comes {
+        open: Open(vec![theirs, comes.clone()]),
+        compiler: clone.desk.compiler.clone(),
+    });
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let asked = clone.desk.compiler.asked();
+    let commits: Vec<&str> = asked.iter().map(|(_, commit)| &**commit).collect();
+    let made = [&clone.pointed.base, first, &main, &comes.head, second];
+    assert_eq!(commits, made.map(Sha::as_str));
+}
+
 /// Breaks: have a head built twice that the daemon builds by itself; wait for one that it read and passed over; hold a thread for
 /// each of any number of commands; say that a change was built that was not handed over; or
 /// keep whoever waits past the end of the build.
@@ -240,15 +308,21 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let stands = || of_request.serve(ask(true)).expect("an answer");
     assert_eq!(stands(), Pointing::Soon);
     let another = Desk::commit("c");
-    for (by, stands_so) in [
-        (&another, Pointing::Soon),
-        (&clone.pointed.base, Pointing::Rests),
+    let tried = |again| NoIndex::NotNow {
+        why: "no room".to_owned(),
+        again,
+    };
+    let base = &clone.pointed.base;
+    for (by, gave, stands_so) in [
+        (&another, NoIndex::Never(Why::Untouched), Pointing::Rests),
+        (base, NoIndex::Never(Why::Untouched), Pointing::Rests),
+        (base, tried(Timestamp::MAX), Pointing::Rests),
+        (base, tried(Desk::at(0)), Pointing::Soon),
     ] {
-        let untouched = NoIndex::Never(Why::Untouched);
         clone.shelves()[1]
-            .keep_none(&clone.pointed.head, Some(by), untouched)
+            .keep_none(&clone.pointed.head, Some(by), gave.clone())
             .expect("kept");
-        assert_eq!(stands(), stands_so, "{by}");
+        assert_eq!(stands(), stands_so, "{gave:?} since {by}");
     }
     let crowded = served(Vec::new(), 16);
     let served = served(Vec::new(), 0);

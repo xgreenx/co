@@ -11,6 +11,7 @@ use std::{
 
 use co_callers::{
     Asked,
+    Readers,
     Shelf,
     Why,
 };
@@ -55,14 +56,6 @@ use crate::{
         doers::FetchesAs as _,
     },
 };
-
-/// Why the head of an open request of ours has no index that nobody tried to build.
-const NOT_YET: &str = "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too";
-/// Why a commit has none whose build goes on, or waits for the one before it.
-const UNDER_WAY: &str = "the daemon builds it now, which takes minutes";
-/// Why one has none where nobody builds it.
-const NO_DAEMON: &str =
-    "it is not built: the daemon builds it, and none runs. `co daemon` starts one";
 
 /// A change as a reader names it.
 #[derive(Clone, Debug)]
@@ -131,21 +124,52 @@ pub(crate) struct Followed {
     at_hand: Option<AtHand>,
 }
 
-/// What a change is asked of, the daemon's first.
+/// What is asked of a change, and which indexes tell it, the daemon's first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Makers {
-    /// The daemon's indexes alone.
-    Daemon,
-    /// Those that this session made too.
-    Anybody,
+pub(crate) enum Needs {
+    /// The calls that lead to what it changes: the index of its last commit, one that this session made too.
+    Calls,
+    /// What it brings: the daemon's indexes of its last commit and of the one that it starts from.
+    Brings,
+    /// The tests that it can affect: the list of the commit that it starts from, one that this session made too. A change
+    /// without code has some.
+    Tests,
 }
 
 /// What the indexes tell of a change.
 pub(crate) enum Answered<T> {
     /// This.
     Now(T),
-    /// Nothing before its build: why there is none yet.
-    Waits(&'static str),
+    /// Nothing, for this reason.
+    Waits(Waits),
+}
+
+/// Why the indexes do not tell of a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Waits {
+    /// Its last commit is the head of an open request, whose build the daemon begins by itself.
+    Soon,
+    /// Its build goes on, or waits for the one before it.
+    UnderWay,
+    /// No build tells more of it: why.
+    Ended(Why),
+    /// It would be built, and no daemon runs.
+    NoDaemon,
+}
+
+impl fmt::Display for Waits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Waits::Soon => f.write_str(
+                "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too",
+            ),
+            Waits::UnderWay => f.write_str("the daemon builds it now, which takes minutes"),
+            Waits::Ended(why) => why.fmt(f),
+            Waits::NoDaemon => f.write_str(
+                "it is not built: the daemon builds it, and none runs. `co daemon` starts one",
+            ),
+        }
+    }
 }
 
 impl Company<'_> {
@@ -279,59 +303,116 @@ impl Followed {
         }
     }
 
-    /// What `answer` finds on the first of the shelves `by` which it is asked. Where none has it, a change in the reader's
-    /// clone is handed to the daemon, whose build answers.
+    /// What `answer` finds on the first of the shelves that tell what it `needs`. Where none has it, a change in the reader's
+    /// clone is handed to the daemon, whose build answers, unless git finds no code in it.
     pub(crate) fn told<T>(
         &self,
-        by: Makers,
+        needs: Needs,
         ctx: &Context<'_>,
         answer: impl Fn(&Shelf) -> Result<Option<T>, Refusal>,
     ) -> Result<Answered<T>, Refusal> {
-        let own = self.own.iter().filter(|_| by == Makers::Anybody);
-        let shelves: Vec<&Shelf> = [&self.daemon, &self.pointed]
-            .into_iter()
-            .chain(own)
-            .collect();
-        for shelf in &shelves {
+        let own = self.own.iter().filter(|_| needs != Needs::Brings);
+        let shelves = [&self.daemon, &self.pointed].into_iter().chain(own);
+        for shelf in shelves {
             if let Some(answer) = answer(shelf)? {
                 return Ok(Answered::Now(answer));
             }
         }
-        if self.at_hand.is_some() || self.is_settled()? {
-            return Ok(Answered::Waits(NOT_YET));
+        if needs != Needs::Tests
+            && let Some(why) = self.no_code()?
+        {
+            return Ok(Answered::Waits(Waits::Ended(why)));
+        }
+        let asked = match needs {
+            Needs::Calls | Needs::Brings => self.asked(),
+            Needs::Tests => Asked {
+                head: self.base.clone(),
+                ..self.asked()
+            },
+        };
+        if self.at_hand.is_some() || self.is_settled(&asked)? {
+            let why = self.none_of(&asked)?;
+            return Ok(Answered::Waits(why.map_or(Waits::Soon, Waits::Ended)));
         }
         let pointed = Pointed {
             repo: self.here.repo.clone(),
-            base: self.base.clone(),
-            head: self.head.clone(),
+            base: asked.base.clone(),
+            head: asked.head.clone(),
         };
-        let waits = match ctx.company.point(pointed, &self.here.clone, true)? {
+        let waits = match ctx.company.point(pointed, asked.clone, true)? {
             Some(Pointing::Rests) => match answer(&self.pointed)? {
                 Some(answer) => return Ok(Answered::Now(answer)),
-                None => NOT_YET,
+                None => Waits::Ended(self.ended(&asked)?),
             },
-            Some(Pointing::Soon) => NOT_YET,
-            Some(Pointing::UnderWay) => UNDER_WAY,
-            None => NO_DAEMON,
+            Some(Pointing::Soon) => Waits::Soon,
+            Some(Pointing::UnderWay) => Waits::UnderWay,
+            None => Waits::NoDaemon,
         };
         Ok(Answered::Waits(waits))
     }
 
-    /// None, for a shelf without an index of the last commit; a refusal where the change touches no code: no build tells
-    /// more of it.
-    pub(crate) fn lacks<T>(&self) -> Result<Option<T>, Refusal> {
-        match self
-            .knowing()?
-            .why_none(&self.asked(), &System::default())?
-        {
-            Some(why @ Why::Untouched) => Err(Refusal::new(format!("co callers: {why}"))),
-            _ => Ok(None),
+    /// The shelf that says most of what it brings, and why another build could tell more; none where that shelf tells it all.
+    pub(crate) fn compared(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<(Shelf, Option<Waits>), Refusal> {
+        let asked = self.asked();
+        let compared = self.told(Needs::Brings, ctx, |shelf| {
+            let compares =
+                shelf.compares(&asked, Timestamp::now(), &System::default())?;
+            Ok(compares.then(|| shelf.clone()))
+        })?;
+        let waits = match compared {
+            Answered::Now(shelf) => return Ok((shelf, None)),
+            Answered::Waits(waits) => waits,
+        };
+        // In a clone the build of its own answers, not the word on a request that it was the head of.
+        let is_of_request =
+            self.at_hand.is_some() || self.daemon.passed_over(&asked)?.is_none();
+        let shelf = match is_of_request {
+            true => self.knowing(&self.head)?,
+            false => &self.pointed,
+        };
+        Ok((shelf.clone(), Some(waits)))
+    }
+
+    /// Why no build tells of it, where git finds no code in what it changes.
+    fn no_code(&self) -> Result<Option<Why>, Refusal> {
+        let ends = (&self.base, &self.head);
+        match Readers::any_reads(&self.here.clone, ends, &System::default()) {
+            Ok(false) => {
+                let why = self.knowing(&self.head)?.why(&self.head)?;
+                Ok(Some(why.unwrap_or(Why::Untouched)))
+            }
+            // What git cannot tell a build does.
+            Ok(true) | Err(_) => Ok(None),
         }
     }
 
-    /// Those of the daemon's indexes that say most of the last commit.
-    pub(crate) fn knowing(&self) -> Result<&Shelf, Refusal> {
-        let pointed = self.pointed.note(&self.head)?;
+    /// Why the last commit of `asked` has no index; none where nobody read it yet.
+    fn none_of(&self, asked: &Asked<'_>) -> Result<Option<Why>, Refusal> {
+        let shelf = self.knowing(&asked.head)?;
+        Ok(match shelf.passed_over(asked)? {
+            Some(why) => Some(Why::Hindered(why)),
+            None => shelf.why(&asked.head)?,
+        })
+    }
+
+    /// Why the build of `asked` ended without an answer: what its last commit gave, else the one that it starts from.
+    fn ended(&self, asked: &Asked<'_>) -> Result<Why, Refusal> {
+        if let Some(why) = self.none_of(asked)? {
+            return Ok(why);
+        }
+        let why = self.knowing(&asked.base)?.why(&asked.base)?;
+        Ok(Why::Hindered(match why {
+            Some(why) => format!("the commit that it starts from: {why}"),
+            None => "its build gave none".to_owned(),
+        }))
+    }
+
+    /// Those of the daemon's indexes that say most of `commit`.
+    pub(crate) fn knowing(&self, commit: &Sha) -> Result<&Shelf, Refusal> {
+        let pointed = self.pointed.note(commit)?;
         Ok(if pointed.is_some() {
             &self.pointed
         } else {
@@ -339,26 +420,29 @@ impl Followed {
         })
     }
 
-    /// Whether the daemon read the last commit as a request's, compared with the same base, and has no index of it: another
-    /// try comes by itself, or gives none.
-    fn is_settled(&self) -> Result<bool, Refusal> {
-        let (head, base) = (&self.head, Some(&self.base));
+    /// Whether the daemon read the last commit of `asked` for itself, compared with the same base, and has no index of it:
+    /// another try comes by itself, or gives none.
+    fn is_settled(&self, asked: &Asked<'_>) -> Result<bool, Refusal> {
+        let (head, base) = (&asked.head, Some(&asked.base));
         let has_none = !self.daemon.holds(head)?;
         Ok(has_none && !self.daemon.is_due(head, base, Timestamp::now())?)
     }
 
-    /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, else that it `waits`, and
-    /// `again`, the command that answers once the daemon built it.
-    pub(crate) fn no_index(&self, waits: &str, again: &str) -> Result<Refusal, Refusal> {
-        let why = self
-            .knowing()?
-            .why_none(&self.asked(), &System::default())?;
-        let why = match why {
-            Some(why @ (Why::NoCode | Why::Untouched)) => {
+    /// Why nobody can say who calls what it changes, for what it `waits`; `again` is the command that answers once the
+    /// daemon built it.
+    pub(crate) fn no_index(
+        &self,
+        waits: &Waits,
+        again: &str,
+    ) -> Result<Refusal, Refusal> {
+        let why = match waits {
+            Waits::Ended(why @ (Why::NoCode | Why::Untouched)) => {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }
-            Some(why) => why.to_string(),
-            None => format!("{waits}: ask again then, `{again}`"),
+            Waits::Ended(why @ Why::Hindered(_)) => why.to_string(),
+            Waits::Soon | Waits::UnderWay | Waits::NoDaemon => {
+                format!("{waits}: ask again then, `{again}`")
+            }
         };
         let (clone, runner) = (&self.here.clone, System::default());
         let last = self.daemon.last_indexed(clone, &self.base, &runner)?;

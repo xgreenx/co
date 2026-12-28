@@ -8,9 +8,8 @@ use co_core::{
 use co_watch::lints::HeadBuild;
 
 use super::followed::{
-    Answered,
     Change,
-    Makers,
+    Waits,
 };
 use crate::{
     Context,
@@ -56,12 +55,13 @@ impl LintsArgs {
         if !sought.is_read(&rules) {
             return Ok("No lint reads a file that it changes.\n".to_owned());
         }
-        let indexed = followed.told(Makers::Daemon, ctx, |shelf| {
-            Ok(shelf.holds(&followed.head)?.then(|| shelf.clone()))
-        })?;
-        let (shelf, built) = match indexed {
-            Answered::Now(shelf) => (shelf, HeadBuild::Never),
-            Answered::Waits(_) => (followed.knowing()?.clone(), HeadBuild::Soon),
+        let (shelf, waits) = followed.compared(ctx)?;
+        let built = match waits {
+            None => HeadBuild::Never,
+            Some(Waits::Soon | Waits::UnderWay) => HeadBuild::Soon,
+            Some(waits @ (Waits::Ended(_) | Waits::NoDaemon)) => {
+                HeadBuild::Not(waits.to_string())
+            }
         };
         let linted = sought.linted(&shelf, &rules, built).map_err(|why| {
             Refusal::new(format!(

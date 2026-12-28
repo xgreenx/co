@@ -107,9 +107,9 @@ impl Reviewed for Open {
 }
 
 /// The same once a build began, and until then the first alone.
-struct Comes {
-    open: Open,
-    compiler: Noted,
+pub(crate) struct Comes {
+    pub(crate) open: Open,
+    pub(crate) compiler: Noted,
 }
 
 impl Reviewed for Comes {

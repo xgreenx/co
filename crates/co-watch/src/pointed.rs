@@ -16,7 +16,10 @@ use std::{
         Arc,
         atomic::AtomicUsize,
     },
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_callers::{
@@ -58,6 +61,8 @@ use crate::callersindex::{
 const POINTED: &str = "pointed";
 /// The ending of what is handed over.
 const PACK: &str = "pack";
+/// The first letters of the folder that a command packs in.
+const LAID: &str = "laid-";
 /// How long git may take to list or to pack the files of two commits.
 const PACKS: Duration = Duration::from_secs(5 * 60);
 /// How many bytes they may take.
@@ -169,7 +174,8 @@ impl Pointed {
     ) -> Result<(), PointedError> {
         let folder = self.folder(members);
         folder.make_own().map_err(failed(&folder))?;
-        let laid = tempfile::tempdir_in(&folder).map_err(failed(&folder))?;
+        let laid = tempfile::Builder::new().prefix(LAID).tempdir_in(&folder);
+        let laid = laid.map_err(failed(&folder))?;
         let commits = self.commits().map(Sha::as_str);
         let list = ["rev-list", "--objects", "--no-walk"].into_iter();
         let list = Command::git(list.chain(commits), PACKS).cwd(clone);
@@ -187,8 +193,12 @@ impl Pointed {
         fs::rename(&made, &file).map_err(failed(&file))
     }
 
-    /// Each that was handed over below `members`, by its repository's name and its own.
-    pub(crate) fn all(members: &Path) -> Result<Vec<Pointed>, PointedError> {
+    /// Each that was handed over below `members`, by its repository's name and its own. The folder of a command that ended
+    /// as it packed goes, once no packing at `now` can be as old.
+    pub(crate) fn all(
+        members: &Path,
+        now: Timestamp,
+    ) -> Result<Vec<Pointed>, PointedError> {
         let folder = members.join(POINTED);
         let mut all = Vec::new();
         for owner in Pointed::names(&folder)? {
@@ -196,12 +206,39 @@ impl Pointed {
                 let Ok(repo) = format!("{owner}/{name}").parse::<Repo>() else {
                     continue;
                 };
-                for file in Pointed::names(&folder.join(&owner).join(&name))? {
-                    all.extend(Pointed::of_file(&repo, &file));
+                let folder = folder.join(&owner).join(&name);
+                for file in Pointed::names(&folder)? {
+                    if !file.starts_with(LAID) {
+                        all.extend(Pointed::of_file(&repo, &file));
+                    } else if let Err(error) =
+                        Pointed::let_laid_go(&folder.join(file), now)
+                    {
+                        tracing::warn!(%error, "what a command left as it packed stays until the next look");
+                    }
                 }
             }
         }
         Ok(all)
+    }
+
+    /// Takes away `laid`, the folder that a command packs in, where that command ended before.
+    fn let_laid_go(laid: &Path, now: Timestamp) -> Result<(), PointedError> {
+        // The command may end meanwhile, and its folder with it.
+        let Some(about) = fs::symlink_metadata(laid)
+            .if_there()
+            .map_err(failed(laid))?
+        else {
+            return Ok(());
+        };
+        let written = about.modified().map_err(failed(laid))?;
+        // It lists, then it packs, and each may take as long.
+        if SystemTime::from(now) < written + 2 * PACKS {
+            return Ok(());
+        }
+        fs::remove_dir_all(laid)
+            .if_there()
+            .map(drop)
+            .map_err(failed(laid))
     }
 
     /// The names in `folder` in the alphabet's order; none where it is no folder.
@@ -278,7 +315,7 @@ impl Pointed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Pointing {
-    /// Its last commit is the head of an open request of ours, which the daemon builds by itself.
+    /// Its last commit is the head of an open request of ours, whose build the daemon begins by itself.
     Soon,
     /// It was handed over, and its build goes on or waits.
     UnderWay,
@@ -328,15 +365,15 @@ pub struct PointServed {
 }
 
 impl PointServed {
-    /// Whether the daemon builds the last commit of `pointed` by itself, and did not yet.
+    /// Whether the daemon builds the last commit of `pointed` by itself, and did not yet. One that it passed over, since the
+    /// request changes no code, never comes, whichever commit it is asked from.
     fn comes(&self, pointed: &Pointed) -> Result<bool, PointedError> {
         let open = self.reviewed.under_review(&pointed.repo);
         let is_ours = open.is_some_and(|open| {
             open.iter().any(|one| one.ours && one.head == pointed.head)
         });
-        let shelf = Shelf::of(&self.state, &pointed.repo);
-        Ok(is_ours
-            && shelf.is_due(&pointed.head, Some(&pointed.base), Timestamp::now())?)
+        let note = Shelf::of(&self.state, &pointed.repo).note(&pointed.head)?;
+        Ok(is_ours && note.is_none_or(|note| note.is_due(Timestamp::now())))
     }
 }
 

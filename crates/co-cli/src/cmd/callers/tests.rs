@@ -16,7 +16,7 @@ use co_core::{
 use super::followed::{
     Answered,
     Change,
-    Makers,
+    Needs,
 };
 use crate::Context;
 
@@ -32,7 +32,7 @@ impl TestsArgs {
     pub(crate) fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(None, ctx)?;
         let (clone, runner) = (&followed.here.clone, System::default());
-        let affected = followed.told(Makers::Anybody, ctx, |shelf| {
+        let affected = followed.told(Needs::Tests, ctx, |shelf| {
             Ok(shelf.picked(clone, &followed.base, &followed.head, &runner)?)
         })?;
         match affected {

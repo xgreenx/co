@@ -531,7 +531,7 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
 }
 
 /// Breaks: take a head without its build for one that brings nothing; let it wait unheard for the next try of a build that
-/// failed, its own or the one of the commit that its branch began from; keep why to itself; or let a head that never
+/// failed, its own or the one of the commit that its branch began from, or for one of that commit that never comes; keep why to itself; or let a head that never
 /// compiles wait for ever, or one of a repository that nobody builds.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
@@ -564,6 +564,9 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
     tells("the commit where the branch began: the disk is full", true);
+    let never = NoIndex::Never(Why::Hindered("error: no `Rail`".to_owned()));
+    shelf.keep_none(&case.base, None, never).expect("kept");
+    tells("the commit where the branch began: error: no `Rail`", true);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");
