@@ -45,6 +45,7 @@ use co_core::{
     MANAGER,
     Refusal,
     Repo,
+    RunRef,
     Sha,
     ShortSha as _,
     System,
@@ -53,7 +54,11 @@ use co_core::{
     TaskId,
     company::PUBLIC_REPOSITORIES,
 };
-use co_github::Part;
+use co_github::{
+    ActionsRun,
+    GitHub as _,
+    Part,
+};
 use co_messages::{
     msg::order::OnRun,
     queue::QueueCheck,
@@ -1137,11 +1142,12 @@ impl fmt::Display for Listed<'_> {
 impl OutArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
-        let owner = queue.runs.one(self.id)?.entry.what.owner;
-        if owner != caller.name && !caller.leads {
+        let what = queue.runs.one(self.id)?.entry.what;
+        if what.owner != caller.name && !caller.leads {
             return Err(Refusal::new(format!(
-                "run {} is {owner}'s: they, the {} or a {:#} take it out",
+                "run {} is {}'s: they, the {} or a {:#} take it out",
                 self.id,
+                what.owner,
                 called(MANAGER),
                 called(TEAM_LEAD)
             )));
@@ -1152,12 +1158,56 @@ impl OutArgs {
             at: SystemClock.now().into(),
         };
         let id = self.id;
-        Ok(match queue.runs.take_out(id, &out, GRACE)? {
+        let pushed = queue.runs.commit_on_github(id)?;
+        let mut said = match queue.runs.take_out(id, &out, GRACE)? {
             true => format!("run {id} is out\n"),
             false => format!(
                 "run {id} is out, but something it started goes on and keeps its turn: end it by hand\n"
             ),
-        })
+        };
+        if let (Some(repo), Some(commit)) = (what.repo, pushed) {
+            let github = queue.company.github();
+            let going = github
+                .and_then(|github| Ok(github.head_runs(&repo, &commit)?))
+                .map(|mut runs| {
+                    runs.retain(|run| !run.completed());
+                    runs
+                });
+            said.push_str(&GoesOn { repo, going }.to_string());
+        }
+        Ok(said)
+    }
+}
+
+/// What goes on at GitHub of a run that was taken out: its own end is none for the tests there.
+struct GoesOn {
+    repo: Repo,
+    going: Result<Vec<ActionsRun>, Refusal>,
+}
+
+impl fmt::Display for GoesOn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let runs = match &self.going {
+            Ok(runs) => runs,
+            Err(error) => {
+                return writeln!(
+                    f,
+                    "GitHub did not say whether its tests go on there: {error}"
+                );
+            }
+        };
+        for run in runs {
+            let link = RunRef {
+                repo: self.repo.clone(),
+                id: run.id,
+            };
+            writeln!(
+                f,
+                "its tests go on at GitHub: {link}; the {} ends them: `co run stop {link}`",
+                called(MANAGER)
+            )?;
+        }
+        Ok(())
     }
 }
 
