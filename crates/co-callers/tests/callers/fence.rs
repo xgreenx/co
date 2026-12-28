@@ -2,6 +2,7 @@
 //! of it. Each project here is one that a stranger could write.
 
 use std::{
+    env,
     error::Error,
     fs,
     io::{
@@ -1463,13 +1464,14 @@ fn a_reader_of_texts_reaches_nothing_else() -> Outcome {
     let listens = TcpListener::bind("127.0.0.1:0")?;
     let port = listens.local_addr()?.port();
     let own = own.display();
+    let ours = env::var("HOME")?;
     let does = format!(
         r#"read -r given; echo "given: $given"
 {{ read -r x < '{own}/secret'; }} 2>/dev/null && echo 'reads a secret'
 {{ echo x > '{own}/written'; }} 2>/dev/null && echo 'writes outside'
 {{ true 3<>/dev/tcp/127.0.0.1/{port}; }} 2>/dev/null && echo 'calls this machine'
 /bin/ls / >/dev/null 2>&1 && echo 'starts a program'
-[ -n "$CARGO_MANIFEST_DIR" ] && echo 'has our variables'
+[ "$HOME" = '{ours}' ] && echo 'has our variables'
 true"#
     );
     let (program, words) = bash(&does);
