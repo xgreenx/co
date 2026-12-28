@@ -91,7 +91,7 @@ struct Package {
 
 impl ScriptPrograms {
     /// The only version of `typescript` whose answers the script knows.
-    const VERSION: &str = "7.1.2";
+    pub const VERSION: &str = "7.1.2";
 
     /// The folder that holds `node` and `node_modules/typescript`: the one that `CO_TYPESCRIPT` names, else the one of the
     /// user whose home is `home`.

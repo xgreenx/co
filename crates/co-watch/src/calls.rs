@@ -23,6 +23,7 @@ use std::{
     },
     io,
     iter,
+    ptr,
     slice,
     sync::Arc,
     time::Duration,
@@ -64,6 +65,10 @@ use co_github::{
     Measured,
     Unread,
 };
+use co_ledger::reviews::{
+    NeededReview,
+    ReviewStands,
+};
 use co_messages::{
     members::{
         KeptStaff,
@@ -72,6 +77,7 @@ use co_messages::{
     messages::{
         mailroom::Mailroom,
         record::Wake,
+        room::Part,
     },
     msg::notices::WatcherSends,
 };
@@ -250,6 +256,8 @@ struct Reviews {
     calling: Calling,
     /// Its open seats.
     vacant: Vec<Vacant>,
+    /// Its reviews that are in.
+    given: Vec<NeededReview>,
     /// Whose changes stand, by name, so that its author has to push.
     changes: Vec<String>,
     /// What it does one thing with.
@@ -1040,9 +1048,32 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 group,
             }
         });
+        let vacant: Vec<Vacant> = vacant.collect();
+        let filled = groups
+            .iter()
+            .filter(|group| !vacant.iter().any(|seat| seat.group == **group));
+        let given = filled.filter_map(|group| {
+            let counts = cast.0.iter().filter(|verdict| verdict.role.is_in(group));
+            // One that asks for changes stands before an approve of another role of the group.
+            let verdict = counts.max_by_key(|one| one.decision == Decision::Changes)?;
+            let mut given = thread.iter().rev().filter(|entry| {
+                entry.counted().is_some_and(|one| ptr::eq(one, *verdict))
+            });
+            let entry = given.next()?;
+            Some(NeededReview {
+                group: group.clone(),
+                stands: ReviewStands::Given {
+                    by: task.member_id(&entry.event.session).to_owned(),
+                    decision: verdict.decision,
+                    at: entry.event.at,
+                },
+            })
+        });
+        let given = given.collect();
         Ok(Reviews {
             calling,
-            vacant: vacant.collect(),
+            vacant,
+            given,
             changes,
             sides: pr
                 .pull_request()
@@ -1446,6 +1477,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             asked: call.asked,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
+            nobody: call.nobody,
             words,
         };
         Seated { call, shows, tells }
@@ -1652,6 +1684,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let Some(&Reviews {
                 calling,
                 vacant: ref seats,
+                ref given,
                 ref changes,
                 ref sides,
                 ref brief,
@@ -1665,6 +1698,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     task: one.task.clone(),
                     author: one.author.clone(),
                     seats: Vec::new(),
+                    given: given.clone(),
                     changes: changes.clone(),
                 };
                 shown.insert(one.change.clone(), followed);
@@ -1722,6 +1756,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     task: one.task.clone(),
                     author: one.author.clone(),
                     seats: seen,
+                    given: given.clone(),
                     changes: changes.clone(),
                 },
             );
@@ -1743,8 +1778,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let drafts = open.iter().filter(draft).filter_map(|one| {
             Some((one.change.pull_request()?.clone(), one.author.clone()))
         });
-        self.board.show(shown, drafts.collect());
+        let passed_on = self.board.show(shown, drafts.collect());
         drop(turn);
+        if passed_on {
+            self.sends.room.moved(Part::Seats);
+        }
         Ok(tells)
     }
 }
