@@ -125,6 +125,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let out = env::var_os("OUT_DIR").ok_or("no OUT_DIR")?;
     fs::write(Path::new(&out).join("co-clippy.gz"), packed)?;
+    // The clippy is built on the same system and in the same way as the program that carries it.
+    println!("cargo::rustc-env=CO_TARGET={}", env::var("TARGET")?);
+    println!("cargo::rustc-env=CO_PROFILE={}", env::var("PROFILE")?);
     println!("cargo::rerun-if-env-changed={OF_MAIN}");
     let of_main = env::var_os(OF_MAIN).is_some();
     let (built_as, commit) = if env::var("PROFILE")? == "release" {

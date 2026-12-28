@@ -86,10 +86,6 @@ use co_watch::callersindex::{
     Unmade,
 };
 use flate2::read::GzDecoder;
-use sha2::{
-    Digest as _,
-    Sha256,
-};
 
 pub mod beside;
 
@@ -98,9 +94,20 @@ use beside::{
     Beside,
 };
 
-/// The clippy of ours that a program carries, packed by gzip; empty where its build was given none.
+/// The clippy of ours that a program carries. Two builds of one source differ in their bytes and say the same, so what it is
+/// built from names it.
 #[derive(Clone, Copy, Debug)]
-pub struct Carried(pub &'static [u8]);
+pub struct Carried {
+    /// It, packed by gzip; empty where the program's build was given none.
+    pub packed: &'static [u8],
+    /// The [`co_facts::CODE`] that it is built from: its own source, the packages that its lock file pins, the version of its
+    /// compiler and the form of what it writes.
+    pub code: &'static str,
+    /// The system that it runs on, as the compiler names it.
+    pub target: &'static str,
+    /// How cargo built it.
+    pub profile: &'static str,
+}
 /// The variable that names the program for cargo to start in the compiler's place, where `co callers make` is not that itself.
 pub const BEFORE: &str = "CO_BEFORE_COMPILER";
 /// How long the daemon waits for one: it ends by itself before.
@@ -163,8 +170,12 @@ pub struct OwnCompiler {
 
 impl Carried {
     /// The one of this program.
-    pub const OURS: Carried =
-        Carried(include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz")));
+    pub const OURS: Carried = Carried {
+        packed: include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz")),
+        code: co_facts::CODE,
+        target: env!("CO_TARGET"),
+        profile: env!("CO_PROFILE"),
+    };
 
     /// The clippy for a build by `program`: the one that `CO_CLIPPY` names in `env`, else this one, laid in `folder`, else
     /// the one beside `program`.
@@ -182,14 +193,20 @@ impl Carried {
     }
 
     /// It in `folder`, where no build may write; none where it is empty. It stays for each later build, and those of other
-    /// versions go, but for one that a build still compiles with. One at a time lays it in the same folder.
+    /// versions go, but for one that a build still compiles with. One at a time lays it in the same folder. One that stands
+    /// there under its name is whole, and stays where this program carries another build of it.
     fn lay(self, folder: &Path) -> Result<Option<PathBuf>, Refusal> {
-        if self.0.is_empty() {
+        if self.packed.is_empty() {
             return Ok(None);
         }
         let named = "co-clippy-";
-        let digest = hex::encode(Sha256::digest(self.0));
-        let laid = folder.join(format!("{named}{digest}"));
+        let Carried {
+            code,
+            target,
+            profile,
+            ..
+        } = self;
+        let laid = folder.join(format!("{named}{code}-{target}-{profile}"));
         if laid.exists() {
             return Ok(Some(laid));
         }
@@ -210,7 +227,9 @@ impl Carried {
             .mode(0o755)
             .open(&half)
             .map_err(half.refused())?;
-        io::copy(&mut GzDecoder::new(self.0), &mut file).map_err(half.refused())?;
+        io::copy(&mut GzDecoder::new(self.packed), &mut file).map_err(half.refused())?;
+        // A power cut after the new name leaves no part of it there either.
+        file.sync_all().map_err(half.refused())?;
         fs::rename(&half, &laid).map_err(laid.refused())?;
         Ok(Some(laid))
     }

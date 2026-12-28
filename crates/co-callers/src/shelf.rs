@@ -77,6 +77,10 @@ use std::{
     },
 };
 
+mod older;
+
+use older::Needed;
+
 /// How long a reading stays that no open request needs: the base of a branch may be as old.
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 /// How many bytes all may take together before one goes that none needs.
@@ -245,7 +249,22 @@ struct Kept {
     path: PathBuf,
 }
 
-/// The folder of what each commit of a repository gave, a file for each. This program reads and keeps those that it made.
+impl Kept {
+    /// The file at `path`; none where there is none.
+    fn at(path: PathBuf) -> Result<Option<Kept>, ShelfError> {
+        let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))? else {
+            return Ok(None);
+        };
+        Ok(Some(Kept {
+            written: about.modified().map_err(failed(&path))?,
+            bytes: about.len(),
+            path,
+        }))
+    }
+}
+
+/// The folder of what each commit of a repository gave, a file for each. This program keeps those that it made, and answers
+/// by the ones of the version before until it has read the same commits.
 #[derive(Clone, Debug)]
 pub struct Shelf {
     folder: PathBuf,
@@ -253,6 +272,8 @@ pub struct Shelf {
     bases: Option<PathBuf>,
     /// Who made what it holds.
     source: Source,
+    /// The code whose files it reads, by [`MAKER`].
+    maker: String,
 }
 
 /// Why the indexes gave no answer.
@@ -289,6 +310,7 @@ impl Shelf {
             folder: state.join("indexes").join(repo.to_string()),
             bases: None,
             source: Source::Run,
+            maker: MAKER.to_owned(),
         }
     }
 
@@ -298,14 +320,14 @@ impl Shelf {
             folder: self.folder.join(STRANGERS).join(number.to_string()),
             bases: Some(self.folder.clone()),
             source: self.source,
+            maker: self.maker.clone(),
         }
     }
 
     /// The one that tells of `head` in request `number`: the stranger's, where this one does not know the commit.
     pub fn telling(self, number: u64, head: &Sha) -> Result<Shelf, ShelfError> {
         let stranger_s = self.stranger_s(number);
-        let is_stranger_s =
-            self.note(head)?.is_none() && stranger_s.note(head)?.is_some();
+        let is_stranger_s = !self.knows(head)? && stranger_s.knows(head)?;
         Ok(if is_stranger_s { stranger_s } else { self })
     }
 
@@ -315,6 +337,7 @@ impl Shelf {
             folder: self.bases.clone().unwrap_or_else(|| self.folder.clone()),
             bases: None,
             source: self.source,
+            maker: self.maker.clone(),
         }
     }
 
@@ -345,10 +368,25 @@ impl Shelf {
     /// What `commit` gave; none where nobody read it yet.
     pub fn note(&self, commit: &Sha) -> Result<Option<Note>, ShelfError> {
         let path = self.path(commit);
-        let Some(mut file) = path.unpacked()? else {
-            return Ok(None);
-        };
-        file.note(&path).map(Some)
+        self.or_none(
+            path.unpacked()
+                .and_then(|file| file.map(|mut file| file.note(&path)).transpose()),
+        )
+    }
+
+    /// What was `read` of a file; none where an older maker's does not read, for this one makes it anew.
+    fn or_none<T>(
+        &self,
+        read: Result<Option<T>, ShelfError>,
+    ) -> Result<Option<T>, ShelfError> {
+        match read {
+            Err(ShelfError::File { .. } | ShelfError::Garbled { .. })
+                if !self.is_own() =>
+            {
+                Ok(None)
+            }
+            read => read,
+        }
     }
 
     /// Keeps `index`, that of a request's head where it is compared with `base`.
@@ -442,9 +480,9 @@ impl Shelf {
             .map(|_| Why::NoCode))
     }
 
-    /// Lets go of what another program made, and of the readings that are too old or beyond the room. The newest one of
-    /// main stays, and so does what the requests at `heads` need, and those of `strangers` by their numbers: their own, and
-    /// those that they are compared with.
+    /// Lets go of what another program made, once this one's answers in its place, and of the readings that are too old or
+    /// beyond the room. The newest one of main stays, and so does what the requests at `heads` need, and those of `strangers`
+    /// by their numbers: their own, and those that they are compared with.
     pub fn keep_only(
         &self,
         heads: &BTreeSet<Sha>,
@@ -458,32 +496,30 @@ impl Shelf {
             };
             gone.if_there().map_err(failed(&path))?;
         }
-        let ending = Shelf::ending();
-        for (name, path) in self.folder.files()? {
-            let is_known = [ending.as_str(), TESTS, RAN]
-                .iter()
-                .any(|own| name.ends_with(own));
-            if name.ends_with(ENDING) && !is_known {
-                fs::remove_file(&path).if_there().map_err(failed(&path))?;
-            }
-        }
-        let mut needed = heads.clone();
+        let mut needed = Needed::default();
         for head in heads {
-            needed.extend(self.note(head)?.and_then(|note| note.base));
+            needed.add(self, head)?;
         }
-        needed.extend(self.keep_strangers(strangers)?);
-        if let Some(MainBranch::At(newest)) = self.main()? {
-            needed.insert(newest);
-        }
-        self.kept(&ending)?.make_room(&needed, MOST)?;
+        self.keep_strangers(strangers, &mut needed)?;
+        let newest = match self.main()? {
+            Some(MainBranch::At(newest)) => Some(newest),
+            Some(MainBranch::Unread(_)) | None => None,
+        };
+        self.drop_older(&needed, newest.as_ref())?;
+        let mut needed = needed.all;
+        needed.extend(newest);
+        self.kept(&self.ending())?.make_room(&needed, MOST)?;
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
     }
 
-    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and answers with the commits that
-    /// those are compared with.
-    fn keep_strangers(&self, open: &BTreeMap<u64, Sha>) -> Result<Vec<Sha>, ShelfError> {
-        let mut bases = Vec::new();
+    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and adds those to `needed` with the
+    /// commits that they are compared with.
+    fn keep_strangers(
+        &self,
+        open: &BTreeMap<u64, Sha>,
+        needed: &mut Needed,
+    ) -> Result<(), ShelfError> {
         for (name, folder) in self.folder.join(STRANGERS).files()? {
             let request = name.parse::<u64>().ok();
             let head = request.and_then(|number| Some((number, open.get(&number)?)));
@@ -494,15 +530,15 @@ impl Shelf {
                 continue;
             };
             let shelf = self.stranger_s(number);
+            needed.add(&shelf, head)?;
             let stays = [shelf.path(head), shelf.path_of_tests(head)];
             for (_, path) in folder.files()? {
-                if !stays.contains(&path) {
+                if !stays.contains(&path) && !needed.older.contains(&path) {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
                 }
             }
-            bases.extend(shelf.note(head)?.and_then(|note| note.base));
         }
-        Ok(bases)
+        Ok(())
     }
 
     /// What `asked` reaches, by the index of its head.
@@ -511,8 +547,9 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Answer, ShelfError> {
-        let before = self.bases().read(&asked.base)?;
-        Ok(match self.read(&asked.head)? {
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let before = shelf.bases().read(&asked.base)?;
+        Ok(match shelf.read(&asked.head)? {
             Some(index) => {
                 Answer::Reaches(index.reaches(asked, before.as_ref(), runner)?)
             }
@@ -535,14 +572,15 @@ impl Shelf {
             base: change.base.clone(),
             head: change.head.clone(),
         };
-        let Some(after) = self.read(change.head)? else {
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let Some(after) = shelf.read(change.head)? else {
             let why = self.why(change.head)?.map_or_else(
                 || "its last commit is not built yet".to_owned(),
                 |why| why.to_string(),
             );
             return Ok(change.found(Read::Not(&why), runner)?);
         };
-        let bases = self.bases();
+        let bases = shelf.bases();
         let before = match bases.read(change.base)? {
             None => bases.before(&asked, runner)?,
             before => before,
@@ -596,10 +634,11 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Traces>, ShelfError> {
-        let Some(index) = self.read(&asked.head)? else {
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let Some(index) = shelf.read(&asked.head)? else {
             return Ok(None);
         };
-        let before = self.bases().read(&asked.base)?;
+        let before = shelf.bases().read(&asked.base)?;
         Ok(Some(index.traces(asked, before.as_ref(), runner)?))
     }
 
@@ -614,7 +653,8 @@ impl Shelf {
             Reading::None(why @ NoIndex::NotNow { .. }) => Some(why.into_why()),
             _ => None,
         };
-        let Some(head) = self.read(&asked.head)? else {
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let Some(head) = shelf.read(&asked.head)? else {
             return Ok(match self.note(&asked.head)?.map(|note| note.reading) {
                 Some(Reading::None(NoIndex::Never(why))) => {
                     Brought::Never(why.to_string())
@@ -628,7 +668,7 @@ impl Shelf {
                     .map_or(Brought::NotYet(None), |why| Brought::Never(why.to_string())),
             });
         };
-        let bases = self.bases();
+        let bases = shelf.bases();
         let base = match bases.read(&asked.base)? {
             None => {
                 if let Some(why) = bases.note(&asked.base)?.and_then(waits) {
@@ -642,7 +682,10 @@ impl Shelf {
         };
         let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
         let Some((mut finds, base)) = brought else {
-            return Ok(Brought::Never(NO_BASE.to_owned()));
+            return Ok(match shelf.is_own() {
+                true => Brought::Never(NO_BASE.to_owned()),
+                false => Brought::NotYet(None),
+            });
         };
         // An older base has the calls that others took out since.
         if *base.commit() != asked.base {
@@ -666,7 +709,8 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Vec<Switched>>, ShelfError> {
-        let sides = (self.read(&asked.head)?, self.bases().read(&asked.base)?);
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
         let (Some(head), Some(base)) = sides else {
             return Ok(None);
         };
@@ -702,7 +746,7 @@ impl Shelf {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Sha>, ShelfError> {
-        let kept = self.kept(&Shelf::ending())?;
+        let kept = self.kept(&self.ending())?;
         if kept.is_empty() {
             return Ok(None);
         }
@@ -745,6 +789,11 @@ impl Shelf {
 
     /// The index of `commit`; none where none is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
+        self.or_none(self.read_whole(commit))
+    }
+
+    /// The same, or why its file does not read.
+    fn read_whole(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
         let path = self.path(commit);
         let Some(mut file) = path.unpacked()? else {
             return Ok(None);
@@ -755,17 +804,20 @@ impl Shelf {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(failed(&path))?;
         let index = Index::read(&bytes).map_err(garbled(&path))?;
-        let source = self.source;
-        Ok(Some(Index { source, ..index }))
+        Ok(Some(Index {
+            source: self.source,
+            ..index
+        }))
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
-        self.folder.join(format!("{commit}{}", Shelf::ending()))
+        self.folder.join(format!("{commit}{}", self.ending()))
     }
 
-    /// The ending of a file that this program made.
-    fn ending() -> String {
-        format!(".{MAKER}{ENDING}")
+    /// Whether this program reads the file `name` by its ending alone.
+    fn is_known(&self, name: &str) -> bool {
+        name.ends_with(&self.ending())
+            || [TESTS, RAN].iter().any(|own| name.ends_with(own))
     }
 
     /// The files with this `ending`, by their commits.
@@ -776,14 +828,8 @@ impl Shelf {
                 .strip_suffix(ending)
                 .and_then(|commit| commit.parse::<Sha>().ok());
             if let Some(commit) = commit
-                && let Some(about) =
-                    fs::metadata(&path).if_there().map_err(failed(&path))?
+                && let Some(kept_one) = Kept::at(path)?
             {
-                let kept_one = Kept {
-                    written: about.modified().map_err(failed(&path))?,
-                    bytes: about.len(),
-                    path,
-                };
                 kept.insert(commit, kept_one);
             }
         }
