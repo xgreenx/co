@@ -1644,7 +1644,12 @@ fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
     other.env("RUSTUP_TOOLCHAIN", STABLE);
     assert!(other.status().expect("co runs").success());
     case.ended(4);
-    // The queue takes it; this clone holds no contract for it.
+    // First on PATH, so the machine's own forge never stands in for it.
+    let forge = format!(
+        "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+        case.path("journal").display()
+    );
+    case.path("bin/forge").script(&forge).expect("a program");
     case.passes("ada", &[&here[..], &["--", "forge", "test"]].concat());
     case.ended(5);
     for (id, on, kept) in [(6, false, TOOLCHAINS), (7, true, "~/.rustup/tmp")] {
@@ -1652,7 +1657,9 @@ fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
         case.passes("ada", &cargo);
         case.ended(id);
     }
-    assert_eq!(case.journal(), "cargo test a_name\n".repeat(5));
+    let cargo = "cargo test a_name\n";
+    let told = format!("{}forge test\n{}", cargo.repeat(3), cargo.repeat(2));
+    assert_eq!(case.journal(), told);
 }
 
 /// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
