@@ -1320,10 +1320,8 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     let [taken, main] = [laid(&more)?, laid(&lib)?];
     let commit = laid(&brings(&more))?;
     let picked = |tree: &Sha| -> Outcome<Vec<String>> {
-        let found =
-            base.shelf
-                .picked_since(clone, (&base.commit, &commit), tree, &runner)?;
-        match found.ok_or("no list")?.picked {
+        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
+        match since.ok_or("no list")?.picked(tree, &runner)?.picked {
             Picked::Some { tests, .. } => {
                 Ok(tests.into_iter().map(|test| test.name).collect())
             }
@@ -1369,10 +1367,8 @@ fn a_trial_tells_the_unread_files_that_it_changes_itself() -> Outcome {
     let commit = laid("two\n", "two\n")?;
     let tree = laid("one\n", "two\n")?;
     let unread = || -> Outcome<Vec<String>> {
-        let found =
-            base.shelf
-                .picked_since(clone, (&base.commit, &commit), &tree, &runner)?;
-        Ok(found.ok_or("no list")?.unread)
+        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
+        Ok(since.ok_or("no list")?.picked(&tree, &runner)?.unread)
     };
     assert_eq!(unread()?, ["notes/one.txt"], "without a list of the commit");
     base.lists(&commit)?;

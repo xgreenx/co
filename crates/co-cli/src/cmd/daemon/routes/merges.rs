@@ -20,11 +20,15 @@ use co_messages::{
         UnholdRoute,
     },
 };
-use co_review::merge::local::LocalMergeRoute;
+use co_review::{
+    merge::local::LocalMergeRoute,
+    tested::TestedRoute,
+};
 
 use super::Handlers;
 use crate::cmd::daemon::{
     common::Common,
+    headtests::TestedHeads,
     localmerge::LocalMerges,
 };
 
@@ -34,12 +38,12 @@ impl Common<'_> {
         let identify = &self.identify;
         let sending = self.sending();
         let reading = self.reading();
+        let looks = || {
+            let staff = Arc::clone(&self.staff) as _;
+            self.daemon.looks(&self.room, &self.github, staff)
+        };
         let local = LocalMerges {
-            looks: self.daemon.looks(
-                &self.room,
-                &self.github,
-                Arc::clone(&self.staff) as _,
-            ),
+            looks: looks(),
             store: Arc::clone(&self.daemon.store),
             main: self.daemon.main.clone(),
             home: self.daemon.home.clone(),
@@ -48,6 +52,10 @@ impl Common<'_> {
         };
         vec![
             Arc::new(Served::<LocalMergeRoute, _>::of(local, identify.clone())),
+            Arc::new(Served::<TestedRoute, _>::of(
+                TestedHeads(looks()),
+                identify.clone(),
+            )),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(
                 sending.clone(),
                 identify.clone(),

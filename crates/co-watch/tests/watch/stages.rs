@@ -22,6 +22,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PrDecided,
     PrHelped,
     PrJoined,
     PrOutside,
@@ -133,6 +134,7 @@ use jiff::{
 use tempfile::TempDir;
 
 use crate::{
+    covers::Asks,
     crowded::event,
     moves::room,
     places::Leaves as _,
@@ -290,6 +292,7 @@ impl Epic {
             store,
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::clone(&github),
+            yes: Arc::new(Asks::of(true)),
             settings: settings(StaffLimits::default()),
             build: Build::at(self._kept.path()),
             room,
@@ -316,6 +319,17 @@ impl Epic {
 
     /// A look of the daemon's at the GitHub of `reads`.
     fn look(&self, reads: &StageReads<FakeGitHub>) {
+        let (looks, kept) = self.look_at_heads(reads);
+        reads
+            .standings
+            .list(&looks, &kept, reads.standings.changes());
+    }
+
+    /// The same before any request's files are listed, with what lists them.
+    fn look_at_heads(
+        &self,
+        reads: &StageReads<FakeGitHub>,
+    ) -> (RequestSources, KeptFiles) {
         let github = Arc::clone(&reads.github);
         let looks = RequestSources {
             store: Arc::clone(&reads.store),
@@ -330,9 +344,7 @@ impl Epic {
         };
         let kept = KeptFiles::default();
         reads.standings.look(&looks, &kept).expect("a look");
-        reads
-            .standings
-            .list(&looks, &kept, reads.standings.changes());
+        (looks, kept)
     }
 }
 
@@ -456,6 +468,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         files: Vec::new(),
         lines: None,
         alone: false,
+        version: false,
         took: 0,
         together: None,
         apart: None,
@@ -1047,6 +1060,63 @@ fn the_approves_its_files_ask_for_come_first() {
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 
+/// Breaks, each in turn: call a request ready to merge while others have yet to say whether the decision it names covers it;
+/// leave a no to the reviewers; or show the wait before it is known which files it changes.
+#[test]
+fn a_request_waits_for_the_word_on_the_decision_it_names() {
+    let next = |words: &[(&str, &str)], listed: bool| {
+        let epic = Epic::open();
+        let named = PrDecided {
+            url: pull(URL).into(),
+            decision: "P-0001".parse().expect("an id"),
+        };
+        epic.folder
+            .append(&epic.task, &session(AUTHOR), named.into(), None)
+            .expect("a decision");
+        let ordinary = [("developer", ""), ("team-lead", "")];
+        for (role, check) in ordinary.iter().chain(words) {
+            let checks = [check].into_iter().filter(|check| !check.is_empty());
+            let verdict = Verdict {
+                required: [vec!["developer".to_owned()], vec!["team-lead".to_owned()]]
+                    .into(),
+                checks: checks.map(ToString::to_string).collect(),
+                ..verdict_of(role, Decision::Approve)
+            };
+            let by = session(&format!("local_{role}-9"));
+            epic.folder
+                .append(&epic.task, &by, verdict.into(), None)
+                .expect("a verdict");
+        }
+        let mut github = github();
+        github.add(URL, HEAD, &["CODEOWNERS"]);
+        let reads = epic.unread(github);
+        match listed {
+            true => epic.look(&reads),
+            false => drop(epic.look_at_heads(&reads)),
+        }
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let mut rows = stages.rows.into_values();
+        let oven = rows.find(|row| row.requests == [pull(URL)]);
+        oven.expect("the row").next
+    };
+    let covers = "covers:P-0001";
+    let word = next(&[("architect", covers)], true);
+    assert_eq!(word, "waits for the approval of a security-auditor");
+    let unlisted = next(&[("architect", covers)], false);
+    assert!(!unlisted.contains("security-auditor"), "{unlisted}");
+    let no = next(
+        &[
+            ("architect", covers),
+            ("security-auditor", "not-covered:P-0001"),
+        ],
+        true,
+    );
+    assert!(!no.contains("security-auditor"), "{no}");
+    let both = next(&[("architect", covers), ("security-auditor", covers)], true);
+    assert_ne!(both, no);
+    assert!(!both.contains("approval"), "{both}");
+}
+
 /// A merged change of the program itself is live once the program that runs holds it, and GitHub is asked that once.
 /// Breaks: take each merge for live; ask at each read.
 #[test]
@@ -1454,6 +1524,7 @@ fn a_large_row_says_how_far_its_design_is() {
             ..StaffLimits::default()
         };
         let reads = StageReads {
+            yes: Arc::new(Asks::of(true)),
             settings: settings(limits),
             ..epic.reads(github())
         };

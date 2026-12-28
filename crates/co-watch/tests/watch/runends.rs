@@ -35,6 +35,7 @@ use co_run::{
     Runs,
     SlowServer,
     Target,
+    Trial,
     USUAL_BACK,
     What,
 };
@@ -924,6 +925,33 @@ fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
     case.build = Build::at(build.path());
     let text = case.told_of(what, log, End::Passed);
     assert!(text.contains("run `co pr link` again"), "{text}");
+}
+
+/// Breaks: leave the author to look for the answer in the output; or give a table where the tests failed on the change as
+/// it is.
+#[test]
+fn a_run_of_trials_tells_what_fell_for_each() {
+    let case = Case::new();
+    let trials = ["it stops", "it goes"].map(|name| Trial {
+        name: name.to_owned(),
+        tree: "a".repeat(40).parse().expect("a tree"),
+        tests: [name.replace(' ', "_")].into(),
+    });
+    let what = What {
+        picked: PickedTests::trying(trials.into(), 9),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let log = "test result: ok. 2 passed; 0 failed; 0 ignored\ntrials: 2\n1 fell it_stops\n2 held 0\n";
+    let text = case.told_of(what.clone(), log, End::Failed(Some(1)));
+    let table = "| Taken out | What fell |\n> |---|---|\n> | it stops | `it_stops` fell |\n> | it goes | no test fell |";
+    assert!(text.replace("\n|", "\n> |").contains(table), "{text}");
+    let log =
+        "test it_goes ... FAILED\ntest result: FAILED. 1 passed; 1 failed; 0 ignored\n";
+    let text = case.told_of(what, log, End::Failed(Some(100)));
+    assert!(
+        !text.contains("Taken out") && text.contains("it_goes"),
+        "{text}"
+    );
 }
 
 /// Break: let the end of a member's run ride along until a run is over that the member does not wait for.

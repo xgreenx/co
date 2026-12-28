@@ -122,7 +122,9 @@ impl Freshness {
             return Ok(None);
         }
         let work = self.home.work();
-        let ended = company.due_fresh(&roster, &work)?.remove(session);
+        let ended = company
+            .due_fresh(&roster, &work, Some(session))?
+            .remove(session);
         let due = match ended {
             Some(due) => Some(due),
             None => {

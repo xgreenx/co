@@ -23,7 +23,8 @@ use std::{
     iter,
 };
 
-/// The form of a record: another number is read as none.
+/// The form of a record: another number is read as none. The images of other repositories write the one of the commit that
+/// `recorder` in `server/guest/tools.sh` names: raise both.
 pub const RECORD: u32 = 1;
 
 /// What each test of a commit ran, in the programs that it started too.

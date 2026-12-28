@@ -91,6 +91,11 @@ use co_review::{
         Rewrite,
     },
     split::SplitAnswer,
+    tested::{
+        self,
+        TellsTested,
+        UncheckedHead,
+    },
     wanted::Wanted,
 };
 use co_store::{
@@ -214,6 +219,28 @@ impl HeadLints for &Looked {
     }
 }
 
+/// How the tests stand of each request that GitHub runs no check of: a run passed, until a test says otherwise.
+pub(crate) struct RunsOf(
+    pub(crate) RefCell<tested::Tested>,
+    pub(crate) RefCell<Vec<UncheckedHead>>,
+);
+
+impl Default for RunsOf {
+    fn default() -> RunsOf {
+        RunsOf(
+            RefCell::new(tested::Tested::Passed(vec![7])),
+            RefCell::default(),
+        )
+    }
+}
+
+impl TellsTested for &RunsOf {
+    fn tested(&self, head: &UncheckedHead) -> tested::Tested {
+        self.1.borrow_mut().push(head.clone());
+        self.0.borrow().clone()
+    }
+}
+
 /// The questions a test sets, none and nobody tells them, how the ended ones were answered, and the task each one of
 /// them was asked in where that is one task alone; the others are told of every task asked about.
 pub(crate) struct AskedOf(
@@ -304,6 +331,8 @@ pub(crate) struct Desk {
     /// The holds on the pull requests.
     pub(crate) holds: Told,
     pub(crate) lints: Looked,
+    /// What it tells of the tests, and of which heads it was asked.
+    pub(crate) tests: RunsOf,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
     /// What was put to the owner.
@@ -372,6 +401,7 @@ impl Desk {
             config,
             holds: Told(RefCell::new(Some(Vec::new()))),
             lints: Looked::default(),
+            tests: RunsOf::default(),
             questions: AskedOf(
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
@@ -791,6 +821,7 @@ impl Desk {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
             lints: Box::new(&self.lints),
+            tests: Box::new(&self.tests),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
         }
@@ -856,6 +887,8 @@ struct Asked {
     globs: Vec<&'static str>,
     role: &'static str,
     check: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<&'static str>,
 }
 
 /// A row of `[[gate.merge.tested]]`.
@@ -919,12 +952,22 @@ impl<'t> Table<'t> {
             method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
             retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
             routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
-            asked: vec![Asked {
-                repos: vec![SECOND_REPO],
-                globs: vec!["live/**"],
-                role: "team-lead",
-                check: "on-staging",
-            }],
+            asked: vec![
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["live/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: None,
+                },
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["images/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: Some("tag: .*"),
+                },
+            ],
             tested,
             own_checks,
             by_itself: None,

@@ -2,7 +2,10 @@
 //! beyond as many as may be hear of it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::PermissionsExt as _,
     sync::{
@@ -607,7 +610,8 @@ fn one_that_stands_alone_waits_for_a_place_and_joins_no_other() {
     assert_eq!(asks(&crowding, "Alone: main is red"), None);
 }
 
-/// Breaks: put a finished change in line that says no reason; take an empty one; or ask for it again once it waits.
+/// Breaks: put a finished change in line that says no reason, in place of its way to a draft; take an empty one; or ask for it
+/// again once it waits.
 #[test]
 fn a_change_waits_in_line_only_with_a_reason() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -619,7 +623,7 @@ fn a_change_waits_in_line_only_with_a_reason() {
     for text in ["", "Waits: "] {
         let why = asks(text);
         assert!(
-            why.contains("`Waits: <why>`, and ask again") && !why.contains("before it"),
+            why.contains("`gh pr create --draft`") && !why.contains("before it"),
             "{why}"
         );
         assert_eq!(crowding.in_line(), Vec::<String>::new());
@@ -756,6 +760,7 @@ fn drafts(n: u64, file: &str) -> OpenPull {
 #[test]
 fn a_change_goes_into_the_open_request_that_fits_it() {
     for fits in [open(12, "a.rs"), drafts(12, "a.rs")] {
+        let fits_draft = fits.draft;
         let crowding = Crowding::new(vec![fits]);
         let judge = &crowding.judge;
         let why = judge.refused(None, &["a.rs"], "").expect("one fits");
@@ -773,7 +778,8 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         assert_eq!(one_of_three, None, "it shares the least part");
         let wired = ["a.rs", "b.rs", "c.rs"];
         assert_eq!(judge.drafted(&wired, ""), None, "one file of many");
-        assert_eq!(judge.drafted(&["a.rs"], LAST), None, "it says why");
+        let why = judge.drafted(&["a.rs"], LAST);
+        assert_eq!(why.is_some(), fits_draft, "its author says why");
     }
 }
 
@@ -836,7 +842,7 @@ fn a_fourth_draft_goes_into_one_of_the_three() {
         let why = why.expect("there are three");
         assert!(
             why.contains("has 3 drafts, and at most 3 may be")
-                && why.contains(&format!("`co pr join {LEADS}`")),
+                && why.contains("Do it now: `co pr join "),
             "{why}"
         );
     }
@@ -864,6 +870,220 @@ fn a_fourth_draft_goes_into_one_of_the_three() {
         let crowding = Crowding::new(open);
         assert_eq!(crowding.judge.drafted(&["net/d.rs"], ""), None);
     }
+}
+
+impl Judge {
+    /// The number of the draft that it sends the change of `files` on `branch` into, whose request is to be a `draft` or ready.
+    fn sends(&self, branch: &str, files: &[&str], draft: bool) -> Option<u64> {
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: None,
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            lines: Some(9000),
+            text: String::new(),
+            tip: tip(branch, "a"),
+            draft,
+            unbuilt: false,
+        };
+        let why = self.answers("local_developer", ask)?;
+        let (_, link) = why.split_once("Do it now: `co pr join ")?;
+        Some(pull(link.split_once('`')?.0).number)
+    }
+}
+
+/// Breaks: go by the folders; name another draft at the next ask, or once one more is open; send every branch
+/// into one; send one into a draft that waits in line while another does not; or ask its author first.
+#[test]
+fn a_change_goes_into_the_draft_of_its_files_or_into_any_one() {
+    let three = [drafts(3, "a.rs"), drafts(4, "b.rs"), drafts(12, "net/c.rs")];
+    let crowding = Crowding::new(three.to_vec());
+    let judge = &crowding.judge;
+    assert_eq!(
+        judge.sends("oven", &["net/c.rs", "x.rs", "y.rs"], true),
+        Some(12)
+    );
+    let branches: Vec<String> = (0..30).map(|n| format!("branch-{n}")).collect();
+    let sent = || -> Vec<Option<u64>> {
+        let sent = branches.iter();
+        sent.map(|branch| judge.sends(branch, &["net/d.rs"], true))
+            .collect()
+    };
+    let first = sent();
+    assert_eq!(first, sent());
+    let four = Crowding::new([&three[..], &[drafts(20, "e.rs")]].concat());
+    for (branch, before) in branches.iter().zip(&first) {
+        let now = four.judge.sends(branch, &["net/d.rs"], true);
+        assert!(now == *before || now == Some(20), "{branch}: {now:?}");
+    }
+    let named: BTreeSet<Option<u64>> = first.into_iter().collect();
+    assert_eq!(named, [Some(3), Some(4), Some(12)].into());
+
+    let line = &judge.0.line;
+    for (n, branch) in [(3, "change-3"), (12, "change-12")] {
+        line.join(waits(Some(&open(n, "").pr.to_string()), branch));
+    }
+    let named: BTreeSet<Option<u64>> = sent().into_iter().collect();
+    assert_eq!(named, [Some(4)].into());
+}
+
+/// Breaks: send a finished change into a ready request, whose reviews start anew, or into the line while a draft stands; or
+/// send one that has a draft of its own, or stands in line already, into another.
+#[test]
+fn a_finished_change_without_a_place_goes_into_a_draft() {
+    let ready = [open(5, "a.rs"), open(12, "b.rs")];
+    let crowding = Crowding::new([&ready[..], &[drafts(3, "c.rs")]].concat());
+    assert_eq!(
+        crowding
+            .judge
+            .sends("oven", &["a.rs", "x.rs", "y.rs"], false),
+        Some(3)
+    );
+    crowding.judge.0.line.join(waits(None, "door"));
+    assert_eq!(crowding.judge.sends("door", &["d.rs"], false), None);
+    let own = [&ready[..], &[drafts(3, "c.rs"), drafts(9, "d.rs")]].concat();
+    let why = Crowding::new(own).judge.refused(Some(URL), &["d.rs"], "");
+    let why = why.expect("two are ready");
+    assert!(!why.contains("Do it now"), "{why}");
+}
+
+/// Breaks: hold a draft to the changes, points, lines or features of a ready request; let `Alone:` turn a change away from a
+/// draft, or let one through to a ready request; or put a change beside a version, a workflow or a mend.
+#[test]
+fn a_draft_takes_in_what_a_ready_request_does_not() {
+    let says = |text: &str, draft: bool| OpenPull {
+        body: text.to_owned(),
+        draft,
+        ..open(9, "c.rs")
+    };
+    let long = FitsAsk {
+        lines: Some(9000),
+        ..into_nine("roof", "f.rs")
+    };
+    let of_three = "Why it is.\n\n**Joined**\n\n- One\n- Two\n- Three\n";
+    let of_workflow = OpenPull {
+        files: vec![".github/workflows/ci.yml".to_owned()],
+        ..says("", true)
+    };
+    let cases = [
+        (says("", true), true),
+        (says(of_three, true), true),
+        (says("Alone: it mends a gap", true), true),
+        (says("", false), false),
+        (says("Alone: it mends a gap", false), false),
+        (
+            OpenPull {
+                branch: "version-0.12.0".to_owned(),
+                ..says("", true)
+            },
+            false,
+        ),
+        (
+            says("Mends: https://github.com/ada/company/actions/runs/7", true),
+            false,
+        ),
+        (of_workflow, false),
+    ];
+    for (into, takes) in cases {
+        let why = Crowding::new(vec![into.clone()]).fits_by("local_peer", long.clone());
+        assert_eq!(why.is_none(), takes, "{into:?}: {why:?}");
+    }
+}
+
+/// Breaks: put a finished change in line for a sentence of its author while a draft takes it in; or let that sentence keep it
+/// from a draft of the same files.
+#[test]
+fn no_sentence_keeps_a_change_from_a_draft() {
+    let ready = [open(5, "a.rs"), open(12, "b.rs")];
+    let crowding = Crowding::new([&ready[..], &[drafts(3, "c.rs")]].concat());
+    let why = crowding
+        .judge
+        .refused_at(None, &["d.rs"], LAST, tip("oven", "a"));
+    assert!(why.is_some_and(|why| why.contains("Do it now")));
+    assert_eq!(crowding.in_line(), [""; 0]);
+    let why = crowding.judge.drafted(&["c.rs"], LAST);
+    assert!(why.is_some_and(|why| why.contains("fits yours")));
+}
+
+/// Breaks: take a branch that merely begins like one of a version for one; or leave out a form that a call opens one with.
+#[test]
+fn a_version_is_told_by_its_branch() {
+    let brings = |branch: &str| {
+        let one = OpenPull {
+            branch: branch.to_owned(),
+            ..open(9, "c.rs")
+        };
+        one.change().brings_version()
+    };
+    for branch in [
+        "version-0.3.1",
+        "co-0.12.0",
+        "co-main-01aeabd0",
+        "co-back-01aeabd0",
+        "page-01aeabd",
+    ] {
+        assert!(brings(branch), "{branch}");
+    }
+    for branch in [
+        "version-page",
+        "version-0.3",
+        "co-main",
+        "co-main-thread",
+        "co-joindraft",
+        "page-faded-out",
+        "page",
+    ] {
+        assert!(!brings(branch), "{branch}");
+    }
+}
+
+/// Break: send a change into a small draft before a large one that changes more of its files.
+#[test]
+fn a_draft_is_picked_by_its_files_and_not_its_size() {
+    let large = OpenPull {
+        lines: 9000,
+        files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
+        ..drafts(3, "a.rs")
+    };
+    let crowding = Crowding::new(vec![large, drafts(4, "a.rs")]);
+    let into = crowding.judge.sends("oven", &["a.rs", "b.rs"], true);
+    assert_eq!(into, Some(3));
+}
+
+/// Break: keep finished work without a request where each of the drafts turns it away.
+#[test]
+fn a_change_that_no_draft_takes_in_gets_a_fourth() {
+    let workflow = |n: u64| drafts(n, ".github/workflows/ci.yml");
+    let crowding = Crowding::new(vec![workflow(3), workflow(4), workflow(12)]);
+    assert_eq!(crowding.judge.drafted(&["d.rs"], ""), None);
+    let crowding = Crowding::new(vec![
+        drafts(3, "a.rs"),
+        drafts(4, "b.rs"),
+        drafts(12, "c.rs"),
+    ]);
+    let own = [".github/workflows/ci.yml"];
+    assert_eq!(crowding.judge.drafted(&own, ""), None);
+}
+
+/// Break: let a change into a design, which has reviews of its own.
+#[test]
+fn a_design_takes_no_change_in() {
+    let crowding = Crowding::new(vec![drafts(9, "designs/oven.md")]);
+    let why = crowding.fits("roof", "f.rs").expect("a design");
+    assert!(why.contains("is a design"), "{why}");
+}
+
+/// Break: put a version into one request with others in line.
+#[test]
+fn a_version_in_line_goes_in_by_itself() {
+    let mut crowding = Crowding::full(vec![
+        Finished {
+            version: true,
+            ..changes("developer", "oven", &["c.rs"])
+        },
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    assert_eq!(crowding.groups(), [into("oven", None), into("door", None)]);
 }
 
 /// PR 9, a draft that says why it waits.
@@ -1265,6 +1485,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         files: Vec::new(),
         lines: None,
         alone: false,
+        version: false,
         took: 0,
         together: None,
         apart: None,
@@ -2042,11 +2263,16 @@ fn a_join_asks_what_the_line_asks() {
     for (branch, file) in [("door", "d.rs"), ("sign", "e.rs")] {
         assert_eq!(crowding.fits(branch, file), None, "{branch}");
     }
-    let why = crowding.fits("roof", "f.rs").expect("a fourth");
-    assert!(why.contains("more than 3 changes"), "{why}");
+    assert_eq!(
+        crowding.fits("roof", "f.rs"),
+        None,
+        "a draft takes a fourth"
+    );
     let said = |member: &str| {
         let ask = FitsAsk {
             because: Some("each build waits for it".to_owned()),
+            into: open(12, "").pr,
+            lines: Some(1501),
             ..into_nine("roof", "f.rs")
         };
         crowding.fits_by(member, ask)
@@ -2086,8 +2312,6 @@ fn the_second_of_two_joins_goes_in_after_the_first() {
     for (branch, file) in [("sign", "e.rs"), ("door", "d.rs")] {
         assert_eq!(crowding.fits(branch, file), None, "{branch}");
     }
-    let why = crowding.fits("roof", "f.rs").expect("a fourth");
-    assert!(why.contains("more than 3 changes"), "{why}");
 }
 
 /// Break: let a draft that a team lead has go in by itself take others in.
@@ -3170,7 +3394,7 @@ fn a_draft_is_held_against_the_others_alone() {
     );
 }
 
-/// Breaks, one for each line: go by folders before files; pass over the folders; name a draft before one that is ready; or
+/// Breaks, one for each line: go by folders before files; pass over the folders; name one that is ready before a draft; or
 /// name one that stands alone.
 #[test]
 fn the_nearest_shares_files_then_folders_and_takes_others_in() {
@@ -3191,7 +3415,12 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
         draft: true,
         ..open(3, "net/a.rs")
     };
-    assert_eq!(nearest(&[draft, file.clone(), none.clone()]), Some(12));
+    let all = Crowding::new(vec![draft, file.clone(), none.clone()]);
+    assert_eq!(
+        all.judge.sends("oven", &mine, false),
+        Some(3),
+        "a draft first"
+    );
     let alone = OpenPull {
         body: "Alone: a version".to_owned(),
         ..file
@@ -3364,9 +3593,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
          file of yours.\n\
          To put yours into one, the nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your \
          files: `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\
-         What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
-         a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. Once \
-         it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \"<why>\"`. One \
+         What is not finished stays on your branch, without a request. One that mends a gap or a standstill, or a file \
+         that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \"<why>\"`. One \
          that mends the red main branch names the run, `Mends: <its link>`, and goes first"
     );
     assert_eq!(why, Some(says));

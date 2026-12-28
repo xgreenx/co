@@ -458,27 +458,6 @@ impl Case {
         Shelf::of(&state, &repo).keep(&index, None).expect("kept");
     }
 
-    /// Commits the crate that [`TWO_TESTS`] is the index of into the clone, as origin's main; gives the commit.
-    fn holds_two_tests(&self) -> String {
-        let clone = self.path("clone");
-        let tests = "#[test]\nfn reads_one() {\n    engine::one();\n}\n\n#[test]\nfn reads_two() {\n    engine::two();\n}\n";
-        for folder in ["src", "tests"] {
-            fs::create_dir(clone.join(folder)).expect("a folder");
-        }
-        for (file, text) in [
-            ("Cargo.toml", "[package]\nname = \"engine\"\n"),
-            ("README.md", "An engine.\n"),
-            ("src/lib.rs", LIB),
-            ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
-            ("tests/engine.rs", tests),
-        ] {
-            fs::write(clone.join(file), text).expect("a file");
-        }
-        let main = clone.commit_all("the engine");
-        clone.holds_origins("main", &main);
-        main
-    }
-
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
     fn checked(&self, conclusion: &str) {
         self.path("clone").run(&[
@@ -2745,17 +2724,44 @@ pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"co
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
-/// `src/lib.rs` of that commit.
-const LIB: &str = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
+/// The code that [`TWO_TESTS`] reads.
+const ENGINE: &str = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
+
+/// A clone with the engine.
+trait Engine {
+    /// Commits it with its two tests; the commit.
+    fn lays_the_engine(&self) -> String;
+}
+
+impl Engine for PathBuf {
+    fn lays_the_engine(&self) -> String {
+        let tests = "#[test]\nfn reads_one() {\n    engine::one();\n}\n\n#[test]\nfn reads_two() {\n    engine::two();\n}\n";
+        for folder in ["src", "tests"] {
+            fs::create_dir(self.join(folder)).expect("a folder");
+        }
+        for (file, text) in [
+            ("Cargo.toml", "[package]\nname = \"engine\"\n"),
+            ("README.md", "An engine.\n"),
+            ("src/lib.rs", ENGINE),
+            ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
+            ("tests/engine.rs", tests),
+        ] {
+            fs::write(self.join(file), text).expect("a file");
+        }
+        self.commit_all("the engine")
+    }
+}
 
 /// Break: have git fetch nothing for the member's own clone, and a function that it lacks as main has it picks no test.
 #[test]
 fn a_clone_that_fetches_on_demand_has_the_tests_of_its_change_picked() {
     let (_company, case) = Case::scripted("");
-    let main = case.holds_two_tests();
+    let main = case.path("clone").lays_the_engine();
+    case.path("clone").holds_origins("main", &main);
     case.keeps(&TWO_TESTS.replace("COMMIT", &main));
     let (clone, partial) = (case.path("clone"), case.path("partial"));
-    fs::write(clone.join("src/lib.rs"), LIB.replace("    1", "    3")).expect("a file");
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
     clone.commit_all("one is three");
     for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
         clone.run(&["config", key, "true"]);
@@ -2788,10 +2794,12 @@ fn a_clone_that_fetches_on_demand_has_the_tests_of_its_change_picked() {
 #[test]
 fn a_run_of_a_commit_runs_every_test_that_it_names() {
     let (_company, case) = Case::copied("");
-    let main = case.holds_two_tests();
+    let main = case.path("clone").lays_the_engine();
+    case.path("clone").holds_origins("main", &main);
     case.keeps(&TWO_TESTS.replace("COMMIT", &main));
     let clone = case.path("clone");
-    fs::write(clone.join("src/lib.rs"), LIB.replace("    1", "    3")).expect("a file");
+    fs::write(clone.join("src/lib.rs"), ENGINE.replace("    1", "    3"))
+        .expect("a file");
     let commit = clone.commit_all("one is three");
     let every = ["--", "cargo", "test", "--workspace"];
     let of_commit = [&["add", "--mac", "macos", "--commit", &commit], &every[..]];
@@ -2833,8 +2841,10 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
     let clone = case.path("clone");
-    let main = case.holds_two_tests();
-    fs::write(clone.join("src/lib.rs"), LIB.replace("    1", "    3")).expect("a file");
+    let lib = ENGINE;
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
     let every = ["add", "--", "cargo", "test", "--workspace"];
     // GitHub's jobs answer a run of all tests, but for one that this machine alone answers.
     let here = [
@@ -2928,7 +2938,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("the folder is as its commit has it"),
         "{said}"
     );
-    fs::write(clone.join("src/lib.rs"), LIB).expect("a file");
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     let said = case.passes("ada", &trial);
     assert!(
         said.contains("differs from the commit")
@@ -2954,7 +2964,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
         "{said}"
     );
-    let beside = LIB.replace("    1", "    3") + "\npub fn three() {}\n";
+    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
     assert!(
@@ -2970,7 +2980,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     case.keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
-    fs::write(clone.join("src/lib.rs"), LIB).expect("a file");
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     let said = case.refused("ada", &[&trial[..], &["--", "--nocapture"]].concat());
     assert!(
         said.contains("which tests the trial can affect is not known"),
@@ -2981,7 +2991,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(said.contains("`--trial` picks the tests itself"), "{said}");
     clone.commit_all("one is one");
 
-    fs::write(clone.join("src/lib.rs"), LIB).expect("a file");
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     fs::write(clone.join("README.md"), "One engine.\n").expect("a file");
     let said = case.passes("ada", &every);
     assert!(
@@ -3007,4 +3017,111 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("`--all` is for a run of every test"),
         "{said}"
     );
+}
+
+/// Breaks: try a commit whose own tests are not known; read a trial of files that nobody committed, or against another commit; take one that does not apply for a
+/// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
+/// them where a run of one trial goes, to this machine.
+#[test]
+fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let index = TWO_TESTS
+        .replace("COMMIT", &commit)
+        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+    let index = Index::read(index.as_bytes()).expect("an index");
+    let repo = "ada/engine".parse().expect("a repository");
+    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    let named = folder.display().to_string();
+    let trials = [
+        "add",
+        "--trials",
+        &named,
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+    ];
+    let patch = |name: &str, file: &str, text: &str| {
+        let was = fs::read_to_string(clone.join(file)).expect("a file");
+        fs::write(clone.join(file), text).expect("a file");
+        let patch = clone.run(&["diff"]) + "\n";
+        fs::write(folder.join(name).with_extension("patch"), patch).expect("a file");
+        fs::write(clone.join(file), was).expect("a file");
+    };
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("no `<name>.patch` is there"), "{said}");
+    patch(
+        "one is one",
+        "src/lib.rs",
+        &ENGINE.replace("    1", "    3"),
+    );
+    let of_one = folder.join("one is one.patch");
+    clone.run(&["commit", "--quiet", "--allow-empty", "-m", "more"]);
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("has no list of its tests yet"), "{said}");
+    clone.run(&["reset", "--quiet", "--hard", &commit]);
+    fs::remove_file(of_one).expect("gone");
+
+    let more = format!("{ENGINE}\npub fn three() {{}}\n");
+    patch("it has three", "src/lib.rs", &more);
+    let said = case.passes("ada", &trials);
+    let table = "| it has three | no known test reaches it |";
+    assert!(said.contains(table), "{said}");
+    assert_eq!(
+        case.passes("ada", &["list", "--all"]),
+        "the queue is empty\n"
+    );
+
+    patch(
+        "two is two",
+        "src/lib.rs",
+        &ENGINE.replace("    2", "    4"),
+    );
+    patch(
+        "one is one",
+        "src/lib.rs",
+        &ENGINE.replace("    1", "    3"),
+    );
+    fs::write(clone.join("README.md"), "One engine.\n").expect("a file");
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("`git commit` first"), "{said}");
+    clone.run(&["checkout", "--quiet", "--", "README.md"]);
+
+    let odd = folder.join("odd.patch");
+    fs::write(
+        &odd,
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-x\n+y\n",
+    )
+    .expect("a file");
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("the trial `odd`: "), "{said}");
+    fs::remove_file(odd).expect("gone");
+
+    let said = case.passes("ada", &trials);
+    assert!(said.contains("2 of 2 tests, then 3 trials run"), "{said}");
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert!(what.server.is_some(), "{what:?}");
+    let picked = what.picked.expect("trials");
+    let answers = "trials: 2\n1 fell reads_one\n2 fell reads_two\n";
+    let tried = picked.tried(answers).expect("trials").to_string();
+    assert_eq!(
+        tried,
+        "| Taken out | What fell |\n|---|---|\n| it has three | no known test reaches it |\n\
+         | one is one | `reads_one` fell |\n| two is two | `reads_two` fell |\n"
+    );
+    assert_eq!(case.journal(), "");
 }

@@ -703,7 +703,7 @@ fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
     }
 }
 
-/// Breaks: hold the manager, a measurement, a trial or a test for this machine alone to the names; or refuse what no push
+/// Breaks: hold the manager, a measurement, a trial, the trials of a folder or a test for this machine alone to the names; or refuse what no push
 /// runs, in another workspace of the clone or where the settings say nothing.
 #[test]
 fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
@@ -713,6 +713,12 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
     let said = pushes.case.refused("ada", &trial);
     assert!(said.contains("then take the line out"), "{said}");
+    let folder = pushes.clone().join("no-patches");
+    fs::create_dir(&folder).expect("a folder");
+    let folder = folder.display().to_string();
+    let trials = [&["add", "--trials", &folder][..], &whole, &["--workspace"]].concat();
+    let said = pushes.case.refused("ada", &trials);
+    assert!(said.contains("no `<name>.patch` is there"), "{said}");
     for (id, name, add) in [
         (1, "manager", &["add"][..]),
         (2, "ada", &mac[..]),

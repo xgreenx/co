@@ -211,11 +211,18 @@ impl InClone {
     /// The clone that holds `folder`; none where it is in no clone of a repository.
     pub fn at(company: &Company<'_>, folder: &Path) -> Option<InClone> {
         let here = Here::of(folder).ok()?;
+        InClone::of(company, &here.repo, &here.clone)
+    }
+
+    /// `folder`, which holds commits of `repo`; none without the daemon's folder.
+    pub fn of(company: &Company<'_>, repo: &Repo, folder: &Path) -> Option<InClone> {
         let state = company.state_dir().ok()?;
-        let shelf = Shelf::of(&state, &here.repo);
         Some(InClone {
-            here,
-            shelf,
+            shelf: Shelf::of(&state, repo),
+            here: Here {
+                clone: folder.to_owned(),
+                repo: repo.clone(),
+            },
             state,
             build: company.build().clone(),
             base: None,

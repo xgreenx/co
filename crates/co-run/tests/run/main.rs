@@ -12,6 +12,7 @@ mod lanes;
 mod machine;
 mod nextest;
 mod there;
+mod trials;
 
 use std::{
     cell::Cell,

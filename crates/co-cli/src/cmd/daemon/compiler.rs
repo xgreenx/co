@@ -73,6 +73,7 @@ use co_core::{
     System,
     Whole as _,
 };
+use co_github::Work;
 use co_run::{
     Lane,
     Lanes,
@@ -84,7 +85,6 @@ use co_sys::{
     FreeSpace as _,
     NewSession as _,
     Size,
-    Used,
 };
 use co_watch::callersindex::{
     Compiles,
@@ -956,7 +956,7 @@ impl Ends for Child {
             self.kill()?;
         }
         // Nobody waited for it yet, so its pid is still its own.
-        Used::ended(self.id());
+        Work::ended(self.id());
         let ended = self.wait()?;
         Ok((!is_late).then_some(ended))
     }

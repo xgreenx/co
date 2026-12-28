@@ -8,6 +8,7 @@ use co_github::{
     OpenPull,
     crowd::{
         ALONE,
+        Change,
         Few,
         MENDS,
         WAITS,
@@ -23,7 +24,10 @@ use super::{
     Look,
     RowPlans,
     help::Help,
-    texts::NoPlace,
+    texts::{
+        Nearest,
+        NoPlace,
+    },
 };
 use crate::{
     duty::PassError,
@@ -38,15 +42,38 @@ use crate::{
 const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
                          else is missing: do not send the command again";
 
+/// How a change without a place goes on.
+enum Next {
+    /// Its author's own review of its last commit comes first.
+    Review,
+    /// It goes into a draft, and waits for nothing.
+    Draft,
+    /// It helps or joins a ready one, or waits in line.
+    Place,
+}
+
 impl<G: GitHub> Crowd<G> {
     /// The change of `ask` as it stands in line; none where it does not.
     fn in_line(&self, ask: &CrowdAsk) -> Option<Piece> {
         self.line.piece(&ask.repo, ask.branch()?)
     }
 
+    /// The draft that the change of `sized`, which has no request yet and is that of `ask`, goes into.
+    fn draft_for<'l>(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+        look: &Look<'l>,
+        sized: (&Change<'_>, &[Piece]),
+    ) -> Option<Nearest<'l>> {
+        let key = ask.branch().unwrap_or(asking.name.as_str());
+        let waits = |one: &OpenPull| self.line.holds(&ask.repo, &one.branch);
+        look.any_draft(sized, key, waits)
+    }
+
     /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
-    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that says why it needs a
-    /// request of its own, or that stands in line for one, is sent into none that fits it.
+    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that stands in line for
+    /// a request of its own is sent into none that fits it, and one that says why it needs one into no ready one.
     fn sent_into(
         &self,
         asking: &Asking,
@@ -59,7 +86,7 @@ impl<G: GitHub> Crowd<G> {
             return Ok(None);
         }
         let in_line = |tip: &Tip| self.line.holds(&ask.repo, &tip.branch);
-        let waits = change.may_wait() || ask.tip.as_ref().is_some_and(in_line);
+        let stands = ask.tip.as_ref().is_some_and(in_line);
         Ok(self.staff.read(|index, roster| {
             let plans = RowPlans { crowd: self, index };
             let look = Look::of((index, roster), &self.board, open)
@@ -77,10 +104,16 @@ impl<G: GitHub> Crowd<G> {
                 change.overlaps(one) || !features.is_disjoint(&theirs)
             };
             let repo = &ask.repo;
-            if !waits && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+            let fits = |one: &&OpenPull| fits(one) && (one.draft || !change.may_wait());
+            if !stands && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+                let else_ = match nearest.into.draft {
+                    true => String::new(),
+                    false => format!(
+                        ". Does it not fit? Say why in one sentence, in a line of its text, `{WAITS} <why>`"
+                    ),
+                };
                 return Some(format!(
-                    "Refused: an open request of {repo} fits yours, so yours goes into it. {}. Does it not fit? Say why in one \
-                     sentence, in a line of its text, `{WAITS} <why>`",
+                    "Refused: an open request of {repo} fits yours, so yours goes into it. {}{else_}",
                     nearest.joins(asker)
                 ));
             }
@@ -88,18 +121,11 @@ impl<G: GitHub> Crowd<G> {
             if !ask.draft || drafts < few.most_drafts {
                 return None;
             }
-            let into = look.nearest(sized, all()).map_or_else(
-                || {
-                    "None of the open requests takes yours in now: help one of them to its merge, and keep yours on its branch \
-                     until then"
-                        .to_owned()
-                },
-                |nearest| nearest.joins(asker),
-            );
+            // Finished work waits for none of them: where no draft takes it in, it gets one of its own.
+            let into = self.draft_for(asking, ask, &look, sized)?.joins(asker);
             Some(format!(
-                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, a \
-                 version, or a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} \
-                 <why>`",
+                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, or a \
+                 file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`",
                 few.most_drafts
             ))
         })?)
@@ -215,23 +241,35 @@ impl<G: GitHub> Crowd<G> {
                 let help = Help::of(&look, one, stands, asking.member.as_str(), takes);
                 lines.push_str(&format!("\n- {help}"));
             }
-            let into = look.nearest((&change, &pieces), others()).map_or_else(
+            let sized = (&change, &pieces[..]);
+            let waits = ask.branch().is_some_and(|branch| self.line.holds(repo, branch));
+            let draft = match waits || ask.own.is_some() {
+                true => None,
+                false => self.draft_for(asking, ask, &look, sized),
+            };
+            let joins = draft.is_some();
+            let into = draft.or_else(|| look.nearest(sized, others()));
+            let into = into.map_or_else(
                 || look.why_none(&pieces, others()).to_string(),
                 |nearest| nearest.joins(asking.name.as_str()),
             );
             let rest = format!(
                 ". Work with their authors: help \
                  one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
-                 not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
-                 a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 not finished stays on your branch, without a request. One that mends a gap or a standstill, or a file \
+                 that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
                  Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \
                  \"<why>\"`. \
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip, told.carried()));
             let text = NoPlace { start, ahead, rest };
-            let finished = ask.tip.as_ref().is_some_and(|tip| finished(&tip));
-            (Some((text, finished)), rows)
+            let next = match ask.tip.as_ref().is_some_and(|tip| finished(&tip)) {
+                _ if joins => Next::Draft,
+                true => Next::Place,
+                false => Next::Review,
+            };
+            (Some((text, next)), rows)
         })?;
         let Some(tip) = &ask.tip else {
             return Ok(refused.map(|(text, _)| text.to_string()));
@@ -279,20 +317,27 @@ impl<G: GitHub> Crowd<G> {
                 }
                 None
             }
-            Some((text, false)) => Some(format!(
+            Some((text, Next::Draft)) => Some(text.to_string()),
+            Some((text, Next::Review)) => Some(format!(
                 "{text}. Once your own review of it at {} is recorded, ask again: then you may put it \
                  into one of them, or in line for a place",
                 tip.head.short_sha()
             )),
-            Some((text, true))
+            Some((text, Next::Place))
                 if !change.may_wait() && !self.line.holds(&ask.repo, &tip.branch) =>
             {
-                Some(format!(
-                    "{text}. Does neither fit, no help and no join? Say why in one sentence, in a line of its text, \
-                     `{WAITS} <why>`, and ask again: then it waits in line for a place"
-                ))
+                Some(match ask.own {
+                    None => format!(
+                        "{text}. Does neither fit, no help and no join? Open it as a draft, `gh pr create --draft`: a draft \
+                         takes no place"
+                    ),
+                    Some(_) => format!(
+                        "{text}. Does neither fit, no help and no join? Say why in one sentence, in a line of its text, \
+                         `{WAITS} <why>`, and ask again: then it waits in line for a place"
+                    ),
+                })
             }
-            Some((text, true)) => {
+            Some((text, Next::Place)) => {
                 let mends = change
                     .mends()
                     .and_then(|named| self.stopped_by(&ask.repo, named));

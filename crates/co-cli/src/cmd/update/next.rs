@@ -693,7 +693,7 @@ impl Way<'_> {
             }
             return Ok(Comes::Out(Out { commit, version }));
         }
-        Ok(match self.own(&named.repo, without)? {
+        Ok(match self.own_next(named, without)? {
             Some(rev) => Comes::Own(Out {
                 version: Version::of_main(&rev),
                 commit: Commit {

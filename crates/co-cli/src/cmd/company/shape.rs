@@ -2,7 +2,6 @@
 
 use std::{
     env,
-    fs,
     path::Path,
     process::ExitCode,
     time::Instant,
@@ -38,7 +37,7 @@ use co_review::shape::{
     ShapeToml,
     Told,
 };
-use co_roles::roles::TaskPin;
+use co_roles::roles::AGENTS;
 use co_staff::{
     agent::{
         Folders,
@@ -136,15 +135,8 @@ pub(crate) struct Ended {
 impl FreshArchitect<'_> {
     /// Starts it in `folder`, the one it reads, with all it is told and asked, and waits for its end.
     pub(crate) fn asked(&self, text: String, folder: &Path) -> Result<Ended, Refusal> {
-        let pin = MainHead::of(self.env, self.main).pin()?;
-        let card =
-            TaskPin::new(self.main, &pin.parse().map_err(Refusal::of)?).card(ARCHITECT);
-        let card = fs::read_to_string(&card).map_err(|e| {
-            Refusal::new(format!(
-                "the architect's card of main's newest commit: {e}: {}. `co roles card` puts it there.",
-                card.display()
-            ))
-        })?;
+        let main = MainHead::of(self.env, self.main);
+        let card = main.file(&main.pin()?, &format!("{AGENTS}/{ARCHITECT}.md"))?;
         let architect = Architect {
             card,
             text,
