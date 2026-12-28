@@ -23,6 +23,10 @@ use crate::{
     known::Known,
     lines::is_public,
     lints::Lints,
+    loaded::{
+        self,
+        Loaded,
+    },
     page::Page,
     rules::Rules,
     scip::{
@@ -35,6 +39,7 @@ use crate::{
     testcode::TestCode,
     texts::{
         Files,
+        MOST_TEXT,
         Texts,
     },
 };
@@ -105,6 +110,9 @@ pub enum BuildError {
     /// The entry points do not read.
     #[error("`{RULES}` does not read: {0}")]
     Rules(#[from] TomlError),
+    /// They are not held at once.
+    #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
+    TooMuch,
 }
 
 impl Refuses for BuildError {}
@@ -118,23 +126,36 @@ impl Index {
         scip: &[u8],
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
-        let documents = scip::documents(scip)?;
-        let files = documents
-            .iter()
-            .map(|document| document.file)
-            .chain([RULES]);
+        Index::of_documents(clone, commit, scip::documents(scip)?, runner)
+    }
+
+    /// The index of `commit` in `clone`, where `documents` are the names in its files.
+    pub(crate) fn of_documents(
+        clone: &Path,
+        commit: Sha,
+        documents: Vec<Document<'_>>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
         let held = Files {
             clone,
             commit: &commit,
             runner,
         };
-        let texts = held.texts(files)?;
+        let is_script = |document: &Document<'_>| script::is_script(document.file);
+        let scripts = documents.iter().any(is_script);
+        let paths = if scripts { held.paths()? } else { Vec::new() };
+        let beside = paths.iter().map(String::as_str);
+        let files = documents
+            .iter()
+            .map(|document| document.file)
+            .chain([RULES])
+            .chain(beside.filter(|path| loaded::tells(path)));
+        let texts = held.texts_within(files, MOST_TEXT)?;
+        let texts = texts.ok_or(BuildError::TooMuch)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
         };
-        let is_script = |document: &Document<'_>| script::is_script(document.file);
-        let scripts = documents.iter().any(is_script);
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
         let code = Code::of(documents, None, &texts);
@@ -170,7 +191,8 @@ impl Index {
             commit: &commit,
             runner,
         };
-        let texts = files.texts([RULES])?;
+        let texts = files.texts_within([RULES], MOST_TEXT)?;
+        let texts = texts.ok_or(BuildError::TooMuch)?;
         let mut unruled = None;
         let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
             None => Rules::default(),
@@ -349,6 +371,11 @@ impl<'s> Code<'s> {
                     .is_some_and(|defined| self.tests.holds(defined.file, defined.line))
             }
         }
+    }
+
+    /// Whether all of `file` serves tests alone.
+    pub(crate) fn is_test_file(&self, file: &str) -> bool {
+        self.tests.is_file(file)
     }
 
     /// The variants of the enum `symbol`, each with its name.
@@ -762,6 +789,8 @@ impl<'c, 's> Items<'c, 's> {
             items: &self,
             spoken: &spoken,
         };
+        // A page that is loaded is told as that, though it has effects of its own.
+        doors.extend(Loaded { items: &self }.doors());
         doors.extend(page.doors());
         for Door {
             item,
@@ -825,6 +854,39 @@ impl<'c, 's> Items<'c, 's> {
         });
         let inner = holds.max_by_key(|(_, item)| (item.first, Reverse(item.last)));
         inner.map(|(number, _)| number)
+    }
+
+    /// The item of what stands at the top of the script `file`.
+    pub(crate) fn module(&self, file: &str) -> Option<u32> {
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && self.symbol(number)?.is_module()).then_some(number)
+        })
+    }
+
+    /// The item `name` of `file` that stands in no other but its module.
+    pub(crate) fn named(&self, file: &str, name: &str) -> Option<u32> {
+        let module = self.items.get(self.module(file)? as usize)?;
+        let whole = format!("{}::{name}", module.name);
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && item.name == whole).then_some(number)
+        })
+    }
+
+    /// The functions `method` of each class of a script that is named `class`.
+    pub(crate) fn of_class(
+        &self,
+        class: &str,
+        method: &str,
+    ) -> impl Iterator<Item = u32> {
+        let ends = format!("::{class}::{method}");
+        self.numbers()
+            .zip(&self.items)
+            .filter(move |(_, item)| {
+                script::is_script(&item.at.file)
+                    && !item.test
+                    && item.name.ends_with(&ends)
+            })
+            .map(|(number, _)| number)
     }
 
     /// Whether the repository defines a type or a trait of the name `name`.

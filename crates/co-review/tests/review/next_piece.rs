@@ -244,6 +244,7 @@ fn who_holds_a_piece_that_waits_takes_the_one_it_waits_for() -> Outcome {
             alone: Some("the test's".to_owned()),
             ..TakeSaid::default()
         },
+        points: Vec::new(),
     };
     let took = desk.co("dev-row").take(desk.id(), wanted)?;
     assert_eq!(took.row.id(), "B");

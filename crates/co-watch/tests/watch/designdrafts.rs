@@ -364,12 +364,20 @@ fn a_role_whose_draft_is_in_is_called_no_more() {
     assert_eq!(open(&seats), Vec::<String>::new());
 }
 
-/// Break: let a draft be as long as its writer likes, and nobody reads five of them.
+/// Breaks: let a draft be as long as its writer likes, and nobody reads five of them; or count the answers to the points of
+/// the owner.
 #[test]
 fn a_draft_has_at_most_25_lines() {
     let of = |lines: usize| DraftText::try_from("a line\n\n".repeat(lines));
     assert!(of(DraftText::LINES).is_ok());
     assert!(of(DraftText::LINES + 1).is_err());
+    let answers = "- P-0001.1=as asked\n".repeat(DraftText::LINES);
+    let long = "a line\n".repeat(DraftText::LINES) + &answers;
+    assert!(DraftText::try_from(long).is_ok(), "an answer is no line");
+    assert!(
+        DraftText::try_from(answers).is_err(),
+        "answers alone are no draft"
+    );
     assert!(DraftText::try_from(" \n ".to_owned()).is_err());
     assert!(DraftText::try_from("a".repeat(4_001)).is_err());
 }

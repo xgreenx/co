@@ -558,6 +558,7 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
                 alone: Some("the test's".to_owned()),
                 ..TakeSaid::default()
             },
+            ..Wanted::default()
         };
         desk.co("dev-9")
             .take(desk.id(), wanted)

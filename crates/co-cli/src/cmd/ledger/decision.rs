@@ -23,6 +23,7 @@ use clap::{
 };
 use co_core::{
     DecisionId,
+    MANAGER,
     NoteId,
     OneLine as _,
     Refusal,
@@ -83,13 +84,20 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
-    roster::Roster,
+    roster::{
+        Directory,
+        Roster,
+    },
     store::Write,
     task::Tasks as _,
 };
 
 pub use asked::Asked;
-pub use confirm::DecisionConfirm;
+pub use confirm::{
+    DecisionConfirm,
+    ToConfirm,
+    ToConfirmError,
+};
 pub use flags::{
     FlagError,
     ForRows,
@@ -99,7 +107,10 @@ pub use flags::{
     Whom,
 };
 pub use listed::DecisionList;
-pub use none::DecisionNone;
+pub use none::{
+    Called,
+    DecisionNone,
+};
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 
@@ -126,10 +137,10 @@ pub enum DecisionCommand {
     /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
     Work(DecisionWork),
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
-    /// asks for nothing to be built.
+    /// asks for nothing to be built, or that a line of the owner's words holds no decision.
     Confirm(DecisionConfirm),
     /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
-    /// `rule <where>`. `co next` lists every other line that no decision holds.
+    /// `rule <where>`. The line leaves `co next` once a second person confirms it.
     None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
@@ -756,6 +767,17 @@ impl Office<'_> {
             .lead(&roster.fired)
             .filter(|lead| Some(*lead) != task.member_of(self.session));
         Ok(lead.map(str::to_owned))
+    }
+
+    /// The sessions of the managers but the caller, those of an open task among them.
+    fn other_managers(&self) -> Result<Vec<String>, Refusal> {
+        let directory = Directory::load(self.store)?;
+        let me = directory.member(self.session);
+        let managers = directory.holders(MANAGER).into_iter();
+        Ok(managers
+            .filter(|manager| Some(*manager) != me)
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.

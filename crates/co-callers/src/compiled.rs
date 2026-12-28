@@ -3,9 +3,11 @@
 
 use crate::{
     BuildError,
+    Files,
     Index,
     Opened,
     Submodule,
+    checkout::CheckoutError,
     facts::Target,
     fence::Bounds,
     fenced::{
@@ -31,7 +33,6 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
-    IfThere as _,
     Refuses,
     RunError,
     Sha,
@@ -121,6 +122,15 @@ pub enum CompileError {
 }
 
 impl Refuses for CompileError {}
+
+impl From<CheckoutError> for CompileError {
+    fn from(error: CheckoutError) -> CompileError {
+        match error {
+            CheckoutError::Git(refused) => CompileError::Run(refused),
+            CheckoutError::Io { path, source } => CompileError::Io { path, source },
+        }
+    }
+}
 
 impl CompileError {
     /// Why, in one line: of a compiler that refused the code, its first error and where.
@@ -318,14 +328,14 @@ pub enum Whose {
 
 impl Whose {
     /// The bounds of its fence; none where it needs none.
-    fn bounds(self) -> Option<Bounds> {
+    pub(crate) fn bounds(self) -> Option<Bounds> {
         match self {
             Whose::Ours => None,
             Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
         }
     }
 
-    fn is_others(self) -> bool {
+    pub(crate) fn is_others(self) -> bool {
         matches!(self, Whose::Others(_))
     }
 }
@@ -345,6 +355,8 @@ pub struct Build<'b> {
     pub clippy: &'b Path,
     /// The compiler that it is of.
     pub compiler: Compiler,
+    /// The folder of the programs that read scripts, as [`crate::ScriptPrograms::place`] tells it.
+    pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
     /// The submodules to lay among the files. Another that the commit names stays an empty folder.
@@ -361,7 +373,12 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
         let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
-        self.check_out(commit, runner)?;
+        let files = Files {
+            clone: self.clone,
+            commit,
+            runner,
+        };
+        files.lay_with(&self.code(), self.whose, self.submodules)?;
         let mut so_far = SoFar {
             began: Instant::now(),
             done: BTreeSet::new(),
@@ -679,127 +696,7 @@ impl Build<'_> {
                 .any(Built::is_library),
         })
     }
-
-    /// Brings the checkout to `commit`, and each submodule in it to its own.
-    fn check_out(
-        &self,
-        commit: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<(), CompileError> {
-        let code = self.code();
-        // Git leaves the files of a submodule that the commit names no more, and cargo would find them.
-        let laid = code.join(".git").join(LAID);
-        let before = fs::read_to_string(&laid).if_there().map_err(io_at(&laid))?;
-        let before = before.iter().flat_map(|paths| paths.lines());
-        for path in before.filter(|path| Submodule::may_lie_at(path)) {
-            let is_named = self.submodules.iter().any(|one| one.path() == path);
-            if !is_named && !leads_away(&code, path).map_err(io_at(&code))? {
-                let gone = code.join(path);
-                fs::remove_dir_all(&gone).if_there().map_err(io_at(&gone))?;
-            }
-        }
-        // A git hook hands on the names of its own repository, which would otherwise be the one written to.
-        let env = Env::current().real().for_repo();
-        let env = match self.whose.is_others() {
-            false => env,
-            // The files of others name filters, of which only this user's settings could make programs.
-            true => env.own_git(),
-        };
-        Checkout {
-            folder: &code,
-            clone: self.clone,
-            env,
-            links: true,
-        }
-        .to(commit, runner)?;
-        let paths = self
-            .submodules
-            .iter()
-            .map(|one| format!("{}\n", one.path()));
-        // Before their files, so that a build which is cut leaves none unknown.
-        fs::write(&laid, paths.collect::<String>()).map_err(io_at(&laid))?;
-        for one in self.submodules {
-            let folder = code.join(one.path());
-            if leads_away(&code, one.path()).map_err(io_at(&folder))? {
-                let out = io::Error::other("a link of the commit leads out of its files");
-                return Err(io_at(&folder)(out));
-            }
-            Checkout {
-                folder: &folder,
-                clone: &one.git_dir,
-                env: Env::current().real().own_git(),
-                links: false,
-            }
-            .to(&one.commit, runner)?;
-        }
-        Ok(())
-    }
 }
-
-/// Whether a link stands on the way from `code` to `path` below it, or at its end.
-fn leads_away(code: &Path, path: &str) -> io::Result<bool> {
-    let mut at = code.to_owned();
-    for part in Path::new(path) {
-        at.push(part);
-        match fs::symlink_metadata(&at).if_there()? {
-            Some(found) if found.is_symlink() => return Ok(true),
-            Some(_) => {}
-            None => break,
-        }
-    }
-    Ok(false)
-}
-
-/// The file in the checkout's git folder that names the submodules laid in it, a line each.
-const LAID: &str = "submodules-laid";
-
-/// A folder with the files of a commit. It holds no commit itself: it reads them from a clone.
-struct Checkout<'c> {
-    folder: &'c Path,
-    clone: &'c Path,
-    env: Env,
-    /// Whether a link of the commit is one on the disk too; else it is a file that holds where it leads.
-    links: bool,
-}
-
-impl Checkout<'_> {
-    /// Brings it to `commit`.
-    fn to(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<(), CompileError> {
-        let code = self.folder;
-        fs::create_dir_all(code).map_err(io_at(code))?;
-        // Whoever builds has the folder alone, so these are of a build that was cut while git wrote. A copy has them too.
-        for lock in GIT_LOCKS {
-            let lock = code.join(lock);
-            fs::remove_file(&lock).if_there().map_err(io_at(&lock))?;
-        }
-        let links = format!("core.symlinks={}", self.links);
-        let git = |args: &[&str], at: &Path| {
-            let args = [&["-c", &links], args].concat();
-            runner.run(&Command::git(&args, ASK).cwd(at).env(self.env.clone()))
-        };
-        let objects = [
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ];
-        let objects = git(&objects, self.clone)?.checked()?.stdout;
-        git(&["init", "--quiet"], code)?.checked()?;
-        let from = code.join(".git/objects/info/alternates");
-        fs::write(&from, objects).map_err(io_at(&from))?;
-        // It answers with a failure where a file differs, which the next one mends. Without it, git writes each file anew
-        // in a folder that was copied, and all would compile again.
-        git(&["update-index", "-q", "--refresh"], code)?;
-        let commit = commit.to_string();
-        git(&["read-tree", "--reset", "-u", &commit], code)?.checked()?;
-        // For a build script that asks which commit it is.
-        git(&["update-ref", "--no-deref", "HEAD", &commit], code)?.checked()?;
-        Ok(())
-    }
-}
-
-/// What git locks where [`Checkout::to`] has it write.
-const GIT_LOCKS: [&str; 3] = [".git/config.lock", ".git/index.lock", ".git/HEAD.lock"];
 
 /// Of a path, the error that names it.
 fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {

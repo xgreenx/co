@@ -235,9 +235,28 @@ impl AskedHere {
         sides: Vec<AskedPoint>,
         read: Sides,
     ) -> Option<AskedHere> {
-        if read == Sides::Unread {
-            return asked;
+        match read {
+            Sides::Unread => asked,
+            Sides::Newest => {
+                AskedHere::placed(asked, here, &SetName::bonds(), sides, true)
+            }
+            Sides::AsPut => {
+                AskedHere::placed(asked, here, &SetName::bonds(), sides, false)
+            }
         }
+    }
+
+    /// What a head is asked once `now`, the places of `set` as they stand, stand among its places: `asked`, else `here`,
+    /// what it was asked before. A place of `set` asked before keeps its number, and is taken as it stands now where
+    /// `newest`; one that is not among `now` any more is asked no more, and one new among them comes last. None where
+    /// nothing is new.
+    pub(crate) fn placed(
+        asked: Option<AskedHere>,
+        here: Option<&AskedHere>,
+        set: &SetName,
+        now: Vec<AskedPoint>,
+        newest: bool,
+    ) -> Option<AskedHere> {
         let is_new = asked.is_some();
         // The answers that ended at this head ended with its first line; one given since stands.
         let before = asked.or_else(|| {
@@ -246,24 +265,23 @@ impl AskedHere {
                 ..here.clone()
             })
         })?;
-        let mut sides = sides;
+        let mut now = now;
         let mut points = Vec::new();
         for point in &before.points {
-            if point.set != SetName::bonds() {
+            if point.set != *set {
                 points.push(point.clone());
                 continue;
             }
             let same = |side: &AskedPoint| side.place.id() == point.place.id();
-            // A side that is gone, as a dropped row is, is asked about no more.
-            if let Some(at) = sides.iter().position(same) {
-                let newest = sides.remove(at);
-                points.push(match read {
-                    Sides::Newest => newest,
-                    Sides::AsPut | Sides::Unread => point.clone(),
+            if let Some(at) = now.iter().position(same) {
+                let stands = now.remove(at);
+                points.push(match newest {
+                    true => stands,
+                    false => point.clone(),
                 });
             }
         }
-        points.extend(sides);
+        points.extend(now);
         (is_new || points != before.points).then_some(AskedHere { points, ..before })
     }
 

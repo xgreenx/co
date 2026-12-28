@@ -104,7 +104,7 @@ use beside::{
 #[derive(Clone, Copy, Debug)]
 pub struct Carried(pub &'static [u8]);
 /// How long the daemon waits for one: it ends by itself before.
-const LONGEST: Duration = Duration::from_secs(95 * 60);
+pub const LONGEST: Duration = Duration::from_secs(95 * 60);
 /// A GB, as the settings count it.
 const GB: u64 = 1_000_000_000;
 /// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
@@ -158,6 +158,8 @@ pub struct OwnCompiler {
     pub submodules: Submodules,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
+    /// How long one build may take, [`LONGEST`] unless a test says less.
+    pub longest: Duration,
 }
 
 impl Carried {
@@ -654,7 +656,7 @@ impl OwnCompiler {
             .new_session()
             .spawn()
             .map_err(self.program.refused())?;
-        let ended = child.ends_within(LONGEST).map_err(failed)?;
+        let ended = child.ends_within(self.longest).map_err(failed)?;
         let said = beside.log();
         let is_step = |line: &&str| line.contains(" INFO co_callers");
         for line in said.lines().filter(is_step) {
@@ -670,9 +672,10 @@ impl OwnCompiler {
         // Its log may stand before what it says at its end.
         let mut lines = said.lines().filter(|line| !is_step(line));
         let last = lines.rfind(|line| !line.trim().is_empty());
-        let why = match ended.signal() {
-            Some(signal) => format!("signal {signal} ended the build"),
-            None => last.unwrap_or("the build ended without a word").to_owned(),
+        let why = match ended.map(|ended| ended.signal()) {
+            None => "the code takes longer to read than a build may".to_owned(),
+            Some(Some(signal)) => format!("signal {signal} ended the build"),
+            Some(None) => last.unwrap_or("the build ended without a word").to_owned(),
         };
         if asked.others {
             // Another try may end this program the same way.
@@ -795,18 +798,20 @@ struct Begun<'b> {
 
 /// A program that this one started and waits for.
 trait Ends {
-    /// How it ended, once it did; one that goes on after `longest` is ended.
-    fn ends_within(&mut self, longest: Duration) -> io::Result<ExitStatus>;
+    /// How it ended, once it did; none for one that went on for `longest`, which is ended then.
+    fn ends_within(&mut self, longest: Duration) -> io::Result<Option<ExitStatus>>;
 }
 
 impl Ends for Child {
-    fn ends_within(&mut self, longest: Duration) -> io::Result<ExitStatus> {
-        if Exited::watch(self).within(longest).is_err() {
+    fn ends_within(&mut self, longest: Duration) -> io::Result<Option<ExitStatus>> {
+        let is_late = Exited::watch(self).within(longest).is_err();
+        if is_late {
             self.kill()?;
         }
         // Nobody waited for it yet, so its pid is still its own.
         Used::ended(self.id());
-        self.wait()
+        let ended = self.wait()?;
+        Ok((!is_late).then_some(ended))
     }
 }
 
