@@ -656,7 +656,7 @@ impl Mirror<'_> {
     }
 
     /// Whether it holds each of `commits`.
-    fn has(&self, commits: &[&Sha]) -> Result<bool> {
+    pub fn has(&self, commits: &[&Sha]) -> Result<bool> {
         if !self.whole()? {
             return Ok(false);
         }
@@ -990,8 +990,8 @@ impl Mirror<'_> {
         )
     }
 
-    /// Where `head` left `base`; none where the two share no commit. What is kept of them is told also where the copy lets
-    /// go of one.
+    /// Where `head` left `base`; none where the two share no commit. What another copy told of them is told also where this
+    /// one lacks them: [`Mirror::has`] says whether it does.
     pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
         let kept = |forks: &Forks| forks.of(&self.repo, (base, head));
         match self.parted((base, head), self.made_at()?, kept)? {

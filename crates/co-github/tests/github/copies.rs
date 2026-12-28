@@ -1008,8 +1008,8 @@ fn copies_that_share_their_forks_ask_git_once_for_a_pair() {
     assert!(apart.of(&name).fork(&before, &after).is_err());
 }
 
-/// Of several who ask of one pair at once, one starts git. Breaks: ask where commits part without a turn; or compare them
-/// without one, and each reads the patches.
+/// Of several who ask of one pair at once, one starts git, and nothing stays of their turns. Breaks: ask where commits part
+/// without a turn, or compare them or ask whether one holds the other without one; or leave a pair's place in the list.
 #[test]
 fn several_who_ask_of_a_pair_at_once_start_one_git() {
     const ASKING: usize = 8;
@@ -1042,6 +1042,7 @@ fn several_who_ask_of_a_pair_at_once_start_one_git() {
         mirrors.of(&name).fork(&before, &after).expect("git tells");
     });
     assert_eq!(forks, 1);
+    assert_eq!(mirrors.forks.asked(), 0);
 
     let copies = Copies::of(mirrors);
     // The first compare asks git for its version too.
@@ -1053,6 +1054,14 @@ fn several_who_ask_of_a_pair_at_once_start_one_git() {
         copies.compared(&name, (&between, &after)).expect("told");
     });
     assert_eq!(compares, alone);
+
+    let started = Used::so_far().programs;
+    copies.holds(&name, &between, &before).expect("told");
+    let alone = Used::so_far().programs - started;
+    let holds = programs(&|| {
+        assert!(copies.holds(&name, &after, &between).expect("told"));
+    });
+    assert_eq!(holds, alone);
 }
 
 /// Who reads in the copy again gets the kept compare without git, and a copy made anew is given the commits first.

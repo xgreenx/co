@@ -444,6 +444,9 @@ pub enum CallersIndexError {
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
+    /// The next pass fetches again.
+    #[error("the copy holds no {1} yet, the head of {0}")]
+    NoHead(PullRequestRef, Sha),
     /// The queue did not tell where members work.
     #[error(transparent)]
     Runs(#[from] RunsError),
@@ -926,6 +929,13 @@ impl<G: GitHub> Watched<'_, G> {
             true => main.clone(),
             false => copy.base(&request.base)?,
         };
+        // GitHub moves the ref of a request a moment after its head can be read.
+        if !copy.has(&[&request.head])? {
+            return Err(CallersIndexError::NoHead(
+                request.pr.clone(),
+                request.head.clone(),
+            ));
+        }
         Ok(Some(Ends { main, base }))
     }
 

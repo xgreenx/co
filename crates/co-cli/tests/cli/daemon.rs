@@ -39,6 +39,7 @@ use std::{
     },
     slice,
     sync::{
+        Arc,
         LazyLock,
         mpsc::{
             self,
@@ -1133,6 +1134,17 @@ fn a_daemon_s_start_takes_no_folder_into_its_copies() {
             "{used:?}"
         );
     }
+}
+
+/// Where two commits part is asked of git once for all copies. Break: give each use a record of its own.
+#[test]
+fn a_daemon_s_copies_share_where_commits_part() {
+    let lab = Lab::open();
+    let daemon = lab.daemon();
+    let [one, other] =
+        [CopyUse::Compares, CopyUse::Callers].map(|used| daemon.mirrors(used).forks);
+
+    assert!(Arc::ptr_eq(&one, &other));
 }
 
 /// `co tell --file` through a real daemon. Breaks: have the command store the file, or the daemon keep the command's own.

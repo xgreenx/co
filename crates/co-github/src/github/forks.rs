@@ -91,6 +91,12 @@ impl Forks {
         self.turns.with(&pair, ask)
     }
 
+    /// How many pairs somebody asks of now.
+    #[cfg(feature = "test-helpers")]
+    pub fn asked(&self) -> usize {
+        self.turns.0.lock().whole().len()
+    }
+
     fn told(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Option<Told> {
         let pair = (repo.clone(), base.clone(), head.clone());
         self.told.lock().whole().get(&pair).cloned()
@@ -109,8 +115,12 @@ impl Turns {
         let told = ask();
         drop(turn);
         let mut places = self.0.lock().whole();
-        // The list's own and this one: nobody waits for it.
-        if Arc::strong_count(&place) == 2 {
+        drop(place);
+        // The list holds the last one: nobody waits for it, and of two that end together the second lets it go.
+        if places
+            .get(pair)
+            .is_some_and(|place| Arc::strong_count(place) == 1)
+        {
             places.remove(pair);
         }
         told
