@@ -50,6 +50,9 @@ static REMOTE: LazyLock<Regex> = pattern!(
     r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
 );
 
+/// Where a clone keeps the branches of origin as it last heard of them.
+const ORIGIN: &str = "refs/remotes/origin/";
+
 /// Branches a reviewed push never lands on and no change is opened of; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
 /// git push resolves a destination without refs/ against the remote's refs, so heads/main lands on refs/heads/main.
@@ -455,6 +458,38 @@ pub struct PushRef {
 }
 
 impl PushRef {
+    /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
+    /// the same name; none where neither is at that commit, and for a clone on no branch. `git` answers a question about
+    /// the clone, none where it fails.
+    pub fn pushed<E>(
+        repo: Repo,
+        git: impl Fn(&[&str]) -> Result<Option<String>, E>,
+    ) -> Result<Option<PushRef>, E> {
+        let Some(own) = git(&["symbolic-ref", "-q", "HEAD"])? else {
+            return Ok(None);
+        };
+        let follows = git(&["for-each-ref", "--format=%(upstream)", &own])?;
+        let at_head = git(&[
+            "for-each-ref",
+            "--points-at=HEAD",
+            "--format=%(refname)",
+            ORIGIN,
+        ])?;
+        let at_head = at_head.unwrap_or_default();
+        let follows = follows
+            .as_deref()
+            .and_then(|name| name.strip_prefix(ORIGIN));
+        let named = [follows, own.strip_prefix("refs/heads/")];
+        let branch = named.into_iter().flatten().find(|branch| {
+            let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
+            there.any(|name| name == *branch)
+        });
+        Ok(branch.map(|branch| PushRef {
+            repo,
+            branch: branch.to_owned(),
+        }))
+    }
+
     /// Whether `branch` is one that a repository's work goes into, on which no change stands.
     pub fn is_trunk(branch: &str) -> bool {
         UNPUSHED_BRANCHES.contains(&branch.fold().as_str())

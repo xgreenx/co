@@ -557,6 +557,28 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
     assert_eq!(case.told_at(NEXT), [], "a later pass");
 }
 
+/// Break: look for the clone's own branch name at origin alone, and work pushed under another name is told as nowhere.
+#[test]
+fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/menu"],
+    );
+    git(&clone, &["branch", "-m", "work"]);
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    let pushed = PushRef {
+        repo: "acme/company".parse().unwrap(),
+        branch: "menu".to_owned(),
+    };
+    assert_eq!(left.branch, Some(pushed));
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+}
+
 /// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
 /// past the row's take where its member asked for none.
 #[test]
