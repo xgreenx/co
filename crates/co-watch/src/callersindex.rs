@@ -347,7 +347,10 @@ impl StrangerBuild {
         if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
             let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
             match self.builder.index(at, base) {
-                Ok(index) => self.bases.keep(&index, None)?,
+                Ok(index) => {
+                    let shelf = &self.bases;
+                    Built { shelf, now }.keep_index(&index, None)?;
+                }
                 Err(Unmade::Stopped) => return Ok(Ended::Stopped),
                 Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
             }
@@ -366,7 +369,17 @@ struct Built<'s> {
 }
 
 impl Built<'_> {
-    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing.
+    fn keep_index(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+    ) -> Result<(), CallersIndexError> {
+        let again = index.may_grow().then(|| self.now + AGAIN);
+        Ok(self.shelf.keep_until(index, base, again)?)
+    }
+
+    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing. An index that lacks a
+    /// part stays where the next try gives none.
     fn keep(
         self,
         made: Result<Index, Unmade>,
@@ -374,7 +387,7 @@ impl Built<'_> {
     ) -> Result<Ended, CallersIndexError> {
         let why = match made {
             Ok(index) => {
-                self.shelf.keep(&index, base)?;
+                self.keep_index(&index, base)?;
                 return Ok(Ended::Answered);
             }
             Err(Unmade::Stopped) => return Ok(Ended::Stopped),
@@ -384,7 +397,9 @@ impl Built<'_> {
                 again: self.now + AGAIN,
             },
         };
-        self.shelf.keep_none(commit, base, why)?;
+        if !self.shelf.put_off(commit, base, self.now + AGAIN)? {
+            self.shelf.keep_none(commit, base, why)?;
+        }
         Ok(Ended::Answered)
     }
 }
@@ -825,8 +840,14 @@ impl<G: GitHub> Watched<'_, G> {
         }
         let git = System::default();
         let last = shelf.last_indexed(copy.git_dir(), &newest, &git)?;
-        let is_told =
-            last.is_some_and(|last| !Watched::<G>::changes_code(&copy, (&last, &newest)));
+        let is_told = match last {
+            // One that lacks a part serves until its next try.
+            Some(last) => {
+                !shelf.is_due(&last, now)?
+                    && !Watched::<G>::changes_code(&copy, &shelf, (&last, &newest))?
+            }
+            None => false,
+        };
         Ok((!is_told).then_some(newest))
     }
 
@@ -837,18 +858,33 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// Whether code differs between the two `commits` of `copy`. Where git gives no answer it may, and the build says why.
-    fn changes_code(copy: &Mirror<'_>, commits: (&Sha, &Sha)) -> bool {
-        Readers::any_reads(copy.git_dir(), commits, &System::default()).unwrap_or(true)
+    fn changes_code(
+        copy: &Mirror<'_>,
+        shelf: &Shelf,
+        (from, to): (&Sha, &Sha),
+    ) -> Result<bool, CallersIndexError> {
+        let lacks = shelf.note(from)?.is_some_and(|note| note.lacks_part());
+        let git = System::default();
+        let reads = Readers::any_reads(copy.git_dir(), (from, to), lacks, &git);
+        Ok(reads.unwrap_or(true))
     }
 
     /// Why the head of a request, compared with `base`, is not built: `copy` holds nothing to read there, or the request
-    /// changes nothing of it. None where it is built.
-    fn spared(copy: &Mirror<'_>, head: &Sha, base: Option<&Sha>) -> Option<NoIndex> {
-        Watched::<G>::nothing(copy, head).or_else(|| {
-            let base = base?;
-            (!Watched::<G>::changes_code(copy, (base, head)))
-                .then_some(NoIndex::Never(Why::Untouched))
-        })
+    /// changes nothing of it. None where it is built. The index of `base` is on the shelf `bases`.
+    fn spared(
+        copy: &Mirror<'_>,
+        bases: &Shelf,
+        head: &Sha,
+        base: Option<&Sha>,
+    ) -> Result<Option<NoIndex>, CallersIndexError> {
+        if let Some(nothing) = Watched::<G>::nothing(copy, head) {
+            return Ok(Some(nothing));
+        }
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        let changes = Watched::<G>::changes_code(copy, bases, (base, head))?;
+        Ok((!changes).then_some(NoIndex::Never(Why::Untouched)))
     }
 
     /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
@@ -957,11 +993,12 @@ impl<G: GitHub> Watched<'_, G> {
         };
         let base = Watched::<G>::compared((&copy, &ends), request)?;
         let shelf = request.shelf(&self.duty.state);
-        if let Some(why) = Watched::<G>::spared(&copy, &request.head, base.as_ref()) {
+        let bases = self.shelf();
+        let why = Watched::<G>::spared(&copy, &bases, &request.head, base.as_ref())?;
+        if let Some(why) = why {
             shelf.keep_none(&request.head, None, why)?;
             return Ok(None);
         }
-        let bases = self.shelf();
         let with_base = match &base {
             Some(base) => {
                 bases.is_base_due(base, now)?
@@ -989,7 +1026,7 @@ impl<G: GitHub> Watched<'_, G> {
         let head = &request.head;
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
-        if let Some(why) = Watched::<G>::spared(copy, head, base.as_ref()) {
+        if let Some(why) = Watched::<G>::spared(copy, &shelf, head, base.as_ref())? {
             // It names no base: a head waits for the build of the one it names.
             return Ok(shelf.keep_none(head, None, why)?);
         }
@@ -1020,8 +1057,9 @@ impl<G: GitHub> Watched<'_, G> {
         let mut due = Vec::new();
         for request in &requests {
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if !traces.holds(&request.head)?
-                && request.shelf(&self.duty.state).holds(&request.head)?
+            let note = request.shelf(&self.duty.state).note(&request.head)?;
+            if let Some(note) = note
+                && traces.is_due(&request.head, &note)?
             {
                 due.push((request, traces));
             }

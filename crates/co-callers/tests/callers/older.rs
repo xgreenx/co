@@ -24,9 +24,11 @@ use std::{
 
 use co_callers::{
     Answer,
+    Index,
     MAKER,
     MainBranch,
     NoIndex,
+    Reading,
     Shelf,
 };
 use co_core::{
@@ -134,6 +136,47 @@ impl Case {
             .filter_map(|name| name.split('.').next()?.parse().ok())
             .collect()
     }
+}
+
+/// Breaks: put an index that lacks one part in the place of one that lacks another, or leave out when either is made again;
+/// let the whole one wait behind them; or blame a change for what its base lacks until the next try.
+#[test]
+fn an_index_that_reads_less_replaces_none() {
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [base, head] = ["a", "b"].map(|letter| {
+        let commit: Sha = letter.repeat(40).parse().expect("a commit");
+        commit
+    });
+    let index = |commit: &Sha, files: &[&str], unread: &str| {
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":{files:?},"unread":{{{unread}}}}}"#
+        );
+        Index::read(text.as_bytes()).expect("an index")
+    };
+    let kept = |commit| match shelf.note(commit).expect("a look").map(|one| one.reading) {
+        Some(Reading::Index { unread, again, .. }) => (unread.len(), again),
+        other => panic!("{other:?}"),
+    };
+    let later = |hours: u64| Timestamp::UNIX_EPOCH + Duration::from_secs(hours * 3600);
+    let fault = r#""No Rust":"error""#;
+
+    let both = index(&base, &["a.rs", "b.ts"], "");
+    let less = index(&base, &["a.rs"], fault);
+    shelf.keep_until(&both, None, Some(later(1))).expect("kept");
+    shelf.keep_until(&less, None, Some(later(2))).expect("kept");
+    assert_eq!(kept(&base), (0, Some(later(2))));
+    shelf
+        .keep(&index(&head, &["b.ts"], fault), Some(&base))
+        .expect("kept");
+    assert_eq!(shelf.fault(&head).expect("a look"), None);
+
+    shelf
+        .keep(&index(&base, &["a.rs"], ""), None)
+        .expect("kept");
+    assert_eq!(kept(&base), (0, None));
+    let blamed = shelf.fault(&head).expect("a look");
+    assert_eq!(blamed.as_deref(), Some("- No Rust: error"));
 }
 
 /// Breaks: answer nothing after an update; take an older index for this version's, so that none is made; let one go before

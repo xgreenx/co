@@ -82,7 +82,7 @@ impl OwnTests {
     pub fn of(files: &Files<'_>) -> Result<Vec<OwnTests>, OwnTestsError> {
         let paths = files.paths()?;
         let mut own = Vec::new();
-        let contracts = Project::folders(&paths);
+        let contracts = Project::of_foundry(&paths);
         let is_own = |folder: &str| {
             let is_library = |project: &&str| {
                 let within = folder.strip_prefix(*project);
