@@ -356,8 +356,8 @@ impl CliCommand for DaemonArgs {
             && ctx.company.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
         {
             return Err(Refusal::new(
-                "co daemon: launchd starts the company's daemon, no session. For a trial, name a copy of the store: \
-                 `co daemon --tasks <folder>`",
+                "co daemon: launchd or a terminal of your own starts the company's daemon, no session. For a trial, name a \
+                 copy of the store: `co daemon --tasks <folder>`",
             ));
         }
         let unwound = Unwound::hold()
