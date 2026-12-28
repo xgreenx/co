@@ -118,7 +118,7 @@ pub struct OwnToolchains {
 pub struct OwnToolchain {
     /// Its folder, by its path without links.
     root: PathBuf,
-    /// The home of its cargo.
+    /// The home of its cargo, by its path without links.
     home: PathBuf,
 }
 
@@ -153,9 +153,10 @@ impl OwnToolchains {
             fs::rename(&half, &laid).map_err(io_at(&laid))?;
         }
         drop(held);
+        let folder = self.folder.canonicalize().map_err(io_at(&self.folder))?;
         Ok(OwnToolchain {
             root: laid.canonicalize().map_err(io_at(&laid))?,
-            home: self.folder.join("cargo-home"),
+            home: folder.join("cargo-home"),
         })
     }
 }

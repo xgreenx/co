@@ -5111,9 +5111,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(tried.len(), 1);
 }
 
-/// A checkout's own program is built, and a pinned one installed, by the compiler of its own folder. Breaks: start cargo by
-/// its name; leave rustup's folder on `PATH`, or before it; or start cargo in the checkout, above which others may write its
-/// settings.
+/// A checkout's own program is built, and a pinned one installed, by the compiler of its own folder. Breaks: leave rustup's
+/// folder before it on `PATH`; or start cargo in the checkout, above which others may write its settings.
 #[test]
 fn an_update_builds_with_the_compiler_of_its_own_folder() {
     for pinned in [false, true] {
@@ -5135,7 +5134,7 @@ fn an_update_builds_with_the_compiler_of_its_own_folder() {
     }
 }
 
-/// Breaks: have `cargo update` start by its name or in the checkout; or have a trial find rustup's compiler.
+/// Breaks: have `cargo update` start in the checkout; or have a trial find rustup's compiler.
 #[test]
 fn a_version_is_pinned_and_tried_with_the_compiler_of_its_own_folder() {
     let mut versions = Versions::open("trial = [[\"rustc\", \"--version\"]]\n");
