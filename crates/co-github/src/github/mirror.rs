@@ -36,6 +36,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    Wording,
     company::Place,
 };
 use co_sys::OwnFolder as _;
@@ -65,6 +66,12 @@ use compared::{
     AS_THEY_STAND,
     SHALLOW,
 };
+
+/// What git says of a commit that the repository lacks.
+const NOT_THERE: Wording = Wording::new(
+    "not our ref",
+    "git ends with 128 for each failure of a fetch",
+);
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -524,7 +531,7 @@ impl Mirror<'_> {
             .map(|one| format!("+{one}:{COMMITS}{one}"))
             .collect();
         match self.asks(&FETCH, &refs) {
-            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => {
+            Err(GitHubError::Failed { stderr, .. }) if NOT_THERE.is_in(&stderr) => {
                 Err(GitHubError::Shape {
                     what: format!("a fetch from {}", self.repo),
                     answer: stderr,

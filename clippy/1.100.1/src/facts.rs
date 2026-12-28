@@ -100,6 +100,7 @@ use crate::{
     opens::Opening as _,
     says::Saying as _,
     shapes::Shaped as _,
+    words::Decides as _,
     written::Reading as _,
 };
 
@@ -340,6 +341,11 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 }
             }
         }
+        let mut finds = written.finds;
+        // What a test compares decides nothing.
+        if !self.sess.is_test_crate() {
+            finds.extend(self.words());
+        }
         let facts = Facts {
             maker: co_facts::CODE.to_owned(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
@@ -353,7 +359,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             },
             paths: paths.into(),
             left_out,
-            finds: written.finds,
+            finds,
             free: free.into_iter().map(|(_, free)| free).collect(),
             stored: match self.sess.is_test_crate() {
                 true => Vec::new(),

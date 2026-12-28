@@ -1175,6 +1175,17 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
     Ok(())
 }
 
+/// Break: tell the missing review alone, and the only member of a company waits for a reviewer who never comes.
+#[test]
+fn a_missing_review_names_the_owners_yes_where_one_member_works() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("developer", "developer", "claude")?;
+    let yes = format!("co yes {URL} --sha {HEAD}");
+    let stops = desk.stops(None, &["docs/flow.md"])?;
+    assert!(stops.iter().any(|stop| stop.ends_with(&yes)), "{stops:?}");
+    Ok(())
+}
+
 /// Break: push no stop of the kind `Review`, and whoever asks for the stops hears of no missing auditor.
 #[test]
 fn a_review_the_change_needs_is_a_stop_until_it_approves() -> Outcome {
