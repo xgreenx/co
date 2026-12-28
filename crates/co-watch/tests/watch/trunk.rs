@@ -273,6 +273,20 @@ impl Worker {
         );
     }
 
+    /// Hands the route the end of a run in a repository that nobody watches, at which the developer and the lead hear of red.
+    fn tells_red_at_other_news(&self) {
+        let elsewhere = run_ended(&commit(1).to_string())
+            .get()
+            .replace(REPO, "acme/elsewhere");
+        let elsewhere = RawValue::from_string(elsewhere).expect("an event");
+        assert_eq!(self.notices.asked(&elsewhere), Reply::Answer(()));
+        let red = self.next_to(2);
+        assert_eq!(
+            red.keys().collect::<Vec<_>>(),
+            ["local_developer", "local_team-lead"]
+        );
+    }
+
     /// Nothing is told for a while, which nothing announces.
     fn quiet(&self) {
         let told = self.told.recv_timeout(Duration::from_millis(500));
@@ -375,17 +389,7 @@ fn a_check_named_as_the_daemon_runs_is_read_at_the_next_news() {
     daemon.quiet();
 
     assert!(rows.take(named));
-    let elsewhere = run_ended(&commit(1).to_string())
-        .get()
-        .replace(REPO, "acme/elsewhere");
-    let elsewhere = RawValue::from_string(elsewhere).expect("an event");
-    assert_eq!(daemon.notices.asked(&elsewhere), Reply::Answer(()));
-
-    let red = daemon.next_to(2);
-    assert_eq!(
-        red.keys().collect::<Vec<_>>(),
-        ["local_developer", "local_team-lead"]
-    );
+    daemon.tells_red_at_other_news();
 }
 
 /// The default branch that GitHub does not name at the start is asked for again at the next news, of whatever repository.
@@ -399,17 +403,7 @@ fn a_main_branch_that_github_does_not_name_is_read_at_the_next_news() {
     daemon.quiet();
 
     github.unnamed.store(false, Ordering::Relaxed);
-    let elsewhere = run_ended(&commit(1).to_string())
-        .get()
-        .replace(REPO, "acme/elsewhere");
-    let elsewhere = RawValue::from_string(elsewhere).expect("an event");
-    assert_eq!(daemon.notices.asked(&elsewhere), Reply::Answer(()));
-
-    let red = daemon.next_to(2);
-    assert_eq!(
-        red.keys().collect::<Vec<_>>(),
-        ["local_developer", "local_team-lead"]
-    );
+    daemon.tells_red_at_other_news();
 }
 
 /// Break: tell the first red run's author alone, and what a later merge breaks beside it is told to nobody; tell each
