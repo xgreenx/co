@@ -563,8 +563,8 @@ impl InitArgs {
         Ok(format!(
             "A company stands in {}: its settings and tables in build/, its program in bin/. T-0001 is its first task.\n\
              {}\
-             Next, in this folder: `bin/co daemon` in a terminal of its own, then a Claude Code session there. The first\n\
-             session that opens a task manages the company.",
+             Next, in this folder: `bin/co daemon` in a terminal of its own, then each member in another:\n\
+             `bin/co start developer -- <program>` and `bin/co start reviewer -- <program>`.",
             company.0.display(),
             said.collect::<String>()
         ))

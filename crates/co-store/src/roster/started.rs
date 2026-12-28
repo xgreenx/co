@@ -51,6 +51,25 @@ impl StartedPrograms {
         })
     }
 
+    /// Whether a program of `chain` runs as a member of any store, whose daemons' folders are those of `state`.
+    pub fn any(state: &Path, chain: &[Proc]) -> io::Result<bool> {
+        let Some(stores) = fs::read_dir(state).if_there()? else {
+            return Ok(false);
+        };
+        for store in stores {
+            let store = store?;
+            if !store.file_type()?.is_dir() {
+                continue;
+            }
+            let records = StartedPrograms::of(&store.path()).all()?;
+            let mut programs = records.iter().map(|(_, program)| program);
+            if programs.any(|program| chain.iter().any(|proc| proc.start() == *program)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The program that runs as `member` now.
     pub fn running(&self, member: &MemberName) -> io::Result<Option<ProcessStart>> {
         let read = StartedPrograms::read(&self.folder.join(member.as_str()))?;

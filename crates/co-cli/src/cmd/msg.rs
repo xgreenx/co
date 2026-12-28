@@ -246,7 +246,7 @@ impl Desk {
             None => {
                 let user = Company::user_home()?;
                 let state = user.state_dir(&StoreId::of(&tasks)?);
-                Session::of_process(&user, StartedPrograms::of(&state))?
+                Session::of_process(&user, Some(StartedPrograms::of(&state)))?
             }
         };
         let session = session.id.parse::<CompanySession>()?;

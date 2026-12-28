@@ -75,6 +75,6 @@ fi
 if [ -f "$root/build/co/Cargo.toml" ]; then
   echo "co: $binary is missing: build it once with \`$root/bin/co update\`" >&2
 else
-  echo "co: $binary is missing: put co's program there, as step 2 of https://github.com/xgreenx/co#set-up-a-company says" >&2
+  echo "co: $binary is missing: put co's program there, as https://github.com/xgreenx/co#the-program says" >&2
 fi
 exit 1

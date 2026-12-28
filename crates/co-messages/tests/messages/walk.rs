@@ -130,7 +130,7 @@ fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {
         Callers {
             records,
             launchers,
-            started: StartedPrograms::of(home.path()),
+            started: Some(StartedPrograms::of(home.path())),
         },
         Arc::new(Me),
     );

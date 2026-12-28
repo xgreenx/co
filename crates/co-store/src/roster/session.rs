@@ -105,7 +105,7 @@ impl Session {
     /// setting its variables (issue 32).
     pub fn of_process(
         home: &Home,
-        started: StartedPrograms,
+        started: Option<StartedPrograms>,
     ) -> Result<Session, SessionError> {
         let callers = Callers {
             records: SessionRecords(home.claude_sessions()),

@@ -262,7 +262,7 @@ impl<'d> Common<'d> {
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
             launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
-            started: StartedPrograms::of(&daemon.home.state_dir(&daemon.id)),
+            started: Some(StartedPrograms::of(&daemon.home.state_dir(&daemon.id))),
         };
         let deliveries = Deliveries::open(
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),

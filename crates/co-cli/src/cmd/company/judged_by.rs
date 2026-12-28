@@ -180,7 +180,7 @@ impl crate::Company<'_> {
         };
         // Variables alone may still name a session there, which nothing vouches for.
         let outside = matches!(
-            Session::of_process(&crate::Company::user_home()?),
+            Session::of_process(&crate::Company::user_home()?, self.started()),
             Err(SessionError::NoClaude)
         );
         let first = self.copy_folder().is_none() && store.is_new()? && outside;

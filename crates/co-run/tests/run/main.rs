@@ -1187,14 +1187,17 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
-/// Breaks: take the oldest; one over other files; one of another command; or one that nobody let end.
+/// Breaks: take the oldest; one over other files; one of another command; one that nobody let end; or one from before.
 #[test]
 fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let machine = Machine::new();
-    let words = |tree: &What, words| {
+    let since = |tree: &What, words, since| {
         let tree = tree.tree.as_ref().expect("a tree").as_str();
-        machine.runs.last_of(tree, words).expect("the runs")
+        let last = machine.runs.last_of(tree, words, since);
+        last.expect("the runs")
     };
+    let begun = SystemClock.now().into();
+    let words = |tree: &What, words| since(tree, words, begun);
     let ends = |command: &[&str]| {
         let id = machine.add(machine.what(command));
         machine.ended(id);
@@ -1211,6 +1214,8 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let waits = waits.expect("a place");
     assert_eq!(words(&what, "true --all"), Some((passed, true)));
     machine.leaves(waits);
+    let later = At::from(SystemClock.now() + SignedDuration::from_hours(1));
+    assert_eq!(since(&what, "true --all", later), None);
 
     fs::write(machine.clone().join("new.txt"), "new\n").expect("a file");
     let changed = machine.what(&["true"]);
