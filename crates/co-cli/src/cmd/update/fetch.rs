@@ -133,8 +133,8 @@ impl TryFrom<Published> for Release {
             if let (Some(platform), Some(sum)) = (platform, sum)
                 && !platform.contains('.')
             {
-                let sum = sum.to_owned().try_into();
-                sha256.insert(platform.to_owned(), sum.map_err(|e| format!("{e}"))?);
+                let sum: Sum = sum.to_owned().try_into()?;
+                sha256.insert(platform.to_owned(), sum);
             }
         }
         Ok(Release {
