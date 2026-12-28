@@ -1,6 +1,6 @@
-//! `co-recorder <commit>`: runs all tests of the workspace it stands in, whose files are those of the commit, and prints
-//! which functions each of them ran. Cargo starts it too, by the settings that it hands over: as the compiler of
-//! the workspace's crates, and as the starter of each test program.
+//! `co-recorder <commit>`: runs all tests of the workspace in the repository it stands in, whose files are those of the
+//! commit, and prints which functions each of them ran. Cargo starts it too, by the settings that it hands over: as the
+//! compiler of the workspace's crates, and as the starter of each test program.
 
 #[cfg(target_os = "linux")]
 use co_core::Refusal;

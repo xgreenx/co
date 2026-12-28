@@ -81,10 +81,10 @@ impl DiskArgs {
             }
             false => "",
         };
-        let kept = match rules.keep_holds(disk.home) {
-            Ok(()) => String::new(),
-            Err(why) => format!("A run would stop: {why}\n"),
-        };
+        let kept = rules.told_of_keep(disk.home);
+        let kept = kept.map_or_else(String::new, |told| {
+            format!("build/{}: {told}\n", DiskRules::FILE)
+        });
         Ok(kept + &self.printed(&look) + off)
     }
 

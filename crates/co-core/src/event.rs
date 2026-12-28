@@ -982,6 +982,16 @@ pub struct PrMends {
     pub mends: Stored<ChangeName>,
 }
 
+/// The decision of the owner by which a linked PR is to merge, as whoever linked it, a team lead or a manager named
+/// it. The newest one holds.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrDecided {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// The decision.
+    pub decision: DecisionId,
+}
+
 /// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
 /// reviewed it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1229,15 +1239,28 @@ pub struct Verdict {
 impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
+    /// The check by which an approve says that the owner's decision does not cover its change: this and the decision's id.
+    pub const NOT_COVERED: &str = "not-covered:";
 
-    /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
-    pub fn covers(checks: &[String]) -> Option<DecisionId> {
-        let mut named = checks
+    /// Whether one of `checks` says that the decision `id` covers the change, whatever the others say.
+    pub fn covers(checks: &[String], id: DecisionId) -> bool {
+        Verdict::named(Self::COVERS, checks).any(|named| named == id)
+    }
+
+    /// Whether one of `checks` says that the decision `id` does not cover the change, whatever the others say.
+    pub fn denies(checks: &[String], id: DecisionId) -> bool {
+        Verdict::named(Self::NOT_COVERED, checks).any(|named| named == id)
+    }
+
+    /// The decision behind `word` in each of `checks` that begins with it; one whose text is no id is left out.
+    fn named<'c>(
+        word: &'c str,
+        checks: &'c [String],
+    ) -> impl Iterator<Item = DecisionId> + 'c {
+        checks
             .iter()
-            .filter_map(|check| check.strip_prefix(Self::COVERS))
-            .map(|id| id.parse::<DecisionId>().ok());
-        let one = named.next()??;
-        named.all(|id| id == Some(one)).then_some(one)
+            .filter_map(move |check| check.strip_prefix(word))
+            .filter_map(|id| id.parse().ok())
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
@@ -1674,6 +1697,7 @@ bodies! {
     PrJoined => "pr-joined",
     PrHolds => "pr-holds",
     PrMends => "pr-mends",
+    PrDecided => "pr-decided",
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
     PrLook => "pr-look",
@@ -1771,6 +1795,7 @@ impl Body {
                 body.url.by_number(&number_of);
                 body.mends.by_number(&number_of);
             }
+            Body::PrDecided(body) => body.url.by_number(&number_of),
             Body::Message(body) => body.subject.by_number(&number_of),
             Body::Verdict(body) => body.subject.by_number(&number_of),
             Body::ShapeAsked(body) => {

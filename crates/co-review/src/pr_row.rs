@@ -5,7 +5,10 @@ use std::fmt;
 use co_core::{
     AnsweredPoint,
     ChangeName,
+    DecisionId,
+    MANAGER,
     NamesChange,
+    PrDecided,
     PrJoined,
     PrMends,
     PrRow,
@@ -13,6 +16,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    TEAM_LEAD,
     TaskId,
 };
 use co_store::{
@@ -198,6 +202,18 @@ pub struct JoinedRows {
     pub rows: Vec<String>,
 }
 
+/// What a change goes into.
+#[derive(Clone, Copy, Debug)]
+pub enum JoinInto<'a> {
+    /// An open request.
+    Open {
+        /// The member in whose clone the change stands, by name.
+        at: Option<&'a str>,
+    },
+    /// A request that merged with the change in it.
+    Merged,
+}
+
 impl Company<'_> {
     /// The open row `named` of `task_id`'s plan for a request this session links. Refused where the plan has no such row or
     /// another member took it, and to a session outside the task, before anything of the link is written.
@@ -323,6 +339,34 @@ impl Company<'_> {
                     mends: mended.pr.clone().into(),
                 };
                 self.append(write, task_id.as_str(), mend.into(), None)?;
+            }
+            Ok(new)
+        })
+    }
+
+    /// Records that `pr` is to merge by the owner's decision `id`, as whoever linked it, a team lead or a manager names it:
+    /// whether that is new. Refused where the merge would refuse the decision ([`Company::yes_to`]).
+    pub fn decides(
+        &mut self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<bool, CompanyError> {
+        let store = self.store;
+        self.yes_to(id, pr, None)?;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let member = task.member_id(&self.session.id);
+            if task.prs.get(pr).is_none_or(|by| by != member) {
+                self.member(&task, &[TEAM_LEAD, MANAGER])?;
+            }
+            let new = task.request(pr).and_then(LinkedRequest::decision) != Some(id);
+            if new {
+                let decided = PrDecided {
+                    url: pr.clone().into(),
+                    decision: id,
+                };
+                self.append(write, task_id.as_str(), decided.into(), None)?;
             }
             Ok(new)
         })
@@ -459,18 +503,60 @@ impl Company<'_> {
 
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
     /// without one its only open row that works in that repository; none where it has none. A row of the task that links
-    /// `into` comes before those of others. Refused for a row that is not the caller's, and where it has several and names
-    /// none.
+    /// `into` comes before those of others. A team lead, and whoever goes on with `into`, may name the row of another member who
+    /// took it, while `into` is open. A change that stands in the clone of another member is for none of the caller's by itself.
+    /// Refused for a row that is not the caller's else, and where there are several or another's and none is named.
     pub fn rows_to_join(
         &self,
         into: &PullRequestRef,
         named: &[String],
+        what: JoinInto<'_>,
     ) -> Result<Option<JoinedRows>, CompanyError> {
         let repo = &into.repo;
         let listing = self.store.tasks()?;
+        let is_own = |name: &str| {
+            let mut own = listing
+                .iter()
+                .filter_map(|task| task.names.get(task.member_id(&self.session.id)));
+            own.any(|own| own == name)
+        };
+        let (is_open, at) = match what {
+            JoinInto::Open { at } => (true, at),
+            JoinInto::Merged => (false, None),
+        };
+        if let Some(other) = at.filter(|at| named.is_empty() && !is_own(at)) {
+            let mut theirs = Vec::new();
+            for task in listing.iter().filter(|task| task.open()) {
+                let mut rows = self.store.plan(&task.id)?.open_rows();
+                rows.retain(|row| {
+                    row.owned_by(other) && task.works_in(row).contains(repo)
+                });
+                theirs.extend(rows.iter().map(|row| row.id().to_owned()));
+            }
+            if !theirs.is_empty() {
+                return Err(Refusal::new(format!(
+                    "this folder is {other}'s: run it again with `--row` for each row that the branch is for, of {}",
+                    theirs.join(", ")
+                ))
+                .into());
+            }
+        }
+        let staff = self.staff()?;
+        let goes_on = self
+            .author_of(into)?
+            .is_some_and(|(author, _)| author == self.session.id);
+        let names_others = is_open && !named.is_empty();
         let mut mine: Vec<(&Task, Vec<Row>)> = Vec::new();
         for task in listing.iter().filter(|task| task.open()) {
-            let own = self.own_rows(task)?;
+            let mut own = self.own_rows(task)?;
+            if names_others && (goes_on || self.leads(task, &staff)) {
+                let taken = self.store.plan(&task.id)?.open_rows();
+                let taken = taken.into_iter().filter(|row| {
+                    row.taker().is_some() && own.iter().all(|had| had.id() != row.id())
+                });
+                let taken: Vec<Row> = taken.collect();
+                own.extend(taken);
+            }
             if !own.is_empty() {
                 mine.push((task, own));
             }

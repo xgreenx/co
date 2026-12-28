@@ -35,6 +35,7 @@ use co_disk::{
     Disk,
     DiskRules,
     FreesItself,
+    Gone,
     Kind,
     KindName,
     Look,
@@ -402,7 +403,7 @@ impl FreesItself for DiskLooks {
 
     fn came_to(&self, began: At) -> Result<CameTo, Refusal> {
         let looks = self.0.looks();
-        if looks.freeing.is_some_and(|going| going.by_itself) {
+        if looks.looking || looks.freeing.is_some_and(|going| going.by_itself) {
             return Ok(CameTo::GoesOn);
         }
         if let Some(why) = &looks.unpressed_failed {
@@ -416,6 +417,21 @@ impl FreesItself for DiskLooks {
         Ok(ran
             .filter(|ran| !ran.went.is_empty())
             .map_or(CameTo::Nothing, CameTo::Went))
+    }
+
+    fn by_press(&self) -> Option<Vec<Gone>> {
+        let looks = self.0.looks();
+        let last = looks.last.as_ref().filter(|_| looks.failed.is_none())?;
+        let kinds = last.kinds.iter().filter(|kind| kind.things > 0);
+        Some(
+            kinds
+                .map(|kind| Gone {
+                    kind: kind.kind,
+                    things: kind.things,
+                    bytes: kind.bytes,
+                })
+                .collect(),
+        )
     }
 }
 

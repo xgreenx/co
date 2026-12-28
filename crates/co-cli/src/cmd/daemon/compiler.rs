@@ -69,9 +69,11 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    StartsAlone as _,
     System,
     Whole as _,
 };
+use co_github::Work;
 use co_ledger::Projects;
 use co_run::{
     Lane,
@@ -84,7 +86,6 @@ use co_sys::{
     FreeSpace as _,
     NewSession as _,
     Size,
-    Used,
 };
 use co_watch::callersindex::{
     Compiles,
@@ -787,7 +788,7 @@ impl OwnCompiler {
             .stdout(Stdio::from(log.try_clone().map_err(failed)?))
             .stderr(Stdio::from(log))
             .new_session()
-            .spawn()
+            .start_alone()
             .map_err(self.program.refused())?;
         let ended = child.ends_within(self.longest).map_err(failed)?;
         let said = beside.log();
@@ -992,7 +993,7 @@ impl Ends for Child {
             self.kill()?;
         }
         // Nobody waited for it yet, so its pid is still its own.
-        Used::ended(self.id());
+        Work::ended(self.id());
         let ended = self.wait()?;
         Ok((!is_late).then_some(ended))
     }

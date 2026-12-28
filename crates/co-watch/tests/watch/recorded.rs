@@ -231,6 +231,7 @@ impl World {
             clone: PathBuf::from("/work/r"),
             folder: PathBuf::new(),
             commit: None,
+            of_commit: false,
             tree: None,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
@@ -242,6 +243,7 @@ impl World {
             part: None,
             in_turn,
             picked: None,
+            push: None,
             trial: false,
             github: None,
         };

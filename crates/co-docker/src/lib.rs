@@ -30,6 +30,7 @@ pub use disk::{
     Kept,
     NoSize,
     Size,
+    Space,
     TRIMMER,
     TrimError,
     UNHURRIED,

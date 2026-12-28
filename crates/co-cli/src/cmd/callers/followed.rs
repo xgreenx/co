@@ -27,7 +27,6 @@ use co_core::{
 };
 use co_github::{
     GitHub as _,
-    Mirrors,
     Source,
 };
 use co_review::change::{
@@ -48,10 +47,7 @@ use crate::{
     Company,
     Context,
     cmd::{
-        daemon::copies::{
-            CopyUse,
-            StateCopies,
-        },
+        daemon::copies::StateCopies,
         doers::FetchesAs as _,
     },
 };
@@ -259,15 +255,13 @@ impl Followed {
     ) -> Result<Followed, Refusal> {
         let place = &ctx.company;
         let state = place.state_dir()?;
-        let copies = StateCopies::of(state.clone()).at(CopyUse::Callers);
-        let copy = Mirrors::git_dir(&copies, &pr.repo);
-        if !copy.is_dir() {
+        let Some(copy) = StateCopies::of(state.clone()).read_by(&pr.repo) else {
             return Err(Refusal::new(format!(
                 "co callers: the daemon has no copy of {}, since no open task works there. In a clone of it run `git fetch origin \
                  pull/{}/head` and there `co callers of FETCH_HEAD`: the daemon then builds its index",
                 pr.repo, pr.number
             )));
-        }
+        };
         let from = Change::since(since, pr)?;
         let cwd = env::current_dir()
             .map_err(|error| Refusal::new(format!("co callers: {error}")))?;

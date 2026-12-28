@@ -119,14 +119,9 @@ pub enum ChangeError {
 /// Why a since-read cannot be measured.
 #[derive(Debug, Error)]
 pub enum SinceError {
-    /// The clone lacks a commit the read names.
-    #[error("{why}: {fetch}")]
-    Unfetched {
-        /// What the clone said.
-        why: ChangeError,
-        /// The fetch that brings every commit the read names.
-        fetch: Box<Fetch>,
-    },
+    /// A commit that the reviewer's last verdict read is not among those at hand.
+    #[error("the commits at hand lack {0}, which that verdict read")]
+    Lacking(String),
     /// The PR's head does not descend from the reviewer's last head.
     #[error("{since}, the head of your last {} verdict, is no ancestor of {head}: read the whole change", called(.role.as_str()))]
     Unrelated {
@@ -161,10 +156,11 @@ pub enum SinceError {
 
 impl Refuses for ChangeError {}
 
-/// The fetch that brings commits a read needs into the clone.
+/// The fetch that brings commits of a repository into the clone, whatever that is a clone of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     clone: PathBuf,
+    repo: Repo,
     commits: Vec<String>,
 }
 
@@ -172,8 +168,9 @@ impl fmt::Display for Fetch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "`git -C {} fetch origin {}`",
+            "`git -C {} fetch https://github.com/{}.git {}`",
             self.clone.display(),
+            self.repo,
             self.commits.join(" ")
         )
     }
@@ -194,25 +191,13 @@ pub struct SinceRead<'a> {
     pub read_on: Option<&'a Sha>,
 }
 
-impl SinceRead<'_> {
-    /// `why` as this read's refusal: a commit the clone lacks names the fetch that brings every one it reads.
-    fn refusal(&self, clone: &Checkout, why: ChangeError) -> SinceError {
+impl SinceError {
+    /// `why` as a since-read's refusal.
+    fn of(why: ChangeError) -> SinceError {
         match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
-                SinceError::Unfetched {
-                    why,
-                    fetch: Box::new(
-                        clone.fetch(
-                            [self.since, self.head, self.base_sha]
-                                .into_iter()
-                                .chain(
-                                    self.read_on
-                                        .filter(|read_on| *read_on != self.base_sha),
-                                )
-                                .map(Sha::as_str),
-                        ),
-                    ),
-                }
+            ChangeError::Missing { commit, .. } => SinceError::Lacking(commit),
+            ChangeError::NoMergeBase { base, head, .. } => {
+                SinceError::Lacking(format!("the commit where {base} and {head} part"))
             }
             other => SinceError::Change(other),
         }
@@ -381,10 +366,15 @@ impl Checkout {
         lines.collect()
     }
 
-    /// The fetch that brings `commits` here.
-    pub fn fetch<'c>(&self, commits: impl IntoIterator<Item = &'c str>) -> Fetch {
+    /// The fetch that brings `commits` of `repo` here.
+    pub fn fetch<'c>(
+        &self,
+        repo: &Repo,
+        commits: impl IntoIterator<Item = &'c str>,
+    ) -> Fetch {
         Fetch {
             clone: self.path.clone(),
+            repo: repo.clone(),
             commits: commits.into_iter().map(str::to_owned).collect(),
         }
     }
@@ -524,6 +514,12 @@ impl Checkout {
         self.git(&numstat, Checkout::literal())
     }
 
+    /// Whether it is a clone of `repo`, by its origin.
+    fn is_of(&self, repo: &Repo) -> bool {
+        let origin = GitDir::of(&self.path).and_then(|git| git.origin());
+        origin.as_ref() == Some(repo)
+    }
+
     /// A bare repository that borrows this clone's objects.
     fn borrowed(&self) -> Result<Borrowed, ChangeError> {
         let env = Checkout::literal();
@@ -544,24 +540,10 @@ impl Checkout {
             "--object-format={}",
             String::from_utf8_lossy(&format.stdout).trim()
         );
-        let borrowed = Borrowed {
-            root: tempfile::Builder::new().prefix("co-diff-").tempdir()?,
-        };
-        let repo = borrowed.path();
-        let init = [
-            "init",
-            "-q",
-            "--bare",
-            "--template=",
-            &format,
-            &repo.to_string_lossy(),
-        ];
-        System::default()
-            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
-            .checked()?;
-        fs::create_dir_all(repo.join("objects/info"))?;
-        fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
-        Merging::prepare(&repo)?;
+        let borrowed = Borrowed::empty(&[&format])?;
+        let info = borrowed.path().join("objects/info");
+        fs::create_dir_all(&info)?;
+        fs::write(info.join("alternates"), format!("{objects}\n"))?;
         Ok(borrowed)
     }
 
@@ -676,15 +658,14 @@ impl Checkout {
     /// the PR's head does not descend from the reviewer's last one.
     pub fn measure(&self, read: &SinceRead) -> Result<Measure, SinceError> {
         for commit in [read.since, read.head] {
-            self.resolve(commit.as_str())
-                .map_err(|why| read.refusal(self, why))?;
+            self.resolve(commit.as_str()).map_err(SinceError::of)?;
         }
         let tip = self
             .resolve(read.base_sha.as_str())
-            .map_err(|why| read.refusal(self, why))?;
+            .map_err(SinceError::of)?;
         let start = self
             .merge_base(&tip, read.head.as_str())
-            .map_err(|why| read.refusal(self, why))?;
+            .map_err(SinceError::of)?;
         if !self
             .ancestor(read.since.as_str(), read.head.as_str())
             .map_err(SinceError::Change)?
@@ -700,18 +681,14 @@ impl Checkout {
             base_sha: read.base_sha.clone(),
         };
         let read_on = read.read_on.ok_or_else(other)?;
-        let read_on = self
-            .resolve(read_on.as_str())
-            .map_err(|why| read.refusal(self, why))?;
+        let read_on = self.resolve(read_on.as_str()).map_err(SinceError::of)?;
         if !self.ancestor(&read_on, &tip).map_err(SinceError::Change)? {
             return Err(other());
         }
         // Where the base took in what the head read then holds, the step shows none of what the change does to that.
         let left = |base: &str| self.merge_base(base, read.since.as_str());
         let (then, now) = (left(&read_on), left(&tip));
-        if then.map_err(|why| read.refusal(self, why))?
-            != now.map_err(|why| read.refusal(self, why))?
-        {
+        if then.map_err(SinceError::of)? != now.map_err(SinceError::of)? {
             return Err(SinceError::MovedBase {
                 role: read.role.clone(),
                 base_sha: read.base_sha.clone(),
@@ -855,6 +832,25 @@ struct Borrowed {
 }
 
 impl Borrowed {
+    /// One that holds nothing and borrows from nowhere, made with the further `options` of `git init`.
+    fn empty(options: &[&str]) -> Result<Borrowed, ChangeError> {
+        let borrowed = Borrowed {
+            root: tempfile::Builder::new().prefix("co-diff-").tempdir()?,
+        };
+        let repo = borrowed.path();
+        let folder = repo.to_string_lossy();
+        let init = ["init", "-q", "--bare", "--template="]
+            .iter()
+            .chain(options)
+            .copied()
+            .chain([&*folder]);
+        System::default()
+            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
+            .checked()?;
+        Merging::prepare(&repo)?;
+        Ok(borrowed)
+    }
+
     fn path(&self) -> PathBuf {
         self.root.path().join("objects.git")
     }
@@ -876,13 +872,7 @@ impl AtHand {
     /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
     /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
     pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
-        let same = || {
-            GitDir::of(clone.path())
-                .and_then(|git| git.origin())
-                .as_ref()
-                == Some(repo)
-        };
-        let borrowed = (!clone.holds_all(commits) && same())
+        let borrowed = (!clone.holds_all(commits) && clone.is_of(repo))
             .then(|| clone.beside(source, repo, commits))
             .and_then(|brought| {
                 brought
@@ -895,6 +885,33 @@ impl AtHand {
         }
     }
 
+    /// `clone` where it holds `commits`, whatever it is a clone of. Where it lacks one, `source` brings them beside the clone
+    /// of `repo` that stands there, else beside `kept`, a copy of `repo`; with neither, all their history. Nothing is
+    /// written to the clone. Refused where they are not brought.
+    pub fn anywhere(
+        clone: Checkout,
+        kept: Option<Checkout>,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        if clone.holds_all(commits) {
+            return Ok(AtHand::whole(clone));
+        }
+        if clone.is_of(repo) {
+            return AtHand::over(&clone, source, repo, commits);
+        }
+        if let Some(kept) = kept {
+            return AtHand::of_copy(kept, source, repo, commits);
+        }
+        let borrowed = Borrowed::empty(&[])?;
+        source.bring(repo, commits, &borrowed.path())?;
+        Ok(AtHand {
+            checkout: borrowed.checkout(),
+            _borrowed: Some(borrowed),
+        })
+    }
+
     /// The same for `copy`, a copy of `repo` that names no origin; refused where `source` does not bring what it lacks.
     pub fn of_copy(
         copy: Checkout,
@@ -902,12 +919,31 @@ impl AtHand {
         repo: &Repo,
         commits: &[&Sha],
     ) -> Result<AtHand, ChangeError> {
-        let borrowed = (!copy.holds_all(commits))
-            .then(|| copy.beside(source, repo, commits))
-            .transpose()?;
+        match copy.holds_all(commits) {
+            true => Ok(AtHand::whole(copy)),
+            false => AtHand::over(&copy, source, repo, commits),
+        }
+    }
+
+    /// `clone`, which holds all.
+    fn whole(clone: Checkout) -> AtHand {
+        AtHand {
+            checkout: clone,
+            _borrowed: None,
+        }
+    }
+
+    /// What `source` brings beside `clone`, which lacks one of `commits`.
+    fn over(
+        clone: &Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        let borrowed = clone.beside(source, repo, commits)?;
         Ok(AtHand {
-            checkout: borrowed.as_ref().map_or(copy, Borrowed::checkout),
-            _borrowed: borrowed,
+            checkout: borrowed.checkout(),
+            _borrowed: Some(borrowed),
         })
     }
 

@@ -17,6 +17,7 @@ mod run;
 mod said;
 mod sessions;
 mod start;
+mod steady;
 
 use std::{
     collections::{
@@ -89,6 +90,7 @@ pub use sessions::{
     Wakes,
 };
 pub use start::ProcessStart;
+pub use steady::SteadyGit;
 
 use jiff::tz::TimeZone;
 

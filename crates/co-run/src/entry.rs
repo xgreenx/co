@@ -40,6 +40,10 @@ use crate::{
         GOES_ON,
         PickedTests,
     },
+    push::{
+        Cleared,
+        OfPush,
+    },
 };
 
 /// The version of the file.
@@ -84,6 +88,10 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
+    /// Whether it was asked for by that commit alone: its files then come from no other place, and it builds over nothing that
+    /// another run left.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub of_commit: bool,
     /// Git's tree of the files to test, uncommitted ones included.
     pub tree: Option<Sha>,
     /// The words of one command; none only holds the queue.
@@ -118,6 +126,9 @@ pub struct What {
     /// Whether its files are a trial of its commit, which some test has to notice: it ends at the first that fails, as is wished.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub trial: bool,
+    /// What it is to a push of its commit; none for a run that a push has nothing to do with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<OfPush>,
 }
 
 impl What {
@@ -158,6 +169,7 @@ impl What {
             clone: clone.to_owned(),
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
+            of_commit: false,
             tree: None,
             command: words,
             lane: Lane::Main,
@@ -171,6 +183,7 @@ impl What {
             in_turn: None,
             picked: None,
             trial: false,
+            push: None,
         }
     }
 
@@ -202,9 +215,10 @@ impl What {
         Lane::of(&self.command) == Lane::Short
     }
 
-    /// Whether it needs one of the places of the other machine.
+    /// Whether it needs one of the places of the other machine. A push does its own work here: its checks take places.
     pub fn takes_place_there(&self) -> bool {
-        self.lane == Lane::Away && self.github.is_none()
+        let waits_alone = matches!(self.push, Some(OfPush::Sends(_)));
+        self.lane == Lane::Away && self.github.is_none() && !waits_alone
     }
 
     /// Whether it builds programs to be started.
@@ -246,10 +260,16 @@ pub struct Entry {
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
+    /// What lets its commit go to the remote, once a push knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared: Option<Cleared>,
     /// When it ended.
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
+    /// What its owner reads of its end, where the run says that itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<String>,
 }
 
 impl Entry {

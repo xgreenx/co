@@ -16,6 +16,7 @@ mod checks;
 mod conflicts;
 mod contracts;
 mod costs;
+mod covers;
 mod crowded;
 mod daemoncost;
 mod dayreader;

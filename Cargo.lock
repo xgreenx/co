@@ -892,6 +892,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-sys",
+ "flate2",
  "jiff 0.2.46",
  "nix",
  "regex",
