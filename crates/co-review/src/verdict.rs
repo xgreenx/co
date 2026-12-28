@@ -43,6 +43,7 @@ use co_store::{
         Called,
         called,
     },
+    roster::Roster,
     store::{
         ReadStore,
         Write,
@@ -655,7 +656,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let is_typed = match pr {
             Some(on_pr) => {
-                seated || self.reviews_own(&task, on_pr.change, &role, asked.on_behalf)?
+                seated
+                    || self.reviews_own(
+                        &task,
+                        on_pr.change,
+                        role.as_str(),
+                        asked.on_behalf,
+                    )?
             }
             None => false,
         };
@@ -905,10 +912,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(false);
         }
-        if !self.build.seats()?.iter().any(|seat| seat == role) {
-            return Ok(false);
-        }
-        Ok(staff.is_claude(&self.session.id))
+        self.is_typed_in(role, &staff)
+    }
+
+    /// Whether this session's reviews in `role` are typed fields: a role `reviews.toml` lists, in Claude Code.
+    fn is_typed_in(&self, role: &str, staff: &Roster) -> Result<bool, CompanyError> {
+        let listed = self.build.seats()?.iter().any(|seat| seat == role);
+        Ok(listed && staff.is_claude(&self.session.id))
     }
 
     /// Why `member` does not approve the change in `role`: a finding of more than a low severity is open there that `judged`
@@ -969,7 +979,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         Ok(task.self_reviewer(change) == Some(writer)
-            && staff.is_claude(&self.session.id))
+            && self.is_typed_in(role, &staff)?)
     }
 
     /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before

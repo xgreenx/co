@@ -223,7 +223,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Word<T> {
 /// A finding's `where`: the files of the diff it names at their lines, `a.py:12, b.py:30 (its caller)`.
 pub(crate) struct Place<'a>(pub(crate) &'a str);
 
-impl Place<'_> {
+impl<'a> Place<'a> {
     /// Whether `c` stands between two paths.
     fn separates(c: char) -> bool {
         c.is_whitespace() || SEPARATORS.contains(c)
@@ -258,7 +258,7 @@ impl Place<'_> {
     }
 
     /// Its first word before a `:line`.
-    pub(crate) fn word(&self) -> Option<&'_ str> {
+    pub(crate) fn word(&self) -> Option<&'a str> {
         let word = self
             .0
             .split(Self::separates)
