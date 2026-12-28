@@ -453,7 +453,7 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
-The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
+The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox and fail inside another one.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 
