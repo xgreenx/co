@@ -385,6 +385,33 @@ fn a_member_holds_the_roles_of_its_open_tasks_and_its_standing_role() {
     assert_eq!(held("local_unknown"), Vec::<&str>::new());
 }
 
+/// Breaks: take a standing member, or one with an open task, for past since it sits on a closed one too; or a session that
+/// nothing names.
+#[test]
+fn a_member_that_closed_tasks_alone_name_is_past() {
+    let later = [
+        (MGR, Hand::of("dev-3", DEV, "developer").assigned()),
+        (
+            MGR,
+            Hand::of("lead-1", "local_standing", "team-lead").assigned(),
+        ),
+        (
+            MGR,
+            Hand::of("dev-2", "local_never", "developer").assigned(),
+        ),
+        done(),
+    ];
+    let closed = task("T-0002", later);
+    let staff =
+        roster(&[Hand::of("lead-1", "local_standing", "team-lead").hired(CLAUDE)]);
+    let directory = Directory::of([&task("T-0001", []), &closed], &staff);
+
+    assert!(directory.is_past("local_never"));
+    for member in [DEV, "local_standing", "local_unknown"] {
+        assert!(!directory.is_past(member), "{member}");
+    }
+}
+
 #[test]
 fn a_session_is_its_member_by_its_id_or_the_claude_session_that_joined() {
     let directory = directory();
