@@ -1,8 +1,12 @@
 //! The lints that need to see one crate alone: free functions that belong on a type, and the types that serde stores.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+};
 
 use co_facts::{
+    ENDING,
     Free,
     Held,
     SerdeCase,
@@ -27,7 +31,9 @@ use rustc_hir::{
     PatKind,
     def::DefKind,
     def_id::{
+        CrateNum,
         DefId,
+        LOCAL_CRATE,
         LocalDefId,
     },
 };
@@ -123,8 +129,11 @@ trait Takes<'tcx> {
     /// The types that a value of type `of` holds; none where one of them has no name.
     fn given(self, of: Ty<'tcx>) -> Option<Vec<Held>>;
 
-    /// Whether `of`, a type of another crate, holds a value alone: two of them compare, or a list of others makes one. A
-    /// record, whose fields everybody reads, is none.
+    /// Whether the crate `of` is one of the workspace, which left its facts beside what was made of it.
+    fn is_ours(self, of: CrateNum) -> bool;
+
+    /// Whether `of` holds a value alone: two of them compare, or a list of others makes one. A type of the workspace is none,
+    /// and no record, whose fields everybody reads.
     fn is_value(self, of: ty::AdtDef<'tcx>) -> bool;
 }
 
@@ -176,6 +185,17 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
         }
     }
 
+    fn is_ours(self, of: CrateNum) -> bool {
+        let has_facts = |made: &PathBuf| {
+            let name = made.file_name().and_then(|name| name.to_str());
+            name.and_then(|name| name.strip_prefix("lib"))
+                .is_some_and(|name| {
+                    made.with_file_name(name).with_extension(ENDING).is_file()
+                })
+        };
+        of == LOCAL_CRATE || self.used_crate_source(of).paths().any(has_facts)
+    }
+
     fn is_value(self, of: ty::AdtDef<'tcx>) -> bool {
         let is_record = of.is_struct()
             && !self.is_standard(of.did())
@@ -189,7 +209,7 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
             self.lang_items().eq_trait(),
             self.get_diagnostic_item(sym::FromIterator),
         ];
-        !of.did().is_local()
+        !self.is_ours(of.did().krate)
             && !is_record
             && tells
                 .into_iter()

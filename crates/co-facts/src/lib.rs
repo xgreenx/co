@@ -216,7 +216,7 @@ impl Free {
 pub struct Held {
     /// Its path from its crate's name on.
     pub path: String,
-    /// Whether it is another crate's and holds a value alone, as a text, a number or a list does.
+    /// Whether it is another package's and holds a value alone, as a text, a number or a list does.
     pub is_value: bool,
 }
 
