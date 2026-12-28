@@ -492,12 +492,14 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{said}");
     pushes.over(4);
-    for setting in [
-        CHECKS.to_owned(),
-        format!("away = \"away\"\npush = []\n{NAMED}"),
+    let runs = |push: &str| format!("away = \"away\"\npush = {push}\n{NAMED}");
+    for (setting, commands) in [
+        (CHECKS.to_owned(), &["clippy", "test"][..]),
+        (runs("[]"), &["clippy", "test"]),
+        (runs("[[\"cargo clippy\"]]"), &["test"]),
     ] {
         let pushes = Pushes::with(&setting);
-        for (id, command) in [(1, "clippy"), (2, "test")] {
+        for (id, command) in (1..).zip(commands) {
             pushes.case.passes("ada", &["add", "--", "cargo", command]);
             pushes.over(id);
         }
