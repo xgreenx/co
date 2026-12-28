@@ -182,7 +182,10 @@ impl Installed {
 
     /// This suite's `co` under `name`.
     fn named(name: &str) -> Result<Installed, Box<dyn Error>> {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+        // Beside the program, which a hard link needs. Cargo makes the folder, and not everybody starts these tests by it.
+        let beside = env!("CARGO_TARGET_TMPDIR");
+        fs::create_dir_all(beside)?;
+        let dir = tempfile::tempdir_in(beside)?;
         fs::create_dir(dir.path().join("bin"))?;
         let installed = Installed(dir, name.to_owned());
         fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
