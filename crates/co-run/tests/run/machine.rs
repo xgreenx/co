@@ -11,7 +11,6 @@ use std::{
     },
 };
 
-use co_fixtures::Program as _;
 use co_run::{
     Job,
     Machine,
@@ -61,9 +60,10 @@ impl Bench {
     /// The machine whose call is this shell script.
     fn machine(&self, script: &str) -> Outcome<Machine> {
         let path = self.folder.path().join("call");
-        path.script(&format!("#!/bin/sh\n{script}"))?;
+        fs::write(&path, script)?;
         Ok(Machine {
-            call: Reach::Program(vec![path.display().to_string()]),
+            // By the shell: macOS looks at a new program before its first start, for longer than a machine has to open.
+            call: Reach::Program(vec!["/bin/sh".to_owned(), path.display().to_string()]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
