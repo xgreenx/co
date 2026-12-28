@@ -3,12 +3,16 @@
 
     prove.py <program>    exits 0 when the change is on the main branch, else 1 at the first step that failed
 
-The program and all it starts run under `sandbox.sb`, with a new home, no network and no `gh`. Two members that
-`co start` launched do the work: a developer commits, opens the change and merges it, a reviewer gives the verdict. The
-developer's own verdict must not count. It prints how long each step took, in the summary of a GitHub job too.
+The program and all it starts run under `sandbox.sb`, with a new home, no network, no `gh` and nothing of the user's own
+home. `co start` alone runs outside, since it refuses whom a sandbox holds; the member that it becomes is inside. Two
+members do the work: a developer commits, opens the change and merges it, a reviewer gives the verdict. The developer's
+own verdict must not count. It prints how long each step took, in the summary of a GitHub job too.
+
+co keeps its state below the home that the user database names, so the user may have no company yet.
 """
 
 import os
+import pwd
 import shlex
 import shutil
 import socket
@@ -20,6 +24,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 PROFILE = Path(__file__).resolve().with_name("sandbox.sb")
+# The user's home, as co finds it whatever $HOME says, and the folders co makes there.
+USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+KEPT = ".cache/co", ".local/state/co"
 # One command, and the work of both members.
 CALL, WORK = 120, 300
 # How many seconds a merge without the reviewer's verdict is tried for. A merge waits for the change's check too, so the
@@ -78,6 +85,11 @@ class Stranger:
         self.co.chmod(0o755)
         (home / "tmp").mkdir()
 
+    def held(self, *argv: str | Path) -> list[str]:
+        """The command as the sandbox holds it."""
+        given = ["-D", f"HOME={self.home}", "-D", f"USER={USER}"]
+        return ["/usr/bin/sandbox-exec", *given, "-f", str(PROFILE), *map(str, argv)]
+
     def begin(self, *argv: str | Path, log: str) -> subprocess.Popen[bytes]:
         """Starts a command in the company's folder. What it prints goes to a file of the home."""
         env = {
@@ -86,10 +98,9 @@ class Stranger:
             "TMPDIR": str(self.home / "tmp"),
             "LANG": "en_US.UTF-8",
         }
-        held = ["/usr/bin/sandbox-exec", "-D", f"HOME={self.home}", "-f", str(PROFILE), *map(str, argv)]
         with (self.home / log).open("ab") as out:
             return subprocess.Popen(
-                held, cwd=self.company, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True
+                argv, cwd=self.company, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True
             )
 
     def run(self, *argv: str | Path) -> str:
@@ -97,7 +108,7 @@ class Stranger:
         log = self.home / "command.log"
         log.unlink(missing_ok=True)
         said = shlex.join(["co" if part == self.co else str(part) for part in argv])
-        process = self.begin(*argv, log=log.name)
+        process = self.begin(*self.held(*argv), log=log.name)
         try:
             code = process.wait(CALL)
         except subprocess.TimeoutExpired:
@@ -128,6 +139,9 @@ class Stranger:
             self.refused("/usr/bin/nc", "-z", "-w", "5", "127.0.0.1", str(server.getsockname()[1]))
         if gh := shutil.which("gh"):
             self.refused(gh, "--version")
+        with tempfile.NamedTemporaryFile(prefix="stranger-", dir=USER) as file:
+            self.refused("/bin/cat", file.name)
+            self.refused("/usr/bin/touch", file.name)
         for name, value in ("user.name", "A Stranger"), ("user.email", "stranger@example.com"):
             self.run("git", "config", "--global", name, value)
 
@@ -137,12 +151,24 @@ class Stranger:
     def makes_a_company(self) -> None:
         self.run(self.co, "init")
         self.run("git", "rev-parse", "--verify", "main^{commit}")
-        listed = self.run(self.co, "task", "list")
+        # The first program has no settings beside it.
+        self.co = self.company / "bin" / "co"
+
+    def serves_the_first_task(self) -> None:
+        self.daemon = self.begin(*self.held(self.co, "daemon"), log="daemon.log")
+        until = time.monotonic() + CALL
+        while True:
+            try:
+                listed = self.run(self.co, "task", "list")
+                break
+            except Failed:
+                if self.daemon.poll() is not None or time.monotonic() > until:
+                    raise
+                time.sleep(0.2)
         if TASK not in listed:
             raise Failed(f"`co task list` names no {TASK}:\n{listed}")
 
     def launches_two_members(self) -> None:
-        self.daemon = self.begin(self.co, "daemon", log="daemon.log")
         words = {"home": self.home, "co": self.co, "task": TASK, "change": CHANGE, "refused": REFUSED}
         for role, work in ("reviewer", REVIEWER), ("developer", DEVELOPER):
             log, ended = self.home / f"{role}.log", self.home / f"{role}.ended"
@@ -154,7 +180,7 @@ class Stranger:
                 + work.format(**words)
             )
             # It may stay until its member ends, or leave the member to the daemon.
-            self.begin(self.co, "start", role, "--", "/bin/sh", script, log=f"start-{role}.log")
+            self.begin(self.co, "start", role, "--", *self.held("/bin/sh", script), log=f"start-{role}.log")
 
     def merges_a_reviewed_change(self) -> None:
         until = time.monotonic() + WORK
@@ -196,14 +222,21 @@ def tell(line: str) -> None:
 
 def prove(program: Path) -> bool:
     """Goes every step with `program`, up to the first that fails."""
-    # A socket's path holds about a hundred characters, so the home is no folder of $TMPDIR.
-    with tempfile.TemporaryDirectory(prefix="stranger-", dir="/private/tmp", ignore_cleanup_errors=True) as home:
+    kept = [USER / folder for folder in KEPT]
+    if there := [str(folder) for folder in kept if folder.exists()]:
+        tell(f"- **not begun:** this user has a company already, in {' and '.join(there)}")
+        return False
+    for folder in kept:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+    # `co init` makes a company below the user's home alone.
+    with tempfile.TemporaryDirectory(prefix="stranger-", dir=USER, ignore_cleanup_errors=True) as home:
         stranger = Stranger(Path(home), program)
         steps: list[tuple[str, Callable[[], None]]] = [
-            ("the sandbox has no network and no `gh`", stranger.closed),
+            ("the sandbox has no network, no `gh` and no file of the user", stranger.closed),
             ("the program starts", stranger.starts),
             ("`co init` makes a company of an empty folder", stranger.makes_a_company),
-            ("`co daemon` and `co start` launch two members", stranger.launches_two_members),
+            ("`co daemon` serves the first task", stranger.serves_the_first_task),
+            ("`co start` launches two members", stranger.launches_two_members),
             ("a change is merged once it is reviewed", stranger.merges_a_reviewed_change),
         ]
         began = time.monotonic()
@@ -219,6 +252,8 @@ def prove(program: Path) -> bool:
                 tell(f"- {name}: {time.monotonic() - since:.1f} s")
         finally:
             stranger.end()
+            for folder in kept:
+                shutil.rmtree(folder, ignore_errors=True)
         tell(f"- **from an empty folder to a merged change:** {(time.monotonic() - began) / 60:.1f} minutes")
     return True
 
