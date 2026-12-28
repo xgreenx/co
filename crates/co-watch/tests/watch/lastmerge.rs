@@ -1099,6 +1099,7 @@ fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {
         row: "Menu".to_owned(),
         on: "a guest".to_owned(),
         seen: Some(SeenOnce::Event("a guest comes".to_owned())),
+        shown: Vec::new(),
     });
     let clock = case.desk.tasks.clock();
     clock.set("2026-12-17T10:10:00Z".parse().unwrap());
@@ -1124,6 +1125,7 @@ fn a_look_that_waits_is_given_once_it_can_be_seen() {
             row: "Menu".to_owned(),
             on: "a guest".to_owned(),
             seen: Some(seen),
+            shown: Vec::new(),
         });
         case.rest(&[("dev-3", "developer")]);
         for (moment, looker) in [(NOW, None), (before, None), (then, Some("dev-3"))] {
@@ -1365,4 +1367,20 @@ fn a_pass_with_nothing_to_say_reads_no_steps_and_asks_nobody() {
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));
     assert_eq!(*case.kept.asked.lock().unwrap(), asked);
+}
+
+/// Break: hand out the look at a done row only while its builder's take stands.
+#[test]
+fn the_look_at_a_done_row_that_nobody_holds_is_given() {
+    let mut case = Case::merged();
+    case.log(LookOpened {
+        row: "Menu".to_owned(),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
+    });
+    case.plan("| Menu: the page. It lists both. | free (developer) | | done |");
+    case.rest(&[("dev-3", "developer")]);
+    let told = case.told();
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-3"));
+    let told = [told, case.told()].concat();
+    assert!(told[0].1.contains("Say of each of its 2 parts"), "{told:?}");
 }

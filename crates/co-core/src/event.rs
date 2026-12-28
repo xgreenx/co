@@ -371,6 +371,18 @@ pub struct LookWaits {
     /// When it can be seen; none where a line of an earlier version does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<SeenOnce>,
+    /// The parts of the row that were seen already: the look goes on about the others alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<PartSeen>,
+}
+
+/// A part of a row that was seen live.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartSeen {
+    /// The part, a sentence of the row's text.
+    pub says: String,
+    /// What it showed.
+    pub saw: String,
 }
 
 /// When something can be seen.

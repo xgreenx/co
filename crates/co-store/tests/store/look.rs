@@ -28,6 +28,7 @@ use co_fixtures::{
     },
 };
 use co_store::{
+    Plan,
     page::Page,
     task::Task,
 };
@@ -280,4 +281,43 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
         seen[0].ends_with("that it works: a guest read it"),
         "{seen:?}"
     );
+}
+
+/// Break: compare the requests as one set, and a look opens at what a failed one covered already.
+#[test]
+fn a_failed_look_is_outdated_by_a_request_that_it_did_not_cover() {
+    let case = Case::new();
+    case.opened(&[ONE, TWO]);
+    let task = case.ended(Found::Fails("the second is missing".into()));
+    assert_alike!(task.opens_look("Menu", about(&[TWO])), None);
+    let three = "https://github.com/acme/site/pull/9";
+    assert!(task.opens_look("Menu", about(&[TWO, three])).is_some());
+}
+
+/// Break: ask whoever looks for a sentence that another row has now, or by the plan's text once the row ended.
+#[test]
+fn a_look_answers_for_the_sentences_that_the_row_ended_with() {
+    let case = Case::new();
+    let part = |says: &str, row: Option<&str>| PartEnd {
+        says: says.to_owned(),
+        row: row.map(str::to_owned),
+    };
+    let finished = Finished {
+        row: "Menu".into(),
+        results: vec![ONE.to_owned()],
+        dropped: None,
+        seen: None,
+        parts: vec![
+            part("It lists both.", None),
+            part("It prints.", Some("Print")),
+        ],
+        met: Vec::new(),
+    };
+    let task = case.after("local_builder", finished);
+    let plan = Plan::from(PLAN);
+    let row = plan.of_id("Menu").next().expect("the row");
+    assert_eq!(task.looked_parts(row), ["It lists both."]);
+    let open = Plan::from(PLAN.replace("done", "open").as_str());
+    let row = open.of_id("Menu").next().expect("the row");
+    assert_eq!(task.looked_parts(row), ["Menu"]);
 }

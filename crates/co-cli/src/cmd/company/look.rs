@@ -14,8 +14,12 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::{
+    company::Company,
     last_look::{
         OpenLooks,
+        Rest,
+        Saw,
+        SeenPart,
         Settled,
     },
     look::OneLine,
@@ -45,15 +49,17 @@ pub struct LookArgs {
 enum What {
     /// Take the look at a row: it is yours until you say what you saw.
     Take(LookedRow),
-    /// It works. Refused while a request of the row is open.
-    Works(Saying),
+    /// It works, by what you saw of each part of the row. Refused while a request of the row is open.
+    Works(Working),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),
     /// More is to come in a row that you built: nobody looks at what is merged before the next merge.
     Later(Saying),
-    /// What there is to see has not happened yet: you are free of the look, and somebody at rest gets it once it can be
-    /// seen, after a day where that is an event.
+    /// What there is to see has not happened yet, or not all of it: you are free of the look, and somebody at rest gets it
+    /// once it can be seen, after a day where that is an event.
     Waits(Waiting),
+    /// Look once more at a done row with merged requests, whatever its last look came to: somebody at rest gets the look.
+    Again(LookedRow),
 }
 
 /// The row a look is at.
@@ -74,6 +80,16 @@ struct Saying {
     said: String,
 }
 
+/// What was seen of a row that works.
+#[derive(Debug, Args)]
+struct Working {
+    #[command(flatten)]
+    saying: Saying,
+    /// What parts of the row showed, by the numbers that `co look take` prints: `1,3-5=<what>`. May be given again.
+    #[arg(long = "seen", value_name = "PARTS=WHAT")]
+    parts: Vec<SeenPart>,
+}
+
 /// What a look waits for, and when that can be seen.
 #[derive(Debug, Args)]
 struct Waiting {
@@ -87,6 +103,10 @@ struct Waiting {
     /// What has to happen first, where nobody knows the hour.
     #[arg(long, value_name = "WHAT")]
     event: Option<OneLine>,
+    /// What other parts of the row showed already, by the numbers that `co look take` prints: `1,3-5=<what>`. The look goes
+    /// on about the rest alone. May be given again.
+    #[arg(long = "seen", value_name = "PARTS=WHAT")]
+    parts: Vec<SeenPart>,
 }
 
 impl Waiting {
@@ -109,8 +129,9 @@ impl Waiting {
 impl What {
     fn at(&self) -> &LookedRow {
         match self {
-            What::Take(at) => at,
-            What::Works(saying) | What::Fails(saying) | What::Later(saying) => &saying.at,
+            What::Take(at) | What::Again(at) => at,
+            What::Works(working) => &working.saying.at,
+            What::Fails(saying) | What::Later(saying) => &saying.at,
             What::Waits(waiting) => &waiting.looked,
         }
     }
@@ -148,20 +169,45 @@ impl Command for LookArgs {
         let out = &mut *ctx.out;
         let settled = match what {
             What::Take(LookedRow { id, row }) => {
-                let (_, row) = co.take_look(&id, &row)?;
+                let (task, row) = co.take_look(&id, &row)?;
+                let parts = Company::parts_to_see(&task, &row)?;
                 let row = row.id();
                 out.print(format_args!(
                     "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"` ends the look, \
                      `co look fails` opens it again, and `co look waits` says what has to happen first.\n"
+                ))?;
+                if !parts.is_empty() {
+                    out.print(format_args!(
+                        "Say what you saw of each part, with `--seen \"<numbers, as 1,3-5>=<what it showed>\"`:\n{parts}"
+                    ))?;
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            What::Again(LookedRow { id, row }) => {
+                let (_, row) = co.look_again(&id, &row)?;
+                out.print(format_args!(
+                    "Noted: somebody at rest looks once more whether row {} of {id} works.\n",
+                    row.id()
                 ))?;
                 return Ok(ExitCode::SUCCESS);
             }
             What::Waits(waiting) => {
                 let seen = waiting.seen()?;
                 let Waiting {
-                    looked: at, said, ..
+                    looked: at,
+                    said,
+                    parts,
+                    ..
                 } = waiting;
-                let (_, row) = co.look_waits(&at.id, &at.row, said.as_ref(), seen)?;
+                let (_, row) = co.look_waits(
+                    &at.id,
+                    &at.row,
+                    Rest {
+                        on: said.as_ref(),
+                        seen,
+                        shown: &parts,
+                    },
+                )?;
                 out.print(format_args!(
                     "Noted: the look at row {} of {} waits, and you are free of it. Somebody at rest gets it then.\n",
                     row.id(),
@@ -178,8 +224,15 @@ impl Command for LookArgs {
                 ))?;
                 return Ok(ExitCode::SUCCESS);
             }
-            What::Works(Saying { at, said }) => {
-                (co.settle_look(&at.id, &at.row, Found::Works(said))?, at.id)
+            What::Works(Working {
+                saying: Saying { at, said },
+                parts,
+            }) => {
+                let saw = Saw {
+                    found: Found::Works(said),
+                    parts: Some(parts),
+                };
+                (co.settle_look(&at.id, &at.row, saw)?, at.id)
             }
             What::Fails(Saying { at, said }) => {
                 (co.settle_look(&at.id, &at.row, Found::Fails(said))?, at.id)
@@ -196,11 +249,12 @@ impl Command for LookArgs {
                 row.id()
             ))?,
             (Settled::Broken { row }, id) => out.print(format_args!(
-                "Noted: row {} of {id} does not work. {id} is closed, so tell its team lead, who opens a task for the mend.\n",
+                "Noted: row {} of {id} does not work. {id} is closed: its team lead and the manager hear of it.\n",
                 row.id()
             ))?,
             (Settled::Freed { task: _, row }, id) => out.print(format_args!(
-                "Row {} of {id} is open again and stands before all others; whoever takes it reads what you saw.\n",
+                "Row {} of {id} is open again and stands before all others; whoever takes it reads what you saw. Its team lead \
+                 and the manager hear of it.\n",
                 row.id()
             ))?,
         }

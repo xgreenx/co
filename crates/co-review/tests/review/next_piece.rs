@@ -154,6 +154,7 @@ fn who_has_a_last_look_hears_of_no_next_piece() -> Outcome {
         row: "A".to_owned(),
         on: "a guest".to_owned(),
         seen: None,
+        shown: Vec::new(),
     };
     desk.write_as("dev-row", waits)?;
     assert!(desk.piece("dev-row", Ended)?.is_some());

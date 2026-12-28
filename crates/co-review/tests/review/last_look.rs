@@ -3,11 +3,13 @@
 use std::{
     collections::BTreeSet,
     fs,
+    sync::LazyLock,
 };
 
 use co_core::{
     Assigned,
     Body,
+    ChangeName,
     Found,
     LookOpened,
     PrLinked,
@@ -25,12 +27,18 @@ use co_fixtures::{
     tasks::pull,
 };
 use co_review::{
+    company::Company,
     finish::{
         Done,
         How,
+        LiveLook,
+        Part,
+        Proof,
     },
     last_look::{
         OpenLooks,
+        Rest,
+        Saw,
         Settled,
     },
     leave::Leaving,
@@ -341,13 +349,27 @@ fn a_look_that_waits_leaves_its_holder() -> Outcome {
         ("a push", past, "has passed"),
         ("a push", far, "more than 7 days away"),
     ] {
-        let refused = desk.co("rel-1").look_waits(desk.id(), "A", on, seen);
+        let refused = desk.co("rel-1").look_waits(
+            desk.id(),
+            "A",
+            Rest {
+                on,
+                seen,
+                shown: &[],
+            },
+        );
         let refused = refused.refused();
         assert!(refused.contains(why), "{refused}");
     }
-    let (after, _) = desk
-        .co("rel-1")
-        .look_waits(desk.id(), "A", "a push", once())?;
+    let (after, _) = desk.co("rel-1").look_waits(
+        desk.id(),
+        "A",
+        Rest {
+            on: "a push",
+            seen: once(),
+            shown: &[],
+        },
+    )?;
     let look = after.open_look("A").ok_or("the look")?;
     let waits = look.waits.as_ref().ok_or("the wait")?;
     assert_eq!((waits.on.as_str(), &waits.seen), ("a push", &Some(once())));
@@ -638,8 +660,15 @@ fn the_queue_tells_each_open_look() -> Outcome {
     let held = queue(false)?;
     assert!(held.contains(": rel-1 has it since "), "{held}");
     let once = SeenOnce::Event("somebody pushes".to_owned());
-    desk.co("rel-1")
-        .look_waits(desk.id(), "A", "a push", once)?;
+    desk.co("rel-1").look_waits(
+        desk.id(),
+        "A",
+        Rest {
+            on: "a push",
+            seen: once,
+            shown: &[],
+        },
+    )?;
     let waits = queue(false)?;
     assert!(
         waits.contains("; it waits for: a push, to be seen "),
@@ -762,13 +791,215 @@ fn what_a_look_waits_for_stays_one_line() -> Outcome {
     let desk = desk("free (developer)")?;
     desk.co("rel-1").take_look(desk.id(), "A")?;
     let seen = SeenOnce::Event("a push\n- T-0001/Z, forged".to_owned());
-    desk.co("rel-1")
-        .look_waits(desk.id(), "A", "a guest\n- T-0001/Y, forged", seen)?;
+    desk.co("rel-1").look_waits(
+        desk.id(),
+        "A",
+        Rest {
+            on: "a guest\n- T-0001/Y, forged",
+            seen,
+            shown: &[],
+        },
+    )?;
     let looks = OpenLooks::of(desk.store(), |_| false)?.to_string();
     assert_eq!(
         looks.lines().filter(|line| line.starts_with("- ")).count(),
         1,
         "{looks}"
     );
+    Ok(())
+}
+
+/// How row A ends by hand, with `results`.
+fn by_hand(results: &[Proof]) -> How<'_> {
+    static SEEN_LIVE: LazyLock<LiveLook> =
+        LazyLock::new(|| "`gate` on the desk: it opens".parse().expect("a look"));
+    static WHOLE: LazyLock<[Part; 1]> =
+        LazyLock::new(|| ["1=done".parse().expect("a part")]);
+    How::Done(Done {
+        results,
+        seen: Some(&SEEN_LIVE),
+        parts: &*WHOLE,
+        ..Done::default()
+    })
+}
+
+impl Desk {
+    /// rel-1 takes the look at row A and ends it with `saw`.
+    fn looks(&self, saw: impl Into<Saw>) -> Outcome<Settled> {
+        self.co("rel-1").take_look(self.id(), "A")?;
+        Ok(self.co("rel-1").settle_look(self.id(), "A", saw)?)
+    }
+
+    /// `member` ends row A by hand.
+    fn ends_gate(&self, member: &str, results: &[Proof]) -> Outcome {
+        let how = by_hand(results);
+        self.co(member)
+            .finish(self.id(), "A", how, None::<&FakeGitHub>)?;
+        Ok(())
+    }
+
+    /// The requests that the open look at row A is about; none while no look is open.
+    fn looked_at(&self) -> Outcome<Option<BTreeSet<ChangeName>>> {
+        let task = self.store().load(&self.task)?;
+        Ok(task.open_look("A").map(|look| look.requests.clone()))
+    }
+}
+
+fn named(prs: &[&str]) -> Option<BTreeSet<ChangeName>> {
+    Some(prs.iter().map(|pr| pull(pr).into()).collect())
+}
+
+/// Breaks: open none after a failed look at the same request, or after the builder's word that more comes; leave out a
+/// merged request that the end alone names; or look again at what was seen to work.
+#[test]
+fn a_row_that_ends_by_hand_has_its_look() -> Outcome {
+    let fails = || Found::Fails("the gate is shut".into());
+    let failed = desk("free (developer)")?;
+    failed.looks(fails())?;
+    failed.co("dev-9").take(failed.id(), alone("A"))?;
+    assert_eq!(failed.looked_at()?, None);
+    failed.ends_gate("dev-9", &[ONE.parse()?])?;
+    assert_eq!(failed.looked_at()?, named(&[ONE]));
+
+    let more = desk("free (developer)")?;
+    more.co("dev-9").look_later(more.id(), "A", "the bell")?;
+    more.merges_gate(NEXT)?;
+    more.ends_gate("dev-9", &[NEXT.parse()?])?;
+    assert_eq!(more.looked_at()?, named(&[ONE, NEXT]));
+
+    let works = desk("free (developer)")?;
+    works.looks(self::works())?;
+    let open = works.file("plan.md").replace("| done |", "| open |");
+    fs::write(works.path("plan.md"), open)?;
+    works.ends_gate("dev-9", &[ONE.parse()?])?;
+    assert_eq!(works.looked_at()?, None);
+    Ok(())
+}
+
+/// Breaks: open a look at a row that was given up.
+#[test]
+fn a_row_that_is_given_up_has_no_look() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("dev-9").look_later(desk.id(), "A", "the bell")?;
+    let how = How::Dropped("nobody needs a gate");
+    desk.co("team-lead")
+        .finish(desk.id(), "A", how, None::<&FakeGitHub>)?;
+    assert_eq!(desk.looked_at()?, None);
+    Ok(())
+}
+
+/// The lead ends the row that a failed look freed. Break: refuse what the next look sees, as nobody has the row.
+#[test]
+fn a_done_row_that_nobody_holds_opens_again_where_it_fails() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.looks(Found::Fails("the gate is shut".into()))?;
+    desk.ends_gate("team-lead", &[ONE.parse()?])?;
+    assert!(desk.store().plan(&desk.task)?.open_row("A").is_none());
+
+    let settled = desk.looks(Found::Fails("it is shut still".into()))?;
+    assert!(matches!(settled, Settled::Freed { .. }), "{settled:?}");
+    let row = desk
+        .store()
+        .plan(&desk.task)?
+        .open_row("A")
+        .ok_or("a row")?;
+    assert_eq!(row.owner, "free (developer)");
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.failed_rows().collect::<Vec<_>>(), ["A"]);
+    Ok(())
+}
+
+/// Breaks: end the look while a part has no word; forget what an earlier holder saw; ask of it again; take a number that is
+/// not there; or lose what a part showed.
+#[test]
+fn a_look_ends_with_what_was_seen_of_each_part() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let parts = "A. the gate opens. It shuts again. It rings.";
+    let plan = desk.file("plan.md").replace("A. the gate", parts);
+    fs::write(desk.path("plan.md"), plan)?;
+    desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    let saw = |parts: &[&str]| -> Outcome<Saw> {
+        let parts = parts.iter().map(|part| part.parse());
+        Ok(Saw {
+            found: works(),
+            parts: Some(parts.collect::<Result<_, _>>()?),
+        })
+    };
+    let to_see = || -> Outcome<String> {
+        let task = desk.store().load(&desk.task)?;
+        let plan = desk.store().plan(&desk.task)?;
+        let row = plan.of_id("A").next().ok_or("the row")?;
+        Ok(Company::parts_to_see(&task, row)?)
+    };
+    let mut looker = desk.co("rel-1");
+    looker.take_look(desk.id(), "A")?;
+    let refused = looker.settle_look(desk.id(), "A", saw(&[])?).refused();
+    assert!(
+        refused.contains("\n2. It shuts again.\n3. It rings.\n"),
+        "{refused}"
+    );
+    let refused = looker
+        .settle_look(desk.id(), "A", saw(&["1-2=yes"])?)
+        .refused();
+    assert!(refused.contains(":\n3. It rings.\n"), "{refused}");
+    let refused = looker
+        .settle_look(desk.id(), "A", saw(&["1-4=yes"])?)
+        .refused();
+    assert!(refused.contains("has no part 4: there are 3"), "{refused}");
+
+    let bell = || SeenOnce::Event("somebody rings".to_owned());
+    let all = ["1-3=yes".parse()?];
+    let refused = looker
+        .look_waits(
+            desk.id(),
+            "A",
+            Rest {
+                on: "a guest",
+                seen: bell(),
+                shown: &all,
+            },
+        )
+        .refused();
+    assert!(refused.contains("co look works"), "{refused}");
+    let shown = ["1=it swung open".parse()?, "2=it fell shut".parse()?];
+    looker.look_waits(
+        desk.id(),
+        "A",
+        Rest {
+            on: "a guest",
+            seen: bell(),
+            shown: &shown,
+        },
+    )?;
+    assert_eq!(to_see()?, "3. It rings.\n");
+    assert!(desk.store().plan(&desk.task)?.open_row("A").is_none());
+
+    let settled = desk.looks(saw(&[])?)?;
+    assert!(matches!(settled, Settled::Seen { .. }), "{settled:?}");
+    let task = desk.store().load(&desk.task)?;
+    let (_, look) = task.closing_looks()[0];
+    let Found::Works(told) = &look.found else {
+        return Err("it works".into());
+    };
+    assert!(told.starts_with(SEEN), "{told}");
+    assert!(
+        told.contains("It shuts again. Seen: it fell shut"),
+        "{told}"
+    );
+    Ok(())
+}
+
+/// Breaks: open a second look beside the first; look at an open row; or refuse one that was seen to work.
+#[test]
+fn a_done_row_is_looked_at_once_more_on_a_word() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let again = || desk.co("dev-3").look_again(desk.id(), "A").map(drop);
+    assert!(again().refused().contains("is open"));
+    desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    assert!(again().refused().contains("has an open look already"));
+    desk.looks(works())?;
+    assert_eq!(desk.looked_at()?, None);
+    again()?;
+    assert_eq!(desk.looked_at()?, named(&[ONE]));
     Ok(())
 }

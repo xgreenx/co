@@ -146,6 +146,7 @@ use co_watch::{
     },
     leftapprovals::LeftApprovalsDuty,
     leftrows::LeftRows,
+    looktells::LookTells,
     offers::{
         Judges,
         OfferNews,
@@ -611,6 +612,14 @@ impl Company {
         }
     }
 
+    fn look_tells(&self) -> LookTells {
+        LookTells {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            store: Arc::clone(self.desk.store.reading()),
+        }
+    }
+
     fn reminders(&self) -> DueReminders {
         DueReminders {
             store: Arc::clone(self.desk.store.reading()),
@@ -977,6 +986,7 @@ fn a_duty_over_open_requests_reads_an_unchanged_store_once() {
     Pair::open()
         .hold(|company| company.desk.leadless())
         .hold(Company::left_rows)
+        .hold(Company::look_tells)
         .hold(Company::reminders);
 }
 
