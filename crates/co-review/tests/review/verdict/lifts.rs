@@ -57,6 +57,8 @@ use crate::{
     },
 };
 
+/// A commit after [`OLD`] and before [`HEAD`].
+const BETWEEN: &str = "b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7";
 /// A moment after the first `changes`.
 const NEWER: &str = "2026-12-17T10:40:00+00:00";
 const TWICE: [Found; 2] = [
@@ -106,8 +108,13 @@ impl Bench {
 
     /// `who`'s typed review of PR 9 while [`OLD`] was its head.
     fn gave(&self, who: &str, doc: &Doc<'_>) -> Outcome {
+        self.gave_at(OLD, who, doc)
+    }
+
+    /// `who`'s typed review of PR 9 while `head` was its head.
+    fn gave_at(&self, head: &str, who: &str, doc: &Doc<'_>) -> Outcome {
         let typed = self.typed(doc)?;
-        let (old, live) = (commit_id(OLD), live_at(&["build/co/task.py"], None));
+        let (old, live) = (commit_id(head), live_at(&["build/co/task.py"], None));
         self.co(who).verdict(&Judgment {
             sha: Some(&old),
             live: Some(&Live {
@@ -557,6 +564,30 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     Ok(())
 }
 
+/// Break: show the findings of a standing `changes` alone, and nobody ends what an approve left open.
+#[test]
+fn whoever_reads_the_change_sees_what_another_approve_left_open() -> Outcome {
+    let clone = Clone::open(100)?;
+    clone
+        .bench
+        .hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    let small = Found {
+        place: FOUND.place,
+        ..SMALL
+    };
+    let approves = Typed {
+        doc: Doc::of("approve", &[small]),
+        ..Typed::whole()
+    };
+    clone.typed("peer", &clone.heads[4], approves)?;
+    let shown = clone.diff("dev-8", false, None)?;
+    assert!(
+        shown.contains("dry-peer left small findings open as developer"),
+        "{shown}"
+    );
+    Ok(())
+}
+
 /// Break: show them to whoever has not looked yet.
 #[test]
 fn the_findings_of_this_very_commit_lead_nobody_s_look() -> Outcome {
@@ -577,8 +608,7 @@ fn the_findings_of_this_very_commit_lead_nobody_s_look() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask a reviewer for another's small findings nowhere, and a mended one is a task at the merge; let who only
-/// read what changed since judge what came after it; let another withdraw a finding; or take an approve that was judged
+/// Breaks: ask a reviewer for another's small findings nowhere, and a mended one is a task at the merge; let another withdraw a finding; or take an approve that was judged
 /// for one that asks for changes.
 #[test]
 fn a_review_of_the_whole_change_judges_what_another_approve_left_open() -> Outcome {
@@ -605,6 +635,28 @@ fn a_review_of_the_whole_change_judges_what_another_approve_left_open() -> Outco
     assert!(
         last.iter().all(|verdict| verdict.lifts.is_empty()),
         "{last:?}"
+    );
+    Ok(())
+}
+
+/// Break: let who read only what changed since their last verdict judge what another found after it.
+#[test]
+fn a_review_of_what_changed_since_judges_nothing_that_came_after_the_last_one() -> Outcome
+{
+    let bench = Bench::seated(&["developer"])?;
+    bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    bench.gave("dev-8", &Doc::of("approve", &[]))?;
+    bench.folder.clock().set(NEWER.parse::<At>()?.into());
+    bench.gave_at(BETWEEN, "peer", &Doc::of("approve", &[SMALL]))?;
+    let since = Doc {
+        read: "since",
+        ..Doc::of("approve", &[])
+    };
+    let refused =
+        bench.refused("dev-8", &since.lifting_of(NEWER, "dry-peer", &[FIXED]))?;
+    assert!(
+        refused.contains("reads the change since your last verdict alone"),
+        "{refused}"
     );
     Ok(())
 }
