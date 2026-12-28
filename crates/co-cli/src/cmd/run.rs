@@ -47,6 +47,7 @@ use co_core::{
     MANAGER,
     Pid,
     Refusal,
+    Refuses,
     Repo,
     RoleKey,
     RunRef,
@@ -140,6 +141,7 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
+use thiserror::Error;
 
 use self::affected::{
     Asks,
@@ -880,6 +882,15 @@ impl fmt::Display for Told {
     }
 }
 
+/// Which tests a change affects is not known, so none ran: why, in one clause.
+#[derive(Debug, Error)]
+#[error(
+    "no test ran: {0}.\nNothing is tested by this. `--all \"<why>\"` runs every test"
+)]
+struct Untold(String);
+
+impl Refuses for Untold {}
+
 /// What became of a command given to the queue.
 enum Added {
     /// It waits in the queue by this number; where and how, in words.
@@ -888,18 +899,15 @@ enum Added {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
-    /// Which tests its change affects is not known, so none runs: why, in one clause.
-    Untold(String),
+    /// Which tests its change affects is not known, so none runs.
+    Untold(Untold),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
-            Added::Untold(why) => writeln!(
-                f,
-                "no test ran: {why}.\nNothing is tested by this. `--all \"<why>\"` runs every test"
-            ),
+            Added::Untold(untold) => writeln!(f, "{untold}"),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1076,7 +1084,7 @@ impl AddArgs {
                 let why = format!(
                     "{what}, and its files have no list by the compiler, which alone tells the tests of that"
                 );
-                return Ok((files.repo, Added::Untold(why)));
+                return Ok((files.repo, Added::Untold(Untold(why))));
             }
         };
         let store = queue.company.reader()?;
@@ -1602,7 +1610,7 @@ impl CliCommand for RunCommand {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
             RunCommand::Add(args) => match args.run(&queue()?)? {
-                added @ Added::Untold(_) => return Err(Refusal::new(added.to_string())),
+                Added::Untold(untold) => return Err(Refusal::of(untold)),
                 added => added.to_string(),
             },
             RunCommand::List(args) => args.run(&queue()?)?,

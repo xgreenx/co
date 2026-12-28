@@ -75,6 +75,7 @@ use super::{
     PushOf,
     Queue,
     StaffHold,
+    Untold,
     start::QUEUED,
     stopped::Stopped,
 };
@@ -585,7 +586,7 @@ impl PushRun<'_, '_, '_> {
                     }
                     // GitHub's jobs answer no check of a push.
                     Ok((_, Added::Nothing(_) | Added::Answered(_))) => {}
-                    Ok((_, Added::Untold(why))) => untold = Some(why),
+                    Ok((_, Added::Untold(Untold(why)))) => untold = Some(why),
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
                     }
