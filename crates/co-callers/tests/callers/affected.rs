@@ -1139,7 +1139,7 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
 }
 
 /// Breaks: read a text on a stack that its nesting outgrows, whatever that is made of, and the process ends; or one so long
-/// that no stack fits it.
+/// that no stack fits it; or keep the text of each macro call apart from those around it, gigabytes for a file of 100 KB.
 #[test]
 fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -1155,6 +1155,8 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
         ("", "a", ".b()", 3_000, true),
         ("if a {} else ", "{}", "", 3_000, true),
         ("[", "1", "]", 3_000, true),
+        ("dbg!(", "1", ")", 30_000, true),
+        ("a!(", "1", ")", 30_000, false),
         ("<", "1", "", 12_000, false),
         ("(1>", "1", ")", 60_000, false),
         ("match a { _ => ", "1", " }", 50_000, false),

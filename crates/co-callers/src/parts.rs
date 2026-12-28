@@ -218,32 +218,38 @@ const EXPRESSIONS: [&str; 26] = [
 
 /// Code as its words and marks.
 trait Calls {
-    /// The macros that it calls and that may write an item, each with what it is given.
+    /// The macros that it calls and that may write an item, each with what it is given: of those inside one another the
+    /// outermost alone, whose text holds the others. It is the whole code where a macro of the standard library is given an
+    /// `impl`.
     fn calls(self) -> BTreeSet<String>;
 }
 
 impl Calls for TokenStream {
     fn calls(self) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
-        let mut open = vec![self];
-        while let Some(code) = open.pop() {
+        let mut open = vec![(false, self.clone())];
+        while let Some((is_given, code)) = open.pop() {
             let mut name: Option<String> = None;
             let mut is_call = false;
             for token in code {
                 match token {
                     TokenTree::Group(given) => {
-                        if let Some(name) = name.take().filter(|_| is_call) {
-                            let call = format!("{name}!{given}");
-                            let is_plain = EXPRESSIONS.contains(&name.as_str());
-                            if !is_plain || call.contains("impl") {
-                                found.insert(call);
+                        let called = name.take().filter(|_| is_call);
+                        match called {
+                            Some(name) if !EXPRESSIONS.contains(&name.as_str()) => {
+                                found.insert(format!("{name}!{given}"));
+                            }
+                            called => {
+                                open.push((is_given || called.is_some(), given.stream()));
                             }
                         }
-                        open.push(given.stream());
                     }
                     TokenTree::Punct(mark) if mark.as_char() == '!' && name.is_some() => {
                         is_call = true;
                         continue;
+                    }
+                    TokenTree::Ident(ident) if is_given && ident == "impl" => {
+                        return BTreeSet::from([self.to_string()]);
                     }
                     TokenTree::Ident(ident) => name = Some(ident.to_string()),
                     TokenTree::Punct(_) | TokenTree::Literal(_) => name = None,
