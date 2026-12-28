@@ -289,6 +289,16 @@ impl Route for ThroughRoute {
     const WRITES: bool = false;
 }
 
+/// `pr.place`: where a request waits in line for a place, for whoever reads how it stands; none where it waits in none.
+pub struct PlaceRoute;
+
+impl Route for PlaceRoute {
+    const NAME: &'static str = "pr.place";
+    type Ask = PullRequestRef;
+    type Answer = Option<String>;
+    const WRITES: bool = false;
+}
+
 /// `pr.first`: a team lead puts the finished change on a branch first in its line for a place; answered with how many stand
 /// before it still.
 pub struct FirstRoute;
@@ -995,13 +1005,8 @@ impl<G: GitHub> Crowd<G> {
                 });
                 let before = self.line.join(change_in_line(row, mends));
                 let held = self.line.held(&ask.repo, &tip.branch, now);
-                let first = self.line.first(&ask.repo, &tip.branch).and_then(|one| {
-                    let first = one.first?;
-                    Some(format!(
-                        " (`{}` goes first, by {}: {})",
-                        one.tip.branch, first.by, first.because
-                    ))
-                });
+                let first = self.line.first(&ask.repo, &tip.branch);
+                let first = first.and_then(|one| one.goes_first());
                 let then = match ask.own {
                     Some(_) => format!(". {BY_ITSELF}"),
                     None => ", and you hear of it".to_owned(),
@@ -1303,14 +1308,16 @@ impl<G: GitHub + Send + Sync + 'static> Answer<ThroughRoute> for Arc<Crowd<G>> {
     }
 }
 
+impl<G: GitHub + Send + Sync + 'static> Answer<PlaceRoute> for Arc<Crowd<G>> {
+    fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<String>, Refusal> {
+        Ok(self.line.place_of(&pr))
+    }
+}
+
 impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: PutFirst) -> Result<usize, Refusal> {
         let (by, because) = self.lead_says(asking, &ask.because)?;
-        let first = First {
-            by,
-            because,
-            told: false,
-        };
+        let first = First { by, because };
         let put = self.line.put_first(&ask.branch, ask.repo.as_ref(), first);
         put.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
     }

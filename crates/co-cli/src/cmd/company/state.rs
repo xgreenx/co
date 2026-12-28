@@ -28,7 +28,10 @@ use co_review::{
         StateRoute,
     },
 };
-use co_watch::calls::CallsRoute;
+use co_watch::{
+    calls::CallsRoute,
+    crowded::PlaceRoute,
+};
 
 use crate::{
     Checked,
@@ -45,7 +48,8 @@ use crate::{
 
 /// Where a PR stands, in one short block: draft or ready, title, head, branch, base, its merge or whether it merges now,
 /// checks that failed or run by name, each reviewer's last verdict and the head it judged, and what people of the repo
-/// wrote since the last push.
+/// wrote since the last push. One that waits in line for a place says how many are before it, and which a team lead put
+/// first.
 #[derive(Debug, Args)]
 pub struct StateArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, each with a block of its own; without one, the pull request of this
@@ -169,6 +173,12 @@ impl StateArgs {
             .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, url, ANSWER)?));
         for seat in seats.unwrap_or_default() {
             ctx.out.print(format_args!("{seat}\n"))?;
+        }
+        let waits = place
+            .daemon()
+            .and_then(|daemon| Ok(ask::<PlaceRoute>(daemon, url, ANSWER)?));
+        if let Ok(Some(waits)) = waits {
+            ctx.out.print(format_args!("{waits}\n"))?;
         }
         Ok(())
     }

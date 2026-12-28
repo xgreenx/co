@@ -127,6 +127,7 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     lints::{
@@ -1139,11 +1140,12 @@ fn a_state_tells_of_each_link_and_without_one_of_the_branch_s_own() {
     );
 }
 
-/// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
-/// Break: leave it out.
+/// What the settings check finds at a request's merge stands in its state, and so does its place in line; nothing does
+/// where the daemon tells none.
+/// Break: leave one out.
 #[test]
-fn a_state_has_what_the_settings_check_finds_at_the_merge() {
-    let printed = |found: Option<&str>| {
+fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
+    let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
             text: format!("{NEW}: open\n"),
@@ -1151,6 +1153,7 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             head: None,
         };
         let (kept, found) = (Some(kept), found.map(str::to_owned));
+        let place = place.map(str::to_owned);
         let stand_in = StandIn {
             home: case.home.path(),
             tasks: case.folder.root(),
@@ -1159,17 +1162,20 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             move |asked: Request<IgnoredAny>| match asked.route.as_str() {
                 StateRoute::NAME => Answer::of(&kept),
                 FilesRoute::NAME => Answer::of(&found),
+                PlaceRoute::NAME => Answer::of(&place),
                 _ => Answer::of(&Vec::<Item>::new()),
             },
         );
         case.co("developer", &["pr", "state", NEW], case.home.path())
             .out
     };
-    let bare = printed(None);
+    let bare = printed(None, None);
     assert_eq!(
-        printed(Some("a stale command")),
+        printed(Some("a stale command"), None),
         format!("{bare}a stale command\n")
     );
+    let waits = "it waits in line for a place, 1 before it";
+    assert_eq!(printed(None, Some(waits)), format!("{bare}{waits}\n"));
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the

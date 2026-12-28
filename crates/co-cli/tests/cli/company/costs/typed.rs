@@ -330,7 +330,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks(
         "developer",
         "pr state $PR",
-        &["pr.state", "pr.settings", "calls.read"],
+        &["pr.state", "pr.settings", "calls.read", "pr.place"],
     ),
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
