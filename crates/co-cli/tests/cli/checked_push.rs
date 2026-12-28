@@ -539,15 +539,30 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
-/// Break: send the commit past the clone's hook.
+/// Breaks: send the commit past the clone's hook; judge or run the push where the member stood; or ask the stop
+/// once more, of a session that is none, and say so.
 #[test]
 fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let pushes = Pushes::new();
     let goes_on = pushes.halts("--workspace");
-    pushes.waits(&["push", "origin", "lights"]);
+    let clone = pushes.clone();
+    let elsewhere = pushes
+        .case
+        .co(&pushes.there(), "ada")
+        .args([
+            "git",
+            "--",
+            "-C",
+            &clone.to_string_lossy(),
+            "push",
+            "origin",
+            "lights",
+        ])
+        .status();
+    let code = elsewhere.expect("co runs").code();
+    assert_eq!(code, Some(QUEUED.into()));
     pushes.halted();
-    pushes
-        .clone()
+    clone
         .join(".git/hooks/pre-push")
         .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
         .expect("a hook");
@@ -555,6 +570,7 @@ fn a_hook_that_refuses_after_the_checks_holds_the_push() {
     let tells = pushes.tells(1);
     assert!(tells.starts_with("**Not pushed: "), "{tells}");
     assert!(tells.contains("a word of ours"), "{tells}");
+    assert!(!tells.contains("the stop"), "{tells}");
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 

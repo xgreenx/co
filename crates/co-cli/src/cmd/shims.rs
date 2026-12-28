@@ -104,7 +104,7 @@ use crate::{
 };
 
 mod format;
-mod git;
+pub(crate) mod git;
 pub(crate) mod push_stop;
 mod tools;
 
