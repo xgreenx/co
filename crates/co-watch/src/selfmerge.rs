@@ -379,7 +379,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
     /// turn.
     fn has_built(&self, line: &MergeLine, now: Timestamp) {
         let head = line.sha.parse().map_err(Refusal::of).map(|sha| Head {
-            pr: line.pr.clone(),
+            name: line.pr.clone().into(),
             sha,
         });
         let kept =

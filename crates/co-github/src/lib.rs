@@ -165,6 +165,7 @@ pub use github::{
     merging::Merging,
     mirror::{
         Brought,
+        Checkout,
         FetchLogin,
         Mirror,
         Mirrors,
