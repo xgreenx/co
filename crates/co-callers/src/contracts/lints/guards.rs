@@ -54,8 +54,8 @@ pub(crate) struct Guard {
     within: String,
     /// How it is written.
     words: String,
-    /// What decides whether it refuses, without spaces: the condition of its `if`, or a modifier's checks. Empty for a
-    /// `require`, whose words hold it.
+    /// What decides whether it is reached, without spaces: the condition of each `if` around it and the branch there, or
+    /// a modifier's checks.
     decides: String,
     /// How it is switched off.
     off: Off,
@@ -180,6 +180,7 @@ impl Guard {
                 files: &files,
                 project,
                 within: String::new(),
+                conditions: Vec::new(),
                 guards: &mut guards,
             };
             walk.declared(&unit.nodes, None);
@@ -187,7 +188,7 @@ impl Guard {
         guards
     }
 
-    /// Those of `now` without those that stood `before` in the same function and words, and refused by the same condition.
+    /// Those of `now` without those that stood `before` in the same function and words, and under the same conditions.
     pub(crate) fn since(now: &[Guard], before: &[Guard]) -> Vec<Guard> {
         let mut stood: HashMap<_, usize> = HashMap::new();
         for guard in before {
@@ -420,22 +421,13 @@ impl<'t> Refusing<'t> {
 
 /// How a statement stands below an `if`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Below<'t> {
+enum Below {
     /// Not at all.
     None,
-    /// As one of the branches that this condition parts, or within one.
-    Branch(&'t str),
-    /// The same, bare before an `else`, which would belong to a condition put there.
-    BeforeElse(&'t str),
-}
-
-impl<'t> Below<'t> {
-    fn condition(self) -> &'t str {
-        match self {
-            Below::None => "",
-            Below::Branch(condition) | Below::BeforeElse(condition) => condition,
-        }
-    }
+    /// As one of its branches, or within one.
+    Branch,
+    /// Bare before an `else`, which would belong to a condition put there.
+    BeforeElse,
 }
 
 /// Goes through a file for its guards.
@@ -449,6 +441,8 @@ struct Walk<'t, 'g> {
     project: &'t Project,
     /// The function it is in: `Escrow.deposit`.
     within: String,
+    /// The condition of each `if` around the statement, with the branch it stands in.
+    conditions: Vec<String>,
     guards: &'g mut Vec<Guard>,
 }
 
@@ -528,18 +522,18 @@ impl<'t> Walk<'t, '_> {
         self.add(start, &modifier.name, &decides, off);
     }
 
-    fn all(&mut self, statements: &'t [Statement], below: Below<'t>) {
+    fn all(&mut self, statements: &'t [Statement], below: Below) {
         for statement in statements {
             self.statement(statement, below);
         }
     }
 
-    fn statement(&mut self, statement: &'t Statement, below: Below<'t>) {
+    fn statement(&mut self, statement: &'t Statement, below: Below) {
         match statement {
             Statement::Block(block) | Statement::UncheckedBlock(block) => {
                 let below = match below {
-                    Below::BeforeElse(condition) => Below::Branch(condition),
-                    Below::None | Below::Branch(_) => below,
+                    Below::None => Below::None,
+                    Below::Branch | Below::BeforeElse => Below::Branch,
                 };
                 self.all(&block.statements, below);
             }
@@ -554,16 +548,20 @@ impl<'t> Walk<'t, '_> {
                 });
                 let condition = stands.unwrap_or_default();
                 let last = match below {
-                    Below::BeforeElse(_) => Below::BeforeElse(condition),
-                    _ => Below::Branch(condition),
+                    Below::BeforeElse => below,
+                    _ => Below::Branch,
                 };
                 let first = match false_body {
-                    Some(_) => Below::BeforeElse(condition),
+                    Some(_) => Below::BeforeElse,
                     None => last,
                 };
+                self.conditions.push(format!("if({condition})"));
                 self.statement(true_body, first);
+                self.conditions.pop();
                 if let Some(other) = false_body {
+                    self.conditions.push(format!("else({condition})"));
                     self.statement(other, last);
+                    self.conditions.pop();
                 }
             }
             Statement::For { body, .. }
@@ -576,10 +574,10 @@ impl<'t> Walk<'t, '_> {
             }
             Statement::Revert {
                 error_call: Expression::FunctionCall(call),
-            } if matches!(below, Below::Branch(_)) => {
+            } if below == Below::Branch => {
                 let before = self.text.get(..call.src.start).unwrap_or_default();
                 if let Some(before) = before.trim_end().strip_suffix("revert") {
-                    self.call(before.len(), call, below);
+                    self.call(before.len(), call);
                 }
             }
             Statement::Expression {
@@ -588,15 +586,15 @@ impl<'t> Walk<'t, '_> {
                 let kind = call.expression.kind();
                 let start = call.src.start;
                 match below {
-                    Below::BeforeElse(_) => {}
-                    Below::Branch(_) if self.refusing.refuses(call) => {
-                        self.call(start, call, below);
+                    Below::BeforeElse => {}
+                    Below::Branch if self.refusing.refuses(call) => {
+                        self.call(start, call);
                     }
                     // What its condition changes has to happen while it is off too.
                     _ if kind.calls("require")
                         && call.arguments.first().is_some_and(Expression::only_reads) =>
                     {
-                        self.call(start, call, Below::None);
+                        self.call(start, call);
                     }
                     _ => {}
                 }
@@ -623,13 +621,18 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// The guard that begins at `start` and ends with `call`.
-    fn call(&mut self, start: usize, call: &Call, below: Below<'_>) {
+    fn call(&mut self, start: usize, call: &Call) {
         let words = self
             .text
             .get(start..call.src.start + call.src.length)
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.add(start, &words, below.condition(), Off::Statement(start));
+        self.add(
+            start,
+            &words,
+            &self.conditions.concat(),
+            Off::Statement(start),
+        );
     }
 
     fn add(&mut self, start: usize, words: &str, decides: &str, off: Off) {

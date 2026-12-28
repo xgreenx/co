@@ -21,17 +21,24 @@ fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
 
 /// The same; none where a side was not read.
 fn looked(before: &[(&str, &str)]) -> Option<Vec<Switched>> {
+    looked_from(TREES, before)
+}
+
+/// The same, where solc printed `trees` of the side before.
+fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let clone = Clone::printing(TREES);
     let kept = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
     let library = ("lib/Own.sol", OWN);
-    let read = |files: &[(&str, &str)]| {
+    let read = |trees: &str, files: &[(&str, &str)]| {
+        clone.prints(trees);
         let commit = clone.holding(&[files, &[library]].concat());
         let index = clone.read(&commit).expect("an index");
         shelf.keep(&index, None).expect("kept");
         commit
     };
-    let (base, head) = (read(before), read(&[("src/Vault.sol", VAULT)]));
+    let base = read(trees, before);
+    let head = read(TREES, &[("src/Vault.sol", VAULT)]);
     let asked = Asked {
         clone: clone.folder.path(),
         base,
@@ -112,7 +119,7 @@ fn a_guard_that_stood_before_gets_no_switch() {
     assert!(switched(&[("src/Vault.sol", VAULT)]).is_empty());
 }
 
-/// Breaks: compare a guard without its condition, or a modifier by its name; ask about one that is only laid out anew, or
+/// Breaks: compare a guard without its condition, or with the innermost alone, or a modifier by its name; ask about one that is only laid out anew, or
 /// about the others of the same words.
 #[test]
 fn a_guard_whose_condition_changed_is_new() {
@@ -128,6 +135,11 @@ fn a_guard_whose_condition_changed_is_new() {
         asked("amount > 8", "amount > 9"),
         ["Vault.pay: revert Late(amount)"]
     );
+    // The second stands in the `else` of the first.
+    assert_eq!(
+        asked("amount == 1", "amount == 0"),
+        ["Vault.pay: revert Zero()", "Vault.pay: revert Late(amount)"]
+    );
     assert_eq!(asked("by > 9", "by > 8"), ["Vault._late: revert Late(by)"]);
     assert_eq!(
         asked("by < until", "by > until"),
@@ -138,6 +150,32 @@ fn a_guard_whose_condition_changed_is_new() {
         ["Vault.open: revert Late(spare)", "Vault.pay: open"]
     );
     assert_eq!(asked("(end ==0 )", "(end == 0)"), [""; 0]);
+}
+
+/// Breaks: compare a guard without the branch it stands in.
+#[test]
+fn a_guard_that_went_to_the_other_branch_is_new() {
+    let place = |call: &str, within: &str| {
+        let start =
+            VAULT.find(within).expect("the calls") + within.find(call).expect("it");
+        format!("\"{start}:{}:1\"", call.len())
+    };
+    let both = "{ _late(by); } else { _zero(); }";
+    let (late, zero) = (place("_late(by)", both), place("_zero()", both));
+    assert!(
+        TREES.contains(&late) && TREES.contains(&zero),
+        "{late} {zero}"
+    );
+    let parts: Vec<String> = TREES
+        .split(&late)
+        .map(|part| part.replace(&zero, &late))
+        .collect();
+    let edited = format!("{VAULT}\n");
+    let projects = looked_from(&parts.join(&zero), &[("src/Vault.sol", &edited)]);
+    let projects = projects.expect("both sides were read");
+    let finds = projects.iter().flat_map(|one| one.finds(LINT, |_| true));
+    let keys: Vec<String> = finds.map(|found| found.key).collect();
+    assert_eq!(keys, ["Vault._both: _late(by)", "Vault._both: _zero()"]);
 }
 
 /// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
