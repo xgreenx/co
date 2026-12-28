@@ -122,6 +122,7 @@ fn a_shown_message_a_restart_cuts_after_its_ask_is_asked_again() {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     };
     let shown =
         Received::of(&sent, &Directory::default()).expect("a message a session receives");

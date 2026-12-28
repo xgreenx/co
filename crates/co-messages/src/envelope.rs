@@ -33,6 +33,7 @@ use co_core::{
 };
 use co_session::session::SessionId;
 use co_store::{
+    order::Subtask,
     publish::Stall,
     roster::Directory,
 };
@@ -280,6 +281,9 @@ pub struct Outgoing {
     /// `--merge` with `--sha`: the ask is a merge line, which that pull request's merge answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeAsk>,
+    /// The row of its sender's that waits for the answer to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Subtask>,
 }
 
 impl Outgoing {
@@ -291,6 +295,7 @@ impl Outgoing {
             kind: Kind::Notice,
             no_deadline: false,
             merge: None,
+            about: None,
         }
     }
 }

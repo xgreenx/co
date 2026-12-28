@@ -7,6 +7,7 @@
 mod acted;
 mod alerts;
 mod alsochanged;
+mod appapprovals;
 mod approved;
 mod authorless;
 mod callersindex;

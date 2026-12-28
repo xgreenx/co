@@ -133,6 +133,7 @@ impl Asks {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         };
         self.room().add(vec![Record::Sent(as_sent(ask))]).unwrap();
         id

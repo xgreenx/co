@@ -187,6 +187,7 @@ impl Message {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         }
     }
 }

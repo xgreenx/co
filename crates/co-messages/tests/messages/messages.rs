@@ -64,6 +64,7 @@ pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     }
 }
 
@@ -111,6 +112,7 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             follows: None,
             offer: false,
             wake: Some(Wake::Ride),
+            about: None,
         })
     );
     assert_eq!(record.line().unwrap(), line);

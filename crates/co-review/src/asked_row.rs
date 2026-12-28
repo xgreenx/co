@@ -1,0 +1,133 @@
+//! Which row of its sender's an ask is about, told once as it is sent.
+
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
+
+use co_core::Refusal;
+use co_messages::msg::acted::Named;
+use co_store::{
+    order::Subtask,
+    raised::TaskQuestions,
+    store::ReadStore,
+    task::Tasks as _,
+};
+
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    last_row::{
+        Board,
+        Open,
+    },
+};
+
+/// The row of its sender's that waits for the answer to an ask, as far as the ask tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskedRow {
+    /// This one.
+    One(Subtask),
+    /// One of these that the sender holds, and nothing tells which.
+    OneOf(BTreeSet<Subtask>),
+    /// The sender holds none.
+    NoneHeld,
+}
+
+impl AskedRow {
+    /// The row, where one is told.
+    pub fn told(&self) -> Option<&Subtask> {
+        match self {
+            AskedRow::One(row) => Some(row),
+            AskedRow::OneOf(_) | AskedRow::NoneHeld => None,
+        }
+    }
+}
+
+/// `rows` as a list.
+fn listed(rows: &BTreeSet<Subtask>) -> String {
+    let rows: Vec<String> = rows.iter().map(ToString::to_string).collect();
+    rows.join(", ")
+}
+
+/// The line under the send; empty for a sender without a row.
+impl fmt::Display for AskedRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AskedRow::One(row) => writeln!(
+                f,
+                "{row} waits for the answer, so `co take` gives you another row meanwhile"
+            ),
+            AskedRow::OneOf(rows) => writeln!(
+                f,
+                "it does not tell which of your rows waits for the answer ({}), so `co take` gives you no other for it: \
+                 `--row <task>/<row>` tells it",
+                listed(rows)
+            ),
+            AskedRow::NoneHeld => Ok(()),
+        }
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The row that an ask of the caller's with `text` is about: `said`, which is one of its own; else the one of its own
+    /// that the text names; else the one that a request linked there is for; else the only one it holds. Two that the text
+    /// names, or that its requests are for, leave it open.
+    pub fn asked_row(
+        &self,
+        said: Option<Subtask>,
+        text: &str,
+    ) -> Result<AskedRow, CompanyError> {
+        let roster = self.staff()?;
+        let member = roster.by_session(&self.session.id);
+        let store = self.store.as_ref();
+        // Which rows a member holds hangs on no question, so the daemon is asked for none.
+        let board = Board::of(
+            self.crew(&roster),
+            Open::of(store)?,
+            |id| store.plan(id),
+            &TaskQuestions::default(),
+        )?;
+        let held: BTreeSet<Subtask> =
+            member.map(|member| board.held(member)).unwrap_or_default();
+        if let Some(said) = said {
+            return match (held.contains(&said), held.is_empty()) {
+                (true, _) => Ok(AskedRow::One(said)),
+                (false, true) => Err(Refusal::new(format!(
+                    "{said} is no row of yours: you hold none."
+                ))
+                .into()),
+                (false, false) => Err(Refusal::new(format!(
+                    "{said} is no row of yours: you hold {}.",
+                    listed(&held)
+                ))
+                .into()),
+            };
+        }
+        let (mut named, mut requested) = (BTreeSet::new(), BTreeSet::new());
+        for one in Named::in_text(text) {
+            match one {
+                Named::Row(row) if held.contains(&row) => {
+                    named.insert(row);
+                }
+                Named::Row(_) => {}
+                Named::Request(change) => {
+                    let of = held.iter().filter(|row| board.links(row, &change));
+                    requested.extend(of.cloned());
+                }
+            }
+        }
+        let told = [named, requested, held]
+            .into_iter()
+            .find(|rows| !rows.is_empty())
+            .unwrap_or_default();
+        let mut rows = told.iter();
+        Ok(match (rows.next(), rows.next()) {
+            (None, _) => AskedRow::NoneHeld,
+            (Some(row), None) => AskedRow::One(row.clone()),
+            (Some(_), Some(_)) => AskedRow::OneOf(told),
+        })
+    }
+}

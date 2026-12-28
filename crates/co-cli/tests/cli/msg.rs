@@ -45,6 +45,7 @@ use clap::Parser;
 use co_cli::{
     NO,
     cmd::msg::{
+        AskedRows,
         BodyFile,
         EmptyPlaces,
         Inbox,
@@ -150,8 +151,10 @@ use co_messages::{
         Resolved,
     },
 };
+use co_review::asked_row::AskedRow;
 use co_roles::knowledge::Checkout;
 use co_staff::doorbell::INBOX;
+use co_store::order::Subtask;
 use co_sys::Process;
 use serde::{
     Serialize,
@@ -258,6 +261,8 @@ struct Member {
     session: CompanySession,
     github: Box<Opener<'static>>,
     places: Box<EmptyPlaces<'static>>,
+    /// The rows it holds.
+    rows: Vec<Subtask>,
     outbox: Box<dyn Fn() -> Result<Outbox, Refusal>>,
     /// The folder its merge lines are sent from.
     from: MergeFolder,
@@ -290,6 +295,7 @@ impl Member {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
             places: Box::new(|_, _| Ok(Some(Vec::new()))),
+            rows: Vec::new(),
             outbox: Box::new(|| Err(Refusal::new("this member sends no files"))),
             from: MergeFolder {
                 folder: Checkout::on_disk("/"),
@@ -329,20 +335,33 @@ impl Member {
     /// Runs one `co msg` subcommand against `daemon`.
     fn run_on(&self, daemon: &dyn Daemon, msg: Msg) -> Result<Ran, Refusal> {
         let mut out = Vec::new();
-        let code = msg.run(&mut self.mail(daemon, &mut out))?;
+        let rows = |said: Option<Subtask>, _: &str| {
+            Ok(match (said, self.rows.as_slice()) {
+                (Some(said), _) => AskedRow::One(said),
+                (None, []) => AskedRow::NoneHeld,
+                (None, held) => AskedRow::OneOf(held.iter().cloned().collect()),
+            })
+        };
+        let code = msg.run(&mut self.mail(daemon, &rows, &mut out))?;
         Ok(Ran {
             code,
             out: String::from_utf8(out).expect("output is text"),
         })
     }
 
-    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut dyn Output) -> Mail<'a> {
+    fn mail<'a>(
+        &'a self,
+        daemon: &'a dyn Daemon,
+        rows: &'a AskedRows<'a>,
+        out: &'a mut dyn Output,
+    ) -> Mail<'a> {
         Mail {
             daemon,
             github: &*self.github,
             merges: &merges,
             from: &self.from,
             places: &*self.places,
+            rows,
             outbox: &*self.outbox,
             home: &self.home,
             session: &self.session,
@@ -350,6 +369,11 @@ impl Member {
             out,
         }
     }
+}
+
+/// The rows of a sender that holds none.
+fn no_rows(_: Option<Subtask>, _: &str) -> Result<AskedRow, Refusal> {
+    Ok(AskedRow::NoneHeld)
 }
 
 /// The sample company's merge table: [`REPO`] squashes, and asks [`RUN`] of a change of its `build/`.
@@ -438,6 +462,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -452,6 +477,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         kind: Kind::Notice,
         no_deadline: false,
         merge: None,
+        about: None,
     };
     assert_eq!(outgoing, want);
 }
@@ -489,6 +515,7 @@ fn a_sender_is_told_that_the_request_is_a_draft() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -527,6 +554,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -609,6 +637,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
@@ -634,6 +663,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             unnamed: Some(Vec::new()),
             by_itself: None,
         }),
+        about: None,
     };
     assert_eq!(outgoing, want);
 }
@@ -678,6 +708,7 @@ impl<'a> Merging<'a> {
             joint: self.joint,
             by_itself: self.by_itself.is_some(),
             after: self.by_itself.clone().unwrap_or_default(),
+            row: None,
         })
     }
 
@@ -877,6 +908,7 @@ fn a_line_that_waits_for_its_own_merge_is_not_sent() {
         joint: false,
         by_itself: true,
         after: vec![part(8), part(7)],
+        row: None,
     };
     let refused = member.run(Msg::Send(send)).err().expect("a refusal");
     assert!(
@@ -1197,6 +1229,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -1243,6 +1276,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -1274,6 +1308,7 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let refused = member
         .run(Msg::Send(send))
@@ -1538,7 +1573,7 @@ fn an_inbox_the_daemon_stops_answering_after_the_print_refuses_with_the_messages
     let member = Member::with(unanswered);
     let mut out = Vec::new();
     let refused = Inbox { all: false }
-        .run(&mut member.mail(&member.daemon, &mut out))
+        .run(&mut member.mail(&member.daemon, &no_rows, &mut out))
         .err();
     assert_eq!(
         refused.expect("the mark refuses").to_string(),
@@ -1703,7 +1738,7 @@ fn a_message_whose_reader_left_stays_unread() {
         (&listed, Msg::Inbox(Inbox { all: false })),
     ] {
         let code = msg
-            .run(&mut member.mail(&member.daemon, &mut Piped::new(Closed)))
+            .run(&mut member.mail(&member.daemon, &no_rows, &mut Piped::new(Closed)))
             .expect("it goes on");
         assert_eq!((code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
     }
@@ -1970,6 +2005,7 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let refused = member
         .run(Msg::Send(send))
@@ -2006,6 +2042,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -2045,6 +2082,7 @@ fn a_text_that_opens_as_a_merge_line_without_the_flag_is_told_to_its_writer_and_
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
+            row: None,
         };
         let ran = member.run(Msg::Send(send)).expect("the message goes out");
         if !answer {
@@ -2119,6 +2157,7 @@ fn an_ask_that_names_nothing_is_told_to_its_writer() {
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
+            row: None,
         };
         let ran = member.run(Msg::Send(send)).expect("the message goes out");
         ran.out
@@ -2148,6 +2187,75 @@ fn an_ask_that_names_nothing_is_told_to_its_writer() {
     }
 }
 
+/// Breaks: send the ask without the row that it tells; leave the sender in the dark which row waits; look for a row where
+/// nothing is asked; or take `--row` for an answer that asks nothing.
+#[test]
+fn an_ask_goes_with_the_row_that_waits_and_says_which() {
+    let sent = || SentTo {
+        id: id("M-0002"),
+        to: vec![recipient("lead-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: None,
+        question: None,
+        line: None,
+    };
+    let held: [Subtask; 2] =
+        ["T-0001/Bell", "T-0001/Menu"].map(|row| row.parse().expect("a row"));
+    let send = |args: &[&str]| {
+        let text = body("row", "https://example.com is up.");
+        let BodyFile::Path(text) = text else {
+            panic!("a file")
+        };
+        let answers = args.contains(&"--re");
+        let script = match answers {
+            true => Scripted::new().then(&Resolved::Sent(sent())),
+            false => Scripted::new().then(&sent()),
+        };
+        let member = Member {
+            rows: held.to_vec(),
+            ..Member::with(script)
+        };
+        let args = [
+            &[
+                "msg",
+                "send",
+                "lead-1",
+                "--body-file",
+                text.to_str().expect("a path"),
+            ],
+            args,
+        ]
+        .concat();
+        let typed = Typed::try_parse_from(args).expect("the call parses");
+        let ran = member.run(typed.msg).map_err(|why| why.to_string())?;
+        let about = match answers {
+            true => match member.daemon.asked::<ResolveRoute>(0).0 {
+                Resolve::Re { about, .. } => about,
+                other => panic!("{other:?}"),
+            },
+            false => member.daemon.asked::<SendRoute>(0).0.about,
+        };
+        Ok::<_, String>((about, ran.out))
+    };
+    let menu = ["--ask", "--row", "T-0001/Menu"];
+    for args in [&menu[..], &[&menu[..], &["--re", "M-0001"]].concat()] {
+        let (about, out) = send(args).expect("it goes out");
+        assert_eq!(about.as_ref(), Some(&held[1]), "{args:?}");
+        assert!(out.contains("T-0001/Menu waits for the answer"), "{out}");
+    }
+    let (about, out) = send(&["--ask"]).expect("it goes out");
+    assert_eq!(about, None);
+    assert!(out.contains("(T-0001/Bell, T-0001/Menu)"), "{out}");
+    assert!(out.contains("--row <task>/<row>"), "{out}");
+    for args in [&["--notice"][..], &["--re", "M-0001"]] {
+        let (about, out) = send(args).expect("it goes out");
+        assert_eq!((about, out.lines().count()), (None, 1), "{out}");
+    }
+    let refused = send(&["--re", "M-0001", "--row", "T-0001/Menu"]);
+    assert!(refused.is_err_and(|why| why.contains("add --ask")));
+}
+
 #[test]
 fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
     let sent = || SentTo {
@@ -2174,6 +2282,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
             by_itself: false,
             after: Vec::new(),
             file: Vec::new(),
+            row: None,
         };
         let ran = member.run(Msg::Send(send)).expect("the answer goes out");
         let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
@@ -2274,6 +2383,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let ran = member.run(Msg::Send(send)).expect("the answer goes out");
@@ -2316,6 +2426,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         by_itself: false,
         after: Vec::new(),
         file: Vec::new(),
+        row: None,
     };
     let ran = member.run(Msg::Send(send)).expect("the answer goes out");
     assert_eq!(ran.out, "sent M-0002 to owner\n");
@@ -2418,6 +2529,7 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
             by_itself: false,
             after: Vec::new(),
             file,
+            row: None,
         }))
     };
     let note = path("own/note.txt");
