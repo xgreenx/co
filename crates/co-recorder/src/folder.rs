@@ -30,7 +30,10 @@ use std::{
         self,
         ErrorKind,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
         self,
         Command,
@@ -114,7 +117,7 @@ impl Folder {
             .arg(format!("--msgqueue={number}:"))
             .args(command)
             .status();
-        let ended = ended.map_err(failed(&PathBuf::from(LIMITS)))?;
+        let ended = ended.map_err(failed(Path::new(LIMITS)))?;
         let mut ran = BTreeSet::new();
         for file in fs::read_dir(&own).map_err(failed(&own))? {
             let path = file.map_err(failed(&own))?.path();
@@ -237,7 +240,7 @@ impl Folder {
 }
 
 /// The refusal of the file or program at `path`.
-fn failed(path: &PathBuf) -> impl FnOnce(io::Error) -> RecordError {
-    let path = path.clone();
+fn failed(path: &Path) -> impl FnOnce(io::Error) -> RecordError {
+    let path = path.to_owned();
     |source| RecordError::File { path, source }
 }
