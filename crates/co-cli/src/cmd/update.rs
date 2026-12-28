@@ -89,6 +89,7 @@ use crate::{
             OwnToolchains,
         },
     },
+    provenance::Provenance,
 };
 use beside::{
     ACTS,
@@ -133,6 +134,10 @@ use trial::{
     Trial,
     Tries as _,
 };
+use unpinned::{
+    Own,
+    Takes,
+};
 pub use web::Page;
 
 pub(crate) mod beside;
@@ -153,6 +158,7 @@ mod stopped;
 pub(crate) mod swapped;
 pub mod trial;
 pub mod turn;
+pub mod unpinned;
 pub mod version;
 pub mod waited;
 pub(crate) mod web;
@@ -183,10 +189,19 @@ const ANSWER: Duration = Duration::from_secs(30);
 
 /// `co update`: installs the co that main names as `bin/co-current`.
 #[derive(Debug, Default, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct UpdateArgs {
     /// What it does in place of an update.
     #[command(subcommand)]
     pub only: Option<Only>,
+    /// Install this version, such as 0.3.0, be it an older one. Where the company pins its version in `build/co/Cargo.toml`,
+    /// change it there.
+    #[arg(long, value_name = "VERSION", conflicts_with = "keep")]
+    pub to: Option<Version>,
+    /// Keep the version that serves, and take the company's settings of now, as git's hook does after a merge. Without it a
+    /// company that pins no version takes the newest.
+    #[arg(long)]
+    pub keep: bool,
 }
 
 /// What `co update` does without a change to what is installed.
@@ -331,6 +346,16 @@ impl CliCommand for UpdateArgs {
                 Err(e) => Err(Refusal::new(format!("co update: {e}"))),
             };
         }
+        let takes = match (self.to, self.keep) {
+            (Some(version), _) => Takes::Version(version),
+            (None, true) => Takes::Served,
+            (None, false) => Takes::Newest {
+                than: match Provenance::here() {
+                    Provenance::Version { number, .. } => number.parse().ok(),
+                    Provenance::Development { .. } | Provenance::Main { .. } => None,
+                },
+            },
+        };
         let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
@@ -346,6 +371,7 @@ impl CliCommand for UpdateArgs {
             tell: &tell,
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
+            takes,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -553,14 +579,34 @@ pub(crate) struct Sources {
     commit: Sha,
     /// The name of its binary.
     tree: Tree,
-    /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
-    pin: Option<Pin>,
+    /// Where its program comes from.
+    origin: Origin,
     /// The git id of the [`SETTINGS`] that `tree` names.
     settings: String,
     /// What stands beside its binary for the acts on GitHub.
     acts: Listed,
     /// The page that its binary serves; without one it serves none.
     page: Option<Commit>,
+}
+
+/// Where the program of a main checkout comes from.
+pub(crate) enum Origin {
+    /// The commit of co's own repository that its [`PIN`] names.
+    Pinned(Pin),
+    /// Its [`WORKSPACE`].
+    Workspace,
+    /// No file of the company names it.
+    Own(Own),
+}
+
+impl Sources {
+    /// The commit of co's own repository; none where no file pins one.
+    fn pin(&self) -> Option<&Pin> {
+        match &self.origin {
+            Origin::Pinned(pin) => Some(pin),
+            Origin::Workspace | Origin::Own(_) => None,
+        }
+    }
 }
 
 /// An update of a main checkout's binary.
@@ -581,6 +627,8 @@ pub struct Update<'a> {
     pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
+    /// Which program it installs in a company whose files pin none.
+    pub takes: Takes,
 }
 
 impl Update<'_> {
@@ -611,12 +659,17 @@ impl Update<'_> {
                 FileLock::open(&path).map_err(unlocked)?
             }
         };
-        let mut sources = self.sources()?;
+        let own = self.own(&bin)?;
+        if let Some((_, said)) = &own {
+            writeln!(out, "co update: {said}").ok();
+        }
+        let own = own.map(|(own, _)| own);
+        let mut sources = self.sources(own.as_ref())?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());
         let mut fresh = !binary.exists();
         while !binary.exists() {
-            if let Some(pin) = &sources.pin {
+            if let Some(pin) = sources.pin() {
                 pin.prove(self.github).map_err(|e| {
                     Stop::new(
                         Some(&tree),
@@ -628,7 +681,7 @@ impl Update<'_> {
             let staged = bin.join(tree.staged());
             self.make(&sources, &staged, out, err)?;
             let unwritten = Stop::file(Some(&tree), &staged);
-            sources = self.sources()?;
+            sources = self.sources(own.as_ref())?;
             if sources.tree != tree {
                 fs::remove_file(&staged).map_err(unwritten)?;
                 tree = sources.tree.clone();
@@ -639,8 +692,14 @@ impl Update<'_> {
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
         self.settle(&sources, &binary)?;
-        let previous = fs::read_link(bin.join(CURRENT)).ok();
-        let moved = previous.as_deref() != Some(Path::new(&tree.binary()));
+        let previous = match &sources.origin {
+            Origin::Own(_) => self.before(&bin)?,
+            Origin::Pinned(_) | Origin::Workspace => {
+                fs::read_link(bin.join(CURRENT)).ok()
+            }
+        };
+        let current = fs::read_link(bin.join(CURRENT)).ok();
+        let moved = current.as_deref() != Some(Path::new(&tree.binary()));
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
         }
@@ -650,6 +709,18 @@ impl Update<'_> {
         if moved {
             Update::swap(&bin, &tree)?;
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
+            if let (Origin::Own(own), Some(before)) = (&sources.origin, &previous)
+                && own.is_new()
+            {
+                // Its own path: a new program that does not start can't lead back.
+                let before = bin.join(before);
+                writeln!(
+                    out,
+                    "co update: back again: `{0} update --to <version>`, with the version that `{0} --version` prints",
+                    before.display()
+                )
+                .ok();
+            }
         } else {
             let now = |source, path: &Path, found: &Found| {
                 self.now(&sources.commit, source, path, found)
@@ -794,20 +865,29 @@ impl Update<'_> {
         })
     }
 
-    /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
+    /// What the main checkout's HEAD builds: the commit it pins, its `build/rust`, or `own` where it has neither, with
+    /// its [`SETTINGS`]; refused on
     /// another branch, at a commit the company's main does not hold, or with uncommitted changes to either. `git status`
     /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock. HEAD is asked
     /// for its commit once, so a pull in between mixes no two commits.
-    fn sources(&self) -> Result<Sources, Stop> {
+    pub(crate) fn sources(&self, own: Option<&Own>) -> Result<Sources, Stop> {
         let commit = self.head()?;
-        let pin = self.pin(&commit)?;
-        let settings = format!("{commit}:{SETTINGS}");
-        let (folder, named) = match &pin {
-            Some(pin) => {
-                let settings = self.printed(&["rev-parse", &settings])?;
-                (FOLDER, pin.names() + &String::from_utf8_lossy(&settings))
+        let origin = match (self.pin(&commit)?, own) {
+            (Some(pin), _) => Origin::Pinned(pin),
+            (None, Some(own)) if !self.has(&commit, WORKSPACE)? => {
+                Origin::Own(own.clone())
             }
-            None => {
+            (None, _) => Origin::Workspace,
+        };
+        let settings = format!("{commit}:{SETTINGS}");
+        let settled = |names: String| {
+            let settings = self.printed(&["rev-parse", &settings])?;
+            Ok(names + &String::from_utf8_lossy(&settings))
+        };
+        let (folder, named) = match &origin {
+            Origin::Pinned(pin) => (FOLDER, settled(pin.names())?),
+            Origin::Own(own) => (SETTINGS, settled(own.names())?),
+            Origin::Workspace => {
                 let ids = self.printed(&[
                     "rev-parse",
                     &format!("{commit}:{WORKSPACE}"),
@@ -853,7 +933,11 @@ impl Update<'_> {
                 Some(&tree),
                 Step::Uncommitted,
                 format!(
-                    "{folder} or {SETTINGS} has uncommitted changes, so no binary names them"
+                    "{} has uncommitted changes, so no binary names them",
+                    match folder {
+                        SETTINGS => SETTINGS.to_owned(),
+                        folder => format!("{folder} or {SETTINGS}"),
+                    }
                 ),
             ));
         }
@@ -883,7 +967,7 @@ impl Update<'_> {
         Ok(Sources {
             commit,
             tree,
-            pin,
+            origin,
             settings,
             acts,
             page,

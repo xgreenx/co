@@ -69,6 +69,7 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    StartsAlone as _,
     System,
     Whole as _,
 };
@@ -750,7 +751,7 @@ impl OwnCompiler {
             .stdout(Stdio::from(log.try_clone().map_err(failed)?))
             .stderr(Stdio::from(log))
             .new_session()
-            .spawn()
+            .start_alone()
             .map_err(self.program.refused())?;
         let ended = child.ends_within(self.longest).map_err(failed)?;
         let said = beside.log();

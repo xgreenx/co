@@ -63,7 +63,10 @@ use super::{
         Say,
     },
 };
-use crate::refusal::Refuses;
+use crate::{
+    Sha,
+    refusal::Refuses,
+};
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -159,6 +162,21 @@ impl<'lock> Command<'lock> {
         let line_ends = format!("core.autocrlf={line_ends}");
         let own = [attributes.as_str(), "-c", &line_ends];
         Command::git(Command::STEADY.iter().chain(&own).chain(args), deadline)
+    }
+
+    /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks and takes
+    /// no object that it names in the place of another.
+    pub(crate) fn steadied(&self) -> Command<'lock> {
+        let mut steady = self.clone();
+        if steady.argv.first().is_some_and(|program| program == "git") {
+            let switches = Command::STEADY.map(str::to_owned);
+            steady.argv.splice(1..1, switches);
+            let env = steady.env.get_or_insert_with(Env::current);
+            for name in ["GIT_NO_LAZY_FETCH", "GIT_NO_REPLACE_OBJECTS"] {
+                env.0.insert(name.into(), "1".into());
+            }
+        }
+        steady
     }
 
     /// git with `args`, given up on past `deadline`.
@@ -328,6 +346,14 @@ pub enum RunError {
         clone: PathBuf,
         /// Why the sandbox did not start.
         why: String,
+    },
+    /// Git lists a file of a commit whose content the clone does not hold.
+    #[error("the clone holds no content of {file}, which {commit} lists")]
+    Lacks {
+        /// The file.
+        file: String,
+        /// The commit, or its tree.
+        commit: Sha,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]

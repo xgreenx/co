@@ -372,6 +372,7 @@ fn what_the_lints_say_makes_the_words_old() {
     let desk = Desk::judged();
     let passed = LintsPassed {
         url: pull(URL).into(),
+        sha: None,
         files: UnreadFiles(
             [("a.rs".to_owned(), ["free-function".to_owned()].into())].into(),
         ),

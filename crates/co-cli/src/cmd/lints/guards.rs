@@ -118,6 +118,7 @@ impl TriesGuards for Switched {
             clone: clone.to_owned(),
             folder: self.folder.trim_end_matches('/').into(),
             commit: Some(change.head.clone()),
+            of_commit: false,
             tree: Some(tree),
             command: TESTS.map(str::to_owned).into(),
             lane: Lane::Away,

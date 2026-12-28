@@ -99,6 +99,9 @@ impl Tool {
     }
 }
 
+/// What `gh` ends with where a command needs a login and it holds none.
+const SIGNED_OUT: i32 = 4;
+
 /// How a command ended: its exit code (None when a signal ended it) and what it printed.
 #[derive(Debug)]
 pub(crate) struct Done {
@@ -115,6 +118,9 @@ impl Done {
 
     /// The failure of `command`, which ended so.
     pub(crate) fn failed(&self, command: String) -> GitHubError {
+        if self.code == Some(SIGNED_OUT) {
+            return GitHubError::SignedOut { command };
+        }
         GitHubError::Failed {
             command,
             stderr: self.stderr.trim().to_owned(),

@@ -20,6 +20,8 @@ base64.workspace = true
 cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
+# flate2: the program that the copy of a run of a commit gets.
+flate2.workspace = true
 jiff.workspace = true
 # regex: the code that macOS alone compiles, in a commit's files.
 regex.workspace = true

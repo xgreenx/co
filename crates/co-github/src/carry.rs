@@ -11,6 +11,7 @@ use std::{
     convert::Infallible,
     error::Error,
     fs,
+    hash::Hash,
     io,
     num::NonZeroUsize,
     path::{
@@ -442,12 +443,32 @@ struct Told {
 /// The answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
-/// Each such answer by its repository, base and head, the least recently used one leaving first.
+/// Each such answer by its repository, base and head.
+type Compares = Weighed<(Repo, Sha, Sha), Compared>;
+
+/// What is kept under a key and takes room in memory.
+trait Weighs<K> {
+    /// How many bytes count of it and of its `key`.
+    fn weight(&self, key: &K) -> usize;
+}
+
+/// Those of the patches.
+impl Weighs<(Repo, Sha, Sha)> for Compared {
+    fn weight(&self, _: &(Repo, Sha, Sha)) -> usize {
+        let files = self.iter().flat_map(|compare| &compare.files);
+        files
+            .filter_map(|file| file.patch.as_ref())
+            .map(String::len)
+            .sum()
+    }
+}
+
+/// Answers of so many bytes at most, the least recently used one leaving first.
 #[derive(Debug)]
-struct Compares {
-    kept: LruCache<(Repo, Sha, Sha), Compared>,
-    /// How many bytes their patches hold.
-    patches: usize,
+struct Weighed<K: Hash + Eq, V> {
+    kept: LruCache<K, V>,
+    /// How many bytes they hold.
+    bytes: usize,
     /// How many they may.
     most: usize,
 }
@@ -458,40 +479,31 @@ impl Default for Compares {
     }
 }
 
-impl Compares {
-    /// Room for `pairs` compares whose patches hold `most` bytes.
-    fn of(pairs: NonZeroUsize, most: usize) -> Compares {
-        Compares {
-            kept: LruCache::new(pairs),
-            patches: 0,
+impl<K: Hash + Eq, V: Clone + Weighs<K>> Weighed<K, V> {
+    /// Room for `count` answers that hold `most` bytes.
+    fn of(count: NonZeroUsize, most: usize) -> Weighed<K, V> {
+        Weighed {
+            kept: LruCache::new(count),
+            bytes: 0,
             most,
         }
     }
 
-    /// The one kept for `pair`.
-    fn get(&mut self, pair: &(Repo, Sha, Sha)) -> Option<Compared> {
-        self.kept.get(pair).cloned()
+    /// The one kept for `key`.
+    fn get(&mut self, key: &K) -> Option<V> {
+        self.kept.get(key).cloned()
     }
 
-    /// How many bytes the patches of `compared` hold.
-    fn weight(compared: &Compared) -> usize {
-        let files = compared.iter().flat_map(|compare| &compare.files);
-        files
-            .filter_map(|file| file.patch.as_ref())
-            .map(String::len)
-            .sum()
-    }
-
-    /// Keeps `compared` for `pair`, and lets go of what goes past the most pairs or bytes.
-    fn put(&mut self, pair: (Repo, Sha, Sha), compared: Compared) {
-        self.patches += Compares::weight(&compared);
-        if let Some((_, left)) = self.kept.push(pair, compared) {
-            self.patches -= Compares::weight(&left);
+    /// Keeps `answer` for `key`, and lets go of what goes past the most answers or bytes.
+    fn put(&mut self, key: K, answer: V) {
+        self.bytes += answer.weight(&key);
+        if let Some((key, left)) = self.kept.push(key, answer) {
+            self.bytes -= left.weight(&key);
         }
-        while self.patches > self.most
-            && let Some((_, left)) = self.kept.pop_lru()
+        while self.bytes > self.most
+            && let Some((key, left)) = self.kept.pop_lru()
         {
-            self.patches -= Compares::weight(&left);
+            self.bytes -= left.weight(&key);
         }
     }
 }
@@ -630,6 +642,18 @@ impl KeptCarry {
         let now = (self.clock)();
         now.checked_sub(age)
             .is_some_and(|asked| self.read.announced.enter().follows(repo, asked, now))
+    }
+
+    /// The time by which it hears events.
+    pub fn now(&self) -> Duration {
+        (self.clock)()
+    }
+
+    /// Whether `branch` of `repo` still stands where it was read at `asked`, by [`KeptCarry::now`]: each event since then came
+    /// here, none told of a push to it, and the answer is no older than [`STANDS`].
+    pub fn stands(&self, repo: &Repo, branch: &str, asked: Duration) -> bool {
+        let announced = self.read.announced.enter();
+        announced.stands(repo, branch, asked, self.now())
     }
 
     /// Forgets what the events told: some may not have come.
@@ -963,8 +987,7 @@ impl<'a> Carry<'a> {
 
     /// Whether no push has moved `branch` since `asked`, and an event would have told.
     fn stood(&self, repo: &Repo, branch: &str, asked: Duration, now: Duration) -> bool {
-        let announced = self.read.announced.enter();
-        announced.follows(repo, asked, now) && !announced.pushed(repo, branch, asked)
+        self.read.announced.enter().stands(repo, branch, asked, now)
     }
 
     /// The head `merge` carries on `pr`, or None.

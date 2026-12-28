@@ -65,7 +65,7 @@ impl GitArgs {
             checkout: &checkout,
         };
         let call = git.judged(GitCall::of(self.words))?;
-        if let Some(refusal) = Held::by_the_stop(company, &call)? {
+        if let Some(refusal) = Held::by_the_stop(company, (&call, &cwd), None)? {
             return Err(refusal);
         }
         let pushing = Pushing {

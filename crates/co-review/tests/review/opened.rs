@@ -207,16 +207,24 @@ impl Way for Applier {
     }
 }
 
+impl Desk {
+    /// Its writes are applied as the daemon does it for `giver` from now on.
+    pub(crate) fn applied_for(&mut self, giver: &'static str) -> Outcome {
+        let applier = Applier {
+            store: Store::folder(self.store().root()),
+            directory: Directory::load(self.store().reading())?,
+            giver,
+        };
+        self.handing(applier);
+        Ok(())
+    }
+}
+
 /// Break: let the daemon take no thread that is named by a change's number.
 #[test]
 fn a_change_is_opened_where_the_daemon_applies_the_writes() -> Outcome {
     let mut desk = Desk::open()?;
-    let applier = Applier {
-        store: Store::folder(desk.store().root()),
-        directory: Directory::load(desk.store().reading())?,
-        giver: "local_developer",
-    };
-    desk.handing(applier);
+    desk.applied_for("local_developer")?;
     let opened = desk.opens_change("developer", &branch("brakes", HEAD)?)?;
     assert_eq!(opened.change.to_string(), "C-0001");
     assert!(
@@ -495,6 +503,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
         let lints = ["free-function".to_owned()].into();
         let passed = LintsPassed {
             url: pr.clone().into(),
+            sha: None,
             files: UnreadFiles([(file.to_owned(), lints)].into()),
             because: "no such crate".to_owned(),
         };
@@ -507,7 +516,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
     lets_pass("b.rs")?;
-    let passed = desk.co("developer").lints_passed(&pr)?;
+    let passed = desk.co("developer").lints_passed(&pr, &HEAD.parse()?)?;
     assert_eq!(passed.0.into_keys().collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     Ok(())
 }

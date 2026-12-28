@@ -125,6 +125,20 @@ fn a_failed_look_is_told_to_the_lead_and_the_manager_once() {
     assert_eq!(desk.hears("2026-12-17T11:01:00Z").len(), 2);
 }
 
+/// Break: tell the managers beside the question, and one who leads the task in place of its lead reads the failure twice.
+#[test]
+fn a_failed_look_of_a_task_without_a_lead_is_told_once() {
+    let desk = looked(FREE);
+    desk.leaderless();
+    desk.fails("the second dish is missing");
+    let told = desk.hears("2026-12-17T10:02:00Z");
+    let [(to, false, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, "local_manager-2");
+    assert!(text.contains("the second dish is missing"), "{text}");
+}
+
 /// Breaks: say that a done row is free or how it is looked at once more, or that nobody has one that somebody took.
 #[test]
 fn a_failed_look_says_who_takes_the_row() {
