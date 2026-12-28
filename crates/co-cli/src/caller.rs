@@ -70,7 +70,7 @@ impl Company<'_> {
     }
 
     /// The programs started as members, as the store's daemon records them.
-    fn started(&self) -> Result<StartedPrograms, Refusal> {
+    pub(crate) fn started(&self) -> Result<StartedPrograms, Refusal> {
         Ok(StartedPrograms::of(&self.state_dir()?))
     }
 
