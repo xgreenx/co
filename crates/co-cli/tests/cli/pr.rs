@@ -2927,6 +2927,37 @@ fn a_file_let_pass_keeps_no_draft() {
     assert!(!is_kept());
 }
 
+/// Break: say that the tool keeps no file of a request from outside, so that its team lead can let none pass.
+#[test]
+fn a_team_lead_lets_a_file_of_a_stranger_s_request_pass() {
+    let (case, _company) = Case::alone().refusing();
+    case.linked(NEW);
+    let stranger = Author {
+        login: "stranger",
+        is_bot: false,
+    };
+    case.gh_by(&"a".repeat(40), &"b".repeat(40), &stranger);
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| {
+        match asked.route == LintRoute::NAME {
+            true => Answer::of(&missed(Gap::Tool("a crate can't be fetched".to_owned()))),
+            false => Answer::of(&Vec::<Item>::new()),
+        }
+    });
+    let why = "the crate comes tomorrow";
+    let call = ["pr", "pass", NEW, "--file", "a/c.rs", "--because", why];
+    let ran = case.co("team-lead", &call, case.home.path());
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let waits = format!("{NEW} waits no longer for a/c.rs by free-function\n");
+    assert_eq!(ran.out, waits);
+    let tasks = case.folder.store().tasks().expect("the tasks");
+    let passed = tasks.lints_passed(&pull(NEW));
+    assert!(passed.0.contains_key("a/c.rs"), "{passed:?}");
+}
+
 /// Break: tell the author at each approve, complete or not.
 #[test]
 fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
