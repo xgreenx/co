@@ -130,19 +130,19 @@ impl Answers for SlowOverTree {
 /// A repository of the company whose requests nobody has read yet.
 const UNREAD: &str = "a/unread";
 
-/// The requests under review in the repository; none while they are not known. Those of [`UNREAD`] never are.
+/// The requests under review in the repository, none while they are not known; and the repositories where they never are.
 #[derive(Default)]
-pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>);
+pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>, BTreeSet<Repo>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
-        [REPO, UNREAD]
-            .map(|repo| repo.parse().expect("a repository"))
-            .into()
+        let mut all = self.1.clone();
+        all.insert(REPO.parse().expect("a repository"));
+        all
     }
 
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        if repo.as_str() == UNREAD {
+        if self.1.contains(repo) {
             return None;
         }
         self.0.lock().expect("the requests").clone()
@@ -205,13 +205,14 @@ pub(crate) const NEXT: Found = Found {
 impl Case {
     pub(crate) fn new() -> Case {
         let desk = Desk::planned(&[]);
+        let unread = UNREAD.parse().expect("a repository");
         let mut case = Case {
             looks: HeadLooks::default(),
             turned: Arc::default(),
             merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
-            open: Arc::default(),
+            open: Arc::new(Open(Mutex::default(), [unread].into())),
             told: LintsTold::default(),
             build: Build::compiled(),
             now: Timestamp::UNIX_EPOCH,
@@ -456,11 +457,11 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     shelf.keep_none(&head, base, not_now()).expect("kept");
     tells(
         "did not look: the disk is full; the next try is at 1970-01-01T00:00:00Z",
-        false,
+        true,
     );
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
-    tells("the commit where the branch began: the disk is full", false);
+    tells("the commit where the branch began: the disk is full", true);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");

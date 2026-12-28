@@ -8,6 +8,12 @@ use std::{
     sync::Arc,
 };
 
+use co_callers::{
+    Index,
+    NoIndex,
+    Shelf,
+    Why,
+};
 use co_cli::cmd::daemon::readies::Readies;
 use co_core::{
     Build,
@@ -49,20 +55,21 @@ use co_watch::{
         LintsServed,
     },
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// Nothing is under review.
-struct NoneOpen;
+/// The requests under review.
+struct Open(Vec<UnderReview>);
 
-impl Reviewed for NoneOpen {
+impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
         BTreeSet::new()
     }
 
     fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
-        Some(Vec::new())
+        Some(self.0.clone())
     }
 }
 
@@ -71,6 +78,8 @@ struct Draft {
     folder: TempDir,
     base: Sha,
     head: Sha,
+    /// Whether it is under review.
+    is_open: bool,
 }
 
 impl Draft {
@@ -88,7 +97,24 @@ impl Draft {
         let large = format!("function page() {{\n{}}}\n", "  go();\n".repeat(201));
         fs::write(origin.join("page.ts"), large)?;
         let head = origin.commit_all("a large function").parse()?;
-        Ok(Draft { folder, base, head })
+        Ok(Draft {
+            folder,
+            base,
+            head,
+            is_open: false,
+        })
+    }
+
+    /// It among those that are open.
+    fn under_review(&self) -> Outcome<UnderReview> {
+        Ok(UnderReview {
+            pr: "https://github.com/acme/station/pull/7".parse()?,
+            head: self.head.clone(),
+            base: "main".to_owned(),
+            ours: true,
+            draft: true,
+            pushed: None,
+        })
     }
 
     /// The settings by which the lints refuse it.
@@ -105,6 +131,8 @@ impl Draft {
         build: Build,
     ) -> Outcome<Result<Stands, Refusal>> {
         let at = |name: &str| -> PathBuf { self.folder.path().join(name) };
+        let open = self.is_open.then(|| self.under_review()).transpose()?;
+        let open = open.into_iter().collect();
         let github = ScriptedGh::new(&[Answer::ok(format!(
             r#"{{"url":"https://github.com/acme/station/pull/7","headRefOid":"{}","baseRefName":"main","baseRefOid":"{}","author":{{"login":"ada"}},"changedFiles":1,"state":"OPEN","headRefName":"next","isDraft":true}}"#,
             self.head, self.base
@@ -127,7 +155,7 @@ impl Draft {
                     state: at("state"),
                     build: build.clone(),
                 },
-                reviewed: Arc::new(NoneOpen),
+                reviewed: Arc::new(Open(open)),
             },
             store: Arc::new(ReadStore::folder(at("tasks"))),
             settings: Settings::of(&Build::compiled())?,
@@ -160,6 +188,40 @@ fn a_draft_that_a_lint_refuses_is_held() -> Outcome {
         panic!("its function is large: {held:?}");
     };
     assert!(why.contains("page.ts:1: `page`"), "{why}");
+    Ok(())
+}
+
+/// Breaks: mark a draft ready whose merge the lints keep: before its build, while that is tried again, or once the compiler
+/// refused it.
+#[test]
+fn a_draft_waits_for_its_build_and_is_held_where_it_does_not_compile() -> Outcome {
+    let mut draft = Draft::new()?;
+    draft.is_open = true;
+    let refuses = "[lint.unused-code]\nmode = \"refuse\"\n";
+    fs::write(draft.folder.path().join("build/lints.toml"), refuses)?;
+    let stands = || draft.stands(&draft.head, "origin", draft.refusing());
+    let unbuilt = stands()?;
+    assert!(matches!(unbuilt, Ok(Stands::Unbuilt)), "{unbuilt:?}");
+
+    let state = draft.folder.path().join("state");
+    let shelf = Shelf::of(&state, &"acme/station".parse()?);
+    let not_now = NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::MAX,
+    };
+    shelf.keep_none(&draft.head, Some(&draft.base), not_now)?;
+    let later = stands()?;
+    assert!(matches!(later, Ok(Stands::Unbuilt)), "{later:?}");
+
+    let base = format!(r#"{{"commit":"{}","items":[],"unread":{{}}}}"#, draft.base);
+    shelf.keep(&Index::read(base.as_bytes())?, None)?;
+    let never = NoIndex::Never(Why::Hindered("error: no `go`".to_owned()));
+    shelf.keep_none(&draft.head, Some(&draft.base), never)?;
+    let broken = stands()?;
+    let Ok(Stands::Held(why)) = broken else {
+        panic!("it does not compile: {broken:?}");
+    };
+    assert!(why.contains("`page.ts`: error: no `go`"), "{why}");
     Ok(())
 }
 
