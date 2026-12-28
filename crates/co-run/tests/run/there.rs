@@ -571,7 +571,7 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
     let update = bench.shown().join("hooks/update");
     update.script(&format!("#!/bin/sh\n[ \"$1\" != '{first}' ]\n"))?;
     let told = bench.clears(&Queue::new());
-    assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/main"));
+    assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/trunk"));
     let why = told.expect_err("one stays").to_string();
     assert!(why.contains(first.as_str()), "{why}");
     Ok(())
