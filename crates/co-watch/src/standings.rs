@@ -55,6 +55,7 @@ use co_github::{
     Recorder,
     Unread,
 };
+use co_ledger::Projects;
 use co_messages::{
     messages::{
         mailroom::Mailroom,
@@ -1277,15 +1278,20 @@ impl OpenRequests {
         }
     }
 
-    /// Has GitHub list the open requests of each repository that the merge settings name, where one may have come or gone.
+    /// Has GitHub list the open requests of each repository of a project, where one may have come or gone.
     pub fn list_open(&self, looks: &RequestSources) {
+        let projects = match Projects::if_there(&looks.settings.now().build) {
+            Ok(projects) => projects.unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::standings: the projects do not read");
+                return;
+            }
+        };
         let mut told = Told::clone(&self.told());
-        let set = looks.settings.now();
-        let repos = set.config.approvals.merge.repos().cloned().collect();
         let follows = |repo: &Repo, age| looks.carry.follows(repo, age);
         if told
             .listed
-            .ask(&*looks.github, repos, follows, looks.store.now())
+            .ask(&*looks.github, &projects, follows, looks.store.now())
         {
             self.tell(told);
         } else {

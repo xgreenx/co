@@ -90,7 +90,9 @@ use crate::{
             NewestRaw,
             OPEN,
             OpenRaw,
+            OwnerRaw,
             RELEASE,
+            REPOSITORIES,
             ReleaseAt,
             SQUASH,
             SettledRaw,
@@ -924,6 +926,17 @@ impl GitHub for Gh {
         let most = Opened::MOST.to_string();
         let asked = ["--limit", &most, "--json", Opened::FIELDS];
         self.api.of(repo).json(&[&words[..], &asked].concat())
+    }
+
+    fn repositories(&self, owner: &str) -> Result<Vec<Repo>> {
+        let found: OwnerRaw = self
+            .api
+            .holder()
+            .graphql(REPOSITORIES, &[("owner", owner)])?;
+        found.repos().ok_or_else(|| GitHubError::Shape {
+            what: format!("the repositories of {owner}"),
+            answer: "no such account".to_owned(),
+        })
     }
 
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {

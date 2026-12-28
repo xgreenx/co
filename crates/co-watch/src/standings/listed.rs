@@ -1,4 +1,4 @@
-//! The open requests that GitHub lists in each repository that the settings name, for those that no open task links.
+//! The open requests that GitHub lists in each repository of a project, for those that no open task links.
 
 use std::{
     collections::{
@@ -16,6 +16,7 @@ use co_github::{
     GitHub,
     OpenPull,
 };
+use co_ledger::Projects;
 use jiff::Timestamp;
 
 use crate::callersindex::{
@@ -28,9 +29,22 @@ use super::{
     PERIOD,
 };
 
-/// What GitHub listed of each repository; none before each was asked for once.
+/// What GitHub listed.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Listed(Option<BTreeMap<Repo, OfRepo>>);
+pub(crate) struct Listed {
+    /// The open requests of each repository; none before each was asked for once.
+    open: Option<BTreeMap<Repo, OfRepo>>,
+    /// The repositories of each account of which a project names some by a glob.
+    owners: BTreeMap<String, OfOwner>,
+}
+
+/// The repositories of one account: those that GitHub listed once, and each that an event named since.
+#[derive(Clone, Debug, Default)]
+struct OfOwner {
+    /// When GitHub did not answer; none where it did.
+    failed: Option<Timestamp>,
+    repos: BTreeSet<Repo>,
+}
 
 /// The open requests of one repository, the hundred that changed last.
 #[derive(Clone, Debug, Default)]
@@ -59,18 +73,18 @@ impl UnderReview {
 impl Listed {
     /// Whether each repository was asked for once.
     pub(crate) fn is_known(&self) -> bool {
-        self.0.is_some()
+        self.open.is_some()
     }
 
     /// Those of each repository, by it.
     pub(crate) fn all(&self) -> impl Iterator<Item = (&Repo, &UnderReview)> {
-        let repos = self.0.iter().flatten();
+        let repos = self.open.iter().flatten();
         repos.flat_map(|(repo, of)| of.open.iter().map(move |one| (repo, one)))
     }
 
     /// Those of `repo`.
     pub(crate) fn of(&self, repo: &Repo) -> &[UnderReview] {
-        let of = self.0.as_ref().and_then(|repos| repos.get(repo));
+        let of = self.open.as_ref().and_then(|repos| repos.get(repo));
         of.map_or(&[], |of| &of.open)
     }
 
@@ -88,25 +102,67 @@ impl Listed {
             .map(|pr| &pr.repo)
             .collect();
         stale.extend(&moved.any);
-        for (repo, of) in self.0.iter_mut().flatten() {
+        for &repo in &stale {
+            if let Some(of) = self.owners.get_mut(repo.owner()) {
+                of.repos.insert(repo.clone());
+            }
+        }
+        for (repo, of) in self.open.iter_mut().flatten() {
             if stale.contains(repo) {
                 of.asked = None;
             }
         }
     }
 
-    /// Asks `github` at `now` for each of `repos` whose list does not stand, by `follows` as [`super::Outside::follows`]
+    /// The repositories of `projects`. `github` is asked at `now` for those of each account that a glob names, once, and again
+    /// [`PERIOD`] after it did not answer.
+    fn repos(
+        &mut self,
+        github: &dyn GitHub,
+        projects: &Projects,
+        now: Timestamp,
+    ) -> BTreeSet<Repo> {
+        let owners = projects.owners();
+        self.owners
+            .retain(|owner, _| owners.contains(owner.as_str()));
+        for owner in owners {
+            let is_over = |at| now.duration_since(at).unsigned_abs() >= PERIOD;
+            let kept = self.owners.get(owner);
+            if kept.is_some_and(|of| !of.failed.is_some_and(is_over)) {
+                continue;
+            }
+            let of = self.owners.entry(owner.to_owned()).or_default();
+            match github.repositories(owner) {
+                Ok(repos) => {
+                    of.failed = None;
+                    of.repos.extend(repos);
+                }
+                Err(error) => {
+                    of.failed = Some(now);
+                    tracing::warn!(%error, %owner, "co_watch::standings: GitHub did not list the repositories");
+                }
+            }
+        }
+        let is_named = |repo: &&Repo| projects.of_repo(repo).next().is_some();
+        let listed = self.owners.values().flat_map(|of| &of.repos);
+        let mut repos = projects.named();
+        repos.extend(listed.filter(is_named).cloned());
+        repos
+    }
+
+    /// Asks `github` at `now` for each repository of `projects` whose list does not stand, by `follows` as [`super::Outside::follows`]
     /// has it, and gives whether that told anything new. What it told before stays where it does not answer, and is asked
     /// for again after [`PERIOD`] or a change.
     pub(crate) fn ask(
         &mut self,
         github: &dyn GitHub,
-        repos: BTreeSet<Repo>,
+        projects: &Projects,
         follows: impl Fn(&Repo, Duration) -> bool,
         now: Timestamp,
     ) -> bool {
-        let is_first = self.0.is_none();
-        let mut kept = self.0.take().unwrap_or_default();
+        let repos = self.repos(github, projects, now);
+        let is_first = self.open.is_none();
+        let mut kept = self.open.take().unwrap_or_default();
         let had = kept.len();
         kept.retain(|repo, _| repos.contains(repo));
         let mut is_new = is_first || kept.len() < had;
@@ -138,7 +194,7 @@ impl Listed {
                 }
             }
         }
-        self.0 = Some(kept);
+        self.open = Some(kept);
         is_new
     }
 }
