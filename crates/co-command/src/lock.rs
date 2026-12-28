@@ -34,6 +34,7 @@ use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
+pub mod packages;
 pub mod rules;
 pub mod writing;
 

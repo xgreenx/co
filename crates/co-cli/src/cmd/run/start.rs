@@ -4,11 +4,13 @@
 
 use std::{
     env,
+    ffi::OsStr,
     io::{
         self,
         Write as _,
     },
     iter,
+    path::Path,
     process::{
         self,
         ExitCode,
@@ -19,6 +21,7 @@ use clap::{
     Args,
     Subcommand,
 };
+use co_command::lock::packages::PackageCache;
 use co_core::{
     Env,
     GitDir,
@@ -381,12 +384,47 @@ impl CliCommand for StartCommand {
 impl StartCommand {
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
     fn now(program: Program, words: &[String]) -> ExitCode {
+        if program == Program::Cargo {
+            StartCommand::aside();
+        }
         let (first, before) = program.start();
         process::Command::new(first)
             .args(program.installed_only())
             .args(before)
             .args(words)
             .here_and_now(program.name())
+    }
+
+    /// Moves aside each package that cargo left half unpacked, so that cargo unpacks it anew where a file in it holds a
+    /// name the lock closes. It says where each went, and why it moved none; cargo starts either way.
+    fn aside() {
+        let Env(env) = Env::current();
+        let Some(home) = env.get(OsStr::new("HOME")) else {
+            return;
+        };
+        let cargo_home = env
+            .get(OsStr::new("CARGO_HOME"))
+            .map(|named| named.as_os_str());
+        // Standard error may be closed; cargo still starts.
+        match PackageCache::of(cargo_home, Path::new(home)).aside() {
+            Ok(moved) => {
+                for to in moved {
+                    writeln!(
+                        io::stderr(),
+                        "co cargo: a package left half unpacked stands aside at {}",
+                        to.display()
+                    )
+                    .ok();
+                }
+            }
+            Err(error) => {
+                writeln!(
+                    io::stderr(),
+                    "co cargo: no half unpacked package was moved aside: {error}"
+                )
+                .ok();
+            }
+        }
     }
 }
 

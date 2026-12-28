@@ -513,6 +513,7 @@ dependencies = [
  "co-github",
  "co-shlex",
  "co-store",
+ "co-sys",
  "indexmap",
  "jiff 0.2.46",
  "nix",
