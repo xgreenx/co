@@ -2471,9 +2471,8 @@ fn a_join_is_for_the_row_of_the_member_whose_branch_goes_in() {
 #[test]
 fn a_join_from_another_member_s_clone_asks_for_its_row() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
-    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.plans();
-    joining.case.home = short_home();
     let work = Home::at(joining.case.home.path()).work();
     let clone = work.join("dry-developer/co");
     let parent = clone.parent().expect("a folder");
