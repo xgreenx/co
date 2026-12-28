@@ -160,6 +160,12 @@ impl Stopped {
         self.owned.iter().filter(move |owned| owned.task == task)
     }
 
+    /// Whether the member owns open rows and it holds each of them. One without a row goes on: its turns are for others'
+    /// work, which the stop lets go on in part.
+    pub(crate) fn holds_each_row(&self) -> bool {
+        !self.owned.is_empty() && self.owned.iter().all(|owned| owned.held)
+    }
+
     /// The stop itself.
     pub(crate) fn hold(&self) -> &Hold {
         &self.hold

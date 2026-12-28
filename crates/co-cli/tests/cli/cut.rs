@@ -31,11 +31,24 @@ use co_core::{
     SessionRecord,
     company::OWNER,
 };
-use co_fixtures::staff::{
-    held,
-    hired,
+use co_fixtures::{
+    staff::{
+        held,
+        hired,
+    },
+    tasks::{
+        TaskFolder,
+        session,
+    },
 };
-use co_store::roster::FOLDER;
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        Except,
+        FOLDER,
+    },
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -70,7 +83,7 @@ impl Clock for Waits {
 
 /// A test store of standing developers and the home their Claude Code records and transcripts are under.
 struct Staff {
-    tasks: TempDir,
+    tasks: TaskFolder,
     home: TempDir,
     members: Vec<String>,
 }
@@ -79,7 +92,7 @@ impl Staff {
     /// `members` hired, each running its own conversation, which starts with a peer's prompt.
     fn hired(members: &[&str]) -> Staff {
         let staff = Staff {
-            tasks: tempfile::tempdir().expect("a store"),
+            tasks: TaskFolder::open(),
             home: tempfile::tempdir().expect("a home"),
             members: members.iter().map(|member| (*member).to_owned()).collect(),
         };
@@ -117,7 +130,7 @@ impl Staff {
 
     /// Writes the staff log's lines.
     fn log(&self, lines: &[String]) {
-        let folder = self.tasks.path().join(FOLDER);
+        let folder = self.tasks.root().join(FOLDER);
         fs::create_dir_all(&folder).expect("the staff folder");
         fs::write(folder.join("events.jsonl"), lines.join("\n") + "\n")
             .expect("the staff log");
@@ -125,9 +138,29 @@ impl Staff {
 
     /// Appends the owner's hold to the staff log.
     fn hold(&self) {
-        let path = self.tasks.path().join(FOLDER).join("events.jsonl");
+        self.logs(&HELD);
+    }
+
+    /// Appends `line` to the staff log.
+    fn logs(&self, line: &str) {
+        let path = self.tasks.root().join(FOLDER).join("events.jsonl");
         let log = fs::read_to_string(&path).expect("the staff log");
-        fs::write(path, format!("{log}{}\n", *HELD)).expect("the staff log");
+        fs::write(path, format!("{log}{line}\n")).expect("the staff log");
+    }
+
+    /// Holds all work but the row `Oven` of a new task, whose rows `Oven` and `Door` are dev-1's and dev-2's.
+    fn hold_but_the_oven(&self) {
+        let task = self.tasks.create("Brakes", &session("local_lead")).id;
+        let plan = "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | dev-1 | a.rs | open |\n\
+                    | Door: its part | dev-2 | b.rs | open |\n";
+        fs::write(self.tasks.root().join(&task).join("plan.md"), plan).expect("a plan");
+        let held = Change::Held {
+            at: "2026-12-17T10:40:00+00:00".parse().expect("a moment"),
+            entry: "u-1".to_owned(),
+            words: "stop all but the oven".to_owned(),
+            except: Except::from([format!("{task}/Oven")]),
+        };
+        self.logs(&held.line().expect("a line"));
     }
 
     /// The `n`th member's conversation.
@@ -197,7 +230,7 @@ impl Staff {
         let env = Env(BTreeMap::from([
             (
                 OsString::from("CO_STORE"),
-                self.tasks.path().as_os_str().to_owned(),
+                self.tasks.root().as_os_str().to_owned(),
             ),
             (
                 OsString::from("HOME"),
@@ -232,7 +265,7 @@ impl Staff {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
             .arg("cut")
             .env_clear()
-            .env("CO_STORE", self.tasks.path())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{member}"))
             .env("HOME", self.home.path())
             .output()
@@ -298,6 +331,30 @@ fn the_owners_hold_waits_before_any_cut() {
             format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n")
         )
     );
+}
+
+/// Under a stop that lets some rows go on, a member waits where each of its rows is stopped. Breaks: wait at any stop, or
+/// go on at any that names a row.
+#[test]
+fn a_stop_that_excepts_a_row_ends_the_turns_of_the_others_alone() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    staff.cut("dev-1", "10:00:00.000");
+    staff.cut("dev-2", "10:00:00.010");
+    staff.cut("dev-3", "10:00:00.020");
+    staff.hold_but_the_oven();
+
+    let judged = |member: &str| staff.judged(member);
+    let (code, line) = judged("dev-2");
+    assert_eq!(code, 3, "{line}");
+    assert!(
+        line.starts_with(&format!("held by {OWNER} since")),
+        "{line}"
+    );
+    for (member, why) in [("dev-1", "its row goes on"), ("dev-3", "it has no row")] {
+        let (code, line) = judged(member);
+        assert_eq!(code, 0, "{why}: {line}");
+        assert!(line.contains(LOOK), "{why}: {line}");
+    }
 }
 
 /// A staff log that does not read tells nothing, so the member waits: fail closed. Break: refuse with `co:` on
