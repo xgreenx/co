@@ -145,6 +145,8 @@ const COPYING: Duration = Duration::from_secs(5 * 60);
 const MAIN: &str = "main";
 /// The name that each folder of a repository bears while it builds.
 const SITE: &str = "building";
+/// How the name of a folder ends until it is copied whole.
+const HALF: &str = ".half";
 /// The ending of the file beside the folder of the main branch's builds that stands as long as that may hold what a build
 /// there read of a folder of `[reads]`.
 const HAD_READS: &str = "had-reads";
@@ -630,9 +632,13 @@ impl OwnCompiler {
             for folder in Folders::of(&site.of_repo)? {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 let is_open = |number| numbers.contains(&number);
+                // One is copied under another name while its build holds the turn.
+                let copied = place.filter(|_| !matches!(&free, Ok(Some(_))));
+                let copied = copied.and_then(|place| place.strip_suffix(HALF));
                 let stays = place.is_some_and(|place| {
                     // A build goes on there, whose end gives the folder its own name.
-                    [MAIN, SITE].contains(&place) || place.parse().is_ok_and(is_open)
+                    [MAIN, SITE].contains(&place)
+                        || copied.unwrap_or(place).parse().is_ok_and(is_open)
                 });
                 if !stays {
                     folder.let_go();
@@ -684,7 +690,9 @@ impl OwnCompiler {
             return fs::create_dir(folder).map_err(folder.refused());
         }
         // Under another name until it is whole.
-        let half = folder.with_extension("half");
+        let mut half = folder.as_os_str().to_owned();
+        half.push(HALF);
+        let half = PathBuf::from(half);
         fs::remove_dir_all(&half)
             .if_there()
             .map_err(half.refused())?;
