@@ -101,8 +101,12 @@ impl Door {
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
-        let ended =
-            machine.run(&job, |_| Ok(Parcel::Tar(files.to_vec())), &waits, &mut log);
+        let ended = machine.run(
+            &job,
+            |_| Ok(Parcel::Tar(files.to_vec())),
+            &waits,
+            (&mut Offers::default(), &mut log),
+        );
         Ok((ended, String::from_utf8(log)?))
     }
 }
