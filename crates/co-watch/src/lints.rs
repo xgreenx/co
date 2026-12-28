@@ -95,8 +95,13 @@ pub use self::{
         StopsAsk,
     },
 };
+use looks::{
+    Builds,
+    Said,
+};
 
-/// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
+/// How often the heads of the open requests are compared with those that were read: where nothing new came, that asks
+/// nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
@@ -291,12 +296,14 @@ impl Linter {
                     let own = finds.iter().filter(|find| find.lint == lint.name);
                     linted.by_index(lint, own.cloned());
                 }
-                let gap = match fault {
-                    Some(why) => Gap::Author(why),
-                    None => Gap::Tool(NOT_READ.to_owned()),
+                let unread: BTreeSet<&str> = unread.iter().map(String::as_str).collect();
+                let (files, gap) = match fault {
+                    // What a change breaks may stand in a file that it leaves alone.
+                    Some(why) if unread.is_empty() => (touched, Gap::Author(why)),
+                    Some(why) => (&unread, Gap::Author(why)),
+                    None => (&unread, Gap::Tool(NOT_READ.to_owned())),
                 };
-                let unread = unread.iter().map(String::as_str).collect();
-                return linted.miss_compiled(rules, &unread, &gap);
+                return linted.miss_compiled(rules, files, &gap);
             }
             Ok(Brought::Nothing) => {
                 for lint in rules.compiled() {
@@ -309,6 +316,13 @@ impl Linter {
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
             },
+            Ok(Brought::Again(why)) => {
+                let why = format!("the compiler's lints did not look: {why}");
+                match built {
+                    HeadBuild::Soon | HeadBuild::Last => Gap::NotYet(why),
+                    HeadBuild::Never => Gap::Tool(why),
+                }
+            }
             Ok(Brought::Not {
                 why,
                 by_change: true,
@@ -513,13 +527,40 @@ pub struct Lints<G> {
     pub drafts: Arc<dyn ToDraft>,
     /// Hears where that lets a request merge.
     pub merges: OfferNews,
-    /// Whether a head is to be read again though nothing came.
+    /// Whether the last pass could not read a head.
     pub again: bool,
 }
 
 /// The last commit of each open request of which its author heard all that the lints refuse, by its link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintsTold(pub BTreeMap<String, Sha>);
+
+impl<G> Lints<G> {
+    /// Those of `open` to look at `now`, each with the builds there are of it. One whose builds do not read is tried at the
+    /// next pass.
+    fn due(
+        &mut self,
+        open: Vec<UnderReview>,
+        now: Timestamp,
+    ) -> Vec<(UnderReview, Builds)> {
+        let mut due = Vec::new();
+        for request in open {
+            let shelf = Shelf::of(&self.linter.state, &request.pr.repo);
+            match Builds::of(&shelf, &request.head) {
+                Ok(builds) if self.looks.is_due(&request, &builds, now) => {
+                    due.push((request, builds));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(pr = %request.pr, %error, "lints: the builds of the head do not read");
+                    self.looks.failed(&request.pr, &error);
+                    self.again = true;
+                }
+            }
+        }
+        due
+    }
+}
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     const NAME: &'static str = "lints";
@@ -533,39 +574,48 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     }
 
     /// A head that can't be read keeps none of the others back, and is read at a later pass, as is one of which they did not
-    /// read all: what stood in the way may be gone. A stranger's is not read, as for [`LintAsk::of`].
+    /// read all, once that may have changed. A repository whose requests are not known yet keeps none of the others back
+    /// either: its own wait. A stranger's is not read, as for [`LintAsk::of`].
     fn pass(
         &mut self,
         told: &mut LintsTold,
-        _: Timestamp,
+        now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         self.again = false;
         let repos = self.reviewed.repositories();
-        let known: Option<Vec<Vec<UnderReview>>> = repos
-            .iter()
-            .map(|repo| self.reviewed.under_review(repo))
-            .collect();
-        let Some(open) = known.filter(|_| !repos.is_empty()) else {
+        if repos.is_empty() {
             return Ok(Vec::new());
-        };
-        let open: Vec<UnderReview> = open.into_iter().flatten().collect();
+        }
+        let mut open = Vec::new();
+        let mut unknown = BTreeSet::new();
+        for repo in &repos {
+            match self.reviewed.under_review(repo) {
+                Some(requests) => open.extend(requests),
+                None => {
+                    unknown.insert(repo.clone());
+                }
+            }
+        }
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         self.looks.keep_only(repos, &open, &rules);
         let mut due = open;
         due.retain(|request| request.ours && !request.draft);
         let links: Vec<String> =
             due.iter().map(|request| request.pr.to_string()).collect();
-        told.0.retain(|link, _| links.contains(link));
-        due.retain(|request| !self.looks.is_whole(request));
+        told.0.retain(|link, _| {
+            let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
+            links.contains(link) || link.parse().is_ok_and(of_unknown)
+        });
+        let due = self.due(due, now);
         if due.is_empty() {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> =
-            due.iter().map(|request| request.pr.clone()).collect();
+            due.iter().map(|(request, _)| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
         let authors = self.staff.authors()?;
         let mut tells = Vec::new();
-        for request in due {
+        for (request, builds) in due {
             let Some(tips) = tips.get(&request.pr) else {
                 self.again = true;
                 continue;
@@ -584,7 +634,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                     continue;
                 }
             };
-            self.again |= linted.has_gaps();
             let link = request.pr.to_string();
             let stop = linted.stops(&rules, &UnreadFiles::default());
             let is_told = told.0.get(&link) == Some(&request.head);
@@ -606,7 +655,14 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 );
                 told.0.insert(link, request.head.clone());
             }
-            if self.looks.look(&request, &rules, linted) {
+            let said = Said {
+                rules: rules.clone(),
+                builds,
+                at: now,
+                again: false,
+                linted,
+            };
+            if self.looks.look(&request, said) {
                 self.merges.moved(&request.pr);
             }
         }

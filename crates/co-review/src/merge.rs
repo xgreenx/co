@@ -1076,7 +1076,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
-        stops.extend(self.stop_of_lints(pr, sha)?);
+        // The lints look at a draft once it is ready.
+        if !ci.draft {
+            stops.extend(self.stop_of_lints(pr, sha)?);
+        }
         if state.held() {
             let why = format!(
                 "the {} asked for changes on {pr} that aren't made yet.",

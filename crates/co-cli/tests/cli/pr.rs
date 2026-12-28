@@ -2696,7 +2696,7 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     let said = case.co("developer", &call, &joining.checkout.path()).err;
     assert!(
         said.contains(
-            "have not looked at its last commit yet; its build is next. It waits in line"
+            "stays a draft: the lints did not read `a/c.rs`: its build has not come; its build is next. It waits in line"
         ),
         "{said}"
     );
@@ -2730,7 +2730,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             by_hand: Vec::new(),
         },
         missed(Gap::NotYet("its build has not come".to_owned())),
-        missed(Gap::Tool("the disk is full".to_owned())),
+        missed(Gap::Tool("a crate can't be fetched".to_owned())),
         missed(Gap::Author("it does not read".to_owned())),
     ]
     .into_iter();
@@ -2770,13 +2770,13 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the compiler's lints have not looked")
-            && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
+        said.contains("stays a draft: the lints did not read `a/c.rs`")
+            && said.contains("not come; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
     let said = ready();
     assert!(
-        said.contains("the lints did not read `a/c.rs`: the disk is full")
+        said.contains("the lints did not read `a/c.rs`: a crate can't be fetched")
             && said.contains("`co pr pass"),
         "{said}"
     );

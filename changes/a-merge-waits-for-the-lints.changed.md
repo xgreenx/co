@@ -1,3 +1,3 @@
 - **A request does not merge with a place that a lint refuses, nor before the lints have looked at its last commit.** That holds for a merge by hand, for one by itself and for the owner's button, also where a later push brought the place. The request merges by itself once the place is mended or the look has come. An approve waits for the look alone, and names what the lints did not read.
-- **A file that does not compile keeps its request from the merge,** as the lints can't read it. A gap whose cause lies in the tool, such as a crate that can't be fetched, is still only told.
+- **A file that does not compile keeps its request a draft, and from the merge,** as the lints can't read it. A gap whose cause lies in the tool, such as a crate that can't be fetched, is still only told; one that is tried again, such as a full disk, is waited for.
 - **What the lints did not read is told by its files:** each file with the reason, in place of one line for the whole change.

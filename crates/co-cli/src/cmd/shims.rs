@@ -612,7 +612,7 @@ impl RealGh<'_> {
                         gap.told(&own.reference)
                     )));
                 }
-                if stop.is_some() {
+                if let Some(Gap::NotYet(why)) = &stop {
                     // From this ask on, its build goes before those that nobody asked for.
                     let wait = match self.company.turn(&own) {
                         Ok(Some(wait)) => wait.to_string(),
@@ -621,10 +621,8 @@ impl RealGh<'_> {
                             format!("how long its build takes is not known: {why}")
                         }
                     };
-                    unbuilt = Some(format!(
-                        "{} stays a draft: the compiler's lints have not looked at its last commit yet; {wait}",
-                        own.reference
-                    ));
+                    unbuilt =
+                        Some(format!("{} stays a draft: {why}; {wait}", own.reference));
                 }
                 let tip = Tip {
                     branch: own.head_branch,

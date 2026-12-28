@@ -228,7 +228,7 @@ impl Linted {
         self.looks.values().any(|gaps| !gaps.is_empty())
     }
 
-    /// Why the change does not merge yet by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
+    /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
     /// fault of its own, or of the tool, or has not looked so far. A lint that refuses nothing keeps nothing. The tool's
     /// fault keeps nothing where `passed` has the file.
     pub fn stops(&self, rules: &LintRules, passed: &UnreadFiles) -> Option<Gap> {

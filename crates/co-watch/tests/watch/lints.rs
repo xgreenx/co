@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    mem,
     path::PathBuf,
     sync::{
         Arc,
@@ -62,7 +63,10 @@ use co_lints::{
     Reader,
     Sides,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    msg::self_merge::Standing,
+};
 use co_watch::{
     callersindex::{
         Reviewed,
@@ -85,7 +89,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    selfmerge,
+};
 
 /// Reads the files in this process, as a process of a [`Reader`] does in its own.
 struct Here;
@@ -120,16 +127,24 @@ impl Answers for SlowOverTree {
     }
 }
 
-/// The requests under review in the repository; none while they are not known.
+/// A repository of the company whose requests nobody has read yet.
+const UNREAD: &str = "a/unread";
+
+/// The requests under review in the repository, none while they are not known; and the repositories where they never are.
 #[derive(Default)]
-pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>);
+pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>, BTreeSet<Repo>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
-        [REPO.parse().expect("a repository")].into()
+        let mut all = self.1.clone();
+        all.insert(REPO.parse().expect("a repository"));
+        all
     }
 
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        if self.1.contains(repo) {
+            return None;
+        }
         self.0.lock().expect("the requests").clone()
     }
 }
@@ -157,6 +172,7 @@ pub(crate) struct Case {
     merges: OfferNews,
     turned: Arc<Turned>,
     build: Build,
+    now: Timestamp,
 }
 
 /// The requests that were turned back into drafts, by their links.
@@ -189,15 +205,17 @@ pub(crate) const NEXT: Found = Found {
 impl Case {
     pub(crate) fn new() -> Case {
         let desk = Desk::planned(&[]);
+        let unread = UNREAD.parse().expect("a repository");
         let mut case = Case {
             looks: HeadLooks::default(),
             turned: Arc::default(),
             merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
-            open: Arc::default(),
+            open: Arc::new(Open(Mutex::default(), [unread].into())),
             told: LintsTold::default(),
             build: Build::compiled(),
+            now: Timestamp::UNIX_EPOCH,
         };
         fs::create_dir_all(case.origin()).expect("the repository");
         case.origin().init(TRUNK);
@@ -381,9 +399,7 @@ impl Case {
             merges: self.merges.clone(),
             again: false,
         };
-        let tells = duty
-            .pass(&mut self.told, Timestamp::UNIX_EPOCH)
-            .expect("a pass");
+        let tells = duty.pass(&mut self.told, self.now).expect("a pass");
         (tells, duty.again)
     }
 }
@@ -441,11 +457,11 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     shelf.keep_none(&head, base, not_now()).expect("kept");
     tells(
         "did not look: the disk is full; the next try is at 1970-01-01T00:00:00Z",
-        false,
+        true,
     );
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
-    tells("the commit where the branch began: the disk is full", false);
+    tells("the commit where the branch began: the disk is full", true);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");
@@ -729,7 +745,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
     assert_eq!(
         case.pass(&head),
-        (Vec::new(), true),
+        (Vec::new(), false),
         "it waits for its build"
     );
     case.built(&head, &[NEXT]);
@@ -774,8 +790,8 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
 }
 
 /// Breaks, each a way for unread code or a refused place to merge: let a head through before the first pass, one that
-/// opened since the last one, before its build, at a later push, by settings that changed since, or with a place that a
-/// lint refuses; or keep one whose lints found nothing.
+/// opened since the last one or stands where nobody read which are open, before its build, at a later push, into another
+/// branch, or with a place that a lint refuses; or keep one whose lints found nothing.
 #[test]
 fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let mut case = Case::new();
@@ -832,6 +848,26 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
         "it opened since the last pass"
     );
 
+    let unread = format!("https://github.com/{UNREAD}/pull/7");
+    let unread = unread.parse().expect("a pull request");
+    assert!(
+        not_yet(case.looks.stops(&unread, &head, &UnreadFiles::default())),
+        "nobody read which are open there"
+    );
+
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut()
+        .flatten()
+        .for_each(|request| request.base = "release".to_owned());
+    drop(open);
+    // No look at the other branch succeeds.
+    let base = mem::replace(&mut case.base, commit_id("d"));
+    case.pass(&mended);
+    assert!(
+        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        "it goes into another branch"
+    );
+    case.base = base;
     let mut open = case.open.0.lock().expect("the requests");
     open.iter_mut()
         .flatten()
@@ -843,6 +879,86 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
         None,
         "nothing reads a stranger's"
     );
+}
+
+/// A change to one file breaks another one, which it leaves alone. Breaks: blame the tool for it; or let it merge, since the
+/// compiler read each file that the change touches.
+#[test]
+fn what_a_change_breaks_elsewhere_keeps_its_merge() {
+    let mut case = Case::new();
+    let pr = URL.parse().expect("a pull request");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    for files in [format!(r#"["{}"]"#, NEXT.file), "[]".to_owned()] {
+        let broken = r#""unread":{"the tests":"error: no `old`, at main.rs:2:1"}"#;
+        let index = Case::written(&head, &[], &files).replacen(
+            r#""items":[]"#,
+            &format!(r#""items":[],{broken}"#),
+            1,
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        case.shelf().keep(&index, Some(&case.base)).expect("kept");
+        case.looks = HeadLooks::default();
+        case.pass(&head);
+        let Some(Gap::Author(why)) =
+            case.looks.stops(&pr, &head, &UnreadFiles::default())
+        else {
+            panic!("{files}: it does not compile")
+        };
+        assert!(why.contains("no `old`, at main.rs:2:1"), "{files}: {why}");
+    }
+}
+
+/// Breaks: read a commit whole at each pass, since the tool could not read a part of it; or never again, though a build came,
+/// the first five minutes went by, or an hour after that.
+#[test]
+fn a_commit_that_was_not_read_whole_is_read_again_once_that_may_change() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let not_now = || NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let shelf = case.shelf();
+    let base = case.base.clone();
+    shelf
+        .keep_none(&head, Some(&base), not_now())
+        .expect("kept");
+    assert_eq!(case.pass(&head), (Vec::new(), false));
+    // From here on a second read fails.
+    case.base = commit_id("d");
+    case.now += Duration::from_secs(4 * 60);
+    assert_eq!(case.pass(&head), (Vec::new(), false), "nothing came");
+    shelf.keep_none(&base, None, not_now()).expect("kept");
+    assert_eq!(case.pass(&head), (Vec::new(), true), "its base was built");
+    shelf.keep(&Case::index(&base, &[]), None).expect("kept");
+    for (minutes, reads) in [(0, false), (1, true), (59, false), (1, true)] {
+        case.now += Duration::from_secs(minutes * 60);
+        case.base = commit_id("d");
+        assert_eq!(case.pass(&head), (Vec::new(), reads), "{minutes}");
+        case.base = base.clone();
+        assert_eq!(case.pass(&head), (Vec::new(), false));
+    }
+}
+
+/// Break: keep it to itself that the lints let a request go, whose merge then waits for another event.
+#[test]
+fn a_merge_line_is_read_again_once_the_lints_let_its_request_go() {
+    let mut line = selfmerge::Desk::open();
+    line.says(URL, Ok(Standing::Untold));
+    line.passes(0);
+    let mut case = Case::new();
+    case.merges = line.news.clone();
+    let head = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
+    case.pass(&head);
+    line.passes(0);
+    let before = line.judged();
+    case.pass(&head);
+    line.passes(0);
+    assert_eq!(line.judged(), before, "nothing changed");
+    case.built(&head, &[]);
+    case.pass(&head);
+    line.passes(0);
+    assert_eq!(line.judged(), before + 1);
 }
 
 /// Break: keep what the lints said of a commit after their settings changed.
