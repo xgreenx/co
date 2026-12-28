@@ -60,6 +60,7 @@ use co_messages::members::KeptStaff;
 use co_run::{
     Entry,
     Runs,
+    What,
 };
 use co_store::{
     log::LogRow as _,
@@ -76,6 +77,10 @@ use co_watch::{
     },
     duty::Duty as _,
     lints::Linter,
+    recorded::{
+        AddError,
+        Adds,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -89,6 +94,15 @@ struct Unasked;
 impl Answers for Unasked {
     fn answer(&self, _: Vec<u8>) -> Result<Done, RunError> {
         panic!("no text is parsed for the guards")
+    }
+}
+
+/// The queue, whose runs get no process.
+struct Adding(Runs);
+
+impl Adds for Adding {
+    fn add(&self, what: What, now: Timestamp) -> Result<u64, AddError> {
+        Ok(self.0.add(what, now.into())?.id())
     }
 }
 
@@ -238,7 +252,7 @@ impl Case {
         github
     }
 
-    /// One pass over `github`: every run of the queue after it. The process of each ends at once, so it is a dead one.
+    /// One pass over `github`: every run of the queue after it. None has a process, so each is a dead one.
     fn pass(&mut self, github: FakeGitHub) -> Vec<Entry> {
         let source = Source {
             address: format!("file://{}/", self.path("origin").display()),
@@ -268,7 +282,7 @@ impl Case {
             })),
             staff: Arc::new(KeptStaff::of(Arc::clone(self.tasks.shared().reading()))),
             runs: runs.clone(),
-            co: "/usr/bin/true".into(),
+            adds: Arc::new(Adding(runs.clone())),
         };
         let tells = duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
         assert_eq!(tells, [], "the run's end tells the author");

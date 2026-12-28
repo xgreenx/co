@@ -63,6 +63,12 @@ impl fmt::Display for Told<'_> {
                     tests.len(),
                     affected.all
                 )?;
+                if !affected.recorded {
+                    writeln!(
+                        f,
+                        "What each test runs is not recorded there: these are all that its code can reach."
+                    )?;
+                }
                 whole.iter().try_for_each(|why| writeln!(f, "{why}"))?;
                 for test in tests {
                     writeln!(f, "{} {}", test.program, test.name)?;

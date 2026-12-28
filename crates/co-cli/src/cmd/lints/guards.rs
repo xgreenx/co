@@ -17,6 +17,7 @@ use co_lints::{
     Linted,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Heard,
@@ -125,6 +126,7 @@ impl TriesGuards for Switched {
             part: None,
             in_turn: Some(turn),
             picked: None,
+            adder: Adder::default(),
             github: None,
         }
     }

@@ -22,6 +22,7 @@ use co_messages::{
     },
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     GRACE,
@@ -105,6 +106,7 @@ impl Case {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         }
     }

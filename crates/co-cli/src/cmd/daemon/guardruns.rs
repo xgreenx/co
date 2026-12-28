@@ -6,10 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::Path,
     sync::Arc,
     time::Duration,
 };
@@ -60,6 +57,7 @@ use co_watch::{
         Linter,
         Whose,
     },
+    recorded::Adds,
 };
 use jiff::Timestamp;
 use serde::{
@@ -72,10 +70,7 @@ use crate::cmd::{
         BACK,
         TriesGuards as _,
     },
-    run::{
-        StartsRuns as _,
-        stopped::Stopped,
-    },
+    run::stopped::Stopped,
 };
 
 /// How often it looks for a request whose guards were not tried yet. Nobody waits for the run.
@@ -93,8 +88,8 @@ pub struct GuardRuns<G> {
     pub staff: Arc<KeptStaff>,
     /// The queue.
     pub runs: Runs,
-    /// The program that a run's process is started by.
-    pub co: PathBuf,
+    /// Adds to it.
+    pub adds: Arc<dyn Adds>,
 }
 
 /// The links of the open requests whose guards were looked at.
@@ -238,8 +233,8 @@ impl<G: GitHub> GuardRuns<G> {
     ) -> Result<bool, Refusal> {
         let change = &request.change;
         let in_turn = project.in_turn(&System::default(), clone, &change.head)?;
-        let since = SystemClock.now() - BACK;
-        let runs = self.runs.added_since(since.into())?;
+        let now = SystemClock.now();
+        let runs = self.runs.added_since((now - BACK).into())?;
         if runs.iter().any(|run| project.is_tried_by(run, &in_turn.1)) {
             return Ok(true);
         }
@@ -251,7 +246,7 @@ impl<G: GitHub> GuardRuns<G> {
             tracing::info!(pr = ?change.pr, why, "guard-runs: the run waits");
             return Ok(false);
         }
-        let id = self.runs.start(&self.co, what)?;
+        let id = self.adds.add(what, now).map_err(Refusal::of)?;
         tracing::info!(pr = ?change.pr, id, "guard-runs: the new guards are tried");
         Ok(true)
     }

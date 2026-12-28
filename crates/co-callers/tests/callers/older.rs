@@ -5,8 +5,12 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
     io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -306,4 +310,20 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     file(&large).set_modified(days(1)).expect("a day old");
     case.drop_rest();
     assert!(case.older("before").contains(&large), "it has room");
+}
+
+/// Break: take an index that the system keeps from being read for a damaged one, and let it go.
+#[test]
+fn an_index_that_may_not_be_read_stays() {
+    let case = Case::new();
+    let names = case.folder().names().into_iter();
+    let mut own = names.filter(|name| name.starts_with(case.main.as_str()));
+    let file = case.folder().join(own.next().expect("the index of main"));
+    let allow = |mode| {
+        fs::set_permissions(&file, Permissions::from_mode(mode)).expect("set");
+    };
+    allow(0o000);
+    assert!(case.shelf.holds(&case.main).is_err());
+    allow(0o600);
+    assert!(case.shelf.holds(&case.main).expect("a look"));
 }

@@ -1,13 +1,12 @@
-use std::{
-    env,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use co_core::Refusal;
-use co_run::Runs;
 use co_watch::callersindex::Reviewed;
 
-use super::Starting;
+use super::{
+    Starting,
+    recordings::AddsHere,
+};
 use crate::cmd::daemon::{
     common::Common,
     guardruns::GuardRuns,
@@ -26,15 +25,14 @@ impl Starting<'_> {
         if daemon.serves != Serves::Company {
             return Ok(());
         }
-        let own = env::current_exe()
-            .map_err(|error| Refusal::new(format!("co's own program: {error}")))?;
+        let runs = self.queue()?;
         self.start(GuardRuns {
             github: daemon.github(),
             linter: daemon.linter.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             staff: Arc::clone(staff),
-            runs: Runs::home(&daemon.home)?,
-            co: own,
+            runs: runs.clone(),
+            adds: Arc::new(AddsHere(runs)),
         })
     }
 }
