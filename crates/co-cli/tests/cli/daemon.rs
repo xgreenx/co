@@ -197,7 +197,10 @@ use co_usage::{
         VERSION,
     },
 };
-use co_watch::prs;
+use co_watch::{
+    prs,
+    turns::OrderlyEnd,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -1227,7 +1230,8 @@ fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
 }
 
 /// A daemon ended by SIGTERM, as launchd ends it to restart it, saves its transcript reads before it exits, for the next
-/// daemon to read back. Break: the signal's default ends the process at once and leaves no file.
+/// daemon to read back, and leaves the mark that no build ended it. Break: the signal's default ends the process at once and
+/// leaves no file.
 #[test]
 fn a_daemon_ended_by_sigterm_saves_its_transcript_reads() {
     let lab = Lab::open();
@@ -1244,6 +1248,9 @@ fn a_daemon_ended_by_sigterm_saves_its_transcript_reads() {
         daemon.reads().display()
     );
     assert!(Reads::saved(&daemon.reads()).is_ok());
+    let reads = daemon.reads();
+    let state = reads.parent().expect("the daemon's folder");
+    assert!(OrderlyEnd::below(state).taken(), "no mark");
 }
 
 /// A daemon whose log does not open, a line added outside it breaking its chain, ends with the refusal rather than

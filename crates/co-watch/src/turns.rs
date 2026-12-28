@@ -5,6 +5,8 @@ use std::{
     cmp::Reverse,
     collections::BTreeMap,
     fmt,
+    fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -53,6 +55,8 @@ use crate::{
 const FILE: &str = "index-turns.json";
 /// The file of [`Asks`] beside it, which [`TurnServed`] alone writes.
 const ASKS: &str = "index-asks.json";
+/// The file of [`OrderlyEnd`] beside them.
+const ORDERLY: &str = "index-orderly-end";
 
 /// Who waits, the longest first. Whoever's build begins goes to the end, so that one which never ends keeps no other back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,9 +127,9 @@ pub(crate) struct UnderWay {
 /// What the duty keeps of its builds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Lines {
-    /// The heads of ours whose build began and gave nothing yet: one that a crash cut goes behind the others.
+    /// The heads of ours that wait still and whose build went on as the daemon crashed: they go behind the others.
     #[serde(default)]
-    pub(crate) begun: Line<Head>,
+    pub(crate) cut: Line<Head>,
     /// The repositories whose main branch is followed.
     pub(crate) mains: Line<Repo>,
     /// The build that goes on.
@@ -143,25 +147,54 @@ pub(crate) struct Turns {
 }
 
 impl Turns {
-    /// Those kept below `state`, with no build under way: a pass begins. A file that does not read costs the order alone, so
-    /// new lines begin.
+    /// Those kept below `state` as a pass begins, with no build under way. One that stands there still went on as the daemon
+    /// ended: at a crash its request goes behind the others, and at an [`OrderlyEnd`] it keeps its turn. A file that does not
+    /// read costs the order alone, so new lines begin.
     pub(crate) fn of(state: &Path) -> Result<Turns, StateError> {
         let file: StateFile<Lines> =
             StateFile::open_or_set_aside(state.join(FILE), |error| {
                 tracing::warn!(%error, "the order of the builds begins anew");
             })?;
-        Ok(Turns {
-            lines: Lines {
-                under_way: None,
-                ..file.state().clone()
-            },
-            file,
-        })
+        let mut lines = file.state().clone();
+        let orderly = OrderlyEnd::below(state).taken();
+        let cut = lines.under_way.take().and_then(|build| build.head);
+        if let Some(head) = cut.filter(|_| !orderly) {
+            lines.cut.begins(&head);
+        }
+        Ok(Turns { lines, file })
     }
 
     /// Keeps them as they are now.
     pub(crate) fn save(&mut self) -> Result<(), StateError> {
         self.file.save(&self.lines).map(drop)
+    }
+}
+
+/// The mark that a daemon leaves as a signal ends it: no build of an index is why.
+pub struct OrderlyEnd(PathBuf);
+
+impl OrderlyEnd {
+    /// That below `state`, the daemon's folder.
+    pub fn below(state: &Path) -> OrderlyEnd {
+        OrderlyEnd(state.join(ORDERLY))
+    }
+
+    /// Leaves it.
+    pub fn mark(&self) -> io::Result<()> {
+        fs::write(&self.0, "")
+    }
+
+    /// Whether it was left, which is asked once.
+    pub fn taken(&self) -> bool {
+        match fs::remove_file(&self.0) {
+            Ok(()) => true,
+            Err(error) => {
+                if error.kind() != io::ErrorKind::NotFound {
+                    tracing::warn!(path = %self.0.display(), %error, "how the last daemon ended is not known");
+                }
+                false
+            }
+        }
     }
 }
 
@@ -254,12 +287,12 @@ impl Waiting<'_> {
         }
         due.requests.sort_by_cached_key(|request| {
             let head = Head::of(request);
-            let begun = lines.begun.waiting().iter().position(|one| *one == head);
+            let cut = lines.cut.waiting().iter().position(|one| *one == head);
             let turn = match asks.state().since(request) {
                 Some(since) => Turn::Awaited(since),
                 None => Turn::Rests(Reverse(request.pushed)),
             };
-            (begun, turn)
+            (cut, turn)
         });
         Ok(due)
     }
