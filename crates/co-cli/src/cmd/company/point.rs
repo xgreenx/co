@@ -9,6 +9,7 @@ use co_core::{
     TaskId,
 };
 use co_messages::queue::QueueCheck;
+use co_review::answers::StillAsks;
 
 use crate::{
     Checked,
@@ -55,9 +56,7 @@ impl Command for PointArgs {
             ctx.out.print(format_args!("{id}/{row}: {point}\n"))?;
         }
         for asked in open {
-            ctx.out.print(format_args!(
-                "{asked} still asks the owner about the answer before: `co answer {asked} --take-back` takes it off.\n"
-            ))?;
+            ctx.out.print(format_args!("{}\n", StillAsks(asked)))?;
         }
         ctx.out.print(co.put_points(&id, &row, place)?)?;
         Ok(ExitCode::SUCCESS)

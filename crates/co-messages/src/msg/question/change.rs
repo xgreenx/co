@@ -44,6 +44,7 @@ impl Change {
             proposed,
             why,
             request,
+            told,
         } = self;
         let said = format!("You said: “{}”", said.trim());
         TooLong::check(&said).map_err(|_| {
@@ -81,7 +82,7 @@ impl Change {
             topic: None,
             kept_by: None,
             needs: Vec::new(),
-            told: Vec::new(),
+            told,
             owner: Some(Box::new(Draft {
                 step: Some(step),
                 by: Some(by.to_owned()),

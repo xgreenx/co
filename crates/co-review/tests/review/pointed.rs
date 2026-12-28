@@ -23,6 +23,7 @@ use co_ledger::decisions::{
     Decision,
     Wanted,
 };
+use co_messages::question::Whom;
 use co_store::{
     log::LogRow as _,
     raised::Answer,
@@ -31,6 +32,7 @@ use co_store::{
 
 use crate::{
     answers::{
+        self,
         Case,
         Changed,
         Elsewhere,
@@ -100,7 +102,12 @@ impl Case {
     /// PR 9 is for the row `Stream`, which names the feature `Marks`. P-0001 asks for `Marks` with the owner's words and
     /// for `Talk`, which no row of PR 9 names; P-0002 asks for `Marks` with no words named.
     pub(crate) fn of_points() -> Outcome<Case> {
-        let case = Case::open("off")?;
+        Case::of_points_and("off")
+    }
+
+    /// The same, whose calls are asked about in `mode`.
+    fn of_points_and(mode: &str) -> Outcome<Case> {
+        let case = Case::open(mode)?;
         case.set("questions.toml", POINTS)?;
         let plan = "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\
                     | Stream: it runs [no build] | dry-developer | acme/app | Marks | open |\n\
@@ -355,7 +362,27 @@ fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the lead's approve through before the owner said yes; hold back another role's; ask him again of the same
+/// An older co, or an ask that got lost, leaves a changed point without its question. Break: let the approve through there.
+#[test]
+fn a_changed_point_that_nobody_asked_about_holds_the_approve_back() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.answers_as_designed()?;
+    let record = case.desk.store().root().join(case.record_path());
+    let kept = fs::read_to_string(&record)?;
+    let unasked = kept.replace(r#", "asked": "Q-0101""#, "");
+    assert_ne!(unasked, kept, "{kept}");
+    fs::write(&record, unasked)?;
+
+    let lead = case.approve("team-lead", &HELD)?;
+    assert!(
+        lead.contains("nobody asked the owner about P-0001.1"),
+        "{lead}"
+    );
+    Ok(())
+}
+
+/// Breaks: let the lead's approve through before the owner said yes; ask him again of the same
 /// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
 /// from the lead what he adds to it.
 #[test]
@@ -395,6 +422,7 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
         ("a count", "a list is long")
     );
     assert_eq!(first.request, Some(pull(URL)));
+    assert_eq!(first.told, [], "the lead, who judges it, hears it anyway");
     let answers = |id: &str, answer: Answer| -> Outcome {
         let id = id.parse::<QuestionId>()?;
         case.desk.questions.1.replace(vec![(id, answer)]);
@@ -470,6 +498,120 @@ fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     );
     case.desk.questions.1.replace(vec![yes]);
     assert!(!waits()?);
+    Ok(())
+}
+
+/// Breaks: hold the approve of whoever judges the calls back for a point that waits; or let the lead's through.
+#[test]
+fn a_changed_point_holds_back_no_approve_of_the_calls() -> Outcome {
+    let case = Case::of_points_and("held")?;
+    case.seats()?;
+    case.link("developer", Some(&answers::ANSWERS))?;
+    // The call has the first place, so the points have those after it.
+    let [first, second] = [2, 3].map(|n| Entry {
+        place: Place::One(n),
+        ..FIRST
+    });
+    let changed = Changed {
+        proposed: "a count",
+        why: "a list is long",
+    };
+    let built = [
+        Entry {
+            changed: Some(changed),
+            ..first
+        },
+        Entry {
+            shown: Some("src/net.rs:1"),
+            ..second
+        },
+    ];
+    case.link("developer", Some(&built))?;
+    assert_eq!(case.approve("peer", &answers::HELD)?, "");
+    let held = [first, second].map(|entry| Entry {
+        held: Some(true),
+        ..entry
+    });
+    let lead = case.approve("team-lead", &held)?;
+    assert!(
+        lead.contains("Q-0101 waits for the owner's answer"),
+        "{lead}"
+    );
+    Ok(())
+}
+
+/// Break: ask the owner about one point before the next is checked, and he answers what no request says.
+#[test]
+fn no_point_is_put_to_the_owner_while_another_can_not_be() -> Outcome {
+    let case = Case::of_points()?;
+    let ledger = case.desk.store().root().join("decisions/events.jsonl");
+    let lines = fs::read_to_string(&ledger)?;
+    let long = "Show the marks. ".repeat(30);
+    fs::write(&ledger, lines.replace("Show the marks. Talk too.", &long))?;
+    let changed = |entry| Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        ..entry
+    };
+    let refused = case
+        .link("developer", Some(&[changed(FIRST), changed(SECOND)]))
+        .expect_err("the words of the second point are too long");
+    assert!(
+        refused.to_string().contains("too long for one question"),
+        "{refused}"
+    );
+    assert_eq!(case.desk.owner.0.borrow().len(), 0);
+    case.link("developer", Some(&[changed(FIRST)]))?;
+    assert_eq!(case.desk.owner.0.borrow().len(), 1);
+    Ok(())
+}
+
+/// Breaks: leave the question about an answer that another replaced on the owner's list without a word, or the one put
+/// before the code; tell of the one that stands; or of one that he answered.
+#[test]
+fn a_new_answer_tells_which_question_still_asks_about_the_old_one() -> Outcome {
+    let case = Case::of_points()?;
+    let said = PointAnswered {
+        row: "Stream".to_owned(),
+        answered: "P-0001.1=changed: a page; why: a list is long".parse()?,
+        asked: Some("Q-0042".parse()?),
+    };
+    case.desk.write_as("local_developer", said)?;
+    let left = |entry: Entry| -> Outcome<Vec<String>> {
+        let told = case.author_told("developer", Some(&[entry]), false)?;
+        Ok(told.left.iter().map(|left| left.0.to_string()).collect())
+    };
+    let changed = |proposed| Entry {
+        changed: Some(Changed {
+            proposed,
+            why: "a list is long",
+        }),
+        ..FIRST
+    };
+    assert_eq!(left(changed("a count"))?, ["Q-0042"]);
+    assert_eq!(left(changed("a count"))?, ["Q-0042"]);
+    assert_eq!(left(changed("a sum"))?, ["Q-0042", "Q-0101"]);
+    let no = ("Q-0042".parse()?, Answer::Words("no".to_owned()));
+    case.desk.questions.1.replace(vec![no]);
+    assert_eq!(left(AS_ASKED[0])?, ["Q-0101", "Q-0102"]);
+    Ok(())
+}
+
+/// Break: tell the answer to the asker and the lead alone, and an architect that judges the point goes on waiting.
+#[test]
+fn an_architect_that_judges_a_changed_point_hears_the_owners_answer() -> Outcome {
+    let case = Case::of_points()?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("team-lead", split)?;
+    case.answers_as_designed()?;
+    let put = case.desk.owner.0.borrow();
+    let first = put.first().ok_or("a question to the owner")?;
+    assert_eq!(first.told, [Whom::Role("architect".to_owned())]);
     Ok(())
 }
 

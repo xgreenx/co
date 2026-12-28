@@ -212,6 +212,8 @@ pub struct Change {
     pub why: String,
     /// The request that builds it; none before any code.
     pub request: Option<PullRequestRef>,
+    /// Who hears his answer beside the asker and the task's lead.
+    pub told: Vec<Whom>,
 }
 
 impl Change {
@@ -228,6 +230,7 @@ impl Change {
             proposed: instead.proposed.clone(),
             why: instead.why.clone(),
             request: None,
+            told: Vec::new(),
         })
     }
 }
