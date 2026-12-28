@@ -18,6 +18,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use std::collections::{
     BTreeMap,
     BTreeSet,
@@ -57,6 +61,10 @@ pub(crate) struct Piece {
     pub(crate) for_tests: bool,
     /// What it uses.
     pub(crate) uses: BTreeSet<u32>,
+    /// A digest of everything that the compiler found by the names in it, the code of others too. A piece that lacks it
+    /// differs from each that has one.
+    #[serde(default)]
+    pub(crate) means: u64,
     /// What it calls by a trait, on a type that only the running program knows.
     pub(crate) by_trait: BTreeSet<u32>,
     /// What it stands for, where an `impl` of a trait holds it.
@@ -104,6 +112,8 @@ struct Making {
     programs: BTreeMap<String, u32>,
     /// What each piece says.
     spoken: Vec<Spoken>,
+    /// What each piece means by its names, a digest each.
+    means: HashMap<u32, BTreeSet<u64>>,
 }
 
 /// What code says of the files that it reads.
@@ -130,6 +140,19 @@ impl Spoken {
     }
 }
 
+/// What a name means, as a number that is the same wherever it is made.
+trait Digested {
+    fn digested(&self) -> u64;
+}
+
+impl Digested for [u8] {
+    fn digested(&self) -> u64 {
+        let digest = Sha256::digest(self);
+        let first = digest.first_chunk().copied();
+        u64::from_le_bytes(first.unwrap_or_default())
+    }
+}
+
 impl Links {
     /// Those of `crates`, and what each piece says, in their order.
     pub(crate) fn of(
@@ -151,6 +174,12 @@ impl Links {
         for (number, target, facts) in all() {
             for item in &facts.items {
                 making.join((known, number), target, facts, item);
+            }
+        }
+        for (number, means) in &making.means {
+            let all: Vec<u8> = means.iter().flat_map(|one| one.to_le_bytes()).collect();
+            if let Some(piece) = making.links.pieces.get_mut(*number as usize) {
+                piece.means = all.digested();
             }
         }
         (making.links, making.spoken)
@@ -248,10 +277,14 @@ impl Making {
         };
         let (mut uses, mut by_trait) = (BTreeSet::new(), BTreeSet::new());
         let mut starts = false;
+        let mut means = BTreeSet::from([item.standard]);
+        let of_trait = item.implements.and_then(|of| facts.path(of));
+        means.extend(of_trait.map(|of| format!("for {of}").as_bytes().digested()));
         for used in &item.uses {
             let Some(path) = facts.path(used.path) else {
                 continue;
             };
+            means.insert(format!("{:?} {path}", used.how).as_bytes().digested());
             starts |= path.starts_with(STARTS);
             match used.how {
                 How::Trait => by_trait.extend(number_of(path, used.how)),
@@ -273,6 +306,7 @@ impl Making {
             uses.extend(self.started(item, starts));
         }
         uses.remove(&own);
+        self.means.entry(own).or_default().extend(means);
         if let Some(piece) = self.links.pieces.get_mut(own as usize) {
             piece.uses.extend(uses);
             piece.by_trait.extend(by_trait);
@@ -367,17 +401,6 @@ impl Piece {
     /// Whether it is a function or a method.
     pub(crate) fn is_function(&self) -> bool {
         self.name.ends_with("().")
-    }
-
-    /// Its last name, without what tells its kind.
-    pub(crate) fn last(&self) -> &str {
-        let name = self.name.trim_end_matches(['(', ')', '.', '#', '!']);
-        name.rsplit(['/', ' ', '#', ']']).next().unwrap_or(name)
-    }
-
-    /// Whether it is a type or a trait.
-    pub(crate) fn is_type(&self) -> bool {
-        self.name.ends_with('#')
     }
 
     /// The name of a test, as its program calls it: `shims::a_link_stands`.

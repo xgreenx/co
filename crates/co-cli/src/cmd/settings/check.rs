@@ -52,7 +52,10 @@ use co_disk::DiskRules;
 use co_github::Mirror;
 use co_ledger::Guide;
 use co_roles::roles::Templates;
-use co_run::Lanes;
+use co_run::{
+    Lanes,
+    RECORDER,
+};
 use co_store::hooks::HookFolder;
 use co_usage::tokens::PriceList;
 use co_watch::unreleased::Unreleased;
@@ -171,6 +174,7 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
+        found.recorder(&build);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -415,6 +419,18 @@ impl Found {
         let idle = idle.into_iter().flatten();
         self.wrong
             .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
+    }
+
+    /// The queue and the other machine start the program that `[record]` of `lanes.toml` needs.
+    fn recorder(&mut self, build: &Build) {
+        // A table that does not read is told where the tables are.
+        let Ok(lanes) = Lanes::of(build) else {
+            return;
+        };
+        let lacking = lanes.without_recorder().into_iter();
+        self.wrong.extend(lacking.map(|list| {
+            format!("build/lanes.toml: `[record]` needs `{RECORDER}`, which {list} lacks")
+        }));
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

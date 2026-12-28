@@ -102,7 +102,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-3.gz";
+const TESTS: &str = ".tests-4.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
@@ -719,7 +719,8 @@ impl Shelf {
     }
 
     /// The tests that a change can affect which left main at `base` and whose files are those of `tree`, a commit or a tree
-    /// of git: by the list of the nearest commit at or before `base` that has one. None where no such commit has.
+    /// of git: by the list of the nearest commit at or before `base` that has one, and by that of `tree`. None where no such
+    /// commit has.
     pub fn picked(
         &self,
         clone: &Path,
@@ -733,6 +734,8 @@ impl Shelf {
             base: base.clone(),
             head: tree.clone(),
         };
+        let after = self.tests(tree)?;
+        let after = after.as_ref();
         let mut nearest = None;
         for commit in asked.before(runner)? {
             if !bases.path_of_tests(&commit).is_file() {
@@ -743,12 +746,13 @@ impl Shelf {
             if let Some(record) = record.flatten()
                 && let Some(tests) = bases.tests(&commit)?
             {
-                return Ok(Some(tests.picked(clone, tree, Some(&record), runner)?));
+                let by = (Some(&record), after);
+                return Ok(Some(tests.picked(clone, tree, by, runner)?));
             }
             nearest.get_or_insert(commit);
         }
         let tests = nearest.map(|commit| bases.tests(&commit)).transpose()?;
-        let picked = |tests: Tests| tests.picked(clone, tree, None, runner);
+        let picked = |tests: Tests| tests.picked(clone, tree, (None, after), runner);
         Ok(tests.flatten().map(picked).transpose()?)
     }
 
@@ -792,7 +796,7 @@ impl Shelf {
                 ..after
             }));
         };
-        let own = tests.picked(clone, tree, None, runner)?;
+        let own = tests.picked(clone, tree, (None, None), runner)?;
         let mut known = before.known;
         known.extend(after.known);
         Ok(Some(Affected {

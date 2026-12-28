@@ -100,6 +100,7 @@ pub use lanes::{
     NamedTests,
     Places,
     ProgramRun,
+    RECORDER,
     Renewal,
 };
 pub use lent::{
