@@ -200,12 +200,13 @@ impl Reader for Contracts<'_> {
         fs::create_dir_all(&empty).map_err(failed(&empty))?;
         let paths = files.paths()?;
         let tests = paths.iter().filter(|path| is_test(path));
-        let tests = files.texts(tests.map(String::as_str))?;
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
+        let mut whole = Whole::of(files, store)?;
+        let tests = whole.texts(tests.map(String::as_str))?;
         let mut commit = Commit {
             paths: &paths,
             tests: Tests::of(&tests),
-            whole: Whole::of(files, store)?,
+            whole,
             installed: Installed::below(self.home).map_err(failed(self.home))?,
             empty: &empty,
             fence: fence.as_ref(),
@@ -312,7 +313,7 @@ impl Commit<'_> {
             }
         };
         let trees = trees.iter().map(|(path, tree)| (path.as_str(), tree));
-        let code = Code::of(trees, &project.own, self.fence);
+        let code = Code::of(trees, &project.own, self.fence)?;
         let before = index.items.len();
         if let Err(why) = Laid::of(&project, &code, &self.tests).add_to(index) {
             // Without their callers they would look as if nobody named them.

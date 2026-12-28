@@ -2,7 +2,10 @@
 //! the place of `node`: it writes the facts that the test gives it.
 
 use crate::{
-    compiled::Outcome,
+    compiled::{
+        Outcome,
+        Written as _,
+    },
     readers::Station,
 };
 use co_callers::{
@@ -118,6 +121,52 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
             ("unused-code", 6, "spare")
         ]
     );
+    Ok(())
+}
+
+/// Breaks: hold the text of all scripts at once, however much that is; or that of the pages.
+#[test]
+fn scripts_and_pages_of_too_much_text_are_not_read() -> Outcome {
+    let large = "/".repeat(1 << 20);
+    for (ending, told) in [("ts", 65), ("html", 1)] {
+        let station = Station::of(&[("package.json", "{}"), ("0.ts", "1\n")])?;
+        for nth in 0..65 {
+            station.code().put(&format!("{nth}.{ending}"), &large)?;
+        }
+        let files = (0..told).map(|nth| format!(r#"{{"file":"{nth}.ts","names":[]}}"#));
+        let files = files.collect::<Vec<_>>().join(",");
+        let facts =
+            format!(r#"{{"symbols":[],"files":[{files}],"finds":[],"unread":[]}}"#);
+        let refused = station.scripts(Place::that_writes(&facts)?.path());
+        assert_eq!(
+            refused.expect_err("no index").to_string(),
+            "its code, its pages and their settings take more than 64 MB"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: walk to each name from the begin of its line; or look through all names, or all strings, for each listener. Then
+/// this takes hours.
+#[test]
+fn a_packed_script_is_read_in_one_pass() -> Outcome {
+    let (shown, heard) = ("const a = () => 1;", "x.addEventListener('click',a);");
+    let many = 5_000;
+    let names = (0..many).map(|nth| {
+        let begins = shown.len() + nth * heard.len();
+        format!("[1,{},2],[1,{},1]", begins + 2, begins + 27)
+    });
+    let names = names.collect::<Vec<_>>().join(",");
+    let facts = format!(
+        r#"{{"symbols":["scip-typescript npm . . `a.js`/","scip-typescript npm . . `a.js`/a.",
+        "scip-typescript npm typescript . lib/`lib.dom.d.ts`/Element#addEventListener()."],
+        "files":[{{"file":"a.js","names":[[1,0,0,1,1],[1,6,1,1,1],{names}]}}],"finds":[],"unread":[]}}"#
+    );
+    let packed = format!("{shown}{}", heard.repeat(many));
+    let station = Station::of(&[("package.json", "{}"), ("a.js", &packed)])?;
+    let index = station.scripts(Place::that_writes(&facts)?.path())?;
+    let written = String::from_utf8(index.written()?)?;
+    assert!(written.contains("click in a.js"), "{written}");
     Ok(())
 }
 

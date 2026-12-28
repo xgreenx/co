@@ -39,6 +39,7 @@ use crate::{
     testcode::TestCode,
     texts::{
         Files,
+        MOST_TEXT,
         Texts,
     },
 };
@@ -109,6 +110,9 @@ pub enum BuildError {
     /// The entry points do not read.
     #[error("`{RULES}` does not read: {0}")]
     Rules(#[from] TomlError),
+    /// They are not held at once.
+    #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
+    TooMuch,
 }
 
 impl Refuses for BuildError {}
@@ -146,7 +150,8 @@ impl Index {
             .map(|document| document.file)
             .chain([RULES])
             .chain(beside.filter(|path| loaded::tells(path)));
-        let texts = held.texts(files)?;
+        let texts = held.texts_within(files, MOST_TEXT)?;
+        let texts = texts.ok_or(BuildError::TooMuch)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
@@ -186,7 +191,8 @@ impl Index {
             commit: &commit,
             runner,
         };
-        let texts = files.texts([RULES])?;
+        let texts = files.texts_within([RULES], MOST_TEXT)?;
+        let texts = texts.ok_or(BuildError::TooMuch)?;
         let mut unruled = None;
         let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
             None => Rules::default(),

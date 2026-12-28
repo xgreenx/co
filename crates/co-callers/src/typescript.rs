@@ -2,6 +2,7 @@
 //! which starts nothing of the project and needs none of its packages.
 
 use crate::{
+    BuildError,
     Files,
     Index,
     NoPart,
@@ -273,16 +274,18 @@ impl Reader for TypeScript<'_> {
         })?;
         let read = paths.into_iter().filter(|path| !told.unread.contains(path));
         let read: BTreeSet<String> = read.filter(|path| is_script(path)).collect();
-        let made = told.documents(&read).and_then(|documents| {
-            let commit = at.commit.clone();
-            Ok(Index::of_documents(at.clone, commit, documents, at.runner)?)
-        });
-        let mut index = made.map_err(|error| match error {
-            // The error may quote a file of theirs.
+        // The error may quote a file of theirs.
+        let unquoted = |error| match error {
             NoPart::InCommit(_) if self.whose.is_others() => {
                 NoPart::InCommit("its names and rules make no index".to_owned())
             }
             error => error,
+        };
+        let documents = told.documents(&read).map_err(unquoted)?;
+        let made = Index::of_documents(at.clone, at.commit.clone(), documents, at.runner);
+        let mut index = made.map_err(|error| match error {
+            BuildError::TooMuch => error.into(),
+            error => unquoted(error.into()),
         })?;
         let linted = read.iter().filter(|path| holds_code(path)).cloned();
         index.lints = Some(Lints::of_scripts(Scripts::of(told.finds, linted.collect())));

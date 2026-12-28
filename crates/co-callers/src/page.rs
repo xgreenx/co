@@ -76,6 +76,8 @@ struct Script<'d, 's> {
     arguments: Arguments<'s>,
     asides: Asides,
     imports: BTreeSet<u32>,
+    /// Its names by where each begins, the first one first.
+    names: Vec<(usize, &'d Occurrence<'s>)>,
     /// Where each name begins that it defines.
     begins: HashMap<&'s str, usize>,
     /// The names that it defines, by where each ends.
@@ -124,8 +126,8 @@ impl Page<'_, '_, '_> {
         let mut heard: BTreeMap<u32, Heard<'_>> = BTreeMap::new();
         while let Some(takes) = open.pop() {
             for script in &scripts {
-                for name in script.calls(takes, self.items) {
-                    let Some(given) = script.given(name) else {
+                for (at, name) in script.calls(takes, self.items) {
+                    let Some(given) = script.given(at) else {
                         continue;
                     };
                     let Some(listener) = given.get(takes.argument) else {
@@ -180,40 +182,60 @@ impl Page<'_, '_, '_> {
     }
 }
 
+impl<'s> Document<'s> {
+    /// Its names by where each begins in its `text`. An index counts a column in units of UTF-16. Each line is
+    /// read once: that of a packed script is the whole of it.
+    fn placed(
+        &self,
+        text: &str,
+        arguments: &Arguments<'_>,
+    ) -> Vec<(usize, &Occurrence<'s>)> {
+        let mut names: Vec<&Occurrence<'s>> = self.names.iter().collect();
+        names.sort_by_key(|name| (name.line, name.column));
+        let mut placed = Vec::with_capacity(names.len());
+        for names in names.chunk_by(|one, next| one.line == next.line) {
+            let line = names.first().and_then(|name| arguments.begin(name.line));
+            let Some(mut at) = line else { continue };
+            let mut letters = text.get(at..).unwrap_or_default().chars();
+            let mut units = 0;
+            for name in names {
+                while units < name.column as usize
+                    && let Some(letter) = letters.next()
+                {
+                    units += letter.len_utf16();
+                    at += letter.len_utf8();
+                }
+                placed.push((at, *name));
+            }
+        }
+        placed
+    }
+}
+
 impl<'d, 's> Script<'d, 's> {
     fn of(document: &'d Document<'s>, items: &Items<'_, 's>) -> Option<Script<'d, 's>> {
         let text = script::is_script(document.file)
             .then(|| items.code.texts.get(document.file))??;
         let asides = script::Bytes(text.as_bytes()).asides();
+        let arguments = Arguments::beside(text, asides.iter().map(|(at, _)| at.clone()));
         let mut script = Script {
+            names: document.placed(text, &arguments),
             document,
             text,
-            arguments: Arguments::beside(text, asides.iter().map(|(at, _)| at.clone())),
+            arguments,
             asides,
             imports: script::imports(text),
             begins: HashMap::new(),
             ends: HashMap::new(),
         };
-        for name in document.names.iter().filter(|name| name.defines.is_some()) {
-            // A module is defined where its text begins, which holds no name.
-            if let Some(at) = script.at(name).filter(|_| !name.symbol.ends_with('/')) {
-                script.begins.entry(name.symbol).or_insert(at);
-                script.ends.insert(script.end(at), name.symbol);
-            }
+        // A module is defined where its text begins, which holds no name.
+        let defined =
+            |name: &Occurrence<'_>| name.defines.is_some() && !name.symbol.ends_with('/');
+        for (at, name) in script.names.iter().filter(|(_, name)| defined(name)) {
+            script.begins.entry(name.symbol).or_insert(*at);
+            script.ends.insert(script.end(*at), name.symbol);
         }
         Some(script)
-    }
-
-    /// Where the name `name` begins. A script's index counts a column in units of UTF-16.
-    fn at(&self, name: &Occurrence<'_>) -> Option<usize> {
-        let line = self.arguments.begin(name.line)?;
-        let mut units = 0;
-        let before = self.text.get(line..)?.chars().take_while(|letter| {
-            let is_before = units < name.column as usize;
-            units += letter.len_utf16();
-            is_before
-        });
-        Some(line + before.map(char::len_utf8).sum::<usize>())
     }
 
     /// Where the name ends that begins at `at`.
@@ -228,8 +250,8 @@ impl<'d, 's> Script<'d, 's> {
         &self,
         takes: Takes<'s>,
         items: &Items<'_, 's>,
-    ) -> impl Iterator<Item = &'d Occurrence<'s>> {
-        self.document.names.iter().filter(move |name| {
+    ) -> impl Iterator<Item = (usize, &'d Occurrence<'s>)> {
+        self.names.iter().copied().filter(move |(_, name)| {
             let is_meant = match takes.of {
                 Some(own) => {
                     name.symbol == own.symbol
@@ -245,9 +267,9 @@ impl<'d, 's> Script<'d, 's> {
         })
     }
 
-    /// The arguments of the call at `name`.
-    fn given(&self, name: &Occurrence<'s>) -> Option<Vec<Range<usize>>> {
-        let given = self.arguments.after(self.end(self.at(name)?))?;
+    /// The arguments of the call whose name begins at `at`.
+    fn given(&self, at: usize) -> Option<Vec<Range<usize>>> {
+        let given = self.arguments.after(self.end(at))?;
         Some(self.arguments.each(&given))
     }
 
@@ -318,8 +340,8 @@ impl<'d, 's> Script<'d, 's> {
 
     /// The text of the string that `at` holds alone.
     fn string(&self, at: &Range<usize>) -> Option<&'s str> {
-        let (whole, _) = self
-            .asides
+        let within = self.asides.within(at);
+        let (whole, _) = within
             .iter()
             .find(|(aside, kind)| aside == at && *kind == Aside::Words)?;
         self.text.get(whole.start + 1..whole.end - 1)
@@ -333,15 +355,9 @@ impl<'d, 's> Script<'d, 's> {
             .enumerate()
             .filter(|(at, _)| *at != listener)
             .map(|(_, one)| one);
-        let within = others.flat_map(|one| {
-            let holds = move |aside: &Range<usize>| {
-                one.start <= aside.start && aside.end <= one.end
-            };
-            self.asides
-                .iter()
-                .filter(move |(aside, kind)| *kind == Aside::Words && holds(aside))
-        });
+        let within = others.flat_map(|one| self.asides.within(one));
         within
+            .filter(|(_, kind)| *kind == Aside::Words)
             .filter_map(|(at, _)| self.text.get(at.start + 1..at.end.checked_sub(1)?))
             .filter(|text| text.starts_with(char::is_uppercase))
             .map(|text| text.split("${").next().unwrap_or(text).trim().to_owned())
@@ -350,22 +366,16 @@ impl<'d, 's> Script<'d, 's> {
 
     /// The names that the argument `listener` is, or that it calls.
     fn handed_on(&self, listener: &Range<usize>) -> BTreeSet<&'s str> {
-        let named = self
-            .document
-            .names
-            .iter()
-            .filter(|name| name.defines.is_none());
-        let handed = named.filter(|name| {
-            self.at(name)
-                .filter(|at| listener.contains(at))
-                .is_some_and(|at| {
-                    let end = self.end(at);
-                    let rest = self.text.get(end..).unwrap_or_default();
-                    (at..end) == *listener
-                        || rest.strip_prefix("?.").unwrap_or(rest).starts_with('(')
-                })
+        let from = self.names.partition_point(|(at, _)| *at < listener.start);
+        let within = self.names.iter().skip(from);
+        let within = within.take_while(|(at, _)| *at < listener.end);
+        let handed = within.filter(|(at, name)| {
+            let end = self.end(*at);
+            let rest = self.text.get(end..).unwrap_or_default();
+            let is_called = rest.strip_prefix("?.").unwrap_or(rest).starts_with('(');
+            name.defines.is_none() && ((*at..end) == *listener || is_called)
         });
-        handed.map(|name| name.symbol).collect()
+        handed.map(|(_, name)| name.symbol).collect()
     }
 
     /// What the function takes that `name` is a parameter of, which it hands on to listen for `event`; none where it is no

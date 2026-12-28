@@ -8,7 +8,10 @@ use crate::{
         Fence,
         May,
     },
-    texts::Texts,
+    texts::{
+        MOST_TEXT,
+        Texts,
+    },
 };
 use co_core::{
     Command,
@@ -46,8 +49,6 @@ const FETCH: Duration = Duration::from_secs(5 * 60);
 const DEEPEST: usize = 4;
 /// How many are fetched for one commit.
 const MOST: usize = 48;
-/// The most bytes of text that are read of one commit.
-const MOST_TEXT: u64 = 64 << 20;
 /// The file that names a repository's submodules.
 const MODULES: &str = ".gitmodules";
 /// What git says where another try gets no other answer: the repository is not there or asks for a sign-in, it lacks the
@@ -469,16 +470,17 @@ impl<'w> Whole<'w> {
             };
             let stored = self.store.files(&mount.commit);
             let files = if at.is_empty() { self.files } else { &stored };
-            let sizes = files.sizes(below.iter().copied())?;
-            self.read += sizes.values().sum::<u64>();
-            if self.read > MOST_TEXT {
-                return Err(NoPart::InCommit(format!(
+            let left = MOST_TEXT.saturating_sub(self.read);
+            let read = files.texts_within(below, left)?.ok_or_else(|| {
+                NoPart::InCommit(format!(
                     "the contracts take more than {} MB",
                     MOST_TEXT >> 20
-                )));
+                ))
+            })?;
+            for (below, text) in read {
+                self.read += text.len() as u64;
+                texts.insert(format!("{at}{below}"), text);
             }
-            let read = files.texts(below)?.into_iter();
-            texts.extend(read.map(|(below, text)| (format!("{at}{below}"), text)));
         }
         Ok(texts)
     }

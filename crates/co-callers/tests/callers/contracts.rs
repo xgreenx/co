@@ -784,13 +784,42 @@ struct Answered {
     sources: BTreeMap<&'static str, Tree>,
 }
 
+impl Answered {
+    /// With `library` in a file of the library, and `own` in one of the project.
+    fn of(library: Vec<Part>, own: Vec<Part>) -> Answered {
+        let tree = |nodes| Tree {
+            ast: Part {
+                nodes,
+                ..Part::of("SourceUnit", -1)
+            },
+        };
+        Answered {
+            sources: [
+                ("lib/kit/src/Kit.sol", tree(library)),
+                ("src/Shop.sol", tree(own)),
+            ]
+            .into(),
+        }
+    }
+
+    /// Why the contracts have no index where solc answers so.
+    fn refused(&self) -> String {
+        let clone = Clone::new();
+        let trees = serde_json::to_vec(self).expect("text");
+        let kept = clone.home.path().join(KEPT).join("trees.json");
+        fs::write(kept, trees).expect("written");
+        let why = clone.read(&clone.commit(&[])).expect_err("no index");
+        why.to_string()
+    }
+}
+
 #[derive(Serialize)]
 struct Tree {
     ast: Part,
 }
 
 /// A node of solc's tree.
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Part {
     node_type: &'static str,
@@ -888,27 +917,28 @@ fn contracts_that_all_lead_to_each_other_are_not_followed() {
         (Vec::new(), called),
         (library, through),
     ] {
-        let clone = Clone::new();
-        let tree = |nodes| Tree {
-            ast: Part {
-                nodes,
-                ..Part::of("SourceUnit", -1)
-            },
-        };
-        let answered = Answered {
-            sources: [
-                ("lib/kit/src/Kit.sol", tree(library)),
-                ("src/Shop.sol", tree(nodes)),
-            ]
-            .into(),
-        };
-        let trees = serde_json::to_vec(&answered).expect("text");
-        let kept = clone.home.path().join(KEPT).join("trees.json");
-        fs::write(kept, trees).expect("written");
-        let why = clone.read(&clone.commit(&[])).expect_err("no index");
         assert_eq!(
-            why.to_string(),
+            Answered::of(library, nodes).refused(),
             "the contracts lead to each other in more than 2000000 ways"
+        );
+    }
+}
+
+/// Breaks: tell each function with the name of its contract, however long that is; or with its own.
+#[test]
+fn a_name_that_is_too_long_is_refused() {
+    let long = "a".repeat(1_001);
+    let contract = Part::contract(0, &[], vec![Part::function(1, Vec::new())]);
+    let mut function = contract.clone();
+    function.nodes[0].name.clone_from(&long);
+    let contract = Part {
+        name: long,
+        ..contract
+    };
+    for one in [contract, function] {
+        assert_eq!(
+            Answered::of(Vec::new(), vec![one]).refused(),
+            "a name in the contracts has more than 1000 bytes"
         );
     }
 }
@@ -926,4 +956,20 @@ fn solc_gets_nothing_of_its_caller_s_environment() {
         .lines()
         .filter(|line| !own.iter().any(|one| line.starts_with(one)));
     assert_eq!(given.collect::<Vec<_>>(), [""; 0]);
+}
+
+/// Break: count no text of the tests.
+#[test]
+fn tests_of_too_much_text_are_not_read() {
+    let clone = Clone::new();
+    let large = "/".repeat(1 << 20);
+    for nth in 0..65 {
+        write(
+            clone.folder.path(),
+            &format!("chain/test/{nth}.t.sol"),
+            &large,
+        );
+    }
+    let refused = clone.read(&clone.commit(&[])).expect_err("no index");
+    assert_eq!(refused.to_string(), "the contracts take more than 64 MB");
 }

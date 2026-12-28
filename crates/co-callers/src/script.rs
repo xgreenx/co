@@ -68,6 +68,15 @@ impl Asides {
         self.0.iter()
     }
 
+    /// Those that `range` holds whole.
+    pub(crate) fn within(&self, range: &Range<usize>) -> &[(Range<usize>, Aside)] {
+        let from = self
+            .0
+            .partition_point(|(aside, _)| aside.start < range.start);
+        let to = self.0.partition_point(|(aside, _)| aside.end <= range.end);
+        self.0.get(from..to).unwrap_or_default()
+    }
+
     /// What `at` stands in; none in code.
     pub(crate) fn at(&self, at: usize) -> Option<Aside> {
         let next = self.0.partition_point(|(aside, _)| aside.end <= at);

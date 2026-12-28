@@ -21,6 +21,8 @@ use std::{
 
 /// The most links between the contracts of a project that are held: far more than code that somebody wrote has.
 const MOST_LINKS: usize = 2_000_000;
+/// The most bytes in the name of a contract, of what it declares or of its file: each function is told with all three.
+const LONGEST: usize = 1_000;
 
 /// What following the contracts may take: a small text can have each of its contracts lead to each function.
 pub(crate) struct Limits<'f> {
@@ -39,6 +41,16 @@ impl Limits<'_> {
         match links > MOST_LINKS {
             true => Err(NoPart::InCommit(format!(
                 "the contracts lead to each other in more than {MOST_LINKS} ways"
+            ))),
+            false => Ok(()),
+        }
+    }
+
+    /// Refuses `name` where it is longer than one that somebody wrote.
+    fn name(&self, name: &str) -> Result<(), NoPart> {
+        match name.len() > LONGEST {
+            true => Err(NoPart::InCommit(format!(
+                "a name in the contracts has more than {LONGEST} bytes"
             ))),
             false => Ok(()),
         }
@@ -83,7 +95,7 @@ impl<'t> Code<'t> {
         trees: impl Iterator<Item = (&'t str, &'t Node)>,
         own: &'t BTreeSet<String>,
         fence: Option<&'t Fence>,
-    ) -> Code<'t> {
+    ) -> Result<Code<'t>, NoPart> {
         let mut code = Code {
             contracts: HashMap::new(),
             declared: BTreeMap::new(),
@@ -96,13 +108,14 @@ impl<'t> Code<'t> {
         for (file, tree) in trees {
             for node in tree.all(Role::Other) {
                 if node.is_item() {
-                    code.declare(node, None, file);
+                    code.declare(node, None, file)?;
                 } else if node.is("ContractDefinition") {
                     let items = node.all(Role::Other).filter(|node| node.is_item());
                     let items: Vec<&Node> = items.collect();
                     for item in &items {
-                        code.declare(item, Some(node.id), file);
+                        code.declare(item, Some(node.id), file)?;
                     }
+                    code.limits.name(&node.name)?;
                     let contract = Contract {
                         node,
                         file,
@@ -112,11 +125,19 @@ impl<'t> Code<'t> {
                 }
             }
         }
-        code
+        Ok(code)
     }
 
-    fn declare(&mut self, node: &'t Node, of: Option<Id>, file: &'t str) {
+    fn declare(
+        &mut self,
+        node: &'t Node,
+        of: Option<Id>,
+        file: &'t str,
+    ) -> Result<(), NoPart> {
+        self.limits.name(&node.name)?;
+        self.limits.name(file)?;
         self.declared.insert(node.id, Declared { node, of, file });
+        Ok(())
     }
 
     /// Whether the declaration `id` stands in a file of the project.
