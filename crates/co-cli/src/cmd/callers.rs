@@ -80,6 +80,7 @@ use crate::{
     Company,
     Context,
     cmd::daemon::compiler::{
+        BEFORE,
         Carried,
         beside::Came,
     },
@@ -425,7 +426,10 @@ impl MakeArgs {
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
         };
         self.ends_in_time().map_err(refused(&self.folder))?;
-        let program = env::current_exe().map_err(refused(Path::new("this program")))?;
+        let program = match env::var_os(BEFORE) {
+            Some(before) => before.into(),
+            None => env::current_exe().map_err(refused(Path::new("this program")))?,
+        };
         let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
         let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
         let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;

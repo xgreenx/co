@@ -37,6 +37,7 @@ use co_core::{
     OneLine as _,
     Routing,
     RunError,
+    StartsAlone as _,
     company::OWNER,
     daemon::StoreId,
 };
@@ -882,7 +883,7 @@ impl Spawn {
             .stdout(log.try_clone()?)
             .stderr(log)
             .new_session()
-            .spawn()
+            .start_alone()
     }
 
     fn reap(mut child: Child) {

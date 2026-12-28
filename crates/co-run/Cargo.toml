@@ -24,6 +24,8 @@ regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# sha2: a copy of cargo is checked against its original.
+sha2.workspace = true
 # shlex: the lines a refusal offers, quoted for the shell.
 shlex.workspace = true
 # signal-hook: a run that ends what it started outlives the signal, to write how it ended.

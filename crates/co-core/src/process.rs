@@ -5,6 +5,7 @@
 //! started it. So the session running a command is read from the Claude Code process above it, and the programs co
 //! runs itself are found on a PATH without the shims.
 
+mod alone;
 #[cfg(target_os = "macos")]
 mod darwin;
 mod launcher;
@@ -53,6 +54,7 @@ use crate::{
     pattern,
 };
 
+pub use alone::StartsAlone;
 pub use launcher::{
     CliTokens,
     LauncherRecord,

@@ -33,6 +33,7 @@ use std::{
 use co_core::{
     Home,
     Refusal,
+    StartsAlone as _,
     TEAM_LEAD,
     daemon::{
         Caller,
@@ -154,7 +155,8 @@ impl Calls {
             .stdin(OwnedFd::from(stream))
             .stdout(Stdio::null())
             .new_session();
-        call.status()
+        call.start_alone()
+            .and_then(|mut call| call.wait())
             .map_err(|error| Refusal::new(format!("{}: {error}", self.program.display())))
     }
 }

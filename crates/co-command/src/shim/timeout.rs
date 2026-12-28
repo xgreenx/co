@@ -22,6 +22,7 @@ use std::{
     time::Instant,
 };
 
+use co_core::StartsAlone as _;
 use nix::{
     errno::Errno,
     sys::signal::{
@@ -116,14 +117,12 @@ impl Timeout {
     pub fn run(&self, command: &mut Command) -> Result<u8, TimeoutError> {
         // Listening before the command starts, so its end is heard however soon it comes.
         let mut signals = Signals::new([SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
-        let mut child =
-            command
-                .process_group(0)
-                .spawn()
-                .map_err(|source| TimeoutError::Start {
-                    command: command.get_program().display().to_string(),
-                    source,
-                })?;
+        let mut child = command.process_group(0).start_alone().map_err(|source| {
+            TimeoutError::Start {
+                command: command.get_program().display().to_string(),
+                source,
+            }
+        })?;
         let group = Group(Pid::from_raw(
             i32::try_from(child.id()).map_err(io::Error::other)?,
         ));

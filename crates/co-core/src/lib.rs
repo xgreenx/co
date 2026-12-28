@@ -259,6 +259,7 @@ pub use process::{
     SessionRecords,
     Sessions,
     SessionsError,
+    StartsAlone,
     System,
     UNSTARTED,
     Wakes,

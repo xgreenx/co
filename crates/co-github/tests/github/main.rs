@@ -20,6 +20,7 @@ mod pin;
 mod queries;
 mod reader;
 mod runs;
+mod second_look;
 mod touched;
 mod without_app;
 

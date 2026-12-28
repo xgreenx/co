@@ -156,11 +156,73 @@ impl MacCode {
     /// Whether `name` picks a test that macOS alone runs, among those of the programs `suites`, or of all where it names
     /// none.
     pub(crate) fn runs(&self, suites: &[String], name: &str) -> bool {
-        let mut files = self
-            .0
+        self.names(suites).any(|item| MacCode::picks(name, item))
+    }
+
+    /// The tests and modules for macOS alone that `tests` picks: every one of its programs where it names no test.
+    pub(crate) fn picked(&self, tests: &NamedTests) -> BTreeSet<String> {
+        let picks = |item: &&String| {
+            let mut names = tests.names.iter();
+            tests.names.is_empty() || names.any(|name| MacCode::picks(name, item))
+        };
+        self.names(&tests.suites).filter(picks).cloned().collect()
+    }
+
+    /// The tests and modules for macOS alone of the programs `suites`, or of all where it names none.
+    fn names(&self, suites: &[String]) -> impl Iterator<Item = &String> {
+        let files = self.0.iter();
+        files
+            .filter(|(file, _)| MacCode::of_suite(file, suites))
+            .flat_map(|(_, held)| &held.names)
+    }
+
+    /// The tests among which `tests` picks and that other systems run too, each by its path as the test program names it,
+    /// but for the modules inside a file. A crate counts where its folder has its name.
+    pub(crate) fn elsewhere(
+        &self,
+        git: &Git<'_>,
+        commit: &Sha,
+        tests: &NamedTests,
+    ) -> Result<Vec<String>, Stays> {
+        let of_crate = |file: &str| {
+            let folder = file.split("/tests/").next().unwrap_or_default();
+            let folder = folder.rsplit('/').next().unwrap_or_default();
+            tests.packages.is_empty() || tests.packages.iter().any(|name| name == folder)
+        };
+        let files = git.files(commit)?;
+        let own: Vec<(&String, &String)> = files
             .iter()
-            .filter(|(file, _)| MacCode::of_suite(file, suites));
-        files.any(|(_, held)| held.names.iter().any(|item| MacCode::picks(name, item)))
+            .filter(|(file, _)| {
+                file.ends_with(".rs") && MacCode::of_suite(file, &tests.suites)
+            })
+            .filter(|(file, _)| of_crate(file))
+            .filter(|(file, _)| !self.0.get(*file).is_some_and(|held| held.whole))
+            .collect();
+        let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
+        let mut found = Vec::new();
+        for ((file, _), text) in own.into_iter().zip(texts) {
+            let text = String::from_utf8_lossy(&text);
+            let module = MacCode::module(file);
+            let on_mac = self.0.get(file).map(|held| &held.lines);
+            for test in TEST.captures_iter(&text) {
+                let Some(name) = test.get(1) else { continue };
+                let line = text[..name.start()].lines().count();
+                if !on_mac.is_some_and(|lines| lines.contains(&line)) {
+                    found.push(format!("{module}{}", name.as_str()));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The module that `file` of a test program is, with `::` at its end; none for the program's first file.
+    fn module(file: &str) -> String {
+        let below = file.split('/').skip_while(|part| *part != "tests").skip(2);
+        let parts = below.map(|part| part.strip_suffix(".rs").unwrap_or(part));
+        parts
+            .filter(|part| !["main", "mod"].contains(part))
+            .map(|part| format!("{part}::"))
+            .collect()
     }
 
     /// Whether `tests` picks a test that macOS alone runs, in `file`, which holds `text`.

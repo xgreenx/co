@@ -1,5 +1,6 @@
 # Who reads a request again after a push: with `enforce_reviews = false` only those whose approve names a changed file,
-# but everybody for a new file and for those in `all_read`.
+# but everybody for a new file and for those in `all_read`. `only_read_by` and `always_read_by` say otherwise for the
+# files and the roles they name.
 # Without the file every reviewer does.
 
 # Who reads a request again after a push that changes it.
@@ -9,3 +10,18 @@ enforce_reviews = true
 
 # The files whose change every reviewer reads all the same.
 all_read = ["build/**", "bin/**", ".github/**", "**/*.toml"]
+
+# The files that these roles alone read again, also a new one and one of `all_read`; nobody, where `roles` is empty.
+# Whoever's approve names such a file reads it all the same.
+[[only_read_by]]
+files = ["changes/*.md"]
+roles = []
+
+[[only_read_by]]
+files = ["**/tests/**/*.{json,log,txt}"]
+roles = ["team-lead", "architect", "developer", "performance-engineer"]
+
+# The files whose change these roles read all the same.
+[[always_read_by]]
+files = ["**/*.sol"]
+roles = ["security-auditor"]
