@@ -39,6 +39,7 @@ use co_command::{
     },
     shim::{
         Advice,
+        Approving,
         Opening,
         OpeningKind,
         Public,
@@ -469,8 +470,14 @@ impl RealGh<'_> {
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
         if self.is_a_members() {
-            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin())
-            {
+            let (approving, kept) = shim
+                .approving(&self.args, input, &mut io::stdin())
+                .map_err(|e| e.to_string())?;
+            if let Some(approving) = approving {
+                self.may_approve(&approving)
+                    .map_err(|why| why.to_string())?;
+            }
+            let (opening, kept) = match shim.opening(&self.args, kept, &mut io::stdin()) {
                 Ok(opening) => opening,
                 Err(e) => return Err(e.to_string()),
             };
@@ -547,6 +554,19 @@ impl RealGh<'_> {
     /// Whether a member's session makes the call: no person does, and not [`OPENS`].
     fn is_a_members(&self) -> bool {
         self.company.session().is_ok() && !OPENS.started(&Pid::own().ancestors())
+    }
+
+    /// Refuses a member's call that approves a pull request where it is not theirs to approve, and where the call does not
+    /// tell which one it is.
+    fn may_approve(&self, approving: &Approving) -> Result<(), Refusal> {
+        let Approving::Of(pr) = approving else {
+            return Err(Refusal::new(
+                "nothing is approved: this call does not tell which pull request it approves. `gh pr review <link> \
+                 --approve` does",
+            ));
+        };
+        let github = self.company.github()?;
+        Ok(self.company.reviewing()?.may_approve(&github, pr)?)
     }
 
     /// Why a member's call that opens a pull request to its reviewers does not run: its author has questions to answer

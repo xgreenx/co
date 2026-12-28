@@ -45,6 +45,7 @@ use co_fixtures::{
         FakeGitHub,
         Repo as _,
         ScriptedGh,
+        TRUNK,
     },
     tasks::AT,
 };
@@ -230,7 +231,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
             .join("github")
             .join(format!("{repository}.git"));
         fs::create_dir_all(&at)?;
-        at.init("main");
+        at.init(TRUNK);
         commits(&at, "docs/fees.md", "A fee is paid once.")?;
         Ok(at.head())
     }
