@@ -33,6 +33,10 @@ use co_fixtures::{
         app,
     },
     pr,
+    settings::{
+        COMPANY_TABLE,
+        with,
+    },
     tasks::{
         HEAD,
         REPO,
@@ -140,6 +144,34 @@ fn line(url: &str, after: &[&str]) -> Outcome<MergeLine> {
         }),
         what: None,
     })
+}
+
+/// The commit of an account that the settings list stops no merge by itself, and its comment does.
+/// Breaks: ask the owner and the App alone; or take the comment for the company's.
+#[test]
+fn a_listed_account_s_commit_stops_nothing_and_its_comment_does() {
+    with(
+        COMPANY_TABLE,
+        "[company]\nlogins = [\"bo\"]\n",
+        "by_itself::the_child_that_lists_bo",
+    );
+}
+
+/// The child that the case above runs with settings that list `bo`.
+#[test]
+#[ignore = "the child that a company with another account runs"]
+fn the_child_that_lists_bo() -> Outcome {
+    let mut request = Complete::open()?;
+    request.touched()?.commits[0].by = Some(Login::from("bo"));
+    assert_eq!(request.leaves()?, [""; 0]);
+    let note = comment("bo", true, BEFORE, None)?;
+    request.touched()?.notes.push(note);
+    let leaves = request.leaves()?;
+    assert!(
+        leaves.iter().any(|told| told.contains("bo wrote on it: ")),
+        "{leaves:?}"
+    );
+    Ok(())
 }
 
 /// A commit by `login`.

@@ -93,6 +93,8 @@ pub static APP_LOGIN: Part = Part(|settings| settings.app_login.as_deref());
 pub static BOT_LOGIN: Part = Part(|settings| settings.bot_login.as_deref());
 /// Since when agents post as the App and not under the owner's login; none without an App.
 pub static APP_SINCE: Part = Part(|settings| settings.app_since.as_deref());
+/// The company's other accounts on GitHub, a person's as `acme`, an app's as `acme[bot]`.
+pub static LOGINS: SettingList = SettingList(|settings| &settings.logins);
 /// The company's main checkout, under the home folder.
 pub static CHECKOUT: Setting = Setting(|settings| &settings.checkout);
 /// The members' work folders, under the home folder.
@@ -312,6 +314,7 @@ pub struct Settings {
     app_login: Option<String>,
     bot_login: Option<String>,
     app_since: Option<String>,
+    logins: Vec<&'static str>,
     /// The main checkout, below the home.
     pub checkout: String,
     /// The folder of the members' clones, below the home.
@@ -444,6 +447,7 @@ impl From<Document> for Settings {
             app_login: app.as_ref().map(|app| format!("app/{app}")),
             bot_login: app.as_ref().map(|app| format!("{app}[bot]")),
             app_since: file.app.map(|app| app.since.0),
+            logins: texts(file.company.logins),
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
             email: file.owner.email.map(|email| email.0),
@@ -635,6 +639,9 @@ struct Company {
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
+    /// Whose requests are looked after as the company's own, beside the owner's and the App's.
+    #[serde(default)]
+    logins: Vec<Text>,
 }
 
 #[derive(Deserialize)]
