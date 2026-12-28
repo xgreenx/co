@@ -14,7 +14,10 @@ use crate::{
     Switched,
     Traces,
     Uses,
-    contracts::Guard,
+    contracts::{
+        Contracts,
+        Guard,
+    },
     index::MAKER,
     ran::{
         RECORD,
@@ -312,9 +315,7 @@ impl ShelfError {
             ShelfError::Garbled { path, .. } => Some(path),
             ShelfError::File { path, source } => matches!(
                 source.kind(),
-                ErrorKind::UnexpectedEof
-                    | ErrorKind::InvalidData
-                    | ErrorKind::InvalidInput
+                ErrorKind::UnexpectedEof | ErrorKind::InvalidInput
             )
             .then_some(path),
             ShelfError::Git(_) => None,
@@ -731,21 +732,24 @@ impl Shelf {
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
-    /// did not read the contracts of both its sides.
+    /// did not read the contracts of both its sides. A commit without such a project adds none.
     pub fn switched(
         &self,
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Vec<Switched>>, ShelfError> {
-        let shelf = self.serving(&asked.head, Some(&asked.base))?;
-        let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
-        let (Some(head), Some(base)) = sides else {
-            return Ok(None);
-        };
         let of = |commit| Files {
             clone: asked.clone,
             commit,
             runner,
+        };
+        if !Contracts::is_among(&of(&asked.head).paths()?) {
+            return Ok(Some(Vec::new()));
+        }
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
+        let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
+        let (Some(head), Some(base)) = sides else {
+            return Ok(None);
         };
         let guards = |index: &Index| Some(index.lints.as_ref()?.guards()?.to_vec());
         let Some(now) = guards(&head) else {
@@ -1113,7 +1117,7 @@ impl Unread for Asked<'_> {
             .iter()
             .copied()
             .filter(|file| {
-                file.ends_with(".rs") && !is_read(file)
+                file.ends_with(".rs") && !is_read(file) && !is_linted(file)
                     || (holds_code(file) || file.is_deployed()) && !is_linted(file)
             })
             .collect();

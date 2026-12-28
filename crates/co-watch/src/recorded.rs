@@ -53,11 +53,11 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    callersindex::Reviewed,
     duty::{
         Duty,
         Tell,
     },
-    standings::OpenRequests,
 };
 
 /// The program that makes a record, with the commit as its one word.
@@ -68,18 +68,6 @@ const SERVER: &str = "it records what each test runs, by counters that Linux alo
 const LOOKS: SignedDuration = SignedDuration::from_secs(10);
 /// How long a repository rests after a recording that did not run; after one that gave no record, as long as a record stands.
 const AGAIN: SignedDuration = SignedDuration::from_hours(1);
-
-/// Tells which repositories are in work.
-pub trait InWork: Send + Sync {
-    /// Those with an open request.
-    fn repositories(&self) -> BTreeSet<Repo>;
-}
-
-impl InWork for OpenRequests {
-    fn repositories(&self) -> BTreeSet<Repo> {
-        self.told().repositories()
-    }
-}
 
 /// Adds runs to the queue.
 pub trait Adds: Send + Sync {
@@ -107,7 +95,7 @@ pub struct Recordings {
     /// Holds the settings of the queue.
     pub build: Build,
     /// Tells where records are of use.
-    pub work: Arc<dyn InWork>,
+    pub work: Arc<dyn Reviewed>,
     /// The queue.
     pub runs: Runs,
     /// Adds to it.
@@ -150,9 +138,6 @@ pub struct Before {
     /// The commit that gave no record: it is not tried again.
     #[serde(default)]
     pub gave_none: Option<Sha>,
-    /// When the last one began that went to its end, whoever waited.
-    #[serde(default)]
-    pub stayed: Option<Timestamp>,
     /// Until when the repository rests, since its last run gave no record: the next one would mostly give none either, such as
     /// where the machine lacks a program.
     #[serde(default)]
@@ -213,9 +198,9 @@ impl Before {
             .and_then(|last| Timestamp::try_from(last.written).ok());
         let is_old = written.is_none_or(is_past);
         let is_far = last.is_some_and(|last| last.behind > renewal.commits);
-        (is_old || is_far).then(|| Due {
+        (is_old || is_far).then_some(Due {
             commit,
-            stays: is_old && self.stayed.is_none_or(is_past),
+            stays: is_old,
         })
     }
 }
@@ -325,7 +310,6 @@ impl Recordings {
             Came::NotRun(why) => {
                 tracing::warn!(%repo, run, why, "a recording did not run, and is added again in an hour");
                 before.rests = Some(now + AGAIN);
-                before.stayed.take_if(|_| recording.stays);
             }
         }
         kept.under_way = None;
@@ -346,61 +330,67 @@ impl Recordings {
         self.lacking = lacking;
     }
 
-    /// Adds the first recording that is due.
+    /// Adds the first recording that is due. A repository that fails is named in the log and holds back no other.
     fn start(
         &mut self,
         before: &mut BTreeMap<Repo, Before>,
         lanes: &Lanes,
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
-        let mut quiet = None;
         for repo in self.work.repositories() {
             if !lanes.sends_command(&repo, &[PROGRAM.to_owned()]) {
                 continue;
             }
-            let shelf = Shelf::of(&self.state, &repo);
-            let Some(MainBranch::At(main)) = shelf.main()? else {
-                continue;
-            };
-            let copy = Mirrors::git_dir(&self.copies, &repo);
-            let last = self.looks.remove(&repo);
-            let look = shelf.recorded(&copy, &main, last, &System::default())?;
-            let recorded = look.recorded.clone();
-            self.looks.insert(repo.clone(), look);
             let before = before.entry(repo.clone()).or_default();
-            let Some(Due { commit, stays }) = before.due(recorded, lanes.renewal(), now)
-            else {
-                continue;
-            };
-            if !stays {
-                let is_quiet = match quiet {
-                    Some(quiet) => quiet,
-                    None => *quiet.insert(self.waiting()? == 0),
-                };
-                if !is_quiet {
-                    continue;
+            match self.started(&repo, before, lanes.renewal(), now) {
+                Ok(None) => {}
+                Ok(going) => return Ok(going),
+                Err(error) => {
+                    tracing::warn!(%repo, %error, "whether to record what each test runs is not known, and is asked again");
                 }
             }
-            let command = Recording::command(&commit);
-            let run = match self.added(&repo, &command)? {
-                Some(run) => run,
-                None => {
-                    let whose = (&repo, copy.as_path(), &commit);
-                    let what = What::ours(whose, command, SERVER, &System::default())?;
-                    self.adds.add(what, now)?
-                }
-            };
-            if stays {
-                before.stayed = Some(now);
-            }
-            return Ok(Some(Recording {
-                run,
-                repo,
-                commit,
-                stays,
-            }));
         }
         Ok(None)
+    }
+
+    /// Adds the recording of `repo` that is due after those `before`, one that may give way only while nobody waits.
+    fn started(
+        &mut self,
+        repo: &Repo,
+        before: &Before,
+        renewal: Renewal,
+        now: Timestamp,
+    ) -> Result<Option<Recording>, RecordingsError> {
+        let shelf = Shelf::of(&self.state, repo);
+        let Some(MainBranch::At(main)) = shelf.main()? else {
+            return Ok(None);
+        };
+        let copy = Mirrors::git_dir(&self.copies, repo);
+        let last = self.looks.remove(repo);
+        let look = shelf.recorded(&copy, &main, last, &System::default())?;
+        let recorded = look.recorded.clone();
+        self.looks.insert(repo.clone(), look);
+        let Some(Due { commit, stays }) = before.due(recorded, renewal, now) else {
+            return Ok(None);
+        };
+        if !stays && self.waiting()? > 0 {
+            return Ok(None);
+        }
+        let command = Recording::command(&commit);
+        let run = match self.added(repo, &command)? {
+            Some(run) => run,
+            None => {
+                let whose = (repo, copy.as_path(), &commit);
+                let what = What::ours(whose, command, SERVER, &System::default())?;
+                self.adds.add(what, now)?
+            }
+        };
+        Ok(Some(Recording {
+            run,
+            repo: repo.clone(),
+            commit,
+            stays,
+        }))
     }
 
     /// The open run of `command` in `repo` that a daemon before this one added, and ended before it was kept.

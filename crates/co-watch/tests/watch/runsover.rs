@@ -19,6 +19,7 @@ use co_fixtures::{
 };
 use co_messages::messages::mailroom::Mailroom;
 use co_run::{
+    Adder,
     Lane,
     Place,
     Runs,
@@ -103,6 +104,7 @@ impl Desk {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         let now: Timestamp = NOW.parse().expect("a moment");

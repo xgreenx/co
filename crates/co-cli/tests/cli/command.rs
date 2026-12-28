@@ -1285,6 +1285,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "names tree .",
                 "cut",
                 "init",
+                "start developer --name dev-1 -- /usr/bin/true",
                 "daemon",
                 "page",
                 "page list",
@@ -1429,6 +1430,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff rest dev-1 --because w",
                 "pr design T-0001/Menu --role security-auditor",
                 "change open T-0001 --body-file -",
+                "change merge C-0001",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
@@ -1502,7 +1504,10 @@ fn a_session_starts_no_daemon_of_the_company() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        !ran.status.success()
+            && said.contains(
+                "launchd or a terminal of your own starts the company's daemon"
+            ),
         "{said}"
     );
 }

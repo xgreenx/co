@@ -321,34 +321,32 @@ fn a_task_with_no_repo_opens_none() {
     assert_eq!(case.count(), before);
 }
 
-/// A task whose goal is empty is refused before co reads anything, and the refusal prints the command again with a place
-/// for it. Break: take the goal after the pin, and the run reaches the pin check.
+/// A task with no goal, or an empty one, is refused before co reads anything, and the refusal prints the command again
+/// with a place for it. Breaks: take the goal after the pin, and the run reaches the pin check; or let the title stand for
+/// a goal that is left out.
 #[test]
-fn a_task_with_an_empty_goal_is_given_its_command_back() {
+fn a_task_with_no_goal_is_given_its_command_back() {
     let case = Case::new();
     let before = case.count();
     let pin = "0".repeat(40);
-
-    let goalless = case.co(
-        "manager",
-        &[
-            "task",
-            "new",
-            "Postcards",
-            "--repo",
-            "acme/cards",
-            "--pin",
-            &pin,
-            "--goal",
-            " ",
-        ],
-        &[] as &[&str],
-    );
-
     let again =
         format!("`co task new Postcards --repo acme/cards --pin {pin} --goal \"<…>\"`");
-    assert_eq!(goalless.code, Some(1), "{}", goalless.err);
-    assert!(goalless.err.contains(&again), "{}", goalless.err);
+    let typed = [
+        "task",
+        "new",
+        "Postcards",
+        "--repo",
+        "acme/cards",
+        "--pin",
+        &pin,
+    ];
+
+    for goal in [&[][..], &["--goal", " "][..]] {
+        let goalless = case.co("manager", &[&typed[..], goal].concat(), &[] as &[&str]);
+
+        assert_eq!(goalless.code, Some(1), "{goal:?}: {}", goalless.err);
+        assert!(goalless.err.contains(&again), "{goal:?}: {}", goalless.err);
+    }
     assert_eq!(case.count(), before);
 }
 

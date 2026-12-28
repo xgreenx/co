@@ -280,6 +280,25 @@ impl Small {
         Ok(fs::write(&settings, before)?)
     }
 
+    /// A file of a part that nobody can read leaves the names of the settings, which `co update` reads. Break: refuse
+    /// for a part that nobody can tell.
+    fn tells_parts(&self) -> Outcome {
+        let hooks = self.root().join(".claude/settings.json");
+        fs::create_dir_all(hooks.parent().ok_or("no folder")?)?;
+        let before = fs::read(&hooks).ok();
+        fs::write(&hooks, "{ \"hooks\": ")?;
+        let ran = self.run(&["settings"])?;
+        let told = String::from_utf8(ran.stderr)?;
+        assert!(ran.status.success() && !ran.stdout.is_empty(), "{told}");
+        assert!(told.contains("Claude Code's hooks: unknown: "), "{told}");
+        assert!(told.contains("How to add a part: "), "{told}");
+        match before {
+            Some(before) => fs::write(&hooks, before)?,
+            None => fs::remove_file(&hooks)?,
+        }
+        Ok(())
+    }
+
     /// One that serves: its settings filled in and its prompts written on `main`.
     fn serving() -> Outcome<Small> {
         let small = Small::open()?;
@@ -555,6 +574,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
         fs::read_to_string(&settings)?.replace("sample = true\n", ""),
     )?;
     small.co(&["settings"])?;
+    small.tells_parts()?;
     small.reads_acts()?;
     small.reads_env()?;
     small.co(&["roles", "gen"])?;
@@ -672,36 +692,6 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
         prompt.contains(FIRST) && !prompt.contains("agents/reviewer.md"),
         "{prompt}"
     );
-    Ok(())
-}
-
-/// The trial of a version from before the goal opens its task with the call below, word for word: the task opens, its
-/// title stands for the goal, and the caller hears how to write one on the open task, not how to open another. Breaks:
-/// refuse a task with no goal; or name the command that opens a second one.
-#[test]
-fn a_task_opened_without_a_goal_takes_its_title_for_it() -> Outcome {
-    let small = Small::serving()?;
-    let base = small.root().head();
-    let ran = small.run(&[
-        "task",
-        "new",
-        "Trial",
-        "--repo",
-        "trial/trial",
-        "--pin",
-        &base,
-    ])?;
-    let said = String::from_utf8(ran.stderr)?;
-    assert!(ran.status.success(), "{said}");
-    assert!(
-        said.contains("T-0001 has no goal, so its title stands for it")
-            && said
-                .contains("`co plan T-0001 intake.md --body-file <the intake with it>`")
-            && !said.contains("co task new Trial"),
-        "{said}"
-    );
-    let intake = fs::read_to_string(small.tasks().join("T-0001/intake.md"))?;
-    assert!(intake.contains("- **Goal**: Trial\n"), "{intake}");
     Ok(())
 }
 

@@ -13,10 +13,10 @@ use co_run::{
     What,
 };
 use co_watch::{
+    callersindex::Reviewed,
     recorded::{
         AddError,
         Adds,
-        InWork,
         Recordings,
     },
     standings::OpenRequests,
@@ -63,7 +63,7 @@ impl Starting<'_> {
             state: daemon.home.state_dir(&daemon.id),
             copies: daemon.mirrors(CopyUse::Callers).folder,
             build: daemon.build.clone(),
-            work: Arc::<OpenRequests>::clone(standings) as Arc<dyn InWork>,
+            work: Arc::<OpenRequests>::clone(standings) as Arc<dyn Reviewed>,
             runs: runs.clone(),
             adds: Arc::new(AddsHere(runs)),
             is_under_way: false,

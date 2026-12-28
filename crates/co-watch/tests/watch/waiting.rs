@@ -1,6 +1,5 @@
 //! What the daemon keeps of GitHub for `co needs`: what a look reads, and when it reads it again.
 
-use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -13,15 +12,20 @@ use co_core::{
     Config,
     Decision,
     PrState,
+    StaffLimits,
     Verdict,
 };
 use co_fixtures::{
     github::{
         ALL_METHODS,
+        APP_LOGIN,
         Batch,
         FakeGitHub,
+        app,
+        ci_at,
     },
     pr,
+    settings::configured,
     tasks::{
         AT,
         TaskFolder,
@@ -34,31 +38,53 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Activity,
     Association,
+    Carry,
+    GitHub as _,
+    KeptCarry,
+    Known,
     Login,
     MergeState,
     MergeStatus,
     ReviewDecision,
+    RollupState,
+    STANDS,
     SearchHit,
     SearchKind,
     github::pull_request::Account,
 };
 use co_ledger::needs::NeedsError;
 use co_messages::messages::room::Room;
+use co_store::task::KeptFiles;
 use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
-    standings::OpenRequests,
+    standings::{
+        OpenRequests,
+        RequestSources,
+    },
     waiting::{
         Outside,
         Waiting,
     },
 };
 use jiff::SignedDuration;
+use tempfile::TempDir;
+
+use crate::moves::mailroom;
 
 /// A request of ours that GitHub reports approved and no task links.
 const APPROVED: &str = pr!(40);
+
+/// A merge table by which the owner merges everything.
+const OWNED: &str = r#"
+opener = { "*" = "app" }
+merger = { "*" = "owner" }
+method = { "*" = "rebase" }
+retargeter = { "*" = "app" }
+"#;
 
 struct Case {
     folder: TaskFolder,
@@ -67,6 +93,11 @@ struct Case {
     config: Config,
     github: FakeGitHub,
     waiting: Waiting,
+    room: Arc<Room>,
+    /// What the daemon knows of the open tasks' requests.
+    requests: Arc<OpenRequests>,
+    /// How long an answer stands that no event moved.
+    stands: Duration,
 }
 
 impl Case {
@@ -95,16 +126,16 @@ impl Case {
             github.found.insert((SearchKind::Prs, flag), vec![hit]);
         }
         let room = Arc::new(Room::opening());
+        let requests = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Case {
             folder,
             task,
             config: Config::load(&Build::compiled()).expect("the build's tables"),
             github,
-            waiting: Waiting::of(
-                &["ada"],
-                Arc::clone(&room),
-                Arc::new(OpenRequests::of(room)),
-            ),
+            waiting: Waiting::of(&["ada"], Arc::clone(&room), Arc::clone(&requests)),
+            room,
+            requests,
+            stands: Duration::ZERO,
         }
     }
 
@@ -113,6 +144,8 @@ impl Case {
             store: self.folder.store().reading(),
             merge: &self.config.approvals.merge,
             github: &self.github,
+            checks: &|prs| self.github.checks(prs),
+            follows: &|_, age| age < self.stands,
         })
     }
 
@@ -139,6 +172,52 @@ impl Case {
             kind,
             ..GitHubEvent::merged(&pull(APPROVED), &commit_id("aa"))
         });
+    }
+
+    fn writes(&self, key: &str, body: Body, text: Option<&str>) {
+        let member = session(&format!("local_{key}"));
+        self.folder
+            .append(&self.task, &member, body, text)
+            .expect("an entry");
+    }
+
+    /// The member `key` approves the request as `role`, with `checks`.
+    fn approves(&self, key: &str, role: &str, checks: Vec<String>) {
+        let verdict = Verdict {
+            subject: subject(APPROVED).into(),
+            required: [vec!["developer".to_owned()]].into(),
+            checks,
+            ..verdict_of(role, Decision::Approve)
+        };
+        self.writes(key, verdict.into(), Some("verdict"));
+    }
+
+    /// Everybody it needs approves the request.
+    fn approved(&self) {
+        for (key, role) in [
+            ("developer", "developer"),
+            ("peer", "developer"),
+            ("security-auditor", "security-auditor"),
+            ("team-lead", "team-lead"),
+        ] {
+            self.approves(key, role, Vec::new());
+        }
+    }
+
+    /// The request stands open, unmoved and with every check ended.
+    fn quiet(&mut self) {
+        let link = APPROVED.to_owned();
+        let ended = ci_at("aa", Some(RollupState::Success), "menu", "main");
+        self.github.ci.insert(link.clone(), ended);
+        let state = told(MergeStatus::Clean);
+        self.github.merge_state.insert(link.clone(), state);
+        self.github.states.insert(link.clone(), PrState::Open);
+        let activity = Activity {
+            pushed: None,
+            notes: Vec::new(),
+            opener: app(),
+        };
+        self.github.activities.insert(link, activity);
     }
 
     fn passes(&self, seconds: i64) {
@@ -233,6 +312,101 @@ fn all_is_read_again_after_five_minutes() {
     assert_eq!(case.look(), first);
 }
 
+/// Breaks: ask each five minutes though each change comes as an event; never ask again; keep a merge state that a check
+/// under way may move, or whose checks GitHub did not tell; keep that GitHub had no word on it;
+/// or read the checks while what was told is young.
+#[test]
+fn an_unmoved_request_is_read_again_after_an_hour_where_events_come() {
+    let ended = ci_at("aa", Some(RollupState::Success), "menu", "main");
+    let runs = ci_at("aa", Some(RollupState::Pending), "menu", "main");
+    let (both, checks, merges) = ([0, 1, 1], [1, 0, 0], [1, 1, 0]);
+    for (what, stands, ci, told_of, asks) in [
+        (
+            "events come",
+            STANDS,
+            Some(&ended),
+            true,
+            [both, checks, checks, checks, both],
+        ),
+        ("no event", Duration::ZERO, Some(&ended), true, [both; 5]),
+        (
+            "one runs",
+            STANDS,
+            Some(&runs),
+            true,
+            [both, merges, merges, merges, [1, 1, 1]],
+        ),
+        (
+            "no checks told",
+            STANDS,
+            None,
+            true,
+            [both, merges, merges, merges, [1, 1, 1]],
+        ),
+        ("no word", STANDS, Some(&ended), false, [both; 5]),
+    ] {
+        let mut case = Case::new();
+        case.stands = stands;
+        if told_of {
+            case.quiet();
+        }
+        match ci {
+            Some(ci) => drop(case.github.ci.insert(APPROVED.to_owned(), ci.clone())),
+            None => drop(case.github.failing.insert(Batch::Checks)),
+        }
+        let asked = [0, 6, 6, 47, 7].map(|minutes| {
+            case.passes(minutes * 60);
+            let calls = case.look();
+            ["checks", "merge_states", "activity"]
+                .map(|read| calls.get(read).copied().unwrap_or(0))
+        });
+        assert_eq!(asked, asks, "{what}");
+    }
+
+    let mut case = Case::new();
+    case.quiet();
+    case.stands = STANDS;
+    case.look();
+    case.passes(60);
+    assert_eq!(case.look(), BTreeMap::new());
+}
+
+/// Break: keep for an hour what GitHub answered right after an event, which may be older than it: of the request that the
+/// event names, or the merge state where it names another.
+#[test]
+fn an_answer_right_after_its_event_is_read_again_after_five_minutes() {
+    let mut case = Case::new();
+    case.quiet();
+    case.stands = STANDS;
+    let reads = |case: &Case, minutes: i64| {
+        case.passes(minutes * 60);
+        let calls = case.look();
+        ["merge_states", "activity"].map(|read| calls.contains_key(read))
+    };
+    case.look();
+    let mut elsewhere = GitHubEvent::merged(&pull(pr!(41)), &commit_id("aa"));
+    elsewhere.kind = Kind::CheckSuite;
+    case.waiting.hear(&elsewhere);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    let state = [true, false];
+    assert_eq!(asked, [state, state, [false; 2], [false; 2]]);
+
+    case.hears(Kind::PullRequestReview, false);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    assert_eq!(asked, [[true; 2], [true; 2], [false; 2], [false; 2]]);
+
+    // Of one that is not ours the merge state alone is read.
+    let mut case = Case::new();
+    case.quiet();
+    case.stands = STANDS;
+    let ours = |(_, flag): &(SearchKind, String)| flag.starts_with("--author");
+    case.github.found.retain(|search, _| !ours(search));
+    assert_eq!(reads(&case, 0), state);
+    case.waiting.hear(&elsewhere);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    assert_eq!(asked, [state, state, [false; 2], [false; 2]]);
+}
+
 /// Breaks: take a request that a used-up limit left unread for one that is gone; answer from memory without its name; or
 /// not ask for it again at the next look.
 #[test]
@@ -309,13 +483,7 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     case.github
         .files
         .insert(APPROVED.to_owned(), vec!["menu.md".to_owned()]);
-    let write = |key: &str, body: Body, text| {
-        let member = session(&format!("local_{key}"));
-        case.folder
-            .append(&case.task, &member, body, text)
-            .expect("an entry");
-    };
-    write("developer", linked(APPROVED), None);
+    case.writes("developer", linked(APPROVED), None);
     case.look();
     let unread = || {
         let board = case.waiting.needs(case.folder.store().reading());
@@ -323,28 +491,12 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     };
     assert_eq!(unread(), [].into());
 
-    let approve = |key, role, checks| {
-        let verdict = Verdict {
-            subject: subject(APPROVED).into(),
-            required: [vec!["developer".to_owned()]].into(),
-            checks,
-            ..verdict_of(role, Decision::Approve)
-        };
-        write(key, verdict.into(), Some("verdict"));
-    };
-    for (key, role) in [
-        ("developer", "developer"),
-        ("peer", "developer"),
-        ("security-auditor", "security-auditor"),
-        ("team-lead", "team-lead"),
-    ] {
-        approve(key, role, Vec::new());
-    }
+    case.approved();
     assert_eq!(unread(), [pull(APPROVED)].into());
     case.look();
     assert_eq!(unread(), [].into());
 
-    approve(
+    case.approves(
         "security-auditor",
         "security-auditor",
         vec!["not-critical".into()],
@@ -357,4 +509,63 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     assert_eq!(unread(), [].into());
     case.passes(1);
     assert_eq!(unread(), [pull(APPROVED)].into());
+}
+
+/// Breaks: have GitHub list the files of a head again that the standings hold; ask each five minutes whether a request is
+/// open though each change comes as an event; or keep who merges it once the table says otherwise, which no event tells.
+#[test]
+fn who_merges_is_worked_out_again_from_the_files_the_standings_hold() {
+    let mut case = Case::new();
+    case.quiet();
+    case.github
+        .files
+        .insert(APPROVED.to_owned(), vec!["menu.md".to_owned()]);
+    case.stands = STANDS;
+    case.writes("developer", linked(APPROVED), None);
+    case.approved();
+    case.passes(30 * 60);
+    let asked = |case: &Case| {
+        let calls = case.look();
+        ["pr_states", "pr_files"].map(|read| calls.contains_key(read))
+    };
+    assert_eq!(asked(&case), [true, true]);
+
+    let known = TempDir::new().expect("a folder");
+    let mut other = Case::new();
+    other.quiet();
+    other.github.files.clone_from(&case.github.files);
+    let github = Arc::new(other.github);
+    let reading = Arc::clone(&github);
+    let looks = RequestSources {
+        store: Arc::clone(case.folder.shared().reading()),
+        settings: configured(case.config.clone(), StaffLimits::default()),
+        github: Arc::clone(&github) as _,
+        carry: Arc::new(KeptCarry::new(
+            github,
+            Known::new(known.path()),
+            Carry::monotonic(),
+        )),
+        checks: Box::new(move |prs| reading.checks(prs)),
+    };
+    let stand = |case: &Case| {
+        let files = KeptFiles::default();
+        case.requests.look(&looks, &files).expect("a look");
+        let told = case.requests.told();
+        assert!(
+            told.of(&pull(APPROVED)).is_some(),
+            "it is one of an open task"
+        );
+        case.requests.list(&looks, &files, case.requests.changes());
+    };
+    case.room.open(mailroom(known.path()));
+    case.passes(6 * 60);
+    stand(&case);
+    assert_eq!(asked(&case), [false, false]);
+    assert_eq!(case.to_merge().expect("the board"), Vec::<String>::new());
+
+    case.config.approvals.merge = toml::from_str(OWNED).expect("a table");
+    case.passes(6 * 60);
+    stand(&case);
+    assert_eq!(asked(&case), [false, false]);
+    assert_eq!(case.to_merge().expect("the board"), [APPROVED]);
 }

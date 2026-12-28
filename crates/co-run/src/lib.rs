@@ -67,6 +67,7 @@ pub use copies::{
     CopyError,
 };
 pub use entry::{
+    Adder,
     End,
     Entry,
     OURS,

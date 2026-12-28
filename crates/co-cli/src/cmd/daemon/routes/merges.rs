@@ -1,6 +1,9 @@
 //! The merge lines, the holds of requests and the switch of the merges without a hand.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 use co_messages::{
     answer::Served,
@@ -17,9 +20,13 @@ use co_messages::{
         UnholdRoute,
     },
 };
+use co_review::merge::local::LocalMergeRoute;
 
 use super::Handlers;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    common::Common,
+    localmerge::LocalMerges,
+};
 
 impl Common<'_> {
     /// The handlers of the merge lines, the holds and the merges without a hand.
@@ -27,7 +34,19 @@ impl Common<'_> {
         let identify = &self.identify;
         let sending = self.sending();
         let reading = self.reading();
+        let local = LocalMerges {
+            looks: self.daemon.looks(
+                &self.room,
+                &self.github,
+                Arc::clone(&self.staff) as _,
+            ),
+            store: Arc::clone(&self.daemon.store),
+            main: self.daemon.main.clone(),
+            home: self.daemon.home.clone(),
+            line: Mutex::default(),
+        };
         vec![
+            Arc::new(Served::<LocalMergeRoute, _>::of(local, identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(
                 sending.clone(),
                 identify.clone(),

@@ -69,6 +69,7 @@ use co_core::{
 };
 use co_fixtures::github::Repo as _;
 use co_run::{
+    Adder,
     Lane,
     Runs,
     What,
@@ -187,6 +188,7 @@ fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
         part: None,
         in_turn: None,
         picked: None,
+        adder: Adder::default(),
     };
     let now = At::from(Timestamp::now());
     let away = runs.add(what(Lane::Away), now)?;

@@ -18,7 +18,6 @@ use co_store::{
     called::called,
     large_row::LargeRow,
     roster::{
-        CLAUDE,
         Member,
         Roster,
         Session,
@@ -163,7 +162,7 @@ impl Takes for Task {
             .get(known)
             .map_or(member.name.as_str(), String::as_str);
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
-        if member.harness != CLAUDE && !begins {
+        if member.is_launched() && !begins {
             return Some(Refusal::new(format!(
                 "{name} works in {}, not in Claude Code, and takes only a row whose owner cell names it: `only {name}`.",
                 member.harness
@@ -247,7 +246,7 @@ impl Takes for Task {
         waits: &Waits,
         taker: &Taker<'_>,
     ) -> Refusal {
-        if taker.member.harness != CLAUDE || self.member_refusal(taker).is_some() {
+        if taker.member.is_launched() || self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan

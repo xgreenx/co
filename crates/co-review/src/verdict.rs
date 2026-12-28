@@ -330,7 +330,8 @@ pub struct SinceBase {
 impl Since<'_> {
     /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on or took in what that head holds, or the read passes the cap
+    /// [`Task::since_refusal`] counts.
     pub fn measure(
         &self,
         task: &Task,

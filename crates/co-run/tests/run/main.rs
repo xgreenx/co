@@ -67,6 +67,7 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Files,
@@ -77,6 +78,7 @@ use co_run::{
     Lanes,
     Out,
     Over,
+    PickedTests,
     Place,
     Places,
     Reach,
@@ -340,6 +342,7 @@ impl Machine {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         }
     }
@@ -1192,6 +1195,65 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     };
     assert_eq!(since(3), [ids[2]]);
     assert_eq!(since(2), [ids[2], ids[1]]);
+}
+
+/// Breaks: take the oldest; one over other files; one of a longer command; one in a folder below;
+/// one of some tests alone; one that nobody let end; or one from before.
+#[test]
+fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
+    let machine = Machine::new();
+    let since = |tree: &What, words, since| {
+        let tree = tree.tree.as_ref().expect("a tree").as_str();
+        let last = machine.runs.last_of(tree, words, since);
+        last.expect("the runs")
+    };
+    let begun = SystemClock.now().into();
+    let words = |tree: &What, words| since(tree, words, begun);
+    let ends = |command: &[&str]| {
+        let id = machine.add(machine.what(command));
+        machine.ended(id);
+        id
+    };
+    let what = machine.what(&["true", "--all"]);
+    assert_eq!(words(&what, "true --all"), None);
+    ends(&["true", "--all"]);
+    let passed = ends(&["true", "--all"]);
+    // Each holds the words, and the last runs one test alone.
+    ends(&["false", "true", "--all"]);
+    ends(&["true", "--all", "--test", "one"]);
+    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    let mut within = what.clone();
+    within.folder = "sub".into();
+    fs::create_dir_all(machine.clone().join("sub")).expect("a folder");
+    let id = machine.add(within);
+    machine.ended(id);
+    assert_eq!(
+        words(&what, "true --all"),
+        Some((passed, true)),
+        "in a folder below"
+    );
+    let mut some = what.clone();
+    some.picked = PickedTests::of(["one".to_owned()].into(), 2);
+    let id = machine.add(some);
+    machine.ended(id);
+    assert_eq!(
+        words(&what, "true --all"),
+        Some((passed, true)),
+        "some tests alone"
+    );
+    let failed = ends(&["false"]);
+    assert_eq!(words(&what, "false"), Some((failed, false)));
+    let waits = machine.runs.add(what.clone(), SystemClock.now().into());
+    let waits = waits.expect("a place");
+    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    machine.leaves(waits);
+    let later = At::from(SystemClock.now() + SignedDuration::from_hours(1));
+    assert_eq!(since(&what, "true --all", later), None);
+
+    fs::write(machine.clone().join("new.txt"), "new\n").expect("a file");
+    let changed = machine.what(&["true"]);
+    assert_ne!(changed.tree, what.tree);
+    assert_eq!(words(&changed, "true --all"), None);
 }
 
 /// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.

@@ -30,11 +30,13 @@ use co_core::{
     Build,
     CommandRunner,
     Done,
+    RoleKey,
     RunError,
     Sha,
     System,
 };
 use co_run::{
+    Adder,
     Away,
     Files,
     Goes,
@@ -272,6 +274,7 @@ impl Bench {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         })
     }
@@ -1192,6 +1195,52 @@ fn a_repository_whose_changes_may_not_go_sends_its_pushed_commits_alone() -> Out
         "no pushed commit",
         &bench.of(bench.edited("kept.txt", "edited\n")?)?,
     )?;
+    Ok(())
+}
+
+/// Breaks: let the changes of a guarded role go, or those of an adder without a known role; take a `server` that nobody typed
+/// for the adder's word; keep the changes of every role, of every repository or a commit that GitHub shows.
+#[test]
+fn changes_of_a_guarded_role_stay_until_they_are_pushed_or_sent() -> Outcome {
+    let guards = |repo: &str| {
+        let guarded = format!(
+            "guarded = {{ roles = [\"reviewer\"], repositories = [\"{repo}\"] }}\n"
+        );
+        Bench::with(&format!("{SETTINGS}{guarded}"))
+    };
+    let by = |role: Option<&str>, sends, what: &What| What {
+        adder: Adder {
+            role: role.map(RoleKey::from),
+            sends,
+        },
+        ..what.clone()
+    };
+    let bench = guards("acme/tool")?;
+    let auditor = Some("reviewer");
+    let pushed = bench.run(&TEST)?;
+    let changed = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+
+    let kept = by(auditor, false, &changed);
+    bench.stays("changes of the role reviewer in acme/tool stay", &kept)?;
+    bench.stays("nobody whose role is known", &by(None, false, &changed))?;
+    let foreign = What {
+        server: Some("the code is joan's".to_owned()),
+        ..kept
+    };
+    assert!(matches!(bench.goes(&foreign)?, Goes::Not(why) if why.contains("--server")));
+    bench.job(&by(auditor, true, &changed))?;
+    bench.job(&by(Some("developer"), false, &changed))?;
+    bench.job(&by(auditor, false, &pushed))?;
+
+    bench.git(&["commit", "-q", "--no-verify", "-m", "edited"])?;
+    let committed = by(auditor, false, &bench.run(&TEST)?);
+    bench.stays("reviewer", &committed)?;
+    bench.push("work")?;
+    bench.job(&committed)?;
+
+    let other = guards("acme/other")?;
+    let changed = other.of(other.edited("kept.txt", "edited\n")?)?;
+    other.job(&by(auditor, false, &changed))?;
     Ok(())
 }
 

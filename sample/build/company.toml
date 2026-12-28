@@ -47,3 +47,9 @@ daily = "daily"
 
 [usage]
 history_task = "T-0001"
+
+# A project of yours that stands on this computer and on no server, once for each: `co init --project <folder>` writes it.
+# [[repository]]
+# name = "this.computer/shop"
+# checkout = "code/shop"
+# main = "main"

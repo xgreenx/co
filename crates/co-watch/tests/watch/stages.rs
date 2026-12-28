@@ -84,6 +84,7 @@ use co_messages::{
     messages::room::Part,
 };
 use co_run::{
+    Adder,
     End,
     Lane,
     Runs,
@@ -498,6 +499,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         let [added, started, ended] = times.map(|time| time.map(at));

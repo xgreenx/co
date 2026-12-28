@@ -1913,13 +1913,20 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
     Ok(())
 }
 
-/// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another
-/// role; or take the answer about the shape in words for one about the code, or the other way round; take that about
+/// The architect of a request reads that the daemon asks one question, or how to ask it about a stranger's code, and the
+/// answer where one came. Breaks: tell another role; name the command where the daemon asks, and it is paid for twice; hide
+/// a try without an answer; or take the answer about the shape in words for one about the code, or the other way round; take that about
 /// another request's code for one about this, or say nothing of it; tell this one's twice; ask again for a second row of
 /// the request; or tell the answers in words of the first row alone.
 #[test]
 fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let case = Case::by_role()?;
+    std::fs::write(
+        case.desk.path("plan.md"),
+        "| row | owner | what | why | gives | state |\n|---|---|---|---|---|---|\n\
+         | Net: mend it | dry-developer | It holds. | It is torn. | More fish. | open |\n\
+         | Rope: splice it | dry-developer | It is long. | It is short. | A deeper net. | open |\n",
+    )?;
     case.link("developer", None)?;
     let is_for = |url: &str, row: &str, beside: &[&str]| -> Outcome {
         let named = PrRow {
@@ -1940,20 +1947,25 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
         let asked = ShapeAsked {
             row: row.to_owned(),
             pr: pr.map(|pr| pull(pr).into()),
+            head: None,
             answer: Some(format!("Another main object: {object}")),
             failed: None,
             seconds: 90,
         };
         case.desk.write_as("developer", asked)
     };
-    let ask = format!("`co shape ask T-0001 Net --code {URL}`");
-    assert!(read("architect")?.contains(&ask));
-    assert!(!read("peer")?.contains("co shape"), "a developer");
+    let ask = "is asked one question about it: ";
+    let told = read("architect")?;
+    assert!(
+        told.contains(ask) && !told.contains("co shape ask"),
+        "{told}"
+    );
+    assert!(!read("peer")?.contains(ask), "a developer");
 
     answers("Net", None, "the line")?;
     let told = read("architect")?;
     assert!(
-        told.contains(":** the line\n") && told.contains(&ask),
+        told.contains(":** the line\n") && told.contains(ask),
         "{told}"
     );
     let earlier = pr!(3);
@@ -1963,19 +1975,30 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     answers("Rope", None, "the knot")?;
     let told = read("architect")?;
     let named = format!("The code of another request, {earlier}, had this answer:\n");
-    let ask = format!("--code {URL}`");
     assert!(
         [
             ":** the line\n",
             ":** the knot\n",
             &named,
             ":** the net\n",
-            &ask
+            ask
         ]
         .iter()
         .all(|said| told.contains(said)),
         "{told}"
     );
+    let none = ShapeAsked {
+        row: "Net".to_owned(),
+        pr: Some(pull(URL).into()),
+        head: None,
+        answer: None,
+        failed: Some("no money left".to_owned()),
+        seconds: 36,
+    };
+    case.desk.write_as("developer", none)?;
+    let told = read("architect")?;
+    assert!(told.contains("came in 36 s: no money left"), "{told}");
+
     answers("Rope", Some(URL), "the mast")?;
     let told = read("architect")?;
     assert!(

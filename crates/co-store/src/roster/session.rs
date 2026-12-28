@@ -19,7 +19,10 @@ use co_core::{
 };
 use thiserror::Error;
 
-use super::callers::Callers;
+use super::{
+    StartedPrograms,
+    callers::Callers,
+};
 
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
@@ -96,13 +99,18 @@ impl Session {
         Ok(Session { id, claude })
     }
 
-    /// The session of the Claude Code process above this one, else of the harness member whose launcher runs it,
-    /// read from the kernel, launchd and the records under `home`, so a command cannot pose as another member by
+    /// The session of the member whose program somebody started above this one, else of the Claude Code process above it,
+    /// else of the harness member whose launcher runs it, read from the kernel, launchd, `started` and the records under
+    /// `home`, so a command cannot pose as another member by
     /// setting its variables (issue 32).
-    pub fn of_process(home: &Home) -> Result<Session, SessionError> {
+    pub fn of_process(
+        home: &Home,
+        started: Option<StartedPrograms>,
+    ) -> Result<Session, SessionError> {
         let callers = Callers {
             records: SessionRecords(home.claude_sessions()),
             launchers: LauncherRoots::of(home, Arc::new(System::default())),
+            started,
         };
         let (id, claude) = callers
             .session(&Pid::own().ancestors())

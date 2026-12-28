@@ -48,6 +48,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        StartedPrograms,
     },
     store::StoreError,
 };
@@ -92,6 +93,7 @@ fn a_member_of_another_harness_is_at_its_limit_by_its_launcher()
             records: SessionRecords(sessions),
             wakes: Wakes(suite.root().join("wakes")),
             launchers: Launchers::of(&home),
+            started: StartedPrograms::of(suite.root()),
             settings: settings(StaffLimits::default()),
             stamps: Arc::new(Stamps::of(suite.root().join("settings.json"))),
         }),

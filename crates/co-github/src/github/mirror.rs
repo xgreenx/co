@@ -191,7 +191,8 @@ impl Source {
         settings.extend([
             "http.followRedirects=false",
             "fetch.fsckObjects=true",
-            "core.hooksPath=/dev/null",
+            // Nobody else tidies the copy up.
+            "maintenance.auto=true",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
             // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.

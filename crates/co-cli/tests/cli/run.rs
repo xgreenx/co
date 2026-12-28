@@ -34,6 +34,7 @@ use co_core::{
     At,
     Home,
     PrOutside,
+    RoleKey,
     RunRef,
     company::OWNER,
     daemon::StoreId,
@@ -58,6 +59,7 @@ use co_messages::{
     },
 };
 use co_run::{
+    Adder,
     Kept,
     KeptPrograms,
 };
@@ -591,6 +593,45 @@ fn a_run_for_another_machine_alone_is_never_queued_for_this_one() {
     case.ended(4);
     let listed = case.passes("ada", &["list", "--all"]);
     assert_eq!(listed.lines().count(), 4, "{listed}");
+}
+
+/// Breaks: record no role; take one for whoever is no member; or take the reason that a clone of another harness brings for
+/// the adder's own.
+#[test]
+fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company.at("away").script("#!/bin/sh\n").expect("a script");
+    case.staff(Change::Hired {
+        at: at(),
+        session: "local_joan".to_owned(),
+        name: "joan".to_owned(),
+        role: "developer".to_owned(),
+        harness: "codex".to_owned(),
+    });
+    let joans = Home::at(case.home.path()).work().join("joan/clone");
+    fs::create_dir_all(&joans).expect("a folder");
+    joans.init("main");
+    let engine = "https://github.com/ada/engine.git";
+    joans.run(&["remote", "add", "origin", engine]);
+    let clone = case.path("clone");
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let test = ["--", "cargo", "test", "a_name"];
+    let sent = ["add", "--server", "nobody reads it"];
+    for (id, folder, name, add, role, sends) in [
+        (1, &clone, "lead", &sent[..1], Some("team-lead"), false),
+        (2, &clone, "ada", &sent[..], Some("developer"), true),
+        (3, &joans, "ada", &sent[..1], Some("developer"), false),
+        (4, &clone, "nobody", &sent[..1], None, false),
+    ] {
+        let ran = case.run_in(folder, name, &[add, &test[..]].concat());
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{id}: {said}");
+        case.ended(id);
+        let what = runs.one(id).expect("the run").entry.what;
+        let role = role.map(RoleKey::from);
+        assert_eq!(what.adder, Adder { role, sends }, "{id}");
+        assert_eq!(what.server.is_some(), sends || id == 3, "{id}");
+    }
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other

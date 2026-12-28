@@ -78,6 +78,7 @@ use co_messages::{
     members::KeptStaff,
 };
 use co_run::{
+    Adder,
     Lane,
     Runs,
     What,
@@ -1637,6 +1638,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         part: None,
         in_turn: None,
         picked: None,
+        adder: Adder::default(),
         github: None,
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {

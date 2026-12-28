@@ -7,6 +7,7 @@ use std::{
     },
     fs,
     mem,
+    ops::Range,
     panic::{
         self,
         AssertUnwindSafe,
@@ -54,6 +55,7 @@ use co_github::{
     Source,
 };
 use co_run::{
+    Adder,
     Lane,
     Runs,
     What,
@@ -388,6 +390,7 @@ impl Desk {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         drop(
@@ -527,10 +530,10 @@ fn the_newest_main_is_compiled_once() {
     assert!(desk.shelf().holds(&last).expect("a look"));
 }
 
-/// Breaks: end each pass at an index that was cut short, so that its commit is never read again; or answer whoever asks
-/// by it with an error for good.
+/// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
+/// asks by it with an error for good.
 #[test]
-fn an_index_that_was_cut_short_is_made_anew() {
+fn a_damaged_index_is_made_anew() {
     // So large that its first line still reads from the half.
     let items: Vec<_> = (0..9000_u64)
         .map(|n| {
@@ -540,7 +543,17 @@ fn an_index_that_was_cut_short_is_made_anew() {
             )
         })
         .collect();
-    for part in [0, 1] {
+    let altered = |index: &mut Vec<u8>, place: Range<usize>| {
+        index[place].iter_mut().for_each(|byte| *byte ^= 0xff);
+    };
+    for part in [
+        "empty",
+        "its first half",
+        "another beginning",
+        "another first line",
+        "another middle",
+        "zeros",
+    ] {
         let desk = Desk::new();
         let (origin, main) = desk.main_of("o/r");
         desk.project(&["o/r"]);
@@ -557,8 +570,17 @@ fn an_index_that_was_cut_short_is_made_anew() {
             .map(|file| file.expect("a file").path())
             .find(|file| file.to_string_lossy().contains(main.as_str()))
             .expect("an index");
-        let whole = fs::read(&file).expect("read");
-        fs::write(&file, &whole[..whole.len() / 2 * part]).expect("cut");
+        let mut index = fs::read(&file).expect("read");
+        let half = index.len() / 2;
+        match part {
+            "empty" => index.clear(),
+            "its first half" => index.truncate(half),
+            "another beginning" => altered(&mut index, 0..4),
+            "another first line" => altered(&mut index, 40..60),
+            "another middle" => altered(&mut index, half..half + 40),
+            _ => index.fill(0),
+        }
+        fs::write(&file, index).expect("written");
         let shelf = desk.shelf();
         let asked = Asked {
             clone: &origin,
