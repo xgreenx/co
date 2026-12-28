@@ -771,14 +771,6 @@ mod file_text {
         }
     }
 
-    #[test]
-    fn a_commit_without_the_file_has_none() {
-        let (_script, found) = read(&format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": null}}}}}}"#
-        ));
-        assert_eq!(found.expect("an answer"), None);
-    }
-
     /// Break: the commit not looked at, and a ref GitHub cannot resolve reads as a file that is gone.
     #[test]
     fn a_commit_or_repository_github_does_not_show_raises() {

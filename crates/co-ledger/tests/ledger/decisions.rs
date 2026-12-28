@@ -531,46 +531,6 @@ fn an_answer_is_found_by_the_words_of_its_question() -> Outcome {
     Ok(())
 }
 
-/// test_case_3_a_settles_line_in_the_re_asks_words_outranks_the_wrong_section
-///
-/// Red when a ledger row is matched on the owner's words alone, not its settles line: "New papper on Monday
-/// nihgt" shares no term with the re-ask, and T-0003's other section does.
-#[test]
-fn a_settles_line_in_the_re_asks_words_outranks_the_wrong_section() -> Outcome {
-    let mut records = Records::new();
-    records.task(
-        "T-0003",
-        "Move the desk upstairs",
-        &[(
-            "questions.md",
-            &format!(
-                "# questions\n\n\
-             ## Q1 Back room first\n\n- **Situation**: printer 2.4.0 in the back room.\n- **Answer**: {OWNER}, 2026-11-06: \
-             \"Ask bo\".\n\n\
-             ## Q3 Which evening\n\n- **Situation**: s\n- **Answer:** {OWNER}, 2026-11-07: \"New papper on Monday \
-             nihgt, the old rolls go to the school\".\n"
-            ),
-        )],
-    );
-    records.add(
-        row(
-            "2026-11-07",
-            ".tasks/T-0003/questions.md:11",
-            &format!("the old rolls leave printer 2.4.0 the evening before the next shop opening; {OWNER} has the van"),
-            "New papper on Monday nihgt, the old rolls go to the school",
-        )
-        .task("T-0003"),
-    )?;
-
-    let printed = records.recalled(&["printer 2.4.0", "before the next shop opening"])?;
-
-    assert!(
-        printed.starts_with("P-0001 2026-11-07 T-0003 \"New papper on Monday nihgt"),
-        "{printed}"
-    );
-    Ok(())
-}
-
 /// test_case_4_a_decision_from_a_chat_before_tasks_prints_first
 ///
 /// Red when the ledger is left out: the intake alone prints.

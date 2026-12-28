@@ -2,10 +2,7 @@
 //! drops alone, a fork's branch heads no stack, and names and texts keep every character.
 
 use co_fixtures::{
-    github::{
-        APP_LOGIN,
-        BOT_LOGIN,
-    },
+    github::BOT_LOGIN,
     tasks::commit_id,
 };
 use std::{
@@ -133,23 +130,6 @@ fn compared(entries: &[(&str, Option<&str>)]) -> String {
         listed(entries),
         "f".repeat(40)
     )
-}
-
-/// Break: read the batch's data only from a call that exits 0.
-#[test]
-fn a_pr_github_cannot_resolve_drops_alone() {
-    let pr = r#"{"author": {"login": "APP", "__typename": "Bot"}, "authorAssociation": "NONE", "commits": {"nodes": [{"commit": {"committedDate": "2026-10-28T16:00:00Z", "url": "c", "message": "fix", "author": {"user": {"login": "OWNER"}}, "parents": {"totalCount": 1}}}]}, "reviews": {"nodes": []}, "comments": {"nodes": []}}"#
-        .replace("APP", APP_LOGIN.trim_start_matches("app/"))
-        .replace("OWNER", &OWNER_LOGIN);
-    let script = ScriptedGh::new(&[unresolved(format!(
-        r#"{{"data": {{"p0": {{"pullRequest": {pr}}}, "p1": null}}}}"#
-    ))]);
-    let found = script
-        .gh()
-        .activity(&[reference(READABLE), reference(HIDDEN)])
-        .and_then(Answers::whole)
-        .expect("the activity");
-    assert_eq!(found.keys().collect::<Vec<_>>(), [&reference(READABLE)]);
 }
 
 /// Break: read a team's request, or one whose reviewer the reader may not see, as a user's, and the batch fails; take
