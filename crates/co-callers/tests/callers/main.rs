@@ -23,6 +23,7 @@ mod scriptlints;
 mod sent;
 mod solidity;
 mod uses;
+mod versions;
 
 use co_callers::{
     Answer,

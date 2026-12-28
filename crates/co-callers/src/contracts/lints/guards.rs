@@ -145,7 +145,7 @@ impl Switched {
             return Ok(Vec::new());
         }
         let paths = files.paths()?;
-        let folders = Project::folders(&paths);
+        let folders = Project::of_foundry(&paths);
         let ours = |path: &&str| {
             path.is_solidity() && !folders.iter().any(|folder| path.is_library_of(folder))
         };

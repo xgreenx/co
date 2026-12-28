@@ -1,4 +1,4 @@
-//! Contracts in Solidity: who calls whom, out of the syntax tree that solc prints of a Foundry project. Nothing of the project
+//! Contracts in Solidity: who calls whom, out of the syntax tree that solc prints of a project. Nothing of the project
 //! is started, neither forge nor a program that its settings name.
 
 mod calls;
@@ -29,11 +29,17 @@ use crate::{
             Look,
             Said,
         },
-        project::Project,
+        project::{
+            Pass,
+            Project,
+        },
         solc::{
             Installed,
+            Solc,
             SolcError,
             Sources,
+            Trees,
+            Version,
         },
         tree::{
             Id,
@@ -77,10 +83,13 @@ use std::{
     time::Instant,
 };
 
-/// Whether what the contracts are compiled with stands in `file`: the project's settings.
+/// How often a compiler is asked about the same files, each time without those that it found a fault in.
+const MOST_ASKED: usize = 10;
+
+/// Whether what the contracts are compiled with stands in `file`: the project's settings, or what marks its folder.
 pub(crate) fn is_setting(file: &str) -> bool {
     let name = file.rsplit('/').next();
-    matches!(name, Some(project::SETTINGS | project::REMAPPINGS))
+    name.is_some_and(|name| name == project::SETTINGS || project::MARKS.contains(&name))
 }
 
 /// Reads contracts, with its files in a folder of its own.
@@ -112,12 +121,19 @@ pub(crate) enum NoContracts {
     /// What the settings name is no version.
     #[error("the contracts' foundry.toml names no version of solc")]
     NoVersion,
-    /// No compiler here fits.
-    #[error("solc {0} is not installed, by which the contracts are read")]
-    NotInstalled(String),
-    /// Compilers that fit are here, and none fits all files.
-    #[error("the contracts ask for different versions of solc, {0}, and are read by one")]
-    Versions(String),
+    /// The compiler that fits is not here.
+    #[error(
+        "solc {0} is not installed, by which the contracts are read; `svm install {0}` installs it"
+    )]
+    NotInstalled(Version),
+    /// No compiler is here, and the contracts name none.
+    #[error("no solc is installed, by which the contracts are read")]
+    NoSolc,
+    /// What the contracts ask for together.
+    #[error(
+        "no version of solc is known that fits {0}, which the contracts ask for together"
+    )]
+    NoneFits(String),
     /// Every contract needs what is not there.
     #[error("{0}")]
     Lacking(String),
@@ -145,7 +161,9 @@ impl NoContracts {
         }
         match self {
             NoContracts::Part(part) => part,
-            NoContracts::NotInstalled(_) => NoPart::NotInstalled(said),
+            NoContracts::NotInstalled(_) | NoContracts::NoSolc => {
+                NoPart::NotInstalled(said)
+            }
             NoContracts::Solc(SolcError::Run(RunError::Spawn { .. })) => {
                 NoPart::ForNow(said)
             }
@@ -230,35 +248,39 @@ impl Reader for Contracts<'_> {
         let mut said = Said::default();
         for folder in Project::folders(&paths) {
             match commit.add(folder, &mut index, &mut said) {
-                Ok(()) => {}
-                Err(NoContracts::Part(
-                    why @ (NoPart::ForNow(_) | NoPart::NoNetwork(_)),
-                )) => return Err(why),
-                Err(why) => refused.push((folder, why)),
-            }
-        }
-        let missing = commit.whole.missing.iter();
-        index.gaps.extend(
-            missing.map(|(at, why)| format!("The library `{at}` was not read: {why}.")),
-        );
-        // One that does not read leaves the others.
-        if index.items.is_empty()
-            && let Some((_, why)) = refused.pop()
-        {
-            return Err(why.part(self.whose.is_others()));
-        }
-        for (folder, why) in refused {
-            let what = match folder.trim_end_matches('/') {
-                "" => {
-                    "The contracts at the top of the repository were not read".to_owned()
+                Ok(parts) => refused.extend(parts),
+                Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why),
+                Err(why) => {
+                    let what = match folder.trim_end_matches('/') {
+                        "" => "The contracts at the top of the repository were not read"
+                            .to_owned(),
+                        folder => format!("The contracts in `{folder}` were not read"),
+                    };
+                    refused.push((what, why));
                 }
-                folder => format!("The contracts in `{folder}` were not read"),
-            };
-            let why = why.part(self.whose.is_others());
-            index.gaps.push(format!("{what}: {why}."));
-            if let NoPart::InCommit(why) = why {
-                index.unread.insert(what, why);
             }
+        }
+        let others = self.whose.is_others();
+        let refused = refused.into_iter();
+        let refused: Vec<(String, NoPart)> = refused
+            .map(|(what, why)| (what, why.part(others)))
+            .collect();
+        if index.items.is_empty() && !refused.is_empty() {
+            let whys = refused.into_iter().map(|(_, why)| why);
+            // With a library that comes later the contracts may be read.
+            let missing = commit.whole.missing.into_values();
+            let later = missing.filter(|why| matches!(why, NoPart::NoNetwork(_)));
+            return Err(NoPart::of(whys.chain(later)));
+        }
+        for (at, why) in commit.whole.missing {
+            let what = format!("The library `{at}` was not read");
+            match why {
+                NoPart::InCommit(why) => index.gaps.push(format!("{what}: {why}.")),
+                why => index.leave_out(what, why),
+            }
+        }
+        for (what, why) in refused {
+            index.leave_out(what, why);
         }
         index.lints = Some(said.into());
         Ok(index)
@@ -288,13 +310,14 @@ struct Commit<'c> {
 }
 
 impl Commit<'_> {
-    /// Adds the project in `folder` to `index`, and what the lints find in it to `said`.
+    /// Adds the project in `folder` to `index`, and what the lints find in it to `said`. Of one that several compilers read it
+    /// tells what was not read, with the reason.
     fn add(
         &mut self,
         folder: &str,
         index: &mut Index,
         said: &mut Said,
-    ) -> Result<(), NoContracts> {
+    ) -> Result<Vec<(String, NoContracts)>, NoContracts> {
         let project = Project::read(folder, self.paths, &mut self.whole)?;
         let lacks = project.lacking.as_ref().map(|lacking| {
             let files = match lacking.files {
@@ -304,38 +327,112 @@ impl Commit<'_> {
             let (import, by) = (&lacking.import, &lacking.by);
             format!("{files} not read, for want of what is imported, such as `{import}` in {by}")
         });
+        index.gaps.extend(project.left_out());
         if project.own.is_empty() {
-            return lacks.map_or(Ok(()), |lacks| Err(NoContracts::Lacking(lacks)));
+            return lacks.map_or(Ok(Vec::new()), |lacks| Err(NoContracts::Lacking(lacks)));
         }
+        index.gaps.extend(lacks.map(|lacks| format!("{lacks}.")));
+        let mut refused = Vec::new();
+        let mut known = Known::new();
+        for Pass { project, solc } in project.passes(&self.installed)? {
+            let own = project.own.iter().cloned().collect();
+            match solc
+                .and_then(|solc| self.read(project, solc, (index, &mut known), said))
+            {
+                Ok(left) => refused.extend(left),
+                Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why.into()),
+                Err(why) => refused.push((own, why)),
+            }
+        }
+        // One that another compiler read is not missing.
+        let is_read = |file: &String| {
+            let file = format!("{folder}{file}");
+            let read = index.files.as_ref();
+            read.is_some_and(|read| read.contains(&file))
+        };
+        let refused = refused.into_iter().filter_map(|(files, why)| {
+            let files: Vec<String> =
+                files.into_iter().filter(|file| !is_read(file)).collect();
+            (!files.is_empty()).then(|| (project::unread(folder, &files), why))
+        });
+        Ok(refused.collect())
+    }
+
+    /// The trees that `solc` gives of `project`, by one question.
+    fn trees(&self, project: &Project, solc: &Solc) -> Result<Trees, SolcError> {
         let sources = Sources {
             texts: &project.texts,
             remappings: project.remappings(),
             evm_version: project.evm_version.as_deref(),
         };
-        let solc = project.compiler(&self.installed)?;
-        let trees = match self.fence {
-            None => solc.trees(&sources, self.empty, self.runner)?,
-            Some(fence) => {
-                let may = May {
-                    starts: vec![solc.0.clone()],
-                    ..May::default()
-                };
-                let fenced = fence.lets(may, self.runner);
-                solc.trees(&sources, self.empty, &fenced)?
+        let Some(fence) = self.fence else {
+            return solc.trees(&sources, self.empty, self.runner);
+        };
+        let may = May {
+            starts: vec![solc.program.clone()],
+            ..May::default()
+        };
+        solc.trees(&sources, self.empty, &fence.lets(may, self.runner))
+    }
+
+    /// Adds the files of `project` to `index` as `solc` reads them, and what the lints find in them to `said`. Those in which
+    /// it finds a fault are left out with all that import them, and told with the first fault.
+    fn read(
+        &self,
+        mut project: Project,
+        solc: &Solc,
+        (index, known): (&mut Index, &mut Known),
+        said: &mut Said,
+    ) -> Result<Option<(Vec<String>, NoContracts)>, NoContracts> {
+        let mut left = Vec::new();
+        let mut first = None;
+        let mut asked = 1;
+        let trees = loop {
+            let (says, files) = match self.trees(&project, solc) {
+                Err(SolcError::Refused { says, files }) => (says, files),
+                told => break told?,
+            };
+            let held = project.texts.len();
+            left.extend(project.leave(files));
+            let says = first.get_or_insert(says);
+            if project.own.is_empty()
+                || project.texts.len() == held
+                || asked == MOST_ASKED
+            {
+                return Err(NoContracts::Solc(SolcError::Refused {
+                    says: says.clone(),
+                    files: Vec::new(),
+                }));
+            }
+            asked += 1;
+            if let Some(fence) = self.fence {
+                fence.has_time()?;
             }
         };
+        let left = first.map(|says| {
+            let why = SolcError::Refused {
+                says,
+                files: Vec::new(),
+            };
+            (left, why.into())
+        });
+        let project = &project;
+        let folder = &project.folder;
         let nodes = trees.nodes.iter().map(|(path, tree)| (path.as_str(), tree));
         let code = Code::of(nodes, &project.own, (self.fence, &self.quoted))?;
-        let laid = Laid::of(&project, &code, &self.tests);
+        let laid = Laid::of(project, &code, &self.tests);
         let before = index.items.len();
-        if let Err(why) = laid.add_to(index) {
+        if let Err(why) = laid.add_to(index, known) {
             // Without their callers they would look as if nobody named them.
             index.items.truncate(before);
+            for item in &mut index.items {
+                item.callers.retain(|call| (call.by as usize) < before);
+            }
+            known.retain(|_, item| (*item as usize) < before);
             return Err(why.into());
         }
         let read = project.own.iter().map(|path| format!("{folder}{path}"));
         index.files.get_or_insert_default().extend(read);
-        index.gaps.extend(lacks.map(|lacks| format!("{lacks}.")));
         // Who calls whom is known without them.
         let told = match trees.units {
             Ok(units) => Look::at(&laid, &trees.nodes)
@@ -353,7 +450,7 @@ impl Commit<'_> {
                 "The lints did not read the contracts in `./{folder}`: {why}."
             )),
         }
-        Ok(())
+        Ok(left)
     }
 }
 
@@ -382,6 +479,13 @@ impl<'t> Tests<'t> {
             .any(|words| words.contains(contract) && words.contains(function))
     }
 }
+
+/// Where a declaration of a project begins: its file, and the byte there.
+type Begins = (String, usize);
+
+/// The numbers of a project's items in the index: each by its declaration, and by the contract that inherits it where it is
+/// that one's door. A file that several compilers read gives each of them once.
+type Known = HashMap<(Begins, Option<Begins>), u32>;
 
 /// A project's contracts with the numbers that their declarations get in the index.
 struct Laid<'c, 't> {
@@ -479,8 +583,15 @@ impl<'c, 't> Laid<'c, 't> {
         }
     }
 
-    /// Puts its declarations and who calls them into `index`.
-    fn add_to(&self, index: &mut Index) -> Result<(), NoPart> {
+    /// Where the declaration `id` begins.
+    fn begins(&self, id: Id) -> Option<Begins> {
+        let one = self.code.declared.get(&id)?;
+        Some((one.file.to_owned(), one.node.src.start))
+    }
+
+    /// Puts its declarations and who calls them into `index`, those that `known` does not hold.
+    fn add_to(&self, index: &mut Index, known: &mut Known) -> Result<(), NoPart> {
+        let before = index.next();
         let deployed = self.code.deployed()?;
         let reader = Calls::of(self.code, &deployed)?;
         let own = self.code.declared.iter();
@@ -490,7 +601,7 @@ impl<'c, 't> Laid<'c, 't> {
             .collect();
         own.sort_unstable();
         let mut numbers: HashMap<Id, u32> = HashMap::new();
-        for (_, _, id) in &own {
+        for (file, start, id) in &own {
             self.code.limits.hold(0)?;
             let (Some(name), Some((at, first, last))) =
                 (self.name(*id), self.stands(*id))
@@ -499,7 +610,16 @@ impl<'c, 't> Laid<'c, 't> {
             };
             let entry = self.door(*id, &deployed).map(|kind| (kind, name.clone()));
             let tested = entry.is_some() && self.is_tested(*id);
-            numbers.insert(*id, index.next());
+            let number = index.next();
+            let begins = ((*file).to_owned(), *start);
+            let number = *known.entry((begins, None)).or_insert(number);
+            numbers.insert(*id, number);
+            if let Some(item) = index.items.get_mut(number as usize) {
+                // A contract that only this compiler reads may deploy it.
+                item.entry = item.entry.take().or(entry);
+                item.tested |= tested;
+                continue;
+            }
             index.items.push(Item {
                 name,
                 at,
@@ -523,12 +643,16 @@ impl<'c, 't> Laid<'c, 't> {
             let at = at.iter().filter(|_| id != by);
             let lines: BTreeSet<(u32, How)> =
                 at.map(|(at, how)| (self.line(file, *at), *how)).collect();
+            let is_known = *item < before && *by_number < before;
             for (line, how) in lines {
                 let by = *by_number;
-                index.call(*item, Call { by, line, how });
+                let call = Call { by, line, how };
+                if !is_known || !index.is_told(*item, call) {
+                    index.call(*item, call);
+                }
             }
         }
-        self.add_doors(index, &reader, &numbers)?;
+        self.add_doors((index, known), &reader, &numbers)?;
         index.gaps.extend(self.blind(&calls.blind));
         Ok(())
     }
@@ -536,7 +660,7 @@ impl<'c, 't> Laid<'c, 't> {
     /// Adds what the contracts inherit from their libraries and somebody outside can call, where it reaches their own code.
     fn add_doors(
         &self,
-        index: &mut Index,
+        (index, known): (&mut Index, &mut Known),
         reader: &Calls<'_, '_>,
         numbers: &HashMap<Id, u32>,
     ) -> Result<(), NoPart> {
@@ -566,8 +690,16 @@ impl<'c, 't> Laid<'c, 't> {
                 let contract = self.contract(deployed.contract, contract);
                 let name = format!("{contract}::{}", one.node.called());
                 let tested = self.tests.name(&deployed.contract.name, one.node.called());
-                let number = index.next();
                 let line = place.line;
+                let Some(begins) = self.begins(*id) else {
+                    continue;
+                };
+                let by = self.code.contracts.get(&deployed.contract.id);
+                let by = by.map(|one| (one.file.to_owned(), one.node.src.start));
+                let number = index.next();
+                if *known.entry((begins, by)).or_insert(number) != number {
+                    continue;
+                }
                 index.items.push(Item {
                     entry: Some((Kind::Route, name.clone())),
                     name,
@@ -636,6 +768,12 @@ impl Index {
     /// The number of the next item.
     fn next(&self) -> u32 {
         u32::try_from(self.items.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Whether `call` is among those of the item `item`.
+    fn is_told(&self, item: u32, call: Call) -> bool {
+        let item = self.items.get(item as usize);
+        item.is_some_and(|item| item.callers.contains(&call))
     }
 
     /// Notes that `call` names the item `item`.

@@ -197,19 +197,19 @@ impl<'r> Readers<'r> {
                 continue;
             }
             match reader.index(&at) {
+                // What the stop cut off is no fault of the commit, and a part may lack it.
+                _ if self.is_stopped() => {
+                    return Err(NoPart::ForNow("it was stopped".to_owned()));
+                }
                 Ok(part) => match &mut whole {
                     Some(whole) => whole.join(part),
                     None => whole = Some(part),
                 },
-                // What the stop cut off is no fault of the commit.
-                Err(_) if self.is_stopped() => {
-                    return Err(NoPart::ForNow("it was stopped".to_owned()));
-                }
                 Err(why) => missing.push((language, why)),
             }
         }
         let Some(mut whole) = whole else {
-            return Err(NoPart::of(missing));
+            return Err(NoPart::of(missing.into_iter().map(|(_, why)| why)));
         };
         for (language, why) in missing {
             whole.leave_out(format!("The {language} was not read"), why);
@@ -222,14 +222,16 @@ impl<'r> Readers<'r> {
 }
 
 impl NoPart {
-    /// Why there is no index at all, where each language is `missing`: by a cause that may pass, where one of them is.
-    fn of(missing: Vec<(&str, NoPart)>) -> NoPart {
-        let why: Vec<String> = missing.iter().map(|(_, why)| why.to_string()).collect();
+    /// Why there is no index at all, where each part is `missing`: by a cause that may pass, where one of them is.
+    pub(crate) fn of(missing: impl Iterator<Item = NoPart>) -> NoPart {
+        let missing: Vec<NoPart> = missing.collect();
+        let mut why: Vec<String> = missing.iter().map(NoPart::to_string).collect();
+        why.dedup();
         let why = why.join("; ");
         if missing.is_empty() {
             return NoPart::InCommit(Why::NoCode.to_string());
         }
-        let is_any = |is: fn(&NoPart) -> bool| missing.iter().any(|(_, why)| is(why));
+        let is_any = |is: fn(&NoPart) -> bool| missing.iter().any(is);
         if is_any(|why| matches!(why, NoPart::ForNow(_))) {
             NoPart::ForNow(why)
         } else if is_any(|why| matches!(why, NoPart::NoNetwork(_))) {
