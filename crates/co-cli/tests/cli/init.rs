@@ -104,8 +104,10 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
     assert!(sandbox.contains(&table), "{table} in {sandbox}");
     assert!(folder.join("agents/CORE.md").is_file());
     assert!(folder.join(".claude/settings.json").is_file());
-    let log = home.run(Path::new("git"), &folder, &["log", "--format=%an %s"])?;
-    assert_eq!(String::from_utf8(log.stdout)?, "Lin A company of its own\n");
+    let log = home.run(Path::new("git"), &folder, &["log", "--format=%an %s%n%b"])?;
+    let laid = concat!("Laid by co ", env!("CARGO_PKG_VERSION"), " (dev).");
+    let log = String::from_utf8(log.stdout)?;
+    assert_eq!(log.trim_end(), format!("Lin A company of its own\n{laid}"));
     let tracked = home.run(Path::new("git"), &folder, &["ls-files", "bin"])?;
     let tracked = String::from_utf8(tracked.stdout)?;
     assert!(

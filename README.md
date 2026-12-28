@@ -146,11 +146,15 @@ The page then shows both tasks. Its address and its owner stand under `[site]` i
 
 ## Set up a company
 
-A company is a git repository of its own, with a folder `build` for its settings. Where `repository` in `company.toml` names one on GitHub, its remote `origin` is that one; without the line, its main branch and its tasks stand on this machine alone. Start from a copy of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
+A company is a git repository of its own, with a folder `build` for its settings. Where `repository` in `company.toml` names one on GitHub, its remote `origin` is that one; without the line, its main branch and its tasks stand on this machine alone. `co init`, in an empty folder below your home, makes one of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
 
 ```sh
-cp -R sample/. /path/to/company/
+cargo build --release --locked -p co-cli
+co="$PWD/target/release/co"
+mkdir ~/company && cd ~/company && "$co" init
 ```
+
+It fills in your name and address as git knows them, puts the program into `bin`, commits, and prints the command for the first task. The steps 1 and 2 below are done then, but for what you change or add. Without it, start from a copy, `cp -R sample/. /path/to/company/`, and take each step.
 
 Each file of the settings, those it leaves out too, is explained in its example, which the table links to:
 
