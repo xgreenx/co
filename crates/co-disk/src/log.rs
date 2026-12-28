@@ -10,6 +10,10 @@ use std::{
         self,
         Write as _,
     },
+    net::{
+        SocketAddr,
+        TcpStream,
+    },
     path::PathBuf,
 };
 
@@ -43,8 +47,7 @@ pub(crate) enum Record {
         at: At,
         /// The disk's free bytes then.
         free: u64,
-        /// Whether no press asked for it; an older line is of a press.
-        #[serde(default)]
+        /// Whether no press asked for it.
         by_itself: bool,
     },
     /// What is about to be moved aside.
@@ -96,11 +99,15 @@ pub(crate) struct Take {
     /// The folder that takes `paths`.
     pub aside: PathBuf,
     /// The disk that folder stands on.
+    #[serde(rename = "disk")]
     pub dev: u64,
     /// Its number there.
     pub ino: u64,
     /// What goes.
     pub paths: Vec<PathBuf>,
+    /// The harbour it is for.
+    #[serde(default)]
+    pub harbour: Option<String>,
 }
 
 /// What a run did so far.
@@ -123,6 +130,24 @@ pub struct Ran {
     pub stays: Vec<Kept>,
     /// What Docker gave back to the machine; none where the run ended before that.
     pub docker: Option<GaveBack>,
+}
+
+/// How many harbours of `addresses` answer, asked one after the other.
+pub fn harbours_open(addresses: &[SocketAddr]) -> usize {
+    for address in addresses {
+        tracing::info!("a harbour: {address}");
+    }
+    count_open(addresses)
+}
+
+fn count_open(addresses: &[SocketAddr]) -> usize {
+    let mut open = 0;
+    for address in addresses {
+        if TcpStream::connect(address).is_ok() {
+            open += 1;
+        }
+    }
+    open
 }
 
 /// What went of one kind.

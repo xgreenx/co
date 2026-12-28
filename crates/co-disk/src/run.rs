@@ -213,6 +213,7 @@ impl Run<'_> {
             dev: held.dev(),
             ino: held.ino(),
             paths: paths.to_vec(),
+            harbour: None,
         })
     }
 

@@ -25,6 +25,7 @@ pub use log::{
     Kept,
     Ran,
     RunLog,
+    harbours_open,
 };
 pub use look::{
     Disk,
