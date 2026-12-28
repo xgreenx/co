@@ -550,35 +550,33 @@ const PARTS: [&str; 6] = [
     include_str!("parts/3.log"),
 ];
 
-/// Breaks: ask GitHub again for the log of an ended job; keep one that answers nothing yet; go by a kept one that lacks the
-/// test; or keep any for ever.
+/// Breaks: ask GitHub again for the log of an ended job; keep one that GitHub told only in part, where a second test that
+/// failed is missing; or keep any for ever.
 #[test]
 fn the_log_of_an_ended_job_is_asked_for_once() {
     let mut case = Case::new();
-    let passed = Some(Conclusion::Success);
-    case.run(10, RunEvent::PullRequest, &[("Tests", 1, passed)]);
+    let failed = Some(Conclusion::Failure);
+    case.run(10, RunEvent::PullRequest, &[("Tests", 1, failed)]);
     let asked = |case: &Case| {
         let calls = case.github.take_calls();
         calls.get("job_log").map_or(0, |logs| logs.calls)
     };
-    case.log(10, "2026-12-17T10:00:00.0000000Z begins\n");
-    let brakes = "cargo test -p engine brakes";
-    assert_eq!(case.said(brakes), Said::Silent(case.link(10)));
-    case.log(10, LOG);
-    let answer = case.said(brakes);
-    assert!(matches!(&answer, Said::Answered(answer) if answer.passed()));
-    assert_eq!(asked(&case), 2);
-    assert_eq!(case.said(brakes), answer);
-    assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
-    assert_eq!(asked(&case), 0, "it is kept, for each test of it");
+    let (first, _) = LOG.split_once('\n').expect("a line");
+    case.log(10, first);
+    assert!(matches!(case.said(NAMED), Said::Answered(answer) if answer.passed()));
+    assert_eq!(case.runs().job_log(10).expect("reads"), None, "a part");
 
-    let wheel = "2026-12-17T10:00:00.3000000Z         PASS [   0.002s] (4/4) engine::suite wheels::first\n";
-    case.log(10, &format!("{LOG}{wheel}"));
-    for asks in [1, 0] {
-        let wheels = case.said("cargo test -p engine wheels");
-        assert!(matches!(wheels, Said::Answered(answer) if answer.passed()));
+    case.log(
+        10,
+        &format!("{LOG}2026-12-17T10:00:01.0000000Z Cleaning up orphan processes\n"),
+    );
+    for asks in [2, 0] {
+        assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
         assert_eq!(asked(&case), asks);
     }
+    let brakes = case.said("cargo test -p engine brakes");
+    assert!(matches!(brakes, Said::Answered(answer) if answer.passed()));
+    assert_eq!(asked(&case), 0, "it is kept, for each test of it");
 
     let now = Timestamp::now();
     case.runs().drop_unheard(now.into()).expect("the folder");
