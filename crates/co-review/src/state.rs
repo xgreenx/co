@@ -597,7 +597,8 @@ impl fmt::Display for Quoted<'_> {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke. One given beside the seats stands next to the member's last that counts.
+    /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke. One given
+    /// beside the seats stands next to the member's last that counts.
     pub(crate) fn all(task: &Task, subject: &Subject) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
         let thread = task.thread(subject);
