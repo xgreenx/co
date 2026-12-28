@@ -89,7 +89,7 @@ impl Company<'_> {
         let Some(change) = LintAsk::of(pr) else {
             return Ok(None);
         };
-        let linted = self.linted_at(&change)?;
+        let mut linted = self.linted_at(&change)?;
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
