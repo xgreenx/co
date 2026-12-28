@@ -1,1 +1,0 @@
-- **A run, and a script by `co run hand`, finds cargo and forge itself.** `~/.cargo/bin` and `~/.foundry/bin` stand last on its PATH, whatever the PATH of the shell that calls. Such a run ended with `nice: cargo: No such file or directory`.

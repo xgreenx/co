@@ -1,1 +1,0 @@
-- **The folder that a build of an open request copies stays while it does.** A look at the ended requests meanwhile removed it, and the build waited for its next turn.

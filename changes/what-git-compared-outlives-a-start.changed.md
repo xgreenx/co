@@ -1,1 +1,0 @@
-- **A start of the daemon compares no two commits again that the last one compared:** it reads the answers in the copy of the repository. The checks of a head that all ended are read again after an hour in place of five minutes, where GitHub's events of checks come.
