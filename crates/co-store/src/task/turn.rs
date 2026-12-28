@@ -172,6 +172,11 @@ impl<'t> Entry<'t> {
         self.verdict().filter(|verdict| verdict.beside.is_none())
     }
 
+    /// The review it is: a verdict that counts, given by another than the change's author of the time.
+    pub fn review(&self) -> Option<&'t Verdict> {
+        self.counted().filter(|_| !self.own)
+    }
+
     /// Where in the thread the first review stands that another member of its role gave after it: that one speaks for the
     /// role since. None for the role's last reader, for the author's own verdict and for a manager's.
     pub fn successor(&self) -> Option<usize> {
