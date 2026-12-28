@@ -40,6 +40,10 @@ use co_messages::{
     },
 };
 use co_review::{
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     holds::Untold,
     next_piece::{
         GivenPiece,
@@ -129,6 +133,7 @@ impl Case {
             }
             DecisionsRoute::NAME | StandsRoute::NAME => Answer::of(&None::<String>),
             PieceRoute::NAME => Answer::of(&None::<GivenPiece>),
+            MovesRoute::NAME => Answer::of(&Moves::default()),
             HeldRoute::NAME => Answer::of(&None::<Told>),
             _ => Answer::of(&Vec::<Item>::new()),
         });

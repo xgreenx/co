@@ -19,7 +19,6 @@ use co_core::{
     Build,
     Config,
     Decision,
-    Doer,
     Left,
     LookOpened,
     PrRow,
@@ -29,7 +28,6 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     Refusal,
-    Sha,
     StaffLimits,
     StaffRow,
     Subject,
@@ -75,20 +73,15 @@ use co_fixtures::{
     },
 };
 use co_github::{
-    Act,
-    ActError,
-    Acting,
     Activity,
-    Before,
+    Approval,
     GitHub as _,
     Head,
-    HeldBack,
     Known,
     MergeState,
     MergeStatus,
     OpenPull,
     RollupState,
-    Seen,
 };
 use co_messages::{
     doubles::{
@@ -121,6 +114,11 @@ use co_store::{
 };
 use co_watch::{
     acted::Acted,
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Rounds,
+    },
     approved::Approved,
     authorless::Authorless,
     calls::{
@@ -191,6 +189,7 @@ use co_watch::{
 };
 
 use crate::{
+    appapprovals::Site,
     calls::{
         NoDesigns,
         Other,
@@ -293,28 +292,12 @@ impl Judges for OfTheCompany {
     }
 }
 
-/// GitHub's reviews, none of which a dead run left.
-struct NothingLeft;
+/// The rounds of nobody else's request.
+struct NoRounds;
 
-impl Acting for NothingLeft {
-    fn before(&self, _: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
-        Err(ActError::NoStart)
-    }
-
-    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
-        panic!("{act:?} was started")
-    }
-
-    fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
-        panic!("{act:?} was read")
-    }
-
-    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
-        None
-    }
-
-    fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
-        Ok(Vec::new())
+impl Rounds for NoRounds {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        panic!("the round of {pr} was read")
     }
 }
 
@@ -860,9 +843,21 @@ impl Company {
         )
     }
 
-    fn left_approvals(&self) -> LeftApprovalsDuty<NothingLeft> {
+    fn app_approvals(&self) -> AppApprovals<FakeGitHub, Site, NoRounds> {
+        AppApprovals {
+            staff: self.staff(),
+            settings: settings(StaffLimits::default()),
+            github: Arc::clone(&self.github),
+            acting: Site::default(),
+            rounds: NoRounds,
+            news: ApprovalNews::of(Arc::clone(&self.desk.duties.sends.room)),
+            looked: Default::default(),
+        }
+    }
+
+    fn left_approvals(&self) -> LeftApprovalsDuty<Site> {
         LeftApprovalsDuty {
-            acting: NothingLeft,
+            acting: Site::default(),
             repos: vec![REPO.parse().unwrap()],
             store: Arc::clone(self.desk.store.reading()),
             tried: Vec::new(),
@@ -1015,6 +1010,7 @@ fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
         .hold(Company::unbegun)
         .hold(Company::store_link)
         .hold(Company::run_ends)
+        .hold(Company::app_approvals)
         .hold(Company::left_approvals)
         .hold(Company::weekly)
         .hold(Company::crowded)
