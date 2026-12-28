@@ -185,7 +185,6 @@ fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
         clone: world.path().to_owned(),
         folder: PathBuf::new(),
         commit: None,
-        branch: None,
         tree: None,
         command: ["cargo", "test"].map(str::to_owned).into(),
         lane,
@@ -397,9 +396,45 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
         "acme/yard",
     ];
     let compiler = compiler(world.path(), &left)?;
-    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false, false]);
+    Ok(())
+}
+
+/// Breaks: take a repository whose open requests are not known for out of work; or remove what a request of it left.
+#[test]
+fn what_builds_left_stays_while_the_requests_of_their_repository_are_not_known() -> Outcome
+{
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/7", "acme/yard/8"];
+    let compiler = compiler(world.path(), &left)?;
+    let open = [
+        ("acme/station".parse()?, None),
+        ("acme/yard".parse()?, Some([].into())),
+    ];
+    compiler.keep_only(&open.into());
+    let stands = left.map(|folder| compiler.folder.join(folder).exists());
+    assert_eq!(stands, [true, true, false]);
+    Ok(())
+}
+
+/// Breaks: remove what the build of an open request copies while it does; keep what one left that was cut, or the copy for a
+/// closed request.
+#[test]
+fn a_copy_under_way_stays() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/7.half", "acme/station/8.half"];
+    let compiler = compiler(world.path(), &left)?;
+    let stands = || left.map(|folder| compiler.folder.join(folder).exists());
+    let open = [("acme/station".parse()?, Some([7].into()))].into();
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true, false]);
+    drop(turn);
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [false, false]);
     Ok(())
 }
 
@@ -416,7 +451,7 @@ fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
         return Err("two folders".into());
     };
     fs::set_permissions(first, Permissions::from_mode(0o555))?;
-    compiler.keep_only(&[("acme/station".parse()?, [].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([].into()))].into());
     fs::set_permissions(first, Permissions::from_mode(0o755))?;
     assert!(first.exists(), "nothing in it may be removed");
     assert!(!next.exists());
@@ -464,7 +499,7 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     assert_eq!(made(Place::Main)?, at("main"));
     assert_eq!(made(Place::Request(7))?, at("7"));
     begun()?;
-    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
     let stands = ["main", "7", "building"].map(|name| station.join(name).exists());
     assert_eq!(stands, [true, true, false]);
     // As one leaves it that ends before the folder stands there.
@@ -725,7 +760,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
         Ok(laid.iter().filter(|entry| entry.path().is_file()).count() / 2)
     };
     let station = next.folder.join("acme/station");
-    next.keep_only(&[("acme/yard".parse()?, [].into())].into());
+    next.keep_only(&[("acme/yard".parse()?, Some([].into()))].into());
     assert!(station.join("building").exists());
     // A build of another repository waits for nothing, but ends at once where it is told to.
     fs::create_dir_all(next.folder.join("acme/yard"))?;
@@ -742,7 +777,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     let made = last.index(&"acme/yard".parse()?, at, cut.world.path(), &commit);
     made.map(drop).expect_err("no commit");
     assert_eq!(clippies()?, 1);
-    last.keep_only(&[("acme/yard".parse()?, [].into())].into());
+    last.keep_only(&[("acme/yard".parse()?, Some([].into()))].into());
     assert!(!station.exists());
     Ok(())
 }
@@ -858,7 +893,7 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
             scope.spawn(|| {
                 fs::read(&begun).expect("it began");
                 // A pass meanwhile leaves the folder where it builds.
-                compiler.keep_only(&[(repo.clone(), [8].into())].into());
+                compiler.keep_only(&[(repo.clone(), Some([8].into()))].into());
                 compiler.stop(&repo, 8);
             });
             assert_eq!(made(digit)?, Unmade::Stopped);

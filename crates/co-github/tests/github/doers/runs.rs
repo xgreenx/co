@@ -36,7 +36,7 @@ fn start() -> Act {
         workflow: "roll.yml".parse().expect("a workflow's file"),
         branch: "main".into(),
         head: sha(HEAD),
-        inputs: BTreeMap::from([("network".to_owned(), "testnet".to_owned())]),
+        inputs: BTreeMap::from([("network".to_owned(), "staging".to_owned())]),
     }
 }
 
@@ -52,7 +52,7 @@ fn approve_run() -> Act {
     Act::ApproveRun {
         run: RUN.parse().expect("a run"),
         attempt: 1,
-        environment: "testnet".into(),
+        environment: "staging".into(),
         head: sha(HEAD),
     }
 }
@@ -97,7 +97,7 @@ impl<'a> Rolled<'a> {
             r#"{{"id":{id},"html_url":"https://github.com/acme/site/actions/runs/{id}","path":".github/workflows/roll.yml",
             "head_repository":{{"full_name":"acme/site"}},"head_branch":"main","head_sha":"{head}",
             "event":"workflow_dispatch","status":"{status}","conclusion":{conclusion},"run_attempt":{attempt},
-            "run_started_at":"2026-12-03T08:00:05Z","updated_at":"2026-12-03T08:00:05Z","display_title":"Roll testnet",
+            "run_started_at":"2026-12-03T08:00:05Z","updated_at":"2026-12-03T08:00:05Z","display_title":"Roll staging",
             "triggering_actor":{{"login":"{by}","type":"User"}}}}"#
         )
     }
@@ -139,7 +139,7 @@ fn a_start_follows_the_run_github_names() {
     assert_eq!(seen, runs);
     assert_eq!(
         script.body(3),
-        r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"},"return_run_details":true}"#
+        r#"{"ref":"refs/heads/main","inputs":{"network":"staging"},"return_run_details":true}"#
     );
     assert_eq!(script.writes(), 1);
     let ended =
@@ -263,7 +263,7 @@ fn a_programs_run_is_never_done() {
     else {
         panic!("its inputs can't be seen")
     };
-    assert!(why.contains("Roll testnet"), "{why}");
+    assert!(why.contains("Roll staging"), "{why}");
 }
 
 /// Break: take any later attempt, whoever started it.
@@ -301,12 +301,12 @@ fn another_attempt_is_the_one_after_the_named() {
     ));
 }
 
-/// The approvals a run has, all for `testnet`: by whom, and whether each is a yes.
+/// The approvals a run has, all for `staging`: by whom, and whether each is a yes.
 fn approvals(given: &[(&str, bool)]) -> Answer {
     let given = given.iter().map(|(by, yes)| {
         let state = if *yes { "approved" } else { "rejected" };
         format!(
-            r#"{{"environments":[{{"name":"testnet"}}],"state":"{state}","user":{{"login":"{by}","type":"User"}}}}"#
+            r#"{{"environments":[{{"name":"staging"}}],"state":"{state}","user":{{"login":"{by}","type":"User"}}}}"#
         )
     });
     Answer::ok(format!("[{}]", given.collect::<Vec<_>>().join(",")))
@@ -317,7 +317,7 @@ fn approvals(given: &[(&str, bool)]) -> Answer {
 fn a_run_is_let_on_by_one_new_yes_of_ours() {
     let before = Before {
         approvals: vec![RunApproval {
-            environment: "testnet".into(),
+            environment: "staging".into(),
             by: "ada".into(),
             approved: true,
         }],
@@ -330,7 +330,7 @@ fn a_run_is_let_on_by_one_new_yes_of_ours() {
         company.doers().seen(&approve_run(), &before, None)
     };
     let waits =
-        r#"[{"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#;
+        r#"[{"environment":{"id":31,"name":"staging"},"current_user_can_approve":true}]"#;
     assert!(matches!(
         seen(&[("ada", true), ("ada", true)], "[]"),
         Seen::Done { .. }
@@ -358,8 +358,8 @@ fn a_run_is_let_on_by_one_new_yes_of_ours() {
 #[test]
 fn an_approval_names_its_environment() {
     let waits = Answer::ok(
-        r#"[{"environment":{"id":30,"name":"mainnet"},"current_user_can_approve":true},
-            {"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#,
+        r#"[{"environment":{"id":30,"name":"production"},"current_user_can_approve":true},
+            {"environment":{"id":31,"name":"staging"},"current_user_can_approve":true}]"#,
     );
     let goes_on = Answer::ok(Rolled::by("ada", None).json());
     let (none, given) = (approvals(&[]), approvals(&[(OWNER_LOGIN, true)]));

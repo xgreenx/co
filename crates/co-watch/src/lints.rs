@@ -2,13 +2,13 @@
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
 mod contracts;
+mod looks;
 
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
-    iter,
     path::{
         Path,
         PathBuf,
@@ -46,11 +46,12 @@ use co_github::{
 use co_lints::{
     Edited,
     Find,
+    Gap,
     Lint,
-    LintMode,
     LintRules,
     Linted,
     LintsError,
+    OverTree,
     ReadError,
     Reader,
     Tree,
@@ -78,15 +79,27 @@ use crate::{
         RETRY,
         Tell,
     },
+    offers::OfferNews,
 };
 
-pub use self::contracts::{
-    Contracts,
-    Given,
-    NoClone,
+pub use self::{
+    contracts::{
+        Contracts,
+        Given,
+        NoClone,
+    },
+    looks::{
+        HeadLooks,
+        LintStopsRoute,
+    },
+};
+use looks::{
+    Builds,
+    Said,
 };
 
-/// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
+/// How often the heads of the open requests are compared with those that were read: where nothing new came, that asks
+/// nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
@@ -97,25 +110,8 @@ const NOBODY: &str = "no open task links the request, or it is a stranger's, so 
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
-/// How many files are named that the compiler did not read.
-const NAMED: usize = 5;
-
-/// That the compiler did not read `files`, before the change or after it.
-fn not_read(files: &[String]) -> String {
-    let named: Vec<String> = files
-        .iter()
-        .take(NAMED)
-        .map(|file| format!("`{file}`"))
-        .collect();
-    let more = match files.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    format!(
-        "the compiler's lints say nothing of {}{more}: the compiler does not read it before the change or after it",
-        named.join(", ")
-    )
-}
+/// What is said of a changed file that the compiler did not read, where the change is not why.
+const NOT_READ: &str = "the compiler does not read it before the change or after it";
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -155,6 +151,50 @@ pub trait ByIndex {
         lint: &Lint,
         finds: impl IntoIterator<Item = co_callers::Find>,
     );
+}
+
+/// What no compiler read for them.
+trait MissCompiled {
+    /// Adds that each lint of `rules` that a compiler reads files for missed those among `files`, for `gap`.
+    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap);
+}
+
+impl MissCompiled for Linted {
+    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap) {
+        for lint in rules.compiled() {
+            for file in files.iter().filter(|file| lint.reads_compiled(file)) {
+                self.miss(lint.name(), file, gap.clone());
+            }
+        }
+    }
+}
+
+/// What no reader of texts read for them.
+trait MissText {
+    /// Adds that each lint of `rules` that reads the text of the file at `path` missed it, for `gap`.
+    fn miss_text(&mut self, rules: &LintRules, path: &str, gap: &Gap);
+
+    /// Adds that the lints of `over` did not compare the files at `paths` with the repository, and `why`.
+    fn miss_tree(&mut self, over: &OverTree, paths: &[&str], why: String);
+}
+
+impl MissText for Linted {
+    fn miss_text(&mut self, rules: &LintRules, path: &str, gap: &Gap) {
+        for lint in rules.of_text(path) {
+            self.miss(lint, path, gap.clone());
+        }
+    }
+
+    fn miss_tree(&mut self, over: &OverTree, paths: &[&str], why: String) {
+        let gap = Gap::Tool(format!(
+            "the repository was not compared with the change: {why}"
+        ));
+        for lint in &over.lints {
+            for path in paths.iter().filter(|path| lint.reads_text(path)) {
+                self.miss(lint.clone(), path, gap.clone());
+            }
+        }
+    }
 }
 
 impl ByIndex for Linted {
@@ -214,8 +254,8 @@ impl Linter {
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
-    /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index, or
-    /// has none and is not built, holds nothing up. A change of files that no compiler reads brings nothing.
+    /// indexes on `shelf` tell. While its head waits for its build they have not looked. A change of files that no compiler
+    /// reads brings nothing.
     pub fn by_compiler(
         (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
         asked: &Asked<'_>,
@@ -226,66 +266,59 @@ impl Linter {
         if !rules.compiled().any(reads) {
             return;
         }
-        let brought = match shelf.brings(asked, touched, &System::default()) {
-            Ok(Brought::NotYet(None)) if built == HeadBuild::Never => {
-                Ok(Brought::Never(NOBODY.to_owned()))
-            }
-            brought => brought,
-        };
-        let finds = match brought {
-            Ok(Brought::Looked { finds, unread }) => {
-                if !unread.is_empty() {
-                    linted.unread.push(not_read(&unread));
-                }
-                finds
-            }
-            Ok(Brought::NotYet(why)) => {
-                // One of them may have looked at the files of another language.
+        let gap = match shelf.brings(asked, touched, &System::default()) {
+            Ok(Brought::Looked {
+                finds,
+                unread,
+                fault,
+            }) => {
                 for lint in rules.compiled() {
-                    linted.read.remove(lint.name);
+                    let own = finds.iter().filter(|find| find.lint == lint.name);
+                    linted.by_index(lint, own.cloned());
                 }
-                linted.waits = true;
-                let refuses = |lint: &Lint| {
-                    rules.mode(lint.name) == LintMode::Refuse && reads(lint)
+                let unread: BTreeSet<&str> = unread.iter().map(String::as_str).collect();
+                let (files, gap) = match fault {
+                    // What a change breaks may stand in a file that it leaves alone.
+                    Some(why) if unread.is_empty() => (touched, Gap::Author(why)),
+                    Some(why) => (&unread, Gap::Author(why)),
+                    None => (&unread, Gap::Tool(NOT_READ.to_owned())),
                 };
-                linted.unbuilt = why.is_none() && rules.compiled().any(refuses);
-                linted.unread.push(why.map_or_else(
-                    || {
-                        (if built == HeadBuild::Last {
-                            LAST
-                        } else {
-                            NOT_YET
-                        })
-                        .to_owned()
-                    },
-                    |why| format!("the compiler's lints have not looked yet: {why}"),
-                ));
-                return;
+                return linted.miss_compiled(rules, files, &gap);
             }
-            Ok(Brought::Never(why)) => {
+            Ok(Brought::Nothing) => {
                 for lint in rules.compiled() {
-                    linted.over_change(lint, iter::empty());
+                    linted.by_index(lint, []);
                 }
-                linted
-                    .unread
-                    .push(format!("the compiler's lints did not look: {why}"));
                 return;
             }
-            Err(error) => {
-                linted.unread.push(format!("the compiler's lints: {error}"));
-                return;
+            Ok(Brought::NotYet) => match built {
+                HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
+                HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
+                HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
+            },
+            Ok(Brought::Again(why)) => {
+                let why = format!("the compiler's lints did not look: {why}");
+                match built {
+                    HeadBuild::Soon | HeadBuild::Last => Gap::NotYet(why),
+                    HeadBuild::Never => Gap::Tool(why),
+                }
             }
+            Ok(Brought::Not {
+                why,
+                by_change: true,
+            }) => Gap::Author(why),
+            Ok(Brought::Not { why, .. }) => {
+                Gap::Tool(format!("the compiler's lints did not look: {why}"))
+            }
+            Err(error) => Gap::Tool(format!("the compiler's lints: {error}")),
         };
-        for lint in rules.compiled() {
-            let own = finds.iter().filter(|find| find.lint == lint.name);
-            linted.by_index(lint, own.cloned());
-        }
+        linted.miss_compiled(rules, touched, &gap);
     }
 
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
     /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
-    /// repository are read where a lint runs that compares the change with them. A lint whose repository is too large, or whose
-    /// comparison runs past its time, counts as one that looked: no approve waits for it, and nobody hears it again at the next ask of the same head.
+    /// repository are read where a lint runs that compares the change with them. A change or a repository that is too large,
+    /// or whose comparison fails, is a gap at each file that a lint was due at.
     pub fn read<'p>(
         (rules, reader): (&LintRules, &Reader),
         clone: &Path,
@@ -307,9 +340,12 @@ impl Linter {
         let total: u64 = stood.values().chain(stands.values()).sum();
         if total > MOST {
             let mut linted = Linted::default();
-            linted.unread.push(format!(
+            let why = format!(
                 "the change was not read: its files have {total} bytes, and at most {MOST} are read"
-            ));
+            );
+            for (_, path) in &sides {
+                linted.miss_text(rules, path, &Gap::Tool(why.clone()));
+            }
             return Ok(linted);
         }
         let is_long = |size: Option<&u64>| size.is_some_and(|size| *size > Tree::LONGEST);
@@ -327,11 +363,12 @@ impl Linter {
             })
             .collect();
         let mut linted = reader.added(&edited, rules.by_text())?.linted();
-        linted.unread.extend(long.iter().map(|(_, path)| {
-            format!("{path} was not read: it has over {} bytes", Tree::LONGEST)
-        }));
-        let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
-        let over_tree = rules.over_tree(&paths);
+        let too_long = Gap::Tool(format!("it has over {} bytes", Tree::LONGEST));
+        for (_, path) in &long {
+            linted.miss_text(rules, path, &too_long);
+        }
+        let paths_changed: Vec<&str> = edited.iter().map(|file| file.path).collect();
+        let over_tree = rules.over_tree(&paths_changed);
         if over_tree.lints.is_empty() {
             return Ok(linted);
         }
@@ -345,26 +382,22 @@ impl Linter {
         sizes.retain(|_, size| *size <= Tree::LONGEST);
         let total: u64 = sizes.values().sum();
         if total > MOST {
-            linted.unread.push(format!(
-                "the repository was not compared with the change: its code has {total} bytes, and at most {MOST} are read"
-            ));
-            linted.read.extend(over_tree.lints);
+            linted.miss_tree(
+                &over_tree,
+                &paths_changed,
+                format!("its code has {total} bytes, and at most {MOST} are read"),
+            );
             return Ok(linted);
         }
         let tree = files(head).texts(sizes.into_keys())?;
         match reader.over_tree(&over_tree, &edited, tree) {
             Ok(finds) => {
                 linted.finds.extend(finds);
-                linted.read.extend(over_tree.lints);
-            }
-            Err(why) => {
-                if matches!(why, ReadError::Run(RunError::Timeout { .. })) {
-                    linted.read.extend(over_tree.lints);
+                for lint in over_tree.lints {
+                    linted.looks.entry(lint).or_default();
                 }
-                let why =
-                    format!("the repository was not compared with the change: {why}");
-                linted.unread.push(why);
             }
+            Err(why) => linted.miss_tree(&over_tree, &paths_changed, why.to_string()),
         }
         Ok(linted)
     }
@@ -450,7 +483,8 @@ impl Serves for LintsServed {
     }
 }
 
-/// The duty: the author of a request that is ready hears what a later push adds that the lints refuse.
+/// The duty: it keeps what the lints say of the last commit of each request that is ready, by which that merges or not, and
+/// its author hears what a later push adds that they refuse.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -460,13 +494,44 @@ pub struct Lints<G> {
     pub reviewed: Arc<dyn Reviewed>,
     /// The tasks, which name the authors.
     pub staff: Arc<KeptStaff>,
-    /// Whether a head stayed unread at the last pass.
-    pub unread: bool,
+    /// Keeps what they say, for the merge of a request.
+    pub looks: HeadLooks,
+    /// Hears where that lets a request merge.
+    pub merges: OfferNews,
+    /// Whether the last pass could not read a head.
+    pub again: bool,
 }
 
-/// The head at which each open request was read last, by its link.
+/// The last commit of each open request of which its author heard all that the lints refuse, by its link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintsTold(pub BTreeMap<String, Sha>);
+
+impl<G> Lints<G> {
+    /// Those of `open` to look at `now`, each with the builds there are of it. One whose builds do not read is tried at the
+    /// next pass.
+    fn due(
+        &mut self,
+        open: Vec<UnderReview>,
+        now: Timestamp,
+    ) -> Vec<(UnderReview, Builds)> {
+        let mut due = Vec::new();
+        for request in open {
+            let shelf = Shelf::of(&self.linter.state, &request.pr.repo);
+            match Builds::of(&shelf, &request.head) {
+                Ok(builds) if self.looks.is_due(&request, &builds, now) => {
+                    due.push((request, builds));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(pr = %request.pr, %error, "lints: the builds of the head do not read");
+                    self.looks.failed(&request.pr, &error);
+                    self.again = true;
+                }
+            }
+        }
+        due
+    }
+}
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     const NAME: &'static str = "lints";
@@ -476,46 +541,54 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     type Error = PassError;
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.unread.then(|| now + RETRY)
+        self.again.then(|| now + RETRY)
     }
 
-    /// A head that can't be read keeps none of the others back, and is read at a later pass. A stranger's is not read, as
-    /// for [`LintAsk::of`].
+    /// A head that can't be read keeps none of the others back, and is read at a later pass, as is one of which they did not
+    /// read all, once that may have changed. A repository whose requests are not known yet keeps none of the others back
+    /// either: its own wait. A stranger's is not read, as for [`LintAsk::of`].
     fn pass(
         &mut self,
         told: &mut LintsTold,
-        _: Timestamp,
+        now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
-        self.unread = false;
+        self.again = false;
         let repos = self.reviewed.repositories();
-        let known: Option<Vec<Vec<UnderReview>>> = repos
-            .iter()
-            .map(|repo| self.reviewed.under_review(repo))
-            .collect();
-        let Some(open) = known.filter(|_| !repos.is_empty()) else {
+        if repos.is_empty() {
             return Ok(Vec::new());
-        };
-        let mut due: Vec<UnderReview> = open
-            .into_iter()
-            .flatten()
-            .filter(|request| request.ours && !request.draft)
-            .collect();
+        }
+        let mut open = Vec::new();
+        let mut unknown = BTreeSet::new();
+        for repo in &repos {
+            match self.reviewed.under_review(repo) {
+                Some(requests) => open.extend(requests),
+                None => {
+                    unknown.insert(repo.clone());
+                }
+            }
+        }
+        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
+        self.looks.keep_only(repos, &open, &rules);
+        let mut due = open;
+        due.retain(|request| request.ours && !request.draft);
         let links: Vec<String> =
             due.iter().map(|request| request.pr.to_string()).collect();
-        told.0.retain(|link, _| links.contains(link));
-        due.retain(|request| told.0.get(&request.pr.to_string()) != Some(&request.head));
+        told.0.retain(|link, _| {
+            let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
+            links.contains(link) || link.parse().is_ok_and(of_unknown)
+        });
+        let due = self.due(due, now);
         if due.is_empty() {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> =
-            due.iter().map(|request| request.pr.clone()).collect();
+            due.iter().map(|(request, _)| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
-        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         let authors = self.staff.authors()?;
         let mut tells = Vec::new();
-        for request in due {
+        for (request, builds) in due {
             let Some(tips) = tips.get(&request.pr) else {
-                self.unread = true;
+                self.again = true;
                 continue;
             };
             let linted = self.linter.linted(
@@ -524,28 +597,39 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 HeadBuild::Soon,
             );
             let linted = match linted {
-                Ok(linted) if !linted.waits => linted,
-                Ok(_) => {
-                    self.unread = true;
-                    continue;
-                }
+                Ok(linted) => linted,
                 Err(error) => {
                     tracing::warn!(pr = %request.pr, %error, "lints: the head was not read");
-                    self.unread = true;
+                    self.looks.failed(&request.pr, &error);
+                    self.again = true;
                     continue;
                 }
             };
-            if let Some(refused) = linted.refused(&rules) {
+            let link = request.pr.to_string();
+            let refused = linted.refused(&rules);
+            let is_told = told.0.get(&link) == Some(&request.head);
+            // One message says all of a commit: it waits for the first build, but for no other try of one that failed.
+            let is_whole = !linted.waits(&rules) || builds.are_tried_again();
+            if let Some(refused) = refused.filter(|_| is_whole && !is_told) {
                 let text = format!(
-                    "**{} has places that the lints refuse**, at {}:\n{refused}",
-                    request.pr, request.head
+                    "**{link} has places that the lints refuse**, at {}:\n{refused}",
+                    request.head
                 );
                 let author = authors.get(&request.pr);
                 tells.extend(
                     author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
                 );
+                told.0.insert(link, request.head.clone());
             }
-            told.0.insert(request.pr.to_string(), request.head);
+            let said = Said {
+                rules: rules.clone(),
+                builds,
+                at: now,
+                linted,
+            };
+            if self.looks.look(&request, said) {
+                self.merges.moved(&request.pr);
+            }
         }
         Ok(tells)
     }

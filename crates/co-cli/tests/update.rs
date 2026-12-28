@@ -3005,8 +3005,9 @@ fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
     );
 }
 
-/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
-/// switches, and a guard is off without a word.
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows; keep silent of a switch that the file leaves
+/// out, one in a table that is there too, and a guard is off without a word; name one that such a table says;
+/// or read a file that need not be there.
 #[test]
 fn a_slip_in_a_switch_is_told() {
     let sample = Sample::copied();
@@ -3022,14 +3023,19 @@ fn a_slip_in_a_switch_is_told() {
         (Setting::Shell, "closed = false", "close = true", "closed"),
     ];
     for (setting, line, slip, switch) in slips {
-        assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
+        let mut left_out = unsaid(setting);
+        assert!(!left_out.iter().any(|key| key == switch), "{setting}");
         let file = sample.0.path().join(setting.file());
         let said = fs::read_to_string(&file).expect("the file");
         assert!(said.contains(line), "{setting}");
 
         fs::write(&file, said.replacen(line, "", 1)).expect("the file");
         assert!(sample.reads(setting), "{setting} may leave it out");
-        assert_eq!(unsaid(setting), [switch]);
+        left_out.push(switch.to_owned());
+        left_out.sort_unstable();
+        let mut now = unsaid(setting);
+        now.sort_unstable();
+        assert_eq!(now, left_out);
 
         fs::write(&file, said.replacen(line, slip, 1)).expect("the file");
         let why = setting.read(&build).expect_err("a slip").to_string();
@@ -3045,6 +3051,14 @@ fn a_slip_in_a_switch_is_told() {
     )
     .expect("the file");
     assert!(!sample.reads(Setting::Routing), "a question's slip");
+
+    assert_eq!(unsaid(Setting::Page), ["site.sign_in.providers"]);
+    let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
+    fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
+    assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
+
+    fs::remove_file(sample.0.path().join(Setting::SecondLook.file())).expect("the file");
+    assert_eq!(unsaid(Setting::SecondLook), Vec::<String>::new());
 }
 
 /// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program

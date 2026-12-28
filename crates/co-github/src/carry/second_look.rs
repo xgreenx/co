@@ -10,8 +10,10 @@ use co_core::{
     ConfigError,
     Globs,
     PathRule,
+    Positions,
     Repo,
     Routing,
+    Switches,
 };
 use serde::Deserialize;
 
@@ -140,6 +142,23 @@ impl Default for SecondLook {
             only_read_by: Vec::new(),
             always_read_by: Vec::new(),
         }
+    }
+}
+
+impl Switches for SecondLook {
+    fn switches(&self) -> Positions {
+        let SecondLook {
+            enforce_reviews,
+            only_read_by,
+            all_read: _,
+            always_read_by: _,
+        } = self;
+        [
+            ("enforce_reviews", *enforce_reviews),
+            ("only_read_by", !only_read_by.is_empty()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
     }
 }
 

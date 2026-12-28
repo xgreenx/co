@@ -7,6 +7,7 @@ use crate::{
         Reads,
         StandsFor,
     },
+    manifests::Manifests,
     ran::Ran,
     texts::{
         Files,
@@ -40,6 +41,13 @@ const HOME: &str = "CARGO_MANIFEST_DIR";
 const HOME_IN_A_PATH: &str = "$CARGO_MANIFEST_DIR/";
 /// The type by which code reads the manifests of the whole workspace, and by them each package.
 const WORKSPACE: &str = "MetadataCommand";
+/// The command by which a test has cargo read the manifests of the whole workspace, and what names cargo beside it.
+const METADATA: &str = "metadata";
+const CARGO: &str = "cargo";
+/// The word by which a command starts an example.
+const EXAMPLE: &str = "--example";
+/// The folder of a package's examples.
+pub(crate) const EXAMPLES: &str = "examples";
 /// What a build script prints before a path to be built again for: it is built again for nothing else then.
 const BUILT_FOR: &str = "rerun-if-changed=";
 /// The file of a package's build script.
@@ -102,6 +110,9 @@ pub struct Affected {
     /// The tests that the compiler left out where the index was made, by file and name: whether one is affected is not
     /// known.
     pub left_out: Vec<(String, String)>,
+    /// The files that it changes and that are neither built nor named by any code: a test that puts the path of one together
+    /// as it runs is not known.
+    pub unread: Vec<String>,
 }
 
 /// Which tests a change can affect.
@@ -169,6 +180,9 @@ trait Leads {
 
     /// Whether it names anything, but for the folders that it leads through.
     fn is_named(&self) -> bool;
+
+    /// What stands behind a folder that the code puts in at its start, as in `{}/../texts`, where it leads up further on.
+    fn behind_home(&self) -> Option<&str>;
 }
 
 impl Leads for str {
@@ -178,6 +192,11 @@ impl Leads for str {
 
     fn is_named(&self) -> bool {
         self.split('/').any(|part| !["", ".", ".."].contains(&part))
+    }
+
+    fn behind_home(&self) -> Option<&str> {
+        let (_, behind) = self.strip_prefix('{')?.split_once("}/")?;
+        behind.contains("..").then_some(behind)
     }
 }
 
@@ -270,17 +289,45 @@ impl<'l> Paths<'l> {
                 code: true,
             }));
         }
+        let names_cargo = || lines.iter().any(|line| line.to_lowercase().contains(CARGO));
         // Between two quotes stands a text.
         let texts = lines
             .iter()
             .flat_map(|line| line.split('"').skip(1).step_by(2))
             .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text))
             .map(|text| text.split_once(BUILT_FOR).map_or(text, |(_, path)| path));
+        let behind_home = |text| Leads::behind_home(text).filter(|_| finds_home);
+        let texts = texts
+            .flat_map(|text| [Some(text), behind_home(text)])
+            .flatten();
         let mut stays = true;
         for text in texts {
+            if for_tests && text == METADATA && names_cargo() {
+                let all = Manifests::files(self.links).into_iter();
+                read.extend(all.map(|path| Reads { path, code: false }));
+            }
+            if text.contains(EXAMPLE) {
+                let packages = self.links.packages.keys();
+                let all = packages.filter_map(|folder| Ids::led(folder, EXAMPLES));
+                read.extend(all.map(|path| Reads { path, code: true }));
+            }
+            let is_path = text.contains(['/', '.']);
+            let text = match text.split_once('{') {
+                // It leads up from what the code puts in, so nobody knows where to.
+                Some((_, rest)) if rest.contains("..") => text,
+                Some((before, _)) if before.contains('/') => {
+                    // The code puts the rest in as it runs: any file below the folder may be meant.
+                    before.rsplit_once('/').map_or(before, |(folder, _)| folder)
+                }
+                Some(_) => {
+                    let (_, behind) = text.rsplit_once('}').unwrap_or_default();
+                    behind.strip_prefix('/').unwrap_or(text)
+                }
+                None => text,
+            };
             let out = text.leads() || finds_home && text.contains("..");
             stays &= !out;
-            if !out && !(text.is_named() && (for_tests || text.contains(['/', '.']))) {
+            if !out && !(text.is_named() && (for_tests || is_path)) {
                 continue;
             }
             let led = folders.iter().filter_map(|from| Ids::led(from, text));

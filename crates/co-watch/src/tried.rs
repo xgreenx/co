@@ -67,7 +67,7 @@ const PATIENCE: SignedDuration = SignedDuration::from_hours(1);
 /// A thing a duty tried at its last turn, such as the read of a cluster, and what came of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tried {
-    /// What it is, as a message names it: `the alerts of mainnet`.
+    /// What it is, as a message names it: `the alerts of production`.
     pub what: String,
     /// The address that hears of it.
     pub to: String,

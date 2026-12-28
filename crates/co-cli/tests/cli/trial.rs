@@ -175,6 +175,18 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     assert!(!command("another").status.success());
 }
 
+/// Break: leave open which feature the trial's row builds, and no version passes in a company that asks about it.
+#[test]
+fn a_company_that_asks_for_the_feature_of_a_row_tries_a_version() {
+    let tried = Tried::open();
+    let settings = tried.company.at("build/questions.toml");
+    let asks = "\n[points]\nbefore = \"Do you build it as the owner asked?\"\n[points.question]\nname = \"as-asked\"\n\
+                text = \"Is it built as the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    let held = fs::read_to_string(&settings).expect("its settings");
+    fs::write(&settings, held + asks).expect("its settings");
+    assert_eq!(tried.run(), Ok(()));
+}
+
 /// Break: open the trial's request on origin's main, which nothing here has.
 #[test]
 fn a_company_without_a_remote_tries_a_version() {

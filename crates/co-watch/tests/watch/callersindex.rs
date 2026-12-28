@@ -152,7 +152,9 @@ struct Given {
     /// The stranger's request whose build is to stop.
     stops: Option<u64>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
-    kept: Option<BTreeMap<Repo, BTreeSet<u64>>>,
+    kept: Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>,
+    /// The same, as it was when each build began.
+    kept_at: Vec<Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>>,
 }
 
 impl Noted {
@@ -193,6 +195,8 @@ impl Compiles for Noted {
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
+        let kept = given.kept.clone();
+        given.kept_at.push(kept);
         self.1.notify_all();
         if given.dies || given.dies_at.as_ref() == Some(commit) {
             drop(given);
@@ -226,7 +230,7 @@ impl Compiles for Noted {
         self.set(|given| given.stops = Some(number));
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
         self.set(|given| given.kept = Some(open.clone()));
     }
 }
@@ -379,7 +383,6 @@ impl Desk {
             clone: PathBuf::from("/work/clone"),
             folder: PathBuf::new(),
             commit: None,
-            branch: None,
             tree: None,
             command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Away,
@@ -720,7 +723,41 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     assert_eq!(kept(), None);
     duty.reviewed = known;
     duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
-    assert_eq!(kept(), Some([(desk.repo.clone(), [7].into())].into()));
+    assert_eq!(kept(), Some([(desk.repo.clone(), Some([7].into()))].into()));
+}
+
+/// The requests of `o/r` are read, and those of `o/unread` not.
+struct UnreadBeside(Open);
+
+impl Reviewed for UnreadBeside {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        let mut repos = self.0.repositories();
+        repos.insert("o/unread".parse().expect("a repository"));
+        repos
+    }
+
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let read = self.0.repositories().contains(repo);
+        read.then(|| self.0.under_review(repo)).flatten()
+    }
+}
+
+/// Breaks: keep what the closed requests of every repository left while those of one are not known; or take that one for out
+/// of work.
+#[test]
+fn a_repository_whose_requests_are_not_known_keeps_no_other_s_builds() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(UnreadBeside(Open(vec![desk.request(&head)])));
+    // The other one's main branch is at no repository.
+    let _ = duty.pass(&mut KeepsNothing, Desk::at(0));
+    let kept = desk.compiler.0.lock().expect("it").kept.clone();
+    let unread = "o/unread".parse().expect("a repository");
+    let known = (desk.repo, Some([7].into()));
+    assert_eq!(kept, Some([known, (unread, None)].into()));
 }
 
 /// Breaks: try a commit again that itself gives none, a day later too; leave it alone after a cause that may pass, or try it
@@ -1940,6 +1977,57 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_main_branch() {
     let [first, second] = &two.mains;
     let made = [first, &comes.head, second].map(|commit| commit.to_string());
     assert_eq!(commits, made);
+}
+
+/// The requests `open`, of which the last ends once the first build has begun.
+struct Ends {
+    open: Vec<UnderReview>,
+    compiler: Noted,
+}
+
+impl Ends {
+    fn now(&self) -> Open {
+        let mut open = self.open.clone();
+        if !self.compiler.asked().is_empty() {
+            open.pop();
+        }
+        Open(open)
+    }
+}
+
+impl Reviewed for Ends {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        self.now().repositories()
+    }
+
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        self.now().under_review(repo)
+    }
+}
+
+/// Break: let what the builds of an ended request left go at the start of a pass alone, which lasts while new heads come.
+#[test]
+fn what_a_request_left_that_ends_during_a_build_goes_before_the_next_one() {
+    let two = Two::new();
+    let ended = UnderReview {
+        pr: "https://github.com/p/q/pull/8".parse().expect("a request"),
+        ours: false,
+        ..two.ours.clone()
+    };
+    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Ends {
+        open: vec![two.draft.clone(), two.ours.clone(), ended],
+        compiler: two.desk.compiler.clone(),
+    });
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let given = two.desk.compiler.0.lock().expect("it");
+    let open = given.kept_at.iter().map(|kept| {
+        let open = kept.as_ref()?.get(&two.ours.pr.repo)?.as_ref()?;
+        Some(open.iter().copied().collect::<Vec<_>>())
+    });
+    // Its main branch and its head are one build, and the main branch of the other the next.
+    let expected = [vec![7, 8], vec![7, 8], vec![7]].map(Some);
+    assert_eq!(open.collect::<Vec<_>>(), expected);
 }
 
 /// Breaks: begin after a restart with the build that it cut; or forget the order while the requests are not known yet.

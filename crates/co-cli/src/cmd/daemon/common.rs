@@ -107,7 +107,6 @@ use co_watch::{
     standings::OpenRequests,
     train::TrainNews,
     unnamed::StoreScreens,
-    versions::Versions,
     waiting::Waiting,
 };
 
@@ -167,8 +166,6 @@ pub struct Common<'d> {
     pub written: Arc<Written>,
     /// The decisions, as the page reads them.
     pub ledger: Arc<KeptLedger>,
-    /// The pinned versions.
-    pub versions: Arc<Versions<Gh>>,
     /// Who wrote to whom, as the page shows it.
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
@@ -283,12 +280,6 @@ impl<'d> Common<'d> {
             daemon.settings.clone(),
             clock.clone(),
         );
-        let versions = Versions::of(
-            Build::at(daemon.main.join(BUILD)),
-            github.clone(),
-            screens.clone(),
-            clock.clone(),
-        );
         let carried = Carried {
             room: Arc::clone(&room),
             staff: staff.clone(),
@@ -370,7 +361,6 @@ impl<'d> Common<'d> {
                 Arc::clone(&standings),
             )),
             program: built.transpose()?,
-            versions: Arc::new(versions),
             carried: Arc::new(carried),
             standings,
             ripe: Arc::default(),

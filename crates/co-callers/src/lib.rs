@@ -32,8 +32,10 @@ mod links;
 mod lints;
 mod loaded;
 mod making;
+mod manifests;
 mod names;
 mod opened;
+mod own_tests;
 mod page;
 mod parts;
 mod picks;
@@ -90,6 +92,10 @@ pub use opened::{
     NoFolder,
     Opened,
     Started,
+};
+pub use own_tests::{
+    OwnTests,
+    OwnTestsError,
 };
 pub use ran::{
     RECORD,

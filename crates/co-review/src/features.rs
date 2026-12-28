@@ -15,6 +15,7 @@ use co_store::{
     Plan,
     spec::{
         Building,
+        SERVES_NONE,
         Spec,
     },
     store::Write,
@@ -63,7 +64,7 @@ impl Company<'_> {
         Ok((!unknown.is_empty()).then(|| {
             Refusal::new(format!(
                 "a row serves a feature that no spec.md has: {}. Name one that stands, write a new one first \
-                 with `co plan {} spec.md`, or `–` for a row that serves none.",
+                 with `co plan {} spec.md`, or `{SERVES_NONE}` for a row that serves none.",
                 unknown.join(", "),
                 rewrite.task_id
             ))

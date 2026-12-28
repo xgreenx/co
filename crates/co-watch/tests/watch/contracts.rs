@@ -153,10 +153,10 @@ impl Case {
         let given = self.given(&self.clone, base, head, "");
         let given = given.expect("a clone that holds it");
         let Given {
-            linted, switched, ..
+            unread, switched, ..
         } = given.expect("it touches a contract");
-        assert_eq!(switched.is_empty(), !linted.unread.is_empty());
-        linted.unread.into_iter().next()
+        assert_eq!(switched.is_empty(), unread.is_some());
+        unread
     }
 }
 
@@ -198,14 +198,13 @@ fn the_guards_of_a_change_are_read_in_a_clone_that_holds_it() {
         if let Some(lints) = lints {
             case.keep(&start, lints);
         }
-        let why = format!("the guards of the contracts: {why}");
-        assert_eq!(case.unread(&base, &head), Some(why));
+        assert_eq!(case.unread(&base, &head), Some(why.to_string()));
     }
     case.keep(&start, r#","contracts":{"read":["End.sol"],"places":[]}"#);
     let given = case.given(below, &base, &head, "");
     let given = given.expect("a clone that holds it").expect("it is read");
     let clone = case.clone.canonicalize().expect("its folder");
-    assert_eq!((given.clone, given.linted.unread.len()), (clone, 0));
+    assert_eq!((given.clone, given.unread), (clone, None));
     let [project] = &given.switched[..] else {
         panic!("one project: {:?}", given.switched)
     };
@@ -228,18 +227,7 @@ fn the_guards_of_a_change_are_read_in_a_clone_that_holds_it() {
 
     let elsewhere: Sha = "1".repeat(40).parse().expect("a commit");
     for (folder, base) in [(home, &base), (below.as_path(), &elsewhere)] {
-        let away = || {
-            let given = case.given(folder, base, &head, "");
-            given.expect_err("no clone holds it")
-        };
-        let unread = |file: &str| away().linted(&[file.to_owned()]).unread;
-        assert_eq!(
-            unread("End.sol"),
-            [
-                "the guards of the contracts: this folder is in no clone that holds the change's commits: ask from one that does"
-            ]
-        );
-        assert_eq!(unread("notes.md"), [""; 0]);
+        assert!(matches!(case.given(folder, base, &head, ""), Err(NoClone)));
     }
 }
 
@@ -321,8 +309,6 @@ fn a_git_that_fails_is_no_clone_without_the_commits() {
     let head = case.commit("End.sol", END, None);
     let given = case.given_by(&Ended, &case.clone, (&main, &head), "");
     let given = given.expect("the clone holds it").expect("what failed");
-    let [why] = given.linted.unread.as_slice() else {
-        panic!("one reason: {:?}", given.linted.unread);
-    };
+    let why = given.unread.expect("a reason");
     assert!(why.contains("git exited"), "{why}");
 }

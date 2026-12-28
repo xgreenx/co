@@ -567,7 +567,7 @@ impl Program {
         Ok(program)
     }
 
-    fn lock(&self) -> Outcome {
+    pub(crate) fn lock(&self) -> Outcome {
         self.lock_in("")
     }
 

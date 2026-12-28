@@ -100,7 +100,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-2.gz";
+const TESTS: &str = ".tests-3.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
@@ -195,6 +195,11 @@ impl Note {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
     }
 
+    /// Whether it was not read for something that may pass, and another try comes.
+    pub fn is_tried_again(&self) -> bool {
+        matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
+    }
+
     /// Whether it was not read, as the head of a request that touches no code.
     fn is_untouched(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
@@ -240,11 +245,23 @@ pub enum Brought {
         finds: Vec<Find>,
         /// The changed files that the compiler did not read, before the change or after it.
         unread: Vec<String>,
+        /// What the change itself keeps the compiler from reading, with why.
+        fault: Option<String>,
     },
-    /// The head or its base waits for its build: why, where one failed.
-    NotYet(Option<String>),
-    /// The head has no index or nothing to compare it with: why, in one sentence.
-    Never(String),
+    /// The head or its base waits for its first build.
+    NotYet,
+    /// The build of the head or of its base failed for something that may pass, and is tried again: why and when, in one
+    /// sentence.
+    Again(String),
+    /// The commits hold no code of theirs, or the change touches none.
+    Nothing,
+    /// The head has no index or nothing to compare it with, and no other try gives one.
+    Not {
+        /// Why, in one sentence.
+        why: String,
+        /// Whether the change itself is why.
+        by_change: bool,
+    },
 }
 
 /// The file of a reading, in the order in which they were written.
@@ -678,32 +695,38 @@ impl Shelf {
         touched: &BTreeSet<&str>,
         runner: &dyn CommandRunner,
     ) -> Result<Brought, ShelfError> {
-        let waits = |note: Note| match note.reading {
-            Reading::None(why @ NoIndex::NotNow { .. }) => Some(why.into_why()),
-            _ => None,
+        let not = |why: String| Brought::Not {
+            why,
+            by_change: false,
         };
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(head) = shelf.read(&asked.head)? else {
-            return Ok(match self.note(&asked.head)?.map(|note| note.reading) {
-                Some(Reading::None(NoIndex::Never(why))) => {
-                    Brought::Never(why.to_string())
+            let reading = self.note(&asked.head)?.map(|note| note.reading);
+            let why = match reading {
+                Some(Reading::Index { .. }) => return Ok(Brought::NotYet),
+                Some(Reading::None(why @ NoIndex::NotNow { .. })) => {
+                    return Ok(Brought::Again(why.into_why().to_string()));
                 }
-                Some(Reading::None(why)) => {
-                    Brought::NotYet(Some(why.into_why().to_string()))
-                }
-                Some(Reading::Index { .. }) => Brought::NotYet(None),
-                None => self
-                    .why(&asked.head)?
-                    .map_or(Brought::NotYet(None), |why| Brought::Never(why.to_string())),
+                Some(Reading::None(NoIndex::Never(why))) => Some(why),
+                None => self.why(&asked.head)?,
+            };
+            return Ok(match why {
+                None => Brought::NotYet,
+                Some(Why::NoCode | Why::Untouched) => Brought::Nothing,
+                Some(Why::Hindered(why)) => Brought::Not {
+                    why,
+                    by_change: self.fault(&asked.head)?.is_some(),
+                },
             });
         };
         let bases = shelf.bases();
         let base = match bases.read(&asked.base)? {
             None => {
-                if let Some(why) = bases.note(&asked.base)?.and_then(waits) {
-                    return Ok(Brought::NotYet(Some(format!(
-                        "the commit where the branch began: {why}"
-                    ))));
+                let why = bases.note(&asked.base)?.map(|note| note.reading);
+                if let Some(Reading::None(why @ NoIndex::NotNow { .. })) = why {
+                    let why = why.into_why();
+                    let why = format!("the commit where the branch began: {why}");
+                    return Ok(Brought::Again(why));
                 }
                 bases.before(asked, runner)?
             }
@@ -712,8 +735,8 @@ impl Shelf {
         let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
         let Some((mut finds, base)) = brought else {
             return Ok(match shelf.is_own() {
-                true => Brought::Never(NO_BASE.to_owned()),
-                false => Brought::NotYet(None),
+                true => not(NO_BASE.to_owned()),
+                false => Brought::NotYet,
             });
         };
         // An older base has the calls that others took out since.
@@ -728,6 +751,32 @@ impl Shelf {
         Ok(Brought::Looked {
             finds,
             unread: unread.into_iter().collect(),
+            fault: self.fault(&asked.head)?,
+        })
+    }
+
+    /// What of `head`, that of a request, can't be read by the fault of its change; none where that is not known, or where the
+    /// commit that it began from can't be read either.
+    pub fn fault(&self, head: &Sha) -> Result<Option<String>, ShelfError> {
+        let Some(head) = self.note(head)? else {
+            return Ok(None);
+        };
+        let base = head.base.as_ref().map(|base| self.bases().note(base));
+        let base = base.transpose()?.flatten().map(|base| base.reading);
+        let Some(Reading::Index { unread: before }) = base else {
+            return Ok(None);
+        };
+        Ok(match head.reading {
+            Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
+            Reading::None(_) => None,
+            Reading::Index { unread } => {
+                let new: Vec<String> = unread
+                    .into_iter()
+                    .filter(|(part, _)| !before.contains_key(part))
+                    .map(|(part, why)| format!("- {part}: {why}"))
+                    .collect();
+                (!new.is_empty()).then(|| new.join("\n"))
+            }
         })
     }
 

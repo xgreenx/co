@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    mem,
     path::PathBuf,
     sync::{
         Arc,
@@ -27,6 +28,7 @@ use co_core::{
     Build,
     Done,
     PrState,
+    PullRequestRef,
     Repo,
     RunError,
     Sha,
@@ -53,12 +55,16 @@ use co_github::{
 };
 use co_lints::{
     Answers,
+    Gap,
     LintRules,
     Linted,
     Reader,
     Sides,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    msg::self_merge::Standing,
+};
 use co_watch::{
     callersindex::{
         Reviewed,
@@ -69,16 +75,21 @@ use co_watch::{
         Tell,
     },
     lints::{
+        HeadLooks,
         LintAsk,
         Linter,
         Lints,
         LintsServed,
         LintsTold,
     },
+    offers::OfferNews,
 };
 use jiff::Timestamp;
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    selfmerge,
+};
 
 /// Reads the files in this process, as a process of a [`Reader`] does in its own.
 struct Here;
@@ -113,16 +124,24 @@ impl Answers for SlowOverTree {
     }
 }
 
-/// The requests under review in the repository; none while they are not known.
+/// A repository of the company whose requests nobody has read yet.
+const UNREAD: &str = "a/unread";
+
+/// The requests under review in the repository, none while they are not known; and the repositories where they never are.
 #[derive(Default)]
-pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>);
+pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>, BTreeSet<Repo>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
-        [REPO.parse().expect("a repository")].into()
+        let mut all = self.1.clone();
+        all.insert(REPO.parse().expect("a repository"));
+        all
     }
 
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        if self.1.contains(repo) {
+            return None;
+        }
         self.0.lock().expect("the requests").clone()
     }
 }
@@ -133,7 +152,10 @@ struct Case {
     base: Sha,
     open: Arc<Open>,
     told: LintsTold,
+    looks: HeadLooks,
+    merges: OfferNews,
     build: Build,
+    now: Timestamp,
 }
 
 /// What a lint finds in an index.
@@ -155,12 +177,16 @@ const NEXT: Found = Found {
 impl Case {
     fn new() -> Case {
         let desk = Desk::planned(&[]);
+        let unread = UNREAD.parse().expect("a repository");
         let mut case = Case {
+            looks: HeadLooks::default(),
+            merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
-            open: Arc::default(),
+            open: Arc::new(Open(Mutex::default(), [unread].into())),
             told: LintsTold::default(),
             build: Build::compiled(),
+            now: Timestamp::UNIX_EPOCH,
         };
         fs::create_dir_all(case.origin()).expect("the repository");
         case.origin().init(TRUNK);
@@ -199,6 +225,16 @@ impl Case {
             pushed: None,
         }]);
         head
+    }
+
+    /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
+    fn push_twice(&mut self) -> Sha {
+        self.build = self.asks().build;
+        let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
+        fs::write(self.root().join("build/lints.toml"), refuse).expect("the settings");
+        self.write("a.ts", "export const lamp = '#123ABC';\n");
+        self.write("b.ts", "export const ink = '#123ABC';\n");
+        self.push(NEXT.file, "pub fn next(row: &Row) {}\n")
     }
 
     fn state(&self) -> PathBuf {
@@ -307,6 +343,11 @@ impl Case {
         linted.refused(&rules)
     }
 
+    /// Why its request does not merge by the same settings.
+    fn stops(&self, linted: &Linted) -> Option<Gap> {
+        linted.stops(&LintRules::of(&self.build).expect("the settings"))
+    }
+
     /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
     fn pass(&mut self, head: &Sha) -> (Vec<Tell>, bool) {
         let mut github = FakeGitHub::default();
@@ -317,12 +358,12 @@ impl Case {
             linter: self.linter(),
             reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
-            unread: false,
+            looks: self.looks.clone(),
+            merges: self.merges.clone(),
+            again: false,
         };
-        let tells = duty
-            .pass(&mut self.told, Timestamp::UNIX_EPOCH)
-            .expect("a pass");
-        (tells, duty.unread)
+        let tells = duty.pass(&mut self.told, self.now).expect("a pass");
+        (tells, duty.again)
     }
 }
 
@@ -347,7 +388,7 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
     assert!(found.starts_with(named), "{found}");
     let gripe = "`co gripe \"<the lint>, <file>:<line>: <why>\"`";
     assert!(wrong.contains(gripe), "{wrong}");
-    assert!(linted.unread.is_empty() && !linted.waits, "{linted:?}");
+    assert!(!linted.has_gaps(), "{linted:?}");
 }
 
 /// Breaks: take a head without its build for one that brings nothing; end the wait at a failure that may pass, of the head or
@@ -359,9 +400,8 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let waits = |said: &str, unbuilt: bool| {
         let linted = case.says(&head);
-        let looked = linted.read.contains("free-function");
-        assert!(linted.waits && !looked, "{linted:?}");
-        assert_eq!(linted.unbuilt, unbuilt, "{linted:?}");
+        assert_eq!(linted.looked().next().is_none(), unbuilt, "{linted:?}");
+        assert_eq!(case.stops(&linted).is_some(), unbuilt, "{linted:?}");
         let unread = linted.unread().expect("a line");
         assert!(unread.contains(said), "{unread}");
     };
@@ -374,20 +414,24 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let shelf = case.shelf();
     shelf.keep_none(&head, base, not_now()).expect("kept");
     waits(
-        "not looked yet: the disk is full; the next try is at 1970-01-01T00:00:00Z",
-        false,
+        "did not look: the disk is full; the next try is at 1970-01-01T00:00:00Z",
+        true,
     );
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
-    waits("the commit where the branch began: the disk is full", false);
+    waits("the commit where the branch began: the disk is full", true);
+    shelf
+        .keep(&Case::index(&case.base, &[]), None)
+        .expect("kept");
 
     let why = Why::Hindered("error: no `Row`, at next.rs:1:19".to_owned());
     shelf
         .keep_none(&head, base, NoIndex::Never(why))
         .expect("kept");
     let linted = case.says(&head);
+    assert!(linted.looked().next().is_some(), "{linted:?}");
     assert!(
-        !linted.waits && linted.read.contains("free-function"),
+        matches!(case.stops(&linted), Some(Gap::Author(_))),
         "{linted:?}"
     );
     let unread = linted.unread().expect("a line");
@@ -398,10 +442,7 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = MainBranch::Unread("it stands in no project".to_owned());
     shelf.keep_main(&unread).expect("kept");
     let linted = case.says(&head);
-    assert!(
-        !linted.waits && !linted.unbuilt,
-        "nobody builds it: {linted:?}"
-    );
+    assert_eq!(case.stops(&linted), None, "nobody builds it: {linted:?}");
 }
 
 /// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while
@@ -424,11 +465,8 @@ fn a_head_that_nobody_builds_does_not_wait() {
     ] {
         *open() = requests.clone();
         let linted = case.says(&head);
-        assert_eq!(
-            (linted.waits, linted.unbuilt),
-            (waits, waits),
-            "{requests:?}: {linted:?}"
-        );
+        let not_yet = matches!(case.stops(&linted), Some(Gap::NotYet(_)));
+        assert_eq!(not_yet, waits, "{requests:?}: {linted:?}");
         let unread = linted.unread().expect("a line");
         assert_eq!(unread.contains("no open task links"), !waits, "{unread}");
     }
@@ -481,16 +519,17 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
     shelf.keep(&index(&case.base, ""), None).expect("kept");
     let head = case.push("page/open.ts", "const spare = 1\n");
     let linted = case.said_by(&case.asks(), &head);
-    assert!(linted.waits && !linted.unbuilt, "{linted:?}");
+    let rules = LintRules::of(&case.asks().build).expect("the settings");
+    assert_eq!(linted.stops(&rules), None, "{linted:?}");
+    let unused =
+        |linted: &Linted| linted.looked().any(|lint| lint.as_str() == "unused-code");
+    assert!(!unused(&linted), "{linted:?}");
     let place = r#"{"file":"page/open.ts","line":1,"lint":"unused-code","of":["spare"],"says":"nobody uses `spare`"}"#;
     shelf
         .keep(&index(&head, place), Some(&case.base))
         .expect("kept");
     let linted = case.said_by(&case.asks(), &head);
-    assert!(
-        !linted.waits && linted.read.contains("unused-code"),
-        "{linted:?}"
-    );
+    assert!(unused(&linted), "{linted:?}");
     let told = linted.to_string();
     assert!(
         told.contains("- page/open.ts:1: nobody uses `spare`"),
@@ -511,11 +550,11 @@ fn a_change_of_contracts_is_told_what_its_build_finds_without_a_clone() {
     case.keep_contract(&case.base, "src/Gate.sol", &place(2, "Gate::Old"));
     let text = "contract Gate {\n    error Old();\n    error Spare();\n}\n";
     let head = case.push("src/Gate.sol", text);
-    assert!(case.said_by(&case.asks(), &head).waits);
+    assert!(case.said_by(&case.asks(), &head).has_gaps());
     let places = [place(2, "Gate::Old"), place(3, "Gate::Spare")].join(",");
     case.keep_contract(&head, "src/Gate.sol", &places);
     let linted = case.said_by(&case.asks(), &head);
-    assert!(!linted.waits, "{linted:?}");
+    assert!(!linted.has_gaps(), "{linted:?}");
     let told = linted.to_string();
     assert!(
         told.contains("- src/Gate.sol:3: nobody uses `Gate::Spare`"),
@@ -529,10 +568,7 @@ fn a_change_of_contracts_is_told_what_its_build_finds_without_a_clone() {
 fn a_change_without_code_says_nothing() {
     let case = Case::new();
     let linted = case.says(&case.push("README.md", "fn (\n"));
-    assert!(
-        linted.finds.is_empty() && linted.unread.is_empty() && !linted.waits,
-        "{linted:?}"
-    );
+    assert!(linted.finds.is_empty() && !linted.has_gaps(), "{linted:?}");
 }
 
 /// A contract `name` with the lines that each other one has.
@@ -563,10 +599,7 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
         "{find}"
     );
     assert!(
-        linted
-            .read
-            .iter()
-            .any(|lint| lint.as_str() == "copied-block"),
+        linted.looked().any(|lint| lint.as_str() == "copied-block"),
         "{linted:?}"
     );
 }
@@ -599,19 +632,15 @@ fn a_comparison_past_its_time_is_said_and_holds_no_approve() {
         ..case.asks()
     };
     let linted = case.said_by(&slow, &head);
-    let [unread] = linted.unread.as_slice() else {
-        panic!("one line: {linted:?}")
-    };
+    let unread = linted.unread().expect("a line");
+    assert_eq!(unread.lines().count(), 1, "{unread}");
     assert!(
-        unread.starts_with("the repository was not compared with the change: ")
+        unread.contains("the repository was not compared with the change: ")
             && unread.contains("ran past"),
         "{unread}"
     );
     assert!(
-        linted
-            .read
-            .iter()
-            .any(|lint| lint.as_str() == "copied-block"),
+        linted.looked().any(|lint| lint.as_str() == "copied-block"),
         "{linted:?}"
     );
 }
@@ -625,8 +654,9 @@ fn what_is_too_large_is_not_read_and_said() {
     let long = format!("contract Long {{}}\n{mebibyte}");
     let linted = case.said_by(&asks, &case.push("onchain/long.sol", &long));
     assert_eq!(linted.finds, []);
-    let said = "onchain/long.sol was not read: it has over 1048576 bytes";
-    assert_eq!(linted.unread.first().map(String::as_str), Some(said));
+    let said = "- `onchain/long.sol`: it has over 1048576 bytes\n";
+    let unread = linted.unread().expect("a line");
+    assert!(unread.contains(said), "{unread}");
 
     for number in 0..64 {
         case.write(&format!("onchain/large/{number}.sol"), &mebibyte);
@@ -637,14 +667,12 @@ fn what_is_too_large_is_not_read_and_said() {
         &case.push_built("onchain/Late.sol", "error Late();\n"),
     );
     assert_eq!(linted.finds, []);
-    let [unread] = linted.unread.as_slice() else {
-        panic!("one line: {linted:?}")
-    };
+    let unread = linted.unread().expect("a line");
     assert!(
-        unread.starts_with("the repository was not compared"),
+        unread.contains("the repository was not compared"),
         "{unread}"
     );
-    assert!(!linted.read.is_empty(), "no approve waits for it");
+    assert!(linted.looked().next().is_some(), "no approve waits for it");
 }
 
 /// Breaks: leave the old name of a renamed file out.
@@ -673,7 +701,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
     assert_eq!(
         case.pass(&head),
-        (Vec::new(), true),
+        (Vec::new(), false),
         "it waits for its build"
     );
     case.built(&head, &[NEXT]);
@@ -702,7 +730,232 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     );
 }
 
-/// Break: take a head for read whose commit nobody could fetch.
+/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it.
+#[test]
+fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
+    let mut case = Case::new();
+    let head = case.push_twice();
+    assert_eq!(
+        case.pass(&head).0,
+        Vec::new(),
+        "the compiler's lints may find more"
+    );
+    let pr = URL.parse().expect("a pull request");
+    assert!(
+        matches!(case.looks.stops(&pr, &head), Some(Gap::Author(_))),
+        "the text alone keeps it"
+    );
+    case.built(&head, &[NEXT]);
+    let (tells, _) = case.pass(&head);
+    let [tell] = tells.as_slice() else {
+        panic!("one message: {tells:?}")
+    };
+    for find in [NEXT.says, "is '#123ABC', and so is"] {
+        assert!(tell.text.contains(find), "{find}: {}", tell.text);
+    }
+}
+
+/// Breaks: keep what the texts show from the author while a build that failed, the head's or that of the commit where its
+/// branch began, is tried again; or tell it at each try.
+#[test]
+fn the_author_hears_what_the_texts_show_where_a_build_fails() {
+    for is_base in [false, true] {
+        let mut case = Case::new();
+        let head = case.push_twice();
+        let failed = |minute: i64| NoIndex::NotNow {
+            why: "the disk is full".to_owned(),
+            again: Timestamp::from_second(minute * 60).expect("a time"),
+        };
+        for (minute, messages) in [(1, 1), (2, 0)] {
+            let shelf = case.shelf();
+            if is_base {
+                case.built(&head, &[]);
+                shelf.keep_none(&case.base, None, failed(minute))
+            } else {
+                shelf.keep_none(&head, Some(&case.base), failed(minute))
+            }
+            .expect("kept");
+            let (tells, _) = case.pass(&head);
+            assert_eq!(tells.len(), messages, "{is_base}, {minute}: {tells:?}");
+        }
+    }
+}
+
+/// Breaks, each a way for unread code or a refused place to merge: let a head through before the first pass, one that
+/// opened since the last one or stands where nobody read which are open, before its build, at a later push, into another
+/// branch, or with a place that a lint refuses; or keep one whose lints found nothing.
+#[test]
+fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
+    let mut case = Case::new();
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let not_yet = |stop: Option<Gap>| matches!(stop, Some(Gap::NotYet(_)));
+    assert!(not_yet(case.looks.stops(&pr, &head)), "no pass was made");
+    case.pass(&head);
+    assert!(
+        not_yet(case.looks.stops(&pr, &head)),
+        "it waits for its build"
+    );
+
+    case.built(&head, &[NEXT]);
+    case.pass(&head);
+    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head) else {
+        panic!("it has a place that a lint refuses")
+    };
+    assert!(why.contains("fn next belongs on Row"), "{why}");
+
+    let mended = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
+    case.built(&mended, &[]);
+    assert!(not_yet(case.looks.stops(&pr, &mended)), "a push came");
+    case.pass(&mended);
+    assert_eq!(case.looks.stops(&pr, &mended), None);
+    assert!(
+        not_yet(case.looks.stops(&pr, &head)),
+        "it is another commit"
+    );
+
+    let elsewhere = "https://github.com/a/other/pull/7".parse();
+    let elsewhere = elsewhere.expect("a pull request");
+    assert_eq!(
+        case.looks.stops(&elsewhere, &head),
+        None,
+        "nobody watches it"
+    );
+    let new = PullRequestRef {
+        number: 7,
+        ..pr.clone()
+    };
+    assert!(
+        not_yet(case.looks.stops(&new, &head)),
+        "it opened since the last pass"
+    );
+
+    let unread = format!("https://github.com/{UNREAD}/pull/7");
+    let unread = unread.parse().expect("a pull request");
+    assert!(
+        not_yet(case.looks.stops(&unread, &head)),
+        "nobody read which are open there"
+    );
+
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut()
+        .flatten()
+        .for_each(|request| request.base = "release".to_owned());
+    drop(open);
+    // No look at the other branch succeeds.
+    let base = mem::replace(&mut case.base, commit_id("d"));
+    case.pass(&mended);
+    assert!(
+        not_yet(case.looks.stops(&pr, &mended)),
+        "it goes into another branch"
+    );
+    case.base = base;
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut()
+        .flatten()
+        .for_each(|request| request.ours = false);
+    drop(open);
+    case.pass(&mended);
+    assert_eq!(
+        case.looks.stops(&pr, &head),
+        None,
+        "nothing reads a stranger's"
+    );
+}
+
+/// A change to one file breaks another one, which it leaves alone. Breaks: blame the tool for it; or let it merge, since the
+/// compiler read each file that the change touches.
+#[test]
+fn what_a_change_breaks_elsewhere_keeps_its_merge() {
+    let mut case = Case::new();
+    let pr = URL.parse().expect("a pull request");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    for files in [format!(r#"["{}"]"#, NEXT.file), "[]".to_owned()] {
+        let broken = r#""unread":{"the tests":"error: no `old`, at main.rs:2:1"}"#;
+        let index = Case::written(&head, &[], &files).replacen(
+            r#""items":[]"#,
+            &format!(r#""items":[],{broken}"#),
+            1,
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        case.shelf().keep(&index, Some(&case.base)).expect("kept");
+        case.looks = HeadLooks::default();
+        case.pass(&head);
+        let Some(Gap::Author(why)) = case.looks.stops(&pr, &head) else {
+            panic!("{files}: it does not compile")
+        };
+        assert!(why.contains("no `old`, at main.rs:2:1"), "{files}: {why}");
+    }
+}
+
+/// Breaks: read a commit whole at each pass, since the tool could not read a part of it; or never again, though a build came
+/// or an hour went by.
+#[test]
+fn a_commit_that_was_not_read_whole_is_read_again_once_that_may_change() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let not_now = || NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let shelf = case.shelf();
+    let base = case.base.clone();
+    shelf
+        .keep_none(&head, Some(&base), not_now())
+        .expect("kept");
+    assert_eq!(case.pass(&head), (Vec::new(), false));
+    // From here on a second read fails.
+    case.base = commit_id("d");
+    case.now += Duration::from_secs(59 * 60);
+    assert_eq!(case.pass(&head), (Vec::new(), false), "nothing came");
+    shelf.keep_none(&base, None, not_now()).expect("kept");
+    assert_eq!(case.pass(&head), (Vec::new(), true), "its base was built");
+    shelf.keep(&Case::index(&base, &[]), None).expect("kept");
+    case.base = base;
+    assert_eq!(case.pass(&head), (Vec::new(), false));
+    case.base = commit_id("d");
+    case.now += Duration::from_secs(60 * 60);
+    assert_eq!(case.pass(&head), (Vec::new(), true), "an hour went by");
+}
+
+/// Break: keep it to itself that the lints let a request go, whose merge then waits for another event.
+#[test]
+fn a_merge_line_is_read_again_once_the_lints_let_its_request_go() {
+    let mut line = selfmerge::Desk::open();
+    line.says(URL, Ok(Standing::Untold));
+    line.passes(0);
+    let mut case = Case::new();
+    case.merges = line.news.clone();
+    let head = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
+    case.pass(&head);
+    line.passes(0);
+    let before = line.judged();
+    case.pass(&head);
+    line.passes(0);
+    assert_eq!(line.judged(), before, "nothing changed");
+    case.built(&head, &[]);
+    case.pass(&head);
+    line.passes(0);
+    assert_eq!(line.judged(), before + 1);
+}
+
+/// Break: keep what the lints said of a commit after their settings changed.
+#[test]
+fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
+    let mut case = Case::new();
+    let pr = URL.parse().expect("a pull request");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[NEXT]);
+    case.pass(&head);
+    assert!(matches!(case.looks.stops(&pr, &head), Some(Gap::Author(_))));
+    case.build = case.asks().build;
+    let told = "[lint.free-function]\nmode = \"told\"\n";
+    fs::write(case.root().join("build/lints.toml"), told).expect("the settings");
+    case.pass(&head);
+    assert_eq!(case.looks.stops(&pr, &head), None, "it only tells");
+}
+
+/// Breaks: take a head for read whose commit nobody could fetch; or keep its merge without a word of why.
 #[test]
 fn a_head_that_can_not_be_read_is_read_later() {
     let mut case = Case::new();
@@ -712,6 +965,11 @@ fn a_head_that_can_not_be_read_is_read_later() {
     let aside = case.root().join("aside");
     fs::rename(&origin, &aside).expect("it moves");
     assert_eq!(case.pass(&head), (Vec::new(), true));
+    let pr = URL.parse().expect("a pull request");
+    let Some(Gap::NotYet(why)) = case.looks.stops(&pr, &head) else {
+        panic!("nobody read it")
+    };
+    assert!(why.contains("could not look"), "{why}");
     fs::rename(&aside, &origin).expect("it moves back");
     assert_eq!(case.pass(&head).0.len(), 1);
 }

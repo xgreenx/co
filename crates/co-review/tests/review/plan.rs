@@ -354,7 +354,7 @@ fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read `–` as an empty cell, name a row the write left as it was, or pass over a table without the column.
+/// Breaks: read `–` as a word, `none` as an empty cell, name a row the write left as it was, or pass over a table without the column.
 #[test]
 fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
     let desk = Desk::open()?;
@@ -367,8 +367,10 @@ fn a_write_names_the_rows_that_say_nothing_of_a_feature() -> Outcome {
             .featureless())
     };
     assert_eq!(silent(named)?, ["Core"]);
-    let more = format!("{named}| Till | dev-1 | – | open |\n{bare}");
-    assert_eq!(silent(&more)?, ["Api"]);
+    let more = format!(
+        "{named}| Till | dev-1 | none | open |\n| Room | dev-1 | – | open |\n{bare}"
+    );
+    assert_eq!(silent(&more)?, ["Room", "Api"]);
     Ok(())
 }
 

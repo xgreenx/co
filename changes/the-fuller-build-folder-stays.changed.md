@@ -1,1 +1,0 @@
-- **A short run no longer costs a branch its build folder:** of two runs side by side the folder that holds more stays, where the last one to end replaced it before. The build server needs its new version for it: `server/README.md`.

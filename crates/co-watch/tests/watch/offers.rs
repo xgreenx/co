@@ -572,7 +572,7 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
             .parse()
             .expect("a run"),
         attempt: 1,
-        environment: "mainnet".to_owned(),
+        environment: "production".to_owned(),
         head: LATER.parse().expect("a commit"),
     };
 

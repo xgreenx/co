@@ -45,6 +45,13 @@ retargeter = { "*" = "owner" }
 [gate.merge.merger]
 "*" = "company"
 
+# `co change merge` asks for a passed run of every test of the project, over exactly the files of the change. `co` finds the
+# command itself: `cargo test --workspace`, `forge test`, or the script `test` of `package.json`. A project with other tests
+# gets a row of its own with `repo`, `globs` and `run`, which stands in place of this one there. Without this row a change
+# merges untested.
+[[gate.merge.tested]]
+repo = "*"
+
 [gate.release]
 owners = ["manager"]
 requires = []

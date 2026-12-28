@@ -2,7 +2,10 @@
 //! switch, and what `main` has beyond the version that serves. A trial past its end asks its lead once.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     sync::Arc,
     time::Duration,
@@ -12,14 +15,11 @@ use co_core::{
     Build,
     ConfigError,
     MemberName,
+    Positions,
+    SwitchPosition,
     TEAM_LEAD,
 };
 use co_github::github::pull_request::Compare;
-use co_lints::{
-    LintMode,
-    LintRules,
-    LintsError,
-};
 use co_messages::messages::record::Wake;
 use co_store::{
     roster::RosterError,
@@ -33,10 +33,7 @@ use jiff::{
 use serde::{
     Deserialize,
     Serialize,
-};
-use toml::{
-    Table,
-    Value,
+    de::IgnoredAny,
 };
 
 use crate::{
@@ -50,12 +47,6 @@ use crate::{
     },
 };
 
-/// The file of the lints, and its key that says whether anybody is asked.
-const LINTS: &str = "lints.toml";
-const ASKED: &str = "asked";
-/// The key of a table that says what the table's feature does, and its word for nothing.
-const MODE: &str = "mode";
-const OFF: &str = "off";
 /// The folder of the notes on what a version changes, and the file that a number's notes move into.
 const NOTES: &str = "changes/";
 const LOG: &str = "CHANGELOG.md";
@@ -125,8 +116,52 @@ pub struct Switch {
     file: String,
     /// Its key, each table before it and a dot between them: `lint.unused-code.mode`.
     key: String,
-    /// What stands there as long as the feature is not on; none where nothing does.
-    off: Option<Value>,
+    /// An older version read here what stands there as long as the feature is off.
+    #[serde(default, rename = "off")]
+    _off: IgnoredAny,
+}
+
+/// How each switch of the settings stands, by its file.
+#[derive(Clone, Debug, Default)]
+pub struct Switched {
+    /// Of the files that are there and read.
+    here: BTreeMap<String, Positions>,
+    /// Of those that are not there, as the program takes them then.
+    without_file: BTreeMap<String, Positions>,
+}
+
+impl Switched {
+    /// Adds the `switches` of the file called `file`.
+    pub fn add(&mut self, file: &str, switches: Positions) {
+        self.here.insert(file.to_owned(), switches);
+    }
+
+    /// Adds how the `switches` of the file called `file`, which is not there, stand without it. Nobody is asked why one of
+    /// them is off.
+    pub fn add_without_file(&mut self, file: &str, switches: Positions) {
+        self.without_file.insert(file.to_owned(), switches);
+    }
+
+    /// How `switch` stands: off too where nothing is known of its file. None where the file has no such switch.
+    fn stands(&self, switch: &Switch) -> Option<SwitchPosition> {
+        let of_file = self.here.get(&switch.file);
+        let Some(switches) = of_file.or_else(|| self.without_file.get(&switch.file))
+        else {
+            return Some(SwitchPosition::Off);
+        };
+        let own = switches.iter().find(|(key, _)| *key == switch.key);
+        own.map(|(_, stands)| *stands)
+    }
+
+    /// Each switch that is off in a file that is there, by its key and its file.
+    fn off(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.here.iter().flat_map(|(file, switches)| {
+            let off = switches
+                .iter()
+                .filter(|(_, stands)| *stands == SwitchPosition::Off);
+            off.map(|(key, _)| (key.as_str(), file.as_str()))
+        })
+    }
 }
 
 /// How long a feature is tried, and who then says what becomes of it.
@@ -148,148 +183,58 @@ impl Unreleased {
         build.read_if_there(Unreleased::FILE)
     }
 
-    /// The features that the settings in `build` keep off, those on trial apart: a feature whose switch is on serves, whatever
-    /// its entry says.
-    pub fn split(&self, build: &Build) -> Result<[Vec<&Feature>; 2], LintsError> {
-        let mut split = [Vec::new(), Vec::new()];
-        let [off, tried] = &mut split;
-        for feature in &self.features {
-            if feature.waits(build)? {
-                match feature.trial {
-                    Some(_) => tried.push(feature),
-                    None => off.push(feature),
-                }
-            }
-        }
-        Ok(split)
+    /// The features on trial. One whose switch is on is tried all the same, until its entry is taken out.
+    pub fn tried(&self) -> impl Iterator<Item = &Feature> {
+        self.features
+            .iter()
+            .filter(|feature| feature.trial.is_some())
     }
 
-    /// What of the entries is not true of `build`: one whose switch is on, and each of the switches `off` without one.
-    pub fn faults(
-        &self,
-        build: &Build,
-        off: &[Switch],
-    ) -> Result<Vec<String>, LintsError> {
-        let mut faults = Vec::new();
-        for feature in &self.features {
+    /// The features beside them that do not serve as the switches in `switched` stand: one whose switch is on serves,
+    /// whatever its entry says.
+    pub fn off(&self, switched: &Switched) -> impl Iterator<Item = &Feature> {
+        self.features.iter().filter(|feature| {
+            let switch = feature.switch.as_ref();
+            let stands = switch.and_then(|switch| switched.stands(switch));
+            feature.trial.is_none() && stands != Some(SwitchPosition::On)
+        })
+    }
+
+    /// Each switch that is off in `switched` and has no entry.
+    pub fn unsaid(&self, switched: &Switched) -> Vec<String> {
+        let has_entry = |key: &str, file: &str| {
+            let mut switches = self.features.iter().filter_map(|one| one.switch.as_ref());
+            switches.any(|switch| switch.key == key && switch.file == file)
+        };
+        let unsaid = switched.off().filter(|(key, file)| !has_entry(key, file));
+        unsaid
+            .map(|(key, file)| format!("`{key}` of {file}"))
+            .collect()
+    }
+
+    /// What of the entries is not true of the switches in `switched`: one whose switch is on without a trial, one that names no
+    /// switch of its file, and each switch that is off without one.
+    pub fn faults(&self, switched: &Switched) -> Vec<String> {
+        let entries = self.features.iter().filter_map(|feature| {
             let name = &feature.name;
-            match &feature.switch {
-                Some(switch) if !switch.is_off(build)? => faults
-                    .push(format!("{name} is on, by {switch}: take its entry out")),
-                None if feature.trial.is_none() => faults.push(format!(
+            let is_tried = feature.trial.is_some();
+            let Some(switch) = &feature.switch else {
+                return (!is_tried).then(|| format!(
                     "{name} names no switch, and no trial with a last day: nobody sees when it is on"
-                )),
-                Some(_) | None => {}
-            }
-        }
-        let said = |switch: &&Switch| {
-            let mut features = self.features.iter();
-            features.any(|feature| {
-                let own = feature.switch.as_ref();
-                own.is_some_and(|own| own.same_place(switch))
-            })
-        };
-        faults.extend(off.iter().filter(|switch| !said(switch)).map(|switch| {
-            format!("{switch} is off, and no entry says why, what it needs and who turns it on")
-        }));
-        Ok(faults)
-    }
-}
-
-impl Feature {
-    /// Whether it does not serve yet.
-    fn waits(&self, build: &Build) -> Result<bool, LintsError> {
-        self.switch
-            .as_ref()
-            .map_or(Ok(true), |switch| switch.is_off(build))
-    }
-}
-
-impl Switch {
-    /// The switch `key` of `file`, where `off` stands as long as it is off.
-    pub fn of(file: &str, key: &str, off: Option<&Value>) -> Switch {
-        Switch {
-            file: file.to_owned(),
-            key: key.to_owned(),
-            off: off.cloned(),
-        }
-    }
-
-    /// Each `mode` that is `off` in the build file `file`; of the lints also each that starts so, and `asked` where nobody
-    /// is.
-    pub fn modes(build: &Build, file: &str) -> Result<Vec<Switch>, LintsError> {
-        let Some(table) = build.read_if_there::<Table>(file)? else {
-            return Ok(Vec::new());
-        };
-        let mut off = Vec::new();
-        let mut open = vec![(String::new(), &table)];
-        while let Some((above, table)) = open.pop() {
-            for (key, value) in table {
-                match value {
-                    Value::Table(under) => open.push((format!("{above}{key}."), under)),
-                    Value::String(word) if key == MODE && word == OFF => {
-                        off.push(Switch::of(file, &format!("{above}{key}"), Some(value)))
-                    }
-                    _ => {}
+                ));
+            };
+            match switched.stands(switch) {
+                Some(SwitchPosition::On) if !is_tried => {
+                    Some(format!("{name} is on, by {switch}: take its entry out"))
                 }
+                Some(_) => None,
+                None => Some(format!("{name}: {} has no switch `{}`", switch.file, switch.key)),
             }
-        }
-        if file == LINTS {
-            match LintRules::of(build)?.off() {
-                None => off.push(Switch::of(file, ASKED, table.get(ASKED))),
-                Some(lints) => {
-                    let lints = lints.into_iter();
-                    let lints = lints.map(|lint| format!("lint.{}.{MODE}", lint.name));
-                    let unsaid: Vec<Switch> = lints
-                        .filter(|key| off.iter().all(|said| said.key != *key))
-                        .map(|key| Switch::of(file, &key, None))
-                        .collect();
-                    off.extend(unsaid);
-                }
-            }
-        }
-        Ok(off)
-    }
-
-    fn same_place(&self, other: &Switch) -> bool {
-        self.file == other.file && self.key == other.key
-    }
-
-    /// Whether the settings in `build` keep it off now.
-    fn is_off(&self, build: &Build) -> Result<bool, LintsError> {
-        let table = build
-            .read_if_there::<Table>(&self.file)?
-            .unwrap_or_default();
-        let mut parts = self.key.split('.');
-        let first = parts.next().and_then(|part| table.get(part));
-        let stands = first.and_then(|first| {
-            parts.try_fold(first, |above, part| above.as_table()?.get(part))
         });
-        // What the file of the lints leaves out, they do by themselves.
-        if stands.is_none() && self.file == LINTS {
-            let rules = LintRules::of(build)?;
-            let lint = self.key.strip_prefix("lint.");
-            return Ok(match lint.and_then(|key| key.strip_suffix(".mode")) {
-                Some(name) => rules.mode(name) == LintMode::Off,
-                None => rules.off().is_none(),
-            });
-        }
-        // A trial that was switched off is off, whatever its entry has there. A `mode` above every table that the file leaves
-        // out is off.
-        let is_mode = self.key.rsplit('.').next() == Some(MODE);
-        let off = |value: &Value| value.as_str() == Some(OFF);
-        if is_mode && stands.map_or(self.key == MODE, off) {
-            return Ok(true);
-        }
-        // A guard that is `false` and one that the file leaves out are the same.
-        let says = |value: &&Value| Switch::turns_on(value);
-        Ok(stands.filter(says) == self.off.as_ref().filter(says))
-    }
-
-    /// Whether `value` turns a guard on: `false` does not, nor does a list that names nobody.
-    pub fn turns_on(value: &Value) -> bool {
-        value.as_bool() != Some(false)
-            && value.as_array().is_none_or(|named| !named.is_empty())
+        let unsaid = self.unsaid(switched).into_iter().map(|switch| {
+            format!("{switch} is off, and no entry says why, what it needs and who turns it on")
+        });
+        entries.chain(unsaid).collect()
     }
 }
 
@@ -419,9 +364,6 @@ pub enum TrialsError {
     /// The roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The settings of the lints do not read.
-    #[error(transparent)]
-    Lints(#[from] LintsError),
 }
 
 impl Duty for Trials {
@@ -441,11 +383,10 @@ impl Duty for Trials {
         now: Timestamp,
     ) -> Result<Vec<Tell>, TrialsError> {
         let unreleased = Unreleased::of(&self.build)?.unwrap_or_default();
-        let [_, tried] = unreleased.split(&self.build)?;
         let today = now.utc_day();
         let mut asks = Vec::new();
         let mut over = BTreeSet::new();
-        for feature in tried {
+        for feature in unreleased.tried() {
             let Some(Trial { until, lead }) = &feature.trial else {
                 continue;
             };
@@ -461,7 +402,9 @@ impl Duty for Trials {
                 let address = if there { lead.as_str() } else { TEAM_LEAD };
                 let (place, ends) = match &feature.switch {
                     Some(switch) => (
-                        format!("Its switch is {switch}. "),
+                        format!(
+                            "Its switch is {switch}: once that is on for good, take the entry out. "
+                        ),
                         "take `trial` out or give it a later `until`",
                     ),
                     // Without a switch its last day alone ends it.

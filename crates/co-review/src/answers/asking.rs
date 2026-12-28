@@ -605,6 +605,7 @@ impl Company<'_, Store> {
                 let more = |here: &AskedHere| {
                     here.followed.is_none() && asked.followed.is_some()
                         || !asked.lints.is_subset(&here.lints)
+                        || !asked.points.iter().all(|point| here.asks(point))
                         || sides != Sides::Unread && !asked.bonds().eq(here.bonds())
                 };
                 if log.here(at.sha).is_none_or(more) {
