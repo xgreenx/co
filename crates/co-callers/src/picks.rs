@@ -62,6 +62,8 @@ const FEATURES: [&str; 2] = ["features", "default-features"];
 
 /// The files of a change on both its sides.
 struct Sides {
+    /// The folders of the packages with changed code that hold macros for the compiler.
+    macros: BTreeSet<String>,
     was: Texts,
     now: Texts,
 }
@@ -118,7 +120,12 @@ impl Tests {
             file.ends_with(".rs") || *file == LOCK || file.last_name() == MANIFEST
         };
         let read: Vec<&str> = differing.iter().copied().filter(is_read).collect();
+        let changes_code = read.iter().filter(|file| file.ends_with(".rs"));
+        let homes: BTreeSet<&str> = changes_code
+            .filter_map(|file| Some(links.home_of(file)?.0))
+            .collect();
         let sides = Sides {
+            macros: Sides::macros(homes, &files)?,
             was: files.texts(read.iter().copied())?,
             now: now.texts(read)?,
         };
@@ -170,6 +177,26 @@ impl LastName for str {
 }
 
 impl Sides {
+    /// Those of `homes`, folders of packages, whose manifests in `files` say that they hold macros for the compiler.
+    fn macros(
+        homes: BTreeSet<&str>,
+        files: &Files<'_>,
+    ) -> Result<BTreeSet<String>, RunError> {
+        let manifests: BTreeMap<String, &str> = homes
+            .into_iter()
+            .filter_map(|home| Some((Ids::led(home, MANIFEST)?, home)))
+            .collect();
+        let texts = files.texts(manifests.keys().map(String::as_str))?;
+        let holds = |file: &str| {
+            let manifest: toml::Table = texts.get(file)?.parse().ok()?;
+            manifest.get("lib")?.get("proc-macro")?.as_bool()
+        };
+        let macros = manifests
+            .iter()
+            .filter(|(file, _)| holds(file) == Some(true));
+        Ok(macros.map(|(_, home)| (*home).to_owned()).collect())
+    }
+
     /// Why all tests run, where one of the files `differing` decides how everything is built or run.
     fn for_all(&self, links: &Links, differing: &BTreeSet<&str>) -> Option<String> {
         let everything =
@@ -184,6 +211,19 @@ impl Sides {
             let folder = file
                 .strip_suffix(MANIFEST)
                 .map(|one| one.trim_end_matches('/'));
+            // Below a package stand those that its tests read.
+            let is_new = folder.is_some() && !self.was.contains_key(*file);
+            let home = links.home_of(file).map(|(folder, _)| folder);
+            if is_new && home.is_none_or(str::is_empty) {
+                return Some(format!("`{file}` is new, and no list has its tests"));
+            }
+            if file.ends_with(".rs")
+                && home.is_some_and(|home| self.macros.contains(home))
+            {
+                return Some(format!(
+                    "`{file}` differs, code of a macro that runs as other code is compiled"
+                ));
+            }
             let is_ours = folder.is_some_and(|one| links.packages.contains_key(one));
             if is_ours && self.reads_as(file, Value::features) {
                 return Some(format!(
