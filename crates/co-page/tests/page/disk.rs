@@ -433,6 +433,8 @@ fn what_is_new_closed_or_the_owners_to_press_stays_without_a_press() {
     let new = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
     assert_eq!(new.freed(), CameTo::Nothing);
     assert!(new.has_package());
+    let left = new.looks.by_press().expect("a look");
+    assert_eq!((left[0].kind, left[0].things), (KindName::Caches, 1));
 
     let closed = Page::itself(BY_ITSELF, LATER);
     fs::write(closed.home.path().join("cache/closed"), "").expect("a file");
@@ -544,6 +546,39 @@ fn the_machine_stands_beside_the_disk_with_who_holds_it() {
 fn a_line_of_the_working_tree_alone_lets_nothing_go() {
     let page = Page::open(NOTHING, CACHE, 0);
     assert!(page.looked().kinds.iter().all(|kind| kind.goes.is_empty()));
+}
+
+/// Break: tell of a run before the look that says what a press could free after it.
+#[test]
+fn a_run_goes_on_until_the_look_after_it_ended() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    page.go.send(()).expect("a machine");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let looks = page.room.wait(deadline, |_| {
+        Some(page.ask()).filter(|stands| stands.facts.freeing.is_none())
+    });
+    assert!(looks.expect("the run's end").facts.looking);
+    let came_to = || page.looks.came_to(began).expect("an answer");
+    assert_eq!(came_to(), CameTo::GoesOn);
+    page.go.send(()).expect("a machine");
+    page.settled();
+    assert_eq!(came_to(), CameTo::Nothing);
+}
+
+/// Break: tell what a press could free by an earlier look, where the last one failed.
+#[test]
+fn a_look_that_failed_tells_nothing_of_what_a_press_frees() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.looked();
+    assert_eq!(page.looks.by_press().expect("a look").len(), 1);
+    let company = page.home.path().join("company");
+    fs::write(company.join("build/disk.toml"), "caches = 1").expect("the settings");
+    company.commit_paths(&["build/disk.toml"], "settings that do not read");
+    company.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    page.looks.measure().expect("a look");
+    assert!(page.settled().facts.failed.is_some());
+    assert_eq!(page.looks.by_press(), None);
 }
 
 /// Break: answer an empty look for settings that do not read.
