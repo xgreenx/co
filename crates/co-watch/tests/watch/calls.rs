@@ -676,8 +676,7 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
         );
     }
     let ask = seats.take(FIRST, Some("C-0001")).unwrap();
-    let (branch, repo) = ("`brakes`", pull(URL).repo);
-    let shown = format!("branch {branch} of {repo}: `git diff b000000...aaaaaaa`");
+    let shown = format!("branch `brakes` of {}: `co pr diff C-0001`", pull(URL).repo);
     assert!(ask.contains(&shown), "{ask}");
     assert!(ask.contains("`co verdict T-0001 C-0001 --sha"), "{ask}");
 

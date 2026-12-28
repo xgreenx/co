@@ -616,10 +616,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 return Err(Refusal::new("--findings names a review of a change.").into());
             };
             let Some(typed) = asked.typed else {
-                let shows = task.shows_diff(on_pr.change);
                 return Err(Refusal::new(format!(
                     "the {role} review is typed fields: write them to a file and record `co verdict {task_id} {subject} \
-                     --sha {sha} --findings <file.json>` (`{shows}` prints the change)",
+                     --sha {sha} --findings <file.json>` (`co pr diff {subject}` prints the change)",
                     role = called(role.as_str())
                 ))
                 .into());
@@ -786,23 +785,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.append(write, task_id, body.into(), Some(&text))
     }
 
-    /// The task linking a PR, and this session's member id and the position its verdict there is recorded in: its own,
+    /// The task that holds a change, and this session's member id and the position its verdict there is recorded in: its own,
     /// or with `on_behalf` the manager's subagent's, as `co verdict --for` records it.
     pub fn reviewer(
         &self,
-        pr: &PullRequestRef,
+        change: &impl NamesChange,
         on_behalf: Option<&str>,
     ) -> Result<Reviewer, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
-        let subject = pr.into();
+        let subject = change.subject();
         let holders: Vec<&Task> =
             listing.iter().filter(|task| task.holds(&subject)).collect();
-        // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
+        // An open task before a closed one, since a change only closed tasks hold may link to a new task.
         let Some(task) = holders.iter().find(|task| task.open()).or(holders.first())
         else {
-            return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
+            return Err(Refusal::new(format!("{change} belongs to no task.")).into());
         };
-        let others = listing.iter().rows_for(pr).map(|(other, _)| other);
+        let others = listing.iter().rows_for(change).map(|(other, _)| other);
         let others = others
             .filter(|other| other.id != task.id)
             .cloned()

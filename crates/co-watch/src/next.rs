@@ -13,6 +13,7 @@ use std::{
 
 use co_core::{
     Beginning as _,
+    ChangeName,
     DecisionId,
     MANAGER,
     Minute,
@@ -171,14 +172,14 @@ impl Answer<NextRoute> for Nexts {
     }
 }
 
-/// A move a member owes on an open task, on one of its PRs or on the task itself.
+/// A move a member owes on an open task, on one of its changes or on the task itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "MoveLine", into = "MoveLine")]
 pub struct Move {
     /// The task's id.
     pub task: String,
-    /// The PR; none for a move on the task itself.
-    pub pr: Option<PullRequestRef>,
+    /// The change, by its PR where it has one; none for a move on the task itself.
+    pub pr: Option<ChangeName>,
     /// Why it is the member's: each reason the owner watch gives.
     pub why: Vec<String>,
 }
@@ -187,9 +188,9 @@ pub struct Move {
 #[derive(Serialize, Deserialize)]
 struct MoveLine {
     task: String,
-    /// The PR's link; empty for a move on the task itself.
+    /// The PR's link or the change's number; empty for a move on the task itself.
     pr: String,
-    /// Each reason, the PR's link before it, joined by `; `.
+    /// Each reason, that name before it, joined by `; `.
     why: String,
 }
 
@@ -199,7 +200,7 @@ impl From<Move> for MoveLine {
         MoveLine {
             task,
             why: format!("{link}{}", why.join(&format!("; {link}"))),
-            pr: pr.map(String::from).unwrap_or_default(),
+            pr: pr.map(|pr| pr.to_string()).unwrap_or_default(),
         }
     }
 }
@@ -877,7 +878,7 @@ impl Next {
     fn read_ci(&mut self, told: &Told) {
         let mut on: BTreeMap<&PullRequestRef, &str> = BTreeMap::new();
         for one in &self.moves {
-            if let Some(pr) = &one.pr {
+            if let Some(pr) = one.pr.as_ref().and_then(ChangeName::pull_request) {
                 on.entry(pr).or_insert(one.task.as_str());
             }
         }

@@ -459,13 +459,6 @@ impl Task {
         self.changes.get(number).filter(|_| !shown)
     }
 
-    /// The command that shows what `change` changes: git's own, until a pull request shows it.
-    pub fn shows_diff(&self, change: &impl NamesChange) -> String {
-        let subject = change.subject();
-        self.unshown(&subject)
-            .map_or_else(|| format!("co pr diff {subject}"), ChangeOpened::diff)
-    }
-
     /// Whether `pr` waits for its author's own verdict before its reviewers: not one of an outside author, nor a change
     /// that no pull request shows, which its author opens once it is ready.
     fn starts_with_its_author(&self, pr: &impl NamesChange) -> bool {

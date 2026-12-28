@@ -53,10 +53,7 @@ use crate::{
         WordId,
     },
     scope::ScopePlaces,
-    sha::{
-        Sha,
-        ShortSha as _,
-    },
+    sha::Sha,
     subject::{
         ChangeName,
         PullRequestRef,
@@ -881,17 +878,6 @@ pub struct ChangeOpened {
     pub base: Sha,
     /// Its newest commit.
     pub head: Sha,
-}
-
-impl ChangeOpened {
-    /// The command that shows what it changes, in a clone of its repository.
-    pub fn diff(&self) -> String {
-        format!(
-            "git diff {}...{}",
-            self.base.short_sha(),
-            self.head.short_sha()
-        )
-    }
 }
 
 /// A numbered change has a pull request, whose link is its second name from now on.

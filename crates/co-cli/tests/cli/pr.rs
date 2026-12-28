@@ -2498,7 +2498,8 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
 }
 
 /// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
-/// Breaks: take an approve at another commit than its head; ask GitHub for a number; or link the request beside the change.
+/// Breaks: take an approve at another commit than its head; ask GitHub for a number; print all of it, or nothing of what it
+/// is for, to who read it before; or link the request beside the change.
 #[test]
 fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     let case = Case::new();
@@ -2534,13 +2535,26 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     };
     let approve = |sha: &str| judge(sha, &["--findings", &review]);
     let untyped = judge(&first, &["approve"]);
+    let shows = "(`co pr diff C-0001` prints the change)";
+    assert!(untyped.err.contains(shows), "{}", untyped.err);
+    let read = |given: &[&str]| {
+        let words = [&["pr", "diff", "C-0001"], given].concat();
+        let ran = case.co("team-lead", &words, &at);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        ran.out
+    };
+    let whole = read(&[]);
     let from = at.run(&["rev-parse", "main"]);
-    let shows = format!(
-        "(`git diff {}...{}` prints the change)",
-        &from[..7],
-        &first[..7]
+    let from = from.trim();
+    let sides = format!(
+        "base: the main branch {from}\nhead: {first}\nmerge base: {from}\nfiles:\nb.txt\n"
     );
-    assert!(untyped.err.contains(&shows), "{}", untyped.err);
+    assert!(whole.contains(&sides), "{whole}");
+    assert!(whole.contains("\n+two\n"), "{whole}");
+    assert!(
+        whole.starts_with("you read it as team-lead; files: 1, "),
+        "{whole}"
+    );
     let ran = approve(&first);
     assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
     let second = checkout.commit("b.txt", "three\n");
@@ -2554,8 +2568,17 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     let old = approve(&first);
     assert_eq!(old.code, Some(1), "{}", old.out);
     assert!(old.err.contains(&second[..7]), "{}", old.err);
+    let since = read(&["--since"]);
+    assert!(since.contains(&format!("since: {first}, ")), "{since}");
+    assert!(since.contains("-two\n+three\n"), "{since}");
     let ran = approve(&second);
     assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let ran = case.co("team-lead", &["pr", "diff", "C-0002"], &at);
+    assert!(
+        ran.err.contains("C-0002 is no change of any task."),
+        "{}",
+        ran.err
+    );
     assert_eq!(case.gh_calls(), Vec::<String>::new());
 
     let ours = Author {

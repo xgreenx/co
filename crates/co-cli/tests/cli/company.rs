@@ -1380,7 +1380,7 @@ fn a_misspelt_task_or_link_is_no_command() {
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),
-        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "diff", "9"], "not a change: \"9\"; use its number"),
         (
             &["pr", "link", "T-0001", URL, "--branch", "b"],
             "--head <HEAD>",

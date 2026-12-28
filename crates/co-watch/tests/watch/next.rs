@@ -25,10 +25,13 @@ use std::{
 use co_core::{
     At,
     Body,
+    ChangeId,
+    ChangeOpened,
     Clock as _,
     Config,
     Decision,
     MergesWithoutOwner,
+    Message,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -36,6 +39,7 @@ use co_core::{
     Ruling,
     Sha,
     StaffLimits,
+    Subject,
     TaskId,
     Verdict,
     company::OWNER,
@@ -324,7 +328,7 @@ impl Desk {
     fn on_pr(&self, why: &str) -> Move {
         Move {
             task: self.task.clone(),
-            pr: Some(pull(URL)),
+            pr: Some(pull(URL).into()),
             why: vec![why.to_owned()],
         }
     }
@@ -546,7 +550,7 @@ fn every() -> Next {
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
-                pr: Some(pull("https://github.com/o/r/pull/5")),
+                pr: Some(pull("https://github.com/o/r/pull/5").into()),
                 why: vec!["review it".to_owned(), "merge it; plain".to_owned()],
             },
             Move {
@@ -763,6 +767,52 @@ fn an_author_owes_a_fix_after_changes() {
     desk.verdict("security-auditor", Decision::Approve);
     assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
+/// lead once it may merge. Breaks: name the requests alone; or ask GitHub who merges it, and nobody hears of it.
+#[test]
+fn a_change_without_a_request_waits_on_its_next_reader() {
+    let desk = Desk::open();
+    let change: ChangeId = "C-0001".parse().expect("a number");
+    let opened = ChangeOpened {
+        change,
+        repo: pull(URL).repo,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    desk.write("developer", opened);
+    let said = Message {
+        subject: Subject::Change(change),
+        sha: commit_id(HEAD),
+        role: "developer".into(),
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        name: "dry-developer".to_owned(),
+    };
+    desk.write("developer", said);
+    let owes = |key: &str| -> Vec<String> {
+        let moves = desk.moves(key).into_iter();
+        let on = moves.filter(|one| one.pr == Some(change.into()));
+        on.flat_map(|one| one.why).collect()
+    };
+    assert_eq!(
+        owes("security-auditor"),
+        ["your verdict (security auditor missing)"]
+    );
+    assert!(owes("team-lead").is_empty());
+    let judged = Verdict {
+        subject: Subject::Change(change),
+        ..verdict_of("security-auditor", Decision::Changes)
+    };
+    desk.write("security-auditor", judged.clone());
+    assert_eq!(owes("developer"), ["its author"]);
+    let approved = Verdict {
+        decision: Decision::Approve,
+        ..judged
+    };
+    desk.write("security-auditor", approved);
+    assert_eq!(owes("team-lead"), ["your merge"]);
 }
 
 /// A seat bound to a required group owes its verdict while the review waits on it.

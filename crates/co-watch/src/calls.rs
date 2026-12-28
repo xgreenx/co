@@ -497,16 +497,14 @@ impl Open {
     /// What shows what it changes, or with `since` what it changed since the reader's last verdict.
     fn shown(&self, since: bool) -> String {
         let change = &self.change;
-        match &self.here {
-            Some(opened) => format!(
-                "It is branch `{}` of {}: `{}`",
-                opened.branch,
-                opened.repo,
-                opened.diff()
-            ),
-            None if since => format!("`co pr diff {change} --since`"),
-            None => format!("`co pr diff {change}`"),
-        }
+        let branch = self.here.as_ref().map(|opened| {
+            format!("It is branch `{}` of {}: ", opened.branch, opened.repo)
+        });
+        let since = match since {
+            true => " --since",
+            false => "",
+        };
+        format!("{}`co pr diff {change}{since}`", branch.unwrap_or_default())
     }
 
     /// Whether `session` is the member that wrote it, who reviews none of it. A person outside the company wrote theirs, so

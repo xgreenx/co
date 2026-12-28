@@ -67,6 +67,7 @@ use co_review::{
         CompanyError,
     },
     diff::{
+        Change,
         DiffAsk,
         Whole,
     },
@@ -265,13 +266,16 @@ impl VerdictArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
         Ok(match &first.since {
             Some(since) => clone.since(since, &pull)?,
-            None => co.diff(&DiffAsk {
-                pr: &pull,
-                clone,
-                whole: &Whole::of(&pull, clone)?,
-                since: false,
-                on_behalf: self.on_behalf.as_deref(),
-            })?,
+            None => {
+                let change = Change::try_from(&pull)?;
+                co.diff(&DiffAsk {
+                    change: &change,
+                    clone,
+                    whole: &Whole::of(&change, clone)?,
+                    since: false,
+                    on_behalf: self.on_behalf.as_deref(),
+                })?
+            }
         })
     }
 

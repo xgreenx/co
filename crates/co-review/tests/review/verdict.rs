@@ -82,6 +82,7 @@ use co_review::{
         CompanyError,
     },
     diff::{
+        self,
         DiffAsk,
         Whole,
     },
@@ -2166,12 +2167,12 @@ impl Clone {
         since: bool,
         on_behalf: Option<&str>,
     ) -> Result<String, CompanyError> {
-        let pr = self.pr();
+        let change = diff::Change::try_from(&self.pr())?;
         let clone = Checkout::at(&self.path);
         self.bench.co(key).diff(&DiffAsk {
-            pr: &pr,
+            change: &change,
             clone: &clone,
-            whole: &Whole::of(&pr, &clone)?,
+            whole: &Whole::of(&change, &clone)?,
             since,
             on_behalf,
         })

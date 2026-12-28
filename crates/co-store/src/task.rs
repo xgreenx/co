@@ -1191,7 +1191,10 @@ impl Task {
     }
 
     /// The PR that `change` is or that shows it.
-    fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
+    pub(crate) fn shown_by<'s>(
+        &'s self,
+        change: &'s ChangeName,
+    ) -> Option<&'s PullRequestRef> {
         match change {
             ChangeName::PullRequest(pr) => Some(pr),
             ChangeName::Number(number) => {

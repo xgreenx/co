@@ -154,10 +154,10 @@ impl<'a> Lifter<'a> {
         if ended.at != lift.given() {
             return Err(Refusal::new(format!(
                 "the changes of {by} that stands was given at {}, and your review judges the one of {}: read what it \
-                 asks for now with `{}`",
+                 asks for now with `co pr diff {}`",
                 ended.at,
                 lift.given(),
-                self.task.shows_diff(self.pr)
+                self.pr
             )));
         }
         if ended.verdict.findings.is_empty() {
