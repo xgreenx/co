@@ -262,6 +262,8 @@ impl Turn {
         if let Some(shut) = self.entry.shut.take() {
             news.until(self.runs.folder(), || self.runs.answers(&shut))
                 .map_err(TurnError::Unheard)?;
+            // The short ones added since never counted it. A long one that comes back would change their order while they wait.
+            self.entry.passes = Some(usize::MAX);
             self.runs.write(&self.entry)?;
         }
         let places = places.of(self.lane());

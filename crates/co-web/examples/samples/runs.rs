@@ -160,6 +160,7 @@ impl Queue {
                 github: None,
             },
             added: at(added)?,
+            passes: None,
             process: None,
             started: started.map(at).transpose()?,
             place: None,

@@ -42,7 +42,7 @@ use crate::{
 /// The version of the file.
 pub(crate) const VERSION: u32 = 2;
 
-/// The first version whose runs order those that wait on another machine by their length.
+/// The first version whose runs put short ones before long ones on another machine.
 const BY_LENGTH: u32 = 2;
 
 /// Who asks for the runs that `co` adds by itself. No session has this name.
@@ -197,6 +197,10 @@ pub struct Entry {
     pub what: What,
     /// When it was added.
     pub added: At,
+    /// How many of the long runs added before it may still wait on another machine when its turn there comes; none for one that
+    /// is long itself, before which short ones go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes: Option<usize>,
     /// Its process, which leads the group of all it starts.
     pub process: Option<ProcessStart>,
     /// When its turn came.
@@ -220,21 +224,16 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Whether its process orders those that wait by their length. A process keeps the program that it began with, so one of
-    /// an earlier version may wait beside it. Were that one taken for short, or for one whose turn is due, the others would
-    /// wait for it while it waits for them.
+    /// Whether its process puts short runs before long ones. A process keeps the program that it began with, so one of an
+    /// earlier version may wait beside it. While one does, no short run lets a long one go first: that one would wait for it
+    /// while it waits for that one.
     pub(crate) fn goes_by_length(&self) -> bool {
         self.v >= BY_LENGTH
     }
 
-    /// Whether it goes before the long ones on another machine.
-    pub(crate) fn is_short(&self) -> bool {
-        self.goes_by_length() && self.what.is_short()
-    }
-
-    /// Whether its turn on another machine counts for those that wait there.
-    pub(crate) fn counts_there(&self) -> bool {
-        self.what.takes_place_there() && self.what.is_awaited()
+    /// Whether short runs go before it on another machine.
+    pub(crate) fn is_long(&self) -> bool {
+        self.passes.is_none() && self.what.is_awaited()
     }
 
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.

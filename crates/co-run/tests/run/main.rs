@@ -420,6 +420,24 @@ impl Machine {
         self.ended(id);
     }
 
+    /// Writes the file of a run.
+    fn writes(&self, entry: &Entry) {
+        let file = self.path(&format!("runs/{}.json", entry.id));
+        fs::write(file, serde_json::to_vec(entry).expect("a run")).expect("its file");
+    }
+
+    /// Has a run its turn and its end, with no process.
+    fn went(&self, place: Place) {
+        let now = Some(SystemClock.now().into());
+        self.writes(&Entry {
+            started: now,
+            ended: now,
+            end: Some(End::Passed),
+            ..place.entry().clone()
+        });
+        self.leaves(place);
+    }
+
     /// Waits until the run's process is gone, and says how it stands.
     fn ended(&self, id: u64) -> State {
         let path = self.path(&format!("runs/{id}.lock"));
@@ -1165,77 +1183,110 @@ fn after_three_short_runs_one_long_one_goes() {
     assert_eq!(turns, [1, 4, 5, 6, 2, 7, 8, 9, 3, 10]);
 }
 
-/// Breaks: forget the short runs that are over, in one look or in the next; or settle a long one that is over while its start
-/// still says that no short one passed the next.
+/// Breaks: count no short run that had its turn, count one still once a long one has gone, or one that was taken out before
+/// its turn; or let a short run that waits for a long one not hear that another long one is taken out.
 #[test]
 fn a_long_run_that_three_short_ones_passed_goes_next() {
     let machine = Machine::new();
-    let now = SystemClock.now();
-    let at = |minutes| At::from(now + SignedDuration::from_mins(minutes));
-    let add = |is_short, minutes| {
+    let add = |is_short| {
         let what = machine.suite("Ada", is_short);
-        machine.runs.add(what, at(minutes)).expect("a place")
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
     };
-    let went = |place: Place, minutes| {
-        let mut entry = place.entry().clone();
-        (entry.started, entry.ended) = (Some(at(minutes)), Some(at(minutes)));
-        entry.end = Some(End::Passed);
-        let file = machine.path(&format!("runs/{}.json", entry.id));
-        fs::write(file, serde_json::to_vec(&entry).expect("a run")).expect("its file");
-    };
-    let standing = |place: &Place, over: &mut Over| {
+    let standing = |place: &Place| {
+        let looks = &mut Over::default();
         let standing = machine
             .runs
-            .standing(place.entry(), NonZeroUsize::MIN, over);
+            .standing(place.entry(), NonZeroUsize::MIN, looks);
         standing.expect("a look")
     };
-    let behind = |place: &Place| Standing::Behind(vec![(place.id(), Lane::Away)]);
-    let (first, second) = (add(false, 0), add(false, 0));
-    for minutes in [1, 2] {
-        went(add(true, minutes), minutes);
-    }
-    let third = add(true, 3);
-    let mut over = Over::default();
-    assert_eq!(standing(&first, &mut over), behind(&third));
-    went(third, 3);
-    let next = add(true, 4);
+    let behind = |places: &[&Place]| {
+        let ids = places.iter().map(|place| (place.id(), Lane::Away));
+        Standing::Behind(ids.collect())
+    };
+    let (first, second) = (add(false), add(false));
+    machine.leaves(add(true));
     for _ in 0..2 {
-        assert_eq!(standing(&first, &mut over), Standing::First(1));
+        machine.went(add(true));
     }
-    assert_eq!(standing(&next, &mut Over::default()), behind(&first));
-    went(first, 5);
-    let last = add(true, 6);
-    assert_eq!(standing(&second, &mut over), behind(&next));
-    assert_eq!(standing(&next, &mut Over::default()), Standing::First(1));
-    drop(last);
+    let third = add(true);
+    assert_eq!(standing(&first), behind(&[&third]));
+    machine.went(third);
+    let next = add(true);
+    assert_eq!(standing(&first), Standing::First(1));
+    assert_eq!(standing(&next), behind(&[&first, &second]));
+    machine.went(first);
+    let last = [add(true), add(true), add(true)];
+    assert_eq!(standing(&next), Standing::First(1));
+    let [one, two, late] = &last;
+    let turns = [&second, &next, one, two, late].map(Place::entry);
+    let turns = Parts::of(&[]).fair([], turns);
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [&next, one, two, &second, late].map(Place::id));
 }
 
-/// Breaks: take a run whose process orders by number alone for a short one, or for one whose turn is due after three short
-/// ones: the others then wait for it while it waits for them.
+/// Break: let the order of two runs that wait hang on which others had their turn. Each then finds the other ahead, and
+/// sleeps for good.
 #[test]
-fn a_run_of_an_earlier_version_keeps_the_place_of_its_number() {
+fn a_short_run_and_a_long_one_that_wait_both_go_whatever_went_before_them() {
     let machine = Machine::new();
-    let places = [false, true, true, true, true].map(|is_short| {
+    let add = |name: &str, is_short| {
+        let script = machine.path(&format!("{name}.sh"));
+        let says = machine.talking(name).command.remove(2);
+        script
+            .script(&format!("#!/bin/sh\n{says}\n"))
+            .expect("a script");
+        machine.add_with(machine.suite("Ada", is_short), &[(AWAY, &script)])
+    };
+    let going = add("going", false);
+    machine.started("going");
+    let runs = [going, add("long", false), add("short", true)];
+    let lift = machine.pipe("lift");
+    fs::write(machine.path("stop"), "").expect("a stop");
+    machine.go("going");
+    let word = File::options().write(true).open(&lift).expect("it is held");
+    for _ in 0..3 {
+        let what = What {
+            front: Some("logs".to_owned()),
+            ..machine.suite("Ben", true)
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        machine.went(place.expect("a place"));
+    }
+    fs::remove_file(machine.path("stop")).expect("a lift");
+    drop(word);
+    for name in ["short", "long"] {
+        machine.started(name);
+        machine.go(name);
+    }
+    for id in runs {
+        assert_eq!(machine.ended(id), State::Ended(End::Passed));
+    }
+}
+
+/// Break: let a short run wait for a long one while a run waits whose process orders by number alone: that one may wait
+/// for the short one.
+#[test]
+fn beside_a_run_of_an_earlier_version_no_short_run_lets_a_long_one_go_first() {
+    let machine = Machine::new();
+    let add = |is_short| {
         let what = machine.suite("Ada", is_short);
-        machine
-            .runs
-            .add(what, SystemClock.now().into())
-            .expect("a place")
-    });
-    let earlier = |at: usize| Entry {
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let earlier = add(false);
+    machine.writes(&Entry {
         v: 1,
-        ..places[at].entry().clone()
-    };
-    let turns = |waiting: &[Entry]| {
-        let turns = Parts::of(&[]).fair([], waiting);
-        turns.into_iter().map(|entry| entry.id).collect::<Vec<_>>()
-    };
-    let now = |at: usize| places[at].entry().clone();
-    assert_eq!(turns(&[now(0), earlier(1)]), [1, 2]);
-    assert_eq!(
-        turns(&[earlier(0), now(1), now(2), now(3), now(4)]),
-        [2, 3, 4, 5, 1]
-    );
+        ..earlier.entry().clone()
+    });
+    let short = [add(true), add(true), add(true), add(true)];
+    assert_eq!(short.map(|place| place.entry().passes), [Some(1); 4]);
+    machine.leaves(earlier);
+    let long = add(false);
+    let short = [add(true), add(true), add(true), add(true)];
+    let passes = short.map(|place| place.entry().passes);
+    drop(long);
+    assert_eq!(passes, [Some(1), Some(1), Some(1), Some(0)]);
 }
 
 /// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
@@ -1313,7 +1364,7 @@ fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
 }
 
 /// Breaks: give the run a turn here; let it hold its clone or its place while it waits; or start it again before a run
-/// was added.
+/// was added; or let it come back as a long one, which the short ones that wait never counted.
 #[test]
 fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     let machine = Machine::new();
@@ -1351,6 +1402,8 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     machine.go("news");
     machine.go("new");
     machine.started("waits");
+    let seen = machine.runs.one(waits).expect("the run").entry;
+    assert_eq!(seen.passes, Some(usize::MAX));
     machine.go("waits");
     assert_eq!(machine.ended(new), State::Ended(End::Passed));
     assert_eq!(machine.ended(waits), State::Ended(End::Passed));

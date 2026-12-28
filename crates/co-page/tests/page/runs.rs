@@ -171,6 +171,7 @@ fn run(
         id,
         what,
         added: ago(60),
+        passes: None,
         process: None,
         started,
         place: None,
