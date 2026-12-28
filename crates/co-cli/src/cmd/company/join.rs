@@ -192,10 +192,10 @@ impl Command for JoinArgs {
                 None
             })
         };
-        let fits = || {
+        let brings = || {
             let changed = here.changed(&into.base)?;
             let rows = along.iter().flat_map(JoinArgs::named);
-            let brings = FitsAsk {
+            Ok::<_, Refusal>(FitsAsk {
                 into: url.clone(),
                 branch: branch.clone(),
                 own: own.as_ref().map(|own| own.pr.clone()),
@@ -203,14 +203,15 @@ impl Command for JoinArgs {
                 lines: changed.lines,
                 rows: rows.collect(),
                 because: because.clone(),
-            };
-            Ok(place
-                .daemon()
-                .and_then(|daemon| Ok(ask::<FitsRoute>(daemon, &brings, ANSWER)?)))
+            })
         };
         let mut unchecked = None;
         let joined = here.join(&into, goes_on, || {
-            match fits()? {
+            let brings = brings()?;
+            let told = place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<FitsRoute>(daemon, &brings, ANSWER)?));
+            match told {
                 Ok(None) => {}
                 Ok(Some(why)) => {
                     return Err(Refusal::new(format!(
