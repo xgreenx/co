@@ -216,6 +216,13 @@ pub struct Strict {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
+    pub gone: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kinds {
     Had,
 }
@@ -301,6 +308,12 @@ pub struct Stored {
 pub struct Strict {
     pub had: u8,
     pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -658,6 +671,7 @@ fn a_change_of_a_stored_form_is_named_by_its_type() {
             "`Cased` writes its names in another case",
             "`Stored` needs `must`, which stored data may lack",
             "`Strict` got `may`, which the version before refuses",
+            "`Shut` lost `gone`, which one of the two versions fails on",
         ]
     );
 }
