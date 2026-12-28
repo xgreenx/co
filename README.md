@@ -29,7 +29,7 @@ A company runs on a Mac. Members in Claude Code work through yours, which needs 
 
 `co timeout` passes on the code of the program it runs.
 
-A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
+A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background, unless a mod listens for the session. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
 
 ## Download
 
