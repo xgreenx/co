@@ -1,6 +1,9 @@
 //! A merge and an approval of a pull request: what GitHub shows of each, and how an account does it.
 
-use std::slice;
+use std::{
+    collections::BTreeSet,
+    slice,
+};
 
 use co_core::{
     PrState,
@@ -44,7 +47,7 @@ const MARK_READY: &str = include_str!("../../graphql/mark_ready.graphql");
 /// Why an approval from the owner's account is dismissed.
 pub(crate) const UNMERGED: &str = "The merge that it was given for did not go through.";
 /// Why the App's is.
-const CHANGE_ASKED: &str = "A reviewer asked for a change after this approval.";
+const REVIEWED_AGAIN: &str = "This pull request is under review again.";
 
 /// An act on a pull request.
 #[derive(Clone, Copy, Debug)]
@@ -290,21 +293,24 @@ impl OnPull<'_> {
         Ok(())
     }
 
-    /// Takes back the App's approval of this very commit on the account of `sign`, while it is the head of the open pull
-    /// request; whether there was one.
-    pub(crate) fn retract(self, github: &Gh, sign: Sign<'_>) -> Result<bool, ActError> {
+    /// Takes back those of the App's `approvals` that still stand, on the account of `sign`, while the pull request is
+    /// open at this commit; whether it is.
+    pub(crate) fn retract(
+        self,
+        github: &Gh,
+        approvals: &BTreeSet<u64>,
+        sign: Sign<'_>,
+    ) -> Result<bool, ActError> {
         let reviews = github.reviews(self.pr)?;
-        let ours = |review: &&GitHubReview| {
-            review.state == ReviewState::Approved && review.by_app_at(self.head)
-        };
-        let Some(given) = reviews.iter().find(ours) else {
-            return Ok(false);
-        };
         let pull = github.pulled(self.pr)?;
         if pull.state != PrState::Open || pull.head.sha != *self.head {
             return Ok(false);
         }
-        self.pr.dismiss(github, given.id, CHANGE_ASKED, sign)?;
+        for review in reviews {
+            if review.approved_by_app() && approvals.contains(&review.id) {
+                self.pr.dismiss(github, review.id, REVIEWED_AGAIN, sign)?;
+            }
+        }
         Ok(true)
     }
 

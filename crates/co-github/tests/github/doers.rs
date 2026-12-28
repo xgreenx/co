@@ -5,6 +5,7 @@ use co_fixtures::github::{
     BOT_LOGIN,
 };
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         File,
@@ -29,6 +30,7 @@ use co_core::{
     Build,
     Config,
     Doer,
+    PullRequestRef,
     Repo,
     Sha,
 };
@@ -992,42 +994,45 @@ fn only_the_approval_that_the_company_gave_is_taken_back() {
     }
 }
 
-/// Breaks: dismiss a person's approval, or the owner's; one of an earlier commit; one at a head that has moved on; or from
-/// the owner's account.
+/// Breaks: dismiss a person's approval, the owner's, or one of the App's that was not named; stop at the first; leave one of
+/// an earlier commit; dismiss any at a head that has moved on; or from the owner's account.
 #[test]
-fn only_the_app_s_own_approval_of_the_head_is_retracted() {
-    let ours = |head: &str| review(42, head, BOT_LOGIN, "");
-    let both = format!("[{},{}]", review(41, HEAD, "bea", ""), ours(HEAD));
-    let script = ScriptedGh::new(&[Answer::ok(both), open(), Answer::ok("{}")]);
+fn the_named_approvals_of_the_app_are_retracted_whatever_their_commit() {
+    let pr = PR.parse().expect("a pull request");
+    let all = |by: &str| {
+        let reviews = [
+            review(40, HEAD, "bea", ""),
+            review(41, OTHER, by, ""),
+            review(42, HEAD, by, ""),
+            review(43, HEAD, by, ""),
+        ];
+        Answer::ok(format!("[{}]", reviews.join(",")))
+    };
+    let named = BTreeSet::from([40, 41, 42]);
+    let done = || Answer::ok("{}");
+    let script = ScriptedGh::new(&[all(BOT_LOGIN), open(), done(), done()]);
     let company = Company::new(script.gh());
-    assert!(
-        company
-            .doers()
-            .retract(&approve())
-            .expect("it is taken back")
-    );
-    let call = "api -X PUT repos/acme/site/pulls/12/reviews/42/dismissals --input -";
-    assert_eq!(script.calls()[2].join(" "), call);
+    let retracted = company.doers().retract(&pr, &sha(HEAD), &named);
+    assert!(retracted.expect("they are taken back"));
+    let calls = script.calls();
+    let calls: Vec<String> = calls[2..].iter().map(|call| call.join(" ")).collect();
+    let call = |id: u64| {
+        format!("api -X PUT repos/acme/site/pulls/12/reviews/{id}/dismissals --input -")
+    };
+    assert_eq!(calls, [call(41), call(42)]);
     assert_eq!(
         script.body(3),
-        r#"{"message":"A reviewer asked for a change after this approval.","event":"DISMISS"}"#
+        r#"{"message":"This pull request is under review again.","event":"DISMISS"}"#
     );
-    for answers in [
-        vec![approved(41, HEAD, "bea")],
-        vec![approved(41, HEAD, OWNER_LOGIN)],
-        vec![Answer::ok(format!("[{}]", ours(OTHER)))],
-        vec![
-            Answer::ok(format!("[{}]", ours(HEAD))),
-            pull(OTHER, "main", None),
-        ],
-        vec![
-            Answer::ok(format!("[{}]", ours(HEAD))),
-            pull(HEAD, "main", Some("bea")),
-        ],
+    for (reviews, pull, stands) in [
+        (all(OWNER_LOGIN), open(), true),
+        (all(BOT_LOGIN), pull(OTHER, "main", None), false),
+        (all(BOT_LOGIN), pull(HEAD, "main", Some("bea")), false),
     ] {
-        let script = ScriptedGh::new(&answers);
+        let script = ScriptedGh::new(&[reviews, pull]);
         let company = Company::new(script.gh());
-        assert!(!company.doers().retract(&approve()).expect("none stands"));
+        let retracted = company.doers().retract(&pr, &sha(HEAD), &named);
+        assert_eq!(retracted.expect("none is dismissed"), stands);
         assert_eq!(script.writes(), 0);
     }
 }
@@ -1035,7 +1040,8 @@ fn only_the_app_s_own_approval_of_the_head_is_retracted() {
 /// Breaks: take a limit or no answer for a no, and what would pass later is given up; or take a no for either, and it is
 /// asked again for ever.
 #[test]
-fn a_no_of_github_is_told_from_no_answer() {
+fn a_no_of_github_is_told_from_what_passes() {
+    let pr = PR.parse().expect("a pull request");
     for (says, refused) in [
         (
             "gh: Resource not accessible by integration (HTTP 403)",
@@ -1045,12 +1051,54 @@ fn a_no_of_github_is_told_from_no_answer() {
         ("gh: API rate limit exceeded (HTTP 403)", false),
         ("gh: Bad Gateway (HTTP 502)", false),
     ] {
-        let kept = Answer::ok(format!("[{}]", review(42, HEAD, BOT_LOGIN, "")));
+        let kept = approved(42, HEAD, BOT_LOGIN);
         let script = ScriptedGh::new(&[kept, open(), Answer::failed(says)]);
         let company = Company::new(script.gh());
-        let error = company.doers().retract(&approve()).expect_err(says);
-        assert_eq!(error.refused(), refused, "{says}");
+        let retracted = company
+            .doers()
+            .retract(&pr, &sha(HEAD), &BTreeSet::from([42]));
+        assert_eq!(retracted.expect_err(says).refused(), refused, "{says}");
+
+        let script = ScriptedGh::new(&[open(), Answer::ok("[]"), Answer::failed(says)]);
+        let company = Company::new(script.gh());
+        let given = company.doers().approve(&pr, &sha(HEAD));
+        assert_eq!(given.expect_err(says).refused(), refused, "{says}");
     }
+}
+
+/// Breaks: approve while another act on the page runs, and take that for GitHub's no; approve a head that is not the newest;
+/// or approve from the owner's account.
+#[test]
+fn the_app_approves_once_the_page_is_free_and_at_the_newest_commit() {
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    let script = ScriptedGh::new(&[open(), Answer::ok("[]"), Answer::ok("{}")]);
+    let company = Company::new(script.gh());
+    let locks = company.doers().locks;
+    fs::create_dir_all(&locks).expect("the folder of the locks");
+    let page = locks.join("https---github-com-acme-site-pull-12");
+    let lock = File::create(page).expect("a lock");
+    lock.lock().expect("another act holds it");
+    let held = company.doers().approve(&pr, &sha(HEAD));
+    assert!(!held.expect_err("another act runs").refused());
+    assert_eq!(script.writes(), 0);
+    drop(lock);
+
+    company
+        .doers()
+        .approve(&pr, &sha(HEAD))
+        .expect("it is approved");
+    let call = "api -X POST repos/acme/site/pulls/12/reviews --input -";
+    assert_eq!(script.calls()[2].join(" "), call);
+    assert_eq!(
+        script.body(3),
+        format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE"}}"#)
+    );
+
+    let script = ScriptedGh::new(&[pull(OTHER, "main", None), Answer::ok("[]")]);
+    let company = Company::new(script.gh());
+    let moved = company.doers().approve(&pr, &sha(HEAD));
+    assert!(!moved.expect_err("it moved on").refused());
+    assert_eq!(script.writes(), 0);
 }
 
 /// Break: tell an approval that GitHub keeps as taken back.

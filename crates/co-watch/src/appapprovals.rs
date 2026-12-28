@@ -1,8 +1,10 @@
 //! The company's approvals on GitHub of the pull requests that other people opened: each is given from the App's account
-//! once every review of it approves its head, and taken back once somebody asks for changes there. Nothing is merged.
+//! once every review of it approves its head, and taken back while somebody asks for changes there or holds it. Nothing is
+//! merged.
 //!
-//! What GitHub shows is the record of what was given, so a daemon that starts anew gives no second one. After one that
-//! somebody dismissed, another is given only once a newer review approves.
+//! What GitHub shows is the record of what was given, so a daemon that starts anew gives no second one. Which of them the
+//! duty took back it keeps itself: after one of these another is given as soon as it is due, and after one that a person
+//! dismissed only once a newer review approves.
 
 use std::{
     collections::{
@@ -26,8 +28,7 @@ use std::{
 };
 
 use co_core::{
-    Account,
-    Doer,
+    At,
     MANAGER,
     PrState,
     PullRequestRef,
@@ -36,7 +37,6 @@ use co_core::{
     Whole as _,
 };
 use co_github::{
-    Act,
     ActError,
     Acting,
     Answers,
@@ -44,7 +44,6 @@ use co_github::{
     GitHub,
     GitHubReview,
     ReviewState,
-    Seen,
 };
 use co_messages::{
     members::KeptStaff,
@@ -86,7 +85,7 @@ use crate::{
     },
 };
 
-/// How often every request is looked at anew: a hold or a question ends without an event of its request.
+/// How often every request is looked at anew: a question ends without an event of its request.
 const EVERY: Duration = Duration::from_secs(15 * 60);
 /// How soon a request that was not read, or whose approval did not go through, is looked at again.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
@@ -115,13 +114,20 @@ impl ApprovalNews {
         }
     }
 
-    /// What wakes the duty: one of these events, or a change of the tasks, whose verdicts it reads.
+    /// What wakes the duty: one of these events, a change of the tasks, whose verdicts it reads, or of what is held.
     fn wakes(&self) -> Box<dyn News> {
         let heard = Arc::clone(&self.heard);
-        let count = move |room: &Room, _: &Mailroom| {
-            [heard.load(Ordering::SeqCst), room.moves(Part::Store)]
+        let count = move |room: &Room, mailroom: &Mailroom| {
+            let moves = [heard.load(Ordering::SeqCst), room.moves(Part::Store)];
+            (moves, ApprovalNews::held(mailroom))
         };
         Box::new(CountNews::since(None, &self.room, count))
+    }
+
+    /// The requests that a member holds.
+    fn held(mailroom: &Mailroom) -> BTreeSet<PullRequestRef> {
+        let holds = mailroom.holds_by_age().into_iter();
+        holds.map(|hold| hold.pr.clone()).collect()
     }
 }
 
@@ -139,10 +145,25 @@ impl Hears for ApprovalNews {
     }
 }
 
-/// The commits at which GitHub refused what the duty asked of a request, by the request: its lead heard of it, and it is
-/// asked no more there.
+/// What the duty keeps of each request, over a restart too.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Refused(BTreeMap<PullRequestRef, Sha>);
+pub struct Kept(BTreeMap<PullRequestRef, KeptOf>);
+
+/// What it keeps of one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct KeptOf {
+    /// GitHub's numbers of the approvals that the duty took back.
+    taken_back: BTreeSet<u64>,
+    /// The commit at which GitHub refused each act: the lead heard of it, and it is asked no more there.
+    refused: BTreeMap<Asked, Sha>,
+}
+
+impl KeptOf {
+    /// Whether GitHub refused `asked` at `head`.
+    fn refused(&self, asked: Asked, head: &Sha) -> bool {
+        self.refused.get(&asked) == Some(head)
+    }
+}
 
 /// An open request of a task.
 struct Open {
@@ -174,7 +195,8 @@ impl Open {
 }
 
 /// What the duty asks of GitHub.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Asked {
     Given,
     TakenBack,
@@ -230,8 +252,8 @@ impl fmt::Display for Told<'_> {
             )?,
             Asked::TakenBack => writeln!(
                 f,
-                "**The application's approval still stands on {pr}** at {head}, though a reviewer asks for changes: GitHub \
-                 refuses to take it back. Ask whoever may to dismiss it there."
+                "**The application's approval still stands on {pr}** at {head}, though somebody asks for changes \
+                 or holds it: GitHub refuses to take it back. Ask whoever may to dismiss it there."
             )?,
         }
         write!(f, "It says: {why}\nIt is not tried again at this commit.")
@@ -263,6 +285,8 @@ pub struct Looked {
     events: HashMap<PullRequestRef, usize>,
     /// The requests that the App opened: GitHub takes no approval of theirs from it.
     ours: HashSet<PullRequestRef>,
+    /// What was held at the last look: a request may join any of these.
+    held: BTreeSet<PullRequestRef>,
     /// When every request is looked at anew.
     all: Option<Timestamp>,
     /// When something is to be tried again.
@@ -271,72 +295,65 @@ pub struct Looked {
 }
 
 impl<G: GitHub, A: Acting, R: Rounds> AppApprovals<G, A, R> {
-    /// Gives `pr` the approval that is due, or takes back the one that is not.
-    fn settle(&self, pr: &PullRequestRef, refused: Option<&Sha>) -> Result<(), Failed> {
-        let later = |error: &dyn fmt::Display| Failed::Later(error.to_string());
-        let approval = self.rounds.approval(pr).map_err(|e| later(&e))?;
-        let act = |head: &Sha| Act::Approve {
-            pr: pr.clone(),
-            head: head.clone(),
-        };
-        match approval {
-            Approval::Due { head, .. } | Approval::Undue { head }
-                if refused == Some(&head) =>
-            {
-                Ok(())
-            }
-            Approval::Due { head, since } => {
-                let reviews = self.github.reviews(pr).map_err(|e| later(&e))?;
-                let given = |review: &GitHubReview| {
-                    review.by_app_at(&head)
-                        && match review.state {
-                            ReviewState::Approved => true,
-                            ReviewState::Dismissed => {
-                                review.at.is_none_or(|at| at >= since)
-                            }
-                            _ => false,
-                        }
-                };
-                match reviews.iter().any(given) {
-                    true => Ok(()),
-                    false => self.give(&act(&head), &head),
-                }
-            }
-            Approval::Undue { head } => match self.acting.retract(&act(&head)) {
-                Ok(taken) => {
-                    if taken {
-                        tracing::info!(%pr, %head, "co_watch::appapprovals: took the approval back");
-                    }
-                    Ok(())
-                }
-                Err(error) => Err(Failed::of(&error, Asked::TakenBack, &head)),
-            },
-            Approval::Open => Ok(()),
+    /// Gives `pr` the approval that is due, or takes back those that are not, and notes in `kept` which.
+    fn settle(&self, pr: &PullRequestRef, kept: &mut KeptOf) -> Result<(), Failed> {
+        let approval = self.rounds.approval(pr);
+        match approval.map_err(|error| Failed::Later(error.to_string()))? {
+            Approval::Due { head, since } if !kept.refused(Asked::Given, &head) => self
+                .give(pr, &head, since, kept)
+                .map_err(|error| Failed::of(&error, Asked::Given, &head)),
+            Approval::Undue { head } if !kept.refused(Asked::TakenBack, &head) => self
+                .take_back(pr, &head, kept)
+                .map_err(|error| Failed::of(&error, Asked::TakenBack, &head)),
+            Approval::Due { .. } | Approval::Undue { .. } | Approval::Open => Ok(()),
         }
     }
 
-    /// Has the App do `act`, the approval of `head`.
-    fn give(&self, act: &Act, head: &Sha) -> Result<(), Failed> {
-        let doer = Doer::Account(Account::App);
-        let before = self
-            .acting
-            .before(act, &doer, false)
-            .map_err(|error| Failed::of(&error, Asked::Given, head))?;
-        match self.acting.start(act, &doer, &before) {
-            Seen::Done { .. } => {
-                tracing::info!(page = %act.page(), %head, "co_watch::appapprovals: approved");
-                Ok(())
-            }
-            Seen::NotDone { why } => Err(Failed::Refused {
-                asked: Asked::Given,
-                head: head.clone(),
-                why,
-            }),
-            Seen::Waits { why, .. } | Seen::Unknown { why, .. } => {
-                Err(Failed::Later(why))
-            }
-            Seen::Runs { link, .. } => Err(Failed::Later(format!("{link} runs"))),
+    /// Has the App approve `head`, unless it did, or a person dismissed what it gave after the newest review, at `since`.
+    fn give(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        since: At,
+        kept: &KeptOf,
+    ) -> Result<(), ActError> {
+        let given = |review: &GitHubReview| {
+            review.by_app_at(head)
+                && match review.state {
+                    ReviewState::Approved => true,
+                    ReviewState::Dismissed => {
+                        !kept.taken_back.contains(&review.id)
+                            && review.at.is_none_or(|at| at >= since)
+                    }
+                    _ => false,
+                }
+        };
+        if !self.github.reviews(pr)?.iter().any(given) {
+            self.acting.approve(pr, head)?;
+            tracing::info!(%pr, %head, "co_watch::appapprovals: approved");
         }
+        Ok(())
+    }
+
+    /// Takes back each approval of the App's that stands, whatever commit it was given for.
+    fn take_back(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        kept: &mut KeptOf,
+    ) -> Result<(), ActError> {
+        let reviews = self.github.reviews(pr)?;
+        let standing = reviews.iter().filter(|review| review.approved_by_app());
+        let standing: BTreeSet<u64> = standing.map(|review| review.id).collect();
+        if standing.is_empty() {
+            return Ok(());
+        }
+        // Noted first: where GitHub refuses one of them, those before it are gone all the same.
+        kept.taken_back.extend(&standing);
+        if self.acting.retract(pr, head, &standing)? {
+            tracing::info!(%pr, %head, "co_watch::appapprovals: took the approval back");
+        }
+        Ok(())
     }
 }
 
@@ -349,7 +366,7 @@ where
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "app-approvals";
     const EVERY: Duration = EVERY;
-    type Told = Refused;
+    type Told = Kept;
     type Error = PassError;
 
     fn next(&self, _: Timestamp) -> Option<Timestamp> {
@@ -361,11 +378,7 @@ where
         Ok(Some(self.news.wakes()))
     }
 
-    fn pass(
-        &mut self,
-        told: &mut Refused,
-        now: Timestamp,
-    ) -> Result<Vec<Tell>, PassError> {
+    fn pass(&mut self, told: &mut Kept, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let set = self.settings.now();
         let mut open = self
             .staff
@@ -377,6 +390,11 @@ where
         self.looked.ours.retain(|pr| linked.contains(pr));
         for pr in mem::take(&mut *self.news.named.lock().whole()) {
             self.looked.events.remove(&pr);
+        }
+        let held = self.news.room.read(ApprovalNews::held);
+        if self.looked.held != held {
+            self.looked.events.clear();
+            self.looked.held = held;
         }
         if self.looked.all.is_none_or(|all| all <= now) {
             self.looked.events.clear();
@@ -404,8 +422,9 @@ where
                 self.looked.ours.insert(pr);
                 continue;
             }
+            let mut kept = told.0.remove(&pr).unwrap_or_default();
             let settled = match head.state == PrState::Open && !head.draft {
-                true => self.settle(&pr, told.0.get(&pr)),
+                true => self.settle(&pr, &mut kept),
                 false => Ok(()),
             };
             let mut failed = None;
@@ -419,9 +438,12 @@ where
                         why: &why,
                     };
                     tells.push(Tell::notice(&lead, said.to_string(), Wake::Now));
-                    told.0.insert(pr.clone(), head);
+                    kept.refused.insert(asked, head);
                 }
                 Err(Failed::Later(why)) => failed = Some(why),
+            }
+            if kept != KeptOf::default() {
+                told.0.insert(pr.clone(), kept);
             }
             tries.add(
                 format!("the application's approval of {pr}"),

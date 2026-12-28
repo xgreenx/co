@@ -123,10 +123,11 @@ fn a_veto_a_hold_a_draft_and_changes_keep_the_approval() -> Outcome {
     )
 }
 
-/// Breaks: take a missing review, a hold or an author's own word alone for a finished round; or keep the approval while a member
-/// or a person asks for changes, a hold beside it or not.
+/// Breaks: take a missing review or an author's own word alone for a finished round; or keep the approval while a member or a
+/// person asks for changes, or while a member holds the request.
 #[test]
-fn the_approval_is_due_once_the_round_ends_and_undue_after_changes() -> Outcome {
+fn the_approval_is_due_once_the_round_ends_and_undue_while_somebody_stops_it() -> Outcome
+{
     let comes = |desk: &Desk, github: &FakeGitHub| -> Outcome<Approval> {
         Ok(desk.co("team-lead").approval(github, &URL.parse()?)?)
     };
@@ -137,7 +138,7 @@ fn the_approval_is_due_once_the_round_ends_and_undue_after_changes() -> Outcome 
     assert_eq!(comes(&Desk::open()?, &github)?, Approval::Open);
     let held = reviewed()?;
     held.holds.0.replace(Some(vec![Told::hold()?]));
-    assert_eq!(comes(&held, &github)?, Approval::Open);
+    assert_eq!(comes(&held, &github)?, undue);
     let task = Desk::open()?.task;
     let alone = Desk::open()?.on_own_checks(vec![&task])?;
     alone.write_as(
@@ -154,10 +155,9 @@ fn the_approval_is_due_once_the_round_ends_and_undue_after_changes() -> Outcome 
         matches!(&due, Approval::Due { head: at, .. } if *at == head),
         "{due:?}"
     );
-    for desk in [reviewed()?, held] {
-        desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
-        assert_eq!(comes(&desk, &github)?, undue);
-    }
+    let asked = reviewed()?;
+    asked.write_as("architect", verdict_of("architect", Decision::Changes))?;
+    assert_eq!(comes(&asked, &github)?, undue);
     let mut vetoed = unapproved()?;
     let veto = vec![review(1, ReviewState::ChangesRequested)];
     vetoed.posted.insert(URL.to_owned(), veto);

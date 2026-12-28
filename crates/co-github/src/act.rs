@@ -3,7 +3,10 @@
 //! read from GitHub, whatever the doer said.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     path::PathBuf,
 };
@@ -615,12 +618,12 @@ pub enum Approval {
         /// When the newest of the reviews was given.
         since: At,
     },
-    /// Somebody asks for changes there, so none may stand.
+    /// Somebody asks for changes there or holds it, so none may stand.
     Undue {
         /// The head.
         head: Sha,
     },
-    /// Something is still to come, or holds it: none is given, and one that stands stays.
+    /// Something is still to come: none is given, and one that stands stays.
     Open,
 }
 
@@ -676,12 +679,24 @@ pub trait Acting {
         )))
     }
 
-    /// Takes back the App's own approval of the commit that `act` approves, where the open pull request still shows one at
-    /// that head, and answers whether it did. One that anybody else gave stays.
-    fn retract(&self, act: &Act) -> Result<bool, ActError> {
+    /// Has the App approve `head` of the open `pr`. GitHub's own no is an [`ActError::refused`]; any other error may pass,
+    /// and after one that is no answer the approval may stand all the same.
+    fn approve(&self, pr: &PullRequestRef, _head: &Sha) -> Result<(), ActError> {
         Err(ActError::Stands(format!(
-            "no approval of {} can be taken back here",
-            act.page()
+            "the App can't approve {pr} from here"
+        )))
+    }
+
+    /// Takes back those of the App's `approvals`, by GitHub's numbers, that still stand on the open `pr`, whatever commit
+    /// each was given for, while `head` is its newest commit; whether it is. One that anybody else gave stays.
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        _head: &Sha,
+        _approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        Err(ActError::Stands(format!(
+            "no approval of {pr} can be taken back here"
         )))
     }
 

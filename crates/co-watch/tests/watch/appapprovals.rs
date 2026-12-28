@@ -2,7 +2,10 @@
 //! GitHub refuses.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     mem,
     sync::{
         Arc,
@@ -50,13 +53,20 @@ use co_github::{
     ReviewState,
     Seen,
 };
-use co_messages::members::KeptStaff;
+use co_messages::{
+    members::KeptStaff,
+    messages::record::{
+        PrHold,
+        PrUnhold,
+        Record,
+    },
+};
 use co_watch::{
     appapprovals::{
         AppApprovals,
         ApprovalNews,
+        Kept,
         Looked,
-        Refused,
         Rounds,
     },
     duty::Duty as _,
@@ -95,14 +105,8 @@ struct Site {
 }
 
 impl Site {
-    fn asks(&self, what: &str, act: &Act) -> Result<(), ActError> {
-        let Act::Approve { pr, head } = act else {
-            panic!("{act:?}");
-        };
-        self.asked
-            .lock()
-            .whole()
-            .push(format!("{what} {pr} {head}"));
+    fn asks(&self, what: String) -> Result<(), ActError> {
+        self.asked.lock().whole().push(what);
         match *self.refuses.lock().whole() {
             None => Ok(()),
             Some(status) => Err(ActError::GitHub(GitHubError::Failed {
@@ -114,26 +118,12 @@ impl Site {
 }
 
 impl Acting for Site {
-    fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
-        assert_eq!((doer.to_string().as_str(), pressed), ("app", false));
-        self.asks("give", act)?;
-        Ok(Before {
-            at: NOW.parse().expect("a time"),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-            pressed,
-        })
+    fn before(&self, act: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
+        panic!("{act:?} was begun")
     }
 
-    fn start(&self, _: &Act, _: &Doer, _: &Before) -> Seen {
-        Seen::Done {
-            link: None,
-            by: None,
-        }
+    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
+        panic!("{act:?} was started")
     }
 
     fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
@@ -144,8 +134,18 @@ impl Acting for Site {
         None
     }
 
-    fn retract(&self, act: &Act) -> Result<bool, ActError> {
-        self.asks("take back", act).map(|()| true)
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.asks(format!("give {pr} {head}"))
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.asks(format!("take back {approvals:?} {pr} {head}"))
+            .map(|()| true)
     }
 }
 
@@ -155,7 +155,7 @@ struct Approving {
     site: Site,
     round: Round,
     duty: AppApprovals<FakeGitHub, Site, Round>,
-    told: Refused,
+    kept: Kept,
 }
 
 impl Approving {
@@ -177,7 +177,7 @@ impl Approving {
             site,
             round,
             duty,
-            told: Refused::default(),
+            kept: Kept::default(),
         }
     }
 
@@ -209,10 +209,17 @@ impl Approving {
         self.event();
     }
 
+    /// The daemon starts anew: of the duty what it keeps is left alone, as its file holds it.
+    fn restart(&mut self) {
+        let kept = serde_json::to_string(&self.kept).expect("what it keeps");
+        self.kept = serde_json::from_str(&kept).expect("the same again");
+        self.duty.looked = Looked::default();
+    }
+
     /// What a pass `after` [`NOW`] asks of GitHub, and whom it tells what.
     fn pass(&mut self, after: Duration) -> (Vec<String>, Vec<(String, String)>) {
         let now: Timestamp = NOW.parse().expect("a time");
-        let tells = self.duty.pass(&mut self.told, now + after).expect("a pass");
+        let tells = self.duty.pass(&mut self.kept, now + after).expect("a pass");
         let asked = mem::take(&mut *self.site.asked.lock().whole());
         let told = tells.into_iter().map(|tell| (tell.address, tell.text));
         (asked, told.collect())
@@ -278,7 +285,7 @@ fn given() -> String {
 }
 
 fn taken_back() -> String {
-    format!("take back {URL} {HEAD}")
+    format!("take back {{1}} {URL} {HEAD}")
 }
 
 /// Breaks: give one at each pass; count a person's approval for the App's; or keep what was given in the duty alone, and a
@@ -326,22 +333,85 @@ fn after_a_dismissed_approval_a_newer_review_brings_another() {
     assert_eq!(approving.asks(), [given()]);
 }
 
-/// Break: leave the approval while a reviewer asks for changes, and its author merges on it.
+/// Breaks: leave the approval while somebody asks for changes or holds the request, and its author merges on it; take what
+/// the duty took back for a person's dismissal, and none is given again where no review is newer; or keep that in the
+/// daemon's memory alone.
 #[test]
-fn changes_take_the_approval_back_and_the_next_approve_gives_it_again() {
-    let mut approving = Approving::new();
-    assert_eq!(approving.asks(), [given()]);
-    approving.rounds(Approval::Undue { head: head() });
-    assert_eq!(approving.asks(), [taken_back()]);
-    approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Dismissed)]);
-    approving.rounds(due(ANEW));
-    assert_eq!(approving.asks(), [given()]);
+fn an_approval_taken_back_is_given_again_once_it_is_due() {
+    for since in [REVIEWED, ANEW] {
+        let mut approving = Approving::new();
+        approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Approved)]);
+        approving.rounds(Approval::Undue { head: head() });
+        assert_eq!(approving.asks(), [taken_back()]);
+        approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Dismissed)]);
+        approving.restart();
+        assert_eq!(approving.asks(), [""; 0], "none stands");
+        approving.rounds(due(since));
+        assert_eq!(approving.asks(), [given()], "{since}");
+    }
 }
 
-/// Breaks: try again what GitHub refused; tell it at each pass; tell nobody; or try no other failure again.
+/// Breaks: take back the approval of the newest commit alone, and one of an earlier commit counts on where no push
+/// dismisses it; or take back a person's.
+#[test]
+fn every_standing_approval_of_the_application_is_taken_back() {
+    let mut approving = Approving::new();
+    let numbered = |id: u64, author: &str, commit: Sha| GitHubReview {
+        id,
+        commit: Some(commit),
+        ..review(author, ReviewState::Approved)
+    };
+    let earlier = commit_id("01d");
+    approving.reviewed(vec![
+        numbered(1, BOT_LOGIN, earlier),
+        numbered(2, "bo", head()),
+        numbered(3, BOT_LOGIN, head()),
+        GitHubReview {
+            id: 4,
+            ..review(BOT_LOGIN, ReviewState::Dismissed)
+        },
+    ]);
+    approving.rounds(Approval::Undue { head: head() });
+    let both = format!("take back {{1, 3}} {URL} {HEAD}");
+    assert_eq!(approving.asks(), [both]);
+}
+
+/// Break: wait for the look at every request, and what a member holds stays approved until then.
+#[test]
+fn a_hold_and_its_end_bring_a_look_at_once() {
+    let mut approving = Approving::new();
+    approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Approved)]);
+    assert_eq!(approving.asks(), [""; 0]);
+    let mut held = |approval: Approval, line: Record| {
+        *approving.round.0.lock().whole() = approval;
+        approving.desk.room.add(vec![line]).expect("a line");
+        approving.asks()
+    };
+    let hold = Record::PrHeld(PrHold {
+        pr: pull(URL),
+        by: LEAD.to_owned(),
+        at: NOW.parse().expect("a time"),
+        reason: "it drops the old column".to_owned(),
+        finder: None,
+    });
+    assert_eq!(held(Approval::Undue { head: head() }, hold), [taken_back()]);
+    let end = Record::PrUnheld(PrUnhold {
+        pr: pull(URL),
+        holder: LEAD.to_owned(),
+        finder: None,
+        yes: None,
+        by: LEAD.to_owned(),
+        at: NOW.parse().expect("a time"),
+    });
+    assert_eq!(held(Approval::Undue { head: head() }, end), [taken_back()]);
+}
+
+/// Breaks: try again what GitHub refused; tell it at each pass; tell nobody; try no other failure again; or let one refusal
+/// silence the other act at that commit.
 #[test]
 fn a_refusal_is_told_once_and_only_another_failure_is_tried_again() {
     let mut approving = Approving::new();
+    approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Approved)]);
     approving.rounds(Approval::Undue { head: head() });
     *approving.site.refuses.lock().whole() = Some(502);
     let (asked, told) = approving.pass(Duration::ZERO);
@@ -369,12 +439,13 @@ fn a_refusal_is_told_once_and_only_another_failure_is_tried_again() {
         text.contains("still stands") && text.contains("(HTTP 403)"),
         "{text}"
     );
-    approving.event();
-    approving.duty.looked = Looked::default();
-    assert_eq!(
-        approving.asks(),
-        [""; 0],
-        "the same commit, after a restart"
-    );
-    let _desk = &approving.desk;
+    approving.restart();
+    assert_eq!(approving.asks(), [""; 0], "the same commit");
+
+    approving.reviewed(Vec::new());
+    approving.rounds(due(ANEW));
+    let (asked, told) = approving.pass(Duration::ZERO);
+    assert_eq!((asked, told.len()), (vec![given()], 1));
+    approving.restart();
+    assert_eq!(approving.asks(), [""; 0], "refused as well");
 }

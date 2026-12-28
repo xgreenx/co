@@ -479,6 +479,11 @@ impl GitHubReview {
         named.parse().ok()
     }
 
+    /// Whether it is an approval of the App's that stands, of whatever commit.
+    pub fn approved_by_app(&self) -> bool {
+        self.author == BOT_LOGIN && self.state == ReviewState::Approved
+    }
+
     /// Whether the App gave it at `head`.
     pub fn by_app_at(&self, head: &Sha) -> bool {
         self.author == BOT_LOGIN && self.commit.as_ref() == Some(head)

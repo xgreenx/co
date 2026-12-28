@@ -1,6 +1,7 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     io,
@@ -345,15 +346,27 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         on.withdraw(self.github, sign)
     }
 
-    fn retract(&self, act: &Act) -> Result<bool, ActError> {
-        let on = OnPull::of(act).ok_or(ActError::NoStart)?;
-        let lock = self.lock_of(act)?;
-        let app = self.login(act.repo())?;
-        let sign = Sign {
-            app: Some(&app),
-            lock: lock.file().as_fd(),
-        };
-        on.retract(self.github, sign)
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.as_app(pr, head, |act, on, sign| {
+            let before = self.before(act, &Doer::Account(Account::App), false)?;
+            let ready = Ready {
+                before: &before,
+                text: None,
+            };
+            on.send(self.github, self.again, sign, ready)?;
+            Ok(())
+        })
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.as_app(pr, head, |_, on, sign| {
+            on.retract(self.github, approvals, sign)
+        })
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
@@ -400,6 +413,27 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
+    /// Has the App do `does` about its approval of `head` of `pr`, while no other act on the page runs.
+    fn as_app<T>(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        does: impl FnOnce(&Act, OnPull<'_>, Sign<'_>) -> Result<T, ActError>,
+    ) -> Result<T, ActError> {
+        let act = Act::Approve {
+            pr: pr.clone(),
+            head: head.clone(),
+        };
+        let on = OnPull::of(&act).ok_or(ActError::NoStart)?;
+        let lock = self.lock_of(&act)?;
+        let app = self.login(&pr.repo)?;
+        let sign = Sign {
+            app: Some(&app),
+            lock: lock.file().as_fd(),
+        };
+        does(&act, on, sign)
+    }
+
     /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
     fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
         let one = slice::from_ref(pr);

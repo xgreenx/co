@@ -41,16 +41,16 @@ use crate::{
 /// Why a review round is not finished, in words.
 #[derive(Debug)]
 pub(crate) enum Lack {
-    /// A member or a person asks for changes.
-    Changes(String),
-    /// A review or an answer is still to come, or something holds the approval back.
+    /// A member or a person asks for changes, or a member holds it or one that it joins.
+    Stopped(String),
+    /// A review or an answer is still to come, or something else keeps the approval back.
     Review(String),
 }
 
 impl fmt::Display for Lack {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Lack::Changes(why) | Lack::Review(why) => f.write_str(why),
+            Lack::Stopped(why) | Lack::Review(why) => f.write_str(why),
         }
     }
 }
@@ -100,8 +100,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// What the company's approval of `pr` comes to at its head: due once the round is finished, undue while a member or a
-    /// person asks for changes.
+    /// What the company's approval of `pr` comes to at its head: due once the round is finished, undue while somebody asks
+    /// for changes or holds it.
     pub fn approval(
         &mut self,
         github: &impl GitHub,
@@ -110,7 +110,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let state = self.state(github, pr)?;
         let head = state.standing.ci.head.clone();
         Ok(match self.round_lacks(github, pr, &state)? {
-            Some(Lack::Changes(_)) => Approval::Undue { head },
+            Some(Lack::Stopped(_)) => Approval::Undue { head },
             Some(Lack::Review(_)) => Approval::Open,
             None => {
                 let given = state.counted().filter(|last| !last.own);
@@ -139,15 +139,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = self.stops(github, &request, state)?;
         let veto = |stop: &&Stop| matches!(stop.kind, StopKind::Veto { .. });
         if let Some(stop) = stops.iter().find(veto) {
-            return Ok(Some(Lack::Changes(stop.why.clone())));
+            return Ok(Some(Lack::Stopped(stop.why.clone())));
         }
         let mut last = state.counted();
         if let Some(asks) = last.find(|last| last.decision == Decision::Changes) {
-            return Ok(Some(Lack::Changes(format!(
+            return Ok(Some(Lack::Stopped(format!(
                 "{} {} asked for changes and has not approved since.",
                 called(asks.role.as_str()),
                 asks.by
             ))));
+        }
+        let held = |stop: &&Stop| matches!(stop.kind, StopKind::Held);
+        if let Some(stop) = stops.iter().find(held) {
+            return Ok(Some(Lack::Stopped(stop.why.clone())));
         }
         if let Some(stop) = stops.into_iter().find(|stop| stop.kind.keeps_approval()) {
             return Ok(Some(Lack::Review(stop.why)));
