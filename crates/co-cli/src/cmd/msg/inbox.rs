@@ -97,7 +97,7 @@ impl Inbox {
                 .into_iter()
                 .map(|m| m.message.envelope.id)
                 .collect();
-            ask::<ReadRoute>(daemon, &ids, ANSWER)?;
+            mail.note_read(&ask::<ReadRoute>(daemon, &ids, ANSWER)?);
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -235,7 +235,8 @@ impl Show {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        self.print(mail.daemon, mail.home, &mut *mail.out)?;
+        let marked = self.print(mail.daemon, mail.home, &mut *mail.out)?;
+        mail.note_read(&marked.unwrap_or_default());
         Ok(ExitCode::SUCCESS)
     }
 
@@ -254,20 +255,20 @@ impl Show {
         })
     }
 
-    /// Prints the message to `out`, then marks it read: whether it did, since one whose reader left stays unread.
+    /// Prints the message to `out`, then marks it read: what that marked; none where its reader left, since it
+    /// stays unread.
     pub(crate) fn print(
         &self,
         daemon: &dyn Daemon,
         home: &Home,
         out: &mut dyn Output,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<Vec<MessageId>>, Refusal> {
         self.tell(daemon, home, out)?;
         if out.left() {
-            return Ok(false);
+            return Ok(None);
         }
         // One the caller sent, or read before, is none of its unread messages, so nothing is marked.
-        ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?;
-        Ok(true)
+        Ok(Some(ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?))
     }
 }
 

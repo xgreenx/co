@@ -37,7 +37,6 @@ use co_core::{
         Say,
     },
 };
-use co_ledger::decisions::Settles as _;
 use co_store::{
     Plan,
     called::called,
@@ -674,11 +673,6 @@ impl Asking {
         let first = self.choices.first().map(|choice| &choice.say);
         if let Some(say) = self.recommend.as_ref().or(first) {
             Choice::offered(&self.choices, say)?;
-        }
-        for Choice { say, then, .. } in &self.choices {
-            then.as_str().decided().map_err(|error| {
-                Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str()))
-            })?;
         }
         Ok(())
     }

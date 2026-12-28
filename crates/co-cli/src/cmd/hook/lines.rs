@@ -30,7 +30,10 @@ use co_core::{
     MANAGER,
     Refuses,
 };
-use co_messages::msg::shown::Shown;
+use co_messages::{
+    envelope::MessageId,
+    msg::shown::Shown,
+};
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
@@ -75,6 +78,8 @@ const ASKED: &str = "asked.note";
 const BATTERY: &str = "battery.told";
 /// The mark of a conversation that holds the whole of what precedes company messages.
 const HEADED: &str = "messages.headed";
+/// The messages that `co msg` marked read in the conversation's calls since its last hook, a line each.
+const READ_MAIL: &str = "messages.read";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 const TOLD: &str = "co/lines";
 
@@ -413,14 +418,53 @@ impl Lines {
         &self,
         conversation: &Conversation,
     ) -> Result<Option<String>, LinesError> {
-        let owed = self.folder(conversation).join(OWED);
-        let line = fs::read_to_string(&owed)
+        self.taken(conversation, OWED)
+    }
+
+    /// The text of `conversation`'s file `name`, which goes; none where there is none.
+    fn taken(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+    ) -> Result<Option<String>, LinesError> {
+        let path = self.folder(conversation).join(name);
+        let text = fs::read_to_string(&path)
             .if_there()
-            .map_err(LinesError::at(&owed))?;
-        if line.is_some() {
-            fs::remove_file(&owed).map_err(LinesError::at(&owed))?;
+            .map_err(LinesError::at(&path))?;
+        if text.is_some() {
+            fs::remove_file(&path).map_err(LinesError::at(&path))?;
         }
-        Ok(line)
+        Ok(text)
+    }
+
+    /// Notes that a call of `conversation` marked `ids` read, for the hook that hears of the call's end.
+    pub fn note_read(
+        &self,
+        conversation: &Conversation,
+        ids: &[MessageId],
+    ) -> Result<(), LinesError> {
+        let folder = self.folder(conversation);
+        folder.make_own().map_err(LinesError::at(&folder))?;
+        let path = folder.join(READ_MAIL);
+        let lines: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .open(&path)
+            .and_then(|mut file| file.write_all(lines.as_bytes()))
+            .map_err(LinesError::at(&path))
+    }
+
+    /// The messages that the calls of `conversation` marked read since this was last asked, each told once. A note that does
+    /// not read names none, logged.
+    pub fn take_read(&self, conversation: &Conversation) -> Vec<MessageId> {
+        let noted = self.taken(conversation, READ_MAIL).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: which messages the call read is not known");
+            None
+        });
+        let noted = noted.unwrap_or_default();
+        noted.lines().filter_map(|id| id.parse().ok()).collect()
     }
 
     /// What `conversation`'s turn was last held on; nothing where it was never judged.
