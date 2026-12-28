@@ -31,6 +31,7 @@ use co_callers::{
     Count,
     Index,
     MainBranch,
+    NoIndex,
     Shelf,
     TraceShelf,
     Traces,
@@ -1236,8 +1237,8 @@ impl Yard {
     }
 }
 
-/// Breaks: build a stranger's draft, or a head of theirs before ours; build two of theirs at a time; or begin with the first
-/// request again while others wait for their turn.
+/// Breaks: leave a stranger's draft out, or build it before one that is ready; build a head of theirs before ours; build two of
+/// theirs at a time; or begin with the first request again while others wait for their turn.
 #[test]
 fn strangers_are_built_after_ours_each_in_its_turn() {
     let mut yard = Yard::new();
@@ -1263,7 +1264,9 @@ fn strangers_are_built_after_ours_each_in_its_turn() {
     yard.settle();
     let built = yard.desk.compiler.asked().last().expect("one").1.clone();
     assert_eq!(built, newest.to_string());
-    assert_eq!(yard.pass(3, &open), []);
+    assert_eq!(yard.pass(3, &open), [Place::Stranger(1)], "the draft");
+    yard.settle();
+    assert_eq!(yard.pass(4, &open), []);
 }
 
 /// Breaks: have a pass wait for a stranger's build; let that go on beside one of ours; keep one that was stopped for one that
@@ -1457,12 +1460,12 @@ fn a_request_whose_base_is_gone_is_compared_with_main() {
     assert!(traces.holds(&head).expect("a look"));
 }
 
-/// Two repositories whose main branches have no index, each with one request.
+/// Two repositories whose main branches have no index, each with one request. As a stranger's, neither has its head built.
 struct Two {
     desk: Desk,
     /// Their main commits.
     mains: [Sha; 2],
-    /// Request 7 of `a/b`, a stranger's draft, which nobody builds.
+    /// Request 7 of `a/b`, a stranger's draft, whose head was read already.
     draft: UnderReview,
     /// Request 7 of `p/q`, one of ours.
     ours: UnderReview,
@@ -1486,6 +1489,12 @@ impl Two {
             ..request("a/b", &first.0)
         };
         let ours = request("p/q", &second.0);
+        for UnderReview { pr, head, .. } in [&draft, &ours] {
+            Shelf::of(desk.state.path(), &pr.repo)
+                .stranger_s(pr.number)
+                .keep_none(head, None, NoIndex::Never(Why::Untouched))
+                .expect("kept");
+        }
         Two {
             mains: [first.1, second.1],
             desk,
