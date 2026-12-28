@@ -9,9 +9,11 @@ use crate::{
     Find,
     Found,
     Index,
+    Picked,
     Read,
     Source,
     Switched,
+    Test,
     Traces,
     Uses,
     contracts::{
@@ -719,20 +721,35 @@ impl Shelf {
     }
 
     /// The tests that a change can affect which left main at `base` and whose files are those of `tree`, a commit or a tree
-    /// of git: by the list of the nearest commit at or before `base` that has one, and by that of `tree`. None where no such
-    /// commit has.
+    /// of git, in a folder at `commit`: by the list of the nearest commit at or before `base` that has one, and by that of
+    /// `tree`. Where these do not tell, by way of the last commit of the change up to `commit` that has a list. None where no
+    /// commit of main has one.
     pub fn picked(
         &self,
         clone: &Path,
-        base: &Sha,
+        (base, commit): (&Sha, &Sha),
         tree: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Affected>, ShelfError> {
-        let nearest = self.nearest(clone, base, runner)?;
+        let Some(nearest) = self.nearest(clone, base, runner)? else {
+            return Ok(None);
+        };
         let after = self.tests(tree)?;
-        let after = after.as_ref();
-        let picked = |nearest: Nearest| nearest.picked(clone, (tree, after), runner);
-        Ok(nearest.map(picked).transpose()?)
+        let picked = nearest.picked(clone, (tree, after.as_ref()), runner)?;
+        if !matches!(picked.picked, Picked::Unlisted(_)) {
+            return Ok(Some(picked));
+        }
+        let own = Asked {
+            clone,
+            base: base.clone(),
+            head: commit.clone(),
+        };
+        for one in own.own(runner)? {
+            if let Some(own) = self.tests(&one)? {
+                return Ok(Some(nearest.through(&own, picked, clone, runner)?));
+            }
+        }
+        Ok(Some(picked))
     }
 
     /// The list of the nearest commit at or before `base` that has one, with its record where the nearest with both has.
@@ -1285,24 +1302,43 @@ impl Room for BTreeMap<Sha, Kept> {
     }
 }
 
-/// The commits before a change.
+/// The commits of a change and those before it.
 trait Before {
+    /// Its own, the last first.
+    fn own(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError>;
+
     /// Its base and those before that, the nearest first.
     fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError>;
 }
 
 impl Before for Asked<'_> {
+    fn own(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
+        let not = format!("^{}", self.base);
+        self.listed(&[self.head.as_str(), &not], runner)
+    }
+
     fn before(&self, runner: &dyn CommandRunner) -> Result<Vec<Sha>, RunError> {
-        let args = ["rev-list", BEHIND, self.base.as_str(), "--"];
-        let before = runner
+        self.listed(&[self.base.as_str()], runner)
+    }
+}
+
+impl Asked<'_> {
+    /// The commits that `from` names to `git rev-list`, the last first.
+    fn listed(
+        &self,
+        from: &[&str],
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<Sha>, RunError> {
+        let args = ["rev-list", BEHIND].iter().chain(from).chain(&["--"]);
+        let listed = runner
             .run(
                 &Command::git(args, GIT)
                     .cwd(self.clone)
                     .env(Env::current().real().for_repo()),
             )?
             .checked()?;
-        let before = String::from_utf8_lossy(&before.stdout);
-        Ok(before
+        let listed = String::from_utf8_lossy(&listed.stdout);
+        Ok(listed
             .lines()
             .filter_map(|line| line.parse().ok())
             .collect())
@@ -1463,6 +1499,43 @@ impl Nearest {
     ) -> Result<Affected, RunError> {
         let by = (self.record.as_ref(), change);
         self.tests.picked(clone, tree, by, runner)
+    }
+
+    /// Those of a change, which `straight` holds as this alone tells it, by way of `own`, the list of one of its commits: what
+    /// affects a test between main and the change does so before that commit or after it.
+    fn through(
+        &self,
+        own: &Tests,
+        straight: Affected,
+        clone: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<Affected, RunError> {
+        let before = self.picked(clone, (&own.commit, Some(own)), runner)?;
+        let after = own.picked(clone, &straight.head, (None, None), runner)?;
+        let Affected {
+            mut known,
+            mut left_out,
+            ..
+        } = after;
+        let picked = before.picked.or(after.picked);
+        if let Picked::Some { tests, .. } = &picked {
+            let run: BTreeSet<Test> = tests.iter().cloned().collect();
+            left_out.retain(|_, test| test.as_ref().is_none_or(|one| !run.contains(one)));
+            known.extend(run);
+        }
+        let named_by_none: BTreeSet<String> =
+            before.unread.into_iter().chain(after.unread).collect();
+        Ok(Affected {
+            picked,
+            known,
+            left_out,
+            unread: straight
+                .unread
+                .into_iter()
+                .filter(|file| named_by_none.contains(file))
+                .collect(),
+            ..straight
+        })
     }
 }
 

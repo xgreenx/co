@@ -96,8 +96,8 @@ struct Change<'c> {
 /// What a change does.
 #[derive(Default)]
 struct Found {
-    /// Why every test runs, where the change as a whole says so.
-    all: Option<String>,
+    /// The first part of it that only the list of the changed files tells of.
+    unlisted: Option<String>,
     /// The pieces that it changes or takes away.
     changed: BTreeSet<u32>,
     /// The tests that it takes away.
@@ -117,7 +117,7 @@ struct Found {
 impl Tests {
     /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by `record`, what each of them
     /// ran there, where there is one, and by `after`, the list of `tree`. Without that one nobody knows what the names of the
-    /// code mean after the change, and the tests of each crate that it changes run with those of all that use it.
+    /// code mean after the change: it tells of changes within the bodies of functions alone.
     pub(crate) fn picked(
         &self,
         clone: &Path,
@@ -483,8 +483,12 @@ impl<'c> Change<'c> {
     }
 
     /// Runs all tests that the crate of `file` can affect: those of its program where it is one of tests, which no other code
-    /// uses, else those of its package and of all that use it.
+    /// uses, else those of its package and of all that use it. Before the change has a list, only that list tells which.
     fn whole_crate(&mut self, file: &str, what: &str) {
+        if self.after.is_none() {
+            self.found.unlisted.get_or_insert_with(|| what.to_owned());
+            return;
+        }
         match self.program(file) {
             Some(program) => {
                 let why = format!("All tests of the program {program}: {what}.");
@@ -593,17 +597,7 @@ impl<'c> Change<'c> {
             Kind::Item if !is_met => is_compiled && part.now == Now::Test,
             Kind::Empty => is_compiled && self.is_met(file) && !part.is_for_some,
             Kind::Item => part.is_alone,
-            Kind::Call => {
-                // Nothing tells the names of the tests that it makes.
-                if !is_compiled && (had_test || !is_met) {
-                    let why = format!(
-                        "`{}!` in `{file}` differs, which may make tests, and the change is not compiled",
-                        key.name
-                    );
-                    self.found.all.get_or_insert(why);
-                }
-                false
-            }
+            Kind::Call => false,
         };
         if !is_told {
             let what = match key.kind {
@@ -734,8 +728,8 @@ impl Found {
         record: Option<&Record>,
         after: Option<&Links>,
     ) -> Picked {
-        if let Some(why) = self.all {
-            return Picked::All(why);
+        if let Some(what) = self.unlisted {
+            return Picked::Unlisted(what);
         }
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {

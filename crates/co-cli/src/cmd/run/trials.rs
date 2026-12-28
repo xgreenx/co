@@ -95,6 +95,12 @@ impl Patches<'_> {
                     picked.names().clone()
                 }
                 Choice::Nothing(_) => BTreeSet::new(),
+                Choice::Unlisted(what) => {
+                    return Err(of(Refusal::new(format!(
+                        "no test ran: {what}, and only the compiler's list of the files as the trial leaves them tells which \
+                         tests that affects"
+                    ))));
+                }
                 Choice::Unasked | Choice::All(_) => {
                     return Err(of(Refusal::new("its tests are not picked")));
                 }

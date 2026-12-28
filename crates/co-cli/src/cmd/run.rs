@@ -884,12 +884,18 @@ enum Added {
     Answered(Answer),
     /// Its change affects no test, so there is nothing to run; in words.
     Nothing(String),
+    /// Which tests its change affects is not known, so none runs: why, in one clause.
+    Untold(String),
 }
 
 impl fmt::Display for Added {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Added::Queued(_, said) | Added::Nothing(said) => f.write_str(said),
+            Added::Untold(why) => writeln!(
+                f,
+                "no test ran: {why}.\nNothing is tested by this. `--all \"<why>\"` runs every test"
+            ),
             Added::Answered(answer) => {
                 writeln!(
                     f,
@@ -1057,6 +1063,12 @@ impl AddArgs {
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
+            Choice::Unlisted(what) => {
+                let why = format!(
+                    "{what}, and its files have no list by the compiler, which alone tells the tests of that"
+                );
+                return Ok((files.repo, Added::Untold(why)));
+            }
         };
         let store = queue.company.reader()?;
         let owner = match &self.push {
@@ -1580,7 +1592,10 @@ impl CliCommand for RunCommand {
     ) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
+            RunCommand::Add(args) => match args.run(&queue()?)? {
+                added @ Added::Untold(_) => return Err(Refusal::new(added.to_string())),
+                added => added.to_string(),
+            },
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,

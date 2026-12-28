@@ -38,6 +38,8 @@ use nix::{
 
 use crate::run::{
     Case,
+    ENGINE,
+    Engine as _,
     TWO_TESTS,
 };
 
@@ -866,4 +868,30 @@ fn a_push_with_a_sign_in_among_its_words_is_written_nowhere() {
     let follows = pushes.git(&["config", "--get-regexp", "^branch\\."]);
     assert_eq!(follows.stdout, b"");
     assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// Breaks: run any test of a push where nothing tells which it affects; or count it as one whose tests passed.
+#[test]
+fn a_push_whose_tests_nothing_tells_runs_none_and_says_so() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let main = clone.lays_the_engine();
+    clone.holds_origins("main", &main);
+    pushes.case.keeps(&TWO_TESTS.replace("COMMIT", &main));
+    let library = format!("#![no_std]\n{ENGINE}");
+    fs::write(clone.join("src/lib.rs"), library).expect("a file");
+    clone.commit_paths(&["src/lib.rs"], "without std");
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(
+        tells.starts_with("**Pushed: ")
+            && tells.contains("unchecked, since no test ran: "),
+        "{tells}"
+    );
+    assert_eq!(
+        pushes.checked(),
+        ["cargo clippy --locked", "cargo test layers"]
+    );
+    let told = pushes.told().expect("words of its checks");
+    assert!(told.contains("no test ran: "), "{told}");
 }

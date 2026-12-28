@@ -120,6 +120,8 @@ pub struct Affected {
 pub enum Picked {
     /// Every one: why, in one sentence.
     All(String),
+    /// Only the list of the changed files tells, and there is none: which change asks for it, in one clause.
+    Unlisted(String),
     /// These, with why all tests of some packages are among them, a sentence each.
     Some {
         /// They.
@@ -134,6 +136,9 @@ impl Picked {
     pub(crate) fn or(self, other: Picked) -> Picked {
         match (self, other) {
             (Picked::All(why), _) | (_, Picked::All(why)) => Picked::All(why),
+            (Picked::Unlisted(what), _) | (_, Picked::Unlisted(what)) => {
+                Picked::Unlisted(what)
+            }
             (
                 Picked::Some { tests, whole },
                 Picked::Some {
@@ -157,7 +162,9 @@ impl Picked {
     /// among the tests `known` there.
     pub(crate) fn and(self, other: Picked, known: &BTreeSet<Test>) -> Picked {
         match (self, other) {
-            (Picked::All(_), some) | (some, Picked::All(_)) => some,
+            (Picked::All(_), some) | (some, Picked::All(_) | Picked::Unlisted(_)) => some,
+            // Those that `other` does not know may be among them.
+            (unlisted @ Picked::Unlisted(_), Picked::Some { .. }) => unlisted,
             (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
                 let also: BTreeSet<Test> = also.into_iter().collect();
                 tests.retain(|test| also.contains(test) || !known.contains(test));

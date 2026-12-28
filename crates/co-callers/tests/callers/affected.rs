@@ -439,7 +439,9 @@ impl Base {
     /// What the files as they stand in `tree` pick.
     fn affected_by(&self, tree: &Sha) -> Outcome<Affected> {
         let (clone, runner) = (self.program.path(), System::default());
-        let affected = self.shelf.picked(clone, &self.commit, tree, &runner)?;
+        let affected = self
+            .shelf
+            .picked(clone, (&self.commit, tree), tree, &runner)?;
         Ok(affected.ok_or("no list")?)
     }
 
@@ -537,6 +539,9 @@ trait Names {
 
     /// Their names and why whole packages or programs are among them.
     fn with_whole(self) -> Outcome<(Vec<String>, Vec<String>)>;
+
+    /// Which change asks for the list of its files.
+    fn unlisted(self) -> Outcome<String>;
 }
 
 impl Names for Picked {
@@ -554,6 +559,14 @@ impl Names for Picked {
                 Ok((tests.into_iter().map(|test| test.name).collect(), whole))
             }
             Picked::All(why) => Err(format!("all: {why}").into()),
+            Picked::Unlisted(what) => Err(format!("no list: {what}").into()),
+        }
+    }
+
+    fn unlisted(self) -> Outcome<String> {
+        match self {
+            Picked::Unlisted(what) => Ok(what),
+            picked => Err(format!("{picked:?}").into()),
         }
     }
 }
@@ -603,7 +616,7 @@ fn whatever_a_test_names_is_run_by_it() -> Outcome {
 }
 
 /// Breaks: look at the function's own text alone; leave out what another repository's name means; or pick anything by a change
-/// that nothing tells yet, but for the whole of its crate.
+/// that nothing tells yet, the whole of its crate too.
 #[test]
 fn a_name_that_means_another_item_changes_the_function_that_writes_it() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -614,8 +627,8 @@ fn a_name_that_means_another_item_changes_the_function_that_writes_it() -> Outco
         ("cmp::max as", "cmp::min as", &["one_is_chosen"]),
     ] {
         let change = Change(KIT_LIB, old, new);
-        let (names, whole) = base.affected(&change)?.picked.with_whole()?;
-        assert_eq!((names.len(), whole.len()), (22, 1), "{new}: {whole:?}");
+        let what = base.affected(&change)?.picked.unlisted()?;
+        assert!(what.contains(KIT_LIB), "{new}: {what}");
         assert_eq!(base.picked_compiled(&change)?, tests, "{new}");
     }
     Ok(())
@@ -641,14 +654,6 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     let one = "\"2024\"\n";
     let of_kit = [
         (
-            Change(KIT_LIB, "pub mod far", "#![allow(unused)]\npub mod far"),
-            "allow",
-        ),
-        (
-            Change(KIT_LIB, "pub const MOST", "pub const const MOST"),
-            "does not read",
-        ),
-        (
             Change("kit/Cargo.toml", one, "\"2024\"\ndescription = \"A kit\"\n"),
             "Cargo.toml",
         ),
@@ -661,6 +666,26 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         };
         assert_eq!((tests.len(), whole.len()), (22, 1), "{says}");
         assert!(whole.iter().all(|why| why.contains(says)), "{whole:?}");
+    }
+    let of_code = [
+        (
+            KIT_LIB,
+            "pub mod far",
+            "#![allow(unused)]\npub mod far",
+            "allow",
+        ),
+        (
+            KIT_LIB,
+            "pub const MOST",
+            "pub const const MOST",
+            "does not read",
+        ),
+        ("yard/src/build.rs", "", "fn main() {}\n", "`main`"),
+    ];
+    for (file, old, new, says) in of_code {
+        let found = base.affected(&Change(file, old, new))?;
+        let what = found.picked.unlisted()?;
+        assert!(what.contains(says), "{what}");
     }
     let profile = "\"3\"\n[profile.dev]\nopt-level = 1\n";
     let tall = "loud = { version = \"1.0.0\", features = [\"tall\"] }";
@@ -683,12 +708,7 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
             "{found:?}"
         );
     }
-    for file in [
-        "scripts/run.sh",
-        "shop/words.txt",
-        "yard/src/build.rs",
-        ".gitattributes",
-    ] {
+    for file in ["scripts/run.sh", "shop/words.txt", ".gitattributes"] {
         let found = base.affected(&Change(file, "", "fn main() {}\n"))?;
         let (names, _) = found.picked.with_whole()?;
         assert!(names.is_empty(), "{file}: {names:?}");
@@ -857,8 +877,7 @@ fn a_whole_package_takes_those_along_whose_tests_use_it() -> Outcome {
     let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
     assert_eq!(names, ["a_kit_stands", "a_yard_has_a_kit"]);
     let of_a_name = Change(KIT_LIB, "cmp::min", "cmp::max");
-    let (names, _) = base.affected(&of_a_name)?.picked.with_whole()?;
-    assert_eq!(names, ["a_kit_stands", "a_yard_has_a_kit"]);
+    base.affected(&of_a_name)?.picked.unlisted()?;
     assert!(base.picked_compiled(&of_a_name)?.is_empty());
     Ok(())
 }
@@ -959,38 +978,34 @@ fn a_lock_file_picks_every_test_where_a_package_of_others_differs() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out a test that no list has yet, or name it otherwise than its program does; pick one that is gone; or run the
-/// whole package for a program of tests, which no other code uses, or that program alone for code of the package.
+/// Breaks: leave out a test that no list has yet, or name it otherwise than its program does; pick one that is gone; or pick
+/// anything beside it.
 #[test]
 fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
     let base = Base::of(&FILES)?;
     let stands = "#[test]\nfn it_stands_alone() {\n    helped();\n}\n";
     let new = "#[test]\nfn it_is_new() {}\n";
     let inside = "#[cfg(test)]\nmod within {\n    #[test]\n    fn it_is_new() {}\n}\n\npub const MOST";
-    for (change, program, name, along) in [
+    for (change, program, name) in [
         (
             Change(KIT_KIT, "fn helped", &format!("{new}\nfn helped")),
             "kit::kit",
             "it_is_new",
-            18,
         ),
         (
             Change("kit/tests/other/main.rs", "", new),
             "kit::other",
             "it_is_new",
-            0,
         ),
         (
             Change("kit/tests/kit/deep.rs", "", new),
             "kit::kit",
             "deep::it_is_new",
-            18,
         ),
         (
             Change(KIT_LIB, "pub const MOST", inside),
             "kit",
             "within::it_is_new",
-            22,
         ),
         (
             Change(
@@ -1000,32 +1015,29 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
             ),
             "shop::bin/two",
             "it_is_new",
-            4,
         ),
         (
             Change("shop/src/one.rs", "", new),
             "shop::bin/shop",
             "one::it_is_new",
-            4,
         ),
     ] {
-        for (found, many) in [
-            (base.affected(&change)?, along),
-            (base.affected_compiled(&change)?, 0),
-        ] {
-            assert_eq!(found.known.len(), 23, "{program} {name}");
-            let Picked::Some { tests, whole } = found.picked else {
-                return Err(format!("{program}: all").into());
-            };
-            let new = |one: &Test| (&*one.program, &*one.name) == (program, name);
-            assert!(tests.iter().any(new), "{program} {name}: {tests:?}");
-            assert_eq!(tests.len(), many + 1, "{program} {name}: {whole:?}");
-        }
+        base.affected(&change)?.picked.unlisted()?;
+        let found = base.affected_compiled(&change)?;
+        assert_eq!(found.known.len(), 23, "{program} {name}");
+        let Picked::Some { tests, .. } = found.picked else {
+            return Err(format!("{program}: all").into());
+        };
+        let new = Test {
+            program: program.to_owned(),
+            name: name.to_owned(),
+        };
+        assert_eq!(tests, [new]);
     }
     let gone = Change(KIT_KIT, stands, "");
     let found = base.affected(&gone)?;
     assert_eq!(found.known.len(), 21);
-    assert_eq!(found.picked.with_whole()?.0.len(), 17);
+    found.picked.unlisted()?;
     let found = base.affected_compiled(&gone)?;
     assert_eq!(found.known.len(), 21);
     assert!(found.picked.one_by_one()?.is_empty());
@@ -1047,8 +1059,11 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
         }
     }
     let base = Base::of(&files)?;
-    let found =
-        base.affected(&Change(KIT_LIB, "    1\n}\n\n#[cfg", "    2\n}\n\n#[cfg"))?;
+    let found = base.affected_compiled(&Change(
+        KIT_LIB,
+        "    1\n}\n\n#[cfg",
+        "    2\n}\n\n#[cfg",
+    ))?;
     let Picked::Some { tests, whole } = &found.picked else {
         return Err(format!("{found:?}").into());
     };
@@ -1146,7 +1161,7 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
 /// Breaks: read a text on a stack that its nesting outgrows, whatever that is made of, and the process ends; or one so long
 /// that no stack fits it; or keep the text of each macro call apart from those around it, minutes for a file of 120 KB.
 #[test]
-fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
+fn code_of_any_depth_is_read_or_asks_for_its_list() -> Outcome {
     let base = Base::of(&FILES)?;
     let (before, body) = ("pub fn writes", "    10\n");
     for (opens, inside, closes, deep, is_read) in [
@@ -1170,23 +1185,18 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
         let [opens, closes] = [opens, closes].map(|one| one.repeat(deep));
         let new = format!("    {opens}{inside}{closes};\n{body}");
         let found = base.affected(&Change(KIT_LIB, body, &new))?;
-        let (tests, whole) = found.picked.with_whole()?;
-        let told = (tests.len(), whole.is_empty());
-        assert_eq!(
-            told,
-            (if is_read { 2 } else { 22 }, is_read),
-            "{deep} times {opens:.20}{closes:.20}"
-        );
+        let of = format!("{deep} times {opens:.20}{closes:.20}");
+        match is_read {
+            true => assert_eq!(found.picked.one_by_one()?.len(), 2, "{of}"),
+            false => drop(found.picked.unlisted()?),
+        }
     }
     for (deep, says) in [(100, "`mod a`"), (12_000, "does not read")] {
         let modules = ["mod a { ", "}"].map(|one| one.repeat(deep)).concat();
         let new = format!("{modules}\n\n{before}");
         let found = base.affected(&Change(KIT_LIB, before, &new))?;
-        assert!(
-            matches!(&found.picked, Picked::Some { whole: all, .. } if all.len() == 1 && all[0].contains(says)),
-            "{deep} modules: {:?}",
-            found.picked
-        );
+        let what = found.picked.unlisted()?;
+        assert!(what.contains(says), "{deep} modules: {what}");
     }
     Ok(())
 }
@@ -1210,8 +1220,9 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
         .parse()?;
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
-    let picked =
-        |shelf: &Shelf| shelf.picked(program.path(), &base, &tree, &System::default());
+    let picked = |shelf: &Shelf| {
+        shelf.picked(program.path(), (&base, &head), &tree, &System::default())
+    };
     assert_eq!(picked(&shelf)?, None);
     shelf.keep(&first, None)?;
     shelf.keep(&program.index_of(&head)?, Some(first.commit()))?;
@@ -1226,7 +1237,7 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
 
     let theirs = shelf.stranger_s(7);
     theirs.keep(&program.index_of(&head)?, Some(first.commit()))?;
-    shelf.keep_only(&BTreeSet::new(), &[(7, head)].into())?;
+    shelf.keep_only(&BTreeSet::new(), &[(7, head.clone())].into())?;
     let told = picked(&theirs)?.ok_or("no list for a stranger's")?;
     assert_eq!(told.since, *first.commit());
 
@@ -1283,8 +1294,12 @@ fn a_file_whose_content_the_clone_lacks_is_an_error_and_not_gone() -> Outcome {
         let objects = program.path().join(".git/objects");
         fs::remove_file(objects.join(folder).join(rest))?;
 
-        let picked =
-            shelf.picked(program.path(), first.commit(), &tree, &System::default());
+        let picked = shelf.picked(
+            program.path(),
+            (first.commit(), first.commit()),
+            &tree,
+            &System::default(),
+        );
         let why = picked.err().ok_or("it is picked for")?.to_string();
         assert!(why.contains(CHANGED), "{why}");
     }
@@ -1471,6 +1486,34 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     let found = since.ok_or("no list")?.picked(&tree, &runner)?;
     let names = found.picked.one_by_one()?;
     assert_eq!(names, ["it_stands_alone", "the_program_runs"]);
+    Ok(())
+}
+
+/// Breaks: ask for the list of a change whose last commit has one, though it changes the bodies of functions alone since; tell
+/// what differs since that commit, or what the commit brought, alone; or do without a list where more differs.
+#[test]
+fn a_change_is_told_by_way_of_its_last_commit_that_has_a_list() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let clone = base.program.path();
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let alone = "pub fn alone() -> u8 {\n    10\n}\n";
+    let more = "pub fn alone() -> u8 {\n    more()\n}\n\nfn more() -> u8 {\n    10\n}\n";
+    let lib = fs::read_to_string(clone.join(KIT_LIB))?.replace(alone, more);
+    let commit = laid(&lib)?;
+    base.shelf.keep(&base.program.index_of(&commit)?, None)?;
+    let since = laid(&lib.replace("drop(7)", "drop(27)"))?;
+    let found = base.affected_by(&since)?;
+    assert_eq!((&found.since, &found.head), (&base.commit, &since));
+    let names = found.picked.one_by_one()?;
+    assert_eq!(
+        names,
+        ["a_lock_is_held", "it_stands_alone", "the_program_runs"]
+    );
+    let deeper = laid(&lib.replace("drop(7)", "drop(7);\n        fn new() {}"))?;
+    base.affected_by(&deeper)?.picked.unlisted()?;
     Ok(())
 }
 
@@ -1740,6 +1783,7 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
             Picked::Some { tests, whole } => {
                 whole.len() == 1 && tests.iter().any(|test| test.program == "kit")
             }
+            Picked::Unlisted(_) => false,
         };
         assert!(whole, "{why}: {found:?}");
     }
@@ -1878,10 +1922,9 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
     for (file, old, new) in [
         ("kit/examples/shown.rs", "\"1\"", "\"2\""),
         ("kit/examples/shown.rs", "allow(unused)", "warn(unused)"),
-        ("kit/examples/more/main.rs", "fn main", "fn main fn"),
         ("kit/examples/new.rs", "", shown),
     ] {
-        let found = base.picked(&Change(file, old, new))?;
+        let found = base.picked_compiled(&Change(file, old, new))?;
         assert_eq!(found, ["an_example_is_started"], "{file}");
     }
     let of_example = |name: &str| Test {
@@ -1889,7 +1932,7 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
         name: name.to_owned(),
     };
     let tested = Change("shop/examples/tested.rs", "allow(unused)", "warn(unused)");
-    let found = base.affected(&tested)?;
+    let found = base.affected_compiled(&tested)?;
     assert!(
         matches!(&found.picked, Picked::Some { tests, whole } if whole.len() == 1
             && tests.contains(&of_example("it_is_tested"))
@@ -1897,10 +1940,10 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
         "{found:?}"
     );
     let part = "#[test]\nfn it_is_new() {}\n";
-    let found = base.affected(&Change("shop/examples/tested/part.rs", "", part))?;
+    let part = Change("shop/examples/tested/part.rs", "", part);
+    let found = base.affected_compiled(&part)?;
     assert!(
-        matches!(&found.picked, Picked::Some { tests, whole } if whole.len() == 1
-            && tests.contains(&of_example("part::it_is_new"))),
+        matches!(&found.picked, Picked::Some { tests, .. } if tests.contains(&of_example("part::it_is_new"))),
         "{found:?}"
     );
     Ok(())
@@ -2070,6 +2113,9 @@ cases! {{ case_one case_two }}
         "use crate::far::*;\n\npub fn lets() -> Step {\n    drop(1_u8);\n    Step\n}\n",
     ));
     let base = Base::of(&files)?;
+    let of_a_macro = Change(KIT_KIT, "case_two }", "case_two case_three }");
+    let what = base.affected(&of_a_macro)?.picked.unlisted()?;
+    assert!(what.contains("`cases!`"), "{what}");
     let own = "impl Held {\n    pub fn size(&self) -> u8 {\n        9\n    }\n}\n\npub struct Held";
     let glob = "pub fn drop(_: u8) {\n    panic!()\n}\n\npub struct Step;";
     for (change, tests) in [
@@ -2082,16 +2128,9 @@ cases! {{ case_one case_two }}
             ["a_glob_is_called"],
         ),
     ] {
-        let (names, whole) = base.affected(&change)?.picked.with_whole()?;
-        assert_eq!((names.len(), whole.len()), (26, 1), "{whole:?}");
+        base.affected(&change)?.picked.unlisted()?;
         assert_eq!(base.picked_compiled(&change)?, tests);
     }
-    let of_a_macro = Change(KIT_KIT, "case_two }", "case_two case_three }");
-    let found = base.affected(&of_a_macro)?.picked;
-    assert!(
-        matches!(&found, Picked::All(why) if why.contains("`cases!`")),
-        "{found:?}"
-    );
     let cases = ["case_one", "case_three", "case_two"];
     assert_eq!(base.picked_compiled(&of_a_macro)?, cases);
     Ok(())
@@ -2101,7 +2140,7 @@ cases! {{ case_one case_two }}
 /// macro that may write one, stands under a macro, or gives a value that may choose a type; or take code that runs as others
 /// are compiled for code that its callers run.
 #[test]
-fn a_body_that_reaches_outside_of_itself_picks_its_whole_crate() -> Outcome {
+fn a_body_that_reaches_outside_of_itself_asks_for_its_list() -> Outcome {
     let edition = "version = \"0.1.0\"\nedition = \"2024\"\n";
     let [kit, makes, writes, yard] = [
         ("kit", "[dependencies]\nmakes = { path = \"../makes\" }\n[build-dependencies]\nyard = { path = \"../yard\" }\n"),
@@ -2183,7 +2222,6 @@ pub fn same(_: TokenStream, code: TokenStream) -> TokenStream {
         let found = base.picked(&Change(KIT_LIB, body, new))?;
         assert_eq!(found, ["it_is_plain"], "{new}");
     }
-    let both = ["it_is_plain", "nothing_is_met"];
     for (file, old, new) in [
         (KIT_LIB, body, "    impl Drop for Own {}\n    1\n"),
         (KIT_LIB, body, "    own!(1)\n"),
@@ -2193,15 +2231,8 @@ pub fn same(_: TokenStream, code: TokenStream) -> TokenStream {
         (KIT_LIB, "    4\n", "    24\n"),
         (KIT_LIB, "        5\n", "        25\n"),
     ] {
-        let (names, whole) = base
-            .affected(&Change(file, old, new))?
-            .picked
-            .with_whole()?;
-        assert_eq!(
-            (&names[..], whole.len()),
-            (&both.map(str::to_owned)[..], 1),
-            "{new}"
-        );
+        let what = base.affected(&Change(file, old, new))?.picked.unlisted()?;
+        assert!(what.contains(KIT_LIB), "{new}: {what}");
     }
     for change in [
         Change("writes/src/lib.rs", "drop(1)", "drop(2)"),

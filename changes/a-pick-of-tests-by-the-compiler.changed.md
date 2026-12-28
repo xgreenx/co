@@ -1,6 +1,7 @@
 - **`co run add` picks tests by what the compiler finds, no longer by names in the text.** Before, it left out a test whose
   code means something else by a name since the change: a method of the same name on a type that derefs to another, a
   function that a `use` with a star brings in, a test that a macro makes.
-  - Where the commit in the folder is read already, its own list is held against that of main.
-  - Before that, and in a trial, every test runs of the crates that differ and of those that use them. A change inside the
-    body of one function still picks the tests that reach the function.
+  - The list of the change is held against that of main. Where the files have none, the last commit of the change that has
+    one tells what it brought, and a change inside the body of a function since then picks the tests that reach the function.
+  - Where no list tells which tests a change affects, none runs, and the first line of the answer says so and why.
+    `--all "<why>"` runs every one.

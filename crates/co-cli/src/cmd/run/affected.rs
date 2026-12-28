@@ -45,8 +45,10 @@ pub(crate) enum Choice {
     All(String),
     /// These.
     Some(PickedTests, String),
-    /// None.
+    /// None, since none can notice the change.
     Nothing(String),
+    /// None, since only the list of its files would tell which, and there is none: which change asks for it, in one clause.
+    Unlisted(String),
 }
 
 impl Choice {
@@ -163,7 +165,8 @@ impl Choice {
                     true => commit,
                     false => &files.tree,
                 };
-                let picked = shelf.picked(&files.clone, &base, head, &system)?;
+                let picked =
+                    shelf.picked(&files.clone, (&base, commit), head, &system)?;
                 picked.ok_or_else(|| Choice::no_list(&base))?
             }
         };
@@ -178,6 +181,7 @@ impl Choice {
         };
         let (mut tests, whole) = match affected.picked {
             Picked::All(why) => return Err(Refusal::new(why)),
+            Picked::Unlisted(what) => return Ok(Choice::Unlisted(what)),
             Picked::Some { tests, whole } => (tests, whole),
         };
         let reached = tests.len();
