@@ -1321,9 +1321,15 @@ impl Pot {
 }
 ";
     program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
-    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.path(),
+        base: index.commit().clone(),
+        head: index.commit().clone(),
+    };
+    let gaps = index.reaches(&asked, None, &System::default())?.gaps;
     let gap = "The calls of what a build script writes are missing, such as those of `shop::made::made_0`.";
-    assert_eq!(index.matches(gap).count(), 1, "{index}");
+    assert_eq!(gaps, [gap]);
     Ok(())
 }
 

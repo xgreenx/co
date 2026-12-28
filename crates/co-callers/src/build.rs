@@ -248,7 +248,12 @@ impl Index {
         index.gaps.extend(unruled);
         if !compiled.others {
             let links = Links::of(&compiled.facts, &crates);
-            let mut tests = Tests::of(&links, &files, index.files.iter().flatten())?;
+            let mut tests = Tests::of(
+                &links,
+                &files,
+                index.files.iter().flatten(),
+                &compiled.features,
+            )?;
             tests.lacks.extend(lacks);
             let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
             tests.left_out = left_out

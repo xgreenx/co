@@ -1,4 +1,4 @@
-//! What each package of a workspace is built with, by its `Cargo.lock` and its manifests.
+//! What each package of a workspace is built with, by its `Cargo.lock` and what cargo says of the build.
 
 use serde::Deserialize;
 use std::collections::{
@@ -7,14 +7,14 @@ use std::collections::{
 };
 use toml::de::Error;
 
-/// The feature that a dependency has where no manifest turns it off.
-const DEFAULT: &str = "default";
+/// The features that each package was built with, by its name and version: cargo builds one with all that any other asks for,
+/// more than once where it runs as a macro or a build script too.
+pub(crate) type Features = BTreeMap<(String, String), BTreeSet<String>>;
 
 /// The packages of a workspace and those of others.
-pub(crate) struct Dependencies {
+pub(crate) struct Dependencies<'f> {
     lock: Lock,
-    /// The features that the manifests ask for, by the package that has them: cargo builds it once, with all of them.
-    features: BTreeMap<String, BTreeSet<String>>,
+    features: &'f Features,
 }
 
 /// A `Cargo.lock`.
@@ -37,67 +37,12 @@ struct Locked {
     dependencies: Vec<String>,
 }
 
-/// A `Cargo.toml`.
-#[derive(Deserialize)]
-struct Manifest {
-    #[serde(flatten)]
-    always: Asked,
-    /// What it asks for on some systems alone.
-    #[serde(default)]
-    target: BTreeMap<String, Asked>,
-}
-
-/// The dependencies that a manifest asks for.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct Asked {
-    #[serde(default)]
-    dependencies: BTreeMap<String, Dependency>,
-    #[serde(default)]
-    dev_dependencies: BTreeMap<String, Dependency>,
-    #[serde(default)]
-    build_dependencies: BTreeMap<String, Dependency>,
-}
-
-/// One of them.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Dependency {
-    /// Its version alone, which the lock file tells better.
-    Version(#[expect(dead_code, reason = "its form is what it is known by")] String),
-    /// More about it.
-    With(With),
-}
-
-/// What a manifest says of a dependency.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct With {
-    /// Its own name, where the manifest gives it another.
-    package: Option<String>,
-    #[serde(default)]
-    features: BTreeSet<String>,
-    default_features: Option<bool>,
-}
-
-impl Dependencies {
-    /// Those by the text `lock` of a `Cargo.lock` and the texts of the `manifests`.
-    pub(crate) fn read<'t>(
+impl<'f> Dependencies<'f> {
+    /// Those by the text `lock` of a `Cargo.lock`, built with `features`.
+    pub(crate) fn read(
         lock: &str,
-        manifests: impl Iterator<Item = &'t String>,
-    ) -> Result<Dependencies, Error> {
-        let mut features: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for manifest in manifests {
-            let Manifest { always, target } = toml::from_str(manifest)?;
-            for asked in target.into_values().chain([always]) {
-                let all = asked.dependencies.into_iter();
-                let all = all.chain(asked.dev_dependencies);
-                for (name, dependency) in all.chain(asked.build_dependencies) {
-                    let (name, asked) = dependency.features(name);
-                    features.entry(name).or_default().extend(asked);
-                }
-            }
-        }
+        features: &'f Features,
+    ) -> Result<Dependencies<'f>, Error> {
         Ok(Dependencies {
             lock: toml::from_str(lock)?,
             features,
@@ -114,7 +59,7 @@ impl Dependencies {
         ours.map(move |own| {
             let mut met = BTreeSet::new();
             let mut open = vec![own];
-            let mut parts = self.asked_of(own);
+            let mut parts = self.features_of(own);
             while let Some(package) = open.pop() {
                 for dependency in &package.dependencies {
                     // `<name>`, `<name> <version>` or `<name> <version> (<source>)`.
@@ -134,7 +79,7 @@ impl Dependencies {
                     }
                 }
                 if package.source.is_some() {
-                    parts.extend(self.asked_of(package));
+                    parts.extend(self.features_of(package));
                     parts.extend([package.name.clone(), package.version.clone()]);
                     parts.extend(package.source.iter().chain(&package.checksum).cloned());
                     parts.extend(package.dependencies.iter().cloned());
@@ -145,27 +90,9 @@ impl Dependencies {
     }
 
     /// The features of `package`.
-    fn asked_of(&self, package: &Locked) -> Vec<String> {
-        let asked = self.features.get(&package.name).into_iter().flatten();
-        asked.cloned().collect()
-    }
-}
-
-impl Dependency {
-    /// Its own name, where the manifest calls it `name`, and its features there.
-    fn features(self, name: String) -> (String, BTreeSet<String>) {
-        match self {
-            Dependency::Version(_) => (name, [DEFAULT.to_owned()].into()),
-            Dependency::With(With {
-                package,
-                mut features,
-                default_features,
-            }) => {
-                if default_features != Some(false) {
-                    features.insert(DEFAULT.to_owned());
-                }
-                (package.unwrap_or(name), features)
-            }
-        }
+    fn features_of(&self, package: &Locked) -> Vec<String> {
+        let built = (package.name.clone(), package.version.clone());
+        let features = self.features.get(&built).into_iter().flatten();
+        features.cloned().collect()
     }
 }

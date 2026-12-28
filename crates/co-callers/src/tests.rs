@@ -1,7 +1,10 @@
 //! The tests of a commit, each with a digest of all that it can run: of two commits it tells which tests are affected.
 
 use crate::{
-    dependencies::Dependencies,
+    dependencies::{
+        Dependencies,
+        Features,
+    },
     links::{
         Links,
         Piece,
@@ -15,7 +18,6 @@ use crate::{
     texts::{
         Files,
         Ids,
-        Texts,
     },
 };
 use co_core::{
@@ -39,8 +41,6 @@ use std::collections::{
 
 /// The versions of all packages.
 const LOCK: &str = "Cargo.lock";
-/// The file that says what a package is built with.
-const MANIFEST: &str = "Cargo.toml";
 /// The variable by which code finds the files of its package.
 const HOME: &str = "CARGO_MANIFEST_DIR";
 /// How the macros begin that take in a file as the code is compiled.
@@ -196,13 +196,16 @@ impl Tests {
         links: &Links,
         files: &Files<'_>,
         code: impl Iterator<Item = &'f String>,
+        features: &Features,
     ) -> Result<Tests, RunError> {
         let code: BTreeSet<&str> = code.map(String::as_str).collect();
         let ids = files.ids()?;
         let is_named = |file: &str, name: &str| file.rsplit('/').next() == Some(name);
-        let said = ids.0.keys().map(String::as_str).filter(|file| {
-            *file == LOCK || is_named(file, MANIFEST) || is_named(file, SCRIPT)
-        });
+        let said = ids
+            .0
+            .keys()
+            .map(String::as_str)
+            .filter(|file| *file == LOCK || is_named(file, SCRIPT));
         let texts = files.texts(code.iter().copied().chain(said))?;
         let mut pieces: BTreeMap<&str, Vec<(u32, &Piece)>> = BTreeMap::new();
         for (number, piece) in links.numbered() {
@@ -233,7 +236,7 @@ impl Tests {
         for (file, text) in texts.iter().filter(|(file, _)| is_named(file, SCRIPT)) {
             made.take_script(file, text);
         }
-        let lacks = made.take_dependencies(&texts, is_named);
+        let lacks = made.take_dependencies(texts.get(LOCK), features);
         let mut for_all = BTreeMap::new();
         for (file, id) in &made.ids.0 {
             let is_text = TEXTS.contains(&file.as_str()) || file.starts_with(CHANGES);
@@ -558,7 +561,8 @@ impl<'l> Making<'l> {
     }
 
     /// Takes in what `script`, the text of the build script `file`, reads by its texts: nothing tells what it makes of that,
-    /// so all of its package runs with it. Its package's own code is left to the index.
+    /// so all of its package runs with it. Its package's own Rust files are left to the
+    /// index: one that wrote code from them, and no name or digest of them alone, would be missed.
     fn take_script(&mut self, file: &str, script: &str) {
         let Some((folder, package)) = self.links.home_of(file) else {
             return;
@@ -580,24 +584,20 @@ impl<'l> Making<'l> {
         }
     }
 
-    /// Takes in what each package is built with, by the lock file and the manifests of `texts`; why, where they do not tell.
+    /// Takes in what each package is built with, by the text of the lock file and the features of the build; why, where that does
+    /// not tell.
     fn take_dependencies(
         &mut self,
-        texts: &Texts,
-        is_named: impl Fn(&str, &str) -> bool,
+        lock: Option<&String>,
+        features: &Features,
     ) -> Option<String> {
-        let Some(lock) = texts.get(LOCK) else {
+        let Some(lock) = lock else {
             return Some(format!("there is no `{LOCK}`"));
         };
-        let manifests = texts.iter().filter(|(file, _)| is_named(file, MANIFEST));
-        let read = Dependencies::read(lock, manifests.map(|(_, text)| text));
-        let dependencies = match read {
+        let dependencies = match Dependencies::read(lock, features) {
             Ok(dependencies) => dependencies,
             Err(error) => {
-                return Some(format!(
-                    "`{LOCK}` or a `{MANIFEST}` does not read: {}",
-                    error.message()
-                ));
+                return Some(format!("`{LOCK}` does not read: {}", error.message()));
             }
         };
         let links = self.links;

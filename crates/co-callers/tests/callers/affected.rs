@@ -125,6 +125,29 @@ pub fn chooses() -> u8 {
 pub fn alone() -> u8 {
     10
 }
+
+pub const NOTE: &str = \"
+// one
+  two
+\";
+
+macro_rules! told {
+    ($(#[doc = $text:literal])* $name:ident) => {
+        pub const $name: &str = concat!($($text),*);
+    };
+}
+
+told! {
+    /// Helps.
+    HELP
+}
+
+/// A page.
+#[derive(Debug)]
+pub struct Paper {
+    /// Its size.
+    pub size: u8,
+}
 ";
 
 const KIT_TESTS: &str = "use kit::*;
@@ -200,6 +223,21 @@ fn one_is_made() {
 }
 
 #[test]
+fn a_note_is_read() {
+    assert!(!NOTE.is_empty());
+}
+
+#[test]
+fn a_help_is_read() {
+    assert!(!HELP.is_empty());
+}
+
+#[test]
+fn a_paper_is_made() {
+    assert!(Paper { size: 1 }.size > 0);
+}
+
+#[test]
 fn it_stands_alone() {
     helped();
 }
@@ -232,14 +270,14 @@ fn a_folder_of_the_yard_is_read() {
 }
 ";
 
-const FILES: [(&str, &str); 22] = [
+const FILES: [(&str, &str); 25] = [
     (
         "Cargo.toml",
         "[workspace]\nmembers = [\"kit\", \"shop\", \"yard\"]\nresolver = \"3\"\n",
     ),
     (
         "kit/Cargo.toml",
-        "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ndeep = \"1.0.0\"\n",
     ),
     ("kit/src/lib.rs", KIT),
     (
@@ -270,8 +308,14 @@ const FILES: [(&str, &str); 22] = [
     ),
     (
         "vendor/loud/Cargo.toml",
-        "[package]\nname = \"loud\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\ntall = []\n",
+        "[package]\nname = \"loud\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\ntall = [\"deep/low\"]\n[dependencies]\ndeep = \"1.0.0\"\n",
     ),
+    (
+        "vendor/deep/Cargo.toml",
+        "[package]\nname = \"deep\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\nlow = []\n",
+    ),
+    ("vendor/deep/src/lib.rs", ""),
+    ("vendor/deep/.cargo-checksum.json", "{\"files\":{}}"),
     ("vendor/loud/src/lib.rs", ""),
     ("vendor/loud/.cargo-checksum.json", "{\"files\":{}}"),
     (
@@ -323,7 +367,7 @@ impl Change<'_> {
     /// The names of the tests that are picked one by one.
     fn picked(&self) -> Outcome<Vec<String>> {
         let affected = self.affected()?;
-        assert_eq!(affected.all, 19);
+        assert_eq!(affected.all, 22);
         match affected.picked {
             Picked::Some { tests, whole } if whole.is_empty() => {
                 Ok(tests.into_iter().map(|test| test.name).collect())
@@ -416,7 +460,7 @@ fn what_the_index_places_nowhere_picks_its_package_and_those_that_use_it() -> Ou
     let Picked::Some { tests, whole } = &of_kit.picked else {
         return Err(format!("{of_kit:?}").into());
     };
-    assert_eq!((tests.len(), whole.len()), (19, 1));
+    assert_eq!((tests.len(), whole.len()), (22, 1));
     assert!(whole.iter().all(|why| why.contains("#![allow(unused)]")));
     let of_shop = Change("shop/words.txt", "", "a word\n").affected()?;
     let Picked::Some { tests, whole } = &of_shop.picked else {
@@ -436,7 +480,7 @@ fn what_builds_everything_picks_every_test_and_a_text_none() -> Outcome {
         "\"3\"\n[profile.dev]\nopt-level = 1\n",
     )
     .affected()?;
-    assert_eq!(built.all, 19);
+    assert_eq!(built.all, 22);
     assert!(matches!(&built.picked, Picked::All(why) if why.contains("`Cargo.toml`")));
     let of_script = Change("scripts/run.sh", "", "true\n").affected()?;
     assert!(
@@ -521,7 +565,7 @@ fn a_file_taken_in_counts_for_each_test_that_reads_it_by_its_path() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count a feature for the package alone that asks for it; or pick everything for it.
+/// Breaks: count a feature for the package alone that asks for it; or as the manifests name it, and not as cargo builds it.
 #[test]
 fn a_feature_of_a_shared_dependency_picks_each_package_that_is_built_with_it() -> Outcome
 {
@@ -534,8 +578,9 @@ fn a_feature_of_a_shared_dependency_picks_each_package_that_is_built_with_it() -
     let Picked::Some { tests, whole } = &found.picked else {
         return Err(format!("{found:?}").into());
     };
-    assert_eq!((tests.len(), whole.len()), (4, 2), "{whole:?}");
-    assert!(tests.iter().all(|test| test.program == "shop::shop"));
+    // `tall` of the one turns on a feature of another, which `kit` uses.
+    assert!(whole.iter().any(|why| why.contains("of kit")), "{whole:?}");
+    assert_eq!((tests.len(), whole.len()), (22, 3), "{whole:?}");
     Ok(())
 }
 
@@ -544,5 +589,27 @@ fn a_feature_of_a_shared_dependency_picks_each_package_that_is_built_with_it() -
 fn what_a_build_script_reads_picks_every_test() -> Outcome {
     let found = Change("made/three.txt", "three", "four").affected()?;
     assert!(matches!(&found.picked, Picked::All(why) if why.contains("made/three.txt")));
+    Ok(())
+}
+
+/// Breaks: leave out a line that looks like a comment, or its depth; or a comment that a macro or a derive reads.
+#[test]
+fn a_piece_counts_as_it_stands_with_the_comments_that_code_may_read() -> Outcome {
+    for (old, new, test) in [
+        ("// one", "// two", "a_note_is_read"),
+        ("\n  two\n", "\n    two\n", "a_note_is_read"),
+        ("/// Its size.", "/// Its width.", "a_paper_is_made"),
+    ] {
+        assert_eq!(Change(KIT_LIB, old, new).picked()?, [test], "{old}");
+    }
+    let of_a_macro = Change(KIT_LIB, "/// Helps.", "/// Helps more.").affected()?;
+    let Picked::Some { tests, .. } = &of_a_macro.picked else {
+        return Err(format!("{of_a_macro:?}").into());
+    };
+    let reads = tests.iter().any(|test| test.name == "a_help_is_read");
+    assert!(reads, "{tests:?}");
+    let of_a_function =
+        Change(KIT_LIB, "pub fn alone", "/// Ten.\npub fn alone").picked()?;
+    assert!(of_a_function.is_empty(), "{of_a_function:?}");
     Ok(())
 }
