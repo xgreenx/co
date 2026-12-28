@@ -181,8 +181,10 @@ impl From<&OpenSeat> for NeededReview {
                 by: by.clone(),
                 since,
             },
+            None if seat.nobody => ReviewStands::NobodyCan,
+            // Without anybody who may take it `nobody` is set, so a stop of the work has emptied it.
+            None if seat.able.is_empty() => ReviewStands::Stopped,
             None if seat.waits => ReviewStands::WaitsForDesign,
-            None if seat.nobody || seat.able.is_empty() => ReviewStands::NobodyCan,
             None => ReviewStands::Free { since },
         };
         NeededReview {

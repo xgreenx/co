@@ -648,6 +648,7 @@ fn a_request_shows_who_reads_it_and_what_was_answered_before() {
             Stands::Free { since: at(20) },
             vec![asked.clone()],
         ),
+        (ReviewStands::Stopped, Stands::Stopped, vec![asked.clone()]),
         (ReviewStands::NobodyCan, Stands::NobodyCan, vec![asked]),
     ] {
         let called = NeededReview {

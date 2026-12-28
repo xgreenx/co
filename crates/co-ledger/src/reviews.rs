@@ -42,6 +42,8 @@ pub enum ReviewStands {
         /// Since when.
         since: At,
     },
+    /// The work on it is stopped, and nobody is called meanwhile.
+    Stopped,
     /// It waits for the answer about the design.
     WaitsForDesign,
     /// Nobody can take it.

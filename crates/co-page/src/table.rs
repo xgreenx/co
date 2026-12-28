@@ -346,6 +346,8 @@ pub enum Stands {
         /// Since when.
         since: At,
     },
+    /// The work on the request is stopped.
+    Stopped,
     /// It begins once the question about the design is answered.
     WaitsForDesign,
     /// Nobody can take it as things stand.
@@ -859,6 +861,7 @@ impl<'t> Open<'t> {
                     }
                 }
                 ReviewStands::Free { since } => Stands::Free { since: *since },
+                ReviewStands::Stopped => Stands::Stopped,
                 ReviewStands::WaitsForDesign => Stands::WaitsForDesign,
                 ReviewStands::NobodyCan => Stands::NobodyCan,
             };

@@ -283,6 +283,24 @@ impl Seats {
         self.duty.github = github;
     }
 
+    /// The work of every task but one is stopped.
+    fn stops(&mut self) {
+        let hold = Change::Held {
+            at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+            entry: "u-1".into(),
+            words: "all but T-0999".into(),
+            except: ["T-0999".to_owned()].into(),
+        };
+        self.desk.roster(hold, "staff hold");
+    }
+
+    /// How the page shows the review of the request that `role` gives.
+    pub(crate) fn stands(&self, role: &str) -> ReviewStands {
+        let reviews = self.duty.board.reviews().remove(&pull(URL)).unwrap();
+        let mut of_role = reviews.into_iter().filter(|one| one.group == [role]);
+        of_role.next().unwrap().stands
+    }
+
     /// The drafts of the designs, as the daemon of `desk` keeps them.
     pub(crate) fn drafts(
         desk: &Desk,
@@ -1398,12 +1416,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
-    let stands = |seats: &Seats| {
-        let reviews = seats.duty.board.reviews().remove(&pull(URL)).unwrap();
-        let mut of_role = reviews.into_iter().filter(|one| one.group == ["developer"]);
-        of_role.next().unwrap().stands
-    };
-    assert_eq!(stands(&seats), ReviewStands::NobodyCan);
+    assert_eq!(seats.stands("developer"), ReviewStands::NobodyCan);
     let told = seats.desk.room.moves(Part::Seats);
     for _ in 0..2 {
         assert_eq!(seats.called(), Vec::<String>::new());
@@ -1411,7 +1424,8 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
     }
     seats.is(FIRST, "developer", Presence::Idle);
     assert_eq!(seats.called(), [FIRST]);
-    assert!(matches!(stands(&seats), ReviewStands::Free { .. }));
+    let stands = seats.stands("developer");
+    assert!(matches!(stands, ReviewStands::Free { .. }), "{stands:?}");
     assert_eq!(seats.desk.room.moves(Part::Seats), told + 1);
     assert_eq!(
         seats.open(LEAD),
@@ -1577,6 +1591,22 @@ fn the_leads_ask_names_who_heard_at_work_and_who_let_the_time_pass() {
     assert!(text.contains("**Called:** dry-peer, dry-second."), "{text}");
 }
 
+/// Breaks: show the page that nobody can take a free seat of stopped work; or say nothing of the stop, or at each pass.
+#[test]
+fn a_free_seat_of_stopped_work_stands_as_stopped() {
+    let mut seats = Seats::of(READY);
+    assert!(!seats.called().is_empty());
+    let free = seats.stands("developer");
+    assert!(matches!(free, ReviewStands::Free { .. }), "{free:?}");
+    let told = seats.desk.room.moves(Part::Seats);
+    seats.stops();
+    for _ in 0..2 {
+        assert_eq!(seats.called(), [""; 0]);
+        assert_eq!(seats.stands("developer"), ReviewStands::Stopped);
+        assert_eq!(seats.desk.room.moves(Part::Seats), told + 1);
+    }
+}
+
 /// Break: take the lead's ask back while the work is stopped, or GitHub does not tell of the request.
 #[test]
 fn the_leads_ask_stands_through_a_stop_and_a_silent_github() {
@@ -1587,13 +1617,7 @@ fn the_leads_ask_stands_through_a_stop_and_a_silent_github() {
         seats.desk.at("2026-12-17T10:25:00Z");
         assert_eq!(seats.called(), [LEAD]);
         if stops {
-            let hold = Change::Held {
-                at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
-                entry: "u-1".into(),
-                words: "all but T-0999".into(),
-                except: ["T-0999".to_owned()].into(),
-            };
-            seats.desk.roster(hold, "staff hold");
+            seats.stops();
         } else {
             let mut silent = FakeGitHub::from(PASSED);
             silent.head_states.clear();
