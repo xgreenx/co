@@ -57,6 +57,18 @@ pub struct SearchFiles {
 }
 
 impl SearchFiles {
+    /// The command that brings the model's files where [`SearchFiles::of`] finds them.
+    pub const FETCH: &str = "curl -fL --create-dirs --remote-name-all --output-dir \
+                             ~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c \
+                             'https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/{config.json,tokenizer.json,model.safetensors}'";
+
+    /// Whether each file of the model is there.
+    pub fn stands(&self) -> bool {
+        ["config.json", TOKENIZER, "model.safetensors"]
+            .iter()
+            .all(|file| self.model.join(file).is_file())
+    }
+
     /// The model under `home`'s `.cache/co/memory/models/`, and the vectors in the store's
     /// folder.
     pub fn of(home: &Home, store: &Path) -> SearchFiles {

@@ -286,17 +286,13 @@ impl<'s> Store<'s> {
 
     /// Fetches `commit` from `address` by https: without a sign-in, a redirect, a hook, or a setting of anybody's.
     fn fetch(&self, commit: &Sha, address: &Address) -> Result<Done, RunError> {
-        let words = [
+        let fetch = [
             "-c",
             "http.followRedirects=false",
             "-c",
             "credential.helper=",
             "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
             "fetch.fsckObjects=true",
-            "-c",
-            "maintenance.auto=false",
             // One pack, which is there whole or not at all.
             "-c",
             "fetch.unpackLimit=1",
@@ -309,8 +305,11 @@ impl<'s> Store<'s> {
             "--",
             &address.to_string(),
             &commit.to_string(),
-        ]
-        .map(str::to_owned);
+        ];
+        let words = Command::STEADY
+            .iter()
+            .chain(&fetch)
+            .map(|word| (*word).to_owned());
         let own = |env: Env| {
             let mut env = env.own_git();
             env.0.insert("GIT_ALLOW_PROTOCOL".into(), "https".into());

@@ -19,6 +19,7 @@ pub mod idlelints;
 pub mod installed;
 mod lacking;
 pub mod live;
+pub mod localmerge;
 pub mod locked;
 pub mod managers;
 pub mod moving;
@@ -40,6 +41,7 @@ pub mod serves;
 pub mod sessions;
 pub mod spent;
 pub mod staffed;
+pub mod starts;
 pub mod states;
 pub mod taking;
 pub mod together;
@@ -165,6 +167,7 @@ use co_store::{
         Logs,
         Spawn,
     },
+    roster::StartedPrograms,
     settings::Settings,
     store::{
         ReadStore,
@@ -354,8 +357,8 @@ impl CliCommand for DaemonArgs {
             && ctx.company.env().0.contains_key(OsStr::new(CLAUDE_CHILD))
         {
             return Err(Refusal::new(
-                "co daemon: launchd starts the company's daemon, no session. For a trial, name a copy of the store: \
-                 `co daemon --tasks <folder>`",
+                "co daemon: launchd or a terminal of your own starts the company's daemon, no session. For a trial, name a \
+                 copy of the store: `co daemon --tasks <folder>`",
             ));
         }
         let unwound = Unwound::hold()
@@ -1126,6 +1129,7 @@ impl Daemon {
             records: SessionRecords(self.home.claude_sessions()),
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
+            started: StartedPrograms::of(&self.home.state_dir(&self.id)),
             settings: self.settings.clone(),
             stamps: Arc::clone(&self.stamps),
         }

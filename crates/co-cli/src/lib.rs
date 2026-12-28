@@ -54,6 +54,7 @@ pub mod cmd {
     pub mod shims;
     pub mod slack;
     pub mod staff;
+    pub mod start;
     pub mod task;
     pub mod tell;
     pub mod timeout;
@@ -163,6 +164,7 @@ use cmd::{
     shims::ShimsArgs,
     slack::SlackArgs,
     staff::StaffArgs,
+    start::StartArgs,
     task::TaskArgs,
     tell::TellArgs,
     timeout::TimeoutArgs,
@@ -728,6 +730,10 @@ pub enum Area {
     /// Runs a command and stops it, with every process of its group, once it ran too long: exit 124 then, the
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
+    /// Starts a program in this terminal as a member. What it and the programs below it run of `co`, they run as that
+    /// member; the same name can be started again once it ended.
+    #[command(name = "start")]
+    Member(StartArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
     /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
     /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
@@ -843,6 +849,7 @@ impl Command for Area {
             Area::Shims(args) => args.queue(),
             Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
+            Area::Member(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
@@ -910,6 +917,7 @@ impl Command for Area {
             Area::Shims(args) => checked.hand(ctx, args),
             Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
+            Area::Member(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),

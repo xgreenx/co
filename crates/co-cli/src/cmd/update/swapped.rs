@@ -30,6 +30,7 @@ use co_core::{
     Build,
     Command,
     CommandRunner as _,
+    Env,
     IfThere as _,
     RunError,
     System,
@@ -228,6 +229,13 @@ impl Job {
     /// The job in this user's GUI domain, as `launchctl` names it.
     fn target(self) -> String {
         format!("{}/{}", Job::domain(), self.label())
+    }
+
+    /// Whether launchd has it loaded; never on a machine without launchd.
+    pub(crate) fn loaded(self, env: &Env) -> bool {
+        let argv = ["launchctl".to_owned(), "print".to_owned(), self.target()];
+        let printed = System::default().run(&Command::new(argv, START).env(env.clone()));
+        printed.is_ok_and(|printed| printed.succeeded())
     }
 }
 

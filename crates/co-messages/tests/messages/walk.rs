@@ -42,6 +42,7 @@ use co_messages::{
 use co_store::roster::{
     Callers,
     Directory,
+    StartedPrograms,
 };
 use co_sys::Process;
 
@@ -125,7 +126,14 @@ fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {
         folder: home.path().join("launchers"),
         launchd: Arc::new(System::default()),
     };
-    let walk = Walk::of(Callers { records, launchers }, Arc::new(Me));
+    let walk = Walk::of(
+        Callers {
+            records,
+            launchers,
+            started: Some(StartedPrograms::of(home.path())),
+        },
+        Arc::new(Me),
+    );
     let ask = |pid_version| walk.asking(&Caller { pid, pid_version });
     assert_eq!(
         ask(version).expect("the child's member").name,

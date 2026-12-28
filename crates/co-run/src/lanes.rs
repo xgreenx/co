@@ -484,6 +484,16 @@ impl NamedTests {
         })
     }
 
+    /// The arguments of `co run add` that run the whole of the command `words`: one for every test keeps to those that a
+    /// change can affect unless it is told `why`.
+    pub fn whole_run(words: &str, why: &str) -> String {
+        let command: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        match NamedTests::every(&command) {
+            Some(_) => format!("--all \"{why}\" -- {words}"),
+            None => format!("-- {words}"),
+        }
+    }
+
     /// Whether it picks every test of its crates.
     pub fn whole_crates(&self) -> bool {
         self.suites.is_empty() && self.names.is_empty()

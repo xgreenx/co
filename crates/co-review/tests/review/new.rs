@@ -29,7 +29,9 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
+    Plan,
     goal::Goal,
+    roster::Session,
     task::{
         Task,
         TaskFile,
@@ -173,6 +175,80 @@ fn an_empty_store_takes_its_first_task_from_any_session() -> Outcome {
     let task = desk.opens("developer", PIN)?;
     assert_eq!(task.id, "T-0001");
     assert_eq!(task.role_of(&member("developer")), Some(MANAGER));
+    Ok(())
+}
+
+/// A first task opened outside every session has no manager; the first session that opens another one manages both, and
+/// from then on only it opens tasks. The first task has a row to take, and one that a session opened has none. Breaks:
+/// open the first task without a row; make the daemon its manager; leave the first task without one; or let each
+/// session that comes manage the store.
+#[test]
+fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
+    let desk = Desk::empty()?;
+    let mut nobody = desk.co("developer");
+    nobody.session = Session::watcher();
+    let title = "The first change";
+    let new = NewTask {
+        title,
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: None,
+        goal: &Goal::said("A change is on the main branch.").expect("a goal"),
+        differs: None,
+        into: None,
+        again: AGAIN,
+    };
+    let first = nobody.new_task(&new, &github(), Path::new("main"))?;
+    assert!(first.members.is_empty(), "{:?}", first.members);
+    assert!(
+        nobody
+            .new_task(&new, &github(), Path::new("main"))
+            .refused()
+            .starts_with("only the manager opens a task"),
+    );
+
+    let second = desk.opens("developer", PIN)?;
+
+    let plan = desk.store().text(&first.id, TaskFile::Plan)?;
+    let rows = Plan::from(plan.as_str()).open_rows();
+    let free: Vec<_> = rows.iter().map(|row| (row.id(), row.free_for())).collect();
+    assert_eq!(free, [("First", Some("developer"))], "{plan}");
+    let second_plan = desk.store().text(&second.id, TaskFile::Plan)?;
+    assert!(Plan::from(second_plan.as_str()).open_rows().is_empty());
+    for task in [&first.id, &second.id] {
+        let task = desk.store().load(task)?;
+        assert_eq!(task.role_of(&member("developer")), Some(MANAGER));
+    }
+    assert_eq!(
+        desk.opens("reviewer", PIN).refused(),
+        "only the manager opens a task: this session manages no open task."
+    );
+    Ok(())
+}
+
+/// Break: ask only the tasks whether somebody manages them.
+#[test]
+fn a_second_task_waits_for_the_manager_of_the_staff() -> Outcome {
+    let desk = Desk::empty()?;
+    let mut nobody = desk.co("developer");
+    nobody.session = Session::watcher();
+    let new = NewTask {
+        title: "The first change",
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: None,
+        goal: &Goal::said("A change is on the main branch.").expect("a goal"),
+        differs: None,
+        into: None,
+        again: AGAIN,
+    };
+    nobody.new_task(&new, &github(), Path::new("main"))?;
+    desk.hire("lead", MANAGER, "claude")?;
+    assert_eq!(
+        desk.opens("developer", PIN).refused(),
+        "only the manager opens a task: this session manages no open task."
+    );
+    desk.opens("lead", PIN)?;
     Ok(())
 }
 

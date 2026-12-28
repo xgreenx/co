@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     CODE_OWNER,
+    Cell as _,
     Chatted,
     CompanyRoles,
     Config,
@@ -53,6 +54,7 @@ use co_core::{
     TaskId,
     Titled,
     Unassigned,
+    WATCHER,
     company::OWNER,
 };
 use co_github::{
@@ -162,6 +164,9 @@ use crate::{
         Wanted,
     },
 };
+
+/// The name of the row that a task opened outside every session begins with.
+const FIRST_ROW: &str = "First";
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1379,7 +1384,18 @@ impl Company<'_> {
             .tasks
             .iter()
             .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
-        if !empty && !manages {
+        // The first task may stand without a manager: the first session that opens another one manages both, unless the
+        // staff has a manager already.
+        let managers = |task: &Task| task.members.values().any(|role| role == MANAGER);
+        let standing = staff
+            .members()
+            .iter()
+            .any(|member| member.role == MANAGER && member.session != self.session.id);
+        let unmanaged = listing.broken.is_empty()
+            && !listing.tasks.iter().any(|task| managers(task))
+            && !standing
+            && self.session.id != WATCHER;
+        if !empty && !manages && !unmanaged {
             return Err(Refusal::new(format!(
                 "only the {} opens a task: this session manages no open task.",
                 called(MANAGER)
@@ -1412,6 +1428,18 @@ impl Company<'_> {
                 .into());
             }
         }
+        if unmanaged {
+            for task in listing.tasks.iter().filter(|task| task.open()) {
+                let manager = Assigned {
+                    role: MANAGER.to_owned(),
+                    member: self.session.id.clone(),
+                    name: MANAGER.to_owned(),
+                    repo: None,
+                    reviews: String::new(),
+                };
+                self.append(write, &task.id, manager.into(), None)?;
+            }
+        }
         let build = self.build;
         let created = Created {
             title: title.to_owned(),
@@ -1419,6 +1447,17 @@ impl Company<'_> {
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
+        // Nobody manages it who could write its plan, and a member joins a task by a row.
+        if self.session.id == WATCHER {
+            let label = format!("{FIRST_ROW}: {}", goal.sentence).cell();
+            let owner = format!("free ({DEVELOPER})");
+            let row = |held: &str| -> Result<String, CompanyError> {
+                let cells = [("owner", owner.as_str()), ("state", "open")];
+                Ok(Plan::from(held).with_new_row(&label, &cells, &[("points", "1")]))
+            };
+            let plan = HandFile::Plan;
+            write.replace(&task.id, plan.file(), row, plan.name())?;
+        }
         // In the write that opens it: a task without it would never be told of in its thread.
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
