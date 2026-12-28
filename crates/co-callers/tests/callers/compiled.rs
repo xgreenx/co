@@ -1106,12 +1106,15 @@ impl CommandRunner for Another {
     }
 }
 
-/// The clippy of these tests, then `changes`, a command that gets the file of each crate's facts.
+/// The clippy of these tests, then `changes`, a command of the shell on `$facts`, each file of facts where it wrote its own.
+/// It looks nowhere else: beside it other compilers make folders and take them away.
 fn clippy_that(changes: &str, at: &Path) -> Outcome {
     let clippy = crate::CLIPPY.display();
     // The system's shell hands no search path of libraries on.
     let script = format!(
-        "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$SYSROOT/lib\"\n'{clippy}' \"$@\" || exit\n[ ! -d \"$CARGO_TARGET_DIR\" ] || find \"$CARGO_TARGET_DIR\" -name '*.facts' -exec {changes} \\;\n"
+        "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$SYSROOT/lib\"\n'{clippy}' \"$@\" || exit\n\
+         while [ $# -gt 0 ] && [ \"$1\" != --out-dir ]; do shift; done\n\
+         for facts in \"${{2-/nowhere}}\"/*.facts; do\n[ ! -f \"$facts\" ] || {changes}\ndone\n"
     );
     fs::write(at, script)?;
     Ok(fs::set_permissions(at, Permissions::from_mode(0o755))?)
@@ -1127,7 +1130,7 @@ fn a_program_with_other_lints_reads_the_same_commit_anew() -> Outcome {
     build.run(&commit, &System::default())?;
     let folder = tempfile::tempdir()?;
     let other = folder.path().join("other-clippy");
-    clippy_that("sed -i.of-ours 's/\"maker\":\"/&0/' {}", &other)?;
+    clippy_that("sed -i.of-ours 's/\"maker\":\"/&0/' \"$facts\"", &other)?;
     let of_other = Build {
         clippy: &other,
         ..build
@@ -1294,7 +1297,7 @@ fn a_crate_that_names_no_incremental_folder_keeps_each() -> Outcome {
     let other = another_version(folder.path())?;
     let silent = folder.path().join("silent-clippy");
     clippy_that(
-        "sed -i.of-ours 's/\"incremental\":\"[^\"]*\"/\"incremental\":null/' {}",
+        "sed -i.of-ours 's/\"incremental\":\"[^\"]*\"/\"incremental\":null/' \"$facts\"",
         &silent,
     )?;
     let of_other = Build {
@@ -1593,7 +1596,10 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     let commit: Sha = program.clone.path().commit_all("the program").parse()?;
     let folder = tempfile::tempdir()?;
     let large = folder.path().join("large-clippy");
-    clippy_that("dd if=/dev/null of={} bs=1 seek=300000000 count=0", &large)?;
+    clippy_that(
+        "dd if=/dev/null of=\"$facts\" bs=1 seek=300000000 count=0",
+        &large,
+    )?;
     let build = Build {
         clippy: &large,
         ..program.build()
