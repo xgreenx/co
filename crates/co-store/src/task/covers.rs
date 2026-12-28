@@ -121,14 +121,16 @@ impl Lacks {
         if own {
             return Some(Lacks::Own);
         }
+        let here = verdict.sha.as_ref() == Some(sha);
+        // A no counts whether its giver approves the rest or asks for changes.
+        if here && Verdict::denies(&verdict.checks, id) {
+            return Some(Lacks::Denied);
+        }
         if verdict.decision != Decision::Approve {
             return Some(Lacks::Changes);
         }
-        if verdict.sha.as_ref() != Some(sha) {
+        if !here {
             return Some(Lacks::Elsewhere);
-        }
-        if Verdict::denies(&verdict.checks, id) {
-            return Some(Lacks::Denied);
         }
         if Verdict::covers(&verdict.checks, id) {
             return None;

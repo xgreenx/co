@@ -966,3 +966,23 @@ fn a_later_no_of_the_same_role_ends_the_yes_before_it() -> Outcome {
     }
     Ok(())
 }
+
+/// Break: read the no of a review that asks for changes as none, and the yes of another of its role before it stands.
+#[test]
+fn a_no_beside_asked_changes_ends_the_yes_before_it() -> Outcome {
+    let desk = Desk::asking()?;
+    let yes = desk.say_yes()?;
+    desk.both_name(URL, yes)?;
+    let no = Verdict {
+        decision: Decision::Changes,
+        checks: vec![format!("{}{yes}", Verdict::NOT_COVERED)],
+        ..naming(URL, "security-auditor", &[])
+    };
+    desk.write_as("second-auditor", no)?;
+    // The manager read the objection.
+    let desk = desk.later();
+    let merged = desk.merge_with("manager", &github(), &request(Some(yes))?)?;
+    let why = merged.expect_err("the last auditor says that it does not cover it");
+    assert!(why.contains("does not cover the change"), "{why}");
+    Ok(())
+}
