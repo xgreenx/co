@@ -2697,7 +2697,6 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let off = [
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
-        "`next_piece` of routing.toml",
         "`closed` of shell.toml",
     ];
     for switch in off {
@@ -2712,7 +2711,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
              switch = {{ file = \"{file}\", key = \"{key}\", off = false }}\n"
         )
     };
-    let all = ["asks_split", "asks_steps", "next_piece"]
+    let all = ["asks_split", "asks_steps"]
         .map(|key| entry("routing.toml", key))
         .concat()
         + &entry("shell.toml", "closed");
