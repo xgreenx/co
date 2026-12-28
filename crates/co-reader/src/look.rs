@@ -17,15 +17,15 @@ use co_core::{
     Command,
     CommandRunner,
     DecisionId,
+    DefaultBranch,
     Env,
-    ORIGIN_MAIN,
+    GitDir,
     OneLine as _,
     PullRequestRef,
     RunError,
     company::{
         OWNER,
-        REPOSITORY,
-        main_ref,
+        places,
     },
 };
 use co_github::{
@@ -300,12 +300,19 @@ struct Place<'p> {
 }
 
 impl Place<'_> {
-    /// Its main branch, by its full name: origin's, but for a company without a remote.
-    fn main(&self) -> &'static str {
-        match self.name == REPOSITORY {
-            true => main_ref(),
-            false => ORIGIN_MAIN,
-        }
+    /// Its default branch: of a repository of this computer as the settings have it, of any other as the clone was told.
+    fn main(&self) -> Result<DefaultBranch, LookError> {
+        let held = places().iter().find(|held| self.name == held.repo.as_str());
+        let main = match held {
+            Some(held) => Some(held.default_branch()),
+            None => GitDir::of(self.clone).and_then(|clone| clone.origin_main()),
+        };
+        main.ok_or_else(|| {
+            LookError::refused(format!(
+                "the clone of {} does not know the default branch of its origin",
+                self.name
+            ))
+        })
     }
 }
 
@@ -338,18 +345,17 @@ impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
 }
 
 impl World<'_> {
-    /// Brings each clone's `origin/main` up to date, and names those it could not reach.
+    /// Brings the default branch of origin up to date in each clone, and names those it could not reach.
     pub fn fetch(&self) -> Vec<String> {
         self.clones
             .iter()
             .filter(|(name, clone)| {
                 let place = Place { name, clone };
-                self.git(
-                    &place,
-                    &["fetch", "--quiet", "--no-tags", "origin", "main"],
-                    &[0],
-                )
-                .is_err()
+                let fetched = place.main().and_then(|main| {
+                    let words = ["fetch", "--quiet", "--no-tags", "origin", &main.name];
+                    self.git(&place, &words, &[0])
+                });
+                fetched.is_err()
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -456,12 +462,13 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, place.main(), "--"]);
+            let main = place.main()?.in_clone();
+            args.extend(["-e", &search.text, &main, "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(place.main())
+                    .strip_prefix(main.as_str())
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -472,7 +479,7 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{}:{path}", place.main());
+        let object = format!("{}:{path}", place.main()?.in_clone());
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
@@ -496,7 +503,10 @@ impl World<'_> {
                     place.name
                 ))
             }
-            _ => Ok(format!("none: {} has no {path} on main", place.name)),
+            _ => Ok(format!(
+                "none: {} has no {path} on its default branch",
+                place.name
+            )),
         }
     }
 
@@ -518,7 +528,8 @@ impl World<'_> {
         ];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([place.main(), "--"]);
+        let main = place.main()?.in_clone();
+        args.extend([&main, "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }

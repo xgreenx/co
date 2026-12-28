@@ -549,7 +549,7 @@ fn a_pinned_build_reads_its_own_text() {
     assert_eq!(pinned.seats().expect("no seats"), Vec::<String>::new());
 }
 
-/// A push to a branch no reviewed push lands on, or to a name git refuses, is refused; a PR's branch is not.
+/// A push to a full name or to one that git refuses is refused; a PR's branch is not.
 #[test]
 fn a_push_is_judged_only_for_a_branch_git_accepts() {
     let push = |branch: &str| PushRef {
@@ -558,7 +558,7 @@ fn a_push_is_judged_only_for_a_branch_git_accepts() {
     };
     let system = System::default();
     assert_eq!(push("t010-c-core").refusal(&system), Ok(()));
-    for branch in ["main", "refs/heads/x", "a..b", "-x"] {
+    for branch in ["refs/heads/x", "a..b", "-x"] {
         assert!(push(branch).refusal(&system).is_err(), "{branch}");
     }
 }

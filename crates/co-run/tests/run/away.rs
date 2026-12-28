@@ -166,9 +166,17 @@ impl Bench {
         }
         bench.commit(&[("kept.txt", "committed\n")])?;
         bench.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        bench.calls_default("main")?;
         let github = bench.shown().display().to_string();
         bench.git(&["clone", "-q", "--bare", ".", &github])?;
         Ok(bench)
+    }
+
+    /// The clone is told that origin's default branch is `branch`.
+    fn calls_default(&self, branch: &str) -> Outcome {
+        let named = format!("refs/remotes/origin/{branch}");
+        self.git(&["symbolic-ref", "refs/remotes/origin/HEAD", &named])?;
+        Ok(())
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -619,13 +627,23 @@ fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
     let bench = Bench::open()?;
     let github = bench.shown();
     Bench::git_in(&github, &["branch", "-m", "main", "trunk"])?;
+    // A branch of that name is one like the others.
+    bench.git(&["commit", "-q", "--allow-empty", "-m", "aside"])?;
+    bench.git(&[
+        "push",
+        "-q",
+        "--no-verify",
+        &github.display().to_string(),
+        "HEAD:refs/heads/main",
+    ])?;
+    bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
     let what = bench.run(&TEST)?;
     let job = bench.job(&what)?;
     assert_eq!(Some(&job.commit), what.commit.as_ref());
     assert_eq!(job.shown, what.commit);
 
     Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
-    bench.stays("no main or default branch", &what)?;
+    bench.stays("no default branch", &what)?;
     Ok(())
 }
 
@@ -1598,7 +1616,7 @@ pub(crate) fn kept() -> Outcome<Bench> {
     Bench::with(&format!("{SETTINGS}{KEPT}"))
 }
 
-/// Breaks: give a folder to a run of every test, to one in turn, to `main`, to a commit by itself, to an outside author's code, or without the
+/// Breaks: give a folder to a run of every test, to one in turn, to origin's default branch, to a commit by itself, to an outside author's code, or without the
 /// setting; let two clones, two members, or the lints and the tests share one; or name it by what anybody can guess.
 #[test]
 fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
@@ -1665,6 +1683,9 @@ fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
     ] {
         assert_eq!(folder(&without)?, None, "{without:?}");
     }
+    bench.calls_default("trunk")?;
+    assert_eq!(folder(&on("trunk", &TEST)?)?, None);
+    assert!(folder(&on("main", &TEST)?)?.is_some());
     let elsewhere = Bench::open()?;
     let elsewhere = elsewhere.job(&What {
         branch: run.branch,

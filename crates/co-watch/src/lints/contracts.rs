@@ -11,7 +11,6 @@ use std::{
 
 use co_callers::{
     Asked,
-    ORIGIN_HEAD,
     Shelf,
     ShelfError,
     Switched,
@@ -20,6 +19,7 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    ORIGIN_HEAD,
     Repo,
     RunError,
     Sha,

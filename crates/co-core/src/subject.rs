@@ -20,6 +20,7 @@ use crate::{
         BOARD_ACCOUNTS,
         OWNER_LOGIN,
     },
+    default_branch::ORIGIN_HEAD,
     pattern,
     process::{
         Command,
@@ -54,8 +55,6 @@ static REMOTE: LazyLock<Regex> = pattern!(
 /// Where a clone keeps the branches of origin as it last heard of them.
 const ORIGIN: &str = "refs/remotes/origin/";
 
-/// Branches a reviewed push never lands on and no change is opened of; the repository's own default branch is refused at the push.
-const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
 /// git push resolves a destination without refs/ against the remote's refs, so heads/main lands on refs/heads/main.
 const REF_PREFIXES: [&str; 4] = ["refs/", "heads/", "tags/", "remotes/"];
 /// How long git has to judge a branch name.
@@ -470,8 +469,8 @@ pub struct PushRef {
 
 impl PushRef {
     /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
-    /// the same name; none where neither is at that commit, and for a clone on no branch. A trunk, which a new branch
-    /// follows before its first commit, holds no work of the clone. `git` answers a question about the clone, none where
+    /// the same name; none where neither is at that commit, and for a clone on no branch. Origin's default branch, which a
+    /// new one follows before its first commit, holds no work of the clone. `git` answers a question about the clone, none where
     /// it fails.
     pub fn pushed<E>(
         repo: Repo,
@@ -491,11 +490,13 @@ impl PushRef {
         let follows = follows
             .as_deref()
             .and_then(|name| name.strip_prefix(ORIGIN));
+        let main = git(&["symbolic-ref", "-q", ORIGIN_HEAD])?;
+        let main = main.as_deref().and_then(|name| name.strip_prefix(ORIGIN));
         let named = [follows, own.strip_prefix("refs/heads/")];
         let mut own_work = named
             .into_iter()
             .flatten()
-            .filter(|name| !PushRef::is_trunk(name));
+            .filter(|name| Some(*name) != main);
         let branch = own_work.find(|branch| {
             let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
             there.any(|name| name == *branch)
@@ -506,17 +507,10 @@ impl PushRef {
         }))
     }
 
-    /// Whether `branch` is one that a repository's work goes into, on which no change stands.
-    pub fn is_trunk(branch: &str) -> bool {
-        UNPUSHED_BRANCHES.contains(&branch.fold().as_str())
-    }
-
-    /// Why no push may be judged for this branch: a name git refuses as a branch, or one no reviewed push lands on.
+    /// Why no push may be judged for this branch: a name that git refuses as one.
     pub fn refusal(&self, runner: &impl CommandRunner) -> Result<(), Refusal> {
         let folded = self.branch.fold();
-        if PushRef::is_trunk(&self.branch)
-            || REF_PREFIXES.iter().any(|p| folded.starts_with(p))
-        {
+        if REF_PREFIXES.iter().any(|p| folded.starts_with(p)) {
             return Err(Refusal::new(format!(
                 "a reviewed push never lands on {}; name the PR's own branch.",
                 self.branch

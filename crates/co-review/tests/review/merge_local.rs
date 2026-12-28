@@ -193,6 +193,7 @@ impl Shop {
         let branch = Branch {
             repo: self.place.repo.clone(),
             name: "brakes".to_owned(),
+            main: self.place.main.clone(),
             base: base.parse()?,
             head: self.head().parse()?,
             files: files.lines().map(str::to_owned).collect(),

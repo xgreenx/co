@@ -87,6 +87,7 @@ fn branch(name: &str, head: &str) -> Outcome<Branch> {
     Ok(Branch {
         repo: REPO.parse()?,
         name: name.to_owned(),
+        main: "trunk".to_owned(),
         base: commit_id("b"),
         head: commit_id(head),
         files: vec!["src/brakes.rs".to_owned()],
@@ -311,12 +312,12 @@ fn a_branch_that_cannot_be_a_change_is_refused() -> Outcome {
         )
     );
     let main = Branch {
-        name: "main".to_owned(),
+        name: good.main.clone(),
         ..good.clone()
     };
     assert_eq!(
         desk.opens_change("developer", &main).refused(),
-        "branch main is where changes go, and is none itself: put the work on a branch of its own."
+        "branch trunk is where changes go, and is none itself: put the work on a branch of its own."
     );
     let elsewhere = Branch {
         repo: "o/r".parse()?,

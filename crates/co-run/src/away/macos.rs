@@ -16,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    GitDir,
     Sha,
     Whole as _,
     pattern,
@@ -291,14 +292,20 @@ impl MacCode {
         })
     }
 
-    /// The files in which `commit` changes such code since `main`, or what such code beside it names: what it takes out
-    /// counts too.
+    /// The files in which `commit` changes such code since origin's default branch, or what such code beside it names: what
+    /// it takes out counts too.
     pub(crate) fn unbuilt(
         git: &Git<'_>,
         commit: &Sha,
     ) -> Result<BTreeSet<String>, Stays> {
+        let main = GitDir::of(git.clone).and_then(|clone| clone.origin_main());
+        let main = main.ok_or_else(|| {
+            Stays::here(
+                "its clone does not know origin's default branch, which `git remote set-head origin -a` asks for",
+            )
+        })?;
         let base = git.sha(
-            git.read(&["merge-base", "refs/remotes/origin/main", commit.as_str()])?
+            git.read(&["merge-base", &main.in_clone(), commit.as_str()])?
                 .trim(),
         )?;
         let changed = git.names(&[

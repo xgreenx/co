@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    GitDir,
     IfThere as _,
     Random as _,
     Sha,
@@ -29,8 +30,6 @@ use crate::{
     lanes::NamedTests,
 };
 
-/// The branch of which nothing is kept: what counts before a merge is built from nothing but the machine's image.
-const MAIN: &str = "main";
 /// The file of a clone's git folder that holds its word: whoever can't read it names no folder of the clone.
 const WORD: &str = "co-build-folder";
 
@@ -58,8 +57,9 @@ pub enum Built {
 }
 
 impl Folder {
-    /// That of `what`: none for a run of every test, of `main` or of no branch, of code that this machine may not run, and
-    /// for a repository that `leaves` gives none.
+    /// That of `what`: none for a run of every test, of origin's default branch or of no branch, of code that this machine may
+    /// not run, and for a repository that `leaves` gives none. What counts before a merge is built from nothing but the
+    /// machine's image.
     pub(crate) fn of(what: &What, leaves: &Leaves, git: &Git<'_>) -> Option<Folder> {
         let kept = what
             .repo
@@ -68,7 +68,8 @@ impl Folder {
         if !kept || what.server.is_some() || what.in_turn.is_some() {
             return None;
         }
-        let branch = what.branch.clone().filter(|branch| branch != MAIN)?;
+        let main = GitDir::of(&what.clone)?.origin_main()?;
+        let branch = what.branch.clone().filter(|branch| *branch != main.name)?;
         let named = |tests: NamedTests| !tests.suites.is_empty();
         let kind = match what.command.get(1).map(String::as_str) {
             Some("clippy") => Built::Lints,

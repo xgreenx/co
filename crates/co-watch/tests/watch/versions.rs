@@ -20,6 +20,7 @@ use co_fixtures::{
     github::{
         Asked,
         FakeGitHub,
+        TRUNK,
     },
     tasks::AT,
 };
@@ -128,9 +129,9 @@ impl Desk {
     }
 }
 
-/// The runs of main's workflow that `event` started.
+/// The runs of the default branch's workflow that `event` started.
 fn started_by(event: &str) -> [String; 4] {
-    [REPO, WORKFLOW, event, "main"].map(str::to_owned)
+    [REPO, WORKFLOW, event, TRUNK].map(str::to_owned)
 }
 
 /// Run `id`, ended as `conclusion` tells, or still going.

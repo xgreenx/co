@@ -145,7 +145,7 @@ impl Desk {
             .collect();
         fs::write(clone.join("long.txt"), long).expect("a long file");
         clone.commit_paths(&["."], "run waits half a minute");
-        clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        clone.holds_origins("main", "HEAD");
         // The working tree is not what a member reads as main.
         fs::write(clone.join("src/run.rs"), "fn run() { wait(99) }\n").expect("an edit");
         clone.run(&["commit", "-q", "-am", "not on main"]);
@@ -294,7 +294,10 @@ fn what_is_not_there_is_said_and_is_an_answer() {
     let read = desk.answer(
         r#"{"name": "read", "arguments": {"repository": "tool", "path": "src/gone.rs"}}"#,
     );
-    assert_eq!(read, "#1\nnone: o/tool has no src/gone.rs on main");
+    assert_eq!(
+        read,
+        "#1\nnone: o/tool has no src/gone.rs on its default branch"
+    );
 }
 
 #[test]
@@ -396,7 +399,7 @@ fn a_place_outside_and_an_answer_with_a_credential_are_refused() {
     let clone = desk.at("tool");
     fs::write(clone.join("key"), format!("{token}\n")).expect("a file");
     clone.commit_paths(&["."], "a key");
-    clone.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone.holds_origins("main", "HEAD");
     let said = desk.refusal(
         r#"{"name": "read", "arguments": {"repository": "tool", "path": "key"}}"#,
     );

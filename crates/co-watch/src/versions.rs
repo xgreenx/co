@@ -368,18 +368,19 @@ impl<G: GitHub> Versions<G> {
         }
     }
 
-    /// The newest run on `main` that ended, whatever its conclusion: the check reports the gaps it fails on.
+    /// The newest run on the default branch that ended, whatever its conclusion: the check reports the gaps it fails on.
     fn newest(
         &self,
         source: &VersionsReport,
     ) -> Result<Option<WorkflowRun>, GitHubError> {
+        let main = self.github.repo_default_branch(&source.repository)?;
         let mut newest: Option<WorkflowRun> = None;
         for event in EVENTS {
             let runs = self.github.runs(
                 &source.repository,
                 &source.workflow,
                 event,
-                Some("main"),
+                Some(&main),
             )?;
             let ended = runs.into_iter().filter(|run| run.conclusion.is_some());
             newest = newest.into_iter().chain(ended).max_by_key(|run| run.id);

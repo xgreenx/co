@@ -1776,7 +1776,7 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     public.copy_to(&merged);
     merged.run(&["add", "notes.md"]);
     merged.run(&["commit", "-q", "-m", "Notes"]);
-    merged.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    merged.holds_origins("main", "HEAD");
     let added = case.run_in(&merged, "ada", &whole);
     assert!(
         added.status.success(),
@@ -2515,7 +2515,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         fs::write(clone.join(file), text).expect("a file");
     }
     let main = clone.commit_all("the engine");
-    clone.run(&["update-ref", "refs/remotes/origin/main", &main]);
+    clone.holds_origins("main", &main);
     fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
     let every = ["add", "--", "cargo", "test", "--workspace"];
     // GitHub's jobs answer a run of all tests, but for one that this machine alone answers.

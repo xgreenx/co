@@ -2806,6 +2806,7 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
     let head = checkout.commit("b.txt", "two\n");
     case.gh(&head, &"b".repeat(40));
     let said = case.tools.path().join("text.md");
@@ -2886,6 +2887,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
     // Longer than what is added to it later, so that this is read alone.
     let text = "two\n".repeat(400);
     let first = checkout.commit("b.txt", &text);

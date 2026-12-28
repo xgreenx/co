@@ -25,7 +25,6 @@ use co_core::{
     Env,
     GitDir,
     NotASha,
-    ORIGIN_MAIN,
     Refusal,
     Refuses,
     Repo,
@@ -158,10 +157,13 @@ impl Files {
         })
     }
 
-    /// The path from the clone's top of each file that origin's main, as last fetched, holds otherwise or not at all; of
-    /// every file in a clone that has no such main.
+    /// The path from the clone's top of each file that origin's default branch, as last fetched, holds otherwise or not at
+    /// all; of every file in a clone that knows no such branch.
     pub fn changed(&self) -> Result<Vec<PathBuf>, TreeError> {
         let tree = self.tree.as_str();
+        let main = GitDir::of(&self.clone).and_then(|clone| clone.origin_main());
+        // git resolves no empty name.
+        let main = main.map(|main| main.in_clone()).unwrap_or_default();
         let changed = [
             "diff-tree",
             "-r",
@@ -169,7 +171,7 @@ impl Files {
             "--name-only",
             "--no-renames",
             "--diff-filter=d",
-            ORIGIN_MAIN,
+            &main,
             tree,
         ];
         let named = Files::git(&self.clone, None, &changed).or_else(|_| {

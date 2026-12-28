@@ -13,6 +13,7 @@
 mod act;
 pub mod carry;
 pub mod crowd;
+mod found;
 pub mod github;
 mod mains;
 
@@ -74,6 +75,10 @@ pub use carry::{
     Untold,
 };
 pub use co_core::Conclusion;
+pub use found::{
+    FoundRepo,
+    NotFound,
+};
 pub use github::{
     ByPr,
     GitHub,
