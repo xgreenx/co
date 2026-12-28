@@ -2335,8 +2335,16 @@ fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
         "{counted}"
     );
 
-    #[expect(clippy::disallowed_methods, reason = "starts are told to the second")]
-    thread::sleep(Duration::from_millis(1100));
+    // A start is told in full seconds, and on Linux up to two too early: `later` waits until one reads as after the lock.
+    let laid = Timestamp::now().as_second();
+    loop {
+        let mut probe = Command::new("/bin/sleep").arg("0.1").spawn()?;
+        let read = Pid(i32::try_from(probe.id())?).read();
+        probe.wait()?;
+        if read.ok_or("no process")?.since > laid {
+            break;
+        }
+    }
     let later = command("later");
     writeln!(cook.lines, "{later}")?;
     runs(&later)?;
