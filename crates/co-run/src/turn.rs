@@ -58,7 +58,6 @@ use signal_hook::{
 
 use crate::{
     away::{
-        Host,
         Sends,
         Stays,
     },
@@ -339,9 +338,7 @@ impl Turn {
             self.command(starts)
         };
         match end {
-            End::Refused | End::Unstarted(_)
-                if self.entry.what.github == Some(Host::Linux) =>
-            {
+            End::Refused | End::Unstarted(_) if self.entry.what.github.is_some() => {
                 self.entry.what.github = None;
                 return self.anew().map(Some);
             }

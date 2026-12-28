@@ -1422,7 +1422,7 @@ fn beside_a_run_of_an_earlier_version_no_short_run_lets_a_long_one_go_first() {
     assert_eq!(passes, [Some(1), Some(1), Some(1), Some(0)]);
 }
 
-/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
+/// Breaks: count a run that GitHub's machines have among those that take a place there; or have it wait for one.
 #[test]
 fn a_run_that_github_has_takes_no_place_on_another_machine() {
     let machine = Machine::new();
@@ -1442,11 +1442,9 @@ fn a_run_that_github_has_takes_no_place_on_another_machine() {
             .standing(place.entry(), NonZeroUsize::MIN, looks);
         standing.expect("a look")
     };
-    let [first, other, second] =
-        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
+    let [shared, other] = [add(Some(Host::Linux)), add(None)];
     assert_eq!(standing(&other), Standing::First(1));
-    assert_eq!(standing(&first), Standing::Aside);
-    assert_eq!(standing(&second), Standing::Aside);
+    assert_eq!(standing(&shared), Standing::Aside);
 }
 
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.

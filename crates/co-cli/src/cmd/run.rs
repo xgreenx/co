@@ -172,9 +172,7 @@ use trials::Patches;
 
 /// Why a run of trials waits for the other machine alone.
 const TRIES: &str = "it tests the change without each of its rules";
-/// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
-const HOSTED: SignedDuration = SignedDuration::from_mins(75);
-/// How long its Linux machines have for a whole run, before the other machine takes it.
+/// How long GitHub's Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
 /// The hidden command a run's own process is started with.
@@ -569,7 +567,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let is_held = || Process(Pid::own().0).sandboxed();
         if what.push.is_some()
             || what.mac.is_some() && !is_held()
-            || what.github == Some(Host::Linux)
+            || what.github.is_some()
         {
             return Ok(false);
         }
@@ -588,12 +586,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         if what.picked.as_ref().is_some_and(PickedTests::tries) {
             return None;
         }
-        // Linux has no test that a Mac of GitHub's runs, whatever else the words pick there.
-        if what.alone
-            || what.mac.is_some()
-            || what.push.is_some()
-            || what.github == Some(Host::Mac)
-        {
+        if what.alone || what.mac.is_some() || what.push.is_some() {
             return None;
         }
         let repo = what.repo.as_ref()?;
@@ -833,18 +826,18 @@ impl Pushed<'_> {
             Unheard::Late(_) => Stays::Here(why.to_string()),
         };
         let awaited = Awaited::of(self.news).map_err(stays)?;
-        let (host, within) = match self.job.hosted {
-            Some(Host::Linux) => (Host::Linux, SHARED),
-            _ => (Host::Mac, HOSTED),
-        };
-        let until: Timestamp = SystemClock.now() + within;
+        let until: Timestamp = SystemClock.now() + SHARED;
         push()?;
         let mut says = |line: fmt::Arguments<'_>| {
             writeln!(log, "{line}")
                 .map_err(|error| Stays::Shut(format!("the run's log: {error}")))
         };
-        says(format_args!("on {host}, commit {}", self.job.commit))?;
-        let end = awaited.end(until, within).map_err(stays)?;
+        says(format_args!(
+            "on {}, commit {}",
+            Host::Linux,
+            self.job.commit
+        ))?;
+        let end = awaited.end(until, SHARED).map_err(stays)?;
         says(format_args!("{}", end.says))?;
         Ok(i32::from(!end.passed))
     }
@@ -1198,7 +1191,7 @@ impl AddArgs {
             }
         };
         let mut shared = String::new();
-        let linux = what.github == Some(Host::Linux);
+        let linux = what.github.is_some();
         let goes = match sent {
             Goes::Here(why) | Goes::Not(why) if linux => {
                 what.github = None;

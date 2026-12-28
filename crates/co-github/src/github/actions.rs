@@ -121,16 +121,6 @@ pub struct JobAttempt {
     pub ended: Option<At>,
 }
 
-impl JobAttempt {
-    /// Whether it is the job that its workflow names `job`. Once a job with a matrix runs, GitHub writes the matrix's
-    /// values after the name, `<job> (<a>, <b>, ...`, and cuts it at a hundred characters; a skipped one has the name alone.
-    pub fn is(&self, job: &str) -> bool {
-        self.name
-            .strip_prefix(job)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
-    }
-}
-
 /// One run of a workflow file as its runs list gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRun {

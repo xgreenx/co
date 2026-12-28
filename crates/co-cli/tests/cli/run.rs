@@ -272,7 +272,7 @@ impl Case {
         let settings = fs::read_to_string(&lanes).expect("the settings");
         let of = "[repo.\"ada/engine\"]";
         let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
         fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
             .expect("the settings");
         let clone = case.path("clone");
@@ -1000,7 +1000,7 @@ fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
     let of = "[repo.\"ada/engine\"]";
     let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\n";
     assert!(settings.contains(ci), "{settings}");
     let settings = settings.replacen(ci, named, 1);
     fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
