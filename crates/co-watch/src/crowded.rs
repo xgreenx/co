@@ -1208,7 +1208,7 @@ impl<G: GitHub> Crowd<G> {
     }
 
     /// Looks at `now` whether the changes in the line of `repo` that waited for their build have it. The author of one that
-    /// something else keeps a draft hears why.
+    /// something else keeps a draft, or that did not read, hears why.
     fn build(&self, repo: &Repo, now: Timestamp) -> Vec<Tell> {
         let mut tells = Vec::new();
         for one in self.line.unbuilt(repo) {
@@ -1225,6 +1225,9 @@ impl<G: GitHub> Crowd<G> {
                 }
                 Err(error) => {
                     tracing::warn!(pr = %own, %error, "crowded: whether a draft in line is built did not read");
+                    if self.line.unread(&one) {
+                        tells.push(one.is_unread(&error.to_string()));
+                    }
                 }
             }
         }

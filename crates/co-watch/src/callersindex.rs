@@ -31,12 +31,11 @@ use co_callers::{
     Index,
     MainBranch,
     NoIndex,
-    NoWorkspace,
+    Readers,
     Shelf,
     ShelfError,
     TraceShelf,
     Why,
-    Workspaces,
 };
 use co_core::{
     Build,
@@ -745,7 +744,7 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(note.is_none_or(|note| note.is_due(now)))
     }
 
-    /// The newest commit of the branch `main` where it is to be read. Where cargo has nothing to compile there, that is
+    /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
     /// kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
@@ -763,16 +762,10 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(Some(newest))
     }
 
-    /// That cargo has nothing to compile at `commit` of `copy`; none where it has. Where git gives no answer, the build says
-    /// why.
+    /// That `commit` of `copy` holds nothing to read; none where it does. Where git gives no answer, the build says why.
     fn nothing(copy: &Mirror<'_>, commit: &Sha) -> Option<NoIndex> {
-        match Workspaces::of(copy.git_dir(), commit, &System::default()) {
-            Ok(_) | Err(NoWorkspace::Run(_)) => None,
-            Err(NoWorkspace::NoRust) => Some(NoIndex::Never(Why::NoCode)),
-            Err(nothing @ NoWorkspace::NoLock) => {
-                Some(NoIndex::Never(Why::Hindered(nothing.to_string())))
-            }
-        }
+        Readers::nothing_at(copy.git_dir(), commit, &System::default())
+            .map(NoIndex::Never)
     }
 
     /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is

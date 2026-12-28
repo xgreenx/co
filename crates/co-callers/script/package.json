@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Finds places in JavaScript and TypeScript that a lint asks about, by the compiler of TypeScript.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "typescript": "7.1.2"
+  }
+}

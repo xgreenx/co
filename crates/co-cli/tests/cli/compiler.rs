@@ -50,6 +50,7 @@ use co_cli::cmd::{
     daemon::{
         compiler::{
             Carried,
+            LONGEST,
             OwnCompiler,
         },
         submodules::{
@@ -133,6 +134,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
             largest: LARGEST,
         },
         laying: Mutex::default(),
+        longest: LONGEST,
     })
 }
 
@@ -789,6 +791,30 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: try a stranger's code again that takes too long; or never ours, which a busy machine may hold up.
+#[test]
+fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\nexec sleep 60\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        longest: Duration::from_millis(200),
+        ..compiler(world.path(), &[])?
+    };
+    let made = |place| -> Result<Unmade, Box<dyn Error>> {
+        let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
+        let made = compiler.index(&repo, (place, Pace::AtLeisure), world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let late = "the code takes longer to read than a build may";
+    assert_eq!(made(Place::Stranger(8))?, Unmade::ByCommit(late.to_owned()));
+    let ours = made(Place::Request(7))?;
+    assert!(matches!(ours, Unmade::ForNow(_)), "{ours:?}");
+    Ok(())
+}
+
 /// `said` by a program, packed by gzip.
 fn saying(said: &str) -> Result<&'static [u8], Box<dyn Error>> {
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
@@ -1277,5 +1303,59 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
         assert_eq!(why.contains("--reads="), reads, "{place:?}: {why}");
         assert_eq!(why.contains("do not get"), !reads, "{place:?}: {why}");
     }
+    Ok(())
+}
+
+/// Breaks: begin the build of a stranger's head at what a build with a folder of files wrote, or do so once the table names
+/// the folder no more, though main's build wrote there before.
+#[test]
+fn a_stranger_s_build_finds_no_copy_of_a_folder_of_files() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let path = world.path().canonicalize()?;
+    let program = path.join("copies");
+    fs::write(
+        &program,
+        script(
+            r#"mkdir -p "$3/target"
+for word in "$@"; do
+    case "$word" in --reads=*) cp "${word#*=*=}/name" "$3/target/told" ;; esac
+done
+never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
+        ),
+    )?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(&path, &[])?
+    };
+    for folder in ["build", "files"] {
+        fs::create_dir_all(path.join(folder))?;
+    }
+    fs::write(path.join("files/name"), "ours alone")?;
+    fs::write(
+        path.join("build/shell.toml"),
+        "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/closed\"]\nkept = [\"~/files\"]\n",
+    )?;
+    let commit = station(&path, &[])?;
+    let says = |place| -> Result<String, Box<dyn Error>> {
+        let at = (place, Pace::AtLeisure);
+        let made =
+            compiler.index(&"acme/station".parse()?, at, &path.join("station"), &commit);
+        Ok(made.expect_err("no index").to_string())
+    };
+    for table in ["[reads]\nTOLD_FILES = \"~/files\"\n", ""] {
+        fs::write(path.join("build/compiles.toml"), table)?;
+        let (ours, theirs) = (says(Place::Main)?, says(Place::Stranger(8))?);
+        assert!(ours.contains("ours alone"), "{table}: {ours}");
+        assert!(!theirs.contains("ours alone"), "{table}: {theirs}");
+    }
+    // Begun anew, main's folder holds nothing of it, so a stranger's begins there again.
+    fs::remove_dir_all(compiler.folder.join("acme/station/main"))?;
+    says(Place::Main)?;
+    fs::write(
+        compiler.folder.join("acme/station/main/target/told"),
+        "from main",
+    )?;
+    assert!(says(Place::Stranger(8))?.contains("from main"));
     Ok(())
 }

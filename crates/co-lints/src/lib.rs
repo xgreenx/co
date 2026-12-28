@@ -11,7 +11,6 @@
 )]
 
 mod apart;
-mod branches;
 mod change;
 mod copies;
 mod find;

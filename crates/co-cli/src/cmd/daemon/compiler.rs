@@ -104,7 +104,7 @@ use beside::{
 #[derive(Clone, Copy, Debug)]
 pub struct Carried(pub &'static [u8]);
 /// How long the daemon waits for one: it ends by itself before.
-const LONGEST: Duration = Duration::from_secs(95 * 60);
+pub const LONGEST: Duration = Duration::from_secs(95 * 60);
 /// A GB, as the settings count it.
 const GB: u64 = 1_000_000_000;
 /// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
@@ -136,6 +136,9 @@ const COPYING: Duration = Duration::from_secs(5 * 60);
 const MAIN: &str = "main";
 /// The name that each folder of a repository bears while it builds.
 const SITE: &str = "building";
+/// The ending of the file beside the folder of the main branch's builds that stands as long as that may hold what a build
+/// there read of a folder of `[reads]`.
+const HAD_READS: &str = "had-reads";
 
 /// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
 /// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone; a
@@ -158,6 +161,8 @@ pub struct OwnCompiler {
     pub submodules: Submodules,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
+    /// How long one build may take, [`LONGEST`] unless a test says less.
+    pub longest: Duration,
 }
 
 impl Carried {
@@ -307,6 +312,11 @@ impl Compiles for OwnCompiler {
             give_back();
             return made.map_err(|why| brought.told(why));
         }
+        let begins = match (is_others, given.reads.is_empty()) {
+            (true, _) => Begins::Others,
+            (false, true) => Begins::Ours,
+            (false, false) => Begins::Reading,
+        };
         let build = |at: &Path| {
             let begun = Begun {
                 asked: &asked,
@@ -318,7 +328,7 @@ impl Compiles for OwnCompiler {
         if let Some(strangers) = strangers {
             let made = strangers.build(commit, || {
                 self.has_room()?;
-                self.begin(&folder, &main)?;
+                self.begin(&folder, &main, begins)?;
                 site.build(&folder, build)
             });
             drop(turn);
@@ -328,7 +338,7 @@ impl Compiles for OwnCompiler {
         give_back();
         let made = self
             .has_room()
-            .and_then(|()| self.begin(&folder, &main))
+            .and_then(|()| self.begin(&folder, &main, begins))
             .and_then(|()| site.build(&folder, build))
             .unwrap_or_else(|error| Err(for_now(error)));
         give_back();
@@ -348,6 +358,17 @@ impl Compiles for OwnCompiler {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
     }
+}
+
+/// Whose build begins in a folder, by what it may find there.
+#[derive(Clone, Copy)]
+enum Begins {
+    /// Code of others, which finds nothing that came from a folder of `[reads]`.
+    Others,
+    /// Ours, which gets no such folder now.
+    Ours,
+    /// Ours, which gets one.
+    Reading,
 }
 
 /// Where the folders of one repository build, one at a time: each stands there under one name while it does, since cargo
@@ -591,14 +612,28 @@ impl OwnCompiler {
         Ok(())
     }
 
-    /// Makes `folder` where no build was yet: a copy of `main`, where there is one.
-    fn begin(&self, folder: &Path, main: &Path) -> Result<(), Refusal> {
+    /// Makes `folder` where no build was yet: a copy of `main`, where there is one and it may hold nothing that `build` is not
+    /// to read.
+    fn begin(&self, folder: &Path, main: &Path, build: Begins) -> Result<(), Refusal> {
+        let of_repo = folder.parent().unwrap_or(folder);
+        fs::create_dir_all(of_repo).map_err(of_repo.refused())?;
+        let had = main.with_extension(HAD_READS);
+        if folder == main {
+            if !main.exists() {
+                fs::remove_file(&had).if_there().map_err(had.refused())?;
+                fs::create_dir(main).map_err(main.refused())?;
+            }
+            if matches!(build, Begins::Reading) {
+                File::create(&had).map_err(had.refused())?;
+            }
+            return Ok(());
+        }
         if folder.exists() {
             return Ok(());
         }
-        let of_repo = folder.parent().unwrap_or(folder);
-        fs::create_dir_all(of_repo).map_err(of_repo.refused())?;
-        if folder == main || !main.exists() {
+        let is_closed =
+            matches!(build, Begins::Others) && had.try_exists().map_err(had.refused())?;
+        if is_closed || !main.exists() {
             return fs::create_dir(folder).map_err(folder.refused());
         }
         // Under another name until it is whole.
@@ -654,7 +689,7 @@ impl OwnCompiler {
             .new_session()
             .spawn()
             .map_err(self.program.refused())?;
-        let ended = child.ends_within(LONGEST).map_err(failed)?;
+        let ended = child.ends_within(self.longest).map_err(failed)?;
         let said = beside.log();
         let is_step = |line: &&str| line.contains(" INFO co_callers");
         for line in said.lines().filter(is_step) {
@@ -670,9 +705,10 @@ impl OwnCompiler {
         // Its log may stand before what it says at its end.
         let mut lines = said.lines().filter(|line| !is_step(line));
         let last = lines.rfind(|line| !line.trim().is_empty());
-        let why = match ended.signal() {
-            Some(signal) => format!("signal {signal} ended the build"),
-            None => last.unwrap_or("the build ended without a word").to_owned(),
+        let why = match ended.map(|ended| ended.signal()) {
+            None => "the code takes longer to read than a build may".to_owned(),
+            Some(Some(signal)) => format!("signal {signal} ended the build"),
+            Some(None) => last.unwrap_or("the build ended without a word").to_owned(),
         };
         if asked.others {
             // Another try may end this program the same way.
@@ -795,18 +831,20 @@ struct Begun<'b> {
 
 /// A program that this one started and waits for.
 trait Ends {
-    /// How it ended, once it did; one that goes on after `longest` is ended.
-    fn ends_within(&mut self, longest: Duration) -> io::Result<ExitStatus>;
+    /// How it ended, once it did; none for one that went on for `longest`, which is ended then.
+    fn ends_within(&mut self, longest: Duration) -> io::Result<Option<ExitStatus>>;
 }
 
 impl Ends for Child {
-    fn ends_within(&mut self, longest: Duration) -> io::Result<ExitStatus> {
-        if Exited::watch(self).within(longest).is_err() {
+    fn ends_within(&mut self, longest: Duration) -> io::Result<Option<ExitStatus>> {
+        let is_late = Exited::watch(self).within(longest).is_err();
+        if is_late {
             self.kill()?;
         }
         // Nobody waited for it yet, so its pid is still its own.
         Used::ended(self.id());
-        self.wait()
+        let ended = self.wait()?;
+        Ok((!is_late).then_some(ended))
     }
 }
 

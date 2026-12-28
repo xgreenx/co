@@ -229,6 +229,11 @@ impl Fence {
         }
     }
 
+    /// Whether the time of the build is up, for the work between its programs.
+    pub(crate) fn is_over(&self) -> bool {
+        Instant::now() >= self.inside.until
+    }
+
     /// Where the programs write for a moment.
     pub(crate) fn moment(&self) -> &Path {
         &self.moment

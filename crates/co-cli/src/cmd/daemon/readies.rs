@@ -57,15 +57,21 @@ use crate::cmd::{
 };
 
 /// Marks drafts ready through the company's App.
-pub(crate) struct Readies {
-    github: Arc<Gh>,
-    lints: LintsServed,
-    store: Arc<ReadStore>,
-    settings: Settings,
-    build: Build,
-    main: PathBuf,
+pub struct Readies {
+    /// Reads the request.
+    pub github: Arc<Gh>,
+    /// Look at its change.
+    pub lints: LintsServed,
+    /// The tasks, which hold what its author is asked.
+    pub store: Arc<ReadStore>,
+    /// The settings that stand.
+    pub settings: Settings,
+    /// Their folder, which says what each lint does.
+    pub build: Build,
+    /// The company's checkout.
+    pub main: PathBuf,
     /// Whether it serves the company: a copy or a rehearsal marks nothing on GitHub.
-    acts: bool,
+    pub acts: bool,
 }
 
 impl Readies {
@@ -149,12 +155,9 @@ impl Marks for Readies {
             )));
         }
         let rules = LintRules::of(&self.build).map_err(Refusal::of)?;
-        let linted = LintAsk::of(&read).and_then(|ask| {
-            let linted = self.lints.serve(ask).inspect_err(|error| {
-                tracing::warn!(%pr, %error, "readies: the lints did not look at a draft in line");
-            });
-            linted.ok()
-        });
+        // Lints that did not look found nothing out: the draft waits for the next look.
+        let linted = LintAsk::of(&read).map(|ask| self.lints.serve(ask));
+        let linted = linted.transpose().map_err(Refusal::of)?;
         if let Some(linted) = &linted {
             if linted.is_unlooked(&rules) {
                 return Ok(Stands::Unbuilt);

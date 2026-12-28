@@ -33,15 +33,16 @@ use co_callers::{
     Build as Compiling,
     Caller,
     Changed,
-    CompileError,
     Compiler,
     Found,
     Index,
     Lent,
+    NoPart,
     ORIGIN_HEAD,
     Opened,
     Reaches,
-    STOP,
+    Readers,
+    ScriptPrograms,
     Shelf,
     Source,
     Started,
@@ -58,6 +59,7 @@ use co_core::{
     Env,
     GitDir,
     Globs,
+    Home,
     ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
@@ -111,7 +113,8 @@ pub enum CallersArgs {
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
-    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    /// Read the code of a commit of the repository in this folder, by its compiler where it has one, and write the index of
+    /// who calls whom: the daemon starts it.
     #[command(hide = true)]
     Make(MakeArgs),
 }
@@ -418,10 +421,9 @@ impl KeepArgs {
 }
 
 impl MakeArgs {
-    /// Writes what came of it: the index, or why the commit gives none. Other people's code gives none whatever ends its build,
-    /// but for a network that this machine has not either, which may pass. One that was stopped, or that this machine kept from
-    /// its end, writes nothing.
-    fn make(&self) -> Result<ExitCode, Refusal> {
+    /// Writes what came of it: the index, or why there is none, which may pass where this machine lacks the network or the
+    /// program that would read the code. A build that was stopped, or that something else kept from its end, writes nothing.
+    fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
@@ -437,6 +439,7 @@ impl MakeArgs {
             program: &program,
             clippy: &clippy,
             compiler: Compiler::SERVES,
+            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
@@ -447,21 +450,21 @@ impl MakeArgs {
                 reads: &self.reads,
             },
         };
-        let index = match build.index(&self.commit, &System::default()) {
+        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let readers = Readers::of(build, home.path());
+        let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
-            Err(error) if self.others || error.lies_in_commit() => {
-                if self.folder.with_extension(STOP).exists() {
-                    return Err(Refusal::new("co callers: it was stopped"));
-                }
-                let why = error.sentence();
-                let came = match error {
-                    CompileError::NoNetwork => Came::NotNow(why),
-                    _ => Came::Never(why),
+            Err(why) => {
+                let came = match why {
+                    NoPart::InCommit(why) => Came::Never(why),
+                    NoPart::NotInstalled(why) | NoPart::NoNetwork(why) => {
+                        Came::NotNow(why)
+                    }
+                    why @ NoPart::ForNow(_) => return Err(why.into()),
                 };
                 came.write(&self.came, None).map_err(refused(&self.came))?;
                 return Ok(ExitCode::SUCCESS);
             }
-            Err(error) => return Err(Refusal::new(error.sentence())),
         };
         let index = index
             .written()
@@ -505,7 +508,7 @@ impl Command for CallersArgs {
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
-            CallersArgs::Make(make) => return make.make(),
+            CallersArgs::Make(make) => return make.make(ctx),
         };
         ctx.out
             .write_all(text.as_bytes())

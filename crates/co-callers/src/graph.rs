@@ -8,6 +8,7 @@ use crate::{
         Hunk,
         runs_nothing,
     },
+    contracts,
     index::{
         Call,
         How,
@@ -37,6 +38,8 @@ pub(crate) struct Graph<'i> {
     starts: BTreeSet<u32>,
     /// Those of them that the change adds.
     new: BTreeSet<u32>,
+    /// Where the change is in contracts and in no item of theirs.
+    beside: Vec<Place>,
 }
 
 /// Who names an item, with the line.
@@ -66,13 +69,22 @@ impl<'i> Graph<'i> {
             }
         }
         let mut starts = BTreeSet::new();
+        let mut beside = Vec::new();
         for (file, hunks) in &change.files {
             let standing = Standing {
                 items: touched.get(file).map_or(&[][..], Vec::as_slice),
-                is_script: script::is_script(file),
+                has_blocks: has_blocks(file),
             };
-            let hunks = hunks.parts.iter();
-            starts.extend(hunks.flat_map(|hunk| standing.changed(hunk)));
+            for hunk in &hunks.parts {
+                starts.extend(standing.changed(hunk));
+                let line = standing
+                    .beside(hunk)
+                    .filter(|_| index.reads_contracts(file));
+                beside.extend(line.map(|line| Place {
+                    file: (*file).to_owned(),
+                    line,
+                }));
+            }
         }
         for declared in index.called_as_implemented(&starts) {
             starts.remove(&declared);
@@ -91,6 +103,7 @@ impl<'i> Graph<'i> {
             change,
             new: starts.iter().copied().filter(is_new).collect(),
             starts,
+            beside,
         }
     }
 
@@ -115,13 +128,53 @@ impl<'i> Graph<'i> {
             .keys()
             .filter_map(|file| self.unread(file))
             .collect();
-        self.index.gaps.iter().cloned().chain(files).collect()
+        let gaps = self.index.gaps.iter().cloned().chain(files);
+        gaps.chain(self.around_contracts()).collect()
+    }
+
+    /// What the change does around the contracts, so that it stands in no way: where it is in none of their items, and in
+    /// what they are compiled with.
+    fn around_contracts(&self) -> impl Iterator<Item = String> {
+        let beside = self.beside.first().map(|at| {
+            let such = if self.beside.len() == 1 { "" } else { "such as " };
+            format!(
+                "The change is in contracts where no function, variable or type stands, {such}at {at}: whom it meets is not known."
+            )
+        });
+        let moves =
+            |hunk: &Hunk<'_>| hunk.added.iter().any(|line| line.starts_with(SUBMODULE));
+        let has_contracts = self
+            .index
+            .files
+            .iter()
+            .flatten()
+            .any(|file| contracts::is_contract(file));
+        let files = self.change.files.iter();
+        let with = files.filter(|(file, hunks)| {
+            contracts::is_setting(file) || hunks.parts.iter().any(moves)
+        });
+        let with: Vec<String> = with
+            .filter(|_| has_contracts)
+            .map(|(file, _)| format!("`{file}`"))
+            .collect();
+        let with = (!with.is_empty()).then(|| {
+            let with = with.join(", ");
+            format!("What the contracts are compiled with changes, whom that meets is not known: {with}.")
+        });
+        beside.into_iter().chain(with)
     }
 
     /// Why the index holds nothing of the changed `file`, where the change is in code.
     fn unread(&self, file: &str) -> Option<String> {
         let hunks = self.change.files.get(file)?;
-        let (read, outside) = (self.index.files.as_ref()?, self.index.outside.as_ref()?);
+        let read = self.index.files.as_ref()?;
+        if contracts::is_contract(file) {
+            let lacks = !read.contains(file) && !TestCode::is_beside(file);
+            let changes = hunks.parts.iter().any(|hunk| hunk.changes_code(true));
+            return (lacks && changes)
+                .then(|| format!("The contracts of `{file}` were not read."));
+        }
+        let outside = self.index.outside.as_ref()?;
         if !file.ends_with(".rs")
             || read.contains(file)
             || TestCode::is_beside(file)
@@ -193,7 +246,21 @@ impl<'i> Graph<'i> {
     }
 }
 
+/// What git writes in the place of a submodule's text.
+const SUBMODULE: &str = "Subproject commit ";
+
+/// Whether a comment in `file` may go over several lines, each with a star, and what it imports stands in lines of its own.
+fn has_blocks(file: &str) -> bool {
+    script::is_script(file) || contracts::is_contract(file)
+}
+
 impl Index {
+    /// Whether it holds the contracts in `file`.
+    fn reads_contracts(&self, file: &str) -> bool {
+        let read = self.files.as_ref();
+        contracts::is_contract(file) && read.is_some_and(|read| read.contains(file))
+    }
+
     /// Those of `among` that a trait declares and nobody calls by it, while who calls an implementation is known: that one
     /// tells the ways, and the declaration would stand there as called by nobody.
     fn called_as_implemented(&self, among: &BTreeSet<u32>) -> BTreeSet<u32> {
@@ -217,21 +284,18 @@ impl Index {
 /// The items of a changed file.
 struct Standing<'g, 'i> {
     items: &'g [(u32, &'i Item)],
-    is_script: bool,
+    /// Whether its comments go over several lines, each with a star, and it names what it imports in lines of their own.
+    has_blocks: bool,
 }
 
 impl Standing<'_, '_> {
     /// What `hunk` changes outside tests: the innermost items on each new line of code, and the one that goes on after the
     /// lines that it takes out.
     fn changed(&self, hunk: &Hunk<'_>) -> BTreeSet<u32> {
-        if !hunk.changes_code(self.is_script) {
+        if !hunk.changes_code(self.has_blocks) {
             return BTreeSet::new();
         }
-        let is_code = |text: &str| {
-            let text = text.trim();
-            !runs_nothing(text, self.is_script)
-                && text.contains(|c: char| !"{}()[];,".contains(c))
-        };
+        let is_code = |text: &str| self.is_code(text);
         let new = hunk.new.clone().zip(&hunk.added);
         let new = new.filter(|(_, text)| is_code(text));
         let mut changed: BTreeSet<u32> =
@@ -251,6 +315,31 @@ impl Standing<'_, '_> {
             changed.extend(self.innermost(hunk.new.start));
         }
         changed
+    }
+
+    /// Whether `text`, a line, is more than signs and a comment.
+    fn is_code(&self, text: &str) -> bool {
+        let text = text.trim();
+        !runs_nothing(text, self.has_blocks)
+            && text.contains(|c: char| !"{}()[];,".contains(c))
+    }
+
+    /// The first line of code of `hunk` that no item holds, a test's neither.
+    fn beside(&self, hunk: &Hunk<'_>) -> Option<u32> {
+        let holds = |line: u32| {
+            let mut items = self.items.iter();
+            items.any(|(_, item)| (item.first..=item.last).contains(&line))
+        };
+        let mut new = hunk.new.clone().zip(&hunk.added);
+        let new = new.find(|(line, text)| self.is_code(text) && !holds(*line));
+        // Lines that only go leave none of theirs: what goes on around them held them, or nothing did.
+        let gone = || {
+            let start = hunk.new.start;
+            let goes =
+                hunk.new.is_empty() && hunk.removed.iter().any(|text| self.is_code(text));
+            (goes && !holds(start.saturating_sub(1)) && !holds(start)).then_some(start)
+        };
+        new.map(|(line, _)| line).or_else(gone)
     }
 
     /// The innermost items that hold `line`, several where a macro makes them of the same lines; none where a test does.

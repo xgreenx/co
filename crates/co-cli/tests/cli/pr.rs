@@ -1167,7 +1167,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         .keep_none(&commit, None, NoIndex::Never(why))
         .expect("kept");
     let unbuilt = read(stranger);
-    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
+    let why = "to post with your review:\n- the compiler's lints did not look: error: the code does not compile here";
     assert!(unbuilt.contains(why), "{unbuilt}");
     for (commit, finds) in [
         (&base, ""),
@@ -2557,7 +2557,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the lints of Rust have not looked"),
+        said.contains("stays a draft: the compiler's lints have not looked"),
         "{said}"
     );
     for passes in ["a build that failed for now", "a file that does not read"] {

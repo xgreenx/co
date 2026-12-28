@@ -574,7 +574,7 @@ impl RealGh<'_> {
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
                     unbuilt = Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
                          its way",
                         own.reference
                     ));

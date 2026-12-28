@@ -128,7 +128,7 @@ impl Company<'_> {
 pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
     /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a
-    /// time limit, so a text that ends it stops nothing. What is found in Rust tells the build of the head, on `shelf`.
+    /// time limit, so a text that ends it stops nothing. What a compiler finds tells the build of the head, on `shelf`.
     fn linted_here(&self, of: (&Repo, &Path), shelf: &Shelf, rules: &LintRules)
     -> String;
 }
@@ -143,7 +143,7 @@ impl LintsHere for Whole {
         let touched: BTreeSet<&str> = self.paths().collect();
         if !touched
             .iter()
-            .any(|path| rules.read(path) || Lint::is_rust(path))
+            .any(|path| rules.read(path) || Lint::is_compiled(path))
         {
             return String::new();
         }
@@ -154,14 +154,14 @@ impl LintsHere for Whole {
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            let mut linted = Linter::read((rules, &reader), of, (&start, &head), sides)
+            let mut linted = Linter::read((rules, &reader), of.1, (&start, &head), sides)
                 .map_err(|e| e.to_string())?;
             let asked = Asked {
                 clone: of.1,
                 base: start,
                 head,
             };
-            Linter::in_rust(
+            Linter::by_compiler(
                 (shelf, rules, HeadBuild::Last),
                 &asked,
                 &touched,

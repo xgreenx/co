@@ -22,6 +22,7 @@ use crate::cmd::daemon::{
     common::Common,
     compiler::{
         Carried,
+        LONGEST,
         OwnCompiler,
     },
     copies::CopyUse,
@@ -58,6 +59,7 @@ impl Starting<'_> {
                     largest: LARGEST,
                 },
                 laying: Mutex::default(),
+                longest: LONGEST,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),

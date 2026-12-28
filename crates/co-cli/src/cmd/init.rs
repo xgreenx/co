@@ -1,6 +1,7 @@
 //! `co init`: makes a company of an empty folder below the home folder. It makes the git repository, writes the sample
 //! company that this program carries with the owner's name and address, as git knows them, and the company's folders in
-//! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, and commits.
+//! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, and commits it all with the
+//! version that laid it.
 
 use std::{
     env,
@@ -38,6 +39,8 @@ use co_core::{
     },
 };
 use thiserror::Error;
+
+use crate::provenance::Provenance;
 
 include!(concat!(env!("OUT_DIR"), "/sample.rs"));
 
@@ -317,7 +320,16 @@ impl InitArgs {
         unix::fs::symlink(LINKED, &link)
             .map_err(|source| InitError::Write { file: link, source })?;
         company.git(&["add", "--all"])?;
-        company.git(&["commit", "--quiet", "--message", "A company of its own"])?;
+        let laid = format!("Laid by co {}.", Provenance::here());
+        let subject = "A company of its own";
+        company.git(&[
+            "commit",
+            "--quiet",
+            "--message",
+            subject,
+            "--message",
+            &laid,
+        ])?;
         Ok(format!(
             "A company stands in {}: its settings and tables in build/, its program in bin/.\n\
              Next, in this folder: `bin/co daemon` in a terminal of its own, then its first task, typed in a Claude Code\n\
