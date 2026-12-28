@@ -480,6 +480,15 @@ impl<'r> Board<'r> {
         going.any(|open| open.share(member, self).prs > 0)
     }
 
+    /// Whether a request for `one` is open, whoever linked it, or one that its change went into.
+    pub(crate) fn has_open_request(&self, one: &FreeRow) -> bool {
+        let open = self.tasks.iter().find(|open| open.task.id == one.task);
+        open.is_some_and(|open| {
+            let mut rows = open.task.awaited().flat_map(|pr| open.task.rows_of(pr));
+            rows.any(|row| row == one.row.id())
+        })
+    }
+
     /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a
     /// held one and one that waits don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
     pub(crate) fn in_work(&self, member: &Member) -> InWork {

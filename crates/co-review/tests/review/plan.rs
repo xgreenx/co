@@ -484,7 +484,7 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
 }
 
 /// A plan gives a piece to a member with nothing in work alone, and names those who are free. Breaks: ask the plan that is
-/// written and not the one that stands; refuse a part split off the piece in hand; or name the busy one as free.
+/// written and not the one that stands; refuse a row of the feature in hand; or name the busy one as free.
 #[test]
 fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     let desk = Desk::open()?;
@@ -520,9 +520,7 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
         }
     }
     write(&plan(&[cart, ("Till", "Pay", "free (developer)")]))?;
-    // The row stood there before, so it is no part of the piece in hand.
-    let moved = write(&plan(&[cart, ("Till", "Buy", "dev-9")])).refused();
-    assert!(moved.contains("Till to dev-9"), "{moved}");
+    write(&plan(&[cart, ("Till", "Buy", "dev-9")]))?;
     write(&plan(&[
         cart,
         ("Till", "Pay", "only dev-8"),
@@ -531,27 +529,32 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     Ok(())
 }
 
-/// Whoever has a piece in work takes a part that was split off it since, and no other row of its feature. Breaks: go by the
-/// feature alone; or by the last plan that named the row, where one that stood there before counts as new.
+/// A member holds each row of the feature it is at, one that waits for its own too, and no row of another. Breaks: let the
+/// feature count without a row begun there; or let a row go that waits for one of another member's.
 #[test]
-fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
-    let desk = Desk::open()?.asking_split();
-    desk.hire("dev-9", "developer", "claude")?;
-    let spec =
-        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
+fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
+    let desk = Desk::open()?;
+    for name in ["dev-8", "dev-9"] {
+        desk.hire(name, "developer", "claude")?;
+    }
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
     fs::write(desk.path("spec.md"), spec)?;
-    let row = |id: &str, owner: &str| format!("| {id} | Buy | {owner} | 1 | open |\n");
-    let write = |rows: &[String]| -> Outcome {
-        let head = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n";
-        let text = format!("{head}{}", rows.concat());
-        let rewrite = Rewrite {
-            split: SplitAnswer::Owed,
-            ..desk.rewrite(HandFile::Plan, &text, None)
-        };
-        desk.co("manager").plan(&rewrite)?;
-        Ok(())
-    };
-    let take = |row: &str| {
+    let rows = [
+        ("Cart", "Buy", ""),
+        ("Till", "Buy", ""),
+        ("Basket", "Buy", "Cart"),
+        ("Coin", "Pay", ""),
+        ("Theirs", "Buy", ""),
+        ("Later", "Buy", "Cart, Theirs"),
+        ("Change", "Pay", "Cart"),
+    ];
+    let rows = rows.map(|(id, feature, after)| {
+        format!("| {id} | {feature} | free (developer) | {after} | 1 | open |\n")
+    });
+    let head =
+        "| row | feature | owner | after | points | state |\n|---|---|---|---|---|---|\n";
+    fs::write(desk.path("plan.md"), format!("{head}{}", rows.concat()))?;
+    let take = |name: &str, row: &str| {
         let wanted = Wanted {
             rows: vec![row.to_owned()],
             said: TakeSaid {
@@ -559,21 +562,27 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
                 ..TakeSaid::default()
             },
         };
-        desk.co("dev-9")
+        desk.co(name)
             .take(desk.id(), wanted)
             .map(|took| took.row.id().to_owned())
     };
-    let free = |id: &str| row(id, "free (developer)");
-    write(&[free("Cart"), free("Till")])?;
-    assert_eq!(take("Cart")?, "Cart");
-    let taken = row("Cart", "dev-9 (took; was free (developer))");
-    write(&[taken, free("Till"), free("Basket")])?;
-
-    let refused = take("Till")
-        .err()
-        .map(|why| why.to_string())
-        .unwrap_or_default();
-    assert!(refused.contains("Cart in work"), "{refused}");
-    assert_eq!(take("Basket")?, "Basket");
+    let waits = format!("row Basket of {} waits for `Cart`.", desk.id());
+    assert!(take("dev-9", "Basket").refused().contains(&waits));
+    for (name, row) in [
+        ("dev-9", "Cart"),
+        ("dev-8", "Theirs"),
+        ("dev-9", "Till"),
+        ("dev-9", "Basket"),
+    ] {
+        assert_eq!(take(name, row)?, row);
+    }
+    for (row, says) in [
+        ("Coin", "Cart in work"),
+        ("Later", "waits for `Cart`, `Theirs`"),
+        ("Change", "waits for `Cart`"),
+    ] {
+        let refused = take("dev-9", row).refused();
+        assert!(refused.contains(says), "{row}: {refused}");
+    }
     Ok(())
 }

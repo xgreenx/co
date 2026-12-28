@@ -206,6 +206,9 @@ impl Company<'_> {
         let board = self.board(roster)?;
         let mut rows = board.to_start(member);
         rows.retain(|begun| {
+            if board.has_open_request(begun) {
+                return false;
+            }
             let take = board.take(begun).filter(|take| take.name == member.name);
             take.is_some_and(|take| !moves.on(begun, Some(take.at)))
         });

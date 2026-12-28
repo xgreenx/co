@@ -362,6 +362,13 @@ impl Row {
         !repos.iter().any(|repo| self.names_repo(repo))
     }
 
+    /// Whether it serves a feature that `other` serves too.
+    pub fn shares_feature(&self, other: &Row) -> bool {
+        self.features
+            .iter()
+            .any(|name| other.features.contains(name))
+    }
+
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
     pub fn taker(&self) -> Option<&str> {
         match self.cell()? {
