@@ -80,6 +80,7 @@ use co_command::{
         Scoped,
         Signals,
         TokenAsk,
+        TokenCache,
         Waits,
     },
     git::GitSettings,
@@ -843,6 +844,25 @@ fn a_kept_token_is_read_and_dropped_without_a_program() {
     app.cache.forget(REPO, &minted);
     assert_eq!(app.cache.get(REPO), None);
     assert_eq!(ENDED.get(), programs);
+}
+
+/// Break: end a question to the cache by the connection's end alone, which macOS does not always tell a reader of, and
+/// the kept token is minted anew.
+#[test]
+fn a_question_to_the_cache_ends_with_an_empty_line() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let socket = folder.path().join("socket");
+    let listener = UnixListener::bind(&socket).expect("a socket");
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut asked, _) = listener.accept().expect("a question");
+            let lines = BufReader::new(&asked).lines().map_while(Result::ok);
+            if lines.into_iter().any(|line| line.is_empty()) {
+                asked.write_all(b"password=kept\n").expect("an answer");
+            }
+        });
+        assert_eq!(TokenCache::at(socket).get(REPO).as_deref(), Some("kept"));
+    });
 }
 
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays
