@@ -805,7 +805,7 @@ impl Task {
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 let url = settled.url.of(&*self).first().into_owned();
-                self.settled.shift_remove(&url);
+                self.settled.remove(&url);
             }
             Body::PrSettled(settled) => {
                 let url = settled.url.of(&*self).first().into_owned();
@@ -1029,7 +1029,7 @@ impl Task {
             (own, of_link) => own.or(of_link),
         };
         self.holds_request(&link.name(), LinkedRequest::default());
-        self.requests.shift_remove(link);
+        self.requests.remove(link);
         self.prs.shows(link, number);
         self.wrote.shows(link, number);
         self.outside.shows(link, number);
@@ -1064,11 +1064,11 @@ impl Task {
         }
         let named = |held: &LinkedRequest| held.is_named();
         if request.is_named() && !self.requests.get(pr).is_some_and(named) {
-            self.requests.shift_remove(pr);
+            self.requests.remove(pr);
         }
         let rows = request.rows_of(Of::Any).to_vec();
         self.requests.insert(pr.clone(), request);
-        let place = |one: &ChangeName| self.requests.get_index_of(one);
+        let place = |one: &ChangeName| self.requests.place(one);
         for row in rows {
             let prs = self.row_requests.entry(row).or_default();
             if !prs.contains(pr) {

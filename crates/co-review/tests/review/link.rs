@@ -795,7 +795,10 @@ fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
     daemon.link_own(&row("A")?, &pull(OTHER))?;
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.events.len(), events, "linked once");
-    assert_eq!(task.prs[&pull(OTHER)], WATCHER);
+    assert_eq!(
+        task.prs.get(&pull(OTHER)).map(String::as_str),
+        Some(WATCHER)
+    );
     assert_eq!(task.self_reviewer(&pull(OTHER)), None);
     assert_eq!(task.rows_of(&pull(OTHER), Of::Any), ["A"]);
     let lead = task.lead(&BTreeSet::new());
