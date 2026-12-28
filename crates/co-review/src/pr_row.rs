@@ -459,18 +459,55 @@ impl Company<'_> {
 
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
     /// without one its only open row that works in that repository; none where it has none. A row of the task that links
-    /// `into` comes before those of others. Refused for a row that is not the caller's, and where it has several and names
-    /// none.
+    /// `into` comes before those of others. A team lead, and whoever goes on with `into`, may name the row of another member who
+    /// took it. A change that stands in the clone of another member, `at` by name, is for none of the caller's by itself.
+    /// Refused for a row that is not the caller's else, and where there are several or another's and none is named.
     pub fn rows_to_join(
         &self,
         into: &PullRequestRef,
         named: &[String],
+        at: Option<&str>,
     ) -> Result<Option<JoinedRows>, CompanyError> {
         let repo = &into.repo;
         let listing = self.store.tasks()?;
+        let is_own = |name: &str| {
+            let mut own = listing
+                .iter()
+                .filter_map(|task| task.names.get(task.member_id(&self.session.id)));
+            own.any(|own| own == name)
+        };
+        if let Some(other) = at.filter(|at| named.is_empty() && !is_own(at)) {
+            let mut theirs = Vec::new();
+            for task in listing.iter().filter(|task| task.open()) {
+                let mut rows = self.store.plan(&task.id)?.open_rows();
+                rows.retain(|row| {
+                    row.owned_by(other) && task.works_in(row).contains(repo)
+                });
+                theirs.extend(rows.iter().map(|row| row.id().to_owned()));
+            }
+            if !theirs.is_empty() {
+                return Err(Refusal::new(format!(
+                    "this folder is {other}'s: run it again with `--row` for each row that the branch is for, of {}",
+                    theirs.join(", ")
+                ))
+                .into());
+            }
+        }
+        let staff = self.staff()?;
+        let goes_on = self
+            .author_of(into)?
+            .is_some_and(|(author, _)| author == self.session.id);
         let mut mine: Vec<(&Task, Vec<Row>)> = Vec::new();
         for task in listing.iter().filter(|task| task.open()) {
-            let own = self.own_rows(task)?;
+            let mut own = self.own_rows(task)?;
+            if !named.is_empty() && (goes_on || self.leads(task, &staff)) {
+                let taken = self.store.plan(&task.id)?.open_rows();
+                let taken = taken.into_iter().filter(|row| {
+                    row.taker().is_some() && own.iter().all(|had| had.id() != row.id())
+                });
+                let taken: Vec<Row> = taken.collect();
+                own.extend(taken);
+            }
             if !own.is_empty() {
                 mine.push((task, own));
             }

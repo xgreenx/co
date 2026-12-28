@@ -2430,6 +2430,62 @@ fn a_request_that_stands_alone_takes_nothing_in() {
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
+/// Break: turn a change away from a draft for the line that keeps the draft itself out of others.
+#[test]
+fn a_draft_that_stands_alone_takes_a_change_in() {
+    let theirs = Listed {
+        body: "Alone: it mends a gap",
+        is_draft: true,
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
+    joining.plans();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert_eq!(joining.theirs().lines().count(), 3, "{}", joining.theirs());
+}
+
+/// The team lead, and then the request's author, bring the branch of the other one. Breaks: refuse their row; or let a member
+/// who is neither name it.
+#[test]
+fn a_join_is_for_the_row_of_the_member_whose_branch_goes_in() {
+    for (key, row, goes) in [
+        ("team-lead", "Butter", true),
+        ("developer", "Bread", true),
+        ("peer", "Bread", false),
+    ] {
+        let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        let call = ["pr", "join", URL, "--row", row];
+        let ran = joining.case.co(key, &call, &joining.checkout.path());
+        assert_eq!(ran.code == Some(0), goes, "{key}: {}{}", ran.out, ran.err);
+        let into: ChangeName = pull(URL).into();
+        let task = joining.case.task();
+        let rows = task.rows_of(&into, Of::Any);
+        assert_eq!(rows.contains(&row.to_owned()), goes, "{key}: {rows:?}");
+    }
+}
+
+/// Break: take the caller's own row for a branch that stands in the clone of another member.
+#[test]
+fn a_join_from_another_member_s_clone_asks_for_its_row() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.case.home = short_home();
+    let work = Home::at(joining.case.home.path()).work();
+    let clone = work.join("dry-developer/co");
+    let parent = clone.parent().expect("a folder");
+    fs::create_dir_all(parent).expect("the member's folder");
+    fs::rename(joining.checkout.path(), &clone).expect("their clone");
+    let ran = joining.case.co("team-lead", &["pr", "join", URL], &clone);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    let says = "this folder is dry-developer's: run it again with `--row` for each row that the branch is for, of Butter";
+    assert!(ran.err.contains(says), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
 #[test]
 fn a_request_no_member_goes_on_with_takes_nothing_in() {

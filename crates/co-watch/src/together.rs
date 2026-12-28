@@ -1,6 +1,7 @@
-//! What goes together in one request: the parts of one feature, else so many changes at most, small together; none that goes
-//! in by itself or changes a workflow. The groups of the line, the refusal of one request more and `co pr join` ask
-//! [`Piece::together`] alone.
+//! What goes together in one request: into a draft any change, of whatever feature and size, for nobody reads it yet; into one
+//! that is ready the parts of one feature, else so many changes at most, small together. None that goes in by itself or changes a
+//! workflow goes into either. The refusal of one request more and `co pr join` ask [`Piece::in_a_draft`] or
+//! [`Piece::together`], the groups of the line [`Piece::together`] alone.
 
 use std::{
     collections::{
@@ -85,7 +86,7 @@ pub(crate) struct Piece {
     pub(crate) lines: Option<u64>,
     /// Whether it changes a file of a workflow.
     pub(crate) workflow: bool,
-    /// Whether it goes in by itself: its text or a team lead says so, or it mends the red main branch.
+    /// Whether it goes in by itself: its text or a team lead says so, it brings a version, or it mends the red main branch.
     pub(crate) alone: bool,
 }
 
@@ -106,6 +107,23 @@ impl Piece {
         files.iter().any(|file| file.starts_with(WORKFLOWS))
     }
 
+    /// Whether `pieces` go together into one draft.
+    pub(crate) fn in_a_draft<'p>(
+        pieces: impl IntoIterator<Item = &'p Piece>,
+    ) -> Result<(), Misfit> {
+        let mut workflow = false;
+        for one in pieces {
+            if one.alone {
+                return Err(Misfit::Alone);
+            }
+            workflow |= one.workflow;
+        }
+        match workflow {
+            true => Err(Misfit::Workflow),
+            false => Ok(()),
+        }
+    }
+
     /// Whether `pieces` go together into one request, of `most` points where they serve no feature in common. A row that
     /// several are for counts once.
     pub(crate) fn together<'p>(
@@ -113,16 +131,13 @@ impl Piece {
         most: u32,
     ) -> Result<(), Misfit> {
         let pieces: Vec<&Piece> = pieces.into_iter().collect();
+        Piece::in_a_draft(pieces.iter().copied())?;
         let rows = pieces.iter().flat_map(|one| &one.rows);
         let points: BTreeMap<&Subtask, u32> = rows
             .filter_map(|one| Some((&one.row, one.points?)))
             .collect();
         let changes: usize = pieces.iter().map(|one| one.changes).sum();
-        if pieces.iter().any(|one| one.alone) {
-            Err(Misfit::Alone)
-        } else if pieces.iter().any(|one| one.workflow) {
-            Err(Misfit::Workflow)
-        } else if Piece::share_a_feature(&pieces) {
+        if Piece::share_a_feature(&pieces) {
             Ok(())
         } else if changes > MOST {
             Err(Misfit::Many)

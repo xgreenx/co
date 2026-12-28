@@ -4440,9 +4440,11 @@ impl Drafted for Offer<'_> {
         }
         let change = Change {
             own: None,
+            branch: Some(self.branch),
             files: &[],
             text: &self.text(),
         };
+        assert!(change.brings_version(), "{}: nothing joins it", self.branch);
         match change.alone() {
             true => Ok((self.branch.to_owned(), self.body.to_owned())),
             false => Err(Refusal::new(

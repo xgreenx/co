@@ -71,15 +71,16 @@ const CALL: Duration = Duration::from_secs(120);
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
 /// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
-/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. Nor is it where one
-/// PR would hold too much with yours, by what the line for a place puts together. With `--row` and a PR that merged with
+/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named. A draft takes in a
+/// change of any feature and size. Nothing is pushed to a ready PR that would hold too much with yours, by what the line
+/// for a place puts together. With `--row` and a PR that merged with
 /// your work in it, the PR is recorded for those rows of yours, and nothing else is written.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
     /// The row of the task's plan the commits are for, once for each of several, where this branch has no PR or the PR
-    /// merged.
+    /// merged. A team lead, and the PR's author, may name the row of another member, whose branch it is.
     #[arg(long)]
     row: Vec<String>,
     /// Join it although it merges within minutes: its reviews and its tests start anew.
@@ -178,7 +179,12 @@ impl Command for JoinArgs {
                 )));
             }
             Some(own) => co.rows_of(&own.pr)?,
-            None => co.rows_to_join(&url, &row)?.into_iter().collect(),
+            None => {
+                let work = place.home()?.work();
+                let at = Tools::member_at(&cwd, &work);
+                let rows = co.rows_to_join(&url, &row, at.as_deref())?;
+                rows.into_iter().collect()
+            }
         };
         co.may_go_along(own.as_ref().map(|own| &own.pr), &along, &url)?;
         let goes_on = own.is_some() || !row.is_empty();
@@ -316,7 +322,7 @@ impl JoinArgs {
                 "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
             )));
         }
-        let joined = Vec::from_iter(co.rows_to_join(url, named)?);
+        let joined = Vec::from_iter(co.rows_to_join(url, named, None)?);
         Ok(co.rows_go_along(&joined, (url, PrState::Merged))?)
     }
 }
@@ -346,6 +352,14 @@ impl Joined {
 }
 
 impl Tools<'_> {
+    /// The name of the member in whose clone `folder` stands, as the folder below `work` has it; none for one elsewhere.
+    fn member_at(folder: &Path, work: &Path) -> Option<String> {
+        let [folder, work] = [folder, work]
+            .map(|path| path.canonicalize().unwrap_or_else(|_| path.into()));
+        let below = folder.strip_prefix(work).ok()?.components().next()?;
+        Some(below.as_os_str().to_str()?.to_owned())
+    }
+
     fn ran(&self, command: Run<'_>) -> Result<Done, RunError> {
         System::default()
             .run(&command.cwd(self.folder))
