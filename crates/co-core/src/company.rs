@@ -33,10 +33,7 @@ use toml::{
 
 use self::place::Rows;
 pub use self::{
-    place::{
-        COMPUTER,
-        Place,
-    },
+    place::Place,
     session::NoVariable,
 };
 use crate::{
@@ -624,12 +621,7 @@ impl Folders {
     /// comes from the settings alone, so that a folder moved on the disk renames nothing.
     fn local(&self) -> String {
         let last = self.checkout.0.rsplit('/').find(|part| !part.is_empty());
-        let name = last.unwrap_or_default().chars();
-        let name = name.map(|c| match c {
-            c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
-            _ => '-',
-        });
-        format!("{COMPUTER}/{}", name.collect::<String>())
+        Place::named(last.unwrap_or_default())
     }
 }
 

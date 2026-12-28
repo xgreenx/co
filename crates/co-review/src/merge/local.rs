@@ -29,7 +29,6 @@ use co_core::{
     ShortSha as _,
     System,
     company::{
-        COMPUTER,
         OWNER,
         Place,
         REPOSITORY,
@@ -209,8 +208,8 @@ impl Company<'_> {
         let place = local.places.iter().find(|place| place.repo == opened.repo);
         let Some(place) = place else {
             return Err(stays(format!(
-                "co merges in the repositories of this computer alone, and {} is none: a `[[repository]]` of company.toml \
-                 names one, as `{COMPUTER}/<name>`.",
+                "co merges in the repositories of this computer alone, and {} is none. `co init --project <folder>`, in the \
+                 company's folder, takes in a project that stands here.",
                 opened.repo
             ))
             .into());

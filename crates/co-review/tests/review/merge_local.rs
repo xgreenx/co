@@ -499,6 +499,6 @@ fn a_change_of_a_repository_elsewhere_is_told_where_it_merges() -> Outcome {
     let change = shop.reviewed()?;
     shop.place.repo = "this.computer/till".parse()?;
     let why = shop.refuses(change)?;
-    assert!(why.contains("[[repository]]"), "{why}");
+    assert!(why.contains("co init --project"), "{why}");
     Ok(())
 }
