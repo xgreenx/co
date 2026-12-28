@@ -190,7 +190,8 @@ impl Company<'_> {
         let board = self.board(roster)?;
         let members = roster.members().iter();
         let busy = members.filter(|member| {
-            board.has_request(member) || !board.to_start(member).is_empty()
+            let now = board.now(member);
+            now.has_request() || now.to_start().next().is_some()
         });
         Ok(busy.map(|member| member.session.clone()).collect())
     }
@@ -204,7 +205,7 @@ impl Company<'_> {
         moves: &Moves,
     ) -> Result<Vec<FreeRow>, CompanyError> {
         let board = self.board(roster)?;
-        let mut rows = board.to_start(member);
+        let mut rows = board.to_start(&board.now(member));
         rows.retain(|begun| {
             if board.has_open_request(begun) {
                 return false;

@@ -48,6 +48,7 @@ use co_fixtures::{
     Prepared,
     Suite,
     account,
+    assert_alike,
     github::{
         FakeGitHub,
         Repo as _,
@@ -114,6 +115,7 @@ use co_store::{
         Entry,
         NoCarry,
         NoReviews,
+        Of,
         Task,
         Tasks,
     },
@@ -519,7 +521,7 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
     }
     .to_json()?;
     let back = Event::from_json(&line)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, verdict.into());
+    assert_alike!(back.body, verdict.into());
     Ok(())
 }
 
@@ -1304,11 +1306,14 @@ fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
     bench
         .folder
         .append(&bench.task, &member("developer"), named.into(), None)?;
-    assert_eq!(bench.load()?.rows_of(&pull(URL)), ["Fence", "Lock"]);
+    assert_eq!(
+        bench.load()?.rows_of(&pull(URL), Of::Any),
+        ["Fence", "Lock"]
+    );
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
-    assert_eq!(task.rows_of(&pull(URL)), ["Fence", "Lock"]);
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Fence", "Lock"]);
     Ok(())
 }
 
@@ -2327,7 +2332,7 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
         .to_json()
     };
     let back = Event::from_json(&line(last)?)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, last.clone().into());
+    assert_alike!(back.body, last.clone().into());
     assert!(
         line(whole)?.contains(r#","read":"whole"}"#),
         "{}",

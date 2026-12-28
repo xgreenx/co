@@ -47,6 +47,7 @@ use co_core::{
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
+use co_run::PastBuilds as _;
 use co_store::{
     order::Subtask,
     store::Store,
@@ -76,7 +77,6 @@ use super::{
     Tree,
     Update,
     beside::ACTS,
-    cargo::FindsCargo as _,
     faults::Faults,
     fetch::{
         Release,
@@ -1090,7 +1090,7 @@ impl Way<'_> {
         folder: &Path,
         vars: &[(&str, OsString)],
     ) -> Result<Done, Refusal> {
-        let mut env = self.update.env.clone().real().with_cargo();
+        let mut env = self.update.env.clone().real().with_programs();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }

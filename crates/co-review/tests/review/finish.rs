@@ -221,10 +221,9 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         met: Vec::new(),
     };
     let task = desk.task()?;
-    let said = task
-        .events
-        .iter()
-        .filter(|event| event.body == Body::from(finished.clone()));
+    let said = task.events.iter().filter(
+        |event| matches!(&event.body, Body::Finished(kept) if **kept == finished),
+    );
     assert_eq!(said.count(), 1);
     Ok(())
 }
@@ -247,10 +246,11 @@ fn a_merged_request_that_shows_a_change_ends_the_row() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold the end of a row for its open design; or leave the design as what the row made.
+/// Breaks: hold the end of a row for its open design; or leave the design as what the row made, also where its link names
+/// no row.
 #[test]
 fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
-    for merged in [false, true] {
+    for (merged, named) in [(false, true), (true, true), (false, false), (true, false)] {
         let desk = desk(&["| A. one | free (developer) | | open |"])?;
         desk.co("dev-row").take(desk.id(), "A")?;
         desk.linked_by("dev-row", TWO)?;
@@ -260,21 +260,21 @@ fn a_design_neither_holds_a_row_s_end_nor_is_what_it_leaves() -> Outcome {
             groups: vec![vec!["developer".to_owned()]],
             holds: ScopePlaces::default(),
         };
-        desk.write_as(
-            "dev-row",
-            PrRow {
-                url: pull(TWO).into(),
-                row: "A".to_owned(),
-                beside: Vec::new(),
-            },
-        )?;
+        let of_row = PrRow {
+            url: pull(TWO).into(),
+            row: "A".to_owned(),
+            beside: Vec::new(),
+        };
+        if named {
+            desk.write_as("dev-row", of_row)?;
+        }
         desk.write_as("manager", seat)?;
         if merged {
             desk.reported(TWO, PrState::Merged)?;
         }
         desk.settled("dev-row", ONE, PrState::Merged)?;
         let closed = desk.ended("dev-row", "A", done(&[]))?;
-        assert_eq!(closed.results, [ONE], "merged: {merged}");
+        assert_eq!(closed.results, [ONE], "merged: {merged}, named: {named}");
     }
     Ok(())
 }

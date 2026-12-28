@@ -46,7 +46,7 @@ impl Happened {
                 }
                 Body::PrSettled(settled) if settled.state == PrState::Merged => {
                     TaskNewsKind::RequestMerged {
-                        request: task.shown_by(&settled.url)?.clone(),
+                        request: settled.url.of(task).link()?.clone(),
                     }
                 }
                 body => TaskNewsKind::RequestOpened {

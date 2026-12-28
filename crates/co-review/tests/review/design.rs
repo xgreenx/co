@@ -12,6 +12,7 @@ use co_core::{
     Taken,
 };
 use co_fixtures::{
+    assert_alike,
     github::opened,
     pr,
     tasks::{
@@ -39,7 +40,10 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TaskQuestions,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::fixture::{
@@ -192,7 +196,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let design = lead.design(&menu, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+    assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
     assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_team-lead"));
     let seats: Vec<Group> = task
         .design_seats(&pull(DRAFT))
@@ -255,8 +259,8 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let before = stands()?;
     assert!(!before.contains("review"), "{before}");
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
-    assert_eq!(task.open_requests_of("Menu").next(), None);
+    assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
+    assert_eq!(task.open_requests_of("Menu", Of::Work).next(), None);
     for role in ["architect", "developer"] {
         let tag = format!("design:{role}");
         let why = Some("it is written");
@@ -268,7 +272,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     };
     desk.write_as("manager", merged(DRAFT))?;
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.prs_of("Menu"), []);
+    assert_eq!(task.requests_of("Menu", Of::Work).next(), None);
     assert!(task.merged_rows(None).is_empty());
 
     let code = PrLinked {
@@ -355,11 +359,11 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
         if may {
             let task = desk.store().load(&desk.task)?;
             assert_eq!(task.self_reviewer(&pull(DRAFT)), Some("local_architect"));
-            assert_eq!(task.rows_of(&pull(DRAFT)), ["Menu"]);
+            assert_eq!(task.rows_of(&pull(DRAFT), Of::Any), ["Menu"]);
             let mut co = desk.co("architect");
             for row in [None, Some(co.open_row(desk.id(), "Door")?)] {
                 let of = co.row_of(desk.id(), &pull(DRAFT), row)?;
-                assert_eq!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
+                assert_alike!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
             }
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
         }

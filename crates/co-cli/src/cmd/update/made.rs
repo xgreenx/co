@@ -17,6 +17,7 @@ use co_core::{
     IfThere as _,
     System,
 };
+use co_run::PastBuilds as _;
 use co_sys::{
     Bytes,
     FreeSpace as _,
@@ -31,7 +32,6 @@ use super::{
     Tree,
     Update,
     WORKSPACE,
-    cargo::FindsCargo as _,
     pin::{
         FOLDER,
         Pin,
@@ -124,7 +124,7 @@ impl Update<'_> {
             .and_then(|()| fs::write(&settings, committed))
             .map_err(Stop::file(Some(tree), &settings))?;
         // The real cargo, past the stand-in that sends a member's cargo to the queue.
-        let mut env = self.env.clone().real().with_cargo();
+        let mut env = self.env.clone().real().with_programs();
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),
             ("CO_BUILD", self.checkout.join("build").into_os_string()),

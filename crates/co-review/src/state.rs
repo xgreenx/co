@@ -22,9 +22,9 @@ use co_core::{
     DecisionId,
     Group,
     HeldBy,
+    HelpGiven,
     MANAGER,
     MergeTable,
-    PrHelped,
     PrState,
     PullRequestRef,
     Refusal,
@@ -176,7 +176,7 @@ struct Recorded {
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     reviews: Option<(String, Vec<LastVerdict>)>,
     /// What members did for it beside a review, in the order told.
-    helps: Vec<PrHelped>,
+    helps: Vec<HelpGiven>,
     /// A line for each tag its change called for, and for each that somebody took back.
     tags: Vec<String>,
 }
@@ -191,7 +191,7 @@ pub struct State {
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
     /// What members did for it beside a review, in the order told.
-    pub helps: Vec<PrHelped>,
+    pub helps: Vec<HelpGiven>,
     /// What is told of its tags: those it has for what its change holds, and those taken back.
     tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
@@ -962,7 +962,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let helps = task.into_iter().flat_map(|task| task.helps_of(pr));
         Ok(Recorded {
             reviews,
-            helps: helps.map(|help| help.body.clone()).collect(),
+            helps: helps.map(|help| help.body.help.clone()).collect(),
             tags: tags.collect(),
         })
     }

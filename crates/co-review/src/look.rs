@@ -16,6 +16,7 @@ use co_core::{
 use co_store::{
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -105,7 +106,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Option<Untold>, CompanyError> {
         let plan = self.store.as_ref().plan(&task.id)?;
-        let of_pr = task.work_in(pr);
+        let of_pr = task.rows_of(pr, Of::Work);
         let rows: Vec<_> = plan
             .unfinished()
             .iter()
@@ -145,7 +146,7 @@ impl Company<'_> {
         self.clean(&how.0)?;
         self.clean(&shows.0)?;
         let task = self.store.load(task_id.as_str())?;
-        let rows = task.rows_of(pr);
+        let rows = task.rows_of(pr, Of::Any);
         let row = match (named, rows) {
             ([row], _) | ([], [row]) => row.clone(),
             _ => {
@@ -168,7 +169,12 @@ impl Company<'_> {
         };
         let store = self.store;
         store.write(|write| {
-            if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
+            let task = write.load(task_id.as_str())?;
+            let same = |told: &PrLook| {
+                (&told.how, &told.shows) == (&look.how, &look.shows)
+                    && told.url.of(&task).first() == look.url.of(&task).first()
+            };
+            if !task.looks.get(&look.row).is_some_and(same) {
                 self.append(write, task_id.as_str(), look.clone().into(), None)?;
             }
             Ok(())

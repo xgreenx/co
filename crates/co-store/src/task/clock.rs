@@ -9,6 +9,7 @@ use std::{
     ops::Range,
 };
 
+use crate::task::Of;
 use co_core::{
     Body,
     ChangeName,
@@ -207,8 +208,8 @@ impl Helped {
                         (name, Timestamp::from(taken))
                     }
                     Body::PrHelped(help) => {
-                        let took = SignedDuration::from_mins(help.minutes.into());
-                        (help.name.as_str(), end - took)
+                        let took = SignedDuration::from_mins(help.help.minutes.into());
+                        (help.help.name.as_str(), end - took)
                     }
                     _ => continue,
                 };
@@ -282,7 +283,8 @@ impl Task {
                 if finished.dropped.is_none() && week.contains(&event.at.into()) =>
             {
                 let requests = self.settled.iter().filter(|(pr, _)| {
-                    self.merged(*pr) && self.work_in(*pr).contains(&finished.row)
+                    self.merged(*pr)
+                        && self.rows_of(*pr, Of::Work).contains(&finished.row)
                 });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.
@@ -341,7 +343,7 @@ impl Task {
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for pr in self.prs_of(row) {
+        for pr in self.requests_of(row, Of::Work) {
             match self.join_of(pr, row) {
                 Some(join) if !self.prs.contains_key(pr) => {
                     // Its log tells nothing of the reviews: its own part was over once the change went in.

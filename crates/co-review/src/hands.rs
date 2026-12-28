@@ -15,6 +15,7 @@ use co_core::{
     Designs,
     Event,
     MANAGER,
+    PrSettled,
     PrUntagged,
     Refusal,
     RoleNames,
@@ -220,10 +221,6 @@ impl Hands {
             Body::PrUntagged(untagged) if Designs::is_seat(&untagged.importance) => {
                 Hands::Manager
             }
-            // The daemon merges a change that no pull request shows, and nobody else says so.
-            Body::PrSettled(settled) if settled.url.pull_request().is_none() => {
-                Hands::Daemon
-            }
             // A member of a role that such a tag called takes it back too, which is asked beside this table.
             Body::PrUntagged(untagged) if untagged.reason.is_some() => Hands::Any,
             // A task's creation makes its writer the manager.
@@ -285,6 +282,7 @@ impl Hands {
             | Body::PrJoined(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            // Of a change that no pull request shows it is refused beside this table.
             | Body::PrSettled(_)
             | Body::Message(_)
             | Body::Verdict(_)
@@ -429,6 +427,9 @@ impl Giver<'_> {
             Body::PrUntagged(untagged) if untagged.reason.is_some() => {
                 self.may_untag(task, path, untagged)?;
             }
+            Body::PrSettled(settled) => {
+                self.may_settle(task, path, settled, event.body.kind())?;
+            }
             Body::ChangeOpened(opened) => {
                 self.may_change(task, path, |opener| opener.may_open(opened))?;
             }
@@ -438,7 +439,7 @@ impl Giver<'_> {
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
-            Body::PrHelped(help) => self.is(path, &help.name)?,
+            Body::PrHelped(help) => self.is(path, &help.help.name)?,
             Body::KeptBack(kept) => {
                 kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
             }
@@ -506,15 +507,32 @@ impl Giver<'_> {
         let PrUntagged {
             url, importance, ..
         } = untagged;
+        let change = url.of(&task).first();
         let own = task.member_id(self.asking.member.as_str());
         let called = task
-            .called_by_content(url, importance)
+            .called_by_content(change.as_ref(), importance)
             .into_iter()
             .flatten();
         let holds = called.flatten().any(|role| self.stands_as(role));
-        match holds && task.self_reviewer(url) != Some(own) {
+        match holds && task.self_reviewer(change.as_ref()) != Some(own) {
             true => Ok(()),
-            false => Err(self.theirs(&task, format!("the tag {importance} of {url}"))),
+            false => Err(self.theirs(&task, format!("the tag {importance} of {change}"))),
+        }
+    }
+
+    /// Refused where no pull request shows the change: the daemon merges that one, and nobody else says so.
+    fn may_settle(
+        &self,
+        task: &str,
+        path: &str,
+        settled: &PrSettled,
+        kind: &str,
+    ) -> Result<(), NotHanded> {
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        match settled.url.of(&task).link() {
+            Some(_) => Ok(()),
+            None => self.holds(Hands::Daemon, path, kind),
         }
     }
 

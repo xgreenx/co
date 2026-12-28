@@ -7,10 +7,12 @@ use std::{
     },
 };
 
+use co_callers::Bounds;
 use co_core::{
     Env,
     Refusal,
 };
+use co_github::Forks;
 use co_watch::callersindex::{
     CallersIndex,
     Reviewed,
@@ -50,9 +52,11 @@ impl Starting<'_> {
                 env: Env::current(),
                 laying: Mutex::default(),
                 longest: LONGEST,
+                most: Bounds::default().folder,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
+            forks: Forks::default(),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),

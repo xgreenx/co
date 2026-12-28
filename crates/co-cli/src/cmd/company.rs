@@ -411,7 +411,7 @@ impl Post<'_, '_> {
         reviewer: &str,
         verdict: &Verdict,
     ) -> Result<(), Refusal> {
-        let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
+        let mut text = format!("{}: {}", asked.task.id, Recorded(asked.task, verdict));
         let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
         if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
@@ -577,8 +577,8 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Tells `member` `first` and the free rows it can take now, which wakes it; the writer reads it as a line of
-    /// this command's output.
+    /// Tells `member` `first` and the free rows it can take now, which wakes it; one put to rest hears `first` alone.
+    /// The writer reads it as a line of this command's output.
     fn tell_free(
         &mut self,
         co: &Company<'_>,
@@ -589,6 +589,12 @@ impl Post<'_, '_> {
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
+        if roster.rest_of(&standing.name).is_some() {
+            return match member == co.session.id {
+                true => self.out.print(format_args!("{first}\n")),
+                false => self.tell(member, first, Kind::Notice),
+            };
+        }
         let free = co.free_rows(standing)?;
         let text = format!("{first} {free}");
         match (member == co.session.id, free.0.is_empty()) {
@@ -956,16 +962,16 @@ impl Post<'_, '_> {
                     "the word to the leads of {id} that a member has no row left"
                 );
                 Post::landed(Err(error.into()), what);
-                let busy = co.busy(&roster)?;
+                let now = co.each_now(&roster)?;
                 Ok::<_, CompanyError>(AfterEnded {
-                    busy,
+                    now,
                     last: BTreeMap::new(),
                 })
             })?;
         for ended in ended {
             let text = format!("{id} {ended}");
             match (
-                after.busy.contains_key(&ended.member),
+                after.now.get(&ended.member).is_some_and(|now| !now.rests()),
                 ended.member == co.session.id,
             ) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
@@ -1007,16 +1013,21 @@ impl Writer {
 }
 
 /// The line `co verdict` prints for what it recorded.
-struct Recorded<'a>(&'a Verdict);
+struct Recorded<'a>(&'a Task, &'a Verdict);
 
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = self.0;
+        let Recorded(task, verdict) = self;
         write!(f, "recorded: {}", called(verdict.role.as_str()))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
-        write!(f, " {} on {}", verdict.decision, verdict.subject)?;
+        write!(
+            f,
+            " {} on {}",
+            verdict.decision,
+            verdict.subject.of(*task).first()
+        )?;
         if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }

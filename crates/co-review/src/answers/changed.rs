@@ -33,6 +33,7 @@ use co_store::{
         Store,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -242,7 +243,7 @@ impl Company<'_, Store> {
                 continue;
             };
             let number = point.number()?;
-            let of_rows = task.rows_of(at.pr).iter();
+            let of_rows = task.rows_of(at.pr, Of::Any).iter();
             let of_rows =
                 of_rows.filter_map(|row| task.points.get(row)?.get(&number)?.asked);
             points.push(Reanswered {
@@ -323,7 +324,7 @@ impl OwnerPoint {
     /// The row of the request at `at`, of `task` with `plan`, that builds it; its first where a row of another task names
     /// the feature.
     fn about(&self, at: AskedAt<'_>, task: &Task, plan: &Plan) -> Result<About, Refusal> {
-        let rows = task.rows_of(at.pr);
+        let rows = task.rows_of(at.pr, Of::Any);
         let builds = |row: &&String| {
             plan.features_of(at.task_id, slice::from_ref(*row))
                 .contains(self.feature())

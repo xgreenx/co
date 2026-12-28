@@ -367,10 +367,10 @@ impl Runs {
         Ok(())
     }
 
-    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
-    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+    /// The number of each run whose [`Runs::github`] stands, by the commit that it pushed.
+    fn all_pushed(&self) -> Result<Vec<(Sha, u64)>, RunsError> {
         let unread = |error| RunsError::io(&self.folder)(error);
-        let mut waiting = Vec::new();
+        let mut pushed = Vec::new();
         for file in fs::read_dir(&self.folder).map_err(unread)? {
             let path = file.map_err(unread)?.path();
             let kind = path.extension().and_then(OsStr::to_str);
@@ -379,10 +379,24 @@ impl Runs {
             let Some(commit) = commit.filter(|_| kind == Some(GITHUB)) else {
                 continue;
             };
-            let Some(id) = self.pushed(&commit)? else {
-                continue;
-            };
-            if HostedEnd::told(&path)?.is_some() {
+            if let Some(id) = self.pushed(&commit)? {
+                pushed.push((commit, id));
+            }
+        }
+        Ok(pushed)
+    }
+
+    /// The commit that run `id` pushed for GitHub's machines; none where it pushed none.
+    pub fn commit_on_github(&self, id: u64) -> Result<Option<Sha>, RunsError> {
+        let mut pushed = self.all_pushed()?.into_iter();
+        Ok(pushed.find_map(|(commit, run)| (run == id).then_some(commit)))
+    }
+
+    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
+    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+        let mut waiting = Vec::new();
+        for (commit, id) in self.all_pushed()? {
+            if HostedEnd::told(&self.github(&commit))?.is_some() {
                 continue;
             }
             match self.one(id) {

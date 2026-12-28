@@ -1,12 +1,6 @@
 //! What a task holds of each change, found by either of its names.
 
-use std::{
-    collections::BTreeMap,
-    ops::{
-        Deref,
-        DerefMut,
-    },
-};
+use std::collections::BTreeMap;
 
 use co_core::{
     ChangeId,
@@ -73,23 +67,55 @@ impl<V> ByChange<V> {
         }
     }
 
+    /// What is held, in the order it came, each under the first name of its change. The pull request that shows one is told
+    /// by [`super::Task::shown_by`].
+    pub fn iter(&self) -> map::Iter<'_, ChangeName, V> {
+        self.held.iter()
+    }
+
+    /// The first names of the changes that anything is held of.
+    pub fn keys(&self) -> map::Keys<'_, ChangeName, V> {
+        self.held.keys()
+    }
+
+    /// What is held of each change.
+    pub fn values(&self) -> map::Values<'_, ChangeName, V> {
+        self.held.values()
+    }
+
+    /// Of how many changes anything is held.
+    pub fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Whether nothing is held of any.
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The place of the change with that first name.
+    pub(crate) fn place(&self, first: &ChangeName) -> Option<usize> {
+        self.held.get_index_of(first)
+    }
+
+    /// Holds `value` of the change with that first name, in place of what was held.
+    pub(crate) fn insert(&mut self, first: ChangeName, value: V) -> Option<V> {
+        self.held.insert(first, value)
+    }
+
+    /// What is held of the change with that first name, to change it.
+    pub(crate) fn entry(&mut self, first: ChangeName) -> map::Entry<'_, ChangeName, V> {
+        self.held.entry(first)
+    }
+
+    /// Holds nothing more of the change with that first name; the others keep their order.
+    pub(crate) fn remove(&mut self, first: &impl NamesChange) -> Option<V> {
+        self.held.shift_remove(first)
+    }
+
     /// Whether anything is held of `change`.
     pub fn contains_key(&self, change: &impl NamesChange) -> bool {
         self.get(change).is_some()
-    }
-}
-
-impl<V> Deref for ByChange<V> {
-    type Target = IndexMap<ChangeName, V>;
-
-    fn deref(&self) -> &IndexMap<ChangeName, V> {
-        &self.held
-    }
-}
-
-impl<V> DerefMut for ByChange<V> {
-    fn deref_mut(&mut self) -> &mut IndexMap<ChangeName, V> {
-        &mut self.held
     }
 }
 

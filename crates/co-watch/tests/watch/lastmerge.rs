@@ -151,7 +151,12 @@ impl Looks for Kept {
             return Err(Refusal::new("the disk is full"));
         }
         let task = self.store.load(TASK).unwrap();
-        if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
+        let requests = opened
+            .requests
+            .of(&task)
+            .map(|request| request.first().into_owned())
+            .collect();
+        if let Some(opened) = task.opens_look(&opened.row, requests) {
             self.append(opened);
         }
         let file = self.store.root().join(TASK).join("plan.md");
@@ -183,7 +188,7 @@ impl Looks for Kept {
         row: &str,
         member: &Member,
         _: Option<&Looker>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Looker, Refusal> {
         if *self.full.lock().unwrap() {
             return Err(Refusal::new("the disk is full"));
         }
@@ -192,7 +197,9 @@ impl Looks for Kept {
             member: member.session.clone(),
             name: member.name.clone(),
         });
-        Ok(())
+        let task = self.store.load(TASK).unwrap();
+        let look = task.open_look(row).expect("the look");
+        Ok(look.holder.clone().expect("who has it"))
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
@@ -355,12 +362,6 @@ impl Case {
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
-    }
-
-    /// What the pass after one that gives looks tells, of those that the log holds then.
-    fn given(&mut self) -> Vec<(String, String)> {
-        self.told();
-        self.told()
     }
 
     /// The peer's open asks.
@@ -748,7 +749,7 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
         comes: "the printer".to_owned(),
     });
     for at in ["2026-12-17T10:20:00Z", "2026-12-18T10:05:00Z"] {
@@ -789,9 +790,8 @@ fn a_ripe_look_is_given_to_one_who_helps_and_never_to_its_builder() {
     assert_eq!(asked, 0, "nobody looks who is at rest");
 
     case.serves("bb", url, Some("cc"), true);
-    case.told();
-    assert_eq!(case.looker("Menu").as_deref(), Some("rel-1"));
     let told = case.told();
+    assert_eq!(case.looker("Menu").as_deref(), Some("rel-1"));
     let [(to, text)] = told.as_slice() else {
         panic!("{told:?}")
     };
@@ -836,7 +836,7 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
         "the older page"
     );
     serving.puts(&github, page, "bb");
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
     serving.puts(&github, page, "aa");
     case.desk.at("2026-12-17T14:00:00Z");
@@ -881,7 +881,7 @@ fn a_page_that_does_not_read_holds_up_no_look_at_co() {
         }
         case.duty = Case::duty(&case.desk, &case.kept, github, serving);
         case.told();
-        let told = case.given();
+        let told = case.told();
         let free = |row: &str| {
             told.iter()
                 .any(|(_, text)| text.contains(&format!("yours: `{row}` of")))
@@ -896,7 +896,7 @@ fn a_developer_gets_a_look_at_once_where_nobody_helps() {
     let mut case = Case::merged();
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    let told = case.given();
+    let told = case.told();
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].0, "local_dev-2");
 }
@@ -914,7 +914,7 @@ fn each_member_at_rest_gets_one_look_the_oldest_first() {
         clock.set(format!("2026-12-17T10:0{minute}:00Z").parse().unwrap());
         case.log(LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::from([pull(url).into()]),
+            requests: BTreeSet::from([pull(url).into()]).into(),
         });
     }
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
@@ -932,7 +932,7 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     case.desk.tasks.clock().set(NOW.parse().unwrap());
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
     let hour = "2026-12-17T11:05:00Z".parse().unwrap();
     assert_eq!(case.duty.next(NOW.parse().unwrap()), Some(hour));
@@ -956,7 +956,7 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     clock.set("2026-12-17T11:06:00Z".parse().unwrap());
     case.desk.at("2026-12-17T11:06:00Z");
     let told = case.told();
-    let [(to, text)] = told.as_slice() else {
+    let [(to, text), (next, yours)] = told.as_slice() else {
         panic!("{told:?}")
     };
     assert_eq!(to, "local_dev-2");
@@ -965,7 +965,9 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
         "{text}"
     );
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-3"));
-    assert_eq!(case.hearers(), ["local_dev-3"]);
+    assert_eq!(next, "local_dev-3");
+    assert!(yours.starts_with("**A last look is yours: "), "{yours}");
+    assert_eq!(case.told(), []);
     assert_eq!(
         (open(&case, "local_dev-2"), open(&case, "local_dev-3")),
         (0, 1)
@@ -979,7 +981,7 @@ fn who_was_put_to_rest_is_not_reminded_of_its_look() {
     case.desk.tasks.clock().set(NOW.parse().unwrap());
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     case.desk.rests("dev-2");
     case.rest(&[]);
     case.desk.at("2026-12-17T11:05:00Z");
@@ -994,12 +996,46 @@ fn who_was_put_to_rest_is_not_reminded_of_its_look() {
         panic!("the turn did not run")
     };
     let sent: Vec<_> = ids.iter().map(|id| case.desk.room.logged(*id)).collect();
-    let [left] = sent.as_slice() else {
+    let [left, next] = sent.as_slice() else {
         panic!("{sent:?}")
     };
-    assert_eq!(left.to, ["local_dev-2"]);
+    assert_eq!(
+        (&*left.to, &*next.to),
+        (
+            &["local_dev-2".to_owned()][..],
+            &["local_dev-3".to_owned()][..]
+        )
+    );
     assert!(left.text.contains("dev-3 has it now"), "{}", left.text);
     assert_eq!(left.wake, Some(Wake::Ride));
+}
+
+/// Break: take a look for told once it is given, and who has it hears nothing where the words did not go out.
+#[test]
+fn a_look_whose_words_did_not_go_out_is_told_at_the_next_pass_once() {
+    let mut case = Case::merged();
+    case.told();
+    case.rest(&[("dev-2", "developer")]);
+    let mut unsaved = LastMergeTold::default();
+    let tells = case.duty.pass(&mut unsaved, NOW.parse().unwrap()).unwrap();
+    assert_eq!(tells.len(), 1);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
+    assert_eq!(case.hearers(), ["local_dev-2"]);
+    assert_eq!(case.told(), []);
+}
+
+/// Break: tell of the looks alone that the pass itself gives, and who got one as their turn ended hears nothing.
+#[test]
+fn a_look_given_as_a_turn_ends_is_told_once() {
+    let mut case = Case::merged();
+    case.told();
+    case.rest(&[("dev-2", "developer")]);
+    let staff = case.desk.store.reading().roster().unwrap();
+    let member = staff.member("dev-2").expect("dev-2");
+    let task = TASK.parse().unwrap();
+    case.kept.give(&task, "Menu", member, None).unwrap();
+    assert_eq!(case.hearers(), ["local_dev-2"]);
+    assert_eq!(case.told(), []);
 }
 
 /// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
@@ -1008,7 +1044,7 @@ fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {
     let mut case = Case::merged();
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     let open = |case: &Case| {
         let queue = |mailroom: &Mailroom| mailroom.inbox("local_dev-2").queue().count();
         case.desk.room.read(queue)
@@ -1070,7 +1106,7 @@ fn the_rows_of_one_builder_are_one_question() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
         comes: "the printer".to_owned(),
     });
     case.desk.at("2026-12-17T10:07:00Z");
@@ -1130,7 +1166,7 @@ fn whoever_has_a_look_hears_how_to_see_it_in_the_builders_words() {
     });
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    let told = case.given();
+    let told = case.told();
     assert_eq!(told.len(), 1);
     let words = "  How to see it: open /menu\n  It has to show: both dishes\n";
     assert!(told[0].1.contains(words), "{told:?}");
@@ -1144,7 +1180,7 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     let mut case = Case::merged();
     case.log(LookOpened {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
     });
     let open = |case: &Case| {
         let plan = case.desk.store.plan(TASK).unwrap();
@@ -1154,13 +1190,13 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     case.told();
     assert!(!open(&case));
     case.rest(&[("dev-3", "developer")]);
-    case.told();
+    let told = case.told();
     let ends = case.task().events.len();
     let look = case.task().open_look("Menu").cloned().expect("the look");
     assert_eq!(look.holder.map(|one| one.name).as_deref(), Some("dev-3"));
-    let told = case.told();
     assert_eq!(told.len(), 1);
     assert!(told[0].1.contains("Menu"), "{told:?}");
+    assert_eq!(case.told(), []);
     assert_eq!(case.task().events.len(), ends);
 }
 
@@ -1174,7 +1210,7 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
         if looked {
             case.log(LookOpened {
                 row: "Menu".to_owned(),
-                requests: BTreeSet::from([pull(URL).into()]),
+                requests: BTreeSet::from([pull(URL).into()]).into(),
             });
         }
         let word = (PEER.to_owned(), "row Menu done.".to_owned());
@@ -1234,12 +1270,12 @@ fn a_look_set_for_a_later_day_is_told_of_to_nobody_before() {
     case.desk.at("2026-12-19T00:05:00Z");
     let clock = case.desk.tasks.clock();
     clock.set("2026-12-19T00:05:00Z".parse().unwrap());
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     let mut case = Case::live(TAKEN);
     case.rest(&[("dev-2", "developer")]);
     case.told();
     case.looks_later("dry-peer", "Fee");
-    assert_eq!(case.given().len(), 1, "a look at another row");
+    assert_eq!(case.told().len(), 1, "a look at another row");
 }
 
 /// Break: offer a look at a row that changes no program.
@@ -1269,7 +1305,7 @@ fn a_merge_that_was_not_read_is_ripe_once_its_accounts_limit_is_back() {
     case.told();
     assert_eq!(case.told(), []);
     case.serves("bb", url, Some("cc"), true);
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
 }
 
 /// Breaks: read the steps or who is at rest again while there is nothing to say.
@@ -1279,7 +1315,7 @@ fn a_pass_with_nothing_to_say_reads_no_steps_and_asks_nobody() {
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.told().len(), 1);
     let asked = *case.kept.asked.lock().unwrap();
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));

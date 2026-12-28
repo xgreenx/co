@@ -37,6 +37,7 @@ use co_store::{
     roster::Roster,
     settings::Settings,
     task::{
+        Of,
         Task,
         Who,
     },
@@ -243,7 +244,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 lead,
                 ..
             } = orphan;
-            let row = match task.rows_of(&pr) {
+            let row = match task.rows_of(&pr, Of::Any) {
                 [] => String::new(),
                 [row] => format!(" row `{row}`"),
                 rows => format!(" rows `{}`", rows.join("`, `")),
