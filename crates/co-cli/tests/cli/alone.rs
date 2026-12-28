@@ -2,18 +2,26 @@
 
 use std::{
     error::Error,
+    ffi::OsStr,
     fs,
     process::Command,
 };
 
-use co_cli::main_head::MainHead;
+use co_cli::{
+    Company,
+    main_head::MainHead,
+};
 use co_command::git::GitShimError;
 use co_core::{
+    Build,
     Env,
+    Home,
     Repo,
+    SystemClock,
     company::{
         MAIN,
         REPOSITORY,
+        places,
         remote,
     },
 };
@@ -66,6 +74,50 @@ fn main_is_the_checkout_s_own_without_a_remote() -> Result<(), Box<dyn Error>> {
     };
     let refused = refused.to_string();
     assert!(refused.contains("`git clone ~/company`"), "{refused}");
+    Ok(())
+}
+
+/// The suite runs this again as a program of such a company, whose checkout the settings name below the home that the user
+/// database has. Break: look for it below `HOME`, which a session may set to another folder.
+#[test]
+fn a_change_of_the_company_s_own_checkout_is_known_whatever_home_is_set()
+-> Result<(), Box<dyn Error>> {
+    if remote() {
+        let company = Renamed::alone()?;
+        let checkout = company.at(".").canonicalize()?;
+        let home = Home::of_user()?;
+        let above = "../".repeat(home.path().components().count() - 1);
+        let below = format!("{above}{}", checkout.strip_prefix("/")?.display());
+        let file = company.at("bin/co.toml");
+        let settings = fs::read_to_string(&file)?;
+        let named = settings.replacen(
+            "checkout = \"company\"",
+            &format!("checkout = \"{below}\""),
+            1,
+        );
+        assert_ne!(named, settings, "the sample names no checkout");
+        fs::write(&file, named)?;
+        checkout.init(TRUNK);
+        checkout.run(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        checkout.run(&["switch", "-q", "-c", "work"]);
+        checkout.run(&["commit", "-q", "--allow-empty", "-m", "the change"]);
+        return Ok(company.passes(&[
+            "alone::a_change_of_the_company_s_own_checkout_is_known_whatever_home_is_set",
+        ])?);
+    }
+    let own = places().first().ok_or("the company's own repository")?;
+    let checkout = own.folder(&Home::of_user()?);
+    let mut env = Env::current();
+    env.0.insert("HOME".into(), "/nowhere".into());
+    env.0.remove(OsStr::new("CO_STORE"));
+    let company = Company::new(&env, Build::at(checkout.join("build")), SystemClock);
+
+    let branch = company.branch_in(&checkout)?;
+
+    assert_eq!(
+        (branch.repo, branch.name.as_str()),
+        (own.repo.clone(), "work")
+    );
     Ok(())
 }
 
