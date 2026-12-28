@@ -11,7 +11,6 @@ use co_core::{
 };
 use co_ledger::stages::Stages;
 use co_store::{
-    Plan,
     Row,
     called::called,
     raised::TaskQuestions,
@@ -40,7 +39,6 @@ use crate::{
         HandFile,
         Rewrite,
     },
-    split::Splits as _,
 };
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.

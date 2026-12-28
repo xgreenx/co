@@ -11,11 +11,7 @@ use co_core::{
     TakeSaid,
 };
 use co_review::{
-    plan::{
-        HandFile,
-        Rewrite,
-    },
-    split::SplitAnswer,
+    plan::HandFile,
     wanted::Wanted,
 };
 
