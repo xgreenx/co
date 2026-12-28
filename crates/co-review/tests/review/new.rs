@@ -223,6 +223,32 @@ fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
     Ok(())
 }
 
+/// Break: ask only the tasks whether somebody manages them.
+#[test]
+fn a_second_task_waits_for_the_manager_of_the_staff() -> Outcome {
+    let desk = Desk::empty()?;
+    let mut nobody = desk.co("developer");
+    nobody.session = Session::watcher();
+    let new = NewTask {
+        title: "The first change",
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+        chatted: None,
+        goal: &Goal::said("A change is on the main branch.").expect("a goal"),
+        differs: None,
+        into: None,
+        again: AGAIN,
+    };
+    nobody.new_task(&new, &github(), Path::new("main"))?;
+    desk.hire("lead", MANAGER, "claude")?;
+    assert_eq!(
+        desk.opens("developer", PIN).refused(),
+        "only the manager opens a task: this session manages no open task."
+    );
+    desk.opens("lead", PIN)?;
+    Ok(())
+}
+
 /// A pin that is not a full commit, is off origin's main, or is no commit of the clone is refused, and nothing is
 /// written. Break: take any text as a `Pin`, and the short pin is refused as an unknown commit instead.
 #[test]
