@@ -26,6 +26,7 @@ mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;
+mod decided;
 mod deciding;
 mod desk;
 mod docker;

@@ -182,6 +182,7 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
+    decided::decided,
     ran::{
         Ran,
         short_home,
@@ -970,31 +971,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
 {
     let case = Case::new();
-    let mut lines = String::new();
-    for id in ["P-0001", "P-0002"] {
-        let decision = Decision {
-            id: id.parse()?,
-            at: "2026-12-01T10:00:00+00:00".parse()?,
-            said: "2026-12-01".parse()?,
-            words: "Doors open.".to_owned(),
-            settles: "Doors open.".to_owned(),
-            task: None,
-            source: "chat:1".parse()?,
-            supersedes: None,
-            reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
-            keeps: None,
-            wanted: None,
-            parts: BTreeMap::new(),
-            named: Vec::new(),
-            word: None,
-            by: None,
-            asked: None,
-        };
-        lines += &(decision.log_line().line()? + "\n");
-    }
-    let decisions = case.folder.root().join("decisions");
-    fs::create_dir_all(&decisions)?;
-    fs::write(decisions.join("events.jsonl"), lines)?;
+    decided(case.folder.root(), &["P-0001", "P-0002"])?;
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));

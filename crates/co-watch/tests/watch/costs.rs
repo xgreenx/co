@@ -192,6 +192,7 @@ use crate::{
         Seats,
         Sizes,
     },
+    covers::Asks,
     crowded::{
         self,
         Judge,
@@ -758,6 +759,7 @@ impl Company {
             ),
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
+            yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,

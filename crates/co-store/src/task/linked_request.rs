@@ -1,6 +1,7 @@
 //! What a request of a task is of: a row's work, a repair of it, or its design.
 
 use co_core::{
+    At,
     ChangeName,
     DecisionId,
 };
@@ -50,7 +51,8 @@ pub struct LinkedRequest {
     named: bool,
     /// Whether its files said what it is, which no tag then changes.
     read: bool,
-    decision: Option<DecisionId>,
+    /// The owner's decision by which it is to merge, and when it was named.
+    decision: Option<(DecisionId, At)>,
 }
 
 impl Default for LinkedRequest {
@@ -101,12 +103,17 @@ impl LinkedRequest {
 
     /// The decision of the owner by which it is to merge, as it was last named.
     pub fn decision(&self) -> Option<DecisionId> {
+        self.decision.map(|(decision, _)| decision)
+    }
+
+    /// The same, with the time at which it was named.
+    pub fn decided(&self) -> Option<(DecisionId, At)> {
         self.decision
     }
 
-    /// It is to merge by `decision`.
-    pub(crate) fn decides(&mut self, decision: DecisionId) {
-        self.decision = Some(decision);
+    /// It is to merge by `decision`, as somebody said `at` that time.
+    pub(crate) fn decides(&mut self, decision: DecisionId, at: At) {
+        self.decision = Some((decision, at));
     }
 
     /// It is for `rows` from now on, in place of any before.

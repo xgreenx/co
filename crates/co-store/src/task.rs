@@ -127,6 +127,7 @@ pub use covers::{
     Instead,
     Lacks,
     Uncovered,
+    WordAsked,
 };
 pub use file::TaskFile;
 pub use judge::{
@@ -804,7 +805,9 @@ impl Task {
             }
             Body::PrDecided(decided) => {
                 let url = decided.url.of(&*self).first().into_owned();
-                self.request_becomes(&url, |request| request.decides(decided.decision));
+                self.request_becomes(&url, |request| {
+                    request.decides(decided.decision, event.at);
+                });
             }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());

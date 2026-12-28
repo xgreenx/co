@@ -45,6 +45,7 @@ use co_review::merge::{
     Merging,
     Reading,
 };
+use co_store::task::Tasks as _;
 
 use crate::{
     decided::Decided as _,
@@ -825,5 +826,32 @@ fn the_state_asks_nobody_to_name_a_decision_that_links_the_request_or_holds_no_m
         "{says}"
     );
     assert!(!says.contains("covers:"), "{says}");
+    Ok(())
+}
+
+/// Breaks, each in turn: tell the author nothing of a merge that is the owner's; tell a reviewer; tell it of a merge that
+/// a check may give to the company; or tell it once more after the decision is named.
+#[test]
+fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outcome {
+    let desk = Desk::asking()?;
+    let pr: PullRequestRef = URL.parse()?;
+    let asked = |member: &str, file: &str| -> Outcome<Option<String>> {
+        let task = desk.store().load(desk.id().as_str())?;
+        let files = [file.to_owned()];
+        Ok(desk
+            .co("developer")
+            .decision_to_name(&task, (&pr, member), &files))
+    };
+    let author = "local_developer";
+    let says = asked(author, "CODEOWNERS")?.ok_or("nothing asked")?;
+    let names = format!("`co pr link {} {URL} --decision P-…`", desk.id());
+    assert!(says.contains(&names), "{says}");
+    assert_eq!(asked("local_peer", "CODEOWNERS")?, None);
+    assert_eq!(asked(author, ".github/dependabot.yml")?, None);
+    assert!(
+        desk.co("developer")
+            .decides(desk.id(), &pr, desk.say_yes()?)?
+    );
+    assert_eq!(asked(author, "CODEOWNERS")?, None);
     Ok(())
 }

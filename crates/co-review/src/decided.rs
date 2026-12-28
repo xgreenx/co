@@ -7,11 +7,15 @@ use std::{
 
 use co_core::{
     At,
+    Changed,
+    Critical,
     DecisionId,
+    HeldBy,
     PullRequestRef,
     PushRef,
     Refusal,
     Repo,
+    Ruling,
     Sha,
     ShortSha as _,
     Subject,
@@ -43,9 +47,11 @@ use co_store::{
         Write,
     },
     task::{
+        LinkedRequest,
         Task,
         Tasks,
         Uncovered,
+        WordAsked,
     },
 };
 
@@ -364,6 +370,74 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             pr: pr.clone(),
             links,
         })
+    }
+
+    /// What `member`, the author of `pr` of `task`, has to say before anybody is called for a merge that is the owner's
+    /// whatever the reviewers of its `files` say: the decision that it goes by. None once it is named, and where the merge
+    /// hangs on the lines it changes.
+    pub fn decision_to_name(
+        &self,
+        task: &Task,
+        (pr, member): (&PullRequestRef, &str),
+        files: &[String],
+    ) -> Option<String> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        if named.is_some()
+            || task.outside.contains_key(pr)
+            || task.self_reviewer(pr) != Some(member)
+        {
+            return None;
+        }
+        let changed = files.iter().map(|path| Changed {
+            path,
+            previous: None,
+            lines: None,
+        });
+        let changed: Vec<Changed<'_>> = changed.collect();
+        let merge = &self.config.approvals.merge;
+        match merge.ruling(&pr.repo, &changed, |_, _| true) {
+            Ruling::Company
+            | Ruling::Owner(
+                Critical::Unlisted
+                | Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                },
+            ) => None,
+            Ruling::Owner(why) => Some(format!(
+                "{OWNER} merges {pr}: {why}. Name the decision that it goes by, and an architect and a security auditor are \
+                 called by themselves: `co pr link {} {pr} --decision P-…`. Where none says it, ask {OWNER} with `co ask`.",
+                task.id
+            )),
+        }
+    }
+
+    /// What `role` is asked of the decision that `pr` of `task` names; none where it names none, or nobody is asked.
+    pub fn word_asked(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        role: &str,
+    ) -> Result<Option<WordAsked>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        match named.filter(|_| WordAsked::of(role)) {
+            Some(id) => Ok(self.asks_covers(pr, id)?.then_some(WordAsked(id))),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:
+    /// where it holds for `pr` and does not link it.
+    pub fn asks_covers(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<bool, CompanyError> {
+        match self.yes_to(id, pr, None) {
+            Ok(yes) => Ok(!yes.links),
+            Err(CompanyError::Refused(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Refused unless `decision` of `ledger` holds now and reaches `act`: for a task that links the request or is the

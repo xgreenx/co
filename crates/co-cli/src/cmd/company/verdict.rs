@@ -344,6 +344,16 @@ impl VerdictArgs {
             Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
             None => asked,
         };
+        let word = match co.reviewer(pr, self.on_behalf.as_deref()) {
+            Ok(reviewer) => co.word_asked(&reviewer.task, pr, reviewer.role.as_str())?,
+            // The verdict itself says why.
+            Err(CompanyError::Refused(_)) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let asked = match word {
+            Some(word) => Some(format!("{}{word}\n", asked.unwrap_or_default())),
+            None => asked,
+        };
         Ok(asked.map(|asked| match KeptChecks::told(place, pr) {
             Some(found) => format!("{asked}{found}\n"),
             None => asked,
@@ -795,6 +805,16 @@ impl VerdictArgs {
             gone: &gone,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
+        let head = live
+            .as_ref()
+            .zip(self.sha.as_ref())
+            .and_then(|(live, sha)| live.at(sha));
+        if approves
+            && let Some((pr, head)) = pr.zip(head)
+            && let Some(asked) = co.decision_to_name(&task, (pr, member), &head.files)
+        {
+            out.print(format_args!("{asked}\n"))?;
+        }
         let mut post = Post { place, out };
         // A verdict at any other commit leaves the head without a review, so the ask for one stays open.
         let at_head = live

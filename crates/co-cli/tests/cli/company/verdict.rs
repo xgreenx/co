@@ -1,12 +1,18 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
+use std::error::Error;
+
+use co_core::PrDecided;
 use co_fixtures::{
     github::TRUNK,
     staff::hired,
 };
 
 use super::*;
-use crate::ran::Closed;
+use crate::{
+    decided::decided,
+    ran::Closed,
+};
 
 /// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
 /// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
@@ -754,4 +760,26 @@ fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
     assert!(refused.contains("and aud-2 reads it now"), "{refused}");
     assert_eq!(given(), before);
     desk.judge("peer", &["changes", "--note", "a race"]);
+}
+
+/// Breaks, each in turn: ask an architect for no word on the decision that the request names; or ask a developer for it.
+#[test]
+fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    let case = &desk.case;
+    decided(case.folder.root(), &["P-0001"])?;
+    let named = PrDecided {
+        url: URL.parse::<PullRequestRef>()?.into(),
+        decision: "P-0001".parse()?,
+    };
+    case.folder
+        .append(&case.task, &session("local_developer"), named.into(), None)?;
+    let asks = "approve with `--checks covers:P-0001`";
+    let told = desk.verdict("architect", &[URL])?;
+    assert!(told.contains(asks), "{told}");
+    let peer = desk.verdict("peer", &[URL]);
+    let peer = peer.unwrap_or_else(|refused| refused.to_string());
+    assert!(!peer.contains("covers:"), "{peer}");
+    Ok(())
 }
