@@ -14,7 +14,7 @@ use crate::{
 
 /// Whose every repository here is, as a login at GitHub would be: none there holds a dot, so no request, event or merge
 /// there is ever such a repository's.
-pub(super) const COMPUTER: &str = "this.computer";
+pub(crate) const COMPUTER: &str = "this.computer";
 
 /// A repository that no server holds: the company's own where the settings name none on GitHub, and each `[[repository]]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,11 +56,11 @@ struct Row {
 /// Every `[[repository]]`, each name once.
 #[derive(Default, Deserialize)]
 #[serde(try_from = "Vec<Row>")]
-pub(super) struct Rows(pub(super) Vec<Place>);
+pub(crate) struct Rows(pub(crate) Vec<Place>);
 
 /// Why the settings name no repository of this computer.
 #[derive(Debug, Error)]
-pub(super) enum NoPlace {
+pub(crate) enum NoPlace {
     /// GitHub could hold one of that name, and then two would move its main branch.
     #[error(
         "`[[repository]]` names {0}: a repository of this computer is `{COMPUTER}/<name>`, of letters, digits, `.`, `_` and `-`"

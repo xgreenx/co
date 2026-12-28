@@ -104,7 +104,7 @@ fn a_company_merges_in_its_own_repository_without_github_and_in_each_project() {
     };
     let shop = place("this.computer/shop", "code/shop", "master");
     let on_github = with_rows(SHOP).expect("the settings");
-    assert_eq!(on_github.places, [shop.clone()]);
+    assert_eq!(on_github.places, std::slice::from_ref(&shop));
     assert_eq!(shop.main_ref(), "refs/heads/master");
 
     let sample = include_str!("../../../co-fixtures/build/company.toml");
