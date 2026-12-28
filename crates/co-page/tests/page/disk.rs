@@ -717,3 +717,25 @@ fn a_press_beside_a_run_without_one_deletes_or_is_refused() {
         "the press came to nothing: {pressed:?}"
     );
 }
+
+/// Break: keep no reason of a run without a press that failed.
+#[test]
+fn a_run_without_a_press_that_fails_says_why() {
+    let lost = format!("keep = [\"not-there\"]\n{BY_ITSELF}");
+    let page = Page::itself(&lost, LATER);
+    let CameTo::Failed(why) = page.freed() else {
+        panic!("it says nothing")
+    };
+    assert!(why.contains("not-there"), "{why}");
+    assert!(page.has_package());
+}
+
+/// Break: begin a run while a look goes on.
+#[test]
+fn no_run_without_a_press_begins_beside_a_look() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    page.looks.measure().expect("a look");
+    assert_eq!(page.looks.begin().expect("an answer"), None);
+    page.go.send(()).expect("a machine");
+    assert!(page.settled().facts.freeing.is_none() && page.has_package());
+}
