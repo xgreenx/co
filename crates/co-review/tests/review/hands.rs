@@ -21,21 +21,23 @@ use co_core::{
     WATCHER,
     company::{
         OWNER,
-        OWNER_LOGIN,
         OWNER_NAME_WORD,
         OWNER_WORD,
     },
 };
-use co_fixtures::tasks::{
-    AT,
-    HEAD,
-    REPO,
-    URL,
-    assigned,
-    blocker,
-    commit_id,
-    pull,
-    verdict_of,
+use co_fixtures::{
+    github::OWNER_LOGIN,
+    tasks::{
+        AT,
+        HEAD,
+        REPO,
+        URL,
+        assigned,
+        blocker,
+        commit_id,
+        pull,
+        verdict_of,
+    },
 };
 use co_messages::answer::Asking;
 use co_review::hands::{
@@ -257,7 +259,7 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         OWNER_WORD,
         &OWNER,
         &OWNER_NAME_WORD,
-        &OWNER_LOGIN,
+        OWNER_LOGIN,
         &PANEL,
         WATCHER,
     ];

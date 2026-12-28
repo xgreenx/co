@@ -24,7 +24,10 @@ use co_callers::{
 };
 use co_cli::{
     Company,
-    cmd::callers::InClone,
+    cmd::{
+        callers::InClone,
+        daemon::compiler::beside::Came,
+    },
 };
 use co_core::{
     Build,
@@ -262,13 +265,18 @@ fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
     fs::write(clone.join("page.js"), "export const one = 1\n")?;
     let commit = clone.commit_all("a page");
     fs::create_dir(world.folder.path().join("build"))?;
-    let made = world.co(&["make", "../build", &commit, "../index.json"])?;
-    assert_eq!(made.code, Some(75), "{made}");
-    assert!(
-        made.stdout.contains("co-typescript/node is not there"),
-        "{made}"
-    );
-    assert!(!world.folder.path().join("index.json").exists());
+    for whose in [&[][..], &["--others"]] {
+        let make = ["make", "../build", &commit, "../build.came"];
+        let made = world.co(&[&make, whose].concat())?;
+        assert_eq!(made.code, Some(0), "{made}");
+        let came = fs::read(world.folder.path().join("build.came"))?;
+        let came: Came = serde_json::from_slice(&came)?;
+        assert!(
+            matches!(&came, Came::NotNow(why) if why.contains("co-typescript/node is not there")),
+            "{whose:?}: {came:?}"
+        );
+    }
+    assert!(!world.folder.path().join("build.index").exists());
     Ok(())
 }
 

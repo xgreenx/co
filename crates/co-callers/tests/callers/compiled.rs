@@ -27,7 +27,9 @@ use co_callers::{
     CompileError,
     Compiler,
     Index,
+    Opened,
     Reaches,
+    Submodule,
     Whose,
 };
 use co_core::{
@@ -596,6 +598,8 @@ impl Program {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
+            submodules: &[],
+            opened: Opened::default(),
         }
     }
 
@@ -1130,6 +1134,80 @@ fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a submodule out; keep the files of one that the commit names no more; or keep one at the commit before; or follow
+/// a link out of the files.
+#[test]
+fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
+    let library = tempfile::tempdir()?;
+    library.path().init("main");
+    let manifest =
+        "[package]\nname = \"cups\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    library.path().put("Cargo.toml", manifest)?;
+    let mut commits = Vec::new();
+    for name in ["fills", "empties"] {
+        library
+            .path()
+            .put("src/lib.rs", &format!("pub fn {name}() {{}}\n"))?;
+        commits.push(library.path().commit_all(name).parse::<Sha>()?);
+    }
+    let program = Program::of(&[
+        ("Cargo.toml", &manifest.replace("cups", "one")),
+        ("src/lib.rs", ""),
+    ])?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\n[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncups = { path = \"lib/cups\" }\n",
+    )?;
+    program.write(
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"cups\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"one\"\nversion = \"0.1.0\"\ndependencies = [\n \"cups\",\n]\n",
+    )?;
+    let built = |text: &str, submodules: &[Submodule]| -> Outcome<Result<(), String>> {
+        program.write("src/lib.rs", text)?;
+        let commit = program.path().commit_all("next").parse()?;
+        let build = Build {
+            submodules,
+            ..program.build()
+        };
+        let made = build.run(&commit, &System::default()).map(drop);
+        Ok(made.map_err(|error| error.to_string()))
+    };
+    let at = |path: &str, commit: usize| {
+        Submodule::at(path, commits[commit].clone(), library.path().join(".git"))
+    };
+    let (first, second) = ([at("lib/cups", 0)?], [at("lib/cups", 1)?]);
+    let (fills, empties) = (
+        "pub fn one() {\n    cups::fills();\n}\n",
+        "pub fn one() {\n    cups::empties();\n}\n",
+    );
+    assert_eq!(built(fills, &first)?, Ok(()));
+    assert_eq!(built(empties, &second)?, Ok(()));
+    assert!(built(fills, &second)?.is_err(), "it has that name no more");
+    assert!(built(empties, &[])?.is_err(), "nothing of it stays");
+    // Whatever stands in the list, nothing goes but below the files.
+    let outside = program.kept.path().join("outside");
+    fs::create_dir(&outside)?;
+    let list = program.kept.path().join("code/.git/submodules-laid");
+    fs::write(list, format!("../outside\n{}\n", outside.display()))?;
+    assert_eq!(built(fills, &first)?, Ok(()));
+    assert!(outside.exists());
+    for path in [
+        "../out",
+        "/out",
+        "lib/../../out",
+        ".git/hooks",
+        "lib/.GIT",
+        "",
+    ] {
+        assert!(at(path, 0).is_err(), "{path}");
+    }
+    symlink(library.path(), program.path().join("away"))?;
+    let refused = built(fills, &[at("away/cups", 0)?])?.expect_err("a link leads out");
+    assert!(refused.contains("leads out of its files"), "{refused}");
+    assert!(!library.path().join("cups").exists());
+    Ok(())
+}
+
 /// Break: read facts of any size.
 #[test]
 fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
@@ -1661,6 +1739,8 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             compiler: Compiler::SERVES,
             typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
+            submodules: &[],
+            opened: Opened::default(),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);
         let refused = refused.expect_err("no lists").to_string();

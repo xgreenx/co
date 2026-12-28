@@ -6,7 +6,6 @@ use std::{
         Hash,
         Hasher,
     },
-    iter,
     str::FromStr,
     sync::LazyLock,
     time::Duration,
@@ -102,7 +101,9 @@ impl Repo {
 
     /// Whether the company's owner or one of its accounts holds it.
     pub fn ours(&self) -> bool {
-        iter::once(&*OWNER_LOGIN)
+        OWNER_LOGIN
+            .get()
+            .into_iter()
             .chain(BOARD_ACCOUNTS.iter().copied())
             .any(|account| self.owner().eq_ignore_ascii_case(account))
     }

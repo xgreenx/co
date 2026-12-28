@@ -132,7 +132,7 @@ jobs:
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
-        run: rustup toolchain install
+        run: sh .github/again.sh rustup toolchain install
 
       - name: Install nextest
         env:
@@ -141,7 +141,7 @@ jobs:
           SHA256: ${{ matrix.sha256 }}
         run: |
           file="$RUNNER_TEMP/nextest.tar.gz"
-          curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
+          sh .github/again.sh curl -fsSL -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
           echo "$SHA256  $file" | shasum -a 256 -c -
           mkdir "$RUNNER_TEMP/bin"
           tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
@@ -169,8 +169,8 @@ jobs:
         # It links the compiler itself, whose parts the toolchain leaves out.
         if: steps.clippy-cache.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
-          sh clippy/fetch.sh 1.100.1
+          sh .github/again.sh rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh .github/again.sh sh clippy/fetch.sh 1.100.1
           cd clippy/1.100.1
           cargo build --release --locked
 

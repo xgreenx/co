@@ -27,7 +27,7 @@ use std::{
 };
 
 /// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
-pub(crate) const MAKER: &str = env!("CO_CALLERS_CODE");
+pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

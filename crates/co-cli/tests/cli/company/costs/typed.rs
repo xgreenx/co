@@ -391,7 +391,8 @@ pub(super) const ASKS: &[Asks] = &[
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
 /// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
-/// there, and `run add` starts a run that outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
+/// there, and `run add` starts a run that outlives it. `init` runs before a company has settings, and so says no counts.
+/// `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
@@ -417,6 +418,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "handover",
     "harness run",
     "hook triggers",
+    "init",
     "lock",
     "look fails",
     "look later",
