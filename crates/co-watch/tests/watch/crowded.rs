@@ -989,6 +989,27 @@ fn a_draft_takes_in_what_a_ready_request_does_not() {
     }
 }
 
+/// Breaks: send a change into a draft that says why it stands alone while another one takes it in, by its files or by the lot;
+/// or name none where that draft is the only one.
+#[test]
+fn a_draft_that_stands_alone_is_named_last() {
+    let alone = OpenPull {
+        body: "Alone: main is red".to_owned(),
+        ..drafts(12, "a.rs")
+    };
+    let both = Crowding::new(vec![drafts(3, "b.rs"), alone.clone()]);
+    assert_eq!(both.judge.sends("oven", &["a.rs"], true), Some(3));
+    let ready = [open(5, "e.rs"), open(6, "f.rs")];
+    let full = Crowding::new([&ready[..], &[drafts(3, "b.rs"), alone.clone()]].concat());
+    for n in 0..10 {
+        let branch = format!("branch-{n}");
+        assert_eq!(full.judge.sends(&branch, &["a.rs"], false), Some(3));
+        assert_eq!(full.judge.sends(&branch, &["d.rs"], false), Some(3));
+    }
+    let only = Crowding::new(vec![alone]);
+    assert_eq!(only.judge.sends("oven", &["a.rs"], true), Some(12));
+}
+
 /// Breaks: put a finished change in line for a sentence of its author while a draft takes it in; or let that sentence keep it
 /// from a draft of the same files.
 #[test]
