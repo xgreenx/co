@@ -16,10 +16,7 @@ use co_core::{
         OWNER_WORD,
     },
 };
-use co_github::{
-    MergeStatus,
-    ReviewDecision,
-};
+use co_github::MergeStatus;
 use indexmap::{
     IndexMap,
     IndexSet,
@@ -440,7 +437,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 "open it again from main with its own commits: GitHub cannot rebase it"
                     .to_owned(),
             )
-        } else if state.decision == Some(ReviewDecision::ChangesRequested) {
+        } else if state.asks_changes() {
             Stop::Authors("answer the changes requested on GitHub".to_owned())
         } else {
             return None;

@@ -3431,6 +3431,7 @@ fn merges(status: MergeStatus) -> MergeState {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }

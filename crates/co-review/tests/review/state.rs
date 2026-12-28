@@ -100,6 +100,7 @@ impl Answers {
                 into_default: true,
                 by_itself: false,
                 landed: None,
+                vetoers: Vec::new(),
                 methods: ALL_METHODS,
             },
             notes: Vec::new(),

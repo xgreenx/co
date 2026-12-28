@@ -368,6 +368,7 @@ impl Tells for FakeGitHub {
             into_default: true,
             by_itself: false,
             landed: None,
+            vetoers: Vec::new(),
             methods: ALL_METHODS,
         };
         self.merge_state.insert(url.to_owned(), merge);

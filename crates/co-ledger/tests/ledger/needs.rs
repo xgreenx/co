@@ -339,6 +339,7 @@ impl Case {
             methods: ALL_METHODS,
             by_itself: false,
             landed: None,
+            vetoers: Vec::new(),
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }

@@ -23,7 +23,6 @@ use co_github::{
     Known,
     MergeState,
     MergeStatus,
-    ReviewDecision,
     github::GitHub,
 };
 use co_messages::{
@@ -152,7 +151,7 @@ impl Orphan {
                 false => "its self-review is missing",
             });
         }
-        if state.decision == Some(ReviewDecision::ChangesRequested) {
+        if state.asks_changes() {
             asks.push("GitHub shows changes requested");
         }
         match state.status {

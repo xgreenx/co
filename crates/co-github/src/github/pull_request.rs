@@ -232,6 +232,18 @@ pub struct MergeState {
     /// Its merge; none while it is not merged.
     #[serde(default)]
     pub landed: Option<MergedAs>,
+    /// The repository's people whose last opinion asks for changes ([`GitHubReview::vetoers`]), whether or not its rules
+    /// count them.
+    #[serde(default)]
+    pub vetoers: Vec<String>,
+}
+
+impl MergeState {
+    /// Whether somebody asks for changes: one of the repository's people, or a reviewer its rules count.
+    pub fn asks_changes(&self) -> bool {
+        !self.vetoers.is_empty()
+            || self.decision == Some(ReviewDecision::ChangesRequested)
+    }
 }
 
 /// The merge of a pull request.

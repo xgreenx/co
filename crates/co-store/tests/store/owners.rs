@@ -240,6 +240,7 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }
@@ -713,6 +714,20 @@ fn an_approved_pr_a_person_asked_to_change_is_its_authors() {
     )));
     let answer = format!("{URL}: answer the changes requested on GitHub");
     around.owners(&approved([])).is(&[(DEV, &answer)], "");
+}
+
+/// A repository without review rules has no decision. Break: go by GitHub's decision alone, and the lead reads that the
+/// merge is theirs.
+#[test]
+fn an_approved_pr_that_a_plain_review_asks_to_change_is_its_authors() {
+    let vetoed = MergeState {
+        vetoers: vec!["grace".to_owned()],
+        ..state(MergeStatus::Clean, None)
+    };
+    let answer = format!("{URL}: answer the changes requested on GitHub");
+    Around::merging(AtMerge::lead().at(vetoed))
+        .owners(&approved([]))
+        .is(&[(DEV, &answer)], "");
 }
 
 /// A PR GitHub holds for a review waits on the owner, whose own PR waits on a grant. The merge owner judges the merge
