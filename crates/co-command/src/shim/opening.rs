@@ -13,8 +13,12 @@ use super::{
 };
 use crate::args::GhArgs;
 
-/// What GraphQL calls opening a pull request, and ending its draft.
-const OPENINGS: [&str; 2] = ["createPullRequest", "markPullRequestReadyForReview"];
+/// What GraphQL calls opening a pull request, ending its draft and opening it again.
+const OPENINGS: [&str; 3] = [
+    "createPullRequest",
+    "markPullRequestReadyForReview",
+    "reopenPullRequest",
+];
 
 /// The flags of `gh pr create` that take a value, and their short forms.
 const VALUED: [&str; 12] = [
@@ -51,7 +55,9 @@ pub enum OpeningKind {
     Drafted,
     /// `gh pr ready` of the pull request that a link, a number or a branch names; none for that of the folder's branch.
     Ready(Option<String>),
-    /// A `gh api` call that does either.
+    /// `gh pr reopen` of the pull request that a link, a number or a branch names.
+    Reopened(String),
+    /// A `gh api` call that does any of these.
     Api,
 }
 
@@ -85,6 +91,18 @@ impl GhCall<'_> {
             "ready" if !has(&["--undo", "--undo=true"]) => {
                 let named = words.iter().find(|word| !word.starts_with('-'));
                 Some(OpeningKind::Ready(named.cloned()))
+            }
+            "reopen" => {
+                // A comment's text is no name of one.
+                let mut words = words.iter();
+                while let Some(word) = words.next() {
+                    match word.as_str() {
+                        "--comment" | "-c" => drop(words.next()),
+                        word if word.starts_with('-') => {}
+                        named => return Some(OpeningKind::Reopened(named.to_owned())),
+                    }
+                }
+                None
             }
             _ => None,
         }
@@ -130,7 +148,7 @@ impl Flags<'_> {
 
 impl Shim<'_> {
     /// What `args` open, an alias read as what it runs; none for every other call. Beside it stands the
-    /// standard input for gh, which a GraphQL call is read from unless `input` holds it.
+    /// standard input for gh, which a GraphQL call and an edit of a pull request are read from unless `input` holds it.
     pub fn opening(
         &self,
         args: &[String],
@@ -148,7 +166,14 @@ impl Shim<'_> {
             let kind = OpeningKind::Api;
             return Ok((opens.then_some(Opening { repo: None, kind }), input));
         }
-        let Some(kind) = call.opens() else {
+        let (kind, input) = match call.edits_pull() {
+            true => {
+                let (opens, input) = self.opens_again(call, input, stdin)?;
+                (opens.then_some(OpeningKind::Api), input)
+            }
+            false => (call.opens(), input),
+        };
+        let Some(kind) = kind else {
             return Ok((None, input));
         };
         let repo = match call.repo(self.env) {

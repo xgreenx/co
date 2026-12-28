@@ -31,6 +31,7 @@ use co_core::{
     RunError,
     Sha,
     System,
+    UnreadFiles,
     daemon::{
         Route,
         Serves,
@@ -79,6 +80,7 @@ use crate::{
         RETRY,
         Tell,
     },
+    mergelooks::HearsLints,
     offers::OfferNews,
 };
 
@@ -91,6 +93,7 @@ pub use self::{
     looks::{
         HeadLooks,
         LintStopsRoute,
+        StopsAsk,
     },
 };
 use looks::{
@@ -296,18 +299,12 @@ impl Linter {
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
             },
-            Ok(Brought::Again(why)) => {
-                let why = format!("the compiler's lints did not look: {why}");
-                match built {
-                    HeadBuild::Soon | HeadBuild::Last => Gap::NotYet(why),
-                    HeadBuild::Never => Gap::Tool(why),
-                }
-            }
             Ok(Brought::Not {
                 why,
                 by_change: true,
             }) => Gap::Author(why),
-            Ok(Brought::Not { why, .. }) => {
+            // The next try may fail as this one did, so nobody waits for it unheard.
+            Ok(Brought::Again(why) | Brought::Not { why, .. }) => {
                 Gap::Tool(format!("the compiler's lints did not look: {why}"))
             }
             Err(error) => Gap::Tool(format!("the compiler's lints: {error}")),
@@ -483,8 +480,15 @@ impl Serves for LintsServed {
     }
 }
 
-/// The duty: it keeps what the lints say of the last commit of each request that is ready, by which that merges or not, and
-/// its author hears what a later push adds that they refuse.
+/// Turns a request that is open to its reviewers back into a draft.
+pub trait ToDraft: Send + Sync {
+    /// Makes `pr` a draft.
+    fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
+}
+
+/// The duty: it keeps what the lints say of the last commit of each request, by which that merges or not, and by which its team
+/// lead hears what the tool can't read, of a draft too. A ready one whose later push adds what they refuse, or what they can't read for its own fault, goes back to a draft at the pass
+/// after the one that told its author why.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -496,8 +500,12 @@ pub struct Lints<G> {
     pub staff: Arc<KeptStaff>,
     /// Keeps what they say, for the merge of a request.
     pub looks: HeadLooks,
+    /// Turns a request back.
+    pub drafts: Arc<dyn ToDraft>,
     /// Hears where that lets a request merge.
     pub merges: OfferNews,
+    /// Hears the same, whose judgement of the request is old by it.
+    pub judged: Arc<dyn HearsLints>,
     /// Whether the last pass could not read a head.
     pub again: bool,
 }
@@ -507,6 +515,21 @@ pub struct Lints<G> {
 pub struct LintsTold(pub BTreeMap<String, Sha>);
 
 impl<G> Lints<G> {
+    /// Turns back each of the `ready` requests whose author was `told` at its last commit, while that still stops it. So the
+    /// message always goes first, and a try that failed is made again at the next pass.
+    fn turn_back(&self, ready: &[UnderReview], told: &LintsTold) {
+        for UnderReview { pr, head, .. } in ready {
+            let is_told = told.0.get(&pr.to_string()) == Some(head);
+            let stop = self.looks.stops(pr, head, &UnreadFiles::default());
+            if is_told
+                && let Some(Gap::Author(_)) = stop
+                && let Err(error) = self.drafts.to_draft(pr)
+            {
+                tracing::warn!(%pr, %error, "lints: it was not made a draft");
+            }
+        }
+    }
+
     /// Those of `open` to look at `now`, each with the builds there are of it. One whose builds do not read is tried at the
     /// next pass.
     fn due(
@@ -568,15 +591,22 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             }
         }
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
-        self.looks.keep_only(repos, &open, &rules);
+        self.looks
+            .keep_only((repos, unknown.clone()), &open, &rules);
         let mut due = open;
-        due.retain(|request| request.ours && !request.draft);
+        due.retain(|request| request.ours);
+        let ready: Vec<UnderReview> = due
+            .iter()
+            .filter(|request| !request.draft)
+            .cloned()
+            .collect();
         let links: Vec<String> =
-            due.iter().map(|request| request.pr.to_string()).collect();
+            ready.iter().map(|request| request.pr.to_string()).collect();
         told.0.retain(|link, _| {
             let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
             links.contains(link) || link.parse().is_ok_and(of_unknown)
         });
+        self.turn_back(&ready, told);
         let due = self.due(due, now);
         if due.is_empty() {
             return Ok(Vec::new());
@@ -606,29 +636,34 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 }
             };
             let link = request.pr.to_string();
-            let refused = linted.refused(&rules);
+            let stop = linted.stops(&rules, &UnreadFiles::default());
             let is_told = told.0.get(&link) == Some(&request.head);
-            // One message says all of a commit: it waits for the first build, but for no other try of one that failed.
-            let is_whole = !linted.waits(&rules) || builds.are_tried_again();
-            if let Some(refused) = refused.filter(|_| is_whole && !is_told) {
+            // One message says all of a commit, so it waits for the first build.
+            let is_whole = !linted.waits(&rules);
+            // The author of a draft hears it from `gh pr ready`.
+            let is_new = !request.draft && is_whole && !is_told;
+            // One that nobody can be told of stays ready, and its merge waits.
+            if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
+                && let Some(author) = authors.get(&request.pr)
+            {
                 let text = format!(
-                    "**{link} has places that the lints refuse**, at {}:\n{refused}",
+                    "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
                     request.head
                 );
-                let author = authors.get(&request.pr);
-                tells.extend(
-                    author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
-                );
+                tells.push(Tell::ask(author.clone(), text, Wake::Now));
                 told.0.insert(link, request.head.clone());
             }
             let said = Said {
                 rules: rules.clone(),
                 builds,
                 at: now,
+                again: false,
+                draft: request.draft,
                 linted,
             };
-            if self.looks.look(&request, said) {
+            if self.looks.look(&request, said) && !request.draft {
                 self.merges.moved(&request.pr);
+                self.judged.linted(&request.pr);
             }
         }
         Ok(tells)

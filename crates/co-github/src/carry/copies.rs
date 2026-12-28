@@ -196,6 +196,15 @@ impl Copies {
         }
     }
 
+    /// The same, whose compares on disk are written in the shape that `shape` tells.
+    #[cfg(feature = "test-helpers")]
+    pub fn filed_as(self, shape: fn() -> serde_json::Result<String>) -> Copies {
+        Copies {
+            files: self.files.shaped(shape),
+            ..self
+        }
+    }
+
     /// The same, whose compares on disk are told to come from `git`.
     #[cfg(feature = "test-helpers")]
     pub fn filed_by(self, git: &Path) -> Copies {
@@ -233,6 +242,11 @@ impl Copies {
         let Some(start) = copy.shared(base, head)? else {
             return Ok(None);
         };
+        // The next start finds the compare by where the two part, and asks git of neither.
+        if start != *base {
+            self.files
+                .keep_start(copy.git_dir(), repo, (base, head), &start);
+        }
         let since = (repo.clone(), start.clone(), head.clone());
         let kept = || self.compares.enter().get(&since)?.ok();
         if let Some(kept) = kept() {
@@ -250,11 +264,7 @@ impl Copies {
             };
             let kept = Ok(Arc::clone(&told));
             self.compares.enter().put(since.clone(), kept);
-            // After a start it is not known where a head left a base, so the compare is found by either commit.
-            self.files.keep(copy.git_dir(), repo, (base, head), &told);
-            if start != *base {
-                self.files.keep(copy.git_dir(), repo, (&start, head), &told);
-            }
+            self.files.keep(copy.git_dir(), repo, (&start, head), &told);
             Ok(Some(told))
         })
     }
@@ -269,7 +279,12 @@ impl Copies {
         if !copy.whole()? {
             return Ok(None);
         }
-        let Some(told) = self.files.read(copy.git_dir(), repo, (base, head)) else {
+        let (files, folder) = (&self.files, copy.git_dir());
+        let told = files.read(folder, repo, (base, head)).or_else(|| {
+            let start = files.start(folder, repo, (base, head))?;
+            files.read(folder, repo, (&start, head))
+        });
+        let Some(told) = told else {
             return Ok(None);
         };
         let start = told.start(repo, (base, head))?;

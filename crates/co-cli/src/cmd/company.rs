@@ -21,6 +21,7 @@ mod link;
 mod look;
 mod merge;
 mod open;
+mod pass;
 mod plan;
 mod point;
 mod propose;
@@ -151,6 +152,7 @@ pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
 pub use open::OpenArgs;
+pub use pass::PassArgs;
 pub use plan::PlanArgs;
 pub use point::PointArgs;
 pub use propose::ProposeArgs;
@@ -264,6 +266,7 @@ handed! {
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),
+        Pass(PassArgs),
         Helped(HelpedArgs),
         Take(SeatArgs),
         Propose(ProposeArgs),

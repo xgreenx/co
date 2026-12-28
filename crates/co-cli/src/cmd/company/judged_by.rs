@@ -19,6 +19,7 @@ use co_core::{
     Refusal,
     Sha,
     TaskId,
+    UnreadFiles,
     daemon::{
         Socket,
         ask,
@@ -70,9 +71,11 @@ use co_store::{
     },
 };
 use co_watch::{
-    lints::LintStopsRoute,
+    lints::{
+        LintStopsRoute,
+        StopsAsk,
+    },
     ownlogin::Refused,
-    turns::Head,
 };
 
 use crate::{
@@ -98,10 +101,16 @@ impl Holds for Told<'_, '_> {
 }
 
 impl HeadLints for Told<'_, '_> {
-    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal> {
-        let head = Head {
+    fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let head = StopsAsk {
             pr: pr.clone(),
             sha: head.clone(),
+            passed: passed.clone(),
         };
         let asked = ask::<LintStopsRoute>(self.0.daemon()?, &head, ANSWER);
         asked.map_err(|e| {

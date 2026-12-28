@@ -80,6 +80,7 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     Told,
+    UnreadFiles,
     Verdict,
     WATCHER,
     WordId,
@@ -506,6 +507,8 @@ pub struct Task {
     pub tagged: ByChange<IndexMap<String, Vec<Group>>>,
     /// What is told of a linked PR's tag beside its importance, by importance.
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
+    /// The files of each linked PR that its merge waits for no lint at, with these lints.
+    pub lints_passed: ByChange<UnreadFiles>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -855,6 +858,13 @@ impl Task {
                     }
                 }
             }
+            Body::LintsPassed(passed) => {
+                let url = passed.url.of(&*self).first().into_owned();
+                self.lints_passed
+                    .entry(url)
+                    .or_default()
+                    .join(&passed.files);
+            }
             Body::PrUntagged(untagged) => {
                 let url = untagged.url.of(&*self).first().into_owned();
                 let kept = self.tags.get(&url).into_iter().flatten();
@@ -1058,6 +1068,7 @@ impl Task {
         self.tags.shows(link, number);
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
+        self.lints_passed.shows(link, number);
         if let Some(request) = request {
             self.holds_request(&change, request);
         }

@@ -31,6 +31,7 @@ use co_core::{
     RowIdError,
     Ruling,
     Sha,
+    UnreadFiles,
     company::OWNER,
 };
 use co_github::{
@@ -826,7 +827,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         request: &MergeRequest,
     ) -> Result<Option<Yes>, CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
-        if let Some(stop) = self.stop_of_lints(pr, sha) {
+        if let Some(stop) = self.stop_of_lints(pr, sha)? {
             return Err(Refusal::new(stop.why).into());
         }
         let look = request.look(At::from(self.store.as_ref().now()));
@@ -1024,14 +1025,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
-    fn stop_of_lints(&self, pr: &PullRequestRef, sha: &Sha) -> Option<Stop> {
-        let (kind, why) = match self.lints.stops(pr, sha) {
-            Ok(None) => return None,
-            Ok(Some(Gap::NotYet(why) | Gap::Tool(why))) => (StopKind::Unread, why),
+    fn stop_of_lints(
+        &self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Option<Stop>, CompanyError> {
+        let mut stop = self.lints.stops(pr, sha, &UnreadFiles::default());
+        // The task's log is read only where a team lead may have let something pass.
+        if let Ok(Some(Gap::Tool(_))) = stop {
+            stop = self.lints.stops(pr, sha, &self.lints_passed(pr)?);
+        }
+        let (kind, why) = match stop {
+            Ok(None) => return Ok(None),
+            Ok(Some(Gap::NotYet(why))) => (StopKind::Unread, why),
+            Ok(Some(gap @ Gap::Tool(_))) => (StopKind::Unread, gap.told(pr)),
             Ok(Some(Gap::Author(why))) => (StopKind::Lints, why),
             Err(why) => (StopKind::Unread, why.to_string()),
         };
-        Some(Stop::new(kind, format!("{pr} does not merge yet: {why}")))
+        let why = format!("{pr} does not merge yet: {why}");
+        Ok(Some(Stop::new(kind, why)))
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
@@ -1064,9 +1076,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
-        // The lints look at a draft once it is ready.
+        // What the lints keep of a draft its author hears from `gh pr ready`.
         if !ci.draft {
-            stops.extend(self.stop_of_lints(pr, sha));
+            stops.extend(self.stop_of_lints(pr, sha)?);
         }
         if state.held() {
             let why = format!(
