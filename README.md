@@ -164,6 +164,7 @@ A company is a folder below your home: a git repository of its own, with its set
    mkdir ~/company && cd ~/company
    /path/to/co init --project ~/code/shop
    ```
+   A clone of GitHub is worked on there, by pull requests, once `gh` is signed in. To work on it without GitHub, rename its remote first: `git -C ~/code/shop remote rename origin upstream`. Any other project is merged on this computer. `co` pushes nothing to its origin; it names the `git push` for whoever may.
 3. **Start the daemon** in a terminal of its own:
    ```sh
    bin/co daemon

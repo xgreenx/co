@@ -43,6 +43,15 @@ pub struct GitDir {
     pub(crate) common: PathBuf,
 }
 
+/// Where the remote `origin` of a checkout is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// This repository on GitHub.
+    GitHub(Repo),
+    /// Another host, a folder, or an address that does not read as one of GitHub.
+    Elsewhere,
+}
+
 impl GitDir {
     /// The git folders of the checkout holding `path`, found as git finds them: the nearest `.git` up from it, then a
     /// linked work tree's `gitdir:` line and its `commondir`. None for a layout these files do not answer, such as a
@@ -111,6 +120,15 @@ impl GitDir {
 
     /// The GitHub repository the remote `origin` names in the shared `config`; none without one, or of another host.
     pub fn origin(&self) -> Option<Repo> {
+        match self.origin_at()? {
+            Origin::GitHub(repo) => Some(repo),
+            Origin::Elsewhere => None,
+        }
+    }
+
+    /// Where the shared `config` says that the remote `origin` is; none without one. Its address may hold a password, so no
+    /// answer has it.
+    pub fn origin_at(&self) -> Option<Origin> {
         let config = fs::read_to_string(self.common.join("config")).ok()?;
         let mut lines = config
             .lines()
@@ -121,7 +139,7 @@ impl GitDir {
             .by_ref()
             .take_while(|line| !line.starts_with('['))
             .find_map(|line| line.strip_prefix("url")?.trim_start().strip_prefix('='))?;
-        Repo::of_remote(url)
+        Some(Repo::of_remote(url).map_or(Origin::Elsewhere, Origin::GitHub))
     }
 
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else

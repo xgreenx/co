@@ -17,6 +17,7 @@ use co_core::{
     Done,
     GitDir,
     NamedBy,
+    Origin,
     RunError,
 };
 use co_fixtures::{
@@ -144,6 +145,22 @@ fn a_clone_names_the_default_branch_that_origin_told_it() -> Outcome {
     let told = git.origin_main().ok_or("a default branch")?;
     assert_eq!((told.name.as_str(), told.by), ("line/2", NamedBy::Clone));
     assert_eq!(told.in_clone(), line);
+    Ok(())
+}
+
+/// Breaks: take a clone of another host for one without an origin; or one of GitHub for any other.
+#[test]
+fn a_clone_tells_whether_its_origin_is_on_github() -> Outcome {
+    let clone = Clone::open()?;
+    let main = clone.main();
+    let git = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(git.origin_at(), None);
+    main.run(&["remote", "add", "origin", "git@gitlab.com:ada/shop.git"]);
+    assert_eq!(git.origin_at(), Some(Origin::Elsewhere));
+    assert_eq!(git.origin(), None);
+    main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
+    let shop = "ada/shop".parse()?;
+    assert_eq!(git.origin_at(), Some(Origin::GitHub(shop)));
     Ok(())
 }
 

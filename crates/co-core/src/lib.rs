@@ -211,7 +211,10 @@ pub use file_stamp::{
     FileStamp,
     LastChange,
 };
-pub use git_dir::GitDir;
+pub use git_dir::{
+    GitDir,
+    Origin,
+};
 pub use globs::Globs;
 pub use heard::{
     Seen,

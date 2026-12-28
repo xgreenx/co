@@ -2,6 +2,7 @@
 
 use std::{
     fmt,
+    path::Path,
     process::ExitCode,
     time::Duration,
 };
@@ -39,6 +40,21 @@ pub struct LandArgs {
     change: ChangeId,
 }
 
+/// The command that sends the branch `main` of `checkout` to its origin, as a shell takes it.
+pub(crate) struct Push<'a> {
+    pub(crate) checkout: &'a Path,
+    pub(crate) main: &'a str,
+}
+
+impl fmt::Display for Push<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let checkout = self.checkout.to_string_lossy();
+        let words = ["git", "-C", &checkout, "push", "origin", self.main];
+        // Only a word with a NUL byte can't be quoted, and no path or branch has one.
+        f.write_str(&shlex::try_join(words).map_err(|_| fmt::Error)?)
+    }
+}
+
 /// The merge as its asker reads it.
 struct Told(LocalMerge);
 
@@ -52,6 +68,7 @@ impl fmt::Display for Told {
             runs,
             settings,
             ahead,
+            unpushed,
         } = &self.0;
         let at = head.short_sha();
         writeln!(f, "{change} is merged: {main} of {repo} holds {at}.")?;
@@ -69,6 +86,13 @@ impl fmt::Display for Told {
             writeln!(
                 f,
                 "Branch {branch} stands at another commit, which no reviewer read: it is not in."
+            )?;
+        }
+        if let Some(checkout) = unpushed {
+            writeln!(
+                f,
+                "Nothing was pushed to its origin: the owner decides whether it goes there, by `{}`.",
+                Push { checkout, main }
             )?;
         }
         Ok(())
