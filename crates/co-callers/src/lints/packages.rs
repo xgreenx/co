@@ -47,15 +47,14 @@ pub(crate) struct Package {
 }
 
 impl Package {
-    /// How many letters of `name`, a crate's, it fits; none where it is another's. A crate has `_` for each `-` of its
-    /// package.
+    /// How closely it fits `name`, a crate's: the more letters, the closer, and a whole name the closest; none where it is
+    /// another's. A crate has `_` for each `-` of its package.
     fn fits(&self, name: &str) -> Option<usize> {
         let own = self.name.replace('-', "_");
-        let fits = match own.strip_suffix('*') {
-            Some(begins) => name.starts_with(begins),
-            None => name == own,
-        };
-        fits.then_some(own.len())
+        match own.strip_suffix('*') {
+            Some(begins) => name.starts_with(begins).then_some(begins.len()),
+            None => (name == own).then_some(own.len() + 1),
+        }
     }
 
     /// Whether the call of `path` asks.
@@ -93,7 +92,7 @@ impl<'p> Packages<'p> {
         let of = crate_of(path);
         let row = |rows: &'p [Package]| {
             let fits = rows.iter().filter_map(|row| Some((row.fits(of)?, row)));
-            fits.max_by_key(|(letters, _)| *letters).map(|(_, row)| row)
+            fits.max_by_key(|(closely, _)| *closely).map(|(_, row)| row)
         };
         match row(self.own).or_else(|| row(&PUBLIC.package)) {
             Some(row) if row.asks(path) => Asking::Asks,

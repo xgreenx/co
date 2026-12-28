@@ -59,11 +59,9 @@ pub fn over_the_net(all: &[std::net::SocketAddr]) {
 /// line and the words of each find.
 fn brings(rules: Option<&str>) -> Outcome<Vec<(String, u32, String)>> {
     let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
-    let bird = |name: &str| {
-        package(
-            name,
-            "[dependencies]\nsocket2 = { path = \"../socket2\" }\n",
-        )
+    let bird = |name: &str, on: &str| {
+        let on = format!("[dependencies]\n{on} = {{ path = \"../{on}\" }}\n");
+        package(name, &on)
     };
     let program = Program::of(&[
         (
@@ -77,11 +75,11 @@ fn brings(rules: Option<&str>) -> Outcome<Vec<(String, u32, String)>> {
         ("src/lib.rs", ""),
         ("crab/Cargo.toml", &package("crab", "")),
         ("crab/src/lib.rs", GULL),
-        ("gull/Cargo.toml", &bird("gull")),
+        ("gull/Cargo.toml", &bird("gull", "tern")),
         ("gull/src/lib.rs", GULL),
-        ("plover/Cargo.toml", &bird("plover")),
+        ("plover/Cargo.toml", &bird("plover", "socket2")),
         ("plover/src/lib.rs", GULL),
-        ("tern/Cargo.toml", &bird("tern")),
+        ("tern/Cargo.toml", &bird("tern", "socket2")),
         ("tern/src/lib.rs", GULL),
         ("socket2/Cargo.toml", &package("socket2", "")),
         ("socket2/src/lib.rs", ""),
@@ -114,8 +112,8 @@ fn known() -> [(String, u32, String); 2] {
     ]
 }
 
-/// Breaks: name a package twice, one that no loop calls, one that leads to no socket, or one beside a call that is known to
-/// ask.
+/// Breaks: pass over one that leads to a socket through another; or name a package twice, one that no loop calls, one that
+/// leads to no socket, or one beside a call that is known to ask.
 #[test]
 fn a_package_that_nobody_knows_is_named_where_a_loop_calls_it() -> Outcome {
     let unknown = (NOT_KNOWN.to_owned(), 8, "`ask` of `gull`".to_owned());
@@ -124,11 +122,12 @@ fn a_package_that_nobody_knows_is_named_where_a_loop_calls_it() -> Outcome {
     Ok(())
 }
 
-/// The file has rows of packages alone. Breaks: demand an `[[entry]]` beside them; or go by our rows before the project's.
+/// The file has rows of packages alone. Breaks: demand an `[[entry]]` beside them; go by our rows before the project's; or by
+/// the shorter of two names that fit.
 #[test]
 fn a_project_says_which_of_its_packages_ask() -> Outcome {
     let asks = brings(Some(
-        "[[package]]\nname = \"gull\"\ncalls = [\"ask\"]\n[[package]]\nname = \"plov*\"\n[[package]]\nname = \"std\"\n",
+        "[[package]]\nname = \"gull\"\ncalls = [\"ask\"]\n[[package]]\nname = \"gul*\"\n[[package]]\nname = \"plov*\"\n[[package]]\nname = \"std\"\n",
     ))?;
     let says = |line, says: &str| (IN_LOOP.to_owned(), line, says.to_owned());
     assert_eq!(
