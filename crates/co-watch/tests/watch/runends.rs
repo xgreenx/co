@@ -28,6 +28,7 @@ use co_run::{
     InTurn,
     Lane,
     Out,
+    PickedTests,
     Place,
     Runs,
     SlowServer,
@@ -417,7 +418,7 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
     }
 }
 
-/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; look back at every
+/// Breaks: tell a run under ten minutes; take the time of another command, or of other tests, for its own; count a quiet run; look back at every
 /// run that is kept; or tell it at each pass.
 #[test]
 fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
@@ -443,15 +444,23 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
             fs::write(file, serde_json::to_string(entry).expect("a document"))
                 .expect("its file");
         };
-        for (command, minutes) in [("test", usual), ("bench", 60)]
-            .into_iter()
-            .flat_map(|one| vec![one; before])
+        let picks = |name: &str| PickedTests::of([name.to_owned()].into(), 2);
+        for (command, picked, minutes) in [
+            ("test", picks("one"), usual),
+            ("bench", picks("one"), 60),
+            ("test", picks("other"), 60),
+            ("test", None, 60),
+        ]
+        .into_iter()
+        .flat_map(|one| vec![one; before])
         {
             let place = case.add_command(ADA, &["cargo", command]);
+            let mut entry = went(&place, minutes);
+            entry.what.picked = picked;
             write(&Entry {
                 ended: Some(now()),
                 end: Some(End::Passed),
-                ..went(&place, minutes)
+                ..entry
             });
             case.runs.leaves(place);
         }
@@ -461,7 +470,9 @@ fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
                 .expect("the last number");
         }
         let run = case.add(ADA);
-        write(&went(&run, minutes));
+        let mut entry = went(&run, minutes);
+        entry.what.picked = picks("one");
+        write(&entry);
         let texts: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
         let slow = format!(
             "**Run {} is slow:** it has gone for {minutes} minutes, and the same command usually takes {usual} minutes here.",

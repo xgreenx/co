@@ -31,7 +31,7 @@ pub enum Recall {
     Unasked,
     /// This file changed, which it reads whatever its approve names.
     AllRead(String),
-    /// This file is new.
+    /// The request touches this file for the first time since the approve.
     New(String),
     /// This file changed, and its approve names it.
     Named(String),

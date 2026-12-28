@@ -431,6 +431,12 @@ pub struct Outside<'r> {
     pub now: Timestamp,
 }
 
+impl AsRef<Carried> for Told {
+    fn as_ref(&self) -> &Carried {
+        &self.carried
+    }
+}
+
 impl Told {
     /// How old this is: when the last look began of which every read came through, else the first; none before one. What
     /// GitHub told less of is older, as [`Told::fresh`] has it.
@@ -822,7 +828,7 @@ impl Look<'_> {
                     said,
                 });
             }
-            if let Some(ci) = checks.get(pr).filter(|ci| !ci.draft)
+            if let Some(ci) = checks.get(pr)
                 && let Err(error) = turns.ballots(&pr.into(), Some(&ci.head), None)
             {
                 tracing::debug!(%error, %pr, "co_watch::standings::Look::fold: the reviews at its head are untold");

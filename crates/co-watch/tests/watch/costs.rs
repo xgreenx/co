@@ -368,6 +368,7 @@ impl Tells for FakeGitHub {
             into_default: true,
             by_itself: false,
             landed: None,
+            vetoers: Vec::new(),
             methods: ALL_METHODS,
         };
         self.merge_state.insert(url.to_owned(), merge);
@@ -619,6 +620,7 @@ impl Company {
     fn left_rows(&self) -> LeftRows {
         LeftRows {
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             store: Arc::clone(self.desk.store.reading()),
             tried: Vec::new(),
         }
@@ -712,6 +714,7 @@ impl Company {
         Resolved {
             store: Arc::clone(self.desk.store.reading()),
             staff: self.staff(),
+            settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.desk.room),
             offers: ToNobody,
         }

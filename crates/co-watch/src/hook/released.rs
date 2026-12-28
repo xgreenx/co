@@ -23,8 +23,8 @@ use std::{
 pub(crate) struct Approved(pub(crate) BTreeMap<ReleaseRef, Linked>);
 
 impl Approved {
-    /// Those at `sha` in the open tasks of `index`, by whoever is the release operator of a company with `roles`: that
-    /// member hears, or its task's team lead when it left or is not `present`.
+    /// Those at `sha` in the open tasks of `index`, by the last verdict there of whoever is the release operator of a
+    /// company with `roles`: that member hears, or its task's team lead when it left or is not `present`.
     pub(crate) fn at(
         index: &Index,
         sha: &Sha,
@@ -33,19 +33,22 @@ impl Approved {
     ) -> Approved {
         let operator = roles.holder(RELEASE_OPERATOR);
         let mut approved = BTreeMap::new();
-        for task in index.open() {
-            for given in task.verdicts() {
-                let verdict = given.body;
-                if verdict.role == operator
-                    && verdict.decision == Decision::Approve
-                    && verdict.sha.as_ref() == Some(sha)
-                    && let Some(release) = verdict.subject.release()
-                    && let Some(linked) =
-                        Linked::of(task, task.member_id(given.session), present)
-                {
-                    approved.insert(release.clone(), linked);
-                }
-            }
+        let given = index
+            .open()
+            .flat_map(|task| task.verdicts().map(move |given| (task, given)));
+        let here = given.filter(|(_, given)| {
+            given.body.role == operator && given.body.sha.as_ref() == Some(sha)
+        });
+        for (task, given) in here {
+            let Some(release) = given.body.subject.release() else {
+                continue;
+            };
+            approved.remove(release);
+            let approves = given.body.decision == Decision::Approve;
+            let linked = approves
+                .then(|| Linked::of(task, task.member_id(given.session), present))
+                .flatten();
+            approved.extend(linked.map(|linked| (release.clone(), linked)));
         }
         Approved(approved)
     }

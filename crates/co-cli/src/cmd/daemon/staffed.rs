@@ -18,6 +18,7 @@ use co_session::transcript::Transcript;
 use co_staff::servers::WakeServers;
 use co_store::{
     Plan,
+    settings::Settings,
     store::ReadStore,
 };
 use co_watch::{
@@ -34,6 +35,8 @@ use crate::cmd::counted::Counted;
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
     staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    settings: Settings,
     store: Arc<ReadStore>,
     records: SessionRecords,
     /// Claude Code's projects folder, which holds every session's transcript.
@@ -44,9 +47,15 @@ pub struct StoreStaffed {
 
 impl StoreStaffed {
     /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
-    pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<ReadStore>) -> StoreStaffed {
+    pub fn of(
+        home: &Home,
+        staff: Arc<KeptStaff>,
+        settings: Settings,
+        store: Arc<ReadStore>,
+    ) -> StoreStaffed {
         StoreStaffed {
             staff,
+            settings,
             store,
             projects: home.claude_projects(),
             records: SessionRecords(home.claude_sessions()),
@@ -107,13 +116,15 @@ impl Staffed for StoreStaffed {
     /// Each row's lead by its member name. None, with a warning, while the store does not read; a plan that does not
     /// read is passed over.
     fn rows(&self, member: &str) -> Vec<Row> {
+        let set = self.settings.now();
         let open = self.staff.read(|index, roster| {
+            let gone = roster.gone(&set.limits);
             index
                 .tasks()
                 .filter(|task| task.open())
                 .map(|task| {
                     let lead = task
-                        .lead(&roster.fired)
+                        .lead(&gone)
                         .map(|lead| task.names.get(lead).map_or(lead, String::as_str));
                     (task.id.clone(), lead.unwrap_or(MANAGER).to_owned())
                 })

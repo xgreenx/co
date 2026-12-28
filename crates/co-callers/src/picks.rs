@@ -83,6 +83,8 @@ struct Change<'c> {
 /// What a change does.
 #[derive(Default)]
 struct Found {
+    /// Why every test runs, where the change as a whole says so.
+    all: Option<String>,
     /// The pieces that it changes or takes away.
     changed: BTreeSet<u32>,
     /// The tests that it takes away.
@@ -91,23 +93,23 @@ struct Found {
     added: Vec<Vec<BTreeSet<u32>>>,
     /// The tests that it adds.
     new: BTreeSet<Test>,
+    /// The tests that were not compiled where the index was made, by their packages.
+    left_out: BTreeMap<String, BTreeSet<Test>>,
     /// The packages all of whose tests run, each with why.
     whole: BTreeMap<String, String>,
 }
 
 impl Tests {
     /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by
-    /// `record`, what each of them ran there, where there is one; none without a list of the code.
+    /// `record`, what each of them ran there, where there is one.
     pub(crate) fn picked(
         &self,
         clone: &Path,
         tree: &Sha,
         record: Option<&Record>,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Affected>, RunError> {
-        let Some(links) = &self.links else {
-            return Ok(None);
-        };
+    ) -> Result<Affected, RunError> {
+        let links = &self.links;
         let [files, now] = [&self.commit, tree].map(|commit| Files {
             clone,
             commit,
@@ -146,7 +148,7 @@ impl Tests {
         };
         if let Some(why) = why {
             affected.picked = Picked::All(why);
-            return Ok(Some(affected));
+            return Ok(affected);
         }
         let mut change = Change {
             links,
@@ -161,9 +163,32 @@ impl Tests {
             own.push((number, piece));
         }
         change.take(&differing);
-        affected.all = affected.all + change.found.new.len() - change.found.gone.len();
+        let files: BTreeSet<&str> = self
+            .left_out
+            .iter()
+            .map(|(file, _)| file.as_str())
+            .collect();
+        let left_out = change.left_out(&self.left_out, &now.texts(files)?);
+        for (place, test) in &left_out {
+            let home = links.home_of(&place.0);
+            let of = home.map(|(_, package)| package.to_owned());
+            let own = change.found.left_out.entry(of.unwrap_or_default());
+            own.or_default().insert(test.clone());
+        }
+        let known = affected.all - change.found.gone.len();
+        let mut new = change.found.new.clone();
         affected.picked = change.found.picked(links, record);
-        Ok(Some(affected))
+        if let Picked::Some { tests, .. } = &affected.picked {
+            let runs = left_out
+                .into_iter()
+                .filter(|(_, test)| tests.contains(test));
+            for (place, test) in runs {
+                affected.left_out.retain(|one| one != place);
+                new.insert(test);
+            }
+        }
+        affected.all = known + new.len();
+        Ok(affected)
     }
 }
 
@@ -581,9 +606,30 @@ impl<'c> Change<'c> {
                 self.links.pieces.iter().any(|piece| piece.last() == last)
             };
             if turned && was.iter().any(|one| one.public && !is_ours(one)) {
-                self.whole(file, &format!("`{name}` in `{file}` comes from elsewhere"));
+                // Who uses it reaches a piece of others, and none of this package.
+                let why = format!("`{name}` in `{file}` comes from elsewhere");
+                self.found.all.get_or_insert(why);
             }
         }
+    }
+
+    /// Those of the tests `left_out`, each by its file and name, that stand in `texts`.
+    fn left_out<'l>(
+        &self,
+        left_out: &'l BTreeSet<(String, String)>,
+        texts: &Texts,
+    ) -> Vec<(&'l (String, String), Test)> {
+        let parts = texts
+            .iter()
+            .filter_map(|(file, text)| Some((file, Parts::of(text)?)));
+        let parts: BTreeMap<&String, Parts> = parts.collect();
+        let mut found = Vec::new();
+        for place @ (file, name) in left_out {
+            let tests = parts.get(file).into_iter().flat_map(Parts::tests);
+            let named = tests.filter(|key| key.name == *name);
+            found.extend(named.filter_map(|key| Some((place, self.test(file, key)?))));
+        }
+        found
     }
 
     /// The test `key` of `file`, as nextest names it.
@@ -643,6 +689,9 @@ impl Segments for str {
 
 impl Found {
     fn picked(self, links: &Links, record: Option<&Record>) -> Picked {
+        if let Some(why) = self.all {
+            return Picked::All(why);
+        }
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {
             let using = of.iter().filter(|(_, used)| used.contains(package));
@@ -666,6 +715,9 @@ impl Found {
         let ran = record.map(|record| record.among(links));
         let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;
+        let left_out = self.left_out.into_iter();
+        let left_out = left_out.filter(|(package, _)| above.contains(package));
+        tests.extend(left_out.flat_map(|(_, own)| own));
         for (number, piece) in links.numbered() {
             let Some(program) = &piece.test else {
                 continue;

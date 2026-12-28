@@ -228,7 +228,7 @@ impl<G: GitHub> Crowd<G> {
                  \"<why>\"`. \
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
-            let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
+            let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip, told.carried()));
             let text = NoPlace { start, ahead, rest };
             let finished = ask.tip.as_ref().is_some_and(|tip| finished(&tip));
             (Some((text, finished)), rows)
@@ -252,9 +252,12 @@ impl<G: GitHub> Crowd<G> {
         };
         Ok(match refused {
             None if ask.unbuilt => {
+                let told = self.standings.told();
                 let finished = self.staff.read(|index, roster| {
                     let look = Look::of((index, roster), &self.board, &open);
-                    ask.own.as_ref().is_none_or(|own| look.finished(own, tip))
+                    ask.own
+                        .as_ref()
+                        .is_none_or(|own| look.finished(own, tip, told.carried()))
                 })?;
                 if !finished {
                     return Ok(Some(format!(

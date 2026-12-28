@@ -27,6 +27,7 @@ use co_core::{
     IfThere as _,
     PrState,
     Sha,
+    System,
     Verdict,
 };
 use co_fixtures::{
@@ -63,6 +64,7 @@ use co_github::{
     Source,
     TellsCompares,
 };
+use co_sys::Used;
 use tempfile::TempDir;
 
 use crate::repo;
@@ -734,6 +736,22 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
 
+/// A commit that the copy lacks is looked for once before it is fetched: the common commit, each of the two, the size of the
+/// copy and the fetch, then the common commit, the sizes and the change. Break: look for it again where nobody fetched
+/// meanwhile, and three programs more start for each push.
+#[test]
+fn a_commit_that_is_lacking_is_looked_for_once_before_its_fetch() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let first = copies.compare(&name, (&before, &between));
+    first.expect("git tells it");
+    let (programs, second) = started(|| copies.compare(&name, (&between, &after)));
+    second.expect("it is fetched");
+    assert_eq!(programs, 9);
+}
+
 /// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is
 /// fetched for it.
 ///
@@ -1005,6 +1023,107 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
     assert_eq!(read().expect("it is kept"), (first, false));
 }
 
+impl Shelf {
+    /// The files of the kept compares.
+    fn filed(&self) -> Vec<PathBuf> {
+        let made_by = fs::read_dir(self.copy().join("told")).expect("a folder");
+        let made_by: Vec<_> = made_by.map(|one| one.expect("an entry").path()).collect();
+        let [folder] = made_by.as_slice() else {
+            panic!("one folder: {made_by:?}")
+        };
+        let files = fs::read_dir(folder).expect("a folder");
+        files.map(|one| one.expect("an entry").path()).collect()
+    }
+}
+
+/// How many programs `ask` starts, with what it answers.
+fn started<T>(ask: impl FnOnce() -> T) -> (u64, T) {
+    System::tell_ended(Used::ended);
+    let before = Used::so_far().programs;
+    let answer = ask();
+    (Used::so_far().programs - before, answer)
+}
+
+/// A daemon that starts again reads what the last one compared: git is asked for its version alone. Who reads in the copy
+/// has git show that it holds the two. Breaks: keep the compares in memory alone; or take a file for the word that the
+/// copy holds the commits.
+#[test]
+fn a_new_start_compares_nothing_again() {
+    let shelf = Shelf::open();
+    let [before, _, after] = shelf.two_changes();
+    let first = shelf.compared(&before, &after).expect("git tells it");
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let again = || copies.compared(&name, (&before, &after));
+    let (programs, told) = started(again);
+    assert_eq!((programs, told.expect("it is kept")), (1, first));
+    assert_eq!(started(again).0, 0);
+    let reading = || copies.reading(&name, (&before, &after), |_, _, _| ());
+    let (programs, read) = started(reading);
+    read.expect("git tells it");
+    assert!(programs > 1, "git shows the commits");
+}
+
+/// A kept compare counts for the git and the pair it was made of alone, and only where it reads. Breaks: leave git's
+/// version out of the folder's name; leave the folders of others there; take a file that is cut for an answer; or don't
+/// compare the pair in it with the one asked for.
+#[test]
+fn a_kept_compare_of_something_else_is_made_again() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let name = repo(REPO);
+    let first = shelf.compared(&before, &after).expect("git tells it");
+    let made_again = |copies: Copies| {
+        let (programs, told) = started(|| copies.compared(&name, (&before, &after)));
+        assert_eq!(told.expect("git tells it"), first);
+        programs > 1
+    };
+    assert!(!made_again(shelf.copies()));
+
+    let [own] = shelf.filed().try_into().expect("one file");
+    let text = fs::read(&own).expect("it stands");
+    fs::write(&own, &text[..text.len() / 2]).expect("it is cut");
+    assert!(made_again(shelf.copies()));
+
+    shelf.compared(&before, &between).expect("git tells it");
+    let other = shelf.filed().into_iter().find(|file| *file != own);
+    fs::copy(other.expect("the other pair"), &own).expect("it is written");
+    assert!(made_again(shelf.copies()));
+
+    let newer = shelf.root.path().join("newer-git");
+    fs::write(&newer, "#!/bin/sh\necho git version 99\n").expect("a program");
+    fs::set_permissions(&newer, Permissions::from_mode(0o755)).expect("it runs");
+    assert!(made_again(shelf.copies().filed_by(&newer)));
+    assert_eq!(shelf.filed().len(), 1);
+}
+
+/// The kept compares of a copy hold so many bytes at most, and the one asked for longest ago goes. Breaks: count nothing;
+/// or let the one written first go, though it was asked for again.
+#[test]
+fn the_compares_on_disk_hold_so_many_bytes_at_most() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let name = repo(REPO);
+    let copies = || shelf.copies().filing(5000);
+    for pair in [(&before, &between), (&between, &after)] {
+        copies().compared(&name, pair).expect("git tells it");
+    }
+    let bytes = |file: &PathBuf| fs::metadata(file).expect("it stands").len();
+    let held = shelf.filed();
+    let (one, both) = (bytes(&held[0]), held.iter().map(bytes).sum::<u64>());
+    let copies = || shelf.copies().filing(both + one / 2);
+    copies()
+        .compared(&name, (&before, &between))
+        .expect("it is kept");
+    copies()
+        .compared(&name, (&before, &after))
+        .expect("git tells it");
+    let kept = |pair| started(|| copies().compared(&name, pair)).0 == 1;
+    assert_eq!(shelf.filed().len(), 2);
+    assert!(kept((&before, &between)));
+    assert!(kept((&before, &after)));
+}
+
 /// A list asked without its lines is kept too, and never told as a compare with them. Break: keep both in one place.
 #[test]
 fn a_list_that_is_kept_is_no_compare() {
@@ -1087,8 +1206,8 @@ impl Shelf {
 }
 
 /// A change of a file's kind calls its reviewers again. Break: name each change of kind alike, and the file that was approved
-/// as one kind and stands as another is in no step; or count one whose kind first changes later as new, and the paths that
-/// call a reviewer back for what it read miss it.
+/// as one kind and stands as another is in no step; or count `later`, which the request leaves alone until then, as one
+/// that it changed before.
 #[test]
 fn a_file_approved_as_one_kind_is_read_again_as_another() {
     use Stands::{
@@ -1137,7 +1256,7 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
         );
         assert_eq!(
             brought(&head),
-            (names(&["later", "run"]), names(&["beside.txt"])),
+            (names(&["run"]), names(&["beside.txt", "later"])),
             "{approved:?}, then {now:?}"
         );
     }

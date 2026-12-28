@@ -12,16 +12,19 @@ use co_core::{
     Orbit,
     Paused,
     PrLinked,
+    PrOutside,
     PrSettled,
     PrState,
     Refusal,
     Resumed,
     RowMoved,
     RunOver,
+    StaffLimits,
 };
 use co_fixtures::{
     orders::Orders as _,
     pr,
+    settings::settings,
     tasks::{
         pull,
         session,
@@ -32,7 +35,13 @@ use co_messages::messages::{
     record::Wake,
     room::Part,
 };
-use co_store::task::Step;
+use co_store::{
+    roster::{
+        Change,
+        Except,
+    },
+    task::Step,
+};
 use co_watch::{
     duty::{
         Duty as _,
@@ -171,6 +180,7 @@ impl Desk {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(&self.staff),
+            settings: settings(StaffLimits::default()),
             room: Arc::clone(&self.room),
             offers,
         }
@@ -507,7 +517,8 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
     assert_eq!(texts, order);
 }
 
-/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
+/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told; or take a row for
+/// open that is dropped with a note behind it.
 #[test]
 fn a_task_without_an_open_row_is_told_to_its_lead_once() {
     let desk = Desk::waits(&["| Old | dry-developer | | open |"]);
@@ -523,11 +534,11 @@ fn a_task_without_an_open_row_is_told_to_its_lead_once() {
         .collect::<Vec<_>>()
     };
     assert_eq!(told(), [""; 0]);
-    for name in ["Old", "New"] {
+    for (name, ended) in [("Old", "done"), ("New", "dropped (it moved)")] {
         desk.after(&[&format!("| {name} | dry-developer | | open |")]);
         assert_eq!(told(), [""; 0], "{name} is open");
-        desk.after(&[&format!("| {name} | dry-developer | | done |")]);
-        assert_eq!(told(), [LEAD], "{name} is done");
+        desk.after(&[&format!("| {name} | dry-developer | | {ended} |")]);
+        assert_eq!(told(), [LEAD], "{name} is {ended}");
         assert_eq!(told(), [""; 0], "a later pass");
     }
 }
@@ -576,6 +587,59 @@ fn a_row_that_comes_free_while_its_takers_work_is_offered_to_nobody() {
         Passed::Told(Vec::new())
     );
     assert_eq!(desk.heard(), []);
+}
+
+/// Breaks: keep the review of a request from outside from its takers, or from the managers what holds it, until a stop
+/// ends that lets it go on; or tell of the review of one of ours meanwhile.
+#[test]
+fn a_stop_that_excepts_a_row_keeps_no_review_of_a_request_from_outside() {
+    let (ours, theirs) = (pr!(41), pr!(42));
+    let plan = |mark: &str, state: &str| {
+        let review = |name: &str, url: &str, after: &str, state: &str| {
+            format!(
+                "| {name}: {url} | free (developer) | none, a review | {after} | {state} | 1 |\n"
+            )
+        };
+        format!(
+            "| task | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
+             | Mark | dry-developer | a.rs | | {mark} | 1 |\n{}{}{}{}",
+            review("Ours", ours, "Mark", "waiting"),
+            review("Theirs", theirs, "Mark", "waiting"),
+            review("Wet", ours, "", state),
+            review("Damp", theirs, "", state),
+        )
+    };
+    let desk = Desk::waits(&[]);
+    let writes = |text: String| {
+        fs::write(desk.store.root().join(TASK).join("plan.md"), text).unwrap();
+    };
+    writes(plan("open", "open"));
+    let outside = PrOutside {
+        url: pull(theirs),
+        author: "grace".to_owned(),
+    };
+    desk.tasks
+        .append(TASK, &session(MANAGER), outside.into(), None)
+        .unwrap();
+    desk.heard();
+    let held = Change::Held {
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        entry: "stop".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::from([format!("{TASK}/Door")]),
+    };
+    desk.roster(held, "held");
+    writes(plan("done", "held (the paint dries)"));
+    let heard = desk.heard();
+    let hears = |what: &str| {
+        heard
+            .iter()
+            .filter(|(_, _, text)| text.contains(what))
+            .count()
+    };
+    assert_eq!(hears("T-0001 Theirs is free"), 1, "{heard:?}");
+    assert_eq!(hears("`Damp` is held (the paint dries)"), 1, "{heard:?}");
+    assert_eq!(hears("Ours") + hears("Wet"), 0, "{heard:?}");
 }
 
 /// Break: follow no change of the store, and a row that comes free is offered an hour later.

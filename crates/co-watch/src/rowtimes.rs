@@ -75,18 +75,18 @@ impl RowTimes {
         for (task, ended) in ended {
             let plan = store.plan(&task.id)?.rows();
             for row in ended {
-                let own = ran.iter().filter(|one| one.is_of(task, row.row));
+                let written = plan.iter().find(|one| one.id() == row.row);
+                let own = ran.iter().filter(|one| one.waited_for(task, row.row));
                 let beside = Beside {
                     turns: own.filter_map(|one| one.turn(row.merged)).collect(),
-                    held: roster.held_times(&task.id, row.row),
+                    held: written
+                        .map(|written| roster.held_times(task, written))
+                        .unwrap_or_default(),
                     helped: helped.beside(task, row.row),
                     ..Beside::default()
                 };
                 let clock = task.clock(row.row, &(row.took..row.merged), &beside);
-                let points = plan
-                    .iter()
-                    .find(|one| one.id() == row.row)
-                    .and_then(|one| one.points);
+                let points = written.and_then(|one| one.points);
                 rows.entry(points).or_default().push(Took {
                     clock,
                     after: row.at.duration_since(row.merged).max(SignedDuration::ZERO),

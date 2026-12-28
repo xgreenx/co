@@ -194,7 +194,7 @@ impl World {
     fn tested(&self, commit: &str) -> Outcome {
         self.kept(&format!(
             r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[["src/mac.rs","it_wakes"]],
-                "lacks":[],"links":{{"packages":{{"":"station"}},"pieces":[
+                "lacks":[],"scripts":{{}},"links":{{"packages":{{"":"station"}},"pieces":[
                 {{"package":"station","name":"station main().","file":"src/main.rs","first":1,"last":1,"test":null,
                   "for_tests":false,"uses":[],"by_trait":[],"stands_for":null,"reads":[]}},
                 {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,

@@ -89,6 +89,7 @@ use co_store::{
         TellsQuestions,
     },
     roster::{
+        Absent,
         DirectoryError,
         Member,
         Roster,
@@ -601,6 +602,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(left) => Err(left.refusal().into()),
             None => Ok(roster),
         }
+    }
+
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    pub fn gone(&self) -> Result<Absent, CompanyError> {
+        Ok(self.staff()?.gone(&self.build.limits()?))
     }
 
     /// This session as `task` knows it: without its conversation where that joined the task as a member that has left

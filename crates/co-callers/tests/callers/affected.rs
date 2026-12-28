@@ -2,6 +2,7 @@
 
 use co_callers::{
     Affected,
+    Index,
     Picked,
     RECORD,
     RanFunction,
@@ -14,12 +15,20 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
+use flate2::{
+    Compression,
+    write::GzEncoder,
+};
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
+    fs::{
+        self,
+        File,
+    },
+    io::Write as _,
 };
 use tempfile::TempDir;
 
@@ -381,7 +390,7 @@ struct Base {
     program: Program,
     commit: Sha,
     shelf: Shelf,
-    _state: TempDir,
+    state: TempDir,
 }
 
 impl Base {
@@ -395,7 +404,7 @@ impl Base {
             program,
             commit: index.commit().clone(),
             shelf,
-            _state: state,
+            state,
         })
     }
 
@@ -461,7 +470,12 @@ impl Base {
             };
             record.tests.insert(test, ran);
         }
-        Ok(self.shelf.keep_record(&record)?)
+        let folder = self.state.path().join("indexes/a/shop");
+        let file = File::create(folder.join(format!("{}.ran.gz", self.commit)))?;
+        let mut packed = GzEncoder::new(file, Compression::fast());
+        serde_json::to_writer(&mut packed, &record)?;
+        packed.finish()?;
+        Ok(())
     }
 
     /// The names of the tests that `change` picks, none for a whole package.
@@ -580,6 +594,11 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         Change("Cargo.toml", "\"3\"\n", profile),
         Change("yard/Cargo.toml", "loud = \"1.0.0\"", tall),
         Change(".config/nextest.toml", "", "[profile.default]\n"),
+        Change(
+            ".cargo/config.toml",
+            "\"vendor\"\n",
+            "\"vendor\"\n[net]\nretry = 1\n",
+        ),
         Change("more/Cargo.toml", "", "[package]\nname = \"more\"\n"),
     ];
     for change in of_all {
@@ -604,6 +623,90 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     assert!(of_no_build.is_empty(), "{of_no_build:?}");
     let of_a_text = base.picked(&Change("README.md", "A kit", "One kit"))?;
     assert!(of_a_text.is_empty(), "{of_a_text:?}");
+    Ok(())
+}
+
+/// Breaks: pick by a list that is not whole.
+#[test]
+fn a_list_that_lacks_something_picks_every_test() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let commit = &base.commit;
+    let index = |lacks: &str| {
+        Index::read(
+            format!(
+                r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[{lacks}],"scripts":{{}},
+                    "links":{{"packages":{{}},"pieces":[]}}}}}}"#
+            )
+            .as_bytes(),
+        )
+    };
+    let change = Change("README.md", "A kit", "One kit");
+    base.shelf.keep(&index("")?, None)?;
+    let whole = base.affected(&change)?;
+    assert!(matches!(&whole.picked, Picked::Some { tests, .. } if tests.is_empty()));
+    base.shelf
+        .keep(&index("\"`yard` does not compile\"")?, None)?;
+    let found = base.affected_by(&whole.head)?;
+    assert!(
+        matches!(&found.picked, Picked::All(why) if why.contains("`yard` does not compile")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave out the package whose tests alone use the one that differs, or take in those that use that package; or
+/// leave out who reaches another's code by a public name that means something else now.
+#[test]
+fn a_whole_package_takes_those_along_whose_tests_use_it() -> Outcome {
+    let package = |name: &str, uses: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{uses}"
+        )
+    };
+    let [kit, yard, town] = [
+        package("kit", ""),
+        package("yard", "[dev-dependencies]\nkit = { path = \"../kit\" }\n"),
+        package("town", "[dependencies]\nyard = { path = \"../yard\" }\n"),
+    ];
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"yard\", \"town\"]\nresolver = \"3\"\n",
+        ),
+        ("kit/Cargo.toml", &kit),
+        (
+            KIT_LIB,
+            "pub use std::cmp::min as chosen;\n\npub fn alone() -> u8 {\n    1\n}\n",
+        ),
+        (KIT_KIT, "#[test]\nfn a_kit_stands() {}\n"),
+        ("yard/Cargo.toml", &yard),
+        ("yard/src/lib.rs", "pub fn stands() {}\n"),
+        (
+            "yard/tests/yard.rs",
+            "#[test]\nfn a_yard_has_a_kit() {\n    assert!(kit::alone() > 0);\n}\n",
+        ),
+        ("town/Cargo.toml", &town),
+        (
+            "town/tests/town.rs",
+            "#[test]\nfn a_town_has_a_yard() {\n    yard::stands();\n}\n",
+        ),
+        (
+            "town/src/lib.rs",
+            "pub fn stands() {\n    yard::stands();\n}\n",
+        ),
+    ])?;
+    let described = kit.replace("\"2024\"\n", "\"2024\"\ndescription = \"A kit\"\n");
+    let of_kit = base.affected(&Change("kit/Cargo.toml", &kit, &described))?;
+    let Picked::Some { tests, .. } = &of_kit.picked else {
+        return Err(format!("{of_kit:?}").into());
+    };
+    let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    assert_eq!(names, ["a_kit_stands", "a_yard_has_a_kit"]);
+    let of_a_name = base.affected(&Change(KIT_LIB, "cmp::min", "cmp::max"))?;
+    assert!(
+        matches!(&of_a_name.picked, Picked::All(why) if why.contains("`chosen` in `kit/src/lib.rs`")),
+        "{of_a_name:?}"
+    );
     Ok(())
 }
 
@@ -762,7 +865,8 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take code that the compiler left out where the index was made for code that no test runs.
+/// Breaks: take code that the compiler left out where the index was made for code that no test runs; or leave a test that it
+/// left out from those of its package, and say so neither there nor elsewhere.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
@@ -780,13 +884,18 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let Picked::Some { tests, whole } = &found.picked else {
         return Err(format!("{found:?}").into());
     };
-    assert_eq!((tests.len(), whole.len()), (22, 1), "{found:?}");
+    assert_eq!((tests.len(), whole.len()), (23, 1), "{found:?}");
     assert!(
         whole.iter().all(|why| why.contains("`elsewhere`")),
         "{whole:?}"
     );
-    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     let named = |one: &Test| one.name == "it_runs_elsewhere";
+    assert!(tests.iter().any(named), "{found:?}");
+    assert_eq!((found.all, found.left_out.len()), (23, 0), "{found:?}");
+    let other = base.affected(&Change(KIT_LIB, "drop(7)", "drop(27)"))?;
+    let place = (KIT_LIB.to_owned(), "it_runs_elsewhere".to_owned());
+    assert_eq!((other.all, other.left_out), (22, vec![place]));
+    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     assert!(
         matches!(&itself.picked, Picked::Some { tests, .. } if tests.iter().any(named)),
         "{itself:?}"
@@ -794,7 +903,8 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out what new code changes for the code that stood there; or count what no test can meet yet.
+/// Breaks: leave out what new code changes for the code that stood there; or count what no test can meet yet, such as an
+/// implementation of whose two types it reaches one.
 #[test]
 fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -822,6 +932,14 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
             vec![],
         ),
         ("pub fn new() -> u8 {\n    9\n}\n", vec![]),
+        (
+            "impl From<Size> for Fake {\n    fn from(_: Size) -> Fake {\n        Fake\n    }\n}\n",
+            vec![],
+        ),
+        (
+            "impl From<Turned> for Never {\n    fn from(_: Turned) -> Never {\n        Never\n    }\n}\n",
+            vec!["an_error_is_turned"],
+        ),
     ] {
         let found = base.picked(&Change(KIT_LIB, before, &format!("{new}\n{before}")))?;
         assert_eq!(found, tests, "{new}");
@@ -832,8 +950,46 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a text on a stack that its nesting outgrows, whatever that is made of, and the process ends; or one so long
+/// that no stack fits it.
+#[test]
+fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let before = "pub fn writes";
+    for (opens, inside, closes, deep, is_read) in [
+        ("(1>", "1", ")", 3_000, true),
+        ("match a { _ => ", "1", " }", 3_000, true),
+        ("!", "true", "", 3_000, true),
+        ("return ", "1", "", 3_000, true),
+        ("|| ", "1", "", 3_000, true),
+        ("a = ", "1", "", 3_000, true),
+        ("1 + ", "1", "", 3_000, true),
+        ("", "a", ".b()", 3_000, true),
+        ("if a {} else ", "{}", "", 3_000, true),
+        ("[", "1", "]", 3_000, true),
+        ("(1>", "1", ")", 60_000, false),
+        ("match a { _ => ", "1", " }", 50_000, false),
+        ("!", "true", "", 200_000, false),
+    ] {
+        let [opens, closes] = [opens, closes].map(|one| one.repeat(deep));
+        let new = format!("fn new() {{\n    {opens}{inside}{closes};\n}}\n\n{before}");
+        let found = base.affected(&Change(KIT_LIB, before, &new))?;
+        let Picked::Some { tests, whole } = found.picked else {
+            return Err(format!("every test, by {deep} times {opens:.20}").into());
+        };
+        let told = (tests.is_empty(), whole.is_empty());
+        assert_eq!(
+            told,
+            (is_read, is_read),
+            "{deep} times {opens:.20}{closes:.20}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
-/// index of the change; or let go of the lists that open requests need, a stranger's among them.
+/// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
+/// lists that open requests need, a stranger's among them.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -868,6 +1024,22 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     shelf.keep_only(&BTreeSet::new(), &[(7, head)].into())?;
     let told = picked(&theirs)?.ok_or("no list for a stranger's")?;
     assert_eq!(told.since, *first.commit());
+
+    shelf.keep(&program.index_of(&base)?, None)?;
+    let nearer = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(nearer.since, base, "both have one");
+
+    let record = format!(
+        r#"{{"version":{RECORD},"commit":"{}","functions":[],"tests":{{}},"skipped":[]}}"#,
+        first.commit()
+    );
+    let kept = state.path().join("indexes/a/shop");
+    let file = File::create(kept.join(format!("{}.ran.gz", first.commit())))?;
+    let mut packed = GzEncoder::new(file, Compression::fast());
+    packed.write_all(record.as_bytes())?;
+    packed.finish()?;
+    let recorded = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(recorded.since, *first.commit(), "it alone has a record");
     Ok(())
 }
 

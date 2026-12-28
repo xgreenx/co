@@ -49,6 +49,7 @@ use co_store::{
         TellsQuestions as _,
     },
     roster::{
+        Absent,
         EndedHold,
         Hold,
         Roster,
@@ -475,9 +476,9 @@ impl<O: Owner> StillNeeded<O> {
     }
 
     /// Whom the ask about `task` goes to, and what it says.
-    fn ask(task: &Task, roster: &Roster, last: Timestamp) -> (String, String) {
+    fn ask(task: &Task, gone: &Absent, last: Timestamp) -> (String, String) {
         let id = &task.id;
-        let lead = task.standing_lead(roster).unwrap_or(MANAGER).to_owned();
+        let lead = task.lead(gone).unwrap_or(MANAGER).to_owned();
         let text = format!(
             "Is {id} still needed? Nothing moved it since {}.\n- It is: `co task needed {id} --because \"<{OWNER}'s words, or \
              the open row that asks for it>\"`.\n- You can't say: `co task needed {id} --unsure`, and {OWNER} is asked.\n- It \
@@ -553,6 +554,7 @@ impl<O: Owner> Duty for StillNeeded<O> {
     ) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
         let roster = self.store.roster()?;
+        let gone = roster.gone(&self.settings.now().limits);
         let stops = Stops::from(&*roster);
         let listed: BTreeSet<String> = self.sends.room.read(|mailroom| {
             let details = mailroom
@@ -612,7 +614,7 @@ impl<O: Owner> Duty for StillNeeded<O> {
                     unsure,
                 });
             } else if !told.asked.contains_key(&task.id) {
-                let (lead, text) = Self::ask(task, &roster, last);
+                let (lead, text) = Self::ask(task, &gone, last);
                 tells.push(Tell::owed(lead, &text, Wake::Now));
                 told.asked.insert(task.id.clone(), Asked { at: now, text });
             }

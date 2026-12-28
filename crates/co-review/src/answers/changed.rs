@@ -259,7 +259,8 @@ impl Company<'_, Store> {
         };
         let plan = self.store.plan(at.task_id)?;
         // The lead hears it anyway.
-        let judge = Some(task.points_role(at.pr)).filter(|role| *role != TEAM_LEAD);
+        let judge = Some(task.points_role(at.pr, &self.gone()?))
+            .filter(|role| *role != TEAM_LEAD);
         let judge: Vec<Whom> = judge
             .map(|role| Whom::Role(role.to_owned()))
             .into_iter()

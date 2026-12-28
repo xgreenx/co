@@ -107,6 +107,7 @@ use co_github::{
 use co_messages::members::KeptStaff;
 use co_store::{
     index::Index,
+    roster::Absent,
     settings::Settings,
     store::ReadStore,
     task::Task,
@@ -624,7 +625,7 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// The members who were fired or are off.
-    fn gone(&self) -> Result<BTreeSet<String>, Untold> {
+    fn gone(&self) -> Result<Absent, Untold> {
         self.reads
             .staff
             .read(|_, roster| roster.gone(&self.reads.settings.now().limits))

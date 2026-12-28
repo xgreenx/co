@@ -72,7 +72,7 @@ impl<'t> Taken<'t> {
 
     /// The same as of its last turn before `until`.
     pub(crate) fn turned(&self, row: &Row, rests: Rests<'_>, until: Timestamp) -> Turned {
-        let held = rests.roster.held_times(&self.task.id, row.id());
+        let held = rests.roster.held_times(self.task, row);
         let since = self.take.at.into()..until;
         let helped = rests.helped.beside(self.task, row.id());
         let RunTimes { turns, tests } = rests.runs.times(self.task, row.id(), until);

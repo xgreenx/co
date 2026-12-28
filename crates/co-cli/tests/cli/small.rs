@@ -523,6 +523,7 @@ pub(crate) fn github(
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     };
     github.merge_state.insert(pr.to_owned(), state);

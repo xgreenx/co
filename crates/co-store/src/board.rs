@@ -25,6 +25,10 @@ use co_core::{
         Serves,
     },
 };
+use co_github::{
+    AsTold,
+    Carried,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -55,7 +59,6 @@ use crate::{
         StoreError,
     },
     task::{
-        NoCarry,
         Round,
         Seat,
         Seated,
@@ -99,6 +102,9 @@ pub struct Printed(pub String);
 /// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
 pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send + Sync;
 
+/// Which verdicts of earlier commits count, as GitHub last told whoever keeps it.
+pub type TellsCarried = dyn Fn() -> Arc<dyn AsRef<Carried>> + Send + Sync;
+
 /// The daemon's answer to [`BoardRoute`], from its store as it stands at each ask.
 pub struct Boards {
     /// The store.
@@ -111,22 +117,28 @@ pub struct Boards {
     pub decisions: Box<DecisionCounts>,
     /// The questions asked in the tasks.
     pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// Which verdicts of earlier commits count.
+    pub carried: Box<TellsCarried>,
 }
 
 impl Boards {
     /// `co task list` in `form`.
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
+        let told = (self.carried)();
+        let carried = (*told).as_ref();
         Ok(Printed(match form {
             Form::Json => {
-                Board::asked(&self.store, &self.settings.now().limits, |tasks| {
+                let limits = &self.settings.now().limits;
+                Board::asked(&self.store, limits, carried, |tasks| {
                     self.questions.of(tasks)
                 })?
                 .with_decisions(&decisions)
                 .to_json()?
             }
             Form::Table => {
-                Table::of(&self.store, &self.publish_logs, &decisions)?.to_string()
+                Table::of(&self.store, &self.publish_logs, &decisions, carried)?
+                    .to_string()
             }
         }))
     }
@@ -242,7 +254,7 @@ pub struct Listed {
 
 impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
-    pub fn of(task: &Task, standing: &Seating) -> Listed {
+    pub fn of(task: &Task, standing: &Seating, carried: &Carried) -> Listed {
         let place = task.place();
         let member = |(session, role): (&String, &String)| Member {
             session: session.clone(),
@@ -256,7 +268,7 @@ impl Listed {
                 .map(|(claude, _)| claude.clone())
                 .collect(),
         };
-        let mut carry = NoCarry;
+        let mut carry = AsTold(carried);
         let mut turns = task.turns(&mut carry);
         let prs = task
             .prs
@@ -353,15 +365,18 @@ impl Lineup {
 
 impl Board {
     /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes. Its
-    /// open blockers are those of the tasks' own logs.
+    /// open blockers are those of the tasks' own logs, and a verdict counts at its own commit alone.
     pub fn of(store: &ReadStore, limits: &StaffLimits) -> Result<Board, BoardError> {
-        Board::asked(store, limits, |_| Ok(TaskQuestions::default()))
+        Board::asked(store, limits, &Carried::default(), |_| {
+            Ok(TaskQuestions::default())
+        })
     }
 
     /// The board as [`Board::of`] reads it, with the `questions` that hold a task's moves among its blockers.
     fn asked(
         store: &ReadStore,
         limits: &StaffLimits,
+        carried: &Carried,
         questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
     ) -> Result<Board, BoardError> {
         let standing = store.roster()?.seating(limits);
@@ -374,7 +389,7 @@ impl Board {
         let questions = questions(&ids)?;
         let listed = lineup.tasks.iter().map(|task| Listed {
             blockers: OpenBlocker::all(task, &questions),
-            ..Listed::of(task, &standing)
+            ..Listed::of(task, &standing, carried)
         });
         Ok(Board {
             tasks: listed.collect(),
@@ -422,6 +437,7 @@ impl Table {
         store: &ReadStore,
         publish_logs: &Logs,
         decisions: &BTreeMap<String, usize>,
+        carried: &Carried,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
         let mut table = String::new();
@@ -444,7 +460,7 @@ impl Table {
                     task.id
                 );
             }
-            table.extend(Table::prs(task));
+            table.extend(Table::prs(task, carried));
         }
         for (task, error) in &lineup.broken {
             table += &format!("{task}  unreadable     {error}\n");
@@ -462,8 +478,8 @@ impl Table {
     }
 
     /// A line for each PR of `task`: merged or closed, else whose move it waits on.
-    fn prs(task: &Task) -> Vec<String> {
-        let mut carry = NoCarry;
+    fn prs(task: &Task, carried: &Carried) -> Vec<String> {
+        let mut carry = AsTold(carried);
         let mut turns = task.turns(&mut carry);
         let line = |name: &ChangeName| {
             let pr = task.shown_by(name)?;

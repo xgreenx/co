@@ -345,7 +345,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Step::Execution | Step::Knowledge
                 if !merged.is_empty()
                     && carrying.iter().all(|url| seen.settles(url))
-                    && write.plan(&task.id)?.open_rows().is_empty() =>
+                    && write.plan(&task.id)?.unfinished().is_empty() =>
             {
                 let next = if step == Step::Execution {
                     Step::Knowledge

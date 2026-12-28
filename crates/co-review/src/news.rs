@@ -220,11 +220,11 @@ impl Company<'_> {
         if !self.config.routing.news.serves(&member.name, &member.role) {
             return Ok(None);
         }
-        let roster = self.staff()?;
+        let gone = self.gone()?;
         let store = self.store.as_ref();
         let listing = store.tasks()?;
         let from = now.checked_sub(FRESH).unwrap_or(Timestamp::MIN);
-        let runs = |task: &&Task| match task.lead(&roster.fired) {
+        let runs = |task: &&Task| match task.lead(&gone) {
             Some(lead) => lead == member.session,
             None => member.role == MANAGER,
         };
