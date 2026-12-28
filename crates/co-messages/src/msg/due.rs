@@ -96,11 +96,12 @@ impl Ringing {
         })
     }
 
-    /// The unread messages of each member keyed by a session.
+    /// The unread messages of each member keyed by a session, but for one that only closed tasks name: nothing rings it.
     fn windows(mailroom: &Mailroom, directory: &Directory) -> Vec<Unread> {
         mailroom
             .unread()
             .into_iter()
+            .filter(|(key, _)| !directory.is_past(key))
             .filter_map(|(key, inbox)| {
                 let window = Window {
                     quiet: directory.quiet(key),

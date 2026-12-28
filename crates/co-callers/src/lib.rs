@@ -131,6 +131,7 @@ pub use reader::{
     Readers,
 };
 pub use scip::NotScip;
+pub use script::is_script;
 pub use sent::{
     Sent,
     SentError,

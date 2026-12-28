@@ -90,6 +90,10 @@ use co_review::{
         AskedAt,
         ToldAuthor,
     },
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     company::{
         Assignment,
         Company,
@@ -351,6 +355,7 @@ impl crate::Company<'_> {
             kind,
             no_deadline: false,
             merge: None,
+            about: None,
         })
     }
 
@@ -447,6 +452,7 @@ impl Post<'_, '_> {
                     notice: true,
                     ask: false,
                     files: Vec::new(),
+                    about: None,
                 };
                 ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             }
@@ -597,7 +603,12 @@ impl Post<'_, '_> {
                 false => self.tell(member, first, Kind::Notice),
             };
         }
-        let free = co.free_rows(standing)?;
+        // Nobody but the daemon knows what another member waits for, and it names that member its next piece itself.
+        let moves = match member == co.session.id {
+            true => ask::<MovesRoute>(self.place.daemon()?, &(), ANSWER)?,
+            false => Moves::default(),
+        };
+        let free = co.free_rows(standing, &moves)?;
         let text = format!("{first} {free}");
         match (member == co.session.id, free.0.is_empty()) {
             (true, _) => self.out.print(format_args!("{text}\n")),

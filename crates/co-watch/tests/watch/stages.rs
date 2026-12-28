@@ -1180,12 +1180,15 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
         row: row(),
         on: "a guest".to_owned(),
         seen: Some(SeenOnce::Event("the door opens".to_owned())),
+        shown: Vec::new(),
     }));
     let waits = "waits for: a guest, to be seen once this happened: the door opens";
     oven(Stage::Merged, "merged, last look", waits);
     says(Body::from(LookEnded {
         row: row(),
         found: Found::Fails("it stays cold".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     }));
     let cold = "that it does not work: it stays cold; is being written";
     oven(Stage::Working, "working", cold);

@@ -2,6 +2,7 @@
 
 mod acted;
 mod alerts;
+mod app_approvals;
 mod approved;
 mod authorless;
 mod callers_index;
@@ -34,6 +35,7 @@ mod lint_gaps;
 mod lints;
 mod lock_gaps;
 mod locked;
+mod look_tells;
 mod lost_entries;
 mod note_sources;
 mod offers;
@@ -199,6 +201,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.leadless(),
     },
     Timed {
+        names: &["app-approvals"],
+        start: |starting| starting.app_approvals(),
+    },
+    Timed {
         names: &["left-approvals"],
         start: |starting| starting.left_approvals(),
     },
@@ -209,6 +215,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["look-tells"],
+        start: |starting| starting.look_tells(),
     },
     Timed {
         names: &["guard-runs"],

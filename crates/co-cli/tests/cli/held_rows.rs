@@ -152,6 +152,8 @@ fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
     let ended = LookEnded {
         row: "Page".into(),
         found: Found::Fails("the list is empty\nand its head too".into()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     for body in [Body::from(opened), Body::from(ended)] {
         let by = session("local_manager");

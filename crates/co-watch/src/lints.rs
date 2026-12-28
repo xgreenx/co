@@ -31,6 +31,7 @@ use co_callers::{
     NOT_KNOWN,
     Shelf,
     ShelfError,
+    is_script,
 };
 use co_core::{
     Build,
@@ -159,7 +160,8 @@ impl fmt::Display for NotKnown<'_> {
         write!(
             f,
             "{file}:{line}: a loop calls {says} for each item, and it is not known whether that asks a network or a \
-             database; a `[[package]]` row in callers.toml says so"
+             database; a `[[{}]]` row in callers.toml says so",
+            if is_script(file) { "module" } else { "package" }
         )
     }
 }

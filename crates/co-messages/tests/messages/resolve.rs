@@ -1092,6 +1092,7 @@ impl Desk {
             kind: Kind::Ask,
             no_deadline: false,
             merge: None,
+            about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
             .expect("a send")
@@ -1106,6 +1107,7 @@ impl Desk {
             kind: Kind::Notice,
             no_deadline: false,
             merge: None,
+            about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), from, &outgoing)
             .expect("a notice")
@@ -1127,6 +1129,7 @@ impl Desk {
                 unnamed: None,
                 by_itself: None,
             }),
+            about: None,
         };
         Desk::ask::<SendRoute, _>(self.sending.clone(), LEAD, &line)
             .expect("a merge line")
@@ -1434,6 +1437,7 @@ fn re(item: MessageId, to: &str) -> Resolve {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     }
 }
 
@@ -1533,6 +1537,7 @@ fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
         notice,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
 
     let first = desk.send(LEAD, "me", "FYI: 754 merged");
@@ -1633,6 +1638,7 @@ fn a_park_returns_the_ask_at_its_awaited_answer_or_its_pr_s_settle() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     desk.resolved(OTHER, re);
     assert_eq!(desk.open(ME), [lead_s(waits, desk.at())]);
@@ -1758,6 +1764,7 @@ fn a_park_with_no_reason_for_a_time_or_until_an_answer_that_came_is_refused() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     desk.resolved(OTHER, re);
     let park = |until: Until, reason: &str| Resolve::Park {
@@ -1872,6 +1879,7 @@ fn a_park_until_an_ask_handed_on_returns_with_the_answer_to_its_hand() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     desk.resolved(LEAD, re);
     assert_eq!(
@@ -1898,6 +1906,7 @@ fn a_park_until_a_message_that_asks_no_answer_or_the_ask_itself_is_refused() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     let answer = desk.resolved(OTHER, re).id;
     let park = |answered: MessageId| Resolve::Park {
@@ -2097,6 +2106,7 @@ fn an_answer_to_no_open_ask_of_yours_goes_as_a_plain_message() {
         notice: true,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     let sent = match desk.resolve(OTHER, re) {
         Ok(Resolved::Plain(sent)) => sent,
@@ -2137,6 +2147,7 @@ fn the_same_answer_sent_again_is_the_first_one() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     let first = desk.resolved(ME, re());
     desk.wind(SignedDuration::from_secs(60));
@@ -2165,6 +2176,7 @@ fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read()
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     let thanks = desk.resolved(LEAD, thanks);
     assert_eq!(thanks.line, None, "it answers no merge line");
@@ -2204,6 +2216,7 @@ fn an_answer_that_asks_one_back_stays_open_for_its_reader() {
         notice: false,
         ask: true,
         files: Vec::new(),
+        about: None,
     };
     let first = desk.resolved(LEAD, back(ask)).id;
     assert_eq!(desk.open(LEAD), [], "it answers the ask");
@@ -2227,6 +2240,7 @@ fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
         kind: Kind::Question,
         no_deadline: false,
         merge: None,
+        about: None,
     };
     let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &question)
         .expect("a question");
@@ -2285,6 +2299,7 @@ fn to_lead(item: MessageId, both: bool) -> Resolve {
         notice: both,
         ask: both,
         files: Vec::new(),
+        about: None,
     }
 }
 
@@ -2491,6 +2506,7 @@ fn re_and_hand_read_the_staff_once() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     desk.resolved(ME, reply);
     assert_eq!(calls.load(Ordering::Relaxed), 1, "re reads staff once");

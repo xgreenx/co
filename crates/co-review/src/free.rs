@@ -26,6 +26,7 @@ use co_store::{
 use jiff::Timestamp;
 
 use crate::{
+    at_rest::Moves,
     company::{
         Company,
         CompanyError,
@@ -163,9 +164,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 
-    /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another
-    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
-    pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
+    /// The rows that `co take` gives `member` now, whose own rows `moves` goes on with, that wait for nothing and may be
+    /// offered: the free ones before those that name another member; of each, in the one order of
+    /// [`co_store::order::Orders::placed_all`].
+    pub fn free_rows(
+        &self,
+        member: &Member,
+        moves: &Moves,
+    ) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
@@ -177,7 +183,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let board = Board::of(self.crew(&roster), open, plan, &told)?
             .offering(needs)
             .told(self.stages.stages());
-        let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
+        let mut rows =
+            board.free(member, &limits, self.sharing(&roster, store.now()), moves);
         rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))
     }

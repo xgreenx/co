@@ -1,6 +1,7 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs,
     io,
@@ -56,6 +57,7 @@ use crate::{
         pull_request::{
             Approvals as _,
             OnPull,
+            UNMERGED,
         },
         release::OnRelease,
         workflow::OnRun,
@@ -137,6 +139,15 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         self.locks.join(name)
     }
 
+    /// The lock of the page of `act`.
+    fn lock_of(&self, act: &Act) -> Result<FileLock, ActError> {
+        match self.lock(&act.page()) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => Err(ActError::Stands("another act on it still runs".to_owned())),
+            Err(e) => Err(ActError::Stands(format!("its lock can't be had: {e}"))),
+        }
+    }
+
     /// The name of the lock that a run holds while it approves `pr` from the owner's account and merges it.
     fn approval(pr: &PullRequestRef) -> String {
         format!("approval {pr}")
@@ -152,17 +163,22 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             })
     }
 
+    /// The App signed in for `repo`.
+    fn login(&self, repo: &Repo) -> Result<AppLogin, ActError> {
+        Ok(AppLogin {
+            account: repo.owner().to_owned(),
+            token: self.token(repo)?,
+        })
+    }
+
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
     fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
         let Start { act, doer, before } = start;
         let app = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
-            Doer::Account(Account::App) => match self.token(act.repo()) {
-                Ok(token) => Some(AppLogin {
-                    account: act.repo().owner().to_owned(),
-                    token,
-                }),
+            Doer::Account(Account::App) => match self.login(act.repo()) {
+                Ok(login) => Some(login),
                 Err(why) => return Ended::Refused(why.to_string()),
             },
         };
@@ -322,18 +338,35 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {
         let on = OnPull::of(act).ok_or(ActError::NoStart)?;
-        let lock = match self.lock(&act.page()) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => {
-                return Err(ActError::Stands("another act on it still runs".to_owned()))
-            }
-            Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
-        };
+        let lock = self.lock_of(act)?;
         let sign = Sign {
             app: None,
             lock: lock.file().as_fd(),
         };
         on.withdraw(self.github, sign)
+    }
+
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.as_app(pr, head, |act, on, sign| {
+            let before = self.before(act, &Doer::Account(Account::App), false)?;
+            let ready = Ready {
+                before: &before,
+                text: None,
+            };
+            on.send(self.github, self.again, sign, ready)?;
+            Ok(())
+        })
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.as_app(pr, head, |_, on, sign| {
+            on.retract(self.github, approvals, sign)
+        })
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
@@ -360,7 +393,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 app: None,
                 lock: lock.file().as_fd(),
             };
-            pr.dismiss(self.github, *id, sign)?;
+            pr.dismiss(self.github, *id, UNMERGED, sign)?;
         }
         Ok(left.into_iter().map(|(_, head)| head).collect())
     }
@@ -380,6 +413,27 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
 }
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
+    /// Has the App do `does` about its approval of `head` of `pr`, while no other act on the page runs.
+    fn as_app<T>(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        does: impl FnOnce(&Act, OnPull<'_>, Sign<'_>) -> Result<T, ActError>,
+    ) -> Result<T, ActError> {
+        let act = Act::Approve {
+            pr: pr.clone(),
+            head: head.clone(),
+        };
+        let on = OnPull::of(&act).ok_or(ActError::NoStart)?;
+        let lock = self.lock_of(&act)?;
+        let app = self.login(&pr.repo)?;
+        let sign = Sign {
+            app: Some(&app),
+            lock: lock.file().as_fd(),
+        };
+        does(&act, on, sign)
+    }
+
     /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
     fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
         let one = slice::from_ref(pr);
