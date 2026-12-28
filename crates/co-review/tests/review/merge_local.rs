@@ -127,8 +127,8 @@ impl AsksBeforeMerge for Machine {
         Ok(self.settings.clone())
     }
 
-    fn lints(&self, _: &Path, _: (&Sha, &Sha), paths: &[&str]) -> Result<Files, Refusal> {
-        assert!(!paths.is_empty(), "nothing to read");
+    fn lints(&self, _: &Path, (base, head): (&Sha, &Sha)) -> Result<Files, Refusal> {
+        assert_ne!(base, head, "nothing to read");
         Ok(self.lints.clone())
     }
 }

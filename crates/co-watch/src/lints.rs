@@ -42,7 +42,10 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
-    github::pull_request::PullRequest,
+    github::pull_request::{
+        Compare,
+        PullRequest,
+    },
 };
 use co_lints::{
     Edited,
@@ -231,17 +234,13 @@ impl Linter {
         let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
-                let sides = compare.files.iter().map(|file| {
-                    let path = file.filename.as_str();
-                    (file.previous_filename.as_deref().unwrap_or(path), path)
-                });
-                let mut linted =
-                    Linter::read((&rules, &self.reader), clone, (start, head), sides)?;
-                let touched: BTreeSet<&str> = compare
-                    .files
-                    .iter()
-                    .map(|file| file.filename.as_str())
-                    .collect();
+                let mut linted = Linter::read(
+                    (&rules, &self.reader),
+                    clone,
+                    (start, head),
+                    compare.sides(),
+                )?;
+                let touched = compare.sides().map(|(_, path)| path).collect();
                 let asked = Asked {
                     clone,
                     base: start.clone(),
@@ -258,18 +257,18 @@ impl Linter {
             })?
     }
 
-    /// What the lints of `rules` say of the change of the files `paths` in `clone` from `start` to `head`, which no pull request
+    /// What the lints of `rules` say of the change in `clone` from the first of `sides` to the second, which no pull request
     /// shows: those that a compiler reads files for did not look.
     pub fn unshown(
         &self,
         rules: &LintRules,
         clone: &Path,
         sides: (&Sha, &Sha),
-        paths: &[&str],
     ) -> Result<Linted, LintError> {
-        let same = paths.iter().map(|path| (*path, *path));
-        let mut linted = Linter::read((rules, &self.reader), clone, sides, same)?;
-        let touched = paths.iter().copied().collect();
+        let compare = Compare::listed(clone, sides, &System::default())?;
+        let mut linted =
+            Linter::read((rules, &self.reader), clone, sides, compare.sides())?;
+        let touched = compare.sides().map(|(_, path)| path).collect();
         linted.miss_compiled(rules, &touched, &Gap::Tool(UNSHOWN.to_owned()));
         Ok(linted)
     }

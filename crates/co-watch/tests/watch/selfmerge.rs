@@ -1207,7 +1207,11 @@ fn a_line_is_judged_again_when_something_moved() {
     assert_eq!(judged(uncompared(), nothing, 9), 0);
     assert_eq!(judged(uncompared(), nothing, 10), 1, "no event tells it");
     assert_eq!(judged(Standing::Unread, nothing, 9), 0);
-    assert_eq!(judged(Standing::Unread, nothing, 10), 1, "nor this");
+    assert_eq!(
+        judged(Standing::Unread, nothing, 10),
+        1,
+        "their word may be lost"
+    );
     assert_eq!(judged(Standing::Untold, nothing, 9), 0);
     assert_eq!(
         judged(Standing::Untold, nothing, 10),

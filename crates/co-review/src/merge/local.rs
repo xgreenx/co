@@ -126,13 +126,8 @@ pub trait AsksBeforeMerge {
     /// What the check of the company's settings finds once `change` of the company's own repository is in at `head`.
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal>;
 
-    /// What the lints find in the change of the files `paths` in `clone`, from the first of `sides` to the second.
-    fn lints(
-        &self,
-        clone: &Path,
-        sides: (&Sha, &Sha),
-        paths: &[&str],
-    ) -> Result<Files, Refusal>;
+    /// What the lints find in the change in `clone` from the first of `sides` to the second.
+    fn lints(&self, clone: &Path, sides: (&Sha, &Sha)) -> Result<Files, Refusal>;
 }
 
 /// The repositories that `co` merges in, and what it asks there.
@@ -397,7 +392,7 @@ impl Company<'_> {
             None => None,
         };
         let sides = (&opened.base, &opened.head);
-        let unread = told(local.asks.lints(&place.folder(local.home), sides, &paths)?)?;
+        let unread = told(local.asks.lints(&place.folder(local.home), sides)?)?;
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         let ahead = tip.filter(|tip| tip != opened.head.as_str());
         Ok(Cleared {
