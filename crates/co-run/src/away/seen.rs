@@ -7,10 +7,6 @@ use std::{
     },
     path::Path,
     sync::Arc,
-    thread::{
-        self,
-        JoinHandle,
-    },
     time::Duration,
 };
 
@@ -27,6 +23,7 @@ use super::{
     Stays,
     git::Git,
 };
+use crate::begun::Begun;
 
 /// How long GitHub has to name its branches, and to hand out a commit.
 const NAMES: Duration = Duration::from_secs(20);
@@ -42,6 +39,7 @@ pub(crate) struct GitHub<'a> {
 }
 
 /// What it shows of a repository now.
+#[derive(Clone)]
 pub(crate) struct Shown {
     /// The head of `main`, or of the default branch where there is no `main`. The clone holds it then.
     pub(crate) main: Sha,
@@ -50,7 +48,8 @@ pub(crate) struct Shown {
 }
 
 /// What GitHub shows of a repository, asked for on a thread of its own while the files of a run are read.
-pub struct Look(JoinHandle<Result<Shown, Stays>>);
+#[derive(Clone)]
+pub struct Look(Begun<Result<Shown, Stays>>);
 
 impl Look {
     /// Asks `address` for `repo` with `runner`; the clone gets the head of `main`.
@@ -61,16 +60,16 @@ impl Look {
         repo: &Repo,
     ) -> Look {
         let (address, clone, repo) = (address.to_owned(), clone.to_owned(), repo.clone());
-        Look(thread::spawn(move || {
+        Look(Begun::by(move || {
             let (address, clone, runner) = (address.as_str(), clone.as_path(), &*runner);
             GitHub { address, runner }.shown(&Git { clone, runner }, &repo)
         }))
     }
 
     /// What it shows, once it said so.
-    pub(crate) fn came(self) -> Result<Shown, Stays> {
-        let came = self.0.join();
-        came.unwrap_or_else(|_| Err(Stays::Shut("GitHub does not answer".to_owned())))
+    pub(crate) fn came(&self) -> Result<Shown, Stays> {
+        let came = self.0.came().cloned();
+        came.unwrap_or_else(|| Err(Stays::Shut("GitHub does not answer".to_owned())))
     }
 }
 

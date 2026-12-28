@@ -5464,10 +5464,11 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
     let live = versions.go("0.3.0").expect("live");
 
     assert!(live.contains("the next version waits: "), "{live}");
-    assert!(
-        !live.contains("ms") && live.contains("its log is read in "),
-        "{live}"
-    );
+    let left = live
+        .lines()
+        .find_map(|line| line.strip_prefix("serves; its log is read in "))
+        .expect(&live);
+    assert!(!left.contains("ms"), "{live}");
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"

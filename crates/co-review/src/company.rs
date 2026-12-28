@@ -1169,6 +1169,13 @@ impl Company<'_> {
                 let state = waits.state(&task.id, row);
                 let stops = match state {
                     RowState::Held(_) => true,
+                    // Its member builds the rows of one feature in their order, in one request.
+                    RowState::Waits { ref wait, .. }
+                        if wait
+                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                    {
+                        false
+                    }
                     RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
                     RowState::Done
                     | RowState::Dropped
@@ -1202,7 +1209,8 @@ impl Company<'_> {
                     sum.without(task_id.as_str(), row)
                 });
                 if wanted.said.mend.is_none()
-                    && let Some(refusal) = before.refuses(&task, first)
+                    && let Some(refusal) =
+                        rows().find_map(|row| before.refuses(&task, row))
                 {
                     return Err(refusal.into());
                 }

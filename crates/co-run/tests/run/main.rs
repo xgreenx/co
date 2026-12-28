@@ -128,7 +128,7 @@ const ENDS: &str = "CO_RUN_TEST_ENDS";
 /// What a run says once a stop holds it.
 const HELD: &str = "held";
 
-/// A stop that holds while a file stands, and is lifted by a word on a pipe.
+/// A stop that holds while a file stands, is lifted by a word on a pipe, and takes a run out by the word in another file.
 struct FileStop(PathBuf);
 
 impl Stop for FileStop {
@@ -145,7 +145,8 @@ impl Stop for FileStop {
     }
 
     fn takes_out(&self) -> Option<Out> {
-        None
+        let word = fs::read_to_string(self.0.join("takes_out")).ok()?;
+        Some(serde_json::from_str(&word).expect("a word"))
     }
 }
 
@@ -1829,6 +1830,8 @@ fn a_run_taken_out_ends_with_all_it_started() {
         building: false,
     };
     assert_eq!(machine.ended(run), gone);
+    let entry = machine.runs.one(run).expect("the run").entry;
+    assert_eq!(entry.ended, Some(out.at), "its file tells when");
     let next = machine.add(machine.talking("next"));
     machine.started("next");
     machine.go("next");
@@ -1841,6 +1844,36 @@ fn a_run_taken_out_ends_with_all_it_started() {
         machine.runs.take_out(run, &out, GRACE).is_err(),
         "it is over"
     );
+}
+
+/// Breaks: write no end where a run finds itself taken out at its turn, or where a stop takes it out there.
+#[test]
+fn a_run_out_at_its_turn_writes_its_end() {
+    let machine = Machine::new();
+    machine.add(machine.talking("first"));
+    machine.started("first");
+    let [found, stopped] = [(); 2].map(|()| machine.add(machine.what(&["true"])));
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "answered".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    let word = machine.path("takes_out");
+    fs::write(&word, serde_json::to_string(&out).expect("a document")).expect("a word");
+    // Whole at once: the run may look for it while it starts.
+    let whole = machine.path("word");
+    fs::copy(&word, &whole).expect("a copy");
+    fs::rename(whole, machine.path(&format!("runs/{found}.out"))).expect("its word");
+    machine.go("first");
+    for run in [found, stopped] {
+        let gone = State::Out {
+            out: out.clone(),
+            building: false,
+        };
+        assert_eq!(machine.ended(run), gone);
+        let entry = machine.runs.one(run).expect("the run").entry;
+        assert_eq!(entry.ended, Some(out.at), "its file tells when");
+    }
 }
 
 #[test]

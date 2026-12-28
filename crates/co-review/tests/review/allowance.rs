@@ -633,7 +633,7 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
 
 impl Desk {
     /// How far the daemon tells the member's row `A` to be.
-    fn told(&self, writes: bool) -> Outcome<Stages> {
+    pub(crate) fn told(&self, writes: bool) -> Outcome<Stages> {
         let next = if writes { Next::Answer } else { Next::Finish };
         let stood = Stood {
             next,

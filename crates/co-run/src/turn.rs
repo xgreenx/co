@@ -268,7 +268,8 @@ impl Turn {
         let mut ends = Ends::of(self.runs.clone());
         let mut over = Over::default();
         loop {
-            if self.runs.taken_out(self.entry.id)?.is_some() {
+            if let Some(out) = self.runs.taken_out(self.entry.id)? {
+                self.runs.write_out(self.entry.clone(), &out)?;
                 return Ok(false);
             }
             if let Standing::Behind(ahead) = self.standing(places, &mut over)? {
@@ -288,6 +289,7 @@ impl Turn {
             if !stop.holds() && self.runs.taken_out(self.entry.id)?.is_none() {
                 if let Some(out) = stop.takes_out() {
                     self.runs.put_out(self.entry.id, &out)?;
+                    self.runs.write_out(self.entry.clone(), &out)?;
                     return Ok(false);
                 }
                 self.build = Some(self.runs.build(self.entry.id)?);

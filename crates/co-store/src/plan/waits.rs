@@ -436,6 +436,19 @@ impl Wait {
         }
     }
 
+    /// Whether nothing but rows of `task` is missing, each of them one of `own` by its id.
+    pub fn is_for(&self, task: &TaskId, own: impl Fn(&str) -> bool) -> bool {
+        let Wait::For(needed) = self else {
+            return false;
+        };
+        needed.iter().all(|one| match &one.need.what {
+            What::Row { task: of, id } => {
+                of.as_ref().is_none_or(|of| of == task) && own(id)
+            }
+            _ => false,
+        })
+    }
+
     /// Who ends one that `co` does [not follow](Wait::is_followed), and how, in words.
     pub(crate) fn ended_by(&self) -> &'static str {
         match self {

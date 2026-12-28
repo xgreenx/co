@@ -11,7 +11,6 @@ use co_core::{
 };
 use co_ledger::stages::Stages;
 use co_store::{
-    Plan,
     Row,
     called::called,
     raised::TaskQuestions,
@@ -40,7 +39,6 @@ use crate::{
         HandFile,
         Rewrite,
     },
-    split::Splits as _,
 };
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.
@@ -99,37 +97,26 @@ impl fmt::Display for Hands<'_> {
 
 impl InWork {
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
-    /// means for it. None where `row` is a part split off one that it began there: it serves a feature of that one and is
-    /// `cut` from it.
-    fn against(
-        &self,
-        task: &Task,
-        row: &Row,
-        cut: impl Fn(&Row) -> bool,
-    ) -> Vec<&FreeRow> {
-        let begun = |one: &&FreeRow| one.row.taker().is_some();
-        let same = |one: &FreeRow| {
-            let shared = one
-                .row
-                .features
-                .iter()
-                .any(|name| row.features.contains(name));
-            one.task == task.id && shared && cut(&one.row)
-        };
-        if self.rows.iter().filter(begun).any(same) {
+    /// means for it. None that serves a feature of `row` keeps it, and none at all where it began one of those: a member
+    /// may hold every row of a feature.
+    fn against(&self, task: &Task, row: &Row) -> Vec<&FreeRow> {
+        let begun = |one: &FreeRow| one.row.taker().is_some();
+        let beside = |one: &FreeRow| one.task == task.id && one.row.shares_feature(row);
+        if self.rows.iter().any(|one| begun(one) && beside(one)) {
             return Vec::new();
         }
-        let blocks = |one: &&FreeRow| begun(one) || row.free_for().is_some();
+        let blocks =
+            |one: &&FreeRow| !beside(one) && (begun(one) || row.free_for().is_some());
         self.rows.iter().filter(blocks).collect()
     }
 
     /// Why a take of `row` of `task` is refused to a member with this in work.
     pub(crate) fn refuses(&self, task: &Task, row: &Row) -> Option<Refusal> {
-        let hands = self.against(task, row, |of| task.came_since(row.id(), of.id()));
+        let hands = self.against(task, row);
         (!hands.is_empty()).then(|| {
             Refusal::new(format!(
                 "you have {} in work, and a piece goes to whoever has nothing to write: go on with that first. What waits \
-                 for another piece, a review, a check, a merge or a version does not count. Where another member's request merged with \
+                 for another piece, a review, a check, a merge or a version does not count. The rows of one feature may all be yours at once. Where another member's request merged with \
                  the work of one: `co pr join <its link> --row <row>`. Where a fault of yours is live, it goes first: \
                  add --mend \"<what broke>\".",
                 Hands(hands)
@@ -191,11 +178,6 @@ impl Company<'_> {
         if handed.is_empty() {
             return Ok(None);
         }
-        let had: BTreeSet<String> = Plan::from(held.as_str())
-            .rows()
-            .iter()
-            .map(|row| row.id().to_owned())
-            .collect();
         let here = write.load(task)?;
         let board = self.board_in(write, &roster, known)?;
         let refused = |(row, name): &(Row, &String)| {
@@ -204,9 +186,7 @@ impl Company<'_> {
                 .iter()
                 .find(|member| member.name == **name)?;
             let work = board.in_work(member).without(task, row);
-            let anew = !had.contains(row.id());
-            let hands =
-                work.against(&here, row, |of| anew || here.came_since(row.id(), of.id()));
+            let hands = work.against(&here, row);
             if hands.is_empty() {
                 return None;
             }

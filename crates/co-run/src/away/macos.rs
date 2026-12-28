@@ -8,11 +8,16 @@ use std::{
     ffi::OsStr,
     ops::RangeInclusive,
     path::Path,
-    sync::LazyLock,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
 };
 
 use co_core::{
     Sha,
+    Whole as _,
     pattern,
 };
 use regex::Regex;
@@ -54,6 +59,9 @@ static WORDS: LazyLock<Regex> = pattern!(r"\w+");
 static HUNK: LazyLock<Regex> =
     pattern!(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
+/// The trees that were searched, by their id: a tree never changes.
+static SEARCHED: Mutex<BTreeMap<Sha, Arc<MacCode>>> = Mutex::new(BTreeMap::new());
+
 /// Words of the language, which each file has.
 const OF_RUST: [&str; 15] = [
     "_", "as", "async", "const", "core", "crate", "extern", "fn", "mut", "pub", "self",
@@ -84,10 +92,21 @@ struct Text<'t>(Vec<&'t str>);
 
 impl MacCode {
     /// Those of `commit`.
-    pub(crate) fn of(git: &Git<'_>, commit: &Sha) -> Result<MacCode, Stays> {
+    pub(crate) fn of(git: &Git<'_>, commit: &Sha) -> Result<Arc<MacCode>, Stays> {
+        let tree = git.tree_of(commit)?;
+        if let Some(code) = SEARCHED.lock().whole().get(&tree) {
+            return Ok(Arc::clone(code));
+        }
+        let code = Arc::new(MacCode::searched(git, &tree)?);
+        SEARCHED.lock().whole().insert(tree, Arc::clone(&code));
+        Ok(code)
+    }
+
+    /// The same, from the files of `tree`.
+    fn searched(git: &Git<'_>, tree: &Sha) -> Result<MacCode, Stays> {
         let mut code = MacCode::default();
         let listed =
-            git.or_none(&["grep", "-z", "-lE", MAC, commit.as_str(), "--", "*.rs"])?;
+            git.or_none(&["grep", "-z", "-lE", MAC, tree.as_str(), "--", "*.rs"])?;
         let named: Vec<&str> = listed
             .split_terminator('\0')
             .filter_map(|line| line.split_once(':'))
@@ -96,7 +115,7 @@ impl MacCode {
         if named.is_empty() {
             return Ok(code);
         }
-        let files = git.files(commit)?;
+        let files = git.files(tree)?;
         let ids = named.iter().filter_map(|file| files.get(*file));
         let texts = git.held(ids.map(String::as_str))?;
         let mut whole = BTreeMap::new();
