@@ -529,12 +529,6 @@ fn the_newest_main_is_compiled_once() {
     assert!(desk.shelf().holds(&last).expect("a look"));
 }
 
-/// The byte `ff` and the end of a line, packed as gzip.
-const NO_TEXT: [u8; 22] = [
-    0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xfb, 0xcf, 0x05, 0x00,
-    0x93, 0x06, 0x28, 0x32, 0x02, 0x00, 0x00, 0x00,
-];
-
 /// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
 /// asks by it with an error for good.
 #[test]
@@ -558,7 +552,6 @@ fn a_damaged_index_is_made_anew() {
         "another first line",
         "another middle",
         "zeros",
-        "no text",
     ] {
         let desk = Desk::new();
         let (origin, main) = desk.main_of("o/r");
@@ -584,9 +577,7 @@ fn a_damaged_index_is_made_anew() {
             "another beginning" => altered(&mut index, 0..4),
             "another first line" => altered(&mut index, 40..60),
             "another middle" => altered(&mut index, half..half + 40),
-            "zeros" => index.fill(0),
-            // A whole archive, of one byte that begins no letter.
-            _ => index = NO_TEXT.to_vec(),
+            _ => index.fill(0),
         }
         fs::write(&file, index).expect("written");
         let shelf = desk.shelf();

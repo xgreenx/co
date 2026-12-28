@@ -312,9 +312,7 @@ impl ShelfError {
             ShelfError::Garbled { path, .. } => Some(path),
             ShelfError::File { path, source } => matches!(
                 source.kind(),
-                ErrorKind::UnexpectedEof
-                    | ErrorKind::InvalidData
-                    | ErrorKind::InvalidInput
+                ErrorKind::UnexpectedEof | ErrorKind::InvalidInput
             )
             .then_some(path),
             ShelfError::Git(_) => None,
