@@ -55,6 +55,7 @@ mod msg;
 mod names;
 mod note_reader;
 mod one_order;
+mod other_program;
 mod owners_reads;
 mod page;
 mod pages;
@@ -86,6 +87,8 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
+#[cfg(target_os = "macos")]
+mod stranger;
 mod taking;
 mod task;
 mod ten_rows;

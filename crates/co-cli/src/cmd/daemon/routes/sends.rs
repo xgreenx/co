@@ -98,7 +98,7 @@ impl Common<'_> {
             Arc::new(Taking {
                 build: self.daemon.build.clone(),
                 settings: self.daemon.settings.clone(),
-                watched: self.daemon.parts.watched.clone(),
+                parts: Arc::clone(&self.daemon.parts),
                 calls: self.calls.clone(),
             }),
             Arc::new(Managers::of(&sending, home, &state)),

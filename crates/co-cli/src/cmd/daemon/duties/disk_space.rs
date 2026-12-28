@@ -12,8 +12,12 @@ impl Starting<'_> {
     pub(crate) fn disk_space(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let work = daemon.home.work();
-        let disk = DiskOf(work.clone());
-        let room = daemon.parts.room;
-        self.start(DiskSpace { disk, work, room })
+        self.start_live(&daemon.parts.room, move |room| {
+            Some(DiskSpace {
+                disk: DiskOf(work.clone()),
+                work: work.clone(),
+                room: *room,
+            })
+        })
     }
 }

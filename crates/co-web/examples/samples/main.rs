@@ -647,6 +647,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                word: None,
                 said: TakeSaid::default(),
             };
             self.log(

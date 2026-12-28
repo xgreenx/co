@@ -1,0 +1,1 @@
+- **`co pr diff` and `co verdict` fetch only what your clone lacks:** where it lacked the head they fetched the whole history, about 10 s for a large repository, and now under 1 s.

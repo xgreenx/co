@@ -368,8 +368,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// `task` with this session as the author of `pr`, in `write`, where the PR's recorded author left the
-    /// staff and this session holds its name now; else `task` as it was. The session's verdict lands in that write, so
-    /// no reader counts it while the member that left is still the author.
+    /// staff and this session holds its name now; else `task` as it was. The PR stays for the rows it was for. The
+    /// session's verdict lands in that write, so no reader counts it while the member that left is still the author.
     pub(crate) fn inherited(
         &mut self,
         write: &mut Write<'_>,
@@ -385,7 +385,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             url: pr.clone().into(),
             author: String::new(),
         };
-        self.append(write, &task.id, linked.into(), None)
+        let now = self.append(write, &task.id, linked.into(), None)?;
+        // A link by another author names no row.
+        let Some((row, beside)) = task.work_in(pr).split_last() else {
+            return Ok(now)
+        };
+        let named = PrRow {
+            url: pr.clone().into(),
+            row: row.clone(),
+            beside: beside.to_vec(),
+        };
+        self.append(write, &task.id, named.into(), None)
     }
 
     /// Refused where `task` does not hold the repository of `link` and its request changes more than designs, which lie

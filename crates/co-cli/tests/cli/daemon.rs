@@ -202,7 +202,10 @@ use co_usage::{
     },
 };
 use co_watch::prs;
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use rustix::process::{
     Pid as RawPid,
     Signal,
@@ -633,8 +636,15 @@ impl Lab {
     /// The same, where the members run a co that is installed in a main checkout of its own, as `co update` leaves one:
     /// a card's pin is the `origin/main` of that checkout.
     fn installed() -> Result<Lab, Box<dyn Error>> {
+        Lab::installed_with(|_| Ok(()))
+    }
+
+    /// The same with what `change` makes of the settings.
+    fn installed_with(
+        change: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<Lab, Box<dyn Error>> {
         let mut lab = Lab::open();
-        let build = lab.main_with(|_| Ok(()))?;
+        let build = lab.main_with(change)?;
         let bin = build.with_file_name("bin");
         fs::create_dir(&bin)?;
         let program = bin.join(format!("co-{}", "0123456789".repeat(4)));
@@ -2603,6 +2613,10 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
         Took::These(vec!["limits.toml".to_owned()]),
         "back again"
     );
+    let page = build.join("page.toml");
+    let quiet = format!("quiet = \"/quiet\"\n{}", fs::read_to_string(&page)?);
+    fs::write(&page, quiet)?;
+    assert_eq!(take()?, Took::NeedsStart, "what follows the file is built");
     assert_eq!(serving.child.try_wait()?, None, "the same process");
     serving.crash();
     Ok(())
@@ -2848,6 +2862,64 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
         assert_eq!(lab.prompted(conversation).clear, None);
         assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
     }
+    serving.crash();
+    Ok(())
+}
+
+/// A member at rest is asked for its note while the cache holds its long conversation, and the mod clears that once the
+/// cache does no more.
+/// Breaks: clear it while the cache holds it; ask one with a short conversation; or read the end of a row alone.
+#[test]
+fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
+    let rule =
+        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let home = Home::at(lab.home.path());
+    lab.staff(Change::Began(Began {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    let project = home.claude_projects().join("project");
+    fs::create_dir_all(&project)?;
+    let called = |tokens: u64, minutes: i64| {
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        let line = format!(
+            r#"{{"type": "assistant", "timestamp": "{at}", "message": {{"usage": {{"cache_read_input_tokens": {tokens}}}}}}}"#
+        );
+        fs::write(project.join(format!("{LAST}.jsonl")), format!("{line}\n"))
+    };
+    let stop = || {
+        let input = format!(
+            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
+        );
+        let ran = lab.run_fed(&input, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    called(100_000, 0)?;
+    assert_eq!(stop(), "", "it is short");
+    called(100_001, 0)?;
+    let block: Block = serde_json::from_str(&stop())?;
+    let HandOver(note) = HandOver::of(&home.work(), "dev-2");
+    let named = note.display().to_string();
+    assert!(
+        block.reason.contains("You came to rest") && block.reason.contains(&named),
+        "{}",
+        block.reason
+    );
+    fs::create_dir_all(note.parent().ok_or("the member's folder")?)?;
+    fs::write(&note, "Wait for the review.\n")?;
+    assert_eq!(stop(), "", "its note stands");
+    assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
+    called(100_001, 61)?;
+    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    assert!(
+        first.contains("you came to rest in the last one") && first.contains(&named),
+        "{first}"
+    );
     serving.crash();
     Ok(())
 }

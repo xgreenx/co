@@ -250,7 +250,8 @@ impl Handed {
     fn sound(&self) -> Result<(), NotOurs> {
         for (path, text) in &self.added {
             let appended = Store::kept(path) == Some(Kept::Appended);
-            let grows = appended && !Handed::is_closed(path);
+            let grows =
+                appended && !Handed::is_closed(path) && !Handed::is_beside_threads(path);
             if !Handed::plain(path) || !(grows || Handed::by_hand(path)) {
                 return Err(NotOurs::Path(path.clone()));
             }
@@ -301,6 +302,13 @@ impl Handed {
             let log = !name.contains('/') && name.ends_with(".jsonl");
             log && name != CURRENT
                 && !(Task::is_id(folder) && name == TaskFile::Steps.name())
+        })
+    }
+
+    /// Whether `path` lies among a task's threads and is none: each thread is Markdown.
+    fn is_beside_threads(path: &str) -> bool {
+        path.split_once('/').is_some_and(|(_, name)| {
+            name.starts_with("threads/") && !name.ends_with(".md")
         })
     }
 

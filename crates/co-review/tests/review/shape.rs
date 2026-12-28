@@ -17,6 +17,7 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
+use co_github::FileDiff;
 use co_ledger::decisions::{
     Ends,
     Level,
@@ -64,6 +65,7 @@ fn desk() -> Outcome<Desk> {
             name: "dev-9".into(),
             row: row.into(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         desk.write_as("dev-9", taken)?;
@@ -96,6 +98,7 @@ impl Desk {
             row: "Oven".into(),
             pr: url.map(|url| pull(url).into()),
             answer: answer.map(str::to_owned),
+            failed: None,
             seconds: 90,
         };
         Ok(self.co("dev-9").note_shape(self.id(), asked)?)
@@ -152,7 +155,20 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
         ],
     )?;
     desk.links_oven(ONE)?;
-    let (pr, files) = (pull(ONE), ["src/grate.rs".to_owned()]);
+    let file = |name: &str, patch: Option<String>| FileDiff {
+        filename: name.into(),
+        status: "modified".into(),
+        previous_filename: None,
+        blob: None,
+        patch,
+        changes: 1,
+    };
+    let files = [
+        file("src/long.rs", Some("+soot".repeat(50_000))),
+        file("src/grate.rs", Some("@@ -1 +1 @@\n-still\n+turns".into())),
+        file("grate.png", None),
+    ];
+    let pr = pull(ONE);
     let code = Looked::Code {
         pr: &pr,
         files: &files,
@@ -163,7 +179,9 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
         "- gives: Fresh bread.",
         "- the grate stays iron\n",
         "- no wood is painted\n",
-        "src/grate.rs",
+        "\nsrc/long.rs (modified): its lines are not shown here.\n",
+        "\nsrc/grate.rs (modified):\n@@ -1 +1 @@\n-still\n+turns\n",
+        "\ngrate.png (modified): its lines are not shown here.\n",
         "Read the code.",
     ] {
         assert!(text.contains(said), "{said} is missing in:\n{text}");
@@ -237,6 +255,7 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
         row: "Oven".into(),
         pr: None,
         answer: Some(answer),
+        failed: None,
         seconds: 90,
     };
     let mut co = desk.co("dev-9");
@@ -350,7 +369,7 @@ fn who_asks_an_architect_hears_of_its_row_without_a_request() -> Outcome {
     Ok(())
 }
 
-/// Break: read an answer that was cut, or one without the last line, as a shape that is good.
+/// Breaks: keep silent about why no answer came; or read an answer that was cut, or one without the last line, as a shape that is good.
 #[test]
 fn an_answer_says_what_its_none_is_worth() -> Outcome {
     let task = "T-0001".parse()?;
@@ -359,6 +378,7 @@ fn an_answer_says_what_its_none_is_worth() -> Outcome {
             row: "Oven".into(),
             pr: None,
             answer: answer.map(str::to_owned),
+            failed: Some("claude: the limit of its money.".into()),
             seconds: 240,
         };
         Told {
@@ -368,7 +388,9 @@ fn an_answer_says_what_its_none_is_worth() -> Outcome {
         }
         .to_string()
     };
-    assert!(told(None).starts_with("No answer about T-0001/Oven came in 240 s."));
+    assert!(told(None).starts_with(
+        "No answer about T-0001/Oven came in 240 s: claude: the limit of its money. That"
+    ));
     let none = told(Some("Fine.\nAnother main object: none\n"));
     assert!(none.contains("is no proof that a shape is good"), "{none}");
     assert!(

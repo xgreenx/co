@@ -63,6 +63,7 @@ use co_messages::{
         room::Room,
     },
     msg::held::{
+        HaveRows,
         HoldNotices,
         Present,
     },
@@ -77,6 +78,8 @@ use co_store::{
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
+
+use crate::mailroom::sent;
 
 const MANAGER: &str = "local_mgr";
 const DEV: &str = "local_dev";
@@ -210,6 +213,18 @@ impl Present for Together {
     }
 }
 
+/// Those with a row to work on; none where nobody can tell.
+struct Rows(Option<&'static [&'static str]>);
+
+impl HaveRows for Rows {
+    fn with_rows(&self) -> Result<BTreeSet<String>, Refusal> {
+        let rows = self
+            .0
+            .ok_or_else(|| Refusal::new("the plan does not read"))?;
+        Ok(rows.iter().map(|member| (*member).to_owned()).collect())
+    }
+}
+
 /// The member a peer asks as.
 struct As(&'static str);
 
@@ -228,6 +243,7 @@ impl Identify for As {
 struct Desk {
     folder: TempDir,
     room: Arc<Room>,
+    rows: Arc<Rows>,
 }
 
 impl Desk {
@@ -243,6 +259,7 @@ impl Desk {
         Desk {
             folder,
             room: Arc::new(Room::of(mailroom)),
+            rows: Arc::new(Rows(Some(&[MANAGER, LEAD, DEV, AWAY]))),
         }
     }
 
@@ -290,6 +307,7 @@ impl Desk {
             staff: Arc::new(Fixed),
             store: Arc::new(ReadStore::folder(self.folder.path().join("store"))),
             present,
+            rows: self.rows.clone(),
             clock: Arc::new(StoppedAt(at.into())),
             turn: Mutex::new(()),
         }
@@ -780,6 +798,53 @@ fn a_row_let_go_is_told_by_its_name_alone() {
 }
 
 /// Every member running.
+/// Breaks: prompt a member that has neither a row to work on nor an ask to answer; let one of those wait for its next
+/// message; or tell the others nothing.
+#[test]
+fn a_lift_prompts_those_with_work_and_reaches_the_others_with_their_next_message() {
+    let mut desk = Desk::new();
+    desk.rows = Arc::new(Rows(Some(&[DEV])));
+    desk.room
+        .add(vec![sent(1, DEV, LEAD)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    desk.roster(&[&HIRED, &HOLD, &LIFT]);
+    let running = Running {
+        live: &[LEAD, DEV, AWAY],
+        waking: &[],
+    };
+    let told = desk.ask(MANAGER, running).unwrap_or_else(|e| panic!("{e}"));
+    let address = told.map(|told| told.address);
+    assert_eq!(
+        address.as_deref(),
+        Some(
+            "each member with work to go on with; the others read it with their next message"
+        )
+    );
+    let lifts = [LEAD, DEV, AWAY].map(|member| desk.wakes(member).pop().flatten());
+    assert_eq!(lifts, [Some(Wake::Now), Some(Wake::Now), Some(Wake::Ride)]);
+    let again = Running {
+        live: &[LEAD, DEV, AWAY],
+        waking: &[],
+    };
+    assert_eq!(desk.ask(MANAGER, again), Ok(None), "the lift is told once");
+}
+
+/// Break: take rows that do not read for none, and whoever had work rests on.
+#[test]
+fn a_lift_prompts_everybody_where_the_rows_do_not_read() {
+    let mut desk = Desk::new();
+    desk.rows = Arc::new(Rows(None));
+    desk.roster(&[&HIRED, &HOLD, &LIFT]);
+    let running = Running {
+        live: &[DEV, AWAY],
+        waking: &[],
+    };
+    let told = desk.ask(MANAGER, running).unwrap_or_else(|e| panic!("{e}"));
+    assert!(told.is_some());
+    let lifts = [DEV, AWAY].map(|member| desk.wakes(member).pop().flatten());
+    assert_eq!(lifts, [Some(Wake::Now); 2]);
+}
+
 fn everyone() -> Running {
     Running {
         live: &[MANAGER, DEV, LEAD],

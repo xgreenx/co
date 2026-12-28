@@ -2,11 +2,7 @@
 
 use std::{
     fs,
-    process::{
-        self,
-        Command as Spawn,
-        Stdio,
-    },
+    process,
     sync::Arc,
 };
 
@@ -48,6 +44,8 @@ use co_store::origin::NAMED;
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::other_program::OtherProgram;
 
 /// The table below the main checkout.
 const TABLE: &str = "build/aws.toml";
@@ -166,13 +164,8 @@ fn a_member_gets_a_session_of_a_profile_in_the_table() {
 /// Break: answer without a look at the caller's program.
 #[test]
 fn another_program_gets_no_session() {
-    let mut other = Spawn::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let refused = Desk::new(Roster::Member).ask(other.id(), "test");
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
 }

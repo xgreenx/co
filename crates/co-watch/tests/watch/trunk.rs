@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Live,
     PrLinked,
     PullRequestRef,
     Sha,
@@ -30,11 +31,7 @@ use co_github::{
 };
 use co_messages::messages::record::Wake;
 use co_store::called::called;
-use co_watch::watched::{
-    LiveRows,
-    TookRows,
-    WatchedRows,
-};
+use co_watch::watched::WatchedRows;
 use jiff::SignedDuration;
 use serde_json::value::RawValue;
 
@@ -202,7 +199,7 @@ impl Branch {
             most_points: MainRow::most_points(),
         };
         let mut ground = Ground::of(&folder, github);
-        ground.mains = LiveRows::from(WatchedRows {
+        ground.mains = Live::from(WatchedRows {
             mains: vec![row],
             ..WatchedRows::default()
         });
@@ -372,12 +369,12 @@ fn a_check_named_as_the_daemon_runs_is_read_at_the_next_news() {
     let named = WatchedRows::clone(&branch.ground.mains.now());
     let mut other = named.clone();
     other.mains[0].workflows = [("pages.yml".to_owned(), "pages".to_owned())].into();
-    let rows = LiveRows::from(other);
+    let rows = Live::from(other);
     branch.ground.mains = rows.clone();
     let daemon = branch.daemon();
     daemon.quiet();
 
-    assert_eq!(rows.take(named), TookRows::New);
+    assert!(rows.take(named));
     let elsewhere = run_ended(&commit(1).to_string())
         .get()
         .replace(REPO, "acme/elsewhere");
@@ -569,10 +566,7 @@ fn a_red_main_that_nobody_watches_any_more_is_not_told_as_standing() {
     let branch = Branch::of(&[(9, Jobs::Red(&["first"]))], REPAIR);
     let daemon = branch.daemon();
     daemon.next_to(2);
-    assert_eq!(
-        branch.ground.mains.take(WatchedRows::default()),
-        TookRows::New
-    );
+    assert!(branch.ground.mains.take(WatchedRows::default()));
     branch.ground.clock.pass(REPAIR);
     daemon.run_ends();
     daemon.quiet();
