@@ -167,8 +167,8 @@ calls = ["delete", "execute", "findFirst", "findMany", "insert", "select", "sele
 [[module]]
 name = "ioredis"
 calls = [
-  "del", "exec", "exists", "expire", "get", "hget", "hgetall", "hset", "incr", "keys", "lpush", "mget", "mset",
-  "publish", "rpush", "sadd", "set", "smembers", "zadd",
+  "del", "exec", "exists", "expire", "get", "hdel", "hget", "hgetall", "hset", "incr", "incrby", "keys", "lpush",
+  "lrange", "mget", "mset", "publish", "rpush", "sadd", "set", "setex", "smembers", "srem", "zadd", "zrange",
 ]
 
 [[module]]
@@ -182,37 +182,42 @@ calls = [
   "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "toArray", "updateMany",
   "updateOne",
 ]
+gives = ["connect"]
 
 [[module]]
 name = "mongoose"
 calls = [
   "aggregate", "bulkWrite", "connect", "countDocuments", "create", "deleteMany", "deleteOne", "distinct", "exists",
   "find", "findById", "findByIdAndDelete", "findByIdAndUpdate", "findOne", "findOneAndDelete", "findOneAndUpdate",
-  "insertMany", "replaceOne", "updateMany", "updateOne",
+  "insertMany", "replaceOne", "save", "updateMany", "updateOne",
 ]
+gives = ["connect"]
 
 [[module]]
 name = "mysql2"
 calls = ["createConnection", "execute", "getConnection", "query"]
+gives = ["createConnection", "getConnection"]
 
 [[module]]
 name = "pg"
 calls = ["connect", "query"]
+gives = ["connect"]
 
 [[module]]
 name = "redis"
 calls = [
-  "connect", "del", "exec", "exists", "expire", "get", "hGet", "hGetAll", "hSet", "incr", "keys", "lPush", "mGet",
-  "mSet", "publish", "rPush", "sAdd", "sMembers", "set", "zAdd",
+  "connect", "del", "exec", "exists", "expire", "get", "hDel", "hGet", "hGetAll", "hSet", "incr", "incrBy", "keys",
+  "lPush", "lRange", "mGet", "mSet", "publish", "rPush", "sAdd", "sMembers", "sRem", "set", "setEx", "zAdd", "zRange",
 ]
+gives = ["connect"]
 
 [[module]]
 name = "viem"
 calls = [
-  "call", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber", "getBytecode", "getCode",
-  "getContractEvents", "getGasPrice", "getLogs", "getStorageAt", "getTransaction", "getTransactionCount",
-  "getTransactionReceipt", "multicall", "readContract", "request", "sendRawTransaction", "sendTransaction",
-  "simulateContract", "waitForTransactionReceipt", "writeContract",
+  "call", "deployContract", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber",
+  "getBytecode", "getCode", "getContractEvents", "getEnsAddress", "getEnsName", "getGasPrice", "getLogs",
+  "getStorageAt", "getTransaction", "getTransactionCount", "getTransactionReceipt", "multicall", "readContract",
+  "request", "sendRawTransaction", "sendTransaction", "simulateContract", "waitForTransactionReceipt", "writeContract",
 ]
 
 # What these are awaited for stands on this machine.

@@ -1,8 +1,9 @@
 // What the compiler of TypeScript knows of a project: each name with what it means, and what the lints find by it.
 //
-// `node typescript.mjs <typescript> <project> <facts>` reads on its standard input the paths of the project's files, a JSON
-// list, and writes one JSON object to the file `facts`: `symbols`, the `files` with the names in each, `finds` and `unread`. It
-// starts nothing of the project and needs none of its packages.
+// `node typescript.mjs <typescript> <project> <facts>` reads one JSON object on its standard input: `paths`, those of the
+// project's files, and `modules`, what is known of packages: the project's own rows, then ours. It writes one JSON object to the
+// file `facts`: `symbols`, the `files` with the names in each, `finds` and `unread`. It starts nothing of the project and needs
+// none of its packages.
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -529,20 +530,43 @@ const partOf = (node) => {
   const of = originOf(node)
   return of && { module: of.module }
 }
+/** The operators that give their right side, or the left one in its place. */
+const EITHER = new Set([SyntaxKind.BarBarToken, SyntaxKind.QuestionQuestionToken])
+const RIGHT = new Set([...EITHER, SyntaxKind.EqualsToken, SyntaxKind.BarBarEqualsToken, SyntaxKind.QuestionQuestionEqualsToken])
 const originAt = (node) => {
   if (ast.isIdentifier(node)) return declaredOf(meaning(node))
-  if (ast.isPropertyAccessExpression(node)) return partOf(node.expression) ?? declaredOf(meaning(node.name))
+  if (ast.isPropertyAccessExpression(node)) {
+    // What the project declares itself is no part of a package, though the object around it is.
+    const own = meaning(node.name)
+    const of = own ? undefined : originOf(node.expression)
+    return own ? declaredOf(own) : of && { module: of.module, name: node.name.text }
+  }
+  if (ast.isBinaryExpression(node)) {
+    const by = node.operatorToken.kind
+    return (RIGHT.has(by) ? originOf(node.right) : undefined) ?? (EITHER.has(by) ? originOf(node.left) : undefined)
+  }
+  if (ast.isConditionalExpression(node)) return originOf(node.whenTrue) ?? originOf(node.whenFalse)
   if (ast.isElementAccessExpression(node)) return partOf(node.expression)
   if (ast.isAwaitExpression(node) || ast.isAsExpression(node) || ast.isSatisfiesExpression(node)) return originOf(node.expression)
   if (!isCall(node)) return undefined
   const loads = loadedBy(node)
   if (loads !== undefined) return packageAt(loads, 'default')
-  // What a server answers is no part of the package that asked it.
-  return askOf(node)?.is === true ? undefined : (partOf(calledBy(node)) ?? returnedBy(means(calledBy(node))))
+  // What a server answers is no part of the package that asked it, but for a client.
+  const asks = askOf(node)
+  return asks?.is && !asks.gives ? undefined : (partOf(calledBy(node)) ?? returnedBy(means(calledBy(node))))
 }
+const returns = new Map()
 /** The package that what a function of the project returns comes from. */
 const returnedBy = (symbol) => {
-  const at = symbol?.declarations?.[0]?.resolve()
+  if (!symbol) return undefined
+  if (!returns.has(symbol.id)) {
+    // One whose type is its own result comes from nowhere.
+    returns.set(symbol.id, undefined)
+    returns.set(symbol.id, returnedAt(symbol.declarations?.[0]?.resolve()))
+  }
+  return returns.get(symbol.id)
+}
+const returnedAt = (at) => {
   const by = at && ast.isVariableDeclaration(at) && at.initializer ? bare(at.initializer) : at
   if (!by || !ast.isFunctionLike(by)) return undefined
   const returned = by.body && !ast.isBlock(by.body) ? [by.body] : partsOf(by).filter(ast.isReturnStatement).map((one) => one.expression)
@@ -553,7 +577,9 @@ const declaredOf = (symbol) => {
   if (!symbol) return undefined
   if (!originsAt.has(symbol.id)) {
     originsAt.set(symbol.id, undefined)
-    originsAt.set(symbol.id, declaredAt(symbol.declarations?.[0]?.resolve()))
+    // The compiler finds no end of a name that a file hands on from a package, but each step to it.
+    const next = symbol.flags & SymbolFlags.Alias ? checker.getImmediateAliasedSymbol(symbol) : undefined
+    originsAt.set(symbol.id, next?.declarations?.length ? declaredOf(next) : declaredAt(symbol.declarations?.[0]?.resolve()))
   }
   return originsAt.get(symbol.id)
 }
@@ -562,17 +588,32 @@ const declaredAt = (at) => {
   if (ast.isImportSpecifier(at)) return packageAt(at.parent.parent.parent.moduleSpecifier.text, (at.propertyName ?? at.name).text)
   if (ast.isNamespaceImport(at)) return packageAt(at.parent.parent.moduleSpecifier.text, 'default')
   if (ast.isImportClause(at)) return packageAt(at.parent.moduleSpecifier.text, 'default')
-  if (ast.isBindingElement(at)) {
-    const of = declaredAt(at.parent.parent)
-    return of && { module: of.module, name: of.name && (at.propertyName ?? at.name).text }
+  if (ast.isImportEqualsDeclaration(at)) return ast.isExternalModuleReference(at.moduleReference) ? packageAt(at.moduleReference.expression.text, 'default') : undefined
+  if (ast.isExportSpecifier(at)) {
+    const from = at.parent.parent.moduleSpecifier
+    return from && packageAt(from.text, (at.propertyName ?? at.name).text)
   }
-  if (ast.isTypeAliasDeclaration(at)) return typedOf(at.type)
+  if (ast.isExportAssignment(at)) return originOf(at.expression)
+  if (ast.isBindingElement(at)) {
+    const name = at.propertyName ?? at.name
+    const of = declaredAt(at.parent.parent)
+    return of ? { module: of.module, name: name.text } : declaredOf(takes.get(name))
+  }
+  if (ast.isTypeAliasDeclaration(at) || ast.isPropertySignatureDeclaration(at)) return typedOf(at.type)
+  if (ast.isPropertyAssignment(at)) return originOf(at.initializer)
+  if (ast.isShorthandPropertyAssignment(at)) return declaredOf(meaning(at.name))
+  if (ast.isClassLikeDeclaration(at) || ast.isInterfaceDeclaration(at)) {
+    const above = (at.heritageClauses ?? []).flatMap((one) => [...one.types])
+    return above.map((one) => typedOf(one) ?? partOf(one.expression)).find(Boolean)
+  }
   if (!ast.isVariableDeclaration(at) && !ast.isParameterDeclaration(at) && !ast.isPropertyDeclaration(at)) return undefined
   return typedOf(at.type) ?? originOf(at.initializer)
 }
 /** The package of a type that is written out, that of what a function returns or a promise gives included. */
 const typedOf = (type) => {
-  if (!type || !ast.isTypeReferenceNode(type)) return undefined
+  if (!type) return undefined
+  if (ast.isUnionTypeNode(type) || ast.isIntersectionTypeNode(type)) return type.types.map(typedOf).find(Boolean)
+  if (!ast.isTypeReferenceNode(type)) return undefined
   const [one] = type.typeArguments ?? []
   const wraps = one && ast.isIdentifier(type.typeName) ? type.typeName.text : undefined
   if (wraps === 'Awaited' || wraps === 'Promise') return typedOf(one)
@@ -581,16 +622,17 @@ const typedOf = (type) => {
   const of = ast.isIdentifier(name) && declaredOf(meaning(name))
   return of ? { module: of.module } : undefined
 }
-/** What the call `node` of `symbol` asks: whether it `is` known to, and its name; none where it asks nobody. */
+/** What the call `node` of `symbol` asks: whether it `is` known to, its name, and whether it `gives` a client; none where it asks
+ * nobody. */
 const askOf = (node, symbol) => {
   if (symbol && ASKS.has(symbol.name) && isLibrary(symbol)) return { is: true, name: symbol.name }
-  const calls = calledBy(node)
-  const of = loadedBy(node) === undefined ? originOf(ast.isPropertyAccessExpression(calls) ? calls.expression : calls) : undefined
+  // `new` makes a client and asks nobody yet.
+  const of = loadedBy(node) === undefined && !ast.isNewExpression(node) ? originOf(calledBy(node)) : undefined
   if (!of) return undefined
-  const called = ast.isPropertyAccessExpression(calls) ? calls.name.text : (of.name ?? 'default')
+  const called = of.name ?? 'default'
   const row = rowOf(of.module)
   const name = called === 'default' ? of.module : called
-  if (row) return row.calls.includes(called) ? { is: true, name } : undefined
+  if (row) return row.calls.includes(called) ? { is: true, name, gives: row.gives.includes(called) } : undefined
   return needed.has(of.module) ? { is: false, name, module: of.module } : undefined
 }
 
