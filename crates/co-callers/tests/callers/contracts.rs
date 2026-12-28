@@ -879,6 +879,20 @@ fn a_project_that_does_not_read_leaves_the_others() {
     assert!(text.contains(said) && !text.contains("tests/zoo"), "{text}");
 }
 
+/// Break: pass over a project that holds no contract but in its tests without a word.
+#[test]
+fn a_project_without_contracts_is_named() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    write(folder, "zoo/foundry.toml", "");
+    write(folder, "zoo/test/Zoo.t.sol", "contract ZooTest {}\n");
+    let text = clone.text(&Machine::default(), &clone.commit(&[]));
+    let said =
+        "The project in `./zoo/` holds no contracts but tests, scripts and libraries.";
+    assert!(text.contains("Shop::pay") && text.contains(said), "{text}");
+    assert_eq!(text.matches("holds no contracts").count(), 1, "{text}");
+}
+
 /// Breaks: pass over a contract beside the folder of the contracts without a word; or name a script, or what another project
 /// below holds.
 #[test]
