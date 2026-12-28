@@ -4745,14 +4745,38 @@ impl Versions {
 
     /// 0.5.0 comes out so, its commit in the place `at` of the commits.
     fn asks_as(&mut self, at: usize) {
+        self.commits[at] = self.noted();
+    }
+
+    /// Brings 0.5.0 out so; its commit.
+    fn noted(&self) -> String {
         let program = self.checkout._folder.path().join("program");
         fs::write(
             program.join("changes").join("a-key.do.md"),
             "- **Name a key** in `x.toml`.\n",
         )
         .expect("a note");
-        self.commits[at] = program.commit_all("a release");
+        let commit = program.commit_all("a release");
         program.run(&["tag", "0.5.0"]);
+        commit
+    }
+
+    /// Has the trial of 0.3.0 tell its begin at the first of these pipes, wait for a line at the second and run `end`, with
+    /// `rest` after it in `version.toml`.
+    fn holds_trial(&self, end: &str, rest: &str) -> [PathBuf; 2] {
+        let versions = self.checkout._folder.path().join("co-update/versions");
+        let own = versions.join(&self.commits[1]);
+        fs::create_dir_all(&own).expect("a folder");
+        let pipes = [own.join("up"), own.join("go")];
+        for pipe in &pipes {
+            mkfifo(pipe, Mode::S_IRUSR | Mode::S_IWUSR).expect("a pipe");
+        }
+        let [up, go] = pipes.each_ref().map(|pipe| pipe.display());
+        let trial = format!(
+            "trial = [[\"/bin/sh\", \"-c\", \"echo up > '{up}'; read word < '{go}'; {end}\"]]\n{rest}"
+        );
+        self.committed("build/version.toml", &trial);
+        pipes
     }
 
     /// Whether `head` may merge by itself.
@@ -5761,6 +5785,29 @@ fn the_daemon_goes_on_after_an_answer() {
     assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
 }
 
+/// A trial that fails is kept beside what was answered while it ran. Break: write what the call knew before its trial.
+#[test]
+fn an_answer_during_a_trial_outlasts_its_end() {
+    let versions = Versions::open(BY_DAEMON);
+    let [up, go] = versions.holds_trial("false", BY_DAEMON);
+
+    thread::scope(|scope| {
+        let first = scope.spawn(|| versions.go("next").map_err(|e| e.to_string()));
+        fs::read_to_string(&up).expect("the trial runs");
+        versions.noted();
+        let kept = versions.done("named it");
+        fs::write(&go, "go\n").expect("the trial goes on");
+        let failed = first.join().expect("the first one").expect_err("it fails");
+
+        let kept = kept.expect("an answer");
+        assert!(kept.contains("goes on with `co version 0.5.0`"), "{kept}");
+        assert!(failed.contains("the step `trial`"), "{failed}");
+    });
+    let past = versions.done("passed over").expect("one answer is left");
+
+    assert!(past.contains("goes on with `co version 0.5.0`"), "{past}");
+}
+
 /// The daemon's request is for the row of the settings. Break: leave a call with a row of its own to the daemon.
 #[test]
 fn an_answer_with_a_row_opens_the_request_itself() {
@@ -6121,35 +6168,13 @@ fn a_request_that_moved_after_its_trial_is_not_merged() {
 #[test]
 fn a_second_call_says_which_version_is_under_way() {
     let versions = Versions::open("");
-    let own = versions
-        .checkout
-        ._folder
-        .path()
-        .join("co-update/versions")
-        .join(&versions.commits[1]);
-    fs::create_dir_all(&own).expect("a folder");
-    let pipes = [own.join("up"), own.join("go")];
-    for pipe in &pipes {
-        assert!(
-            Command::new("mkfifo")
-                .arg(pipe)
-                .status()
-                .expect("mkfifo")
-                .success()
-        );
-    }
-    let trial = format!(
-        "trial = [[\"/bin/sh\", \"-c\", \"echo up > '{}'; read word < '{}'\"]]\n",
-        pipes[0].display(),
-        pipes[1].display()
-    );
-    versions.committed("build/version.toml", &trial);
+    let [up, go] = versions.holds_trial("true", "");
 
     thread::scope(|scope| {
         let first = scope.spawn(|| versions.go("0.3.0").map_err(|e| e.to_string()));
-        fs::read_to_string(&pipes[0]).expect("the trial runs");
+        fs::read_to_string(&up).expect("the trial runs");
         let second = versions.go("back").expect_err("another one").to_string();
-        fs::write(&pipes[1], "go\n").expect("the trial goes on");
+        fs::write(&go, "go\n").expect("the trial goes on");
 
         assert_eq!(second, "`co version 0.3.0` is under way");
         first.join().expect("the first one").expect("a request");
