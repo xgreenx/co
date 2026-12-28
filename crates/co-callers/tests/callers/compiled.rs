@@ -1313,6 +1313,27 @@ fn a_workspace_that_is_not_read_keeps_its_own_incremental_folders_alone() -> Out
     Ok(())
 }
 
+/// Break: remove the incremental folders where cargo itself refuses the only workspace.
+#[test]
+fn a_commit_of_which_nothing_is_read_keeps_each_incremental_folder() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "pub fn right() {}\n"),
+    ])?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    program.build().run(&commit, &System::default())?;
+    let before = program.taken()?;
+    assert!(!before.is_empty());
+    program.write("Cargo.toml", "[package]\nname = \"top\"\nedition = \"1\"\n")?;
+    let commit: Sha = program.path().commit_all("a fault").parse()?;
+    program.lacks(&commit)?;
+    assert_eq!(program.taken()?, before);
+    Ok(())
+}
+
 /// Break: remove the incremental folders of a crate whose facts name none.
 #[test]
 fn a_crate_that_names_no_incremental_folder_keeps_each() -> Outcome {
