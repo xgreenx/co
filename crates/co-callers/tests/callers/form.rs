@@ -62,6 +62,7 @@ const WRITTEN: &str = r#"
             ]
         },
         "contracts":{"read":["Lamp.sol"],"places":[]},
+        "built":["build.rs"],
         "guards":[
             {
                 "folder":"contracts/",

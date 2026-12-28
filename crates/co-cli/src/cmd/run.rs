@@ -45,6 +45,7 @@ use co_core::{
     MANAGER,
     Refusal,
     Repo,
+    RoleKey,
     RunRef,
     Sha,
     ShortSha as _,
@@ -64,6 +65,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_run::{
+    Adder,
     Away,
     Begun,
     Ci,
@@ -870,6 +872,7 @@ impl AddArgs {
             files.builds(&self.command)?;
             queue.unnamed(&files, &self.command)?;
         }
+        let sends = self.server.is_some();
         let server = match queue.foreign(&files.clone)? {
             Some(why) if self.mac.is_some() => {
                 return Err(Refusal::new(format!("no `--mac` here: {why}")))
@@ -884,8 +887,14 @@ impl AddArgs {
             Choice::Some(picked, said) => (Some(picked), said),
             Choice::Nothing(said) => return Ok((files.repo, Added::Nothing(said))),
         };
+        let store = queue.company.reader()?;
+        let owner = queue.company.caller(store)?;
+        let role = store
+            .roster()?
+            .member(&owner)
+            .map(|member| RoleKey::from(member.role.as_str()));
         let mut what = What {
-            owner: queue.company.caller(queue.company.reader()?)?,
+            owner,
             task: self.task,
             row: self.row,
             repo: files.repo,
@@ -907,6 +916,7 @@ impl AddArgs {
                 .and_then(|front| front.part),
             in_turn: None,
             picked,
+            adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
         if let Some((repo, _)) = Queue::answers(&what, lanes)
@@ -1290,6 +1300,7 @@ impl HoldArgs {
             github: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"

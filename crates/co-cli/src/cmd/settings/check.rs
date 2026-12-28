@@ -50,6 +50,7 @@ use co_disk::DiskRules;
 use co_github::Mirror;
 use co_ledger::Guide;
 use co_roles::roles::Templates;
+use co_run::Lanes;
 use co_store::hooks::HookFolder;
 use co_usage::tokens::PriceList;
 use co_watch::unreleased::{
@@ -170,6 +171,7 @@ impl Found {
         found.tables(&build, expected.as_ref())?;
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
+        found.guards(&build);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -405,6 +407,19 @@ impl Found {
                 )),
             }
         }
+    }
+
+    /// Each role and repository that `[leaves]` of `lanes.toml` guards is one it can guard: one spelled wrong lets the changes
+    /// go that it was to keep.
+    fn guards(&mut self, build: &Build) {
+        // A table that does not read is told where the tables are.
+        let (Ok(lanes), Ok(roles)) = (Lanes::of(build), build.roles()) else {
+            return;
+        };
+        let idle = lanes.leaving().map(|leaves| leaves.idle_guards(&roles));
+        let idle = idle.into_iter().flatten();
+        self.wrong
+            .extend(idle.map(|name| format!("build/lanes.toml: `guarded` names {name}")));
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

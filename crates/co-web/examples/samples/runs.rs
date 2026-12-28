@@ -22,6 +22,7 @@ use co_page::runs::{
     ToldChecks,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Lane,
@@ -156,6 +157,7 @@ impl Queue {
                 part: None,
                 in_turn: None,
                 picked: None,
+                adder: Adder::default(),
                 github: None,
             },
             added: at(added)?,

@@ -3141,6 +3141,36 @@ fn a_word_of_a_routing_list_is_a_role_or_a_member() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take any role or any repository, so one spelled wrong guards nothing and nobody hears of it; or refuse one that
+/// is spelled right.
+#[test]
+fn a_guard_of_changes_names_a_role_and_a_repository_whose_changes_go() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let lanes = root.join("build/lanes.toml");
+    let text = fs::read_to_string(&lanes)?;
+    let leaves = r#"
+[leaves]
+programs = ["cargo test"]
+unpushed = ["ada/engine"]
+unseen = []
+threads = 4
+guarded = { roles = ["developer", "develper"], repositories = ["ada/engine", "ada/engin"] }
+"#;
+    fs::write(&lanes, format!("{text}{leaves}"))?;
+    let found = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    let guards = |fault: &&String| fault.contains("lanes.toml");
+    assert_eq!(
+        found.wrong().iter().filter(guards).collect::<Vec<_>>(),
+        [
+            "build/lanes.toml: `guarded` names develper, no role of roles.toml",
+            "build/lanes.toml: `guarded` names ada/engin, which `unpushed` does not name",
+        ]
+    );
+    Ok(())
+}
+
 /// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
 /// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
 #[test]

@@ -16,6 +16,7 @@ use co_github::{
     RunEvent,
 };
 use co_run::{
+    Adder,
     Host,
     HostedEnd,
     Lane,
@@ -108,6 +109,7 @@ impl Desk {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         }
     }

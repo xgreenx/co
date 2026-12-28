@@ -10,6 +10,7 @@ use co_core::{
     At,
     ProcessStart,
     Repo,
+    RoleKey,
     Sha,
     TaskId,
 };
@@ -33,11 +34,25 @@ use crate::{
 /// The version of the file.
 pub(crate) const VERSION: u32 = 1;
 
+/// What a run's file says of its adder beside the name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adder {
+    /// Their role on the staff when they added it; none of who is no member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleKey>,
+    /// Whether they asked for another machine themselves: `server` has a reason also where nobody typed one.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub sends: bool,
+}
+
 /// What was asked of the queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct What {
     /// Who asked: a member, or the session of whoever is none.
     pub owner: String,
+    /// What else is known of them.
+    #[serde(default)]
+    pub adder: Adder,
     /// The task it is for.
     pub task: Option<TaskId>,
     /// The row of that task it is for, where the asker named one.

@@ -16,6 +16,7 @@ use co_lints::{
     Linted,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Heard,
@@ -204,6 +205,7 @@ impl Guards<'_, '_> {
             part: None,
             in_turn: Some(turn.clone()),
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         if !Lanes::of(self.company.build())?.leaves(&what) {
