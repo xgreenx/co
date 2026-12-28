@@ -1778,6 +1778,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let told = |untold| {
         let request = Request {
             base: "main".to_owned(),
+            branch: None,
             head: HEAD.parse().expect("a commit"),
             draft: false,
             clean: None,
