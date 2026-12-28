@@ -15,13 +15,16 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     At,
     Command,
     CommandRunner,
     Done,
     Env,
     GitDir,
+    Holds,
     IfThere as _,
+    RunError,
     Sha,
     pattern,
 };
@@ -59,14 +62,14 @@ pub(crate) struct Change {
     pub(crate) path: String,
 }
 
+impl Ancestry for Git<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.runner.run(&self.command(args, None))
+    }
+}
+
 impl Git<'_> {
-    /// Runs git with `more` in its environment.
-    fn run(
-        &self,
-        words: &[&str],
-        input: &str,
-        more: Option<(&str, &OsStr)>,
-    ) -> Result<Done, Stays> {
+    fn command(&self, words: &[&str], more: Option<(&str, &OsStr)>) -> Command<'_> {
         let mut env = Env::current().real().for_repo();
         env.0
             .extend(more.map(|(name, value)| (name.into(), value.into())));
@@ -78,19 +81,23 @@ impl Git<'_> {
             "core.quotePath=false",
         ];
         let command = Command::git(settings.iter().chain(words), DEADLINE);
-        let done = self
-            .runner
-            .run(&command.cwd(self.clone).env(env).input(input));
-        done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })
+        command.cwd(self.clone).env(env)
+    }
+
+    /// Runs git with `more` in its environment.
+    fn run(
+        &self,
+        words: &[&str],
+        input: &str,
+        more: Option<(&str, &OsStr)>,
+    ) -> Result<Done, Stays> {
+        let done = self.runner.run(&self.command(words, more).input(input));
+        done.map_err(Stays::unread)
     }
 
     fn text(done: Done) -> Result<String, Stays> {
         let done = done.checked();
-        let done = done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })?;
+        let done = done.map_err(Stays::unread)?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
@@ -124,7 +131,7 @@ impl Git<'_> {
 
     pub(crate) fn id(text: &str) -> Result<Sha, Stays> {
         let id = text.trim().parse();
-        id.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+        id.map_err(Stays::unread)
     }
 
     /// The id that `name` stands for.
@@ -403,6 +410,12 @@ pub(crate) struct Objects<'a> {
     lent: LentRepo<'a>,
 }
 
+impl Ancestry for Objects<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.lent.git(args)
+    }
+}
+
 impl<'a> Objects<'a> {
     pub(crate) fn of(git: &'a Git<'a>) -> Result<Objects<'a>, Stays> {
         let unmade = |error: &dyn Display| {
@@ -419,10 +432,7 @@ impl<'a> Objects<'a> {
     }
 
     fn run(&self, words: &[&str]) -> Result<Done, Stays> {
-        let done = self.lent.git(words);
-        done.map_err(|error| {
-            Stays::Here(format!("git does not read the commit: {error}"))
-        })
+        self.ran(words).map_err(Stays::unread)
     }
 
     /// What it writes to `words` for another machine.
@@ -491,14 +501,8 @@ impl<'a> Objects<'a> {
 
     /// Whether `commit` is `head` or one before it.
     pub(crate) fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
-        let asked = [
-            "merge-base",
-            "--is-ancestor",
-            "--end-of-options",
-            commit.as_str(),
-            head.as_str(),
-        ];
-        Ok(self.run(&asked)?.succeeded())
+        let holds = self.holds(head.as_str(), commit.as_str());
+        Ok(holds.map_err(Stays::unread)? == Holds::Yes)
     }
 
     /// Whether `commit` goes as its difference from `base`: a difference starts from an earlier commit of the same line,

@@ -15,6 +15,10 @@ use co_callers::{
 };
 use co_core::{
     Build,
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
     Sha,
     System,
 };
@@ -116,13 +120,24 @@ impl Case {
         head: &Sha,
         rules: &str,
     ) -> Result<Option<Given>, NoClone> {
+        self.given_by(&System::default(), folder, (base, head), rules)
+    }
+
+    /// The same, by what `runner` answers for git.
+    fn given_by(
+        &self,
+        runner: &dyn CommandRunner,
+        folder: &Path,
+        (base, head): (&Sha, &Sha),
+        rules: &str,
+    ) -> Result<Option<Given>, NoClone> {
         let build = tempfile::tempdir().expect("a folder");
         fs::write(build.path().join("lints.toml"), rules).expect("the settings");
         let rules = LintRules::of(&Build::at(build.path())).expect("they read");
         let contracts = Contracts {
             folder,
             shelf: &self.shelf,
-            runner: &System::default(),
+            runner,
         };
         let change = LintAsk {
             repo: REPO.parse().expect("a repository"),
@@ -266,4 +281,36 @@ fn no_guard_is_given_of_what_others_wrote_before_the_default_branch_holds_it() {
     let other = "https://github.com/grace/menu.git";
     git(&case.clone, &["config", "remote.origin.url", other]);
     says(case.unread(&main, &ours), "is not the request's repository");
+}
+
+/// git, ended by a signal wherever it is asked where two commits part.
+struct Ended;
+
+impl CommandRunner for Ended {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let done = System::default().run(command)?;
+        match command.argv().iter().any(|word| word == "merge-base") {
+            true => Ok(Done {
+                code: None,
+                signal: Some(9),
+                stdout: Vec::new(),
+                ..done
+            }),
+            false => Ok(done),
+        }
+    }
+}
+
+/// Breaks: read a git that fails as a clone that lacks the change's commits.
+#[test]
+fn a_git_that_fails_is_no_clone_without_the_commits() {
+    let case = Case::open();
+    let main = case.commit("foundry.toml", "\n", None);
+    let head = case.commit("End.sol", END, None);
+    let given = case.given_by(&Ended, &case.clone, (&main, &head), "");
+    let given = given.expect("the clone holds it").expect("what failed");
+    let [why] = given.linted.unread.as_slice() else {
+        panic!("one reason: {:?}", given.linted.unread);
+    };
+    assert!(why.contains("git exited"), "{why}");
 }

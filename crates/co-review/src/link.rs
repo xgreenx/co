@@ -15,6 +15,7 @@ use co_core::{
     Group,
     MANAGER,
     NamesChange,
+    PrHolds,
     PrLinked,
     PrRow,
     PrTagged,
@@ -158,6 +159,7 @@ impl Company<'_> {
                 false => self.shows(write, &task, &link.pr)?,
             };
             if linking == Linking::Again && shows.is_none() {
+                let task = self.reads_kind(write, task, pr, &link.files)?;
                 return Ok(Linked {
                     task,
                     routed: false,
@@ -202,17 +204,42 @@ impl Company<'_> {
                 }
                 .into(),
             };
-            self.append(write, task_id, named, None)?;
+            let routed = task.route.is_some();
+            let task = self.append(write, task_id, named, None)?;
+            self.reads_kind(write, task, pr, &link.files)?;
             if let Some(pushed) = &link.pushed {
                 self.append(write, task_id, pushed.clone().into(), None)?;
             }
             let linked = self.advanced(write, task_id, &Seen::default())?;
             Ok(Linked {
-                routed: task.route.is_none() && linked.route.is_some(),
+                routed: !routed && linked.route.is_some(),
                 task: linked,
                 shows,
             })
         })
+    }
+
+    /// `task` with what the `files` of `pr` say it holds, the design of its rows or their work, where it took it for the
+    /// other. No file says nothing, nor does any where no repository of designs is named.
+    pub(crate) fn reads_kind(
+        &mut self,
+        write: &mut Write<'_>,
+        task: Task,
+        pr: &PullRequestRef,
+        files: &[String],
+    ) -> Result<Task, CompanyError> {
+        let Some(designs) = self.config.routing.designs() else {
+            return Ok(task);
+        };
+        let design = designs.hold(&pr.repo, files);
+        if files.is_empty() || design == task.is_design(pr) {
+            return Ok(task);
+        }
+        let holds = PrHolds {
+            url: pr.clone().into(),
+            design,
+        };
+        self.append(write, &task.id, holds.into(), None)
     }
 
     /// Links `pr`, a request that this session's program opened for `row`, with the program as its author: no member
@@ -241,7 +268,7 @@ impl Company<'_> {
             Linking::New => {
                 let plan = write.text(id, TaskFile::Plan)?;
                 if !Plan::from(plan.as_str())
-                    .unfinished()
+                    .open_rows()
                     .iter()
                     .any(|open| open.id() == row.row)
                 {

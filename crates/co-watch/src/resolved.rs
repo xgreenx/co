@@ -319,10 +319,7 @@ impl Look {
 
     /// The unfinished rows of `task`.
     fn rows(&self, task: &Task) -> impl Iterator<Item = &Row> {
-        self.waits
-            .rows(&task.id)
-            .iter()
-            .filter(|row| row.unfinished())
+        self.waits.rows(&task.id).iter().filter(|row| row.open())
     }
 
     /// How each row stands. No row of a paused task can be begun.
@@ -499,7 +496,7 @@ impl Look {
     fn bare(&self, told: &BTreeSet<String>) -> BTreeSet<String> {
         let held = |task: &Task| self.roster.hold.is_some() || task.paused.is_some();
         self.open()
-            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::unfinished))
+            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::open))
             .filter(|task| !held(task) || told.contains(&task.id))
             .map(|task| task.id.clone())
             .collect()

@@ -320,7 +320,7 @@ impl Kept<'_> {
             .before
             .tasks()
             .flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)));
-        rows.filter(|(_, row)| row.unfinished())
+        rows.filter(|(_, row)| row.open())
             .filter(|(task, row)| {
                 names(task, row)
                     && matches!(self.before.wait(task, row), Some(Wait::For(_)))
@@ -472,7 +472,7 @@ impl Ending<'_> {
     /// Whether its owner has another row of the task to do.
     fn another(&self) -> bool {
         self.plans.rows(&self.task.id).iter().any(|other| {
-            other.unfinished()
+            other.open()
                 && other.line != self.row.line
                 && self.owner.is_some_and(|owner| other.owned_by(owner.name))
         })
@@ -548,7 +548,7 @@ impl Ending<'_> {
         let others = rows.filter(|other| {
             shared.contains(other.id())
                 && other.id() != self.row.id()
-                && other.unfinished()
+                && other.open()
                 && other.state.is_some()
                 && other.owned_by(owner.name)
                 && self.plans.wait(&self.task.id, other).is_none()
@@ -609,7 +609,7 @@ impl Company<'_> {
         });
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
         // A row given up is asked for no proof, so it ends while GitHub is silent too.
-        let (states, told) = match row.closed() {
+        let (states, told) = match row.ended() {
             true => (
                 States {
                     settled: Vec::new(),
@@ -629,7 +629,7 @@ impl Company<'_> {
         };
         // The queue's files are read before the store is locked.
         let runs = match how {
-            How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
+            How::Done(done) if !row.ended() => self.runs(&task, &row, done)?,
             How::Done(_) | How::Dropped(_) => RowRuns::default(),
         };
         store.write(|write| {
@@ -637,7 +637,7 @@ impl Company<'_> {
             let staff = self.staff()?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
-            if row.closed() {
+            if row.ended() {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
                     Body::Finished(finished) if finished.row == row.id() => {
                         let by = task.member_id(&event.session);
@@ -921,7 +921,7 @@ impl Company<'_> {
         let mut owners = in_task.chain(on_staff).filter(|one| row.owned_by(one.name));
         let own = self.member_of(task, staff).unwrap_or(&self.session.id);
         let mine = owners.clone().find(|one| one.id == own);
-        let leads = matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
+        let leads = self.leads(task, staff);
         match how {
             How::Done(_) if mine.is_some() => Ok(mine),
             _ if leads => {

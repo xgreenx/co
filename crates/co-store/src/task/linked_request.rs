@@ -45,6 +45,8 @@ pub struct LinkedRequest {
     rows: Vec<String>,
     /// False once another member linked it and named no row yet.
     named: bool,
+    /// Whether its files said what it is, which no tag then changes.
+    read: bool,
 }
 
 impl Default for LinkedRequest {
@@ -54,6 +56,7 @@ impl Default for LinkedRequest {
             kind: RequestKind::Work { mends: None },
             rows: Vec::new(),
             named: false,
+            read: false,
         }
     }
 }
@@ -109,10 +112,25 @@ impl LinkedRequest {
         }
     }
 
-    /// It is the design of the rows that it is for.
+    /// A tag calls a role to it as to a design: it is one unless its files said otherwise.
     pub(crate) fn becomes_design(&mut self) {
-        self.names(self.rows_of(Of::Any).to_vec());
-        self.kind = RequestKind::Design;
+        if !self.read {
+            self.names(self.rows_of(Of::Any).to_vec());
+            self.kind = RequestKind::Design;
+        }
+    }
+
+    /// Its files are a `design` and nothing else, or work.
+    pub(crate) fn holds(&mut self, design: bool) {
+        self.read = true;
+        match design {
+            true => {
+                self.names(self.rows_of(Of::Any).to_vec());
+                self.kind = RequestKind::Design;
+            }
+            false if self.is_design() => self.kind = RequestKind::Work { mends: None },
+            false => (),
+        }
     }
 
     /// It repairs `merged`. A design holds no work, so it repairs none.
@@ -127,19 +145,28 @@ impl LinkedRequest {
     pub(crate) fn shown_by(self, link: LinkedRequest) -> LinkedRequest {
         let names = |one: &LinkedRequest| !one.rows_of(Of::Any).is_empty();
         let of_link = !names(&self) && (names(&link) || self.rows.is_empty());
-        let kind = match (self.kind, link.kind) {
-            (RequestKind::Design, _) | (_, RequestKind::Design) => RequestKind::Design,
-            (RequestKind::Work { mends }, RequestKind::Work { mends: of_link }) => {
-                RequestKind::Work {
-                    mends: mends.or(of_link),
-                }
-            }
+        let read = self.read || link.read;
+        let design = match (link.read, self.read) {
+            (true, _) => link.is_design(),
+            (false, true) => self.is_design(),
+            (false, false) => self.is_design() || link.is_design(),
+        };
+        let kind = match design {
+            true => RequestKind::Design,
+            false => RequestKind::Work {
+                mends: self.mends().or(link.mends()).cloned(),
+            },
         };
         let (rows, named) = match of_link {
             true => (link.rows, link.named),
             false => (self.rows, self.named),
         };
-        LinkedRequest { kind, rows, named }
+        LinkedRequest {
+            kind,
+            rows,
+            named,
+            read,
+        }
     }
 
     /// Whether its present link names its rows.

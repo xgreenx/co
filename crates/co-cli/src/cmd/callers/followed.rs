@@ -180,7 +180,7 @@ impl Followed {
         };
         let base = match (from, &pull.base_sha) {
             (Some(from), _) => from,
-            (None, Some(base)) => here.fork(base, &pull.head_sha)?,
+            (None, Some(base)) => here.shared(base, &pull.head_sha)?,
             (None, None) => {
                 return Err(Refusal::new(format!(
                     "co callers: GitHub does not say where {pr} starts: name that commit with `--since <commit>`"

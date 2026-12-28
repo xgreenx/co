@@ -535,7 +535,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let plan = store.plan(&task.id)?;
             let left = own
                 .into_iter()
-                .filter(|(row, _)| plan.unfinished_row(row).is_some());
+                .filter(|(row, _)| plan.open_row(row).is_some());
             open.extend(left.map(|(row, take)| (take.at, &task.id, row)));
         }
         let newest = open.into_iter().max();

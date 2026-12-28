@@ -215,7 +215,7 @@ impl Ending<'_> {
                 .plans
                 .rows(task)
                 .iter()
-                .any(|one| one.id() == row && one.unfinished());
+                .any(|one| one.id() == row && one.open());
         if open && !own {
             return Ok(());
         }
