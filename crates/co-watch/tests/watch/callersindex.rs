@@ -1604,34 +1604,48 @@ fn a_request_whose_build_was_cut_goes_behind_the_others() {
     assert_eq!(yard.pass(2, &open), [Place::Request(2), Place::Request(1)]);
 }
 
-/// Breaks: begin after a restart with the main branch whose build it cut; or leave it behind the others once it was built.
+/// Breaks: begin after a crash with the main branch whose build it cut, or do so where that one was pushed to last; take
+/// its turn at an orderly end too; or leave it behind the others once it was built.
 #[test]
 fn a_main_branch_whose_build_was_cut_goes_behind_the_others_until_it_is_built() {
-    let two = Two::new();
-    let theirs = UnderReview {
-        ours: false,
-        draft: true,
-        ..two.ours.clone()
-    };
-    let start = |minutes| {
-        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-        duty.reviewed = Arc::new(Open(vec![two.draft.clone(), theirs.clone()]));
-        duty.pass(&mut KeepsNothing, Desk::at(minutes))
-    };
-    two.desk.compiler.set(|given| given.dies = true);
-    panic::catch_unwind(AssertUnwindSafe(|| start(0))).expect_err("it dies");
-    two.desk.compiler.set(|given| given.dies = false);
-    start(0).expect("a pass");
-    let repos = || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
-    assert_eq!(repos(), ["a/b", "p/q", "a/b"]);
+    for (orderly, order) in [(false, ["p/q", "a/b"]), (true, ["a/b", "p/q"])] {
+        let two = Two::new();
+        let theirs = UnderReview {
+            ours: false,
+            draft: true,
+            ..two.ours.clone()
+        };
+        let busy = UnderReview {
+            pushed: Some(Desk::at(5)),
+            ..two.draft.clone()
+        };
+        let start = |minutes| {
+            let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+            duty.reviewed = Arc::new(Open(vec![busy.clone(), theirs.clone()]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+        };
+        let repos =
+            || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
+        two.desk.compiler.set(|given| given.dies = true);
+        panic::catch_unwind(AssertUnwindSafe(|| start(10))).expect_err("it dies");
+        two.desk.compiler.set(|given| given.dies = false);
+        if orderly {
+            OrderlyEnd::below(two.desk.state.path())
+                .mark()
+                .expect("a mark");
+        }
+        start(10).expect("a pass");
+        assert_eq!(repos()[..1], ["a/b"]);
+        assert_eq!(repos()[1..], order, "orderly: {orderly}");
 
-    for (repo, nth) in [("a/b", 5), ("p/q", 6)] {
-        let origin = two.desk.state.path().join(format!("origin/{repo}.git"));
-        let trunk = Desk::head(&origin, nth);
-        origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+        for (repo, nth) in [("a/b", 5), ("p/q", 6)] {
+            let origin = two.desk.state.path().join(format!("origin/{repo}.git"));
+            let trunk = Desk::head(&origin, nth);
+            origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+        }
+        start(200).expect("a pass");
+        assert_eq!(repos()[3..], ["a/b", "p/q"], "orderly: {orderly}");
     }
-    start(200).expect("a pass");
-    assert_eq!(repos()[3..], ["a/b", "p/q"]);
 }
 
 /// Break: ask for the name that GitHub told at the start for ever.
