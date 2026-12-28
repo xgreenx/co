@@ -282,7 +282,10 @@ use serves::{
     Rehearsal,
     Serves,
 };
-use sessions::AwsSessions;
+use sessions::{
+    AwsSessions,
+    LastRead,
+};
 use tokens::Tokens;
 
 use crate::{
@@ -1275,6 +1278,7 @@ impl Daemon {
             main: self.main.clone(),
             env: Env::current(),
             installed: Installed { identify },
+            read: LastRead::default(),
         }
     }
 

@@ -207,16 +207,24 @@ impl Way for Applier {
     }
 }
 
+impl Desk {
+    /// Its writes are applied as the daemon does it for `giver` from now on.
+    pub(crate) fn applied_for(&mut self, giver: &'static str) -> Outcome {
+        let applier = Applier {
+            store: Store::folder(self.store().root()),
+            directory: Directory::load(self.store().reading())?,
+            giver,
+        };
+        self.handing(applier);
+        Ok(())
+    }
+}
+
 /// Break: let the daemon take no thread that is named by a change's number.
 #[test]
 fn a_change_is_opened_where_the_daemon_applies_the_writes() -> Outcome {
     let mut desk = Desk::open()?;
-    let applier = Applier {
-        store: Store::folder(desk.store().root()),
-        directory: Directory::load(desk.store().reading())?,
-        giver: "local_developer",
-    };
-    desk.handing(applier);
+    desk.applied_for("local_developer")?;
     let opened = desk.opens_change("developer", &branch("brakes", HEAD)?)?;
     assert_eq!(opened.change.to_string(), "C-0001");
     assert!(

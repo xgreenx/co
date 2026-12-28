@@ -78,6 +78,7 @@ impl Patches<'_> {
             command,
             all: None,
             trial: true,
+            of_commit: false,
             since: Some(&since),
         };
         let mut all = 0;

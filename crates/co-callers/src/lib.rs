@@ -169,6 +169,7 @@ pub use texts::Files;
 pub use toolchain::{
     CLIPPY,
     Compiler,
+    TESTED_CLIPPY,
     hand_over,
 };
 pub use traces::{
