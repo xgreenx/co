@@ -13,10 +13,14 @@ use co_callers::{
     Brought,
     Index,
     Shelf,
+    Unseen,
 };
 use co_core::System;
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::LazyLock,
 };
 
@@ -1017,7 +1021,7 @@ fn a_build_script_is_read() -> Outcome {
         Ok((finds, unread))
     };
     let (finds, unread) = brings(&["kiln/build.rs"])?;
-    assert_eq!(unread, Vec::<String>::new());
+    assert_eq!(unread, BTreeMap::new());
     let of = |lint: &str, line| ("kiln/build.rs".to_owned(), lint.to_owned(), line);
     assert_eq!(
         finds,
@@ -1065,5 +1069,135 @@ fn what_a_lint_says_is_cut() -> Outcome {
     };
     assert_eq!(find.says, format!("[2K{}", "a".repeat(997)));
     assert_eq!(find.key.len(), 1000);
+    Ok(())
+}
+
+/// A function `name` with a block that stands too deep.
+fn deep(name: &str) -> String {
+    let (opens, ends) = ("if a { ".repeat(6), "} ".repeat(6));
+    format!("pub fn {name}(a: bool) {{ {opens}drop(a); {ends}}}\n")
+}
+
+/// Breaks: find nothing where the code does not compile; take what stood there, or in a file for another system, for new,
+/// whichever of the two commits does not compile; or say that the lints which need types saw it.
+#[test]
+fn what_needs_no_types_is_found_where_the_code_does_not_compile() -> Outcome {
+    let copied =
+        format!("pub fn apart(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n");
+    let whole = format!("#[cfg(windows)]\nmod apart;\n{}{copied}", deep("old"));
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", &whole),
+        ("src/apart.rs", &format!("{}{copied}", deep("there"))),
+    ])?;
+    let compiles = program.indexed()?;
+    let broken = format!("{whole}{}pub fn lost(a: Gone) {{}}\n", deep("new"));
+    program.write("src/lib.rs", &broken)?;
+    let breaks = program.indexed()?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    let brought = |base: &Index, head: &Index| -> Outcome<_> {
+        shelf.keep(base, None)?;
+        shelf.keep(head, Some(base.commit()))?;
+        let asked = Asked {
+            clone: program.path(),
+            base: base.commit().clone(),
+            head: head.commit().clone(),
+        };
+        let touched = BTreeSet::from(["src/lib.rs", "src/apart.rs"]);
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let Brought::Looked {
+            finds,
+            unread,
+            fault,
+        } = brought
+        else {
+            return Err(format!("{brought:?}").into());
+        };
+        let finds: Vec<_> = finds
+            .into_iter()
+            .map(|find| (find.lint, find.key))
+            .filter(|(lint, _)| lint != "no-caller")
+            .collect();
+        Ok((finds, unread, fault))
+    };
+    let both = ["src/apart.rs", "src/lib.rs"]
+        .map(|file| (file.to_owned(), Unseen::ByTypes))
+        .into();
+    let (finds, unread, fault) = brought(&compiles, &breaks)?;
+    let deep = ["nested-deep", "nested-too-deep"];
+    assert_eq!(finds, deep.map(|lint| (lint.to_owned(), "new".to_owned())));
+    assert_eq!(unread, both);
+    assert!(fault.is_some_and(|why| why.contains("`Gone`")));
+    let (finds, unread, fault) = brought(&breaks, &compiles)?;
+    assert_eq!(finds, []);
+    assert_eq!(unread, both);
+    assert_eq!(fault, None);
+    Ok(())
+}
+
+/// Breaks: read every file by one edition, or miss the one that a package takes from its workspace: a name of an old edition
+/// is a word of a later one.
+#[test]
+fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
+    let member = |name: &str, edition: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{edition}\n")
+    };
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"old\", \"own\", \"shared\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"2021\"\n",
+        ),
+        ("old/Cargo.toml", &member("old", "")),
+        ("old/src/lib.rs", "pub fn lost(a: Gone) {}\n"),
+        ("own/Cargo.toml", &member("own", "edition = \"2024\"")),
+        ("own/src/lib.rs", ""),
+        (
+            "shared/Cargo.toml",
+            &member("shared", "edition.workspace = true"),
+        ),
+        ("shared/src/lib.rs", ""),
+    ])?;
+    let before = program.indexed()?;
+    let files = [
+        ("old/src/a.rs", "async"),
+        ("own/src/a.rs", "gen"),
+        ("shared/src/a.rs", "gen"),
+        ("shared/src/b.rs", "async"),
+    ];
+    for (file, name) in files {
+        program.write(file, &deep(name))?;
+    }
+    let touched = files.iter().map(|(file, _)| *file).collect();
+    let finds = program.indexed()?.brings(&before, &touched);
+    let found = finds.expect("our clippy made both").into_iter();
+    let found: BTreeSet<_> = found.map(|find| find.file).collect();
+    let own = ["old/src/a.rs", "shared/src/a.rs"].map(str::to_owned);
+    assert_eq!(found, own.into());
+    Ok(())
+}
+
+/// Breaks: take a block for a new copy where the other file stood before the change, and nobody had read it then; or miss a
+/// copy of one that was read.
+#[test]
+fn a_copy_of_what_nobody_had_read_is_none() -> Outcome {
+    let index = |known: &str, copies: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["src/lib.rs"{known}],
+                "lints":{{"finds":[],"stored":[],"copies":[{copies}],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let copy = r#"{"file":"src/lib.rs","first":1,"lines":12,"other":"src/apart.rs","stands":3,"mark":7}"#;
+    let after = index("", copy)?;
+    let touched = BTreeSet::from(["src/lib.rs"]);
+    let count = |before: &Index| after.brings(before, &touched).map(|finds| finds.len());
+    assert_eq!(count(&index("", "")?), Some(0));
+    assert_eq!(count(&index(r#","src/apart.rs""#, "")?), Some(1));
     Ok(())
 }

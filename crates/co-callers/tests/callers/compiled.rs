@@ -31,6 +31,7 @@ use co_callers::{
     Opened,
     Reaches,
     Readers,
+    Shelf,
     Whose,
 };
 use co_core::{
@@ -619,6 +620,14 @@ impl Program {
     fn refused(&self, commit: &Sha) -> CompileError {
         let made = self.build().run(commit, &System::default()).map(drop);
         made.expect_err("it does not compile")
+    }
+
+    /// What the index of `commit` holds, made on `machine`.
+    fn told_of(&self, commit: &Sha, machine: &Machine) -> Outcome<String> {
+        let readers = Readers::of(self.build(), self.kept.path());
+        Ok(String::from_utf8(
+            readers.index(commit, machine)?.written()?,
+        )?)
     }
 
     /// The files of the crates' facts.
@@ -1217,13 +1226,13 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
         let named = commit.map(|commit| cups.commits[commit].as_str());
         let named = named.map(|commit| ("lib/cups".to_owned(), Cups::ADDRESS, commit));
         let commit = program.path().commit_with(named.as_slice());
-        let index = match program.build().index(&commit, on) {
+        let told = match program.told_of(&commit, on) {
             Err(error) => return Ok(Err(error.to_string())),
-            Ok(index) => String::from_utf8(index.written()?)?,
+            Ok(told) => told,
         };
         // The submodule is a crate of the same workspace, so it is read where the one that names it is not.
-        Ok(match index.contains("was not read") {
-            true => Err(index),
+        Ok(match told.contains("was not read") {
+            true => Err(told),
             false => Ok(()),
         })
     };
@@ -1328,8 +1337,7 @@ fn the_submodules_past_the_most_are_told_as_missing() -> Outcome {
         })
         .collect();
     let commit = program.path().commit_with(&named);
-    let refused = program.build().run(&commit, &cups.served()).map(drop);
-    let why = refused.expect_err("it does not compile").sentence();
+    let why = program.told_of(&commit, &cups.served())?;
     assert!(why.contains("`lib/cups58`: it is one of too many"), "{why}");
     assert!(!why.contains("cups57"), "{why}");
     Ok(())
@@ -1988,15 +1996,10 @@ fn a_project_that_names_another_compiler_is_told_so() -> Outcome {
         ("rust-toolchain", "1.70.0\n"),
     ] {
         program.write(file, text)?;
-        let commit = program
-            .clone
-            .path()
-            .commit_all("another compiler")
-            .parse()?;
-        let refused = program.refused(&commit).sentence();
+        let part = String::from_utf8(program.indexed()?.written()?)?;
         assert!(
-            refused.contains("E0425") && refused.contains("names Rust `1.70.0`"),
-            "{refused}"
+            part.contains("E0425") && part.contains("names Rust `1.70.0`"),
+            "{part}"
         );
     }
     let program = Program::new()?;
@@ -2026,6 +2029,35 @@ fn code_for_a_nightly_is_read() -> Outcome {
     Ok(())
 }
 
+/// Breaks: give no index where nothing compiles; keep the error to itself; or take such a commit for one that callers are
+/// asked of.
+#[test]
+fn code_of_which_nothing_compiles_still_has_an_index() -> Outcome {
+    let program = Program::of(&BROKEN)?;
+    let (file, text) = BROKEN[1];
+    program.write(file, "")?;
+    let first = program.indexed()?;
+    program.write(file, text)?;
+    let broken = program.indexed()?;
+    let text = String::from_utf8(broken.written()?)?;
+    let said = "The code of the top folder was not read: error[E0425]";
+    assert!(
+        text.contains(said) && text.contains(r#""items":[]"#),
+        "{text}"
+    );
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
+    shelf.keep(&first, None)?;
+    shelf.keep(&broken, None)?;
+    let (place, runner) = (program.path(), System::default());
+    let with_callers = shelf.last_with_callers(place, broken.commit(), &runner)?;
+    assert_eq!(with_callers.as_ref(), Some(first.commit()));
+    let indexed = shelf.last_indexed(place, broken.commit(), &runner)?;
+    assert_eq!(indexed.as_ref(), Some(broken.commit()));
+    Ok(())
+}
+
 /// A program whose only crate does not compile.
 const BROKEN: [(&str, &str); 2] = [
     (
@@ -2034,19 +2066,6 @@ const BROKEN: [(&str, &str); 2] = [
     ),
     ("src/lib.rs", "fn broken() {\n    missing();\n}\n"),
 ];
-
-/// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
-#[test]
-fn the_outermost_workspace_has_to_compile() -> Outcome {
-    let program = Program::of(&BROKEN)?;
-    let commit = program.clone.path().commit_all("a fault");
-    let done = program.compile(&commit)?;
-    let said = String::from_utf8_lossy(&done.stderr);
-    assert!(!done.status.success() && said.contains("E0425"), "{said}");
-    assert!(!program.index().exists());
-    assert!(program.refused(&commit.parse()?).lies_in_commit());
-    Ok(())
-}
 
 /// Breaks: throw away a workspace that compiles since the one above it does not; or tell nothing of that one.
 #[test]

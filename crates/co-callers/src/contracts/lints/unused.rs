@@ -198,7 +198,7 @@ impl Look<'_, '_> {
 
     /// Whether a contract that is not among those read here names `name`.
     fn is_named_beside(&self, name: &str) -> bool {
-        let mut beside = self.laid.project.beside.iter();
+        let mut beside = self.laid.project.beside.values();
         beside.any(|text| holds(text, name))
     }
 

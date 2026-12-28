@@ -49,7 +49,7 @@ struct Location<'r> {
 }
 
 /// The answer of a solc that finds a fault in `file`, or in none.
-fn fault(file: Option<&str>, message: &str) -> String {
+pub(crate) fn fault(file: Option<&str>, message: &str) -> String {
     let refused = Refused {
         errors: [Fault {
             message,
@@ -85,7 +85,7 @@ impl Clone {
 
     /// Puts a solc of `version` there, which keeps its words and answers `trees`; or the first of `unless` whose word stands in
     /// what it is asked.
-    fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
+    pub(crate) fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
         let kept = format!(".svm/{version}");
         let home = self.home.path();
         write(home, &format!("{kept}/trees.json"), trees);
@@ -235,8 +235,11 @@ fn what_solc_refuses_leaves_the_others() {
         index.contains("New::sell") && index.contains(said),
         "{index}"
     );
-    let why = clone.read(&clone.alone(&faulty)).expect_err("no index");
-    assert!(why.to_string().contains("Undeclared"), "{why}");
+    let alone = text(&clone.read(&clone.alone(&faulty)).expect("an index"));
+    assert!(
+        alone.contains(said) && !alone.contains("New::sell"),
+        "{alone}"
+    );
 }
 
 /// Breaks: tell a compiler before 0.6.9 of a folder, which it refuses; or give up where one does not know the chain's rules

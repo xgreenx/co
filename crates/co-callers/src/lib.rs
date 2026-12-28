@@ -136,6 +136,7 @@ pub use shelf::{
     Shelf,
     ShelfError,
     TraceShelf,
+    Unseen,
     Why,
 };
 pub use tests::{

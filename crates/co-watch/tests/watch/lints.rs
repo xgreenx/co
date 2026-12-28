@@ -159,6 +159,7 @@ struct Case {
 }
 
 /// What a lint finds in an index.
+#[derive(Clone, Copy)]
 struct Found {
     lint: &'static str,
     file: &'static str,
@@ -443,6 +444,74 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     shelf.keep_main(&unread).expect("kept");
     let linted = case.says(&head);
     assert_eq!(case.stops(&linted), None, "nobody builds it: {linted:?}");
+}
+
+/// Breaks: have a lint that needs no types wait for a compiler that never finishes; or take one that does for having looked.
+#[test]
+fn a_file_that_was_only_parsed_holds_by_the_lints_that_need_types() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let deep = Found {
+        lint: "nested-too-deep",
+        ..NEXT
+    };
+    let (build, linter) = (case.root().join("build"), case.asks());
+    let said = |refuses: &str, finds: &[Found]| {
+        let modes = ["free-function", "nested-too-deep"].map(|lint| {
+            let mode = if lint == refuses { "refuse" } else { "told" };
+            format!("[lint.{lint}]\nmode = \"{mode}\"\n")
+        });
+        fs::write(build.join("lints.toml"), modes.concat()).expect("the settings");
+        let parsed = format!(r#""uncalled":[],"parsed":["{}"]"#, NEXT.file);
+        let broken = r#""items":[],"unread":{"The code was not read":"no `Row`, at next.rs:1:19"}"#;
+        let index = Case::written(&head, finds, "[]")
+            .replace(r#""uncalled":[]"#, &parsed)
+            .replace(r#""items":[]"#, broken);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        case.shelf().keep(&index, Some(&case.base)).expect("kept");
+        let linted = case.said_by(&linter, &head);
+        let rules = LintRules::of(&linter.build).expect("the settings");
+        linted.stops(&rules)
+    };
+    assert_eq!(said("nested-too-deep", &[]), None);
+    let refused = said("nested-too-deep", &[deep]);
+    let of_the_lint =
+        matches!(&refused, Some(Gap::Author(why)) if why.starts_with("the lints refuse"));
+    assert!(of_the_lint, "{refused:?}");
+    let unread = said("free-function", &[]);
+    let of_the_code = matches!(&unread, Some(Gap::Author(why)) if why.contains("no `Row`, at next.rs:1:19"));
+    assert!(of_the_code, "{unread:?}");
+}
+
+/// Breaks: take a place for new in a file that the index of the base says nothing of, as one that an older version made.
+#[test]
+fn a_base_whose_files_were_not_parsed_hides_what_stood_there() {
+    let mut case = Case::new();
+    case.base = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) { }\n");
+    let deep = Found {
+        lint: "nested-too-deep",
+        ..NEXT
+    };
+    let parsed = format!(r#""uncalled":[],"parsed":["{}"]"#, NEXT.file);
+    let (shelf, linter) = (case.shelf(), case.asks());
+    let is_told = |of_base: &str| {
+        let written = [(&case.base, &[][..], of_base), (&head, &[deep], &parsed)];
+        for (commit, finds, lints) in written {
+            let text =
+                Case::written(commit, finds, "[]").replace(r#""uncalled":[]"#, lints);
+            let index = Index::read(text.as_bytes()).expect("an index");
+            let base = Some(&case.base).filter(|base| *base != commit);
+            shelf.keep(&index, base).expect("kept");
+        }
+        let linted = case.said_by(&linter, &head);
+        linted
+            .finds
+            .iter()
+            .any(|find| find.lint.as_str() == deep.lint)
+    };
+    assert!(!is_told(r#""uncalled":[]"#));
+    assert!(is_told(&parsed));
 }
 
 /// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while

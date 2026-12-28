@@ -268,6 +268,11 @@ impl Index {
             .extend(compiled.off.iter().map(|(file, features)| {
                 format!("`{file}` was not read: cargo compiles it only with {features}.")
             }));
+        if let Some(why) = &compiled.unparsed {
+            let what = "The files that no crate names were not read".to_owned();
+            index.gaps.push(format!("{what}: {why}."));
+            index.miss(what, why.clone());
+        }
         let other_rust = compiled.other_rust.iter();
         index
             .gaps

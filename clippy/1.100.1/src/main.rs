@@ -19,6 +19,7 @@ mod facts;
 mod lints;
 mod loops;
 mod opens;
+mod parses;
 mod says;
 mod shapes;
 mod written;
@@ -47,7 +48,10 @@ use rustc_session::{
 };
 use rustc_span::Symbol;
 
-use crate::facts::Reads as _;
+use crate::{
+    facts::Reads as _,
+    parses::Parses,
+};
 
 rustc_driver::override_c_allocator_in_binary!();
 
@@ -127,6 +131,14 @@ fn main() -> ExitCode {
             .is_some_and(|word| Path::new(word).file_stem() == Some("rustc".as_ref()))
         {
             words.remove(1);
+        }
+        if words.get(1).is_some_and(|word| word == co_facts::PARSES) {
+            let mut parses = match Parses::asked() {
+                Ok(parses) => parses,
+                Err(error) => early.early_fatal(format!("no files to parse: {error}")),
+            };
+            rustc_driver::run_compiler(&parses.words(), &mut parses);
+            return ExitCode::SUCCESS;
         }
         let given = |option: &str| {
             words

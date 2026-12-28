@@ -155,7 +155,7 @@ fn an_index_that_reads_less_replaces_none() {
         Index::read(text.as_bytes()).expect("an index")
     };
     let kept = |commit| match shelf.note(commit).expect("a look").map(|one| one.reading) {
-        Some(Reading::Index { unread, again }) => (unread.len(), again),
+        Some(Reading::Index { unread, again, .. }) => (unread.len(), again),
         other => panic!("{other:?}"),
     };
     let later = |hours: u64| Timestamp::UNIX_EPOCH + Duration::from_secs(hours * 3600);

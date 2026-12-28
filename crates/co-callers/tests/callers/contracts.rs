@@ -256,7 +256,7 @@ impl Clone {
         String::from_utf8(index.written().expect("it writes")).expect("text")
     }
 
-    /// What solc was asked last; nothing where it was not started.
+    /// What solc was last asked to compile; nothing where it was not started.
     pub(crate) fn asked(&self) -> String {
         fs::read_to_string(self.kept.path().join("empty/asked.json")).unwrap_or_default()
     }
@@ -932,14 +932,18 @@ impl Answered {
         }
     }
 
-    /// Why the contracts have no index where solc answers so.
+    /// Why the contracts are not read where solc answers so.
     fn refused(&self) -> String {
         let clone = Clone::new();
         let trees = serde_json::to_vec(self).expect("text");
         let kept = clone.home.path().join(KEPT).join("trees.json");
         fs::write(kept, trees).expect("written");
-        let why = clone.read(&clone.commit(&[])).expect_err("no index");
-        why.to_string()
+        match clone.read(&clone.commit(&[])) {
+            Err(why) => why.to_string(),
+            Ok(index) => {
+                String::from_utf8(index.written().expect("it writes")).expect("text")
+            }
+        }
     }
 }
 
@@ -1047,10 +1051,9 @@ fn contracts_that_all_lead_to_each_other_are_not_followed() {
         (Vec::new(), called),
         (library, through),
     ] {
-        assert_eq!(
-            Answered::of(library, nodes).refused(),
-            "the contracts lead to each other in more than 2000000 ways"
-        );
+        let why = Answered::of(library, nodes).refused();
+        let said = "the contracts lead to each other in more than 2000000 ways";
+        assert!(why.contains(said), "{why}");
     }
 }
 
@@ -1071,10 +1074,9 @@ fn a_name_that_is_too_long_is_refused() {
     let tree = file.sources.remove("src/Shop.sol").expect("the tree");
     file.sources.insert(long, tree);
     for answered in [contract, function, file] {
-        assert_eq!(
-            answered.refused(),
-            "a name in the contracts has more than 1000 bytes"
-        );
+        let why = answered.refused();
+        let said = "a name in the contracts has more than 1000 bytes";
+        assert!(why.contains(said), "{why}");
     }
 }
 

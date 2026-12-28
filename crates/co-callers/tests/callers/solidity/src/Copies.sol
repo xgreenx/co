@@ -60,3 +60,24 @@ contract Ledger {
         return true;
     }
 }
+
+/// One gives both of its counters the same name, and writes the type of its sum in short.
+contract Sums {
+    function sums(uint256[] calldata list) external pure returns (uint sum) {
+        for (uint256 i = 1; i < list.length; ++i) {
+            sum += list[i] * i;
+        }
+        for (uint256 i = 2; i < list.length; ++i) {
+            sum ^= list[i] + i;
+        }
+    }
+
+    function totals(uint256[] calldata rows) external pure returns (uint256 total) {
+        for (uint256 at = 1; at < rows.length; ++at) {
+            total += rows[at] * at;
+        }
+        for (uint256 row = 2; row < rows.length; ++row) {
+            total ^= rows[row] + row;
+        }
+    }
+}

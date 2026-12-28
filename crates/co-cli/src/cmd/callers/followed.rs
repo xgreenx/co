@@ -212,7 +212,7 @@ impl Followed {
             None => format!("{NOT_YET}: ask again then, `{again}`"),
         };
         let (clone, runner) = (&self.here.clone, System::default());
-        let last = self.daemon.last_indexed(clone, &self.base, &runner)?;
+        let last = self.daemon.last_with_callers(clone, &self.base, &runner)?;
         let last = last.map_or_else(String::new, |last| {
             format!(
                 "; the last commit before it that has them is {}",
