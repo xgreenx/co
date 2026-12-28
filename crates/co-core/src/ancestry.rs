@@ -1,6 +1,6 @@
 //! Whether one commit of a repository holds another, as git tells it.
 
-use co_core::{
+use crate::{
     Done,
     RunError,
 };

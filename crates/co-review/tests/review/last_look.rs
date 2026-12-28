@@ -249,7 +249,7 @@ fn a_row_that_does_not_work_is_free_before_all_others_until_it_is_taken() -> Out
     let desk = desk("free (developer)")?;
     let first = |desk: &Desk| -> Outcome<Option<Subtask>> {
         let task = desk.store().load(&desk.task)?;
-        let rows = desk.store().plan(&desk.task)?.unfinished();
+        let rows = desk.store().plan(&desk.task)?.open_rows();
         let placed = Orders::default().placed_all([(&task, rows)]);
         Ok(placed.into_iter().next().map(|one| one.key))
     };
@@ -675,7 +675,7 @@ fn a_look_that_fails_in_a_closed_task_ends_and_opens_no_row() -> Outcome {
     assert!(matches!(settled, Settled::Broken { .. }), "{settled:?}");
     let task = desk.store().load(&desk.task)?;
     assert_eq!(task.open_look("A"), None);
-    assert!(desk.store().plan(&desk.task)?.unfinished_row("A").is_none());
+    assert!(desk.store().plan(&desk.task)?.open_row("A").is_none());
     Ok(())
 }
 
@@ -684,7 +684,7 @@ fn a_look_that_fails_in_a_closed_task_ends_and_opens_no_row() -> Outcome {
 fn a_done_row_opens_again_where_it_fails_or_more_comes() -> Outcome {
     let owner = |desk: &Desk| -> Outcome<String> {
         let plan = desk.store().plan(&desk.task)?;
-        let row = plan.unfinished_row("A").ok_or("the row is closed")?;
+        let row = plan.open_row("A").ok_or("the row is closed")?;
         Ok(row.owner)
     };
     for was in ["free (developer)", "only dev-9"] {

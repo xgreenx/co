@@ -514,14 +514,14 @@ impl<'t> Open<'t> {
     fn epic(&self, said: &BTreeMap<RowName, SaidAt>) -> Epic {
         let mut rows: Vec<TableRow> = Vec::new();
         let plan = self.told.lineup.now.rows(&self.task.id);
-        for row in plan.iter().filter(|row| row.unfinished()) {
+        for row in plan.iter().filter(|row| row.open()) {
             // The orders name the first of two rows of one word alone.
             if rows.iter().all(|other| other.facts.key.row != row.id()) {
                 rows.extend(self.row(row, said));
             }
         }
         rows.sort_by_key(|row| row.place);
-        let dropped = plan.iter().filter(|row| row.closed() && !row.done());
+        let dropped = plan.iter().filter(|row| row.dropped());
         let mut cancelled: Vec<CancelledRow> =
             dropped.filter_map(|row| self.cancelled(row)).collect();
         cancelled.sort_by_key(|row| Reverse(row.word));

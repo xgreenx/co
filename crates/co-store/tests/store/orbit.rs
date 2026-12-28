@@ -180,7 +180,7 @@ fn the_rows_of_a_task_go_by_the_orbit_each_was_placed_on() -> Result<(), Box<dyn
     );
     let mut rows = Plan::from(text.as_str()).rows();
     assert_eq!(rows.iter().filter_map(|row| task.row_place(row)).count(), 4);
-    rows.retain(|row| row.unfinished());
+    rows.retain(|row| row.open());
     rows.sort_by(|one, other| task.by_row_orbit(one, other));
     let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
     assert_eq!(ids, ["Second", "First", "Plain", "Back", "Next", "Later"]);
