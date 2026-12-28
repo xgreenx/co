@@ -248,7 +248,7 @@ impl GitCall {
     }
 
     /// Whether a word may leave the hooks out: git takes each beginning of `--no-verify` that is no other option's too.
-    pub(crate) fn skips_hooks(&self) -> bool {
+    pub fn skips_hooks(&self) -> bool {
         self.rest
             .iter()
             .any(|word| word.as_encoded_bytes().starts_with(b"--no-veri"))

@@ -1852,7 +1852,19 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
 /// who waits for them.
 #[test]
 fn passed_ci_tells_each_reviewer_the_head_left_behind_how_to_read_what_changed() {
+    passed_ci_is_told(|_, _| {});
+}
+
+/// Break: look for the earlier verdicts under the link alone, which the record of a numbered change does not hold.
+#[test]
+fn passed_ci_of_a_request_that_shows_a_change_tells_each_reviewer_left_behind() {
+    passed_ci_is_told(|folder, task| folder.numbers(&task.id, "local_developer"));
+}
+
+/// Each reviewer hears it of PR 9, on whose task `begins` wrote before their verdicts.
+fn passed_ci_is_told(begins: impl Fn(&TaskFolder, &Task)) {
     let judged = |folder: &TaskFolder, task: &Task| {
+        begins(folder, task);
         for member in ["local_developer", "local_peer", "local_architect"] {
             folder.approve(&task.id, member, BEFORE);
         }

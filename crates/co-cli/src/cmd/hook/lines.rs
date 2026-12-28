@@ -30,6 +30,7 @@ use co_core::{
     MANAGER,
     Refuses,
 };
+use co_messages::msg::shown::Shown;
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
@@ -72,6 +73,8 @@ struct Named {
 const ASKED: &str = "asked.note";
 /// The mark of a conversation told that the Mac runs on its battery, until it is told that power is back.
 const BATTERY: &str = "battery.told";
+/// The mark of a conversation that holds the whole of what precedes company messages.
+const HEADED: &str = "messages.headed";
 /// The folder in the home's cache where the lines added to each conversation are marked: a folder per conversation.
 const TOLD: &str = "co/lines";
 
@@ -213,6 +216,19 @@ impl Lines {
             tracing::warn!(%error, "co hook: the transcript did not read");
             Gained::default()
         })
+    }
+
+    /// `shown` as `conversation` reads it: what precedes messages stands whole before the first ones since it opened or was
+    /// compacted, and as one line before the others.
+    pub fn messages(&self, conversation: &Conversation, shown: &Shown) -> String {
+        let first = self.mark(conversation, HEADED).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the mark of the first messages did not write");
+            true
+        });
+        match first {
+            true => shown.to_string(),
+            false => shown.again(),
+        }
     }
 
     /// The line a company message in `text` fires, which reaches `conversation` with it, when it fits `room`.

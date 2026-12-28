@@ -24,8 +24,8 @@ use crate::{
     },
 };
 
-/// Put a finished branch before the others that wait for a place among the ready PRs of its repository (team lead). Their
-/// authors read the reason. What mends the red main branch goes before it still, and whoever was called keeps the place.
+/// Put a finished branch before the others that wait for a place among the ready PRs of its repository (team lead). The
+/// others read the reason in `co pr state`. What mends the red main branch goes before it still, and whoever was called keeps the place.
 #[derive(Debug, Args)]
 pub struct FirstArgs {
     /// The branch, as it waits in line

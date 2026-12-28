@@ -393,7 +393,16 @@ impl StopHook {
             .filter(|item| !matches!(item, Item::Unread { id, .. } if carried.ids().any(|carried| carried == *id)))
             .collect();
         let list = (!left.is_empty()).then(|| Open(&left).to_string());
-        let messages = (!carried.is_empty()).then(|| carried.to_string());
+        let conversation = input
+            .session_id
+            .as_deref()
+            .and_then(|id| id.parse::<Conversation>().ok());
+        let messages = (!carried.is_empty()).then(|| {
+            conversation.zip(Home::of_env().ok()).map_or_else(
+                || carried.to_string(),
+                |(conversation, home)| Lines::of(&home).messages(&conversation, &carried),
+            )
+        });
         let parts: Vec<String> = messages
             .into_iter()
             .chain(list)

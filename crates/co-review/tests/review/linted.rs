@@ -19,6 +19,7 @@ use co_review::{
         AskedAt,
         CountsLints as _,
         LintCount,
+        NoCallers,
     },
     merge::{
         MergeRequest,
@@ -344,6 +345,6 @@ impl Case {
             draft: true,
         };
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, &request, self.linted.as_ref())?)
+        Ok(co.stays_draft(&self.github, &request, &NoCallers, self.linted.as_ref())?)
     }
 }

@@ -28,7 +28,7 @@ use super::{
 };
 use crate::{
     answers::{
-        NoCallers,
+        Callers,
         SetName,
         bonded::Sides,
     },
@@ -116,11 +116,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Why `pr` stays a draft: no open task links it, its author has questions at its head to answer, or nobody can tell
     /// how to see one of its rows live. None once each is answered, and for an author outside the staff; those past the
-    /// limit hold nothing back, and of what the lints find, `linted`, only what an approve waits for.
+    /// limit hold nothing back, and of what the lints find, `linted`, only what an approve waits for. `callers` tells what
+    /// the change reaches.
     pub fn stays_draft(
         &self,
         github: &impl GitHub,
         pr: &PullRequest,
+        callers: &dyn Callers,
         linted: Option<&Linted>,
     ) -> Result<Option<String>, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
@@ -142,7 +144,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task_id: &task.id,
             pr: link,
             sha: &pr.head_sha,
-            callers: &NoCallers,
+            callers,
             linted,
         };
         let head =

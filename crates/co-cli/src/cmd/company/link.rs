@@ -201,7 +201,7 @@ impl Command for LinkArgs {
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
         let mended = mends.map(|merged| co.mended(&id, &merged)).transpose()?;
         let linking = co.may_link(id.as_str(), &url)?;
-        if linking == Linking::Again {
+        if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
             match &mended {
@@ -248,6 +248,11 @@ impl Command for LinkArgs {
         let pr = linked.pr.clone();
         let linked = co.link(id.as_str(), &linked)?;
         let task = &linked.task;
+        if let Some(change) = linked.shows {
+            post.out.print(format_args!(
+                "{url} shows {change} from now on: both name one change, and the verdicts given on either count.\n"
+            ))?;
+        }
         if let Some(PushCounts { push, sha, .. }) = &pushed {
             post.out.print(format_args!(
                 "The verdicts on {push} at {} count on {url}, whose change is the same.\n",

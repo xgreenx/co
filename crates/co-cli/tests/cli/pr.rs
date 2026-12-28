@@ -49,6 +49,7 @@ use co_core::{
     ChangeName,
     Created,
     Home,
+    NamesChange as _,
     PrLinked,
     PrRow,
     PrSettled,
@@ -145,6 +146,7 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     lints::{
@@ -941,13 +943,12 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         &checkout.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [took, last]);
+    assert_eq!(case.inbox("team-lead"), [last]);
     assert_eq!(
         (case.inbox("developer"), case.inbox("manager")),
         (vec![], vec![])
@@ -1350,11 +1351,38 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     assert!(!printed(None).1, "GitHub is asked");
 }
 
-/// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
-/// Break: leave it out.
+/// Several links have a block each, and none stands for the request of the folder's branch. Breaks: ask of the first alone;
+/// or end at the one that is not told.
 #[test]
-fn a_state_has_what_the_settings_check_finds_at_the_merge() {
-    let printed = |found: Option<&str>| {
+fn a_state_tells_of_each_link_and_without_one_of_the_branch_s_own() {
+    let case = Case::alone();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let home = case.home.path();
+    let stands =
+        |args: &[&str]| case.co("developer", &[&["pr", "state"], args].concat(), home);
+
+    let both = stands(&[SHOP, NEW]);
+    let blocks: Vec<&str> = both
+        .out
+        .split("\n\n")
+        .filter_map(|block| block.lines().next())
+        .collect();
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(blocks, [format!("{SHOP}: open"), format!("{NEW}: open")]);
+
+    assert_eq!(
+        stands(&[]).code,
+        Some(1),
+        "no request of this folder's branch"
+    );
+}
+
+/// What the settings check finds at a request's merge stands in its state, and so does its place in line; nothing does
+/// where the daemon tells none.
+/// Break: leave one out.
+#[test]
+fn a_state_has_what_the_settings_check_finds_and_the_place_in_line() {
+    let printed = |found: Option<&str>, place: Option<&str>| {
         let case = Case::alone();
         let kept = Remembered {
             text: format!("{NEW}: open\n"),
@@ -1362,6 +1390,7 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             head: None,
         };
         let (kept, found) = (Some(kept), found.map(str::to_owned));
+        let place = place.map(str::to_owned);
         let stand_in = StandIn {
             home: case.home.path(),
             tasks: case.folder.root(),
@@ -1370,17 +1399,20 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             move |asked: Request<IgnoredAny>| match asked.route.as_str() {
                 StateRoute::NAME => Answer::of(&kept),
                 FilesRoute::NAME => Answer::of(&found),
+                PlaceRoute::NAME => Answer::of(&place),
                 _ => Answer::of(&Vec::<Item>::new()),
             },
         );
         case.co("developer", &["pr", "state", NEW], case.home.path())
             .out
     };
-    let bare = printed(None);
+    let bare = printed(None, None);
     assert_eq!(
-        printed(Some("a stale command")),
+        printed(Some("a stale command"), None),
         format!("{bare}a stale command\n")
     );
+    let waits = "it waits in line for a place, 1 before it";
+    assert_eq!(printed(None, Some(waits)), format!("{bare}{waits}\n"));
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the
@@ -1431,7 +1463,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         "{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: "
     );
     let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
-    let asked = format!("{NEW}: open\nhead: {after} into main\n");
+    let asked = format!("{NEW}: open\ntitle: One\nhead: {after}, {BRANCH} into main\n");
     for (keeps, told) in [(true, kept), (false, asked)] {
         let pushed = printed(&before, &after, keeps);
         assert!(pushed.starts_with(&new), "{pushed}");
@@ -2541,4 +2573,186 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
+}
+
+/// Break: tell the author at each approve, complete or not.
+#[test]
+fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    let head = checkout.commit("b.txt", "two\n");
+    case.gh(&head, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert!(
+        ran.out
+            .contains("It needs the approve of: developer, team-lead."),
+        "{}",
+        ran.out
+    );
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let in_now = format!("{}: every review of C-0001 is in.", case.task);
+    let heard_after = |key: &str| {
+        let words = [
+            "verdict",
+            &case.task,
+            "C-0001",
+            "--sha",
+            &head,
+            "--findings",
+            &review,
+        ];
+        let ran = case.co(key, &words, &at);
+        assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+        let heard = case.inbox("developer");
+        heard.into_iter().filter(|text| *text == in_now).count()
+    };
+    assert_eq!(heard_after("developer"), 0);
+    assert_eq!(heard_after("team-lead"), 0);
+    assert_eq!(heard_after("peer"), 1);
+}
+
+/// A change starts where its branch left the main branch that `origin` names, so commits that a local `main` holds alone are
+/// read with it. Breaks: look for the local one first; or for `origin/main` before the one that `origin` names.
+#[test]
+fn a_change_holds_the_commits_that_origin_lacks() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    let at = checkout.path();
+    checkout.commit("a.txt", "one\n");
+    at.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let base = checkout.commit("a.txt", "two\n");
+    at.run(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    let trunk = "refs/remotes/origin/trunk";
+    at.run(&["symbolic-ref", "refs/remotes/origin/HEAD", trunk]);
+    checkout.commit("own.txt", "mine\n");
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    checkout.commit("b.txt", "two\n");
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let read = case.co("team-lead", &["pr", "diff", "C-0001"], &at).out;
+    let sides = format!("merge base: {base}\nfiles:\nb.txt\nown.txt\n");
+    assert!(read.contains(&sides), "{read}");
+}
+
+/// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
+/// Breaks: take an approve at another commit than its head; ask GitHub for a number; print all of it, or nothing of what it
+/// is for, to who read it before; or link the request beside the change.
+#[test]
+fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    checkout.commit("a.txt", "one\n");
+    let at = checkout.path();
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    // Longer than what is added to it later, so that this is read alone.
+    let text = "two\n".repeat(400);
+    let first = checkout.commit("b.txt", &text);
+    case.gh(&first, &"b".repeat(40));
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let open = || {
+        let words = ["change", "open", &case.task, "--body-file", &said];
+        case.co("developer", &words, &at)
+    };
+
+    let ran = open();
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let named = format!("C-0001 is branch {BRANCH} at {}.\n", &first[..7]);
+    assert!(ran.out.starts_with(&named), "{}", ran.out);
+    assert!(ran.out.contains("It needs the approve of: "), "{}", ran.out);
+
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let judge = |sha: &str, given: &[&str]| {
+        let words = ["verdict", &case.task, "C-0001", "--sha", sha];
+        case.co("team-lead", &[&words[..], given].concat(), &at)
+    };
+    let approve = |sha: &str| judge(sha, &["--findings", &review]);
+    let untyped = judge(&first, &["approve"]);
+    let shows = "(`co pr diff C-0001` prints the change)";
+    assert!(untyped.err.contains(shows), "{}", untyped.err);
+    let read = |given: &[&str]| {
+        let words = [&["pr", "diff", "C-0001"], given].concat();
+        let ran = case.co("team-lead", &words, &at);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        ran.out
+    };
+    let whole = read(&[]);
+    let from = at.run(&["rev-parse", "main"]);
+    let from = from.trim();
+    let sides = format!(
+        "base: the main branch {from}\nhead: {first}\nmerge base: {from}\nfiles:\nb.txt\n"
+    );
+    assert!(whole.contains(&sides), "{whole}");
+    assert!(whole.contains("\n+two\n"), "{whole}");
+    assert!(
+        whole.starts_with("you read it as team-lead; files: 1, "),
+        "{whole}"
+    );
+    let ran = approve(&first);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let second = checkout.commit("b.txt", &format!("{text}three\n"));
+    let ran = open();
+    let moved = format!(
+        "C-0001, branch {BRANCH}, stands at {} now, no longer at {}: it is read again there.\n",
+        &second[..7],
+        &first[..7]
+    );
+    assert!(ran.out.starts_with(&moved), "{}\n{}", ran.out, ran.err);
+    let old = approve(&first);
+    assert_eq!(old.code, Some(1), "{}", old.out);
+    assert!(old.err.contains(&second[..7]), "{}", old.err);
+    let since = read(&["--since"]);
+    assert!(since.contains(&format!("since: {first}, ")), "{since}");
+    assert!(
+        since.contains(" two\n+three\n") && !since.contains("+two"),
+        "{since}"
+    );
+    let ran = approve(&second);
+    assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
+    let ran = case.co("team-lead", &["pr", "diff", "C-0002"], &at);
+    assert!(
+        ran.err.contains("C-0002 is no change of any task."),
+        "{}",
+        ran.err
+    );
+    assert_eq!(case.gh_calls(), Vec::<String>::new());
+
+    let ours = Author {
+        login: APP_LOGIN,
+        is_bot: true,
+    };
+    case.gh_by(&second, &"b".repeat(40), &ours);
+    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let shown = format!("{NEW} shows C-0001 from now on: ");
+    assert!(ran.out.starts_with(&shown), "{}", ran.out);
+    let task = case.task();
+    let decided = task.thread(&pull(NEW).subject());
+    let decided: Vec<_> = decided.iter().filter_map(|entry| entry.verdict()).collect();
+    assert_eq!(decided.len(), 2);
 }

@@ -84,6 +84,7 @@ fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() 
         id: ask,
         by: "me".to_owned(),
         at: desk.at(),
+        acts: Vec::new(),
     };
     assert_eq!(desk.reading.taken(LEAD), Ok(vec![mark]));
     assert_eq!(desk.reading.taken(ME), Ok(vec![]));

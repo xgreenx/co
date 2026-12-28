@@ -209,8 +209,11 @@ pub struct AddArgs {
 /// `co run list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
-    /// Every run the folder has, the ended ones too.
-    #[arg(long)]
+    /// The runs of these numbers alone, the ended ones too, in the order they are given.
+    #[arg(value_name = "ID")]
+    ids: Vec<u64>,
+    /// Every run the folder has, the ended ones too: it reads the files of each.
+    #[arg(long, conflicts_with = "ids")]
     all: bool,
 }
 
@@ -928,6 +931,17 @@ impl AddArgs {
 impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let now: At = SystemClock.now().into();
+        let lines = |seen: &[Seen]| -> String {
+            let listed = |seen: &Seen| {
+                let log = queue.runs.log(seen.entry.id);
+                Listed { seen, now, log }.to_string()
+            };
+            seen.iter().map(listed).collect()
+        };
+        if !self.ids.is_empty() {
+            let named = self.ids.iter().map(|id| queue.runs.one(*id));
+            return Ok(lines(&named.collect::<Result<Vec<_>, _>>()?));
+        }
         let mut seen = match self.all {
             true => queue.runs.all(),
             false => queue.runs.unsettled(),
@@ -962,17 +976,7 @@ impl ListArgs {
         if seen.is_empty() {
             return Ok("the queue is empty\n".to_owned());
         }
-        Ok(seen
-            .iter()
-            .map(|seen| {
-                Listed {
-                    seen,
-                    now,
-                    log: queue.runs.log(seen.entry.id),
-                }
-                .to_string()
-            })
-            .collect())
+        Ok(lines(&seen))
     }
 }
 

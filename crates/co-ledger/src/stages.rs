@@ -7,7 +7,6 @@ use std::{
 
 use co_core::{
     At,
-    NamesChange,
     PrHelped,
     PullRequestRef,
     TaskId,
@@ -238,9 +237,11 @@ impl Standing {
     /// This, with what the logs of `tasks` tell of the helps for its requests.
     #[must_use]
     pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
-        let helps = tasks.flat_map(|task| &task.helps);
-        let own =
-            helps.filter(|help| self.requests.iter().any(|pr| pr.is(&help.body.url)));
+        let own = tasks.flat_map(|task| {
+            let requests = &self.requests;
+            let is_own = |url| requests.iter().any(|pr| task.is_one(pr, url));
+            task.helps.iter().filter(move |help| is_own(&help.body.url))
+        });
         self.helps = own.map(|help| help.body.clone()).collect();
         self
     }

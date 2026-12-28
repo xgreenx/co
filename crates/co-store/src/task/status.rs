@@ -181,7 +181,9 @@ impl Page<'_> {
 
     fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
-        let judged = task.verdicts().map(|v| v.body.subject.clone());
+        let judged = task
+            .verdicts()
+            .map(|v| task.first_name(&v.body.subject).into_owned());
         let subjects: IndexSet<Subject> =
             task.prs.keys().map(Subject::from).chain(judged).collect();
         if subjects.is_empty() {
@@ -195,8 +197,8 @@ impl Page<'_> {
         ]);
         let mut turns = task.turns(carry);
         for subject in subjects {
-            let pr = subject.pull_request();
-            let author = match pr.and_then(|pr| task.prs.get(pr)) {
+            let change = subject.change();
+            let author = match change.as_ref().and_then(|change| task.prs.get(change)) {
                 Some(author) => {
                     format!(" (author {})", task.names.get(author).unwrap_or(author))
                 }
@@ -207,8 +209,9 @@ impl Page<'_> {
                 format!("### {subject}{author}"),
                 String::new(),
             ]);
-            if let Some(pr) = pr {
-                let waiting = turns.turn(pr).map_or_else(
+            let shown = change.filter(|_| task.request_of(&subject).is_some());
+            if let Some(change) = &shown {
+                let waiting = turns.turn(change).map_or_else(
                     |error| {
                         tracing::warn!(%error, "co_store::task::Page::verdicts: whom the PR waits on is not known");
                         Some("not known, as GitHub did not tell which earlier verdicts count".to_owned())
@@ -216,7 +219,7 @@ impl Page<'_> {
                     |turn| turn.map(|turn| format!("{} since {}", turn.who, turn.since)),
                 );
                 if let Some(waiting) = waiting {
-                    let path = Task::thread_path(pr);
+                    let path = Task::thread_path(change);
                     self.lines.extend([
                         format!("- **Thread**: [{path}]({path})"),
                         format!("- **Waiting on**: {waiting}"),
@@ -228,7 +231,10 @@ impl Page<'_> {
                 "| at | commit | role | verdict | checks | note |",
                 "|---|---|---|---|---|---|",
             ]);
-            for recorded in task.verdicts().filter(|v| v.body.subject == subject) {
+            for recorded in task
+                .verdicts()
+                .filter(|v| *task.first_name(&v.body.subject) == subject)
+            {
                 let verdict = recorded.body;
                 let sha = verdict.sha.as_ref().map_or("", ShortSha::short_sha);
                 self.lines.push(format!(

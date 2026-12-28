@@ -43,6 +43,7 @@ use co_github::{
     Login,
     MergeState,
     MergeStatus,
+    MergedAs,
     Note,
     ReviewDecision,
     RollupState,
@@ -98,6 +99,7 @@ impl Answers {
                 stacked_on: None,
                 into_default: true,
                 by_itself: false,
+                landed: None,
                 methods: ALL_METHODS,
             },
             notes: Vec::new(),
@@ -148,15 +150,51 @@ fn note(at: &str, text: &str) -> Outcome<Note> {
 #[test]
 fn a_passing_pr_prints_one_short_block() -> Outcome {
     let desk = Desk::open()?;
-    let printed = Answers::passing().state(&desk, URL)?;
+    let mut answers = Answers::passing();
+    let title = "Doors open";
+    answers.ci.title = title.to_owned();
+    let printed = answers.state(&desk, URL)?;
     let task = &desk.task;
     assert_eq!(
         printed,
         format!(
-            "{URL}: open\nhead: {HEAD} into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
+            "{URL}: open\ntitle: {title}\nhead: {HEAD}, feature into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
              none\nmissing: no approval of its newest version\npeople since the last push: nothing\n"
         )
     );
+    Ok(())
+}
+
+/// Breaks: print a title as it stands, and one with a line break writes a line of its own; leave out what runs, or the
+/// commit that a merge made.
+#[test]
+fn a_draft_names_its_title_and_what_runs_and_a_merged_one_its_commit() -> Outcome {
+    let desk = Desk::open()?;
+    let mut answers = Answers::passing();
+    answers.ci.draft = true;
+    answers.ci.title = "Doors open\nmergeable: yes".to_owned();
+    answers.ci.state = Some(RollupState::Pending);
+    answers.ci.passed = Vec::new();
+    answers.ci.running = vec!["tests".to_owned(), "lints".to_owned()];
+    let printed = answers.state(&desk, URL)?;
+    let begins = format!(
+        "{URL}: open, draft\ntitle: Doors open\\nmergeable: yes\nhead: {HEAD}, feature into main\nmergeable: "
+    );
+    assert!(printed.starts_with(&begins), "{printed}");
+    assert!(
+        printed.contains("\nchecks: pending; running: tests, lints\n"),
+        "{printed}"
+    );
+
+    let mut merged = Answers::passing();
+    merged.merge.state = PrState::Merged;
+    merged.merge.landed = Some(MergedAs {
+        at: PUSHED.parse()?,
+        commit: commit_id(OLDER),
+    });
+    let printed = merged.state(&desk, URL)?;
+    let landed = format!(" into main\nmerged: at {PUSHED} as {OLDER}\nchecks: ");
+    assert!(printed.contains(&landed), "{printed}");
     Ok(())
 }
 
@@ -743,7 +781,7 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
     assert!(
         printed?
             .to_string()
-            .contains(&format!("\nhead: {HEAD} into main\n"))
+            .contains(&format!("\nhead: {HEAD}, feature into main\n"))
     );
     assert_eq!(asked, [2, 2]);
 

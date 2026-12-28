@@ -9,7 +9,6 @@ use co_core::{
     TaskId,
 };
 use co_messages::queue::QueueCheck;
-use co_review::answers::StillAsks;
 
 use crate::{
     Checked,
@@ -20,7 +19,7 @@ use crate::{
 };
 
 /// Answer a point of the owner anew for a row of yours, once you see that it is built otherwise than you said: the newest
-/// answer holds. `changed` asks the owner, and the row rests until he answers.
+/// answer holds. `changed` asks the owner, and the row rests until he answers. Unless he says yes, the point is open again.
 #[derive(Debug, Args)]
 pub struct PointArgs {
     /// The task.
@@ -51,14 +50,13 @@ impl Command for PointArgs {
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let words: Vec<&str> = row.split_whitespace().collect();
-        let (row, open) = co.answer_points(&id, &words, &points)?;
+        let said = co.answer_points(&id, &words, &points)?;
+        let row = &said.row;
         for point in &points {
             ctx.out.print(format_args!("{id}/{row}: {point}\n"))?;
         }
-        for asked in open {
-            ctx.out.print(format_args!("{}\n", StillAsks(asked)))?;
-        }
-        ctx.out.print(co.put_points(&id, &row, place)?)?;
+        ctx.out.print(&said)?;
+        ctx.out.print(co.put_points(&id, row, place)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }

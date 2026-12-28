@@ -20,7 +20,6 @@ use co_core::{
     Left,
     MANAGER,
     PullRequestRef,
-    Subject,
     TEAM_LEAD,
     daemon::Route,
 };
@@ -187,7 +186,7 @@ impl<'t> Judged<'t> {
         let Body::Verdict(verdict) = &event.body else {
             return;
         };
-        let Subject::PullRequest(pr) = &verdict.subject else {
+        let Some(pr) = task.request_of(&verdict.subject) else {
             return;
         };
         if task.self_reviewer(pr) == Some(task.member_id(&event.session)) {

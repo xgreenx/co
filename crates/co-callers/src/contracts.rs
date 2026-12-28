@@ -221,6 +221,7 @@ impl Reader for Contracts<'_> {
             outside: None,
             lints: None,
             shapes: None,
+            tests: None,
             source: Source::default(),
         };
         let mut refused = Vec::new();

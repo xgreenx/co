@@ -1,17 +1,26 @@
 //! What marks a draft in line ready for its author: the checks of their own `gh pr ready`, made anew in the daemon.
 
 use std::{
+    fmt,
     path::PathBuf,
     sync::Arc,
 };
 
+use co_callers::{
+    Answer,
+    Asked,
+    Found,
+    Shelf,
+};
 use co_core::{
     Build,
     Env,
+    Globs,
     PullRequestRef,
     Refusal,
     Sha,
     ShortSha as _,
+    System,
     daemon::Serves as _,
 };
 use co_github::{
@@ -19,7 +28,10 @@ use co_github::{
     GitHub as _,
 };
 use co_lints::LintRules;
-use co_review::company::Company;
+use co_review::{
+    answers::Callers,
+    company::Company,
+};
 use co_store::{
     settings::Settings,
     store::ReadStore,
@@ -32,6 +44,7 @@ use co_watch::{
     },
     lints::{
         LintAsk,
+        Linter,
         LintsServed,
     },
     standings::OpenRequests,
@@ -83,6 +96,50 @@ impl Readies {
     }
 }
 
+/// What a change reaches, followed in the daemon's copy of its repository.
+struct InCopies<'a> {
+    linter: &'a Linter,
+    /// The commit of the branch it goes into; none where GitHub did not tell.
+    base: Option<&'a Sha>,
+}
+
+impl fmt::Debug for InCopies<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InCopies")
+            .field("base", &self.base)
+            .finish()
+    }
+}
+
+impl Callers for InCopies<'_> {
+    fn reaches(&self, pr: &PullRequestRef, head: &Sha) -> Option<Answer> {
+        let read = self.linter.copies.reading(
+            &pr.repo,
+            (self.base?, head),
+            |clone, start, _| {
+                let asked = Asked {
+                    clone,
+                    base: start.clone(),
+                    head: head.clone(),
+                };
+                let shelf =
+                    Shelf::of(&self.linter.state, &pr.repo).telling(pr.number, head)?;
+                shelf.reaches(&asked, &System::default())
+            },
+        );
+        let read = read
+            .map_err(Refusal::of)
+            .and_then(|read| read.map_err(Refusal::of));
+        read.inspect_err(|error| tracing::warn!(%pr, %error, "readies: a draft in line is not followed"))
+            .ok()
+    }
+
+    /// Told at the link and in the diff: it holds no draft back.
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
+        None
+    }
+}
+
 impl Marks for Readies {
     fn stands(&self, pr: &PullRequestRef, head: &Sha) -> Result<Stands, Refusal> {
         let read = self.github.pull_request(
@@ -111,11 +168,15 @@ impl Marks for Readies {
                 )));
             }
         }
+        let followed = InCopies {
+            linter: &self.lints.linter,
+            base: read.base_sha.as_ref(),
+        };
         let set = self.settings.now();
         let company = Company::watcher(&set.config, &set.build, &*self.store);
         let linted = linted.as_ref().filter(|_| rules.ask());
         let why = company
-            .stays_draft(&*self.github, &read, linted)
+            .stays_draft(&*self.github, &read, &followed, linted)
             .map_err(Refusal::of)?;
         Ok(why.map_or(Stands::Free, Stands::Held))
     }

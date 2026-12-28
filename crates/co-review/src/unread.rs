@@ -106,10 +106,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks = store.tasks()?.tasks;
         let mut merged: BTreeMap<&PullRequestRef, Merged<'_>> = BTreeMap::new();
         for task in &tasks {
-            for (name, settled) in &task.settled {
-                let Some(pr) = name.pull_request() else {
-                    continue;
-                };
+            for (pr, settled) in task.settled_prs() {
                 if settled.body.state != PrState::Merged
                     || !task.prs.contains_key(pr)
                     || Timestamp::from(settled.at) < from
@@ -129,10 +126,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         for task in &tasks {
             for given in task.verdicts() {
-                let Some(one) = given
-                    .body
-                    .subject
-                    .pull_request()
+                let Some(one) = task
+                    .request_of(&given.body.subject)
                     .and_then(|pr| merged.get_mut(pr))
                 else {
                     continue;
@@ -160,7 +155,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         merged.retain(|pr, one| {
             one.since.iter().all(|(id, name)| one.known_to(id, name))
                 && !one.known_to(&member.session, &member.name)
-                && limits.over(&member.name, Work::Seat(pr)).is_none()
+                && limits.over(&member.name, Work::Seat(&pr.repo)).is_none()
         });
         let mut unread: Vec<(&PullRequestRef, Merged<'_>)> = merged.into_iter().collect();
         unread.sort_by_key(|(_, one)| (Reverse(one.weight()), one.at));

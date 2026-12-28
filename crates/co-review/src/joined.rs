@@ -87,7 +87,7 @@ impl Joined {
             .filter(|one| one.id != task.id)
         {
             for (name, rows) in &other.joins {
-                let Some(pr) = name.pull_request() else {
+                let Some(pr) = other.shown_by(name) else {
                     continue;
                 };
                 let rows = rows.iter().map(|(row, mark)| (other, &**row, mark.at));
@@ -160,10 +160,10 @@ impl<'t> Carried<'t> {
             let link = links.remove(by);
             match &event.body {
                 Body::PrLinked(linked) => {
-                    links.extend(linked.url.pull_request().map(|pr| (by, pr)));
+                    links.extend(task.shown_by(&linked.url).map(|pr| (by, pr)));
                 }
                 Body::PrRow(named) => {
-                    let Some(pr) = named.url.pull_request() else {
+                    let Some(pr) = task.shown_by(&named.url) else {
                         continue;
                     };
                     let rows = carried.entry(pr).or_default();
@@ -188,7 +188,7 @@ impl<'t> Carried<'t> {
                     links.extend(link.map(|link| (by, link)))
                 }
                 Body::PrRowLeft(left) => {
-                    let Some(pr) = left.url.pull_request() else {
+                    let Some(pr) = task.shown_by(&left.url) else {
                         continue;
                     };
                     let rows = carried.entry(pr).or_default();

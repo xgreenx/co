@@ -110,8 +110,6 @@ pub struct First {
     pub by: String,
     /// Their reason.
     pub because: String,
-    /// Whether the authors it went past heard of it.
-    pub told: bool,
 }
 
 /// Why no change was put first.
@@ -439,36 +437,13 @@ impl Finished {
             .position(|other| other.repo == self.repo && other.rank() > self.rank())
     }
 
-    /// What the authors hear, once, whom the changes that a team lead put first went past in the line of `repo`.
-    fn passed(line: &mut [Finished], repo: &Repo) -> Vec<Tell> {
-        let mut tells = Vec::new();
-        for at in 0..line.len() {
-            let (to, behind) = line.split_at_mut(at + 1);
-            let Some(one) = to
-                .last_mut()
-                .filter(|one| one.repo == *repo && one.works.is_none())
-            else {
-                continue;
-            };
-            let Some(first) = one.first.as_mut().filter(|first| !first.told) else {
-                continue;
-            };
-            first.told = true;
-            let text = format!(
-                "**The branch `{}`, {}'s, goes before yours to the next free place of {repo}:** {} put it first. {}",
-                one.tip.branch, one.name, first.by, first.because
-            );
-            let others = Finished::waiting(behind)
-                .filter(|other| other.repo == *repo && other.member != one.member);
-            let others: BTreeSet<&str> =
-                others.map(|other| other.member.as_str()).collect();
-            tells.extend(
-                others
-                    .into_iter()
-                    .map(|to| Tell::notice(to, text.clone(), Wake::Ride)),
-            );
-        }
-        tells
+    /// That it goes before the others by a team lead's word, for whoever waits behind it; none where nobody said so.
+    pub(crate) fn goes_first(&self) -> Option<String> {
+        let First { by, because } = self.first.as_ref()?;
+        Some(format!(
+            " (`{}` goes first, by {by}: {because})",
+            self.tip.branch
+        ))
     }
 
     /// The place in `line` of the one that waits on `branch`, of `repo` where that is named.
@@ -983,6 +958,26 @@ impl PlaceLine {
         waiting.find(|one| one.first.is_some()).cloned()
     }
 
+    /// Where `pr` waits: how many are before it, and whose word put one of them there. None where it waits in no line.
+    pub(crate) fn place_of(&self, pr: &PullRequestRef) -> Option<String> {
+        let line = self.line.lock().whole();
+        let mut before = Vec::new();
+        for one in Finished::waiting(line.state()).filter(|one| one.repo == pr.repo) {
+            if one.own.as_ref() == Some(pr) {
+                let first = before.iter().find_map(|one: &&Finished| one.goes_first());
+                return Some(format!(
+                    "it waits in line for a place, {} before it{}",
+                    before.len(),
+                    first.unwrap_or_default()
+                ));
+            }
+            if !one.follows() && !one.unbuilt {
+                before.push(one);
+            }
+        }
+        None
+    }
+
     /// Whether the change on `branch` of `repo` is in it.
     pub(crate) fn holds(&self, repo: &Repo, branch: &str) -> bool {
         let line = self.line.lock().whole();
@@ -1120,8 +1115,7 @@ impl PlaceLine {
                     || one.is_left_out(open) && !one.is_over(places.now)
             });
             let mut ready = Vec::new();
-            let mut tells = Finished::passed(line, places.repo);
-            tells.extend(Finished::warn(line, places.repo, places.now));
+            let mut tells = Finished::warn(line, places.repo, places.now);
             let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line.get(at).filter(|one| {

@@ -1,8 +1,9 @@
-//! Which plan row a linked pull request is for: what tells the row that waits for a review from those left to start.
+//! Which plan row a change is for: what tells the row that waits for a review from those left to start.
 
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     NamesChange,
     PrJoined,
     PrMends,
@@ -30,6 +31,7 @@ use co_store::{
 
 use crate::{
     company::{
+        AskFirst,
         Company,
         CompanyError,
         QuestionTasks as _,
@@ -85,11 +87,11 @@ enum Begun {
 }
 
 impl Begun {
-    fn of(take: Result<Took, CompanyError>) -> Result<Begun, CompanyError> {
+    fn of(take: Result<Took, AskFirst>) -> Result<Begun, AskFirst> {
         match take {
             Ok(taken) => Ok(Begun::Now(Box::new(taken))),
             // Its first line says why; the others list the rows to take in its place.
-            Err(CompanyError::Refused(why)) => {
+            Err(AskFirst::Error(CompanyError::Refused(why))) => {
                 let first = why.reason().lines().next().unwrap_or_default();
                 Ok(Begun::Refused(Refusal::new(first.to_owned())))
             }
@@ -112,15 +114,19 @@ impl Begun {
 pub struct RowLine<'l> {
     /// The task.
     pub task: &'l TaskId,
-    /// The pull request.
-    pub pr: &'l PullRequestRef,
+    /// The change.
+    pub change: &'l ChangeName,
     /// Its row.
     pub row: &'l RowOfPr,
 }
 
 impl fmt::Display for RowLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let RowLine { task, pr, row } = self;
+        let RowLine {
+            task,
+            change: pr,
+            row,
+        } = self;
         match row {
             RowOfPr::Named(rows) => match rows.as_slice() {
                 [row] => writeln!(f, "{pr} is for row {row}."),
@@ -147,11 +153,17 @@ impl fmt::Display for RowLine<'_> {
             RowOfPr::Untaken(row, why) => {
                 writeln!(f, "{pr} is for row {row}, which you have not taken: {why}")
             }
-            RowOfPr::OneOf(rows) => writeln!(
-                f,
-                "You have several open rows in {task}: {}. Name the one it is for: `co pr link {task} {pr} --row <row>`.",
-                rows.join(", ")
-            ),
+            RowOfPr::OneOf(rows) => {
+                let named = match pr {
+                    ChangeName::Number(_) => format!("co change open {task}"),
+                    ChangeName::PullRequest(pr) => format!("co pr link {task} {pr}"),
+                };
+                writeln!(
+                    f,
+                    "You have several open rows in {task}: {}. Name the one it is for: `{named} --row <row>`.",
+                    rows.join(", ")
+                )
+            }
             RowOfPr::NoRow => Ok(()),
         }
     }
@@ -242,7 +254,10 @@ impl Company<'_> {
                 };
                 self.append(write, task_id.as_str(), named.into(), None)?;
             }
-            let new = !task.mends.get(pr).is_some_and(|mends| mended.pr.is(mends));
+            let new = !task
+                .mends
+                .get(pr)
+                .is_some_and(|mends| task.is_one(&mended.pr, mends));
             if new {
                 let mend = PrMends {
                     url: pr.clone().into(),
@@ -487,7 +502,7 @@ impl Company<'_> {
         Ok(own)
     }
 
-    /// Records which row of `task_id`'s plan `pr`, linked by this session's member, is for: `named`, with those
+    /// Records which row of `task_id`'s plan `pr`, a change linked or opened by this session's member, is for: `named`, with those
     /// beside it that the request was last for and in place of any other; or else the ones recorded before, or the member's
     /// only open row there. A standing member takes the row with it where nobody has begun it. What is recorded already is
     /// written no second time. Refused where the member's link does not stand, and where the owner's stop holds a row that
@@ -495,7 +510,7 @@ impl Company<'_> {
     pub fn row_of(
         &mut self,
         task_id: &TaskId,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
         let limits = self.build.limits()?;
@@ -574,6 +589,7 @@ impl Company<'_> {
                         wanted: &Wanted::from(row.as_str()),
                         waits: &waits,
                         board: None,
+                        asked,
                     };
                     Begun::of(co.take_in(write, task_id, &taking))?
                 }
@@ -586,7 +602,7 @@ impl Company<'_> {
                 rows = task.last_rows.get(pr).cloned().unwrap_or_default();
                 rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
-                    url: pr.clone().into(),
+                    url: pr.name(),
                     row: row.clone(),
                     beside: rows.clone(),
                 };

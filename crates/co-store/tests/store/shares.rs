@@ -1,6 +1,9 @@
 //! What a plan's `shares` column says: the row of another repository, and what both hold to.
 
-use co_store::Plan;
+use co_store::{
+    Plan,
+    RowChange,
+};
 
 /// What the cell `shares` of a row says, a line each, or why it does not read.
 fn read(cell: &str) -> Result<Vec<String>, String> {
@@ -46,4 +49,23 @@ fn a_cell_that_names_no_row_or_nothing_shared_does_not_read() {
         let why = read(cell).expect_err(cell);
         assert!(why.starts_with(&format!("`{}`", cell.trim())), "{why}");
     }
+}
+
+/// What a row shares says nothing of what it builds, so its owner hears of no change to it. Break: count the column for one
+/// that the row is built by.
+#[test]
+fn a_change_of_what_a_row_shares_is_none_to_build() {
+    let plan = |shares: &str, files: &str| {
+        let text = format!(
+            "| task | owner | files | shares | state |\n|---|---|---|---|---|\n| Marks | dev-1 | {files} | {shares} | open |\n"
+        );
+        Plan::from(text.as_str())
+    };
+    let before = plan("", "a.rs");
+    let told = |after: Plan| {
+        let changes = after.changed_since(&before).into_iter();
+        changes.filter_map(RowChange::to_build).count()
+    };
+    assert_eq!(told(plan("T-0002/Menu: the type", "a.rs")), 0);
+    assert_eq!(told(plan("", "b.rs")), 1);
 }

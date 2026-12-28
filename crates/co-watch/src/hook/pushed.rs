@@ -49,12 +49,14 @@ impl<'p> Pushed<'p> {
         head: Option<&Sha>,
         gone: &BTreeSet<String>,
     ) -> BTreeSet<&'p str> {
+        let subject = url.into();
+        let change = task.first_name(&subject);
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
                 Body::Verdict(verdict)
                     if verdict.beside.is_none()
-                        && verdict.subject.pull_request() == Some(url) =>
+                        && task.first_name(&verdict.subject) == change =>
                 {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;

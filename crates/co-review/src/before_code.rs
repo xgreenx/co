@@ -31,7 +31,10 @@ use co_messages::question::Change;
 use co_store::{
     Plan,
     Row,
-    raised::Answer,
+    raised::{
+        Answer,
+        TaskQuestions,
+    },
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
@@ -44,6 +47,8 @@ use crate::{
     answers::{
         AsksOwner,
         OwnerPoint,
+        StillAsks,
+        YES,
     },
     company::{
         Company,
@@ -57,14 +62,87 @@ use crate::{
 const DRAFT_SAYS: &str = "It answers each on a line of its own, which does not count towards its length: `P-0001.1=as asked`, \
                           `P-0001.1=changed: <what>; why: <why>`, or `P-0001.1=in <row>: <why>` where another row builds it.";
 
+/// What the question to whoever takes rows of a task is read from.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct Built {
+    /// The task's id.
+    task: String,
+    /// The features that the rows name, each with its task.
+    features: BTreeSet<String>,
+    /// The merged design that each of the rows came from, by the row's id.
+    designed: BTreeMap<String, RowsDesigned>,
+    /// The questions to the owner behind the answers that stand for the rows.
+    asked: BTreeSet<QuestionId>,
+}
+
+impl Built {
+    /// That of `rows` of `task`.
+    pub(crate) fn of<'r>(task: &Task, rows: impl Iterator<Item = &'r Row>) -> Built {
+        let mut built = Built {
+            task: task.id.clone(),
+            ..Built::default()
+        };
+        for row in rows {
+            let features = row.features.iter();
+            built
+                .features
+                .extend(features.map(|feature| feature.qualified(&task.id)));
+            if let Some(design) = task.designed.get(row.id()) {
+                built.designed.insert(row.id().to_owned(), design.clone());
+            }
+            let said = task.points.get(row.id()).into_iter().flatten();
+            built.asked.extend(said.filter_map(|(_, said)| said.asked));
+        }
+        built
+    }
+
+    /// Whether the rows name no feature, so no point is asked about.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.features.is_empty()
+    }
+}
+
 /// The question to whoever takes a row, and the points it may be about.
 pub(crate) struct BeforeCode {
     /// The question.
     text: String,
-    /// The points that the open rows of the task name.
+    /// The points that the rows name.
     points: RowPoints,
     /// The points that the merged design of a row answered, by the row's id: nobody is asked twice.
     designed: BTreeMap<String, BTreeSet<PointId>>,
+    /// What the owner said no to: the point it is about is open again.
+    refused: BTreeMap<QuestionId, NoYes>,
+}
+
+/// An answer of the owner that is not a yes to what a member proposed.
+#[derive(Clone)]
+struct NoYes {
+    /// The question.
+    asked: QuestionId,
+    /// His words; none where none were kept.
+    words: Option<String>,
+}
+
+impl NoYes {
+    /// That to `asked` in `told`; none while it is open, where he said yes, and where it was taken back.
+    fn of(asked: QuestionId, told: &TaskQuestions) -> Option<NoYes> {
+        let answer = told.answer(&asked)?;
+        let refused = !answer.says(YES) && *answer != Answer::TakenBack;
+        refused.then(|| NoYes {
+            asked,
+            words: answer.words().map(str::to_owned),
+        })
+    }
+}
+
+impl fmt::Display for NoYes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "The owner did not say yes to {}", self.asked)?;
+        match &self.words {
+            Some(words) => write!(f, ": \"{words}\""),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The points of the owner that rows of a task build. It shows as what whoever drafts their design reads; as nothing where
@@ -80,13 +158,20 @@ impl RowPoints {
         plan: &Plan,
         rows: &[String],
     ) -> Result<RowPoints, CompanyError> {
-        let features = plan.features_of(own, rows);
+        RowPoints::of_features(store, &plan.features_of(own, rows))
+    }
+
+    /// Those that `features`, each with its task, are asked for by.
+    fn of_features(
+        store: &ReadStore,
+        features: &BTreeSet<String>,
+    ) -> Result<RowPoints, CompanyError> {
         if features.is_empty() {
             return Ok(RowPoints::default());
         }
         let ledger = Ledger::of(store)?;
         let moment = Moment::at(store, store.now().utc_day());
-        let points = ledger.points_for(&features, &moment);
+        let points = ledger.points_for(features, &moment);
         Ok(RowPoints(points.into_iter().map(AskedOf::from).collect()))
     }
 
@@ -160,14 +245,16 @@ impl From<Point<'_>> for AskedOf {
     }
 }
 
-/// A point that a row builds and nobody answered for it.
-pub(crate) struct OpenPoint {
+/// A point that a row builds and that has no answer, or one that the owner refused.
+pub struct OpenPoint {
     /// The row's id.
     row: String,
     /// The point.
     id: PointId,
     /// It with the owner's words.
     said: String,
+    /// His answer to the change that was proposed; none where none was refused.
+    refused: Option<NoYes>,
 }
 
 /// What the points of the rows a member takes come to.
@@ -201,7 +288,11 @@ impl PointsTaken {
 
 impl fmt::Display for OpenPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (row {})", self.said, self.row)
+        write!(f, "{} (row {})", self.said, self.row)?;
+        match &self.refused {
+            Some(refused) => write!(f, ". {refused}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -213,34 +304,40 @@ impl OpenPoint {
 }
 
 impl Company<'_> {
-    /// What a take of rows of `plan`, the plan of `task`, asks before their code; none where the settings ask
-    /// nothing or no open row names a point.
+    /// What a take of the rows of `built` asks before their code; none where the settings ask nothing or no row names a
+    /// point.
     pub(crate) fn before_code(
         &self,
-        task: &Task,
-        plan: &Plan,
+        built: &Built,
     ) -> Result<Option<BeforeCode>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
         let Some(text) = questions.as_ref().and_then(Questions::before_code) else {
             return Ok(None);
         };
-        let rows = plan.open_rows();
-        let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
-        let points = RowPoints::of(self.store.as_ref(), &task.id, plan, &rows)?;
+        let points = RowPoints::of_features(self.store.as_ref(), &built.features)?;
         if points.0.is_empty() {
             return Ok(None);
         }
         let mut designed = BTreeMap::new();
-        for row in rows {
-            if let Some(design) = task.designed.get(&row) {
-                let said = self.points_designed(&task.id, design)?;
-                designed.insert(row, said.into_keys().collect());
-            }
+        for (row, design) in &built.designed {
+            let said = self.points_designed(&built.task, design)?;
+            designed.insert(row.clone(), said.into_keys().collect());
         }
+        let refused = match built.asked.is_empty() {
+            true => BTreeMap::new(),
+            false => {
+                let told = self.told_in(&built.task)?;
+                let asked = built.asked.iter();
+                asked
+                    .filter_map(|asked| Some((*asked, NoYes::of(*asked, &told)?)))
+                    .collect()
+            }
+        };
         Ok(Some(BeforeCode {
             text: text.to_owned(),
             points,
             designed,
+            refused,
         }))
     }
 }
@@ -248,7 +345,7 @@ impl Company<'_> {
 impl BeforeCode {
     /// What the take of `rows` of `task` with the answers `given` leaves open and what it answers. Refused where an answer
     /// is about a point that none of `rows` builds, leaves one to a row of `plan` that does not build it or that leaves it
-    /// back, or changes one in words that no question can put to the owner.
+    /// back, changes one in words that no question can put to the owner, or proposes again what he refused.
     pub(crate) fn of_take<'r>(
         &self,
         task: &Task,
@@ -270,6 +367,8 @@ impl BeforeCode {
                 .filter(|point| point.built_by(row, &task.id))
             {
                 let answer = given.iter().rfind(|one| one.point == point.id);
+                let said = before.and_then(|said| said.get(&point.id));
+                let refused = said.and_then(|said| self.refused.get(&said.asked?));
                 match answer {
                     Some(answered) => {
                         match &answered.answer {
@@ -287,25 +386,31 @@ impl BeforeCode {
                                 point.may_go_to(other, row, task, plan)?;
                             }
                         }
+                        let proposed = answered.answer.proposed();
+                        let same = said
+                            .filter(|said| said.answered.answer.proposed() == proposed);
+                        if let (Some(_), Some(refused)) = (same, refused) {
+                            return Err(Refusal::new(format!(
+                                "{} is proposed as before. {refused}. Answer how it is built after that.",
+                                point.id
+                            )));
+                        }
                         taken.answered.push(PointAnswered {
                             row: row.id().to_owned(),
                             answered: answered.clone(),
                             // The same proposal again stays with the question it was put by.
-                            asked: before
-                                .and_then(|said| said.get(&point.id))
-                                .filter(|said| {
-                                    said.answered.answer.proposed()
-                                        == answered.answer.proposed()
-                                })
-                                .and_then(|said| said.asked),
+                            asked: same.and_then(|said| said.asked),
                         });
                     }
-                    None if before.is_some_and(|said| said.contains_key(&point.id))
-                        || designed.is_some_and(|said| said.contains(&point.id)) => {}
+                    None if refused.is_none()
+                        && (said.is_some()
+                            || designed.is_some_and(|said| said.contains(&point.id))) => {
+                    }
                     None => taken.open.push(OpenPoint {
                         row: row.id().to_owned(),
                         id: point.id,
                         said: point.said.clone(),
+                        refused: refused.cloned(),
                     }),
                 }
             }
@@ -398,6 +503,29 @@ impl fmt::Display for PointAgreed {
     }
 }
 
+/// A row whose points were answered anew.
+pub struct PointsSaid {
+    /// The row's id.
+    pub row: String,
+    /// The questions that still ask the owner about an answer that no longer stands.
+    pub left: Vec<StillAsks>,
+    /// The points of the row that are open still.
+    pub open: Vec<OpenPoint>,
+}
+
+/// The questions to take back, and the points to answer.
+impl fmt::Display for PointsSaid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for asked in &self.left {
+            writeln!(f, "{asked}")?;
+        }
+        for point in &self.open {
+            writeln!(f, "Not answered yet: {point}")?;
+        }
+        Ok(())
+    }
+}
+
 /// What the answers to the points of a row led to.
 pub struct PointsPut {
     /// The row's id.
@@ -468,28 +596,27 @@ impl Company<'_> {
     }
 
     /// Keeps the answers `given` for the row of `task` that `words` name, which this member has, in place of those that
-    /// stand. Refused where one is about a point that the row does not build, or leaves it to a row that does not.
-    /// Answers the row with the questions that still ask the owner about an answer that no longer stands.
+    /// stand. Refused where one is about a point that the row does not build, leaves it to a row that does not, or
+    /// proposes again what the owner refused.
     pub fn answer_points(
         &mut self,
         task: &TaskId,
         words: &[&str],
         given: &[AnsweredPoint],
-    ) -> Result<(String, Vec<QuestionId>), CompanyError> {
+    ) -> Result<PointsSaid, CompanyError> {
         for one in given {
             self.clean(&one.answer.to_string())?;
         }
         let roster = self.staff()?;
         let member = self.standing(&roster)?;
-        let store = self.store;
-        let (row, before) = store.write(|write| {
+        let (row, before, open) = self.write_with_questions(|co, write, asked| {
             let plan = write.plan(task.as_str())?;
             let named = plan.named(words);
             let [row] = &named[..] else {
                 return Err(task.not_one(words, &named).into());
             };
             let known = write.load(task.as_str())?;
-            let session = self.known(&known, &roster);
+            let session = co.known(&known, &roster);
             let id = known.member_of(&session).unwrap_or(&session.id);
             let name = known.names.get(id).unwrap_or(&member.name);
             if row.taker() != Some(name.as_str()) {
@@ -499,7 +626,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let taken = match self.before_code(&known, &plan)? {
+            let taken = match asked.before_code(Built::of(&known, [row].into_iter()))? {
                 Some(asked) => asked.of_take(&known, &plan, [row].into_iter(), given)?,
                 None => PointsTaken::unasked(given)?,
             };
@@ -511,12 +638,13 @@ impl Company<'_> {
                     last.filter(|last| last.asked != said.asked)
                         .and_then(|last| last.asked),
                 );
-                self.append(write, task.as_str(), said.into(), None)?;
+                co.append(write, task.as_str(), said.into(), None)?;
             }
-            Ok::<_, CompanyError>((row.id().to_owned(), before))
+            Ok((row.id().to_owned(), before, taken.open))
         })?;
-        let open = self.of_these(task, before, |answer| answer.is_none())?;
-        Ok((row, open))
+        let left = self.of_these(task, before, |answer| answer.is_none())?;
+        let left = left.into_iter().map(StillAsks).collect();
+        Ok(PointsSaid { row, left, open })
     }
 
     /// Those of the questions `asked` about `task` whose answer `is` so.
