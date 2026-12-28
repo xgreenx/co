@@ -741,7 +741,7 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
 const APART: [(&str, &str); 20] = [
     (
         "Cargo.toml",
-        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlent = { path = \"rust/lent\" }\nloud = \"1.0.0\"\n[workspace]\nexclude = [\"rust\", \"alone\", \"vendor\"]\n",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlent = { path = \"rust/lent\" }\nloud = { workspace = true }\n[workspace]\nexclude = [\"rust\", \"alone\", \"vendor\"]\n[workspace.dependencies]\nloud = \"1.0.0\"\n",
     ),
     ("src/lib.rs", "pub fn lends() -> u8 {\n    lent::one()\n}\n"),
     (
@@ -781,7 +781,7 @@ const APART: [(&str, &str); 20] = [
     ),
     (
         "alone/Cargo.toml",
-        "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nloud = { version = \"1.0.0\", features = [\"tall\"] }\n[workspace]\n",
+        "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nloud = { workspace = true }\n[workspace.dependencies]\nloud = \"1.0.0\"\n",
     ),
     ("alone/src/lib.rs", "#[test]\nfn it_is_alone() {}\n"),
     (
@@ -790,7 +790,7 @@ const APART: [(&str, &str); 20] = [
     ),
     (
         "vendor/loud/Cargo.toml",
-        "[package]\nname = \"loud\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\ntall = []\n",
+        "[package]\nname = \"loud\"\nversion = \"1.0.0\"\nedition = \"2024\"\n",
     ),
     ("vendor/loud/src/lib.rs", ""),
     ("vendor/loud/.cargo-checksum.json", "{\"files\":{}}"),
@@ -840,13 +840,9 @@ fn a_workspace_is_built_by_its_own_files() -> Outcome {
         (Change("rust/.cargo/config.toml", "", "[build]\n"), &of_rust),
         (Change("alone/Cargo.lock", "version = 4\n", other), &alone),
         (Change("Cargo.lock", "version = 4\n", other), &top),
-        // The one in `alone/` asks for it already.
+        // The one in `alone/` asks for it still.
         (
-            Change(
-                "Cargo.toml",
-                "loud = \"1.0.0\"",
-                "loud = { version = \"1.0.0\", features = [\"tall\"] }",
-            ),
+            Change("Cargo.toml", "loud = { workspace = true }\n", ""),
             &top,
         ),
     ] {
