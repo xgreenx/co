@@ -229,9 +229,11 @@ fn a_long_chain_of_helpers_is_read() {
     let read = |trees: &str| {
         let clone = Clone::printing(trees);
         let commit = clone.holding(&[("src/Deep.sol", DEEP)]);
-        clone.read(&commit).expect("an index");
+        let index = clone.read(&commit).expect("an index");
+        // Whether the call that `start` makes below its `if` is a guard.
+        format!("{index:?}").contains(r#""step1()""#)
     };
-    read(DEEP_TREES);
+    assert!(!read(DEEP_TREES), "it comes back");
 
     // Copies of `step39`, whose ids are 395 to 404, each of which calls the next. The last one reverts.
     let at = |node: &str| DEEP_TREES.find(node).expect(node);
@@ -244,7 +246,9 @@ fn a_long_chain_of_helpers_is_read() {
             .replace(r#""id":40"#, &format!(r#""id":{}"#, ids + 1))
             .replace(":408,", &format!(":{}4,", ids + 3));
         match copy + 1 == count {
-            true => copied.replace("step40", "revert"),
+            true => copied
+                .replace("step40", "revert")
+                .replace("t_function_internal", "t_function_revert"),
             false => copied,
         }
     });
@@ -254,7 +258,8 @@ fn a_long_chain_of_helpers_is_read() {
         &copies,
         &DEEP_TREES[nodes.end..],
     ];
-    read(&trees.concat().replace(":404,", ":10014,"));
+    let trees = trees.concat().replace(":404,", ":10014,");
+    assert!(read(&trees), "each way through it ends in a refusal");
 }
 
 /// Break: keep the condition around each guard whatever its length, so that a small contract fills the memory.
