@@ -14,13 +14,12 @@ layer = 1
 test = false
 
 [dependencies]
-# base64, flate2: the names of the tests that a run keeps to, as one word of its command.
+# base64: the digests of the tests that a run keeps to, as one word of its command.
 base64.workspace = true
 # cargo_metadata: the messages in which a build names the programs it made.
 cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
-flate2.workspace = true
 jiff.workspace = true
 # hex: the name of a clone's build folder on the other machine, as text.
 hex.workspace = true
@@ -29,7 +28,8 @@ regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# sha2: a copy of cargo is checked against its original, and a clone's build folder has a hash for its name.
+# sha2: a copy of cargo is checked against its original, a clone's build folder has a hash for its name, and a digest stands for a
+# test that a run keeps to.
 sha2.workspace = true
 # shlex: the lines a refusal offers, quoted for the shell.
 shlex.workspace = true

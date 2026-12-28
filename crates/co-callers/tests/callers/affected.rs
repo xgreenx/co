@@ -2,6 +2,7 @@
 
 use co_callers::{
     Affected,
+    Index,
     Picked,
     RECORD,
     RanFunction,
@@ -580,6 +581,11 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         Change("Cargo.toml", "\"3\"\n", profile),
         Change("yard/Cargo.toml", "loud = \"1.0.0\"", tall),
         Change(".config/nextest.toml", "", "[profile.default]\n"),
+        Change(
+            ".cargo/config.toml",
+            "\"vendor\"\n",
+            "\"vendor\"\n[net]\nretry = 1\n",
+        ),
         Change("more/Cargo.toml", "", "[package]\nname = \"more\"\n"),
     ];
     for change in of_all {
@@ -604,6 +610,90 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     assert!(of_no_build.is_empty(), "{of_no_build:?}");
     let of_a_text = base.picked(&Change("README.md", "A kit", "One kit"))?;
     assert!(of_a_text.is_empty(), "{of_a_text:?}");
+    Ok(())
+}
+
+/// Breaks: pick by a list that is not whole.
+#[test]
+fn a_list_that_lacks_something_picks_every_test() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let commit = &base.commit;
+    let index = |lacks: &str| {
+        Index::read(
+            format!(
+                r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[],"lacks":[{lacks}],"scripts":{{}},
+                    "links":{{"packages":{{}},"pieces":[]}}}}}}"#
+            )
+            .as_bytes(),
+        )
+    };
+    let change = Change("README.md", "A kit", "One kit");
+    base.shelf.keep(&index("")?, None)?;
+    let whole = base.affected(&change)?;
+    assert!(matches!(&whole.picked, Picked::Some { tests, .. } if tests.is_empty()));
+    base.shelf
+        .keep(&index("\"`yard` does not compile\"")?, None)?;
+    let found = base.affected_by(&whole.head)?;
+    assert!(
+        matches!(&found.picked, Picked::All(why) if why.contains("`yard` does not compile")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave out the package whose tests alone use the one that differs, or take in those that use that package; or
+/// leave out who reaches another's code by a public name that means something else now.
+#[test]
+fn a_whole_package_takes_those_along_whose_tests_use_it() -> Outcome {
+    let package = |name: &str, uses: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{uses}"
+        )
+    };
+    let [kit, yard, town] = [
+        package("kit", ""),
+        package("yard", "[dev-dependencies]\nkit = { path = \"../kit\" }\n"),
+        package("town", "[dependencies]\nyard = { path = \"../yard\" }\n"),
+    ];
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"yard\", \"town\"]\nresolver = \"3\"\n",
+        ),
+        ("kit/Cargo.toml", &kit),
+        (
+            KIT_LIB,
+            "pub use std::cmp::min as chosen;\n\npub fn alone() -> u8 {\n    1\n}\n",
+        ),
+        (KIT_KIT, "#[test]\nfn a_kit_stands() {}\n"),
+        ("yard/Cargo.toml", &yard),
+        ("yard/src/lib.rs", "pub fn stands() {}\n"),
+        (
+            "yard/tests/yard.rs",
+            "#[test]\nfn a_yard_has_a_kit() {\n    assert!(kit::alone() > 0);\n}\n",
+        ),
+        ("town/Cargo.toml", &town),
+        (
+            "town/tests/town.rs",
+            "#[test]\nfn a_town_has_a_yard() {\n    yard::stands();\n}\n",
+        ),
+        (
+            "town/src/lib.rs",
+            "pub fn stands() {\n    yard::stands();\n}\n",
+        ),
+    ])?;
+    let described = kit.replace("\"2024\"\n", "\"2024\"\ndescription = \"A kit\"\n");
+    let of_kit = base.affected(&Change("kit/Cargo.toml", &kit, &described))?;
+    let Picked::Some { tests, .. } = &of_kit.picked else {
+        return Err(format!("{of_kit:?}").into());
+    };
+    let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    assert_eq!(names, ["a_kit_stands", "a_yard_has_a_kit"]);
+    let of_a_name = base.affected(&Change(KIT_LIB, "cmp::min", "cmp::max"))?;
+    assert!(
+        matches!(&of_a_name.picked, Picked::All(why) if why.contains("`chosen` in `kit/src/lib.rs`")),
+        "{of_a_name:?}"
+    );
     Ok(())
 }
 
@@ -794,7 +884,8 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out what new code changes for the code that stood there; or count what no test can meet yet.
+/// Breaks: leave out what new code changes for the code that stood there; or count what no test can meet yet, such as an
+/// implementation of whose two types it reaches one.
 #[test]
 fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
     let base = Base::of(&FILES)?;
@@ -822,6 +913,14 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
             vec![],
         ),
         ("pub fn new() -> u8 {\n    9\n}\n", vec![]),
+        (
+            "impl From<Size> for Fake {\n    fn from(_: Size) -> Fake {\n        Fake\n    }\n}\n",
+            vec![],
+        ),
+        (
+            "impl From<Turned> for Never {\n    fn from(_: Turned) -> Never {\n        Never\n    }\n}\n",
+            vec!["an_error_is_turned"],
+        ),
     ] {
         let found = base.picked(&Change(KIT_LIB, before, &format!("{new}\n{before}")))?;
         assert_eq!(found, tests, "{new}");

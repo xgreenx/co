@@ -89,12 +89,9 @@ impl Choice {
         }
         let count = tests.len();
         let names = tests.into_iter().map(|test| test.name).collect();
-        let picked = PickedTests::of(names, all).map_err(|error| {
-            Refusal::new(format!("the names of its tests are not packed: {error}"))
-        })?;
-        let Some(picked) = picked else {
+        let Some(picked) = PickedTests::of(names, all) else {
             return Err(Refusal::new(format!(
-                "what differs from main at {since} can affect {count} of the {all}, more than a run is told by name"
+                "what differs from main at {since} can affect {count} of the {all}, more than a run is told of"
             )));
         };
         let first = format!(
