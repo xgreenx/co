@@ -1,11 +1,11 @@
 //! Which code serves tests alone: files beside the program's own, and what an attribute marks inside one.
 
 use crate::{
-    contracts,
     lines::indent,
     texts::Texts,
 };
 use co_core::{
+    SolidityPath as _,
     pattern,
     regex::Regex,
 };
@@ -87,8 +87,8 @@ impl<'t> TestCode<'t> {
 
     /// Whether `file` stands beside the program's own, in a folder of tests.
     pub(crate) fn is_beside(file: &str) -> bool {
-        if contracts::is_contract(file) {
-            return contracts::is_test(file);
+        if file.is_solidity() {
+            return file.is_beside_deployed();
         }
         file.split('/')
             .any(|part| matches!(part, "tests" | "benches" | "examples"))

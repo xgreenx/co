@@ -9,10 +9,7 @@ use crate::{
     STOP,
     Why,
     build::RULES,
-    contracts::{
-        Contracts,
-        is_contract,
-    },
+    contracts::Contracts,
     loaded,
     script::is_script,
     typescript::TypeScript,
@@ -26,6 +23,7 @@ use co_core::{
     Refuses,
     RunError,
     Sha,
+    SolidityPath as _,
 };
 use std::path::Path;
 
@@ -168,7 +166,7 @@ impl<'r> Readers<'r> {
             path.ends_with(".rs")
                 || path == RULES
                 || is_script(path)
-                || is_contract(path)
+                || path.is_solidity()
                 || loaded::tells(path)
         };
         Ok(to.differing(from)?.iter().any(reads))

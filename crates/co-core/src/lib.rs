@@ -52,6 +52,7 @@ mod scoped;
 mod seen;
 mod settings_stamp;
 mod sha;
+mod solidity;
 mod staff;
 mod stored;
 mod subject;
@@ -329,6 +330,7 @@ pub use sha::{
     Sha,
     ShortSha,
 };
+pub use solidity::SolidityPath;
 pub use staff::{
     Doing,
     DoingRoute,

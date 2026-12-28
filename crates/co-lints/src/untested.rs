@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use co_core::Made as _;
+use co_core::{
+    Made as _,
+    SolidityPath as _,
+};
 
 use crate::{
     find::Find,
@@ -13,14 +16,10 @@ use crate::{
     },
 };
 
-/// How a Solidity file's name ends.
-const SOLIDITY: &str = ".sol";
 /// The folders of tests.
 const TESTS: [&str; 3] = ["test", "tests", "e2e"];
 /// What stands before the ending in the name of a test, as in `Gate.t.sol` and `calls.test.ts`.
 const TEST: [&str; 3] = ["t", "test", "spec"];
-/// The folders of scripts, and what stands in the name of one.
-const SCRIPTS: [&str; 3] = ["script", "scripts", "s"];
 
 /// An error or a contract that a file declares.
 struct Declared<'t> {
@@ -59,33 +58,23 @@ impl<'t> Declared<'t> {
 }
 
 impl Tree<'_> {
-    /// Whether a folder of `path` is one of `folders`, or a part of its name one of `marks`.
-    fn is_in(path: &str, folders: &[&str], marks: &[&str]) -> bool {
-        let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
-        above.split('/').any(|one| folders.contains(&one))
-            || name.split('.').skip(1).any(|part| marks.contains(&part))
-    }
-
     /// Whether the file at `path` is a test or stands beside tests.
     fn is_test(path: &str) -> bool {
-        Tree::is_in(path, &TESTS, &TEST)
+        let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
+        above.split('/').any(|one| TESTS.contains(&one))
+            || name.split('.').skip(1).any(|part| TEST.contains(&part))
     }
 
     /// The errors and contracts that the change adds to the project's Solidity and that no test names, each with its
     /// file. One that stood in a changed file before was moved.
     pub(crate) fn untested(&self) -> Vec<(String, Find)> {
-        let ours = |path: &str| {
-            path.ends_with(SOLIDITY)
-                && !Tree::is_test(path)
-                && !Tree::is_in(path, &SCRIPTS, &SCRIPTS)
-        };
         let mut stood = BTreeSet::new();
         let mut added = Vec::new();
         for file in self.changed {
             let before = Tongue::Solidity.words(file.before.unwrap_or_default());
             stood.extend(Declared::among(&before).into_iter().map(|one| one.name));
             let after = file.after.unwrap_or_default();
-            if ours(file.path) && !after.is_made() {
+            if file.path.is_deployed() && !after.is_made() {
                 let after = Tongue::Solidity.words(after);
                 let declared = Declared::among(&after).into_iter();
                 added.extend(declared.map(|one| (file.path, one)));

@@ -18,6 +18,7 @@ use crate::{
     script,
     testcode::TestCode,
 };
+use co_core::SolidityPath as _;
 use std::{
     cmp::Reverse,
     collections::{
@@ -148,7 +149,7 @@ impl<'i> Graph<'i> {
             .files
             .iter()
             .flatten()
-            .any(|file| contracts::is_contract(file));
+            .any(|file| file.is_solidity());
         let files = self.change.files.iter();
         let with = files.filter(|(file, hunks)| {
             contracts::is_setting(file) || hunks.parts.iter().any(moves)
@@ -168,7 +169,7 @@ impl<'i> Graph<'i> {
     fn unread(&self, file: &str) -> Option<String> {
         let hunks = self.change.files.get(file)?;
         let read = self.index.files.as_ref()?;
-        if contracts::is_contract(file) {
+        if file.is_solidity() {
             let lacks = !read.contains(file) && !TestCode::is_beside(file);
             let changes = hunks.parts.iter().any(|hunk| hunk.changes_code(true));
             return (lacks && changes)
@@ -251,14 +252,14 @@ const SUBMODULE: &str = "Subproject commit ";
 
 /// Whether a comment in `file` may go over several lines, each with a star, and what it imports stands in lines of its own.
 fn has_blocks(file: &str) -> bool {
-    script::is_script(file) || contracts::is_contract(file)
+    script::is_script(file) || file.is_solidity()
 }
 
 impl Index {
     /// Whether it holds the contracts in `file`.
     fn reads_contracts(&self, file: &str) -> bool {
         let read = self.files.as_ref();
-        contracts::is_contract(file) && read.is_some_and(|read| read.contains(file))
+        file.is_solidity() && read.is_some_and(|read| read.contains(file))
     }
 
     /// Those of `among` that a trait declares and nobody calls by it, while who calls an implementation is known: that one
