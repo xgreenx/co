@@ -1297,6 +1297,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update duties co",
                 "update try co",
+                "update samples folder",
                 "commands",
                 "free-functions",
                 "settings",
@@ -1373,6 +1374,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Forward,
             &[
                 "page live",
+                "pr pass https://github.com/ada/company/pull/9 --file a/b.rs --because r",
                 "version 0.3.0",
                 "tell T-0001 --body-file -",
                 "task move T-0001 now",

@@ -20,6 +20,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_github::{
+    Commit,
     Gh,
     KeptCarry,
 };
@@ -105,6 +106,7 @@ use co_watch::{
     rowruns::RowRuns,
     standings::OpenRequests,
     train::TrainNews,
+    turns::TurnServed,
     unnamed::StoreScreens,
     waiting::Waiting,
 };
@@ -169,6 +171,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Whose index is built next.
+    pub turns: Arc<TurnServed>,
     /// The last looks that found nobody at rest.
     pub ripe: Arc<RipeLooks>,
     /// How the checks of each request stand.
@@ -249,7 +253,7 @@ impl<'d> Common<'d> {
         let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
-            Release::workflow(),
+            (Release::workflow(), Commit::CHECKS),
             REPOSITORY.parse()?,
         );
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
@@ -361,6 +365,12 @@ impl<'d> Common<'d> {
             )),
             program: built.transpose()?,
             carried: Arc::new(carried),
+            turns: Arc::new(TurnServed {
+                state: daemon.linter.state.clone(),
+                build: daemon.build.clone(),
+                reviewed: Arc::clone(&standings) as _,
+                writes: Mutex::default(),
+            }),
             standings,
             ripe: Arc::default(),
             checks,

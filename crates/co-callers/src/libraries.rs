@@ -9,6 +9,7 @@ use crate::{
         Fence,
         May,
     },
+    fenced::AppleGit as _,
     submodules::Submodule,
     texts::{
         MOST_PATHS,
@@ -180,7 +181,7 @@ impl Module {
             .into_values()
             .filter_map(|(path, url)| Some((path?, url?)))
             .collect();
-        let listed = files.listed(LISTED)?;
+        let listed = files.listed(LISTED, MOST_PATHS)?;
         let listed = String::from_utf8_lossy(&listed);
         let modules = listed.split('\0').filter_map(|line| {
             let (commit, path) = line.strip_prefix(LINK)?.split_once('\t')?;
@@ -272,15 +273,12 @@ impl<'s> Store<'s> {
         Ok(self.runner.run(&held)?.succeeded())
     }
 
-    /// The git of Apple's tools: the one in `/usr/bin` looks for it at each start, and refuses to in a fence.
+    /// The git of Apple's tools.
     fn git(&self) -> Result<&Path, RunError> {
         if let Some(git) = self.git.get() {
             return Ok(git);
         }
-        let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
-        let asked = Command::new(asked, GIT).cwd(&self.folder);
-        let told = self.runner.run(&asked)?.checked()?.stdout;
-        let git = PathBuf::from(String::from_utf8_lossy(&told).trim());
+        let git = self.runner.apple_git(&self.folder)?;
         Ok(self.git.get_or_init(|| git))
     }
 

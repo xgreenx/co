@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::Build;
+use co_core::{
+    Build,
+    UnreadFiles,
+};
 use co_lints::{
     Edited,
     Find,
@@ -44,19 +47,20 @@ fn each_lint_has_a_name_of_its_own() {
     }
 }
 
-/// Breaks: ask where a company has no settings, or says that nobody is asked; drop a lint that refuses there; pass over a name that no lint
-/// has; or take the words of the settings for nothing.
+/// Breaks: ask nobody where a company has no settings, or refuse something there; run a lint where nobody is asked; pass
+/// over a name that no lint has; or take the words of the settings for nothing.
 #[test]
 fn the_settings_say_what_a_lint_does() {
     let none = tempfile::tempdir().expect("a folder");
     let none = LintRules::of(&Build::at(none.path())).expect("no settings");
-    assert!(!none.ask() && !none.hold());
-    assert_eq!(none.mode("free-function"), LintMode::Refuse);
-
-    let started = rules("").expect("they read");
-    assert!(started.ask() && !started.hold());
-    assert_eq!(started.mode("free-function"), LintMode::Refuse);
-    assert_eq!(started.mode("of-a-later-version"), LintMode::Off);
+    for started in [none, rules("").expect("they read")] {
+        assert!(started.ask() && !started.hold());
+        for lint in Lint::ALL {
+            assert_eq!(started.mode(lint.name), lint.starts, "{}", lint.name);
+            assert_ne!(lint.starts, LintMode::Refuse, "{}", lint.name);
+        }
+        assert_eq!(started.mode("of-a-later-version"), LintMode::Off);
+    }
 
     let asks = "[lint.free-function]\nmode = \"ask\"\nquestion = \"Whose is it?\"\n";
     let asks = rules(asks).expect("they read");
@@ -77,7 +81,9 @@ fn the_settings_say_what_a_lint_does() {
     let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
     let nobody = nobody.expect("they read");
     assert!(!nobody.ask() && !nobody.hold());
-    assert_eq!(nobody.mode("free-function"), LintMode::Refuse);
+    for lint in Lint::ALL {
+        assert_eq!(nobody.mode(lint.name), LintMode::Off, "{}", lint.name);
+    }
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
 }
@@ -217,29 +223,60 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
     }
 }
 
-/// Breaks: let a lint that only tells keep a merge; tell of the wait before what the author mends; or stop at what the tool
-/// could not read.
+/// Breaks: let a lint that only tells keep a merge; tell of the wait before what the author mends; hold what a team lead let
+/// pass; let that pass cover another file, another lint or a fault of the change; or tell one of two faults of the tool alone,
+/// or some of their files; or take a file for unread that only such a lint missed.
 #[test]
 fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
-    let rules = rules("[lint.nested-deep]\nmode = \"told\"\n").expect("it reads");
+    let modes = "[lint.nested-deep]\nmode = \"told\"\n[lint.free-function]\nmode = \"refuse\"\n\
+                 [lint.unused-code]\nmode = \"refuse\"\n";
+    let rules = rules(modes).expect("it reads");
     let name = |lint: &str| lint.parse::<LintName>().expect("a lint's name");
     let waits = || Gap::NotYet("its build waits".to_owned());
+    let tool = || Gap::Tool("no such crate".to_owned());
+    let nothing = UnreadFiles::default();
     let mut linted = Linted::default();
     linted.miss(name("nested-deep"), "a.rs", waits());
-    assert_eq!(linted.stops(&rules), None, "it only tells");
+    assert_eq!(linted.stops(&rules, &nothing), None, "it only tells");
+    linted.miss(name("free-function"), "b.rs", waits());
+    let stop = linted.stops(&rules, &nothing);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
 
+    let mut linted = Linted::default();
+    linted.miss(name("free-function"), "a.rs", tool());
+    let passed = linted.unread_by_tool(&rules);
+    let mut told = linted.clone();
+    told.miss(name("nested-deep"), "z.rs", tool());
+    assert_eq!(told.unread_by_tool(&rules), passed, "it only tells");
+    assert!(matches!(linted.stops(&rules, &nothing), Some(Gap::Tool(_))));
+    assert_eq!(linted.stops(&rules, &passed), None);
+    for (lint, file) in [("free-function", "b.rs"), ("unused-code", "a.rs")] {
+        let mut other = linted.clone();
+        other.miss(name(lint), file, tool());
+        let stop = other.stops(&rules, &passed);
+        assert!(matches!(stop, Some(Gap::Tool(_))), "{lint} at {file}");
+    }
+    let mut both = linted.clone();
+    for file in ["b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"] {
+        both.miss(
+            name("free-function"),
+            file,
+            Gap::Tool("no compiler".to_owned()),
+        );
+    }
+    let Some(Gap::Tool(why)) = both.stops(&rules, &nothing) else {
+        panic!("the tool keeps them")
+    };
+    for part in ["`a.rs`: no such crate", "`b.ts`", "`g.ts`: no compiler"] {
+        assert!(why.contains(part), "{part}: {why}");
+    }
     linted.miss(
         name("free-function"),
         "a.rs",
-        Gap::Tool("no disk".to_owned()),
+        Gap::Author("no `Row`".to_owned()),
     );
-    assert_eq!(linted.stops(&rules), None, "it is told");
-    linted.miss(name("free-function"), "b.rs", waits());
-    assert!(matches!(linted.stops(&rules), Some(Gap::NotYet(_))));
-    let fault = Gap::Author("no `Row`".to_owned());
-    linted.miss(name("free-function"), "c.rs", fault);
-    let Some(Gap::Author(why)) = linted.stops(&rules) else {
+    let Some(Gap::Author(why)) = linted.stops(&rules, &passed) else {
         panic!("its author mends it")
     };
-    assert!(why.contains("`c.rs`: no `Row`"), "{why}");
+    assert!(why.contains("`a.rs`: no `Row`"), "{why}");
 }

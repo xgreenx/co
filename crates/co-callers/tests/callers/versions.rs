@@ -124,8 +124,15 @@ fn of_both() -> Clone {
     clone
 }
 
-fn text(index: &Index) -> String {
-    String::from_utf8(index.written().expect("it writes")).expect("text")
+trait Written {
+    /// What is kept of it.
+    fn text(&self) -> String;
+}
+
+impl Written for Index {
+    fn text(&self) -> String {
+        String::from_utf8(self.written().expect("it writes")).expect("text")
+    }
 }
 
 /// Breaks: read no contract without a `foundry.toml`; read all by one compiler; or lose who calls a contract from one
@@ -178,7 +185,7 @@ fn a_hardhat_project_is_read_from_its_folder() {
         ("web/node_modules/kit/Kit.sol", math),
         ("web/test/New.t.sol", math),
     ]);
-    let index = text(&index);
+    let index = index.text();
     assert!(index.contains("web/contracts/New.sol"), "{index}");
     let asked = clone.kept_by("0.8.33", "asked.json");
     for (file, is_asked) in [
@@ -192,6 +199,52 @@ fn a_hardhat_project_is_read_from_its_folder() {
     }
 }
 
+/// Break: pass over a change of the file that marks where a project's imports begin.
+#[test]
+fn a_change_of_the_settings_of_hardhat_is_said() {
+    let clone = of_both();
+    let holding = |settings: &str| {
+        clone.alone(&[
+            ("web/hardhat.config.ts", settings),
+            ("web/contracts/New.sol", NEW.1),
+            ("web/contracts/Fees.sol", FEES.1),
+        ])
+    };
+    let reaches =
+        clone.reaches_from(holding("export {}\n"), holding("export default 1\n"));
+    let said = "What the contracts are compiled with changes, whom that meets is not known: `web/hardhat.config.ts`.";
+    assert!(
+        reaches.gaps.iter().any(|gap| gap == said),
+        "{:?}",
+        reaches.gaps
+    );
+}
+
+/// Break: keep the guards of contracts that forge cannot test.
+#[test]
+fn only_a_project_of_foundry_has_guards_to_try() {
+    let clone = Clone::new();
+    clone.answers("0.8.33", include_str!("solidity/trees.json"), &[]);
+    let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
+    let none = r#""guards":[]"#;
+    assert!(clone.index(&[unused]).text().contains(none));
+    assert!(
+        !clone
+            .index(&[unused, ("foundry.toml", "")])
+            .text()
+            .contains(none)
+    );
+}
+
+/// Break: refuse a contract that any version may read.
+#[test]
+fn a_pragma_may_allow_every_version() {
+    let clone = of_both();
+    let any = NEW.1.replace("^0.8.20", "*");
+    let index = clone.index(&[FEES, (NEW.0, &any)]).text();
+    assert!(index.contains("New::sell"), "{index}");
+}
+
 /// Breaks: let a version that is not here, or that there is none of, take the other contracts along; or name no command that
 /// brings it.
 #[test]
@@ -200,7 +253,7 @@ fn a_version_that_is_not_here_leaves_the_others() {
     clone.answers("0.8.33", NEW_TREES, &[]);
     let torn = "pragma solidity ^0.7.0;\nimport \"./Fees.sol\";\ncontract Torn {}\n";
     let index = clone.index(&[FEES, NEW, OLD, ("contracts/Torn.sol", torn)]);
-    let index = text(&index);
+    let index = index.text();
     for said in [
         "New::sell",
         "The contracts in `contracts/Old.sol` were not read: solc 0.8.15 is not installed, by which the contracts are read; `svm install 0.8.15` installs it.",
@@ -231,7 +284,7 @@ fn what_solc_refuses_leaves_the_others() {
         (worse, pragma),
         ("contracts/Over.sol", over.as_str()),
     ];
-    let index = text(&clone.index(&[&[FEES, NEW], &faulty[..]].concat()));
+    let index = clone.index(&[&[FEES, NEW], &faulty[..]].concat()).text();
     let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier..";
     assert!(
         index.contains("New::sell") && index.contains(said),
@@ -258,7 +311,7 @@ fn a_refusal_names_an_older_solc_where_the_contracts_allow_one() {
         if !settings.is_empty() {
             files.push(("foundry.toml", settings));
         }
-        self::text(&clone.index(&files)).contains(
+        clone.index(&files).text().contains(
             "error 4907, and an older one that they allow may read them: Built-in",
         )
     };
@@ -282,7 +335,7 @@ fn an_old_compiler_is_asked_for_what_it_knows() {
             "[profile.default]\nsrc = \"contracts\"\nsolc = \"{version}\"\nevm_version = \"cancun\"\n"
         );
         let index = clone.index(&[("foundry.toml", &settings), FEES, NEW]);
-        assert!(text(&index).contains("New::sell"));
+        assert!(index.text().contains("New::sell"));
         clone.kept_by(version, "words.txt")
     };
     assert_eq!(words("0.6.8"), "--standard-json\n");

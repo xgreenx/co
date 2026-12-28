@@ -247,15 +247,18 @@ impl Index {
             )
         }));
         let missing = [
-            (Part::Tests, &compiled.no_tests),
-            (Part::Code, &compiled.unread),
-            (Part::Beside, &compiled.beside),
+            (Part::Tests, &compiled.no_tests, true),
+            (Part::Code, &compiled.unread, true),
+            // The list is of the tests of what was read, and those of another workspace are none of them.
+            (Part::Code, &compiled.apart, false),
+            // No test run starts what stands beside.
+            (Part::Beside, &compiled.beside, false),
         ];
         let mut lacks = index.gaps.clone();
-        for (part, places) in missing {
+        for (part, places, holds_tests) in missing {
             let told = part.told(places);
-            // A test in what was not read may reach anything; no test run starts what stands beside.
-            if part != Part::Beside {
+            // A test in what was not read may reach anything.
+            if holds_tests {
                 lacks.extend(told.iter().cloned());
             }
             index.gaps.extend(told);

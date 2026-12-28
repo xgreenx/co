@@ -31,6 +31,7 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
+mod making;
 mod manifests;
 mod names;
 mod opened;
@@ -58,9 +59,6 @@ mod uses;
 mod walk;
 mod workspaces;
 
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-
 pub use build::BuildError;
 pub use co_facts::Find;
 pub use compiled::{
@@ -80,6 +78,10 @@ pub use fenced::FencedError;
 pub use index::{
     Index,
     MAKER,
+};
+pub use making::{
+    MakeError,
+    Making,
 };
 pub use names::NameKind;
 pub use opened::{

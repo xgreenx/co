@@ -155,7 +155,7 @@ fn a_job_added_to_a_main_branch_tests_a_head_as_the_daemon_runs() -> Outcome {
     let company = Company::open()?;
     let main = |jobs: &str| {
         format!(
-            "[[main]]\nrepo = \"acme/site\"\nbranch = \"main\"\nworkflows = {{ {jobs} }}\nrepair = \"30m\"\n"
+            "[[main]]\nrepo = \"acme/site\"\nworkflows = {{ {jobs} }}\nrepair = \"30m\"\n"
         )
     };
     company.takes("runs.toml", &main("\"ci.yml\" = \"whole\""))?;

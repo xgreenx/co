@@ -74,10 +74,12 @@ use co_run::{
     Follow,
     GRACE,
     Host,
+    InTurn,
     Lane,
     Lanes,
     Out,
     Over,
+    Parts,
     PickedTests,
     Place,
     Places,
@@ -532,6 +534,57 @@ fn two_of_a_clone_never_overlap_and_hold_no_other_clone_s_back() {
             "again ends"
         ]
     );
+}
+
+/// Breaks: begin before the turn; wait in another lane than the runs of this machine; let the next run begin beside the work; end it with nothing said.
+#[test]
+fn work_of_this_process_takes_a_turn_as_a_run_does() {
+    let machine = Machine::new();
+    let first = machine.add(machine.talking("first"));
+    machine.started("first");
+    let commit = "a".repeat(40).parse().expect("a commit");
+    let repo = "acme/tool".parse().expect("a repository");
+    let clone = machine.clone();
+    let what = What::by_itself((&repo, &clone, &commit), vec!["work".to_owned()]);
+    let place = machine.runs.add(what, SystemClock.now().into());
+    let place = place.expect("a place");
+    let own = place.id();
+    let standing =
+        machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, &mut Over::default());
+    assert_eq!(
+        standing.expect("a look"),
+        Standing::Behind(vec![(first, Lane::Main)])
+    );
+    let (mut turn, mut log) = place.taken(&machine.runs).expect("its turn");
+    let behind = machine.add(machine.apart("behind"));
+    assert_eq!(machine.state(own), State::Waiting);
+
+    machine.go("first");
+    let places = Places {
+        main: NonZeroUsize::MIN,
+        away: NonZeroUsize::MIN,
+    };
+    let folder = machine.folder.path();
+    let (stop, news) = (FileStop(folder.to_owned()), Told(folder.to_owned()));
+    assert!(
+        turn.wait(places, &stop, &news, &SystemClock)
+            .expect("a turn")
+    );
+    assert_eq!(
+        (machine.state(own), machine.state(behind)),
+        (State::Running, State::Waiting)
+    );
+    writeln!(log, "it does not compile").expect("its output");
+    turn.worked(false, &SystemClock).expect("its end");
+
+    machine.started("behind");
+    assert_eq!(machine.state(own), State::Ended(End::Failed(None)));
+    let said = machine.runs.output(own).expect("its output");
+    assert_eq!(said, "it does not compile\n");
+    machine.go("behind");
+    machine.ended(behind);
 }
 
 #[test]
@@ -1059,6 +1112,47 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(ada, 1), [front.id()]);
     assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
+/// Breaks: let a run that nobody waits for go before one added later; or count it for its member, whose own run then waits
+/// behind another member's, while it waits or once it goes; or name it among the runs that its member goes on after.
+#[test]
+fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
+    let machine = Machine::new();
+    let add = |owner: &str, in_turn: Option<InTurn>| {
+        let what = What {
+            owner: owner.to_owned(),
+            lane: Lane::Away,
+            in_turn,
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let turn = InTurn {
+        tree: "a".repeat(40).parse().expect("a tree"),
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: vec!["1".to_owned()],
+        names: Vec::new(),
+        sets: Vec::new(),
+    };
+    let hint = add("Ada", Some(turn));
+    let queued = machine.runs.queued("Ada", &mut Over::default());
+    assert_eq!(queued.expect("the runs"), BTreeSet::new());
+    let [ada, ben] = ["Ada", "Ben"].map(|owner| add(owner, None));
+    let standing = |place: &Place, places| {
+        let places = NonZeroUsize::new(places).expect("not zero");
+        let looks = &mut Over::default();
+        let standing = machine.runs.standing(place.entry(), places, looks);
+        standing.expect("a look")
+    };
+    assert!(matches!(standing(&ada, 1), Standing::First(_)));
+    let ahead = [ada.id(), ben.id()].map(|id| (id, Lane::Away));
+    assert_eq!(standing(&hint, 2), Standing::Behind(ahead.into()));
+    let turns = Parts::of(&[]).fair([hint.entry()], [ben.entry(), ada.entry()]);
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [ada.id(), ben.id()]);
 }
 
 /// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.

@@ -56,6 +56,21 @@ fn a_company_without_a_repository_is_called_by_its_checkout_s_folder() {
     assert_eq!(spaced.repository, "this.computer/our-shop");
 }
 
+/// Break: keep the letters of either name as they are written, and no [`Repo`] is the company's own or the program's.
+#[test]
+fn the_repositories_of_the_company_and_the_program_are_known_in_any_letters() {
+    let written = settings(
+        "repository = \"ada/company\"",
+        "repository = \"Ada/Company\"",
+    );
+    let repo: Repo = "Ada/Company".parse().expect("a repository");
+    assert_eq!(repo.as_str(), written.repository);
+
+    let written = settings("program = \"ada/co\"", "program = \"Ada/Co\"");
+    let repo: Repo = "Ada/Co".parse().expect("a repository");
+    assert_eq!(repo.as_str(), written.program_repository);
+}
+
 /// A company may name no login of its owner: a repository is then its own by the board's accounts alone. Breaks: demand
 /// the login; or take an empty one.
 #[test]

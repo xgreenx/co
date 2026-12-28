@@ -69,7 +69,8 @@ use crate::cmd::settings::{
 };
 
 /// The files that no [`Setting`] names and the daemon reads at each use, in the checkout.
-const AT_EACH_USE: [&str; 2] = ["build/expected.toml", "docs/org.md"];
+const AT_EACH_USE: [&str; 3] =
+    ["build/compiles.toml", "build/expected.toml", "docs/org.md"];
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.

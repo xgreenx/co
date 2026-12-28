@@ -133,7 +133,7 @@ fn a_run_says_which_tests_for_macos_it_left_out() -> Outcome {
         "#[test]\nfn a_lid_opens() {{}}\n\n{cfg}#[test]\nfn a_lid_closes() {{}}\n"
     );
     bench.commit(&[("tests/power.rs", &tests)])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
     let id = queue.sent_by(&bench, bench.run(&["cargo", "test", "lid"])?, &call)?;
     let ended = queue.ended(id);
@@ -217,7 +217,7 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
 }
 
 /// Breaks: send the tar where the clone holds the machine's commit, of a pushed commit or of changes; start a difference
-/// from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
+/// from a commit beside the line; ask the run's commit alone, and not the trunk; or send the empty one.
 #[test]
 fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let bench = Bench::open()?;
@@ -251,7 +251,7 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         fs::write(&patch, diff)?;
         for words in [
             &["init", "-q"][..],
-            &["fetch", "-q", &from, "main"],
+            &["fetch", "-q", &from, "trunk"],
             &["read-tree", base.as_str()],
             &["apply", "--cached", &patch],
         ] {
@@ -274,18 +274,19 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         let sent = ran(bench.run(&TEST)?, other)?;
         assert!(sent.starts_with(b"tar\n"), "{other}");
     }
-    let main = bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
+    let newest =
+        bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
     let shown = bench.shown().display().to_string();
     bench.git(&[
         "push",
         "-q",
         "--no-verify",
         &shown,
-        &format!("{main}:refs/heads/main"),
+        &format!("{newest}:refs/heads/trunk"),
     ])?;
     assert!(
-        ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"),
-        "main holds it"
+        ran(bench.run(&TEST)?, &newest)?.starts_with(b"diff\n"),
+        "the newest state of the trunk holds it"
     );
     // A file's own line that reads like git's word for packed bytes is text.
     let tree = bench.edited("kept.txt", "not pushed\nGIT binary patch\n")?;
@@ -456,7 +457,7 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         !said.contains(&format!("run-{id} ")),
         "everybody reads the name: {said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -476,7 +477,7 @@ fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
         said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
         "{said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -522,7 +523,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
         at: SystemClock.now().into(),
     };
     assert!(queue.runs.take_out(id, &out, GRACE)?);
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -543,7 +544,7 @@ fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
             bench.push(branch)?;
         }
         bench.clears(&queue)?;
-        let left = ["main", &door, &mine].map(|name| format!("refs/heads/{name}"));
+        let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
         let left: BTreeSet<_> = left.into_iter().collect();
         let stands = bench.branches()?;
         assert_eq!(
@@ -570,7 +571,7 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
     let update = bench.shown().join("hooks/update");
     update.script(&format!("#!/bin/sh\n[ \"$1\" != '{first}' ]\n"))?;
     let told = bench.clears(&Queue::new());
-    assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/main"));
+    assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/trunk"));
     let why = told.expect_err("one stays").to_string();
     assert!(why.contains(first.as_str()), "{why}");
     Ok(())

@@ -1,1 +1,0 @@
-- **A build in the sandbox names the oldest macOS to build for,** by `MACOSX_DEPLOYMENT_TARGET`, as the compiler gives it. The packages that compile C asked `xcrun` for it, up to 41 seconds each time.

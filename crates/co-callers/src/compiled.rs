@@ -501,6 +501,8 @@ pub struct Compiled {
     pub(crate) no_tests: BTreeMap<String, NoPart>,
     /// Why nothing was read of a workspace or a package, by its folder, or of one crate, by its first file.
     pub(crate) unread: BTreeMap<String, NoPart>,
+    /// The same of a workspace beside one that was read, by its folder.
+    pub(crate) apart: BTreeMap<String, NoPart>,
     /// Why an example or a bench was not read, by its first file.
     pub(crate) beside: BTreeMap<String, NoPart>,
     /// What cargo passes over while a feature is off, by its first file, with the features that it needs.
@@ -527,6 +529,18 @@ pub(crate) struct SoFar {
     room: u64,
     /// What they gave.
     compiled: Compiled,
+}
+
+impl SoFar {
+    /// Tells that nothing was read of the workspace of `folder`, and `why`. Before one was read it may be the one whose
+    /// tests are run.
+    fn leaves(&mut self, folder: String, why: NoPart) {
+        let into = match self.done.is_empty() {
+            true => &mut self.compiled.unread,
+            false => &mut self.compiled.apart,
+        };
+        into.insert(folder, why);
+    }
 }
 
 /// Whose code is compiled, and where: its build scripts and macros run with it.
@@ -620,7 +634,7 @@ impl Build<'_> {
                     true => NoPart::InCommit(over),
                     false => NoPart::ForNow(over),
                 };
-                so_far.compiled.unread.insert(folder, why);
+                so_far.leaves(folder, why);
                 continue;
             }
             // One that is not read is told as missing beside the others.
@@ -635,7 +649,7 @@ impl Build<'_> {
                 return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
             }
             first.get_or_insert_with(|| (folder.clone(), why));
-            so_far.compiled.unread.insert(folder, unread);
+            so_far.leaves(folder, unread);
         }
         if so_far.done.is_empty()
             && let Some((folder, why)) = first
@@ -654,7 +668,8 @@ impl Build<'_> {
             },
         }
         let mut compiled = so_far.compiled;
-        if !compiled.unread.is_empty() || !compiled.no_tests.is_empty() {
+        let missing = [&compiled.unread, &compiled.apart, &compiled.no_tests];
+        if missing.iter().any(|parts| !parts.is_empty()) {
             compiled.other_rust = self.other_rust(&files);
         }
         // What is outside of one workspace may be a member of another.
@@ -972,23 +987,24 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Option<Fenced>, FencedError> {
         let code = self.code();
-        let fencing = self.whose.bounds().map(|bounds| Fencing {
+        let Some(bounds) = self.whose.bounds() else {
+            return Ok(None);
+        };
+        let variables = so_far.left.variables(&code, folder)?;
+        let fencing = Fencing {
             folder: self.folder,
             code: &code,
             workspace: folder,
             built: self.target(),
             compiler: self.compiler,
             toolchain: self.toolchain,
-            program: self.program,
-            clippy: self.clippy,
+            wraps: Some([self.program, self.clippy]),
             others: self.whose.is_others(),
             opened: self.opened,
             bounds,
             began: so_far.began,
-        });
-        fencing
-            .map(|fencing| fencing.stand(&mut so_far.left, runner))
-            .transpose()
+        };
+        fencing.stand(variables, runner).map(Some)
     }
 
     /// The environment of a build, by our compiler whatever the project names.
@@ -1010,8 +1026,9 @@ impl Build<'_> {
             }
         };
         // Behind a link lies another path, and the fence lets only the program itself start.
-        let [program, clippy] =
-            fenced.map_or([self.program, self.clippy], Fenced::programs);
+        let [program, clippy] = fenced
+            .and_then(Fenced::programs)
+            .unwrap_or([self.program, self.clippy]);
         env.0
             .insert("RUSTUP_TOOLCHAIN".into(), self.compiler.version().into());
         for (name, value) in [
@@ -1064,13 +1081,19 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
 
 /// What a refused run of the compiler or of cargo says of the code.
 trait FirstError {
+    /// Cargo's word for a package that asks for a login, which builds have none of.
+    const NO_KEY: &str = "failed to authenticate";
+
     /// Why the part that it was to read is missing. What others wrote is tried once, so it lies in their commit.
     fn no_part(&self, others: bool) -> NoPart {
-        match others || self.names_a_place() {
-            true => NoPart::InCommit(self.first_error()),
-            false => NoPart::ForNow(self.first_error()),
+        match !others && self.may_pass() {
+            true => NoPart::ForNow(self.first_error()),
+            false => NoPart::InCommit(self.first_error()),
         }
     }
+
+    /// Whether the same commit may be read at another time. Each try compiles anew, so a refusal counts only by a sign of it.
+    fn may_pass(&self) -> bool;
 
     /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
     fn first_error(&self) -> String;
@@ -1099,9 +1122,9 @@ impl FirstError for RunError {
             .take_while(|line| !line.starts_with("error"))
             .collect::<Vec<_>>();
         // What asks for a login says so, or goes by ssh, which needs one.
-        let needs_key = causes.iter().any(|line| {
-            line.contains("failed to authenticate") || line.contains("update ssh://")
-        });
+        let needs_key = causes
+            .iter()
+            .any(|line| line.contains(Self::NO_KEY) || line.contains("update ssh://"));
         if needs_key && let Some(package) = error.split('`').nth(1) {
             return format!(
                 "error: the package `{package}` needs a key, and builds here have none"
@@ -1113,6 +1136,31 @@ impl FirstError for RunError {
         match causes.of_script().or(told) {
             Some(cause) => format!("{error}: {}", cause.trim()),
             None => error.to_owned(),
+        }
+    }
+
+    fn may_pass(&self) -> bool {
+        const SIGNS: [&str; 5] = [
+            // Cargo's words for what it gets from another machine. Those below them differ from system to system.
+            "unable to update https://",
+            "unable to update registry",
+            "failed to download",
+            // This machine's.
+            "No space left on device",
+            "SIGKILL",
+        ];
+        match self {
+            RunError::Failed {
+                code: Some(_),
+                stderr,
+                ..
+            } => {
+                stderr.place().is_none()
+                    && !stderr.contains(Self::NO_KEY)
+                    && SIGNS.iter().any(|sign| stderr.contains(sign))
+            }
+            RunError::TooMuch { .. } => false,
+            _ => true,
         }
     }
 

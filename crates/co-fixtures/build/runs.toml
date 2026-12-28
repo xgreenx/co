@@ -27,13 +27,15 @@ branch = "main"
 to = "team-lead"
 held = true
 
-# The checks on a main branch: who broke them hears at once, and the team lead again when nobody repaired them.
+# The checks on the default branch of a repository, which GitHub names: who broke them hears at once, and the team lead
+# again when nobody repaired them.
+# `required`, the checks that a request into the branch must pass: without it those that the branch's rules at GitHub
+# require, and where these require none, each that ran.
 # `most_ready`, how many pull requests of it may be ready at once: five without it. `most_drafts`, how many
 # drafts there may be beside them: three without it. `most_points`, how many points the rows of one of them have together
 # at most where several finished changes go into it: eight without it.
 [[main]]
 repo = "acme/site"
-branch = "main"
 workflows = { "site.yml" = "site" }
 repair = "30m"
 most_ready = 5

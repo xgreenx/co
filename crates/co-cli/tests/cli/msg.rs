@@ -99,6 +99,7 @@ use co_fixtures::{
         FakeGitHub,
         REPO,
         Repo as _,
+        TRUNK,
         ci_at,
     },
     member_name,
@@ -556,16 +557,21 @@ fn merged_main_then_main_moved() -> (TempDir, String, String) {
     let head = commit("merge main", &[&feature, &x]);
     let y = commit("y", &[&x]);
     repo.run(&["update-ref", "refs/heads/main", &y]);
+    repo.run(&["update-ref", &format!("refs/heads/{TRUNK}"), &y]);
     (folder, head, x)
 }
 
 /// A merge line names the main its checks ran on, the one its head last merged in, though main moved on since, and the
 /// method approvals.toml gives the repository; the author reads both under the sent line. Break: send `--merge`
 /// without its `MergeAsk`, and the daemon logs no merge line for the PR's merge to answer; read main's tip for
-/// `tested_on`, and the line names a main the checks never ran on.
+/// `tested_on`, and the line names a main the checks never ran on; or take the default branch for the one it goes into.
 #[test]
 fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     let (repo, head, x) = merged_main_then_main_moved();
+    // The request goes into `main`, which is not the default branch here.
+    let default = format!("refs/heads/{TRUNK}");
+    let older = repo.path().run(&["rev-parse", &format!("{x}^")]);
+    repo.path().run(&["update-ref", &default, &older]);
     let sent = SentTo {
         id: id("M-74010"),
         to: vec![recipient("manager", true)],
@@ -1196,7 +1202,7 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
     assert!(
         refused
             .to_string()
-            .contains("cannot read the main commit 1234567890123456789012345678901234567890 was tested on"),
+            .contains("cannot read the commit 1234567890123456789012345678901234567890 was tested on"),
         "{refused}"
     );
     assert_eq!(member.daemon.requests(), 0);

@@ -307,8 +307,8 @@ fn a_workflow_that_a_merge_takes_back_to_an_older_version_is_named() {
     assert_eq!(shown.files(), [".github/workflows/ci.yml", "x"]);
 }
 
-/// Before anything is fetched, a push is refused on a copy of the store, on the default branch and on a guarded one.
-/// Break: leave out one of the three.
+/// Before anything is fetched, a push is refused on a copy of the store, on the default branch, on a guarded one and on the store's own,
+/// which GitHub does not guard. Break: leave out one of the four.
 #[test]
 fn a_push_is_refused_on_a_copy_the_default_branch_or_a_guarded_one() {
     let folder = TempDir::new().expect("a folder");
@@ -335,4 +335,6 @@ fn a_push_is_refused_on_a_copy_the_default_branch_or_a_guarded_one() {
             "{refused}"
         );
     }
+    let stores = trunk(false, "tasks").expect_err("the store's branch");
+    assert!(stores.contains("`co` alone writes there"), "{stores}");
 }

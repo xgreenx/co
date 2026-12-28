@@ -40,7 +40,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 pub struct GitDir {
     top: PathBuf,
     own: PathBuf,
-    common: PathBuf,
+    pub(crate) common: PathBuf,
 }
 
 impl GitDir {

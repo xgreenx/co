@@ -45,6 +45,7 @@ use co_core::{
 use co_fixtures::{
     AnySystem,
     Program as _,
+    github::Repo as _,
     store::{
         Clones,
         git,
@@ -73,6 +74,7 @@ use co_run::{
     Adder,
     End,
     Entry,
+    InTurn,
     Lane,
     Runs,
     What,
@@ -110,6 +112,7 @@ use tempfile::TempDir;
 use crate::{
     duties::Desk,
     places::Leaves as _,
+    runends::hint,
 };
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
@@ -349,6 +352,11 @@ impl Case {
 
     /// A run of `owner` for the task.
     fn runs(&self, owner: &str, added: &str, ended: &str) {
+        self.adds(owner, added, ended, None);
+    }
+
+    /// The same, which gets the words of `in_turn`.
+    fn adds(&self, owner: &str, added: &str, ended: &str, in_turn: Option<InTurn>) {
         let what = What {
             owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
@@ -366,7 +374,7 @@ impl Case {
             server: None,
             public: false,
             part: None,
-            in_turn: None,
+            in_turn,
             picked: None,
             adder: Adder::default(),
             github: None,
@@ -581,13 +589,38 @@ fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
     assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
 }
 
+/// Break: say that origin does not have the commit, or name the branch that it follows, where nobody told the clone which
+/// branch is the default one.
+#[test]
+fn a_row_that_is_free_again_says_that_its_clone_knows_no_default_branch() {
+    let case = Case::new();
+    let clone = case.clone();
+    clone.holds_origins("main", "HEAD");
+    git(&clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert_eq!(left.branch, None);
+    assert!(
+        left.done
+            .contains("does not know the default branch of its origin: `git remote set-head origin -a`"),
+        "{}",
+        left.done
+    );
+}
+
 /// Break: name the branch that a clone follows whatever it is, and a branch begun at the trunk is told as pushed to it.
 #[test]
 fn a_row_that_is_free_again_names_no_trunk_as_its_work() {
     let case = Case::new();
     let clone = case.clone();
     git(&clone, &["branch", "-m", "work"]);
-    git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    clone.holds_origins("main", "HEAD");
     git(
         &clone,
         &["branch", "-q", "--set-upstream-to", "origin/main"],
@@ -705,6 +738,14 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
     }
+}
+
+/// Break: take a run that `co` added in the member's name for its work on the row.
+#[test]
+fn a_run_that_nobody_waits_for_is_no_sign_of_work() {
+    let case = Case::new();
+    case.adds("dry-peer", LATELY, LATELY, Some(hint()));
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
 }
 
 /// Break: take a design that names no row for work on the row.

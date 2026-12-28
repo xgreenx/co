@@ -312,14 +312,16 @@ impl<'l> Taken<'l> {
     fn step(&self) -> Option<&'l Event> {
         let own =
             |event: &&Event| Some(self.task.member_id(&event.session)) == self.session;
-        self.task.events.iter().rfind(own)
+        self.task.events.iter().map(Arc::as_ref).rfind(own)
     }
 
     /// The last run the taker asked for with the task since the take; none where the take is not known.
     fn run(&self) -> Option<Entry> {
         let own = |run: &Entry| {
             let of = run.what.task.as_ref().map(ToString::to_string);
-            run.what.owner == self.by && of.as_deref() == Some(&self.task.id)
+            run.what.owner == self.by
+                && run.what.is_awaited()
+                && of.as_deref() == Some(&self.task.id)
         };
         self.look.runs.borrow_mut().find(self.at()?, own)
     }
@@ -377,7 +379,7 @@ impl<'l> Taken<'l> {
             name: self.by.to_owned(),
             row: self.row.id().to_owned(),
             waits: Vec::new(),
-            branch: place.and_then(|place| place.pushed),
+            branch: place.and_then(|place| place.pushed.ok().flatten()),
             done: done.join("; "),
             left: String::new(),
             tried: String::new(),

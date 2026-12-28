@@ -17,10 +17,12 @@ use co_callers::{
     Shelf,
 };
 use co_core::{
+    PullRequestRef,
     Refusal,
     Repo,
     Sha,
     System,
+    UnreadFiles,
     daemon::ask,
 };
 use co_github::{
@@ -45,6 +47,7 @@ use co_watch::{
         LintAsk,
         LintRoute,
         Linter,
+        Whose,
     },
     turns::{
         Head,
@@ -53,7 +56,7 @@ use co_watch::{
     },
 };
 
-mod guards;
+pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
@@ -95,6 +98,7 @@ impl Company<'_> {
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
         let contracts = Contracts {
             folder: &folder,
+            whose: Whose::ByClone,
             shelf: &shelf,
             runner: &System::default(),
         };
@@ -121,6 +125,7 @@ impl Company<'_> {
             changed,
             switched,
             clone,
+            waits: _,
         } = given;
         if let Some(why) = unread {
             let why = format!("the guards of the contracts: {why}");
@@ -142,6 +147,22 @@ impl Company<'_> {
     /// What they say of `change`, which nobody outside the company wrote.
     pub(crate) fn linted_at(&self, change: &LintAsk) -> Result<Linted, Refusal> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
+    }
+
+    /// The files of `pr` that the tool keeps from a lint which refuses. None is said of a request from outside, which no merge
+    /// waits for.
+    pub(crate) fn unread_by_tool(
+        &self,
+        pr: &PullRequestRef,
+    ) -> Result<UnreadFiles, Refusal> {
+        let folder = Path::new(".");
+        let request = self
+            .github()?
+            .pull_request(Some(&pr.to_string()), None, folder)?;
+        let Some(change) = LintAsk::of(&request) else {
+            return Ok(UnreadFiles::default());
+        };
+        Ok(self.linted_at(&change)?.unread_by_tool(&self.lint_rules()?))
     }
 
     /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from

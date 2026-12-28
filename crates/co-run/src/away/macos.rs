@@ -18,6 +18,7 @@ use std::{
 use co_core::{
     Ancestry as _,
     Fork,
+    GitDir,
     Sha,
     Whole as _,
     pattern,
@@ -293,14 +294,20 @@ impl MacCode {
         })
     }
 
-    /// The files in which `commit` changes such code since `main`, or what such code beside it names: what it takes out
-    /// counts too.
+    /// The files in which `commit` changes such code since origin's default branch, or what such code beside it names: what
+    /// it takes out counts too.
     pub(crate) fn unbuilt(
         git: &Git<'_>,
         commit: &Sha,
     ) -> Result<BTreeSet<String>, Stays> {
-        let main = "refs/remotes/origin/main";
-        let base = match git.fork(main, commit.as_str()).map_err(Stays::unread)? {
+        let main = GitDir::of(git.clone).and_then(|clone| clone.origin_main());
+        let main = main.ok_or_else(|| {
+            Stays::here(
+                "its clone does not know origin's default branch, which `git remote set-head origin -a` asks for",
+            )
+        })?;
+        let main = main.in_clone();
+        let base = match git.fork(&main, commit.as_str()).map_err(Stays::unread)? {
             Fork::At(base) => Git::id(&base)?,
             Fork::Apart => {
                 return Err(Stays::here(format!("{commit} and {main} share no commit")));

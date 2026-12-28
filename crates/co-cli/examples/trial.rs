@@ -60,7 +60,7 @@ fn main() -> io::Result<ExitCode> {
     for version in versions {
         let trial = Trial {
             home: Home::at(home.path()),
-            github: fs::read_to_string(&version)?,
+            github: Some(fs::read_to_string(&version)?),
             before: company.at("bin/co-current"),
         };
         let ended = match trial.run(&company.at("bin/co")) {

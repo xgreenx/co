@@ -1,1 +1,0 @@
-- **A draft never counts among the open requests of its repository,** also one whose checks passed: only those that are ready do, and the places that were promised to somebody in line.

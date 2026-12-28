@@ -7,25 +7,21 @@ use std::{
 };
 
 use clap::Args;
-use co_callers::ORIGIN_HEAD;
 use co_core::{
     AnsweredPoint,
     ChangeName,
     GitDir,
-    LOCAL_MAIN,
-    ORIGIN_MAIN,
     Refusal,
-    Repo,
     Sha,
     ShortSha as _,
     TaskId,
-    company::{
-        REPOSITORY,
-        main_ref,
-        places,
-    },
+    company::places,
 };
-use co_github::GitReads as _;
+use co_github::{
+    FoundRepo,
+    GitReads as _,
+    NotFound,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     change::Checkout,
@@ -48,9 +44,6 @@ use crate::{
         Print,
     },
 };
-
-/// Where a repository's main branch stands in a clone, the first of these that is there.
-const MAINS: [&str; 3] = [ORIGIN_HEAD, ORIGIN_MAIN, LOCAL_MAIN];
 
 /// Open the branch of the working folder as a change of a task, under a number, `C-0001`. Its reviewers read the commit it
 /// stands at, and give their verdicts by that number: `co verdict <task> C-0001 approve --sha <commit>`. After more commits,
@@ -152,47 +145,41 @@ impl crate::Company<'_> {
                 "this checkout is on no branch: `git switch -c <name>` makes one of its commits.",
             ));
         }
-        let (repo, mains) = self.repository_in(folder)?;
+        let FoundRepo { repo, main } = self.repository_in(folder)?;
         let clone = Checkout::at(folder);
         let head = clone.resolve("HEAD")?;
-        let Some(main) = mains.iter().find_map(|main| clone.resolve(main).ok()) else {
-            return Err(Refusal::new(format!(
-                "this clone of {repo} has no main branch, {}: fetch it first.",
-                mains.join(" or ")
-            )));
-        };
-        let base = clone.merge_base(&main, &head)?;
+        let tip = clone.resolve(&main.in_clone()).map_err(|_| {
+            Refusal::new(format!(
+                "this clone of {repo} has no {}, whose name {} gives as the default branch's: fetch it first.",
+                main.in_clone(),
+                main.by
+            ))
+        })?;
+        let base = clone.merge_base(&tip, &head)?;
         let files = clone.files(&base, &head)?;
         let sha = |commit: String| commit.parse::<Sha>().map_err(Refusal::of);
         Ok(Branch {
             files,
             repo,
             name,
+            main: main.name,
             base: sha(base)?,
             head: sha(head)?,
         })
     }
 
-    /// The repository of `folder` and the names of its main branch there: the company's own and each of this computer as
-    /// the settings have it, any other as its `origin` does.
-    fn repository_in(&self, folder: &Path) -> Result<(Repo, Vec<String>), Refusal> {
+    /// What `folder` is a clone of, without a call to GitHub.
+    fn repository_in(&self, folder: &Path) -> Result<FoundRepo, Refusal> {
         let here = GitDir::of(folder).ok_or_else(|| {
             Refusal::new(format!("{} is no checkout of git.", folder.display()))
         })?;
-        let home = self.home()?;
-        if let Some(own) = places().iter().find(|one| one.holds(&here, home)) {
-            return Ok((own.repo.clone(), vec![own.main_ref()]));
-        }
-        let company = GitDir::of(&self.main_checkout()?);
-        if company.is_some_and(|company| here.same_repository(&company)) {
-            return Ok((REPOSITORY.parse()?, vec![main_ref().to_owned()]));
-        }
-        let repo = here.origin().ok_or_else(|| {
-            Refusal::new(
-                "this clone's origin names no repository, so co does not know whose change this is: open it from a clone \
-                 of one of the task's repositories.",
-            )
-        })?;
-        Ok((repo, MAINS.map(str::to_owned).to_vec()))
+        FoundRepo::in_clone(&here, places(), self.home()?).map_err(|why| {
+            Refusal::new(match why {
+                NotFound::NoOrigin => format!(
+                    "{why}, so co does not know whose change this is: open it from a clone of one of the task's repositories."
+                ),
+                NotFound::NoMain(_) => format!("{why}."),
+            })
+        })
     }
 }

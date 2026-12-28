@@ -1,0 +1,390 @@
+//! The program of a version made from its commit, for this machine: the clippy that it carries in one fence, the program in
+//! another, each from a checkout and with packages of its own.
+
+use crate::{
+    Bounds,
+    CLIPPY,
+    Compiler,
+    FenceError,
+    FencedError,
+    Files,
+    LeftIn,
+    Lent,
+    Opened,
+    Started,
+    Whose,
+    checkout::CheckoutError,
+    fenced::{
+        AppleGit as _,
+        Fenced,
+        Fencing,
+        Step,
+        Variables,
+        Written as _,
+    },
+    opened::NoFolder,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Refuses,
+    RunError,
+    Sha,
+};
+use flate2::{
+    Compression,
+    read::GzDecoder,
+    write::GzEncoder,
+};
+use serde::Deserialize;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
+use toml::de::Error as TomlError;
+
+/// How long cargo may take for a step; the bounds of the fence end it before.
+const BUILD: Duration = Duration::from_secs(60 * 60);
+/// How long a program may take to answer.
+const ASK: Duration = Duration::from_secs(60);
+/// The oldest macOS that a version runs on, as `release.yml` sets it.
+const OLDEST: &str = "11.0";
+/// The most bytes that a built program has.
+const LARGEST: u64 = 500_000_000;
+/// Names the packed clippy to the build script of the program.
+const PACKED: &str = "CO_CLIPPY_PACKED";
+
+/// Why no program came of it.
+#[derive(Debug, thiserror::Error)]
+pub enum MakeError {
+    /// The commit names another compiler than the one that this program has the parts of.
+    #[error("it is built by Rust {named}, and this program has Rust {} alone", Compiler::SERVES.version())]
+    OtherCompiler {
+        /// The one that it names.
+        named: String,
+    },
+    /// It names none.
+    #[error("its rust-toolchain.toml does not read: {0}")]
+    NoCompiler(#[from] TomlError),
+    /// What the build needs of other machines did not come.
+    #[error("what it is built from was not fetched: {0}")]
+    Unfetched(RunError),
+    /// A program gave no answer, or the code does not compile.
+    #[error(transparent)]
+    Run(#[from] RunError),
+    /// There is no fence.
+    #[error(transparent)]
+    Fenced(#[from] FencedError),
+    /// The files of the commit do not lie there.
+    #[error("the files of the commit were not laid: {0}")]
+    Checkout(String),
+    /// A folder that the fence is given has no path of the form it takes.
+    #[error(transparent)]
+    Folder(#[from] NoFolder),
+    /// The build left no plain file of a size that a program has.
+    #[error("the build left no program at {}", .0.display())]
+    NoProgram(PathBuf),
+    /// The program is there and is not the one that was asked for.
+    #[error("the built program is not taken: {0}")]
+    Refused(String),
+    /// A file or folder did not read, write or go.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// Which.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+}
+
+impl Refuses for MakeError {}
+
+impl From<FenceError> for MakeError {
+    fn from(error: FenceError) -> MakeError {
+        MakeError::Fenced(error.into())
+    }
+}
+
+impl From<CheckoutError> for MakeError {
+    fn from(error: CheckoutError) -> MakeError {
+        MakeError::Checkout(error.to_string())
+    }
+}
+
+/// One of the two builds of a version.
+#[derive(Clone, Copy)]
+pub struct Making<'m> {
+    /// The clone that holds the commit.
+    pub clone: &'m Path,
+    /// The commit.
+    pub commit: &'m Sha,
+    /// The build's own folder. What it holds goes first.
+    pub folder: &'m Path,
+    /// The compiler's folder, by its path without links.
+    pub toolchain: &'m Path,
+    /// How much it may take.
+    pub bounds: Bounds,
+    /// What starts programs.
+    pub runner: &'m dyn CommandRunner,
+}
+
+/// The settings by which rustup chooses a compiler.
+#[derive(Deserialize)]
+struct Chosen {
+    toolchain: Channel,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    channel: String,
+}
+
+impl Compiler {
+    /// Refused unless `named`, the `rust-toolchain.toml` of a commit, names this one.
+    pub fn builds(self, named: &str) -> Result<(), MakeError> {
+        let Chosen { toolchain } = toml::from_str(named)?;
+        match toolchain.channel == self.version() {
+            true => Ok(()),
+            false => Err(MakeError::OtherCompiler {
+                named: toolchain.channel,
+            }),
+        }
+    }
+}
+
+impl Making<'_> {
+    /// Builds the clippy that the program carries, and answers it packed.
+    pub fn clippy(&self) -> Result<Vec<u8>, MakeError> {
+        let began = Instant::now();
+        let folder = self.emptied()?;
+        let workspace = format!("clippy/{}", Compiler::SERVES.version());
+        let fenced = self.fenced(&folder, &workspace, began, None)?;
+        let at = folder.join("code").join(&workspace);
+        let script = folder.join("code/clippy/fetch.sh");
+        let script = script.to_string_lossy();
+        let words = ["/bin/sh", &script, Compiler::SERVES.version()];
+        let source = Command::new(words.map(str::to_owned), BUILD)
+            .cwd(&at)
+            .env(fenced.env().own_git());
+        fenced
+            .step(Step::Source, self.runner)
+            .run(&source)
+            .and_then(Done::checked)
+            .map_err(MakeError::Unfetched)?;
+        // Its symbols take two thirds of it.
+        let strip = [("CARGO_PROFILE_RELEASE_STRIP", "symbols")];
+        self.cargo(&fenced, &at, &[], &strip)?;
+        let built = self.taken(&folder, "co-clippy")?;
+        let mut packed = GzEncoder::new(Vec::new(), Compression::best());
+        packed
+            .write_all(&built)
+            .and_then(|()| packed.finish())
+            .map_err(io_at(&folder))
+    }
+
+    /// Builds the program, which carries the clippy `packed`, and answers it once it has shown what it is.
+    pub fn program(&self, packed: &[u8]) -> Result<Vec<u8>, MakeError> {
+        let began = Instant::now();
+        let folder = self.emptied()?;
+        let fenced = self.fenced(&folder, "", began, Some(packed))?;
+        let of_main = [("CO_OF_MAIN", "1")];
+        let code = folder.join("code");
+        self.cargo(&fenced, &code, &["-p", "co-cli"], &of_main)?;
+        self.shows(&fenced, &folder)?;
+        let built = self.taken(&folder, "co")?;
+        if !built.windows(packed.len()).any(|bytes| bytes == packed) {
+            let lacks = "it does not carry the clippy it was given";
+            return Err(MakeError::Refused(lacks.to_owned()));
+        }
+        Ok(built)
+    }
+
+    /// The build's folder, by its path without links, with nothing in it and nothing running in its fence.
+    fn emptied(&self) -> Result<PathBuf, MakeError> {
+        fs::create_dir_all(self.folder).map_err(io_at(self.folder))?;
+        let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
+        LeftIn(&folder).end()?;
+        fs::remove_dir_all(&folder).map_err(io_at(&folder))?;
+        fs::create_dir(&folder).map_err(io_at(&folder))?;
+        Ok(folder)
+    }
+
+    /// The fence of the build that `began` then, around the commit's files, laid by a git without anybody's settings. It
+    /// reads the clippy `packed` and starts it.
+    fn fenced(
+        &self,
+        folder: &Path,
+        workspace: &str,
+        began: Instant,
+        packed: Option<&[u8]>,
+    ) -> Result<Fenced, MakeError> {
+        let code = folder.join("code");
+        let files = Files {
+            clone: self.clone,
+            commit: self.commit,
+            runner: self.runner,
+        };
+        files.lay(&code, Whose::Others(self.bounds))?;
+        let named = code.join("rust-toolchain.toml");
+        let named = fs::read_to_string(&named).map_err(io_at(&named))?;
+        Compiler::SERVES.builds(&named)?;
+        let git = self.runner.apple_git(folder).map_err(FencedError::from)?;
+        let mut starts =
+            vec![Started::at(git.parent().unwrap_or(&git).to_owned(), None)?];
+        // The checkout reads its commit from the clone, and the program's build script asks for it.
+        let objects = code.join(".git/objects/info/alternates");
+        let objects = fs::read_to_string(&objects).map_err(io_at(&objects))?;
+        let objects = PathBuf::from(objects.trim_end());
+        let objects = objects.canonicalize().map_err(io_at(&objects))?;
+        let mut reads = vec![Lent {
+            variable: "GIT_ALTERNATE_OBJECT_DIRECTORIES".to_owned(),
+            folder: objects,
+        }];
+        if let Some(packed) = packed {
+            let file = folder.join("co-clippy.gz");
+            fs::write(&file, packed).map_err(io_at(&file))?;
+            reads.push(Lent {
+                variable: PACKED.to_owned(),
+                folder: file,
+            });
+            let carried = folder.join("carried");
+            fs::create_dir(&carried).map_err(io_at(&carried))?;
+            let clippy = carried.join("co-clippy");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o755)
+                .open(&clippy)
+                .map_err(io_at(&clippy))?;
+            io::copy(&mut GzDecoder::new(packed), &mut file).map_err(io_at(&clippy))?;
+            starts.push(Started::at(carried, None)?);
+        }
+        let fencing = Fencing {
+            folder,
+            code: &code,
+            workspace,
+            built: folder.join("target"),
+            compiler: Compiler::SERVES,
+            toolchain: Some(self.toolchain),
+            wraps: None,
+            others: false,
+            opened: Opened {
+                starts: &starts,
+                reads: &reads,
+            },
+            bounds: self.bounds,
+            began,
+        };
+        // Cargo reads the commit's own settings: a file that is taken away would change the digest of the clippy.
+        Ok(fencing.stand(Variables::default(), self.runner)?)
+    }
+
+    /// Fetches the packages of the workspace `at`, then builds `what` of it without a network, with `set` in its environment.
+    fn cargo(
+        &self,
+        fenced: &Fenced,
+        at: &Path,
+        what: &[&str],
+        set: &[(&str, &str)],
+    ) -> Result<(), MakeError> {
+        let mut env = fenced.env().own_git();
+        let built = fenced.built().as_os_str();
+        env.0.insert("CARGO_TARGET_DIR".into(), built.to_owned());
+        let set = set.iter().chain(&[("MACOSX_DEPLOYMENT_TARGET", OLDEST)]);
+        env.0
+            .extend(set.map(|(name, value)| (name.into(), value.into())));
+        let cargo = |step: Step, words: &[&str]| -> Result<(), RunError> {
+            let words = words.iter().map(|word| (*word).to_owned());
+            let command = Command::new(words, BUILD).cwd(at).env(env.clone());
+            fenced
+                .step(step, self.runner)
+                .run(&command)?
+                .checked()
+                .map(drop)
+        };
+        cargo(Step::Fetch, &["cargo", "fetch", "--locked"])
+            .map_err(MakeError::Unfetched)?;
+        let build = ["cargo", "build", "--release", "--locked", "--offline"];
+        cargo(Step::Compile, &[&build, what].concat())?;
+        Ok(())
+    }
+
+    /// Starts the built program in the fence, as somebody who downloaded it would, and the clippy through it, as cargo does.
+    fn shows(&self, fenced: &Fenced, folder: &Path) -> Result<(), MakeError> {
+        let program = fenced.built().join("release/co");
+        let program = program.to_string_lossy();
+        let clippy = folder.join("carried/co-clippy");
+        let rustc = self.toolchain.join("bin/rustc");
+        let otool = fenced.of_apple("otool");
+        let runs = fenced.step(Step::Compile, self.runner);
+        let says = |words: &[&str], clippy: Option<&Path>| -> Result<String, RunError> {
+            let mut env = fenced.env();
+            env.0
+                .extend(clippy.map(|clippy| (CLIPPY.into(), clippy.into())));
+            let words = words.iter().map(|word| (*word).to_owned());
+            let command = Command::new(words, ASK).cwd(folder).env(env);
+            let said = runs.run(&command)?.checked()?.stdout;
+            Ok(String::from_utf8_lossy(&said).into_owned())
+        };
+        let refused = |what: &str, said: &str| {
+            Err(MakeError::Refused(format!("{what}: {}", said.trim())))
+        };
+        says(&[&program, "--help"], None)?;
+        let version = says(&[&program, "--version"], None)?;
+        let short: String = self.commit.as_str().chars().take(8).collect();
+        if !version.contains(&format!("main at {short}")) {
+            return refused("it names another commit", &version);
+        }
+        let by_clippy =
+            says(&[&program, &rustc.to_string_lossy(), "-vV"], Some(&clippy))?;
+        let release = format!("release: {}", Compiler::SERVES.version());
+        if !by_clippy.lines().any(|line| line == release) {
+            return refused("the clippy it carries does not start", &by_clippy);
+        }
+        let commands = says(&[&otool.to_string_lossy(), "-l", &program], None)?;
+        let oldest = commands
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("minos "));
+        match oldest {
+            Some(OLDEST) => Ok(()),
+            other => refused("the oldest macOS it runs on", other.unwrap_or("none")),
+        }
+    }
+
+    /// The bytes of the built program `name`, read once and only from a plain file that no link leads to.
+    fn taken(&self, folder: &Path, name: &str) -> Result<Vec<u8>, MakeError> {
+        let built = folder.join("target/release").join(name);
+        let none = || MakeError::NoProgram(built.clone());
+        let file = built.open_below(folder).ok_or_else(none)?;
+        let mut bytes = Vec::new();
+        let read = file.take(LARGEST + 1).read_to_end(&mut bytes);
+        read.map_err(io_at(&built))?;
+        match bytes.is_empty() || bytes.len() as u64 > LARGEST {
+            true => Err(none()),
+            false => Ok(bytes),
+        }
+    }
+}
+
+/// Of a path, the error that names it.
+fn io_at(path: &Path) -> impl FnOnce(io::Error) -> MakeError + use<> {
+    let path = path.to_owned();
+    move |source| MakeError::Io { path, source }
+}

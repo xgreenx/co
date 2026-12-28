@@ -7,8 +7,10 @@ use thiserror::Error;
 
 use super::Text;
 use crate::{
+    DefaultBranch,
     GitDir,
     Home,
+    NamedBy,
     Repo,
 };
 
@@ -47,9 +49,17 @@ impl Place {
         GitDir::of(&self.folder(home)).is_some_and(|own| git.same_repository(&own))
     }
 
+    /// Its default branch, as the settings name it.
+    pub fn default_branch(&self) -> DefaultBranch {
+        DefaultBranch {
+            name: self.main.clone(),
+            by: NamedBy::Settings,
+        }
+    }
+
     /// The full name of its main branch.
     pub fn main_ref(&self) -> String {
-        format!("refs/heads/{}", self.main)
+        self.default_branch().in_clone()
     }
 }
 

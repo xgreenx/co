@@ -220,7 +220,7 @@ impl Note {
     }
 
     /// Whether it was not read for something that may pass, and another try comes.
-    pub fn is_tried_again(&self) -> bool {
+    fn is_tried_again(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
     }
 
@@ -424,6 +424,29 @@ impl Shelf {
     /// Whether it has the index of `commit`.
     pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
         Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
+    }
+
+    /// Whether the index of `commit` may still come: nobody read it yet, or what stood in the way may pass.
+    pub fn waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        Ok(match self.note(commit)? {
+            Some(note) => note.is_tried_again(),
+            None => self.why(commit)?.is_none(),
+        })
+    }
+
+    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
+    pub fn base_waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        let is_untouched = self.note(commit)?.is_some_and(|note| note.is_untouched());
+        Ok(is_untouched || self.waits(commit)?)
+    }
+
+    /// Whether the index of `head`, that of a request, or of the commit that it is compared with may still come.
+    pub fn change_waits(&self, head: &Sha) -> Result<bool, ShelfError> {
+        if self.waits(head)? {
+            return Ok(true);
+        }
+        let base = self.note(head)?.and_then(|note| note.base);
+        base.map_or(Ok(false), |base| self.base_waits(&base))
     }
 
     /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.

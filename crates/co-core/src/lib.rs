@@ -22,6 +22,7 @@ mod config;
 mod copy_files;
 pub mod daemon;
 mod deadline;
+mod default_branch;
 pub mod details;
 mod event;
 mod file_stamp;
@@ -98,6 +99,11 @@ pub use copy_files::{
     Uncopied,
 };
 pub use deadline::Deadline;
+pub use default_branch::{
+    DefaultBranch,
+    NamedBy,
+    ORIGIN_HEAD,
+};
 pub use event::{
     ActGranted,
     Assigned,
@@ -127,6 +133,7 @@ pub use event::{
     LearnedError,
     LearnedOwed,
     Left,
+    LintsPassed,
     LookEnded,
     LookGiven,
     LookLater,
@@ -193,6 +200,7 @@ pub use event::{
     Trigger,
     Unassigned,
     Unplaced,
+    UnreadFiles,
     Verdict,
     WindowGranted,
     json_lines,

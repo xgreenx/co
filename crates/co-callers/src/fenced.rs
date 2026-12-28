@@ -152,6 +152,21 @@ impl Linker {
     }
 }
 
+/// Tells where the git of Apple's tools lies.
+pub(crate) trait AppleGit {
+    /// It, asked for in `folder`. The one in `/usr/bin` looks this one up at each start, and refuses to in a fence.
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError>;
+}
+
+impl AppleGit for dyn CommandRunner + '_ {
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError> {
+        let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
+        let told = self.run(&Command::new(asked, ASK).cwd(folder))?;
+        let told = told.checked()?.stdout;
+        Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+    }
+}
+
 /// What cargo does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -159,6 +174,8 @@ pub(crate) enum Step {
     Fetch,
     /// Gets them too, and writes which versions it chose to the `Cargo.lock` that the commit lacks.
     Lock,
+    /// Gets the source of clippy by the script of a commit of our own, which starts git.
+    Source,
     /// Compiles, and so runs what the project says, without a network.
     Compile,
 }
@@ -183,7 +200,7 @@ impl Step {
             {
                 Step::BEHIND
             }
-            Step::Fetch | Step::Lock => {
+            Step::Fetch | Step::Lock | Step::Source => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
             Step::Compile
@@ -210,10 +227,9 @@ pub(crate) struct Fencing<'b> {
     pub(crate) compiler: Compiler,
     /// Its folder, where the caller names it.
     pub(crate) toolchain: Option<&'b Path>,
-    /// The program that cargo starts in the compiler's place.
-    pub(crate) program: &'b Path,
-    /// The clippy that it hands over to.
-    pub(crate) clippy: &'b Path,
+    /// The program that cargo starts in the compiler's place, and the clippy that it hands over to; none where the compiler
+    /// itself is started.
+    pub(crate) wraps: Option<[&'b Path; 2]>,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
     /// What else of this machine it starts and reads.
@@ -237,7 +253,7 @@ pub(crate) struct Fenced {
     store: PathBuf,
     built: PathBuf,
     /// The one that cargo starts in the compiler's place, and the clippy that it hands over to.
-    programs: [PathBuf; 2],
+    programs: Option<[PathBuf; 2]>,
     others: bool,
     variables: Variables,
     starts: Vec<Started>,
@@ -245,29 +261,15 @@ pub(crate) struct Fenced {
 }
 
 impl Fencing<'_> {
-    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the variables that it
-    /// names are read as text, into `left`.
+    /// Its fence. Cargo sets `variables` for what it starts there.
     pub(crate) fn stand(
         self,
-        left: &mut Left,
+        variables: Variables,
         runner: &dyn CommandRunner,
     ) -> Result<Fenced, FencedError> {
         let real = |path: &Path| path.canonicalize().map_err(io_at(path));
         let (folder, code) = (real(self.folder)?, real(self.code)?);
-        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
-        // and what is taken away below would go elsewhere.
         let workspace = code.join(self.workspace);
-        if !real(&workspace).is_ok_and(|real| real == workspace) {
-            return Err(FencedError::Linked);
-        }
-        let mut variables = Variables::default();
-        for above in Path::new(self.workspace).ancestors() {
-            let above = code.join(above);
-            let said = left.of(&above)?.as_ref();
-            if let Some(text) = said {
-                variables.take(text, &above);
-            }
-        }
         let toolchain =
             Toolchain::of(self.compiler, self.toolchain, self.folder, runner)?;
         let store = folder.join("store");
@@ -298,7 +300,10 @@ impl Fencing<'_> {
             workspace,
             store,
             built,
-            programs: [real(self.program)?, real(self.clippy)?],
+            programs: match self.wraps {
+                Some([program, clippy]) => Some([real(program)?, real(clippy)?]),
+                None => None,
+            },
             others: self.others,
             variables,
             starts: self.opened.starts.to_vec(),
@@ -309,8 +314,19 @@ impl Fencing<'_> {
 
 impl Fenced {
     /// The program that cargo starts in the compiler's place and the clippy, by their paths without links.
-    pub(crate) fn programs(&self) -> [&Path; 2] {
-        self.programs.each_ref().map(PathBuf::as_path)
+    pub(crate) fn programs(&self) -> Option<[&Path; 2]> {
+        let programs = self.programs.as_ref()?;
+        Some(programs.each_ref().map(PathBuf::as_path))
+    }
+
+    /// What the compiling writes to, by its path without links.
+    pub(crate) fn built(&self) -> &Path {
+        &self.built
+    }
+
+    /// The program `name` that came with Apple's compiler.
+    pub(crate) fn of_apple(&self, name: &str) -> PathBuf {
+        self.linker.programs.join(name)
     }
 
     /// The environment of a program.
@@ -336,7 +352,7 @@ impl Fenced {
         env
     }
 
-    /// What runs a command of `step`: cargo or rustc by its bare name.
+    /// What runs a command of `step`: cargo or rustc by its bare name, any other program by its path.
     pub(crate) fn step<'f>(
         &'f self,
         step: Step,
@@ -353,6 +369,13 @@ impl Fenced {
                 outside: true,
                 ..May::default()
             },
+            Step::Source => May {
+                // The script removes the folder `source` there and makes it anew.
+                writes: vec![self.workspace.clone()],
+                system: true,
+                outside: true,
+                ..May::default()
+            },
             // What it builds, it starts.
             Step::Compile => May {
                 starts: [
@@ -362,7 +385,7 @@ impl Fenced {
                     self.built.clone(),
                 ]
                 .into_iter()
-                .chain(self.programs.clone())
+                .chain(self.programs.iter().flatten().cloned())
                 .chain([self.fence.moment().to_owned()])
                 .chain(self.starts.iter().map(|one| one.folder.clone()))
                 .collect(),
@@ -425,6 +448,30 @@ impl CommandRunner for Steps<'_> {
 pub(crate) struct Left(BTreeMap<PathBuf, Option<String>>);
 
 impl Left {
+    /// The variables that the settings of the workspace in `code`, and of the folders above it there, name. What they say of
+    /// cargo and of the compiler leaves the checkout, and is read as text.
+    pub(crate) fn variables(
+        &mut self,
+        code: &Path,
+        workspace: &str,
+    ) -> Result<Variables, FencedError> {
+        let code = code.canonicalize().map_err(io_at(code))?;
+        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
+        // and what is taken away below would go elsewhere.
+        let at = code.join(workspace);
+        if !at.canonicalize().is_ok_and(|real| real == at) {
+            return Err(FencedError::Linked);
+        }
+        let mut variables = Variables::default();
+        for above in Path::new(workspace).ancestors() {
+            let above = code.join(above);
+            if let Some(text) = self.of(&above)? {
+                variables.take(text, &above);
+            }
+        }
+        Ok(variables)
+    }
+
     /// The text of cargo's settings in the folder `at`, which is taken away from there the first time.
     fn of(&mut self, at: &Path) -> Result<&Option<String>, FencedError> {
         let entry = match self.0.entry(at.to_owned()) {
@@ -456,7 +503,7 @@ impl Left {
 
 /// The variables that the project's `.cargo/config.toml` sets for what a build starts, each with its value.
 #[derive(Default)]
-struct Variables(BTreeMap<String, String>);
+pub(crate) struct Variables(BTreeMap<String, String>);
 
 impl Variables {
     /// Takes those of `text` too, the settings in the folder `at`, but for the names that it has: cargo goes by the

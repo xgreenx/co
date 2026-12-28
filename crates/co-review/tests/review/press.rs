@@ -44,6 +44,7 @@ use co_github::{
     ReviewState,
     RollupState,
 };
+use co_lints::Gap;
 use co_messages::button::{
     Act,
     Buttons,
@@ -426,6 +427,27 @@ fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     assert!(says("dev-1 holds")?);
     desk.holds.0.replace(None);
     assert!(says("We can't tell right now whether")?);
+    Ok(())
+}
+
+/// Breaks: stop the owner's press, or an approval, by what the lints keep; or leave it out beside the button.
+#[test]
+fn what_the_lints_keep_is_a_note_before_a_press() -> Outcome {
+    let squash = merge(MergeMethod::Squash, false)?;
+    let gaps = [
+        Gap::Author("the lints refuse a.rs".to_owned()),
+        Gap::Tool("a crate can't be fetched".to_owned()),
+        Gap::NotYet("its build waits".to_owned()),
+    ];
+    for gap in gaps {
+        for act in [&squash, &approval()?] {
+            let desk = Desk::open()?;
+            desk.lints.0.replace(Some(gap.clone()));
+            let shown = desk.ready(&github(), act)?;
+            let says = |note: &String| note.contains(gap.why());
+            assert!(shown.notes.iter().any(says), "{gap:?}: {shown:?}");
+        }
+    }
     Ok(())
 }
 

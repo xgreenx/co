@@ -84,6 +84,7 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind,
+    mainnames::MainNames,
     prs::Hears,
     standings::OpenRequests,
     state::StateError,
@@ -103,8 +104,6 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
-/// How long the name of a main branch stands: another branch can become the main one while the old one stays.
-const NAMED: Duration = Duration::from_secs(60 * 60);
 /// Why a repository of no project here has no index.
 const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 
@@ -279,7 +278,7 @@ pub struct CallersIndex<G> {
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
-    pub mains: BTreeMap<Repo, Main>,
+    pub mains: MainNames,
     /// When the main branch of each was last looked at.
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
@@ -425,15 +424,6 @@ pub struct Newest {
     pub came: Timestamp,
 }
 
-/// The main branch of a repository, as GitHub named it.
-#[derive(Clone, Debug)]
-pub struct Main {
-    /// Its name.
-    pub name: String,
-    /// When GitHub was asked for it.
-    pub asked: Timestamp,
-}
-
 /// The newest commits of the branches that a request is compared with.
 struct Ends {
     /// Of the main branch.
@@ -504,8 +494,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         kept = kept.and(self.fetch_beside(&projects, &pushed, now));
         for repo in &repos {
             if projects.of_repo(repo).next().is_some() {
-                if !self.mains.contains_key(repo) {
-                    kept = kept.and(self.main_of(repo, now).map(drop));
+                if self.mains.last(repo).is_none() {
+                    kept = kept.and(
+                        self.mains
+                            .of(repo, &*self.github, now)
+                            .map(drop)
+                            .map_err(Into::into),
+                    );
                 }
                 kept = kept.and(self.watched(repo).forget());
             }
@@ -633,25 +628,6 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(Newest { main, came: now })
     }
 
-    /// The name of the main branch of `repo`, as GitHub tells it at least every [`NAMED`].
-    fn main_of(
-        &mut self,
-        repo: &Repo,
-        now: Timestamp,
-    ) -> Result<String, CallersIndexError> {
-        let named = self.mains.get(repo);
-        if let Some(main) = named.filter(|main| main.asked + NAMED > now) {
-            return Ok(main.name.clone());
-        }
-        let name = self.github.repo_default_branch(repo)?;
-        let main = Main {
-            name: name.clone(),
-            asked: now,
-        };
-        self.mains.insert(repo.clone(), main);
-        Ok(name)
-    }
-
     /// Who waits for the index of a head, among the requests of `projects`.
     fn waiting<'w>(&'w self, projects: &'w Projects) -> Waiting<'w> {
         Waiting {
@@ -680,7 +656,7 @@ impl<G: GitHub> CallersIndex<G> {
                 turns.lines.keep_only(&waiting);
             }
             let next = due.requests.iter().find(|one| {
-                self.mains.contains_key(&one.pr.repo) && !tried.contains(&Head::of(one))
+                self.mains.last(&one.pr.repo).is_some() && !tried.contains(&Head::of(one))
             });
             let Some(next) = next else {
                 return kept.and(turns.save().map_err(CallersIndexError::from));
@@ -725,10 +701,10 @@ impl<G: GitHub> CallersIndex<G> {
             let main = MainBranch::Unread(NOT_OURS.to_owned());
             return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
-        let main = self.main_of(repo, now)?;
+        let main = self.mains.of(repo, &*self.github, now)?;
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
             // It may have another name by now: the next look asks.
-            self.mains.remove(repo);
+            self.mains.forget(repo);
         });
         let Some(newest) = due? else {
             self.looked.insert(repo.clone(), now);
@@ -789,7 +765,8 @@ impl<G: GitHub> CallersIndex<G> {
         }
         let mut due = Vec::new();
         for repo in repos {
-            if projects.of_repo(repo).next().is_some() && self.mains.contains_key(repo) {
+            if projects.of_repo(repo).next().is_some() && self.mains.last(repo).is_some()
+            {
                 due.extend(self.waiting(projects).heads(repo, false, now)?);
             }
         }
@@ -969,14 +946,14 @@ impl<G: GitHub> Watched<'_, G> {
         copy: &Mirror<'_>,
         request: &UnderReview,
     ) -> Result<Option<Ends>, CallersIndexError> {
-        let Some(main) = self.duty.mains.get(self.repo) else {
+        let Some(main) = self.duty.mains.last(self.repo) else {
             return Ok(None);
         };
         let gone = copy.fetch(
-            &[&request.base, &main.name].map(String::clone).into(),
+            &[request.base.as_str(), main].map(str::to_owned).into(),
             &[request.pr.number].into(),
         )?;
-        let main = copy.base(&main.name)?;
+        let main = copy.base(main)?;
         let base = match gone.contains(&request.base) {
             // A merge deleted it, and what it held is in main.
             true => main.clone(),
@@ -1091,10 +1068,10 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(());
         }
         let copy = self.copy();
-        let main = self.duty.mains.get(self.repo).map(|main| &main.name);
-        let bases = due.iter().map(|(request, _)| &request.base);
+        let main = self.duty.mains.last(self.repo);
+        let bases = due.iter().map(|(request, _)| request.base.as_str());
         let gone = copy.fetch(
-            &bases.chain(main).cloned().collect(),
+            &bases.chain(main).map(str::to_owned).collect(),
             &due.iter().map(|(request, _)| request.pr.number).collect(),
         )?;
         let mut kept = Ok(());
