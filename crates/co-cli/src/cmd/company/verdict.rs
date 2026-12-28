@@ -230,7 +230,7 @@ impl VerdictArgs {
     /// current directory where that is a clone of the repository.
     fn at_hand(
         &self,
-        source: &Source,
+        (github, source): (&impl GitHub, &Source),
         pr: &PullRequestRef,
         live: Option<&Live>,
     ) -> Option<AtHand> {
@@ -239,7 +239,11 @@ impl VerdictArgs {
             (GitDir::of(&here)?.origin().as_ref() == Some(&pr.repo)).then_some(here)
         })?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
-        Some(AtHand::of(Checkout::at(named), source, &pr.repo, &commits))
+        let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
+        Some(match live {
+            Some(live) => at_hand.marked(github, &pr.repo, (&live.base, live.base_sha())),
+            None => at_hand,
+        })
     }
 
     /// What the reviewer of `pr` has to read before its verdict counts, as `first` names it.
@@ -599,7 +603,7 @@ impl VerdictArgs {
             }
             None => None,
         };
-        let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
+        let clone = pr.and_then(|pr| self.at_hand((github, &source), pr, live.as_ref()));
         let clone = clone.as_ref().map(AtHand::checkout);
         let judgment = Judgment {
             task_id: self.id.as_str(),
@@ -615,7 +619,7 @@ impl VerdictArgs {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
-            clone: clone.map(Checkout::path),
+            clone,
             taken: pr.and_then(|pr| self.taken(place, pr)),
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)

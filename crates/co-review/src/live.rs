@@ -37,6 +37,8 @@ use crate::company::CompanyError;
 pub struct Live {
     /// Its head.
     pub head: Sha,
+    /// Its base branch.
+    pub base: String,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
     /// Whether its author has yet to mark it ready.
@@ -124,6 +126,7 @@ impl Live {
             };
             Ok(Live {
                 head: got.head_sha,
+                base: got.base,
                 state: got.state,
                 draft,
                 read,
@@ -172,11 +175,15 @@ impl<G: GitHub> Reads<'_, G> {
 impl Live {
     /// Its head, and its base where that is known.
     pub fn commits(&self) -> Vec<&Sha> {
-        let base = match &self.read {
+        [&self.head].into_iter().chain(self.base_sha()).collect()
+    }
+
+    /// The commit of its base branch GitHub last compared it with, where that is known.
+    pub fn base_sha(&self) -> Option<&Sha> {
+        match &self.read {
             Read::Head(head) => head.base_sha.as_ref(),
             Read::Commits(_) | Read::Unlisted(_) => None,
-        };
-        [&self.head].into_iter().chain(base).collect()
+        }
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit, or when its files do not read.

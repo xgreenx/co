@@ -7,7 +7,6 @@ use std::{
         BTreeSet,
     },
     fmt,
-    path::Path,
     slice,
 };
 
@@ -109,7 +108,7 @@ pub struct Judgment<'a> {
     /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
     pub judged: &'a [AnswerRow],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
-    pub clone: Option<&'a Path>,
+    pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
 }
@@ -689,7 +688,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     head: sha,
                     base_sha,
                 };
-                let measured = at.measure(&task, &Checkout::at(clone));
+                let measured = at.measure(&task, clone);
                 since = Some(measured.map_err(|unmeasured| {
                     match unmeasured.leaves_the_whole() {
                         true => ReadFirst {

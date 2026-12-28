@@ -15,7 +15,11 @@ use std::{
 use co_fixtures::{
     Prepared,
     Suite,
-    github::Repo as _,
+    github::{
+        FakeGitHub,
+        Repo as _,
+        TRUNK,
+    },
     store::command,
     tasks::commit_id,
 };
@@ -678,5 +682,71 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
         Err(SinceError::OtherBase { .. })
     ));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
+    Ok(())
+}
+
+/// Whoever opens a request may have written the branch it goes into. Break: take the marks of any base.
+#[test]
+fn only_the_default_branch_says_what_is_generated() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "--detach", &c.base]);
+    path.put(".gitattributes", "*.txt linguist-generated\n")?;
+    let tip = commit_id(&path.commit_all("the marks"));
+    let nowhere = Source {
+        address: String::new(),
+        protocol: "file",
+        login: FetchLogin::Nobody,
+    };
+    let repo = "acme/tool".parse()?;
+    let shown = |base: &str| -> Outcome<Vec<u8>> {
+        let clone = AtHand::of(c.checkout(), &nowhere, &repo, &[&tip]).marked(
+            &FakeGitHub::default(),
+            &repo,
+            (base, Some(&tip)),
+        );
+        Ok(clone.checkout().tree_diff(&c.base, &c.head)?)
+    };
+    assert!(shown(TRUNK)?.is_empty());
+    assert_eq!(shown("theirs")?, c.checkout().tree_diff(&c.base, &c.head)?);
+    Ok(())
+}
+
+/// A deleted file has no size, and one with a space or a quote in its name is left out like any other. Breaks: count a
+/// deletion as a file that is shown; give git the name without `literal`.
+#[test]
+fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    fs::create_dir(path.join("made"))?;
+    path.put(
+        ".gitattributes",
+        "made/** linguist-generated\nc.txt linguist-generated\n",
+    )?;
+    path.put("made/a \"b\" [*].json", "one\n")?;
+    path.put("shown.json", "two\n")?;
+    let head = path.commit_all("the marks and three files");
+    let read = SinceRead {
+        role: &"developer".into(),
+        since: &commit_id(&c.base),
+        head: &commit_id(&head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
+    };
+    let marked = c.checkout().marked(Some(commit_id(&head)));
+    let step = marked.measure(&read)?.step;
+    let named: Vec<String> = step.generated.iter().map(ToString::to_string).collect();
+    assert_eq!(named, ["c.txt, deleted", "made/a \"b\" [*].json, 4 bytes"]);
+    let diff = String::from_utf8(step.diff)?;
+    assert!(
+        diff.contains("b/shown.json") && diff.contains("b/b.txt"),
+        "{diff}"
+    );
+    assert!(
+        !diff.contains("a/c.txt b/") && !diff.contains("b/made/"),
+        "{diff}"
+    );
+    assert_eq!(step.files, marked.files(&c.base, &head)?);
     Ok(())
 }

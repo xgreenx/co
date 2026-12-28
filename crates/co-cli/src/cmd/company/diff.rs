@@ -54,7 +54,8 @@ use crate::{
 };
 
 /// The PR's change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
-/// of its title, description or thread.
+/// of its title, description or thread. A file that the `.gitattributes` of the default branch mark
+/// `linguist-generated` is named with its size, in place of its text.
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// PR link. A push has none: `co pr push` without --seen prints its change.
@@ -134,7 +135,11 @@ impl DiffArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits);
+        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits).marked(
+            github,
+            &pr.repo,
+            (&pull.base, pull.base_sha.as_ref()),
+        );
         let whole = Whole::of(&pull, clone.checkout())?;
         let asked = DiffAsk {
             pr: &pull,

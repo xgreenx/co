@@ -29,6 +29,7 @@ use co_core::{
 use co_github::{
     Ancestry,
     Fork,
+    GitHub,
     GitHubError,
     Holds,
     Merging,
@@ -204,8 +205,50 @@ pub struct Step {
     pub merged: Option<String>,
     /// The paths it changes, as [`Checkout::files`] lists them.
     pub files: String,
+    /// Those of them whose text [`Step::diff`] leaves out.
+    pub generated: Vec<Generated>,
     /// Its tree diff.
     pub diff: Vec<u8>,
+}
+
+/// A changed file that a program wrote, as the default branch marks it: a reader sees its name and size alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Generated {
+    /// Its path.
+    pub path: String,
+    /// Its size after the change; none where the change deletes it.
+    pub bytes: Option<u64>,
+}
+
+impl fmt::Display for Generated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.bytes {
+            Some(bytes) => write!(f, "{}, {bytes} bytes", self.path),
+            None => write!(f, "{}, deleted", self.path),
+        }
+    }
+}
+
+impl Generated {
+    /// The lines that name `files` in place of their text; none where there are none.
+    pub(crate) fn told(files: &[Generated]) -> Vec<String> {
+        if files.is_empty() {
+            return Vec::new();
+        }
+        [
+            "generated, by .gitattributes of the default branch; their text is left out:"
+                .to_owned(),
+        ]
+        .into_iter()
+        .chain(files.iter().map(Generated::to_string))
+        .collect()
+    }
+}
+
+/// A tree diff, and the files whose text it leaves out.
+pub(crate) struct Patch {
+    pub(crate) generated: Vec<Generated>,
+    pub(crate) diff: Vec<u8>,
 }
 
 impl Step {
@@ -223,9 +266,14 @@ impl Step {
 pub struct Measure {
     /// The change the read reads.
     pub step: Step,
-    /// The bytes of the tree diff from where the PR's head left its base to that head.
+    /// The bytes of the tree diff from where the PR's head left its base to that head, without generated files.
     pub whole: usize,
 }
+
+/// The attribute by which a repository says that a program writes a file; GitHub folds such a file in a request.
+const GENERATED: &str = "linguist-generated";
+/// A change of more generated files than this shows them all: git takes each that it leaves out as an argument.
+const MOST_LEFT_OUT: usize = 1000;
 
 /// How many commits a fetch beside a clone is told of.
 const LENT: &str = "--count=64";
@@ -234,12 +282,22 @@ const LENT: &str = "--count=64";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
     path: PathBuf,
+    /// The commit whose `.gitattributes` say which files are generated; without one, none is.
+    marks: Option<Sha>,
 }
 
 impl Checkout {
     /// The clone at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Checkout {
-        Checkout { path: path.into() }
+        Checkout {
+            path: path.into(),
+            marks: None,
+        }
+    }
+
+    /// The clone, with the files that `marks`, a commit of the default branch, calls generated left out of each diff.
+    pub fn marked(self, marks: Option<Sha>) -> Checkout {
+        Checkout { marks, ..self }
     }
 
     /// The clone's folder.
@@ -322,25 +380,31 @@ impl Checkout {
             .left_out(&pr.base)
             .map(|line| format!("{line}\n"))
             .unwrap_or_default();
+        let generated: String = Generated::told(&step.generated)
+            .into_iter()
+            .map(|line| format!("{line}\n"))
+            .collect();
         let diff = String::from_utf8_lossy(&step.diff);
         Ok(format!(
-            "since: {since}\nhead: {head}\n{merged}files:\n{}\n{diff}\n",
+            "since: {since}\nhead: {head}\n{merged}files:\n{}{generated}\n{diff}\n",
             step.files
         ))
     }
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
-        self.resolved_diff(&[self.resolve(base)?, self.resolve(head)?])
+        Ok(self
+            .patch(&[self.resolve(base)?, self.resolve(head)?])?
+            .diff)
     }
 
-    /// [`Checkout::tree_diff`] of two commits as [`Checkout::resolve`] names them.
-    pub(crate) fn resolved_diff(
-        &self,
-        commits: &[String; 2],
-    ) -> Result<Vec<u8>, ChangeError> {
+    /// The patch between two commits as [`Checkout::resolve`] names them.
+    pub(crate) fn patch(&self, commits: &[String; 2]) -> Result<Patch, ChangeError> {
         self.bring(&commits[0], &commits[1])?.checked()?;
-        self.borrowed()?.checkout().copy_diff(commits)
+        self.borrowed()?
+            .checkout()
+            .marked(self.marks.clone())
+            .copy_patch(commits)
     }
 
     /// Whether it holds each of `commits`, asked once for all.
@@ -479,18 +543,25 @@ impl Checkout {
                 && self.bring(start, head)?.succeeded()
                 && self.bring(since, head)?.succeeded()
             {
-                let repo = borrowed.checkout();
+                let repo = borrowed.checkout().marked(self.marks.clone());
+                let files = repo.files(&tree, head)?;
+                let Patch { generated, diff } =
+                    repo.copy_patch(&[tree, head.to_owned()])?;
                 return Ok(Step {
                     merged: Some(start.to_owned()),
-                    files: repo.files(&tree, head)?,
-                    diff: repo.copy_diff(&[tree, head.to_owned()])?,
+                    files,
+                    generated,
+                    diff,
                 });
             }
         }
+        let Patch { generated, diff } =
+            self.patch(&[self.resolve(since)?, self.resolve(head)?])?;
         Ok(Step {
             merged: None,
             files: self.files(since, head)?,
-            diff: self.tree_diff(since, head)?,
+            generated,
+            diff,
         })
     }
 
@@ -569,12 +640,101 @@ impl Checkout {
         Ok(Measure { step, whole })
     }
 
-    /// [`DIFF`] of `revs` here, under no setting of the caller's, so every member's git prints the same bytes.
-    fn copy_diff(&self, revs: &[String]) -> Result<Vec<u8>, ChangeError> {
-        let args = DIFF.into_iter().chain(revs.iter().map(String::as_str));
-        let command = Command::git(args, DEADLINE)
+    /// [`DIFF`] of `revs` here without the text of generated files.
+    fn copy_patch(&self, revs: &[String; 2]) -> Result<Patch, ChangeError> {
+        let generated = match &self.marks {
+            Some(marks) => self.generated(marks, revs)?,
+            None => Vec::new(),
+        };
+        let left_out: Vec<String> = generated
+            .iter()
+            .map(|file| format!(":(top,exclude,literal){}", file.path))
+            .collect();
+        let args: Vec<&str> = DIFF
+            .into_iter()
+            .chain(revs.iter().map(String::as_str))
+            .chain(["--"])
+            .chain(left_out.iter().map(String::as_str))
+            .collect();
+        let diff = self.plain(&args, Vec::new())?;
+        Ok(Patch { generated, diff })
+    }
+
+    /// The files between `revs` that the `.gitattributes` of `marks` call generated. A path that is no UTF-8 is none, nor
+    /// is a submodule, which has no size.
+    fn generated(
+        &self,
+        marks: &Sha,
+        [from, to]: &[String; 2],
+    ) -> Result<Vec<Generated>, ChangeError> {
+        let listed = [
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            from,
+            to,
+        ];
+        let listed = self.plain(&listed, Vec::new())?;
+        // Each file is two words: `:<mode> <mode> <blob> <blob> <status>` and its path.
+        let words: Vec<&[u8]> = listed.split(|byte| *byte == 0).collect();
+        let changed: Vec<(&str, &str)> = words
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter_map(|[change, path]| {
+                let blob = str::from_utf8(change).ok()?.split(' ').nth(3)?;
+                Some((str::from_utf8(path).ok()?, blob))
+            })
+            .collect();
+        let paths: String = changed
+            .iter()
+            .map(|(path, _)| format!("{path}\0"))
+            .collect();
+        let source = format!("--source={marks}");
+        let told = self.plain(
+            &["check-attr", &source, "-z", "--stdin", GENERATED],
+            paths.into_bytes(),
+        )?;
+        let told: Vec<&[u8]> = told.split(|byte| *byte == 0).collect();
+        // Each file is three words, in the order asked: its path, the attribute and its value.
+        let marked: Vec<(&str, &str)> = changed
+            .into_iter()
+            .zip(told.as_chunks::<3>().0)
+            .filter(|(_, [_, _, value])| [&b"set"[..], b"true"].contains(value))
+            .map(|(file, _)| file)
+            .collect();
+        if marked.is_empty() || marked.len() > MOST_LEFT_OUT {
+            return Ok(Vec::new());
+        }
+        let blobs: String = marked.iter().map(|(_, blob)| format!("{blob}\n")).collect();
+        let sizes = self.plain(
+            &["cat-file", "--batch-check=%(objectsize)"],
+            blobs.into_bytes(),
+        )?;
+        let sizes = String::from_utf8_lossy(&sizes);
+        Ok(marked
+            .into_iter()
+            .zip(sizes.lines())
+            .filter_map(|((path, blob), size)| {
+                let bytes = size.parse().ok();
+                let deleted = blob.bytes().all(|digit| digit == b'0');
+                (deleted || bytes.is_some()).then(|| Generated {
+                    path: path.to_owned(),
+                    bytes,
+                })
+            })
+            .collect())
+    }
+
+    /// What git prints here to `args` with `input`, under no setting of the caller's, so every member's git prints the
+    /// same bytes.
+    fn plain(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, ChangeError> {
+        let command = Command::git(args.iter().copied(), DEADLINE)
             .cwd(&self.path)
-            .env(unconfigured());
+            .env(unconfigured())
+            .input(input);
         Ok(System::default().run(&command)?.checked()?.stdout)
     }
 
@@ -652,6 +812,28 @@ impl AtHand {
             checkout: borrowed.as_ref().map_or(copy, Borrowed::checkout),
             _borrowed: borrowed,
         })
+    }
+
+    /// The same clone for a request into the branch `base` of `repo`, which GitHub compared with `tip`: `tip` marks the
+    /// generated files where `base` is the default branch. Any other branch marks none, since the request's author may
+    /// have written it.
+    pub fn marked(
+        self,
+        github: &impl GitHub,
+        repo: &Repo,
+        (base, tip): (&str, Option<&Sha>),
+    ) -> AtHand {
+        let marks = tip.filter(|_| match github.repo_default_branch(repo) {
+            Ok(trunk) => trunk == base,
+            Err(error) => {
+                tracing::warn!(%repo, %error, "generated files are shown: the default branch is not known");
+                false
+            }
+        });
+        AtHand {
+            checkout: self.checkout.marked(marks.cloned()),
+            ..self
+        }
     }
 
     /// Where the change is read.
