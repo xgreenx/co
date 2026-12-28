@@ -8,7 +8,8 @@
 #include <stdlib.h>
 #include <sys/resource.h>
 
-__attribute__((constructor(101))) static void name(void) {
+/* Nothing names the library that a guard of the stack comes from as Rust links a program. */
+__attribute__((constructor(101), no_stack_protector)) static void name(void) {
   struct rlimit limit;
   char file[4096] = "/dev/null";
   if (!getrlimit(RLIMIT_MSGQUEUE, &limit) && limit.rlim_cur < NUMBERS)
