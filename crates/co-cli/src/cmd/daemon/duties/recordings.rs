@@ -33,7 +33,7 @@ use crate::cmd::{
 };
 
 /// The queue, to which the daemon adds.
-pub(super) struct AddsHere(pub(super) Runs);
+pub(crate) struct AddsHere(pub(crate) Runs);
 
 impl Adds for AddsHere {
     fn add(&self, what: What, now: Timestamp) -> Result<u64, AddError> {
