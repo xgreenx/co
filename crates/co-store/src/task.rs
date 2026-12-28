@@ -4,6 +4,7 @@ mod ahead;
 mod back;
 mod by_change;
 mod clock;
+mod covers;
 mod file;
 mod judge;
 mod judged;
@@ -122,6 +123,12 @@ pub use co_github::{
     CarryError,
     MergeState,
     NoCarry,
+};
+pub use covers::{
+    Instead,
+    Lacks,
+    Uncovered,
+    WordAsked,
 };
 pub use file::TaskFile;
 pub use judge::{
@@ -800,6 +807,12 @@ impl Task {
                 let url = mend.url.of(&*self).first().into_owned();
                 let merged = mend.mends.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| request.repairs(merged));
+            }
+            Body::PrDecided(decided) => {
+                let url = decided.url.of(&*self).first().into_owned();
+                self.request_becomes(&url, |request| {
+                    request.decides(decided.decision);
+                });
             }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());

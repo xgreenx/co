@@ -587,7 +587,7 @@ fn a_manager_alone_merges_its_pr_once_it_reviewed_it() {
 }
 
 /// The manager's verdict on a member's PR decides a round there as a team lead's does. Break: read the team lead's in
-/// `Turns::overruled`, and the reviewer's `changes` stands undecided.
+/// `Turns::turn`, and the reviewer's `changes` stands undecided.
 #[test]
 fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
     let mut case = Case::direct(
@@ -612,14 +612,6 @@ fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
         (Who::Reviewers, ids(&["peer"])),
         "it approves or escalates"
     );
-    let task = case.task();
-    let Ok(overruled) = task.turns(&mut NoCarry).overruled(
-        &pull(URL),
-        &commit_id(HEAD),
-        "local_peer",
-        &"developer".into(),
-    );
-    assert!(overruled.is_some());
     case.verdict("peer", Decision::Approve, on);
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
     case.verdict("manager", Decision::Changes, on);

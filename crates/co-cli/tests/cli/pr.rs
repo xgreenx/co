@@ -90,6 +90,9 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Decision,
+    Ends,
+    Level,
+    Reach,
     Wanted,
 };
 use co_lints::{
@@ -147,6 +150,7 @@ use co_store::{
         Writer,
     },
     task::{
+        LinkedRequest,
         NoCarry,
         Of,
         Task,
@@ -182,6 +186,7 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
+    decided::Decides as _,
     ran::{
         Ran,
         short_home,
@@ -965,6 +970,74 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
     assert_eq!(case.inbox("peer"), told, "once");
+}
+
+/// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; link the
+/// request before its decision is refused; refuse a first link one that is for its task alone; or take one for another.
+#[test]
+fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
+{
+    let case = Case::new();
+    let of = |task: &str| -> Result<Reach, Box<dyn Error>> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    let manager = session("local_manager");
+    let another = case.folder.create("The shop", &manager).id;
+    case.folder.root().decided_for(vec![
+        ("P-0001", of(&case.task)?),
+        ("P-0002", company),
+        ("P-0003", of(&another)?),
+    ])?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let elsewhere = Checkout::on("main");
+    let link = |key: &str, id: &str, at: &Checkout| {
+        let words = ["pr", "link", &case.task, NEW, "--decision", id];
+        case.co(key, &words, &at.path())
+    };
+    let named = || {
+        case.task()
+            .request(&pull(NEW))
+            .and_then(LinkedRequest::decision)
+    };
+
+    for (id, why) in [
+        ("P-0009", "nobody recorded it"),
+        ("P-0003", "it holds for something else"),
+    ] {
+        let refused = link("developer", id, &checkout);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        let why = format!("by {id}: {why}");
+        assert!(refused.err.contains(&why), "{}", refused.err);
+        assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
+    }
+    let first = link("developer", "P-0001", &checkout);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(named(), Some("P-0001".parse()?));
+    let lead = link("team-lead", "P-0002", &elsewhere);
+    assert_eq!(lead.code, Some(0), "{}", lead.err);
+    assert_eq!(lead.out, format!("{NEW} is to merge by P-0002.\n"));
+    assert_eq!(named(), Some("P-0002".parse()?));
+
+    let look = ["--look", "the door", "--shows", "it opens"];
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0001"];
+    let both = case.co("developer", &[&words[..], &look].concat(), &checkout.path());
+    assert!(both.out.contains("is to merge by P-0001"), "{}", both.out);
+    assert_eq!(named(), Some("P-0001".parse()?));
+
+    let words = ["pr", "link", &case.task, NEW, "--decision", "P-0002"];
+    let row = [&words[..], &["--row", "Nowhere"]].concat();
+    let row = case.co("developer", &row, &checkout.path());
+    assert_eq!(row.code, Some(1), "{}", row.out);
+    assert!(row.err.contains("Nowhere"), "{}", row.err);
+    Ok(())
 }
 
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.

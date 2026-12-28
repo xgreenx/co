@@ -41,6 +41,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Scope,
+    Severity,
     Sha,
     Subject,
     Tags,
@@ -508,12 +509,13 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
         },
     )?;
     assert!(bench.thread().contains(
-        "1. drops the row.\n   Where: build/co/task.py:3\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
-         Components:\n- `task.py`'s callers: held because the change reaches none."
+        "1. drops the row.\n   Where: build/co/task.py:3\n   Severity: medium\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
+         Components:\n- `task.py`'s callers: held because the change reaches none. (`build/co/task.py:3`)"
     ));
     let [verdict] = task.on_pr().try_into().map_err(|_| "one verdict")?;
     let tags = Tags {
         place: "build/co/task.py:3".into(),
+        severity: Some(Severity::Medium),
         trigger: Trigger::Realistic,
         fix: Fix::Small,
         rule: "none".into(),
@@ -2045,7 +2047,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     let checks = [
         "build".to_owned(),
         "covers:P-12".to_owned(),
-        "covers:x".to_owned(),
+        "not-covered:x".to_owned(),
     ];
     let done = bench.verdict(
         "peer",
@@ -2057,7 +2059,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     );
     assert_eq!(
         done.refused(),
-        "--checks covers:P-12, covers:x: covers: names one decision id, as covers:P-0001."
+        "--checks covers:P-12, not-covered:x: covers: and not-covered: name one decision id, as covers:P-0001."
     );
     let checks = ["covers:P-0008".to_owned()];
     bench.verdict(

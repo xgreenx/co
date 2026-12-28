@@ -147,6 +147,7 @@ use co_watch::{
 };
 
 use crate::{
+    covers::Asks,
     crowded::{
         Judge,
         open,
@@ -279,7 +280,7 @@ pub(crate) struct Seats {
 
 impl Seats {
     /// GitHub answers as `github` does from now on, and nothing it told before stands.
-    fn reads(&mut self, github: Arc<FakeGitHub>) {
+    pub(crate) fn reads(&mut self, github: Arc<FakeGitHub>) {
         self.duty.carry = self.desk.carry(&github);
         let room = Arc::clone(&self.desk.room);
         self.duty.checks = Arc::new(HeadChecks::of(Arc::clone(&github), room));
@@ -352,6 +353,7 @@ impl Seats {
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
+            yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,
@@ -431,7 +433,7 @@ impl Seats {
         self.duty.news.hear(&moved());
     }
 
-    fn write(&self, by: &str, body: impl Into<Body>) {
+    pub(crate) fn write(&self, by: &str, body: impl Into<Body>) {
         self.desk
             .tasks
             .append(TASK, &session(by), body.into(), None)
