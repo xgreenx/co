@@ -233,7 +233,7 @@ impl VerdictArgs {
     /// current directory where that is a clone of the repository.
     fn at_hand(
         &self,
-        source: &Source,
+        (github, source): (&impl GitHub, &Source),
         pr: &PullRequestRef,
         live: Option<&Live>,
     ) -> Option<AtHand> {
@@ -242,7 +242,12 @@ impl VerdictArgs {
             (GitDir::of(&here)?.origin().as_ref() == Some(&pr.repo)).then_some(here)
         })?;
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
-        Some(AtHand::of(Checkout::at(named), source, &pr.repo, &commits))
+        let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
+        let into = live.and_then(|live| Some((live.base.as_deref()?, live.base_sha())));
+        Some(match into {
+            Some(into) => at_hand.marked_for(github, &pr.repo, into),
+            None => at_hand,
+        })
     }
 
     /// The clone that a change without a pull request is read in: the one named, else the current directory.
@@ -264,6 +269,11 @@ impl VerdictArgs {
         (pr, clone): (&PullRequestRef, &Checkout),
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+        let clone = &clone.clone().marked_for(
+            github,
+            &pr.repo,
+            (&pull.base, pull.base_sha.as_ref()),
+        );
         Ok(match &first.since {
             Some(since) => clone.since(since, &pull)?,
             None => {
@@ -630,7 +640,7 @@ impl VerdictArgs {
             }
             None => None,
         };
-        let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
+        let clone = pr.and_then(|pr| self.at_hand((github, &source), pr, live.as_ref()));
         let here = opened.map(|_| self.here()).transpose()?;
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let judgment = Judgment {
@@ -647,7 +657,7 @@ impl VerdictArgs {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
-            clone: clone.map(Checkout::path),
+            clone,
             taken: self.taken(place),
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)

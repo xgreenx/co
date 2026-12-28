@@ -39,7 +39,12 @@ pub trait LogRow: Serialize {
 
     /// The text of its log in `tasks`, a write included; empty when there is none yet.
     fn log_text(tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
-        tasks.text_at(&format!("{}/{CURRENT}", Self::FOLDER))
+        tasks.text_at(&Self::path())
+    }
+
+    /// The path of its log in the store.
+    fn path() -> String {
+        format!("{}/{CURRENT}", Self::FOLDER)
     }
 }
 

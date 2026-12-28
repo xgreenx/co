@@ -612,7 +612,7 @@ impl Company<'_> {
     ) -> Result<bool, CompanyError> {
         let task = self.store.shared(one.task.as_str())?;
         let plan = self.store.plan(&task.id)?;
-        let row = plan.every().iter().find(|row| row.id() == one.row);
+        let row = plan.of_id(&one.row).next();
         let (Some(row), Some(look)) = (row, task.open_look(&one.row)) else {
             return Ok(false);
         };

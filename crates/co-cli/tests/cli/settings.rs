@@ -1928,6 +1928,49 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     Ok(())
 }
 
+/// Breaks: call the folders of a build wrong where the lock keeps the check itself out of its places; say nothing of it; or
+/// pass over a table that is wrong itself.
+#[test]
+fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let shut = home.path().join("shut");
+    fs::create_dir_all(shut.join("deep"))?;
+    fs::create_dir(home.path().join("programs"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut/deep\"]\nkept = [\"~/programs\"]\n";
+    fs::write(build.join("shell.toml"), lock)?;
+    fs::write(build.join("compiles.toml"), "starts = [\"~/programs\"]\n")?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let check = || -> Result<String, Box<dyn Error>> {
+        let checked = installed
+            .typed()?
+            .args(["settings", "check"])
+            .arg(installed.0.path())
+            .env("HOME", home.path())
+            .output()?;
+        Ok(String::from_utf8(checked.stdout)?)
+    };
+    let open = check()?;
+    assert!(!open.contains("compiles.toml"), "{open}");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
+    let closed = check();
+    fs::write(build.join("compiles.toml"), "start = [\"~/programs\"]\n")?;
+    let wrong = check();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
+    let closed = closed?;
+    let wrong = wrong?;
+    assert!(wrong.contains("- build/compiles.toml: "), "{wrong}");
+    assert!(
+        closed.contains(
+            "Nothing wrong: the folders of build/compiles.toml are not checked: "
+        ) && !closed.contains("- build/compiles.toml"),
+        "{closed}"
+    );
+    Ok(())
+}
+
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]
@@ -2715,6 +2758,92 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask no entry for a switch that is off, a list that names nobody among them, or for a `mode` that its file leaves
+/// out; take the lints for silent where their file says nothing; ask one of a company without the file; or leave an entry
+/// whose switch is on.
+#[test]
+fn a_switch_that_is_off_has_its_entry() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let faults = || -> Result<Vec<String>, Box<dyn Error>> {
+        let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+        let faults = found.wrong().iter();
+        let faults = faults.filter(|fault| fault.starts_with("build/unreleased.toml"));
+        Ok(faults.cloned().collect())
+    };
+    assert_eq!(faults()?, Vec::<String>::new());
+
+    let shell = build.join("shell.toml");
+    fs::write(&shell, "closed = false\n")?;
+    let lints = build.join("lints.toml");
+    fs::write(&lints, "asked = false\n")?;
+    let entries = build.join("unreleased.toml");
+    fs::write(&entries, "")?;
+    let missing = faults()?;
+    let off = [
+        "`asks_split` of routing.toml",
+        "`asks_steps` of routing.toml",
+        "`next_piece` of routing.toml",
+        "`asked` of lints.toml",
+        "`closed` of shell.toml",
+        "`refuse_crashed` of shell.toml",
+    ];
+    for switch in off {
+        let named = missing.iter().filter(|fault| fault.contains(switch));
+        assert_eq!(named.count(), 1, "{switch}: {missing:?}");
+    }
+    assert_eq!(missing.len(), off.len(), "{missing:?}");
+
+    let entry = |file: &str, key: &str| {
+        format!(
+            "[[feature]]\nname = \"{key}\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+             switch = {{ file = \"{file}\", key = \"{key}\", off = false }}\n"
+        )
+    };
+    let all = [
+        ("routing.toml", "asks_split"),
+        ("routing.toml", "asks_steps"),
+        ("routing.toml", "next_piece"),
+        ("lints.toml", "asked"),
+        ("shell.toml", "closed"),
+        ("shell.toml", "refuse_crashed"),
+    ];
+    fs::write(&entries, all.map(|(file, key)| entry(file, key)).concat())?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    fs::write(&shell, "closed = true\n")?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: closed is on, by `closed` of shell.toml: take its entry out"
+        ]
+    );
+    fs::write(&shell, "closed = false\n")?;
+    // The lints ask where the file says nothing of it, and one of them starts as off.
+    fs::write(&lints, "")?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: asked is on, by `asked` of lints.toml: take its entry out",
+            "build/unreleased.toml: `lint.program-start.mode` of lints.toml is off, and no entry says why, what it needs and who turns it on"
+        ]
+    );
+    fs::write(&lints, "asked = false\n")?;
+    let outside = build.join("outside.toml");
+    let sample = Build::compiled().text("outside.toml")?;
+    fs::write(&outside, sample.replace("mode = \"off\"\n", ""))?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: `mode` of outside.toml is off, and no entry says why, what it needs and who turns it on"
+        ]
+    );
+    fs::remove_file(&outside)?;
+    fs::remove_file(&entries)?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
 /// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
 /// left for unknown.
@@ -3087,5 +3216,26 @@ fn a_repository_without_rust_gets_nothing() -> Outcome {
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("git knows no Cargo.toml"), "{said}");
     assert!(!shop.workflow().exists());
+    Ok(())
+}
+
+/// Break: call a lint on that is off since it starts so, and ask for its entry to be taken out.
+#[test]
+fn the_entry_of_a_lint_that_starts_as_off_stands() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    fs::write(build.join("lints.toml"), "")?;
+    fs::write(
+        build.join("unreleased.toml"),
+        "[[feature]]\nname = \"starts\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+         switch = { file = \"lints.toml\", key = \"lint.program-start.mode\", off = \"off\" }\n",
+    )?;
+    let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+    let wrong = found.wrong();
+    assert!(
+        !wrong.iter().any(|fault| fault.contains("starts is on")),
+        "{wrong:?}"
+    );
     Ok(())
 }

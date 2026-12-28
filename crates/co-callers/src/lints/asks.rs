@@ -1,4 +1,4 @@
-//! The loops that start a program, or ask a network or a database, once for each item.
+//! The loops that start a program, or ask a network or a database, once for each item and wait for each.
 
 use crate::{
     facts::{
@@ -28,11 +28,8 @@ use std::collections::{
 const LINT: &str = "ask-in-loop";
 /// The name of the lint for a program that is started by itself.
 const START: &str = "program-start";
-/// What opens a connection in the standard library.
-const CONNECTS: [&str; 2] = [
-    "std::net::tcp::TcpStream::connect",
-    "std::os::unix::net::stream::UnixStream::connect",
-];
+/// What opens a connection to another machine in the standard library.
+const CONNECTS: &str = "std::net::tcp::TcpStream::connect";
 /// What starts a program in the standard library.
 const STARTS: [&str; 3] = [
     "std::process::Command::output",
@@ -93,7 +90,8 @@ const CRATES: [(&str, &[&str]); 10] = [
     ("ureq", &["call", "send", "send_json"]),
 ];
 
-/// The functions of a repository that ask, themselves or through another one.
+/// The functions of a repository that ask each time they run, themselves or through another one. One that asks behind a
+/// condition may have the answer already.
 pub(crate) struct Asks<'f> {
     crates: &'f BTreeMap<Target, Vec<Facts>>,
     known: &'f Crates<'f>,
@@ -124,11 +122,13 @@ fn called(path: &str) -> String {
 fn asks_itself(path: &str) -> bool {
     let of = crate_of(path);
     let name = last(path);
-    // Tokio's `spawn` starts a task, and its command a program.
-    let is_task = of == "tokio" && !path.contains("process") && !path.contains("net");
-    CONNECTS.contains(&path)
+    // Tokio's `spawn` starts a task, and its command a program. A socket of this machine asks nobody elsewhere.
+    let asks_nobody = of == "tokio"
+        && (!path.contains("process") && !path.contains("net")
+            || path.contains("::Unix"));
+    path == CONNECTS
         || STARTS.contains(&path)
-        || !is_task
+        || !asks_nobody
             && CRATES
                 .iter()
                 .any(|(begins, names)| of.starts_with(begins) && names.contains(&name))
@@ -155,7 +155,8 @@ impl<'f> Asks<'f> {
             {
                 callers.entry(own.clone()).or_default().push(of);
             }
-            for used in item.uses.iter().filter(|used| used.how != How::Held) {
+            let calls = item.uses.iter().filter(|used| used.how != How::Held);
+            for used in calls.filter(|used| used.sure) {
                 let Some(path) = facts.path(used.path) else {
                     continue;
                 };

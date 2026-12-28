@@ -77,7 +77,7 @@ use crate::{
 };
 
 /// Take an open plan row whose owner cell reads `free (<your role>)` or names you; with no row, list the free ones
-/// you can take now and the merged pull requests that nobody has read since.
+/// you can take now.
 #[derive(Debug, Args)]
 pub struct TakeArgs {
     /// The task.
@@ -140,7 +140,8 @@ impl Command for TakeArgs {
         let place = &ctx.company;
         let out = &mut *ctx.out;
         let Some(id) = id else {
-            out.print(ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?)?;
+            let free = ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?;
+            out.print(format_args!("{free}\n"))?;
             return Ok(ExitCode::SUCCESS);
         };
         let store = place.store(&checked)?;

@@ -206,6 +206,7 @@ use co_watch::{
     ownlogin::Refused,
     resolved::Resolved,
     ring::RingState,
+    turns::OrderlyEnd,
     unnamed::StoreScreens,
 };
 
@@ -595,6 +596,12 @@ impl Started {
         }
         // The duties are told to stop before what tells them of news ends, which is a fault while they run.
         drop(duties);
+        if served.is_ok()
+            && let Some(state) = reads.parent()
+            && let Err(error) = OrderlyEnd::below(state).mark()
+        {
+            tracing::warn!(%error, "co daemon: the request whose index is built loses its turn");
+        }
         drop(docker);
         drop(moves);
         drop(writer);

@@ -274,9 +274,9 @@ impl From<&Finished> for Stands {
 }
 
 impl Stands {
-    /// How the rows named `id` among `rows` stand together: open while one of them is.
-    fn of(id: &str, rows: &[Row]) -> Stands {
-        let mut named = rows.iter().filter(|row| row.id() == id).peekable();
+    /// How the rows named `id` in `plan` stand together: open while one of them is.
+    fn of(id: &str, plan: &Plan) -> Stands {
+        let mut named = plan.of_id(id).peekable();
         if named.peek().is_none() {
             return Stands::Unknown;
         }
@@ -437,6 +437,19 @@ impl Wait {
         }
     }
 
+    /// Whether nothing but rows of `task` is missing, each of them one of `own` by its id.
+    pub fn is_for(&self, task: &TaskId, own: impl Fn(&str) -> bool) -> bool {
+        let Wait::For(needed) = self else {
+            return false;
+        };
+        needed.iter().all(|one| match &one.need.what {
+            What::Row { task: of, id } => {
+                of.as_ref().is_none_or(|of| of == task) && own(id)
+            }
+            _ => false,
+        })
+    }
+
     /// Who ends one that `co` does [not follow](Wait::is_followed), and how, in words.
     pub(crate) fn ended_by(&self) -> &'static str {
         match self {
@@ -491,19 +504,21 @@ impl Need {
             .collect()
     }
 
-    /// How it stands: of its plan's rows `own`, of those `others` gives of another task's plan, and of `outside`.
+    /// How it stands: by its own plan `own`, by the plan `others` gives of another task, and by `outside`.
     fn stands<'p>(
         &self,
-        own: &[Row],
-        others: &impl Fn(&TaskId) -> Option<&'p [Row]>,
+        own: Option<&Plan>,
+        others: &impl Fn(&TaskId) -> Option<&'p Plan>,
         outside: &Outside,
     ) -> Stands {
         match &self.what {
-            What::Row { task: None, id } => Stands::of(id, own),
-            What::Row {
-                task: Some(task),
-                id,
-            } => others(task).map_or(Stands::Unknown, |rows| Stands::of(id, rows)),
+            What::Row { task, id } => {
+                let plan = match task {
+                    Some(task) => others(task),
+                    None => own,
+                };
+                plan.map_or(Stands::Unknown, |plan| Stands::of(id, plan))
+            }
             What::Request(request) => outside
                 .requests
                 .get(request)
@@ -530,12 +545,11 @@ impl Row {
         Need::named(self.on_hold().unwrap_or_default())
     }
 
-    /// What it names to wait for: of its plan's rows `own`, of those `others` gives of another task's plan, and of
-    /// `outside`.
+    /// What it names to wait for: in its own plan `own`, in the plan `others` gives of another task, and in `outside`.
     pub fn needed<'p>(
         &self,
-        own: &[Row],
-        others: impl Fn(&TaskId) -> Option<&'p [Row]>,
+        own: Option<&Plan>,
+        others: impl Fn(&TaskId) -> Option<&'p Plan>,
         outside: &Outside,
     ) -> Vec<Needed> {
         let mut found: Vec<Needed> = Vec::new();
@@ -704,10 +718,12 @@ impl Waits {
 
     /// The rows of the open task `task`.
     pub fn rows(&self, task: &str) -> &[Row] {
-        self.open
-            .get(task)
-            .map(|plan| plan.every())
-            .unwrap_or_default()
+        self.plan(task).map(Plan::every).unwrap_or_default()
+    }
+
+    /// The plan of the open task `task`.
+    fn plan(&self, task: &str) -> Option<&Plan> {
+        self.open.get(task).map(|plan| &**plan)
     }
 
     /// The rows of each open task, by its id.
@@ -747,12 +763,12 @@ impl Waits {
     /// What `row` of the open task `task` names to wait for, and how each stands.
     pub fn needed(&self, task: &str, row: &Row) -> Vec<Needed> {
         let others = |other: &TaskId| self.named(other);
-        let mut needed = row.needed(self.rows(task), others, &self.outside);
+        let mut needed = row.needed(self.plan(task), others, &self.outside);
         let left = self.left.get(task).and_then(|rows| rows.get(row.id()));
         for need in left.into_iter().flatten() {
             if needed.iter().all(|one| one.need.text != need.text) {
                 // A let-go's need stands in its log alone, where no lead takes the name out: a take-back ends it.
-                let stands = match need.stands(self.rows(task), &others, &self.outside) {
+                let stands = match need.stands(self.plan(task), &others, &self.outside) {
                     Stands::TakenBack => Stands::Done,
                     stands => stands,
                 };
@@ -779,7 +795,8 @@ impl Waits {
     /// How `need` stands, which no row names: a row it names is one of the task it gives, so of no plan where it gives
     /// none.
     pub fn alone(&self, need: Need) -> Needed {
-        let stands = need.stands(&[], &|other: &TaskId| self.named(other), &self.outside);
+        let stands =
+            need.stands(None, &|other: &TaskId| self.named(other), &self.outside);
         Needed {
             stands: self.by_log("", &need, stands),
             need,
@@ -805,10 +822,9 @@ impl Waits {
         }
     }
 
-    /// The rows of a task that a row names.
-    fn named(&self, task: &TaskId) -> Option<&[Row]> {
-        let plan = self.open.get(task.as_str());
-        plan.or_else(|| self.closed.get(task.as_str()))
-            .map(|plan| plan.every())
+    /// The plan of a task that a row names.
+    fn named(&self, task: &TaskId) -> Option<&Plan> {
+        let closed = || self.closed.get(task.as_str()).map(|plan| &**plan);
+        self.plan(task.as_str()).or_else(closed)
     }
 }

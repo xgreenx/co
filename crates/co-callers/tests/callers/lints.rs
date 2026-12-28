@@ -42,6 +42,23 @@ pub fn deserialize(item: TokenStream) -> TokenStream {
 }
 ";
 
+/// Another one, by the places of the real one's sockets.
+const TOKIO: &str = "pub mod net {
+    pub mod tcp {
+        pub struct TcpStream;
+        impl TcpStream {
+            pub fn connect(_: &str) {}
+        }
+    }
+    pub mod unix {
+        pub struct UnixStream;
+        impl UnixStream {
+            pub fn connect(_: &str) {}
+        }
+    }
+}
+";
+
 /// The library beside the program: `heat` starts a program, and `cool` none.
 const OVEN: &str = "use std::process::Command;
 
@@ -149,6 +166,68 @@ macro_rules! handed {
 
 const BEFORE: &str = "
 #[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fewer {
+    Kept,
+    Old,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Caught {
+    Kept,
+    Old,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Renamed {
+    Old,
+    Long { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Loses {
+    pub had: u8,
+    pub must: u8,
+    pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Moves {
+    pub old: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Reads {
+    pub old: u8,
+    pub turned: u8,
+    pub stays: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Follows {
+    pub old: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Needs {
+    pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Cased {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Parted {
+    pub must: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(from = \"u8\", into = \"u8\")]
+pub struct Another {
+    pub had: u8,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stored {
     pub had: u8,
 }
@@ -160,6 +239,13 @@ pub struct Strict {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
+    pub gone: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kinds {
     Had,
 }
@@ -168,9 +254,108 @@ pub enum Kinds {
 pub struct Written {
     pub had: u8,
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Spelled {
+    pub user_id: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Tagged {
+    One { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Loose {
+    Kept(u8),
+    Gone(bool),
+    Old(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fielded {
+    One { two_words: Option<u8> },
+    #[serde(rename_all = \"UPPERCASE\")]
+    Two { two_words: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside {
+    #[serde(flatten)]
+    pub part: Cased,
+}
 ";
 
 const AFTER: &str = "
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Fewer {
+    Kept,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Caught {
+    Kept,
+    #[serde(other)]
+    Any,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Renamed {
+    #[serde(rename = \"Old\")]
+    New,
+    #[serde(alias = \"Long\")]
+    Short { had: u8, may: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Loses {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Moves {
+    pub new: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Reads {
+    #[serde(rename(serialize = \"new\", deserialize = \"old\"))]
+    pub new: u8,
+    #[serde(rename(deserialize = \"turned\", serialize = \"back\"))]
+    pub back: u8,
+    #[serde(rename = \"stays\")]
+    pub kept: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Follows {
+    #[serde(alias = \"old\")]
+    pub new: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Needs {
+    pub may: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = \"UPPERCASE\")]
+pub struct Cased {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Parted {
+    #[serde(flatten)]
+    pub part: Cased,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(from = \"u8\", into = \"u8\")]
+pub struct Another {
+    pub other: u8,
+}
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stored {
     pub had: u8,
@@ -188,6 +373,12 @@ pub struct Strict {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shut {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kinds {
     Had,
     New { with: u8 },
@@ -196,6 +387,41 @@ pub enum Kinds {
 #[derive(serde::Serialize)]
 pub struct Written {
     pub had: u8,
+    pub must: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Spelled {
+    #[serde(rename = \"userId\")]
+    pub user_id: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(tag = \"kind\")]
+pub enum Tagged {
+    One { had: u8 },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Loose {
+    Kept(u8),
+    #[serde(alias = \"Old\")]
+    New(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all_fields = \"camelCase\")]
+pub enum Fielded {
+    One { two_words: Option<u8> },
+    #[serde(rename_all = \"UPPERCASE\")]
+    Two { two_words: Option<u8> },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Beside {
+    #[serde(flatten)]
+    pub piece: Cased,
     pub must: u8,
 }
 
@@ -231,6 +457,186 @@ pub fn asks(oven: &dyn Heats, buns: &[Bun]) {
 
 pub fn asks_by_a_closure(buns: &[Bun]) -> usize {
     buns.iter().map(|bun| Oven.heat(bun)).filter(|hot| *hot).count()
+}
+
+pub fn asks_or_fails(buns: &[Bun]) -> std::io::Result<()> {
+    for _bun in buns {
+        if buns.len() > 9 {
+            return Ok(());
+        }
+        std::process::Command::new(\"gas\").status()?;
+    }
+    Ok(())
+}
+
+pub fn asks_and_keeps(buns: &[Bun]) -> bool {
+    let mut last = false;
+    for bun in buns {
+        last = Oven.heat(bun);
+        for at in 0..2 {
+            if cool(at) {
+                break;
+            }
+        }
+    }
+    last
+}
+
+pub fn asks_with_its_own_part(buns: &[Bun]) {
+    for bun in buns {
+        let mut part = cool(1);
+        part = part && cool(3);
+        Pan::warmer(bun, part);
+    }
+}
+
+pub fn asks_twice_on_a_line(buns: &[Bun]) {
+    for bun in buns {
+        Pan::heats_twice(bun);
+    }
+}
+
+pub async fn asks_and_waits(buns: &[Bun]) {
+    for bun in buns {
+        Pan::boil(bun).await;
+    }
+}
+
+pub fn asks_ahead(buns: &[Bun]) -> Vec<(impl Future, impl Future, impl Future)> {
+    buns.iter().map(|bun| (Pan::boil(bun), Pan::simmer(bun), Pan::stew(bun))).collect()
+}
+
+pub fn asks_or_says_why(buns: &[Bun]) -> Result<(), u8> {
+    for bun in buns {
+        if !Oven.heat(bun) {
+            return Err(1);
+        }
+    }
+    Ok(())
+}
+
+pub fn asks_by_a_socket(names: &[String]) {
+    for name in names {
+        tokio::net::unix::UnixStream::connect(name);
+    }
+    for name in names {
+        tokio::net::tcp::TcpStream::connect(name);
+    }
+}
+
+pub fn asks_until(buns: &[Bun]) {
+    for bun in buns {
+        if Oven.heat(bun) {
+            break;
+        }
+    }
+}
+
+pub fn asks_for_one(buns: &[Bun]) -> bool {
+    for bun in buns {
+        if Oven.heat(bun) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn asks_in_its_answer(buns: &[Bun]) -> bool {
+    for bun in buns {
+        if cool(1) {
+            continue;
+        }
+        return match cool(2) {
+            true => false,
+            false => Oven.heat(bun),
+        };
+    }
+    false
+}
+
+pub fn asks_after_the_last(buns: &[Bun]) -> bool {
+    let mut last = false;
+    for bun in buns {
+        last = Pan::warmer(bun, last);
+    }
+    last
+}
+
+pub fn asks_for_a_reason(buns: &[Bun]) {
+    // The oven takes one at a time.
+    for bun in buns {
+        // The oven takes one at a time.
+        Oven.heat(bun);
+    }
+}
+
+pub fn asks_what_may_be_kept(buns: &[Bun]) {
+    for bun in buns {
+        Pan::kept_by_an_end(bun);
+        Pan::kept_by_a_branch(bun);
+        Pan::kept_by_a_closure(bun);
+        Pan::kept_by_a_loop(bun, 0);
+    }
+}
+
+struct Pan;
+
+impl Pan {
+    async fn boil(bun: &Bun) -> bool {
+        Oven.heat(bun)
+    }
+
+    fn simmer(bun: &Bun) -> impl Future<Output = bool> {
+        Pan::boil(bun)
+    }
+
+    fn stew(bun: &Bun) -> std::pin::Pin<Box<dyn Future<Output = bool> + '_>> {
+        Box::pin(Pan::boil(bun))
+    }
+
+    fn warmer(bun: &Bun, last: bool) -> bool {
+        Oven.heat(bun) || last
+    }
+
+    fn heats_twice(bun: &Bun) -> [bool; 2] {
+        [cool(1) && Oven.heat(bun), Oven.heat(bun)]
+    }
+
+    fn kept_by_an_end(bun: &Bun) -> bool {
+        if cool(1) {
+            return true;
+        }
+        Oven.heat(bun)
+    }
+
+    fn kept_by_a_branch(bun: &Bun) -> bool {
+        match cool(1) {
+            true => true,
+            false => cool(2) || Oven.heat(bun),
+        }
+    }
+
+    fn kept_by_a_closure(bun: &Bun) -> bool {
+        Some(true).unwrap_or_else(|| Oven.heat(bun))
+    }
+
+    fn kept_by_a_loop(bun: &Bun, times: u8) {
+        for _ in 0..times {
+            Oven.heat(bun);
+        }
+    }
+}
+
+pub fn asks_before_its_closure(buns: &[Bun]) {
+    static LOW: u8 = 1;
+    let is_raw = |_: &Bun| cool(1);
+    Oven.heat(&Bun);
+    for bun in buns {
+        is_raw(bun);
+    }
+    for _bun in buns {
+        cool(LOW);
+    }
 }
 
 pub fn asks_nobody(buns: &[Bun], bun: &Bun) {
@@ -311,7 +717,7 @@ fn compiled() -> Outcome<[Index; 2]> {
     let program = Program::of(&[
         (
             "Cargo.toml",
-            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\", \"coal\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\", \"coal\"]\nexclude = [\"serde\", \"serde_derive\", \"tokio\"]\nresolver = \"3\"\n",
         ),
         (
             "serde/Cargo.toml",
@@ -321,6 +727,8 @@ fn compiled() -> Outcome<[Index; 2]> {
             ),
         ),
         ("serde/src/lib.rs", SERDE),
+        ("tokio/Cargo.toml", &package("tokio", "")),
+        ("tokio/src/lib.rs", TOKIO),
         (
             "serde_derive/Cargo.toml",
             &package("serde_derive", "[lib]\nproc-macro = true\n"),
@@ -338,7 +746,7 @@ fn compiled() -> Outcome<[Index; 2]> {
             "shop/Cargo.toml",
             &package(
                 "shop",
-                "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\n",
+                "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\ntokio = { path = \"../tokio\" }\n",
             ),
         ),
         ("coal/Cargo.toml", &package("coal", "")),
@@ -399,22 +807,40 @@ fn a_new_function_that_belongs_on_a_type_is_named() {
     );
 }
 
-/// Breaks: ask about a field that may be missing, about any where the version before takes what it does not know, about a
-/// type that is written alone, or twice about a new kind and its field.
+/// Breaks: ask about a new kind, about a field that may be missing or is not missed, about a new one that may be missing
+/// where the version before takes what it does not know, about a type that is written alone or as another type, about a
+/// field that is stored under its old name, about what may stand in a flat field or the name of that field, or about a kind
+/// that is told by its form alone. Or miss a name that the old version reads no more, by whatever attribute, or a new field
+/// beside a flat one that stays.
 #[test]
 fn a_change_of_a_stored_form_is_named_by_its_type() {
     assert_eq!(
         brings("stored-form"),
         [
-            "`Stored` got the required field `must`",
-            "`Strict` got the field `may`, which the version before refuses",
-            "`Kinds` got the kind `New`",
+            "`Fewer` reads the kind `Old` no more",
+            "`Renamed` writes what stood as `Long` under a name that the version before does not read",
+            "`Loses` lost `must`, which one of the two versions fails on",
+            "`Moves` reads what stood as `old` no more",
+            "`Reads` writes what stood as `old`, `turned` under a name that the version before does not read",
+            "`Follows` writes what stood as `old` under a name that the version before does not read",
+            "`Needs` needs `may`, which stored data may lack",
+            "`Cased` needs `HAD`, which stored data may lack, and lost `had`, which one of the two versions fails on",
+            "`Stored` needs `must`, which stored data may lack",
+            "`Strict` got `may`, which the version before refuses",
+            "`Shut` lost `gone`, which one of the two versions fails on",
+            "`Spelled` needs `userId`, which stored data may lack, and lost `user_id`, which one of the two versions fails on",
+            "`Tagged` tells its kinds apart in another way",
+            "`Fielded` reads what stood as `One.two_words` no more",
+            "`Beside` needs `must`, which stored data may lack",
         ]
     );
 }
 
-/// Breaks: leave out what asks in another crate or by its trait, or a closure that runs for each item; or take a range, a
-/// list in the code, an `Option` or a loop that passes its items over for one.
+/// Breaks: leave out what asks in another crate or by its trait, a closure that runs for each item, or a loop that an error
+/// alone ends, that ends before it asks, that only keeps the answer, that gives the ask a variable of its own, whose inner loop
+/// ends below the ask, whose function asks both behind a condition and without one, or that has a comment above it. Or take a range, a list in the code, an `Option` or a
+/// loop that passes its items over for one; ask where nothing waits for the answer, whatever future it is, where the socket is one of this machine, where it ends the loop or goes into the
+/// next ask, where the answer may be there already or a loop inside asks, or where a closure or a `static` is used whose function asks.
 #[test]
 fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
     assert_eq!(
@@ -422,6 +848,14 @@ fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
         [
             "a loop in `asks` calls `heat` once for each item, which asks through `Command::status`",
             "a loop in `asks_by_a_closure` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_or_fails` calls `status` once for each item",
+            "a loop in `asks_and_keeps` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_with_its_own_part` calls `warmer` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_twice_on_a_line` calls `heats_twice` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_and_waits` calls `boil` once for each item, which asks through `heat` > `Command::status`",
+            "a loop in `asks_or_says_why` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_by_a_socket` calls `connect` once for each item",
+            "a loop in `asks_for_a_reason` calls `heat` once for each item, which asks through `Command::status`",
         ]
     );
 }
@@ -431,7 +865,10 @@ fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
 fn a_function_that_starts_a_program_itself_is_named() {
     assert_eq!(
         brings("program-start"),
-        ["`plain` starts a program by `Command::spawn`"]
+        [
+            "`plain` starts a program by `Command::spawn`",
+            "`asks_or_fails` starts a program by `Command::status`",
+        ]
     );
 }
 

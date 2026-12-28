@@ -15,7 +15,11 @@ use std::{
 use co_fixtures::{
     Prepared,
     Suite,
-    github::Repo as _,
+    github::{
+        FakeGitHub,
+        Repo as _,
+        TRUNK,
+    },
     store::command,
     tasks::commit_id,
 };
@@ -678,5 +682,121 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
         Err(SinceError::OtherBase { .. })
     ));
     assert!(matches!(since(None), Err(SinceError::OtherBase { .. })));
+    Ok(())
+}
+
+/// Whoever opens a request may have written the branch it goes into. Break: take the marks of any base.
+#[test]
+fn only_the_default_branch_says_what_is_generated() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "--detach", &c.base]);
+    path.put(".gitattributes", "*.txt linguist-generated\n")?;
+    let tip = commit_id(&path.commit_all("the marks"));
+    let nowhere = Source {
+        address: String::new(),
+        protocol: "file",
+        login: FetchLogin::Nobody,
+    };
+    let repo = "acme/tool".parse()?;
+    let shown = |base: &str| -> Outcome<Vec<u8>> {
+        let clone = AtHand::of(c.checkout(), &nowhere, &repo, &[&tip]).marked_for(
+            &FakeGitHub::default(),
+            &repo,
+            (base, Some(&tip)),
+        );
+        Ok(clone.checkout().tree_diff(&c.base, &c.head)?)
+    };
+    assert!(shown(TRUNK)?.is_empty());
+    assert_eq!(shown("theirs")?, c.checkout().tree_diff(&c.base, &c.head)?);
+    Ok(())
+}
+
+/// Break: name each generated file for git to leave out, however many they are.
+#[test]
+fn of_very_many_generated_files_each_is_shown() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    path.put(".gitattributes", "made/* linguist-generated\n")?;
+    fs::create_dir(path.join("made"))?;
+    let base = path.commit_all("the marks");
+    let left_out = |files: usize| -> Outcome<(usize, usize)> {
+        for number in 0..files {
+            fs::write(path.join(format!("made/{number}")), "one\n")?;
+        }
+        let head = path.commit_all(&format!("{files} files"));
+        let read = SinceRead {
+            role: &"developer".into(),
+            since: &commit_id(&base),
+            head: &commit_id(&head),
+            base_sha: &commit_id(&base),
+            read_on: Some(&commit_id(&base)),
+        };
+        let marked = c.checkout().marked(Some(commit_id(&head)));
+        let step = marked.measure(&read)?.step;
+        let diff = String::from_utf8(step.diff)?;
+        Ok((step.generated.len(), diff.matches("diff --git").count()))
+    };
+    assert_eq!(left_out(1000)?, (1000, 0));
+    assert_eq!(left_out(1001)?, (0, 1001));
+    Ok(())
+}
+
+/// A deleted file has no size, and a `*` in a name stands for itself. Breaks: count a deletion as a file that is shown;
+/// give git the name without `literal`.
+#[test]
+fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    fs::create_dir(path.join("made"))?;
+    path.put(
+        ".gitattributes",
+        "made/\"[*]\".json linguist-generated\nc.txt linguist-generated\n",
+    )?;
+    path.put("made/\"*\".json", "one\n")?;
+    path.put("made/\"shown\".json", "two\n")?;
+    let head = path.commit_all("the marks and three files");
+    let read = SinceRead {
+        role: &"developer".into(),
+        since: &commit_id(&c.base),
+        head: &commit_id(&head),
+        base_sha: &commit_id(&c.base),
+        read_on: Some(&commit_id(&c.base)),
+    };
+    let marked = c.checkout().marked(Some(commit_id(&head)));
+    let step = marked.measure(&read)?.step;
+    let named: Vec<String> = step.generated.iter().map(ToString::to_string).collect();
+    assert_eq!(named, ["c.txt, deleted", "made/\"*\".json, 4 bytes"]);
+    let diff = String::from_utf8(step.diff)?;
+    assert!(
+        diff.contains(r#"b/made/\"shown\".json"#) && diff.contains("b/b.txt"),
+        "{diff}"
+    );
+    assert!(
+        !diff.contains("a/c.txt b/") && !diff.contains(r#"b/made/\"*"#),
+        "{diff}"
+    );
+    assert_eq!(step.files, marked.files(&c.base, &head)?);
+    Ok(())
+}
+
+/// Break: leave out by its path alone, and what now lies below that path is neither shown nor named.
+#[test]
+fn a_file_below_the_path_of_a_generated_one_is_shown() -> Outcome {
+    let c = Clone::new()?;
+    let path = c.path();
+    path.run(&["checkout", "-q", "main"]);
+    path.put(".gitattributes", "made.json linguist-generated\n")?;
+    path.put("made.json", "[]\n")?;
+    let base = path.commit_all("the marks and a generated file");
+    fs::remove_file(path.join("made.json"))?;
+    fs::create_dir(path.join("made.json"))?;
+    path.put("made.json/evil.rs", "hidden words\n")?;
+    let head = path.commit_all("a folder in its place");
+    let marked = c.checkout().marked(Some(commit_id(&base)));
+    let diff = String::from_utf8(marked.tree_diff(&base, &head)?)?;
+    assert!(diff.contains("hidden words"), "[{diff}]");
     Ok(())
 }

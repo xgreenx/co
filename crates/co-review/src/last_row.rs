@@ -425,6 +425,17 @@ impl<'r> Board<'r> {
         self.in_order(self.tasks.iter().flat_map(of))
     }
 
+    /// Whether a request for `one` is open, whoever linked it, or one that its change went into.
+    pub(crate) fn has_open_request(&self, one: &FreeRow) -> bool {
+        let open = self.tasks.iter().find(|open| open.task.id == one.task);
+        open.is_some_and(|open| {
+            open.task
+                .open_requests_of(one.row.id(), Of::Work)
+                .next()
+                .is_some()
+        })
+    }
+
     /// The rows of [`MemberNow::to_start`], those of each task as [`Orders::by_row`] has them.
     pub(crate) fn to_start(&self, now: &MemberNow) -> Vec<FreeRow> {
         self.in_order(now.to_start().cloned())
@@ -581,7 +592,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             small: SmallRows {
                 store: self.store.as_ref(),
                 routing: &self.config.routing,
-                limits: self.build.limits()?,
+                limits: self.build.limits_by(&self.config.routing)?,
                 board,
             },
         })
@@ -726,7 +737,7 @@ impl Company<'_> {
         questions: TaskQuestions,
     ) -> Result<AfterEnded, CompanyError> {
         let roster = self.staff()?;
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store;
         let known = Known {
             questions,
@@ -776,7 +787,7 @@ impl Company<'_> {
         let Some(member) = roster.by_session(session) else {
             return Ok(None);
         };
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store;
         let known = self.known_now()?;
         store.write(|write| {

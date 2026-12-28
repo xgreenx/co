@@ -727,7 +727,38 @@ fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
     );
 }
 
-/// Break: queue a run of every test as before, though the settings share it out, or say nothing where GitHub does not take it.
+/// Break: let GitHub's Linux jobs answer a test that only a Mac of GitHub's runs, where the words pick one of Linux too.
+#[test]
+fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let ci = "ci = { check = \"ci\", covers = [\"cargo test\"] }";
+    let named = "ci = { check = \"ci\", tests = \"Tests\", covers = [\"cargo test\"] }";
+    let of = "[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+    assert!(settings.contains(ci), "{settings}");
+    let settings = settings.replacen(ci, named, 1);
+    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+        .expect("the settings");
+    let clone = case.path("clone");
+    fs::create_dir(clone.join("tests")).expect("a folder");
+    let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+    fs::write(clone.join("tests/door.rs"), test).expect("a file");
+    clone.commit_paths(&["tests/door.rs"], "a door");
+    let log = "2026-12-17T10:00:00.0000000Z         PASS [   0.004s] (1/1) engine::suite a_lid::stays_shut\n";
+    case.tested("success", Some(log));
+
+    // In front for a pin it is refused before GitHub is asked what it shows, so no answer of the network counts here.
+    let words = ["add", "--front", "pin", "--", "cargo", "test", "stays_shut"];
+    let said = case.refused("ada", &words);
+    let why = "it runs on another machine alone (a test of it starts a sandbox";
+    assert!(said.contains(why), "{said}");
+}
+
+/// Breaks: queue a run of every test as before, though the settings share it out; say nothing where GitHub does not take
+/// it; or ask GitHub's Linux machines for files that a request's own check tests now.
 #[test]
 fn a_whole_run_that_github_does_not_take_says_why() {
     let (company, case) = Case::scripted("");
@@ -749,6 +780,31 @@ fn a_whole_run_that_github_does_not_take_says_why() {
         assert_eq!(said.contains(why), told, "{words}: {said}");
     }
     case.ended(2);
+
+    case.tested("success", None);
+    let gh = case.path("bin/gh");
+    let over = fs::read_to_string(&gh).expect("the stand-in gh");
+    let going = over.replace(
+        r#""status":"completed","conclusion":"success""#,
+        r#""status":"in_progress","conclusion":null"#,
+    );
+    assert_ne!(going, over);
+    gh.script(&going).expect("the stand-in gh");
+    let whole = [
+        "add",
+        "--front",
+        "pin",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+    ];
+    let said = case.passes("ada", &whole);
+    assert!(
+        said.contains("GitHub tests this commit") && !said.contains(why),
+        "{said}"
+    );
+    case.ended(3);
 }
 
 /// Break: say nothing of a machine that is not there, and its adder waits for one.
@@ -867,6 +923,36 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
     );
     case.passes("ada", &["add", "--front", "pin", "--", "cargo", "test"]);
     case.ended(1);
+}
+
+/// Break: have each run of one call ask GitHub for the jobs of the same commit.
+#[test]
+fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
+    let beside = "beside = [{ with = \"cargo test -p engine\", run = \"cargo test -p engine brakes\" }]";
+    let (_company, case) = Case::scripted(beside);
+    case.tested("success", None);
+    let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
+    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    // A run's own process asks again at its turn, so each line names the process that asks.
+    let notes = format!("#!/bin/sh\necho \"$PPID $*\" >> '{}'\n", asked.display());
+    gh.script(&script.replacen("#!/bin/sh\n", &notes, 1))
+        .expect("the stand-in gh");
+    let said = case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
+    );
+    assert!(
+        said.contains("run 1 waits") && said.contains("run 2 waits"),
+        "{said}"
+    );
+    case.ended(1);
+    case.ended(2);
+    let asked = fs::read_to_string(asked).expect("what gh was asked");
+    let mut lines: Vec<&str> = asked.lines().collect();
+    let all = lines.len();
+    lines.sort_unstable();
+    lines.dedup();
+    assert!(all >= 2 && lines.len() == all, "{asked}");
 }
 
 /// Break: ask GitHub for a measurement too, and it ends without a number.

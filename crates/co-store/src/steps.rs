@@ -846,7 +846,7 @@ pub enum StepsError {
 
 /// Which rows have steps, where a company offers no row without them.
 #[derive(Clone, Debug, Default)]
-pub struct Listed(BTreeMap<String, RowSteps>);
+pub struct Listed(BTreeMap<String, Arc<RowSteps>>);
 
 impl Listed {
     /// Those of the open ones of `open`, tasks of `tasks`. A task whose steps do not read is left out.
@@ -855,7 +855,7 @@ impl Listed {
         open: impl IntoIterator<Item = &'t Task>,
     ) -> Listed {
         let read = open.into_iter().filter(|task| task.open()).filter_map(|task| {
-            let steps = RowSteps::written(tasks, &task.id);
+            let steps = tasks.steps(&task.id);
             let steps = steps.inspect_err(|error| {
                 tracing::warn!(task = task.id, %error, "its rows are offered whether they have steps or not");
             });
@@ -882,7 +882,7 @@ impl RowSteps {
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<RowSteps, StepsError> {
-        let rows = RowSteps::written(tasks, task_id)?;
+        let rows = Arc::unwrap_or_clone(tasks.steps(task_id)?);
         if rows.0.is_empty() {
             return Ok(rows);
         }
@@ -908,7 +908,7 @@ impl RowSteps {
         task: &Task,
         held: &[Arc<Task>],
     ) -> Result<RowSteps, StepsError> {
-        Ok(RowSteps::written(tasks, &task.id)?.seen(task, held))
+        Ok(Arc::unwrap_or_clone(tasks.steps(&task.id)?).seen(task, held))
     }
 
     /// These of `task` with what `co` sees by itself, in it and in the tasks of `held` that its rows came from.
@@ -926,8 +926,9 @@ impl RowSteps {
         self
     }
 
-    /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.
-    pub fn written(
+    /// Those of the task `task_id` with the marks of its members alone, read from their file without a last line cut
+    /// short.
+    pub(crate) fn read(
         tasks: &(impl Tasks + ?Sized),
         task_id: &str,
     ) -> Result<RowSteps, StepsError> {

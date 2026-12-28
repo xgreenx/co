@@ -393,6 +393,13 @@ impl LintRules {
         self.0.is_some() && self.any(|mode| mode != LintMode::Off)
     }
 
+    /// The lints that are off; none where nobody is asked, which is one switch for them all.
+    pub fn off(&self) -> Option<Vec<&'static Lint>> {
+        self.0.as_ref()?;
+        let off = |lint: &&Lint| self.of_lint(lint) == LintMode::Off;
+        Some(Lint::ALL.iter().filter(off).collect())
+    }
+
     /// The lints that are not off and need nothing but the texts of the changed files.
     pub fn by_text(&self) -> BTreeSet<LintName> {
         let on = Lint::ALL

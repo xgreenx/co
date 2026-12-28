@@ -1,0 +1,62 @@
+# What is built and not on. Each `[[feature]]` names its switch: the file, the key, and in `off` what stands there as long as
+# the feature is off, or no `off` where nothing does. It says what the feature does, why it is not on, what it needs and who
+# turns it on. One on trial has `trial`, with its last day and its lead, whom the daemon asks once past that day; it may go
+# without a switch.
+# `co unreleased` lists them, with what is merged and waits for a version. `co settings check` refuses an entry whose switch is
+# on, and a switch that is off without an entry.
+
+[[feature]]
+name = "questions about calls"
+does = "asks the author and a reviewer of a change that calls another service what happens when that one fails"
+why = "the questions are a sample's: a company writes its own first"
+needs = "questions of the company's own, then `told`, and `held` once their answers help"
+by = "team-lead"
+switch = { file = "outside.toml", key = "mode", off = "off" }
+
+[[feature]]
+name = "why a plan is split so"
+does = "asks whoever opens or splits rows of a plan why no other split is faster"
+why = "a company whose rows are small loses more by the question than it gains"
+needs = "plans of several rows that wait for each other"
+by = "team-lead"
+switch = { file = "routing.toml", key = "asks_split", off = false }
+
+[[feature]]
+name = "steps of a row"
+does = "refuses a new row of a plan without the steps in which it is built"
+why = "the rows of a new company have no steps yet"
+needs = "steps in the open rows"
+by = "team-lead"
+switch = { file = "routing.toml", key = "asks_steps", off = false }
+
+[[feature]]
+name = "the next piece of work"
+does = "tells a member, as a turn ends, which piece of work is next"
+why = "the members of a new company have no rows yet"
+needs = "a plan with free rows, then the names of the members, or `all`"
+by = "team-lead"
+switch = { file = "routing.toml", key = "next_piece", off = [] }
+
+[[feature]]
+name = "questions of the lints"
+does = "asks the author of a change about each place that a lint finds"
+why = "a new company first sees what its lints find in its code"
+needs = "a mode for each lint that should ask or refuse"
+by = "team-lead"
+switch = { file = "lints.toml", key = "asked", off = false }
+
+[[feature]]
+name = "closed places"
+does = "refuses a command that names a path which `.claude/settings.json` closes"
+why = "nobody has tried yet which commands of the company's own work it refuses"
+needs = "the closed paths, each with what to do instead"
+by = "manager"
+switch = { file = "shell.toml", key = "closed", off = false }
+
+[[feature]]
+name = "checks that crash"
+does = "refuses a command whose check crashes"
+why = "a fault in a check would stop every command of the company"
+needs = "weeks in which no check crashed"
+by = "manager"
+switch = { file = "shell.toml", key = "refuse_crashed", off = false }

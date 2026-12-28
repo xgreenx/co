@@ -34,10 +34,7 @@ use co_core::{
     TEAM_LEAD,
     WATCHER,
     company::REPOSITORY,
-    daemon::{
-        Handler,
-        Serves as _,
-    },
+    daemon::Handler,
 };
 use co_github::{
     Act,
@@ -51,10 +48,7 @@ use co_github::{
     Part,
     SecondLook,
 };
-use co_ledger::stages::{
-    Ask,
-    Stages,
-};
+use co_ledger::stages::Stages;
 use co_messages::{
     button::{
         Buttons,
@@ -201,7 +195,7 @@ pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
 
 impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
     fn stages(&self) -> Option<Stages> {
-        let told = self.0.serve(Ask { task: None });
+        let told = self.0.untimed();
         told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
             .ok()
     }
