@@ -60,6 +60,7 @@ use co_cli::cmd::{
 #[cfg(target_os = "macos")]
 use co_core::company::Settings;
 use co_core::{
+    At,
     Build,
     Env,
     Home,
@@ -67,6 +68,11 @@ use co_core::{
     Sha,
 };
 use co_fixtures::github::Repo as _;
+use co_run::{
+    Lane,
+    Runs,
+    What,
+};
 use co_sys::Bytes;
 use co_watch::callersindex::{
     Compiles as _,
@@ -79,6 +85,7 @@ use flate2::{
     Compression,
     write::GzEncoder,
 };
+use jiff::Timestamp;
 use nix::{
     sys::{
         signal::{
@@ -150,6 +157,49 @@ fn fill(world: &Path) -> Outcome {
 fn a_build_needs_room_without_a_setting_too() -> Outcome {
     let world = tempfile::tempdir()?;
     assert_eq!(compiler(world.path(), &[])?.least()?, 2);
+    Ok(())
+}
+
+/// A run whose process died goes on by what it started, which holds the lock of its build. Breaks: go by the living process
+/// alone; or wait for a run on another machine.
+#[test]
+fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = compiler(world.path(), &[])?;
+    let runs = Runs::home(&Home::at(world.path()))?;
+    let what = |lane| What {
+        owner: "ada".to_owned(),
+        task: None,
+        row: None,
+        repo: None,
+        clone: world.path().to_owned(),
+        folder: PathBuf::new(),
+        commit: None,
+        branch: None,
+        tree: None,
+        command: ["cargo", "test"].map(str::to_owned).into(),
+        lane,
+        front: None,
+        alone: false,
+        mac: None,
+        server: None,
+        public: false,
+        github: None,
+        part: None,
+        in_turn: None,
+    };
+    let now = At::from(Timestamp::now());
+    let away = runs.add(what(Lane::Away), now)?;
+    assert!(!compiler.is_busy());
+    let here = runs.add(what(Lane::Main), now)?;
+    assert!(compiler.is_busy());
+
+    let build = runs.folder().join(format!("{}.build", here.id()));
+    drop((away, here));
+    assert!(!compiler.is_busy());
+    let goes_on = File::create(build)?;
+    goes_on.lock()?;
+    assert!(compiler.is_busy());
     Ok(())
 }
 

@@ -71,7 +71,6 @@ use co_run::{
     Lanes,
     PastBuilds as _,
     Runs,
-    State,
 };
 use co_sys::{
     Bytes,
@@ -223,13 +222,9 @@ impl Compiles for OwnCompiler {
     fn is_busy(&self) -> bool {
         let seen = Runs::home(&self.home).and_then(|runs| runs.unsettled());
         match seen {
-            Ok(seen) => seen.iter().any(|run| {
-                run.entry.what.lane != Lane::Away
-                    && matches!(
-                        run.state,
-                        State::Waiting | State::AtLock | State::Running
-                    )
-            }),
+            Ok(seen) => seen
+                .iter()
+                .any(|run| run.entry.what.lane != Lane::Away && run.state.open()),
             Err(error) => {
                 tracing::warn!(%error, "the queue of runs does not read, so no build waits for it");
                 false
