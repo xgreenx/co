@@ -582,11 +582,13 @@ impl<'l> Ways<'l> {
     /// Marks in `seen` with the mark that it gives all that `test` may run and that leads to what is looked for. What stands
     /// for a trait's item counts where the test calls the item by the trait and also reaches the types that it needs. `seen`
     /// holds the mark of the last test that met each piece. By what a record says that the test ran, that is all it runs of
-    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait.
+    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait. It
+    /// ends at the first of `ends` that it meets.
     pub(crate) fn walk(
         &self,
         test: u32,
         ran: Option<(&HashSet<u32>, &Ran<'_>)>,
+        ends: &BTreeSet<u32>,
         seen: &mut [u32],
     ) -> u32 {
         let mut way = Way {
@@ -603,6 +605,9 @@ impl<'l> Ways<'l> {
             way.meet(*number);
         }
         while let Some(number) = way.open.pop() {
+            if ends.contains(&number) {
+                break;
+            }
             let waited = way.waits.remove(&number).into_iter().flatten();
             let outside = self.outside.get(&number).into_iter().flatten().copied();
             for stands in waited.chain(outside) {

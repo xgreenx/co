@@ -731,7 +731,7 @@ impl Found {
             let runs = above.contains(&piece.package) || {
                 let ran = ran.as_ref();
                 let ran = ran.and_then(|ran| Some((ran.by(&test)?, ran)));
-                let mark = ways.walk(number, ran, &mut seen);
+                let mark = ways.walk(number, ran, &self.changed, &mut seen);
                 let meets = |of: &BTreeSet<u32>| {
                     of.iter().any(|one| seen.get(*one as usize) == Some(&mark))
                 };
