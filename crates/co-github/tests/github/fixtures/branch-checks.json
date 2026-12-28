@@ -7,13 +7,114 @@
             "nodes": [
               {
                 "oid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "dddddddddddddddddddddddddddddddddddddddd"
+                    }
+                  ]
+                },
                 "statusCheckRollup": null
               },
               {
+                "oid": "1111111111111111111111111111111111111111",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "2222222222222222222222222222222222222222"
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "11",
+                        "name": "tests",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "2222222222222222222222222222222222222222",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "21",
+                        "name": "lints",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
                 "oid": "dddddddddddddddddddddddddddddddddddddddd",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "cccccccccccccccccccccccccccccccccccccccc"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "PENDING",
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
@@ -87,9 +188,19 @@
               },
               {
                 "oid": "cccccccccccccccccccccccccccccccccccccccc",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "PENDING",
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
@@ -163,9 +274,19 @@
               },
               {
                 "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ]
+                },
                 "statusCheckRollup": {
                   "state": "PENDING",
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
@@ -216,6 +337,86 @@
                         "context": "sign-off",
                         "state": "SUCCESS",
                         "createdAt": "2026-12-20T09:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "parents": {
+                  "nodes": [
+                    {
+                      "oid": "9999999999999999999999999999999999999999"
+                    }
+                  ]
+                },
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": true
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "a1",
+                        "name": "deploy",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "9999999999999999999999999999999999999999",
+                "parents": {
+                  "nodes": []
+                },
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "91",
+                        "name": "deploy",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
                       }
                     ]
                   }

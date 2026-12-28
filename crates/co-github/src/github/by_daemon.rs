@@ -57,13 +57,13 @@ use crate::github::{
     held::in_parts,
     pull_request::{
         Activity,
+        BranchChecks,
         Ci,
         Compare,
         FileDiff,
         GitHubReview,
         Head,
         Headline,
-        LastCheck,
         Look,
         MergeState,
         Merged,
@@ -896,7 +896,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
-    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<Vec<LastCheck>> {
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
         self.read(
             |github| github.branch_checks(repo, branch),
             || {

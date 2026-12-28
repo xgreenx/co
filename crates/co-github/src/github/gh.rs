@@ -111,13 +111,13 @@ use crate::{
         },
         pull_request::{
             Activity,
+            BranchChecks,
             Ci,
             Compare,
             FileDiff,
             GitHubReview,
             Head,
             Headline,
-            LastCheck,
             Look,
             MergeState,
             Merged,
@@ -932,7 +932,7 @@ impl GitHub for Gh {
     }
 
     // The App's token may not read a commit's statuses, which stand among its checks.
-    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<Vec<LastCheck>> {
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
         let named = format!("refs/heads/{branch}");
         let texts = [
             ("owner", repo.owner()),

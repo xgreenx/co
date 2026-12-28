@@ -45,6 +45,7 @@ use co_fixtures::{
 };
 use co_github::{
     Act,
+    BranchChecks,
     Carry,
     Ci,
     Committed,
@@ -902,8 +903,9 @@ fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -
 }
 
 /// A repository that no row names goes by the checks that its branch requires at GitHub, as each last ended there. Breaks:
-/// take one without a result there for one that passed; ask them of a repository that a row names; or let a red check that
-/// nobody requires keep the request.
+/// take one without a result there for one that passed, though a commit's checks were not all read; ask them of a repository
+/// that a row names; or let a red check that nobody requires keep the request, or a commit that was cut behind the results of
+/// all that are required.
 #[test]
 fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
     let mut request = Complete::open()?;
@@ -915,7 +917,8 @@ fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
             commit: commit_id(OLDER),
         };
         let asked = [REPO, TRUNK].map(str::to_owned);
-        let ended = ended.iter().map(check).collect();
+        let last = ended.iter().map(check).collect();
+        let ended = BranchChecks { last, cut: None };
         request.github.branch_checks.insert(asked, ended);
         request.ahead = Ahead::default();
         Ok(())
@@ -940,6 +943,20 @@ fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
         Vec::<String>::new(),
         "it runs on requests alone"
     );
+    let cut = |request: &mut Complete| {
+        for checks in request.github.branch_checks.values_mut() {
+            checks.cut = Some(commit_id(OLDER));
+        }
+        request.ahead = Ahead::default();
+    };
+    cut(&mut request);
+    let unread = format!(
+        "{OLDER} on {TRUNK} has more checks than co reads, and not each required one has a newer result"
+    );
+    assert_eq!(request.leaves()?, [unread]);
+    last(&mut request, &[("tests", passed), ("sign-off", passed)])?;
+    cut(&mut request);
+    assert_eq!(request.leaves()?, Vec::<String>::new());
     last(&mut request, &[("nightly", passed)])?;
     let unsaid =
         format!("no check that is required on {TRUNK} has a result on its last commits");

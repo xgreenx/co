@@ -8,6 +8,7 @@ use co_fixtures::github::{
 };
 use co_github::{
     ActionsRun,
+    BranchChecks,
     Conclusion,
     Ended,
     Gate,
@@ -409,13 +410,15 @@ mod jobs {
     }
 
     /// The newest commit has no check yet, and those of the one before run, were cancelled or skipped. Breaks: take one of
-    /// these for a result; take an older result over a newer one; or let one check that passed hide another of its name that
-    /// failed.
+    /// these for a result; take an older result over a newer one; let one check that passed hide another of its name that
+    /// failed; count the commits of the request that the newest one merged; or go on at or behind a commit whose checks were
+    /// not all read.
     #[test]
     fn a_check_of_a_branch_is_told_by_the_newest_commit_with_a_result() {
         let answer = include_str!("fixtures/branch-checks.json");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let last = script.gh().branch_checks(&repo("o/r"), "trunk");
+        let checks = script.gh().branch_checks(&repo("o/r"), "trunk");
+        let BranchChecks { last, cut } = checks.expect("the checks");
         let told = |check: &LastCheck| {
             format!(
                 "{} {:?} {}",
@@ -425,13 +428,11 @@ mod jobs {
             )
         };
         assert_eq!(
-            last.expect("the checks")
-                .iter()
-                .map(told)
-                .collect::<Vec<_>>(),
+            last.iter().map(told).collect::<Vec<_>>(),
             ["lints Passed c", "tests Failed c", "sign-off Passed b"]
         );
-        assert!(script.query(0).contains("history(first: 20)"));
+        assert_eq!(cut, Some("a".repeat(40).parse().expect("a commit")));
+        assert!(script.query(0).contains("history(first: 50)"));
 
         let gone = r#"{"data": {"repository": {"ref": null}}}"#;
         let script = ScriptedGh::new(&[Answer::ok(gone)]);

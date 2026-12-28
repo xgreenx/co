@@ -35,6 +35,7 @@ use co_fixtures::github::{
 use co_github::{
     Activity,
     Association,
+    BranchChecks,
     Cause,
     CheckStands,
     Committed,
@@ -342,11 +343,14 @@ fn full() -> FakeGitHub {
     github.guarded.insert("b/c".to_owned());
     github.branch_checks.insert(
         ["acme/r", "b/c"].map(str::to_owned),
-        vec![LastCheck {
-            name: "tests".to_owned(),
-            outcome: Outcome::Failed,
-            commit: HEAD.parse().expect("a commit"),
-        }],
+        BranchChecks {
+            last: vec![LastCheck {
+                name: "tests".to_owned(),
+                outcome: Outcome::Failed,
+                commit: HEAD.parse().expect("a commit"),
+            }],
+            cut: Some(HEAD.parse().expect("a commit")),
+        },
     );
     github.files.insert(url(), vec!["src/a.rs".to_owned()]);
     github.compare_any = Some(Compare {

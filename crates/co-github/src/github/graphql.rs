@@ -115,6 +115,13 @@ pub(crate) struct Nodes<T> {
     pub(crate) nodes: Vec<T>,
 }
 
+/// Where a connection's part ends.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Page {
+    pub(crate) has_next_page: bool,
+}
+
 /// A connection's size.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

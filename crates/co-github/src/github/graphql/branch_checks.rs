@@ -12,6 +12,7 @@ use crate::github::{
         checks::Rollup,
     },
     pull_request::{
+        BranchChecks,
         LastCheck,
         Outcome,
     },
@@ -42,14 +43,35 @@ struct TipRaw {
 #[serde(rename_all = "camelCase")]
 struct CommitRaw {
     oid: Sha,
+    parents: Nodes<Parent>,
     status_check_rollup: Option<Rollup>,
 }
 
+#[derive(Debug, Deserialize)]
+struct Parent {
+    oid: Sha,
+}
+
 impl BranchChecksRaw {
-    /// Each check at the newest commit that it says something of; none where there is no such branch.
-    pub(crate) fn last(self) -> Option<Vec<LastCheck>> {
-        let mut last = IndexMap::new();
-        for commit in self.branch?.target.history.nodes {
+    /// Each check at the newest commit of the branch that it says something of; none where there is no such branch. The
+    /// commits that a merge brought in are passed over: their checks are those of a request.
+    pub(crate) fn last(self) -> Option<BranchChecks> {
+        let read = self.branch?.target.history.nodes;
+        let mut next = read.first().map(|tip| tip.oid.clone());
+        let mut read: BTreeMap<_, _> = read
+            .into_iter()
+            .map(|commit| (commit.oid.clone(), commit))
+            .collect();
+        let (mut last, mut cut) = (IndexMap::new(), None);
+        while let Some(commit) = next.take().and_then(|next| read.remove(&next)) {
+            if commit
+                .status_check_rollup
+                .as_ref()
+                .is_some_and(Rollup::is_cut)
+            {
+                cut = Some(commit.oid);
+                break;
+            }
             for (name, outcome) in commit.ended() {
                 last.entry(name.clone()).or_insert_with(|| LastCheck {
                     name,
@@ -57,8 +79,12 @@ impl BranchChecksRaw {
                     commit: commit.oid.clone(),
                 });
             }
+            next = commit.parents.nodes.into_iter().next().map(|one| one.oid);
         }
-        Some(last.into_values().collect())
+        Some(BranchChecks {
+            last: last.into_values().collect(),
+            cut,
+        })
     }
 }
 

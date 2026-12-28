@@ -19,6 +19,7 @@ use co_core::{
 };
 use co_github::{
     Act,
+    BranchChecks,
     Ci,
     Committed,
     Ended,
@@ -203,6 +204,16 @@ pub enum Leaves {
     /// None of the checks that are required on the branch it goes into has a result on its last commits.
     #[error("no check that is required on {0} has a result on its last commits")]
     UnsaidChecks(String),
+    /// A commit of the branch it goes into has more checks than are read, and one that is required has no newer result.
+    #[error(
+        "{commit} on {branch} has more checks than co reads, and not each required one has a newer result"
+    )]
+    CutChecks {
+        /// The branch.
+        branch: String,
+        /// The commit.
+        commit: Sha,
+    },
     /// None of the last runs of this workflow on the branch it goes into says how its files stand.
     #[error("none of the last runs of {workflow} on {branch} tells whether it passes")]
     Unsaid {
@@ -223,6 +234,7 @@ impl Leaves {
                 | Leaves::Unwatched(_)
                 | Leaves::Unsaid { .. }
                 | Leaves::UnsaidChecks(_)
+                | Leaves::CutChecks { .. }
         )
     }
 
@@ -272,7 +284,8 @@ impl Leaves {
             | Leaves::RedCheck { .. }
             | Leaves::Unwatched(_)
             | Leaves::Unsaid { .. }
-            | Leaves::UnsaidChecks(_) => true,
+            | Leaves::UnsaidChecks(_)
+            | Leaves::CutChecks { .. } => true,
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
@@ -334,8 +347,13 @@ impl Leaves {
             Leaves::Red { .. } | Leaves::Unsaid { .. } => {
                 "a run that passes there clears it"
             }
-            Leaves::RedCheck { .. } | Leaves::UnsaidChecks(_) => {
-                "a commit there that passes it clears it"
+            Leaves::RedCheck { .. } => "a commit there that passes it clears it",
+            Leaves::UnsaidChecks(_) => {
+                "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
+                 pushes there too, or name one that does in a [[main]] row of runs.toml"
+            }
+            Leaves::CutChecks { .. } => {
+                "a [[main]] row in runs.toml that names a workflow clears it"
             }
             Leaves::Unwatched(_) => {
                 "a rule at GitHub that requires a check on that branch clears it, or a row in runs.toml"
@@ -355,17 +373,24 @@ impl Leaves {
     }
 
     /// What the checks that are required of a request with the checks `ci` leave to a person, by how each last ended on the
-    /// branch that it goes into. One without a result there keeps nothing beside another, since some run on requests alone;
-    /// nor does one that is `spared`.
+    /// branch that it goes into. One without a result there keeps nothing beside another, since some run on requests alone,
+    /// but where a commit's checks were cut; nor does one that is `spared`.
     fn red_checks(
         github: &impl GitHub,
         ahead: &Ahead,
         (repo, ci): (&Repo, &Ci),
         spared: impl Fn(&str) -> bool,
     ) -> Result<Vec<Leaves>, GitHubError> {
-        let mut last = ahead.branch_checks(github, repo, &ci.base)?;
+        let BranchChecks { mut last, cut } =
+            ahead.branch_checks(github, repo, &ci.base)?;
         last.retain(|check| ci.required.contains(&check.name));
-        if last.is_empty() {
+        let told: BTreeSet<_> = last.iter().map(|check| &check.name).collect();
+        let is_whole = ci.required.iter().all(|name| told.contains(name));
+        let cut = cut.filter(|_| !is_whole).map(|commit| Leaves::CutChecks {
+            branch: ci.base.clone(),
+            commit,
+        });
+        if last.is_empty() && cut.is_none() {
             return Ok(vec![Leaves::UnsaidChecks(ci.base.clone())]);
         }
         let red = last
@@ -377,6 +402,7 @@ impl Leaves {
                 check: check.name,
                 commit: check.commit,
             })
+            .chain(cut)
             .collect())
     }
 

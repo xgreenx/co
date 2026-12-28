@@ -182,6 +182,7 @@ pub use github::{
         Asked,
         Association,
         Base,
+        BranchChecks,
         CheckStands,
         Checks,
         Ci,

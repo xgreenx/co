@@ -641,6 +641,15 @@ pub enum Outcome {
     Failed,
 }
 
+/// How the checks of a branch last ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchChecks {
+    /// Each that says something of one of its last commits.
+    pub last: Vec<LastCheck>,
+    /// The newest commit with more checks than are read, if one came up: neither it nor one before it tells of any.
+    pub cut: Option<Sha>,
+}
+
 /// How a check of a branch last ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastCheck {

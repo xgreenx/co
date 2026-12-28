@@ -1,16 +1,18 @@
-# The checks of the newest commits of a branch, the newest commit first: how each one last ended there tells whether the
-# branch is red. The commits after the last result have checks that wait, run, or were cancelled.
+# The checks of the newest commits of a branch: how each one last ended there tells whether the branch is red. Behind a
+# merge `history` lists the commits of the merged request too, so each names its first parent, the one on the branch. The commits after the last result have checks that wait, run, or were cancelled.
 query BranchChecks($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     ref(qualifiedName: $branch) {
       target {
         ... on Commit {
-          history(first: 20) {
+          history(first: 50) {
             nodes {
               oid
+              parents(first: 1) { nodes { oid } }
               statusCheckRollup {
                 state
                 contexts(first: 100) {
+                  pageInfo { hasNextPage }
                   nodes {
                     __typename
                     ... on CheckRun {

@@ -12,12 +12,12 @@ use co_core::{
     Repo,
 };
 use co_github::{
+    BranchChecks,
     ByPr,
     Ci,
     GitHub,
     GitHubError,
     JobAttempt,
-    LastCheck,
     Look,
     WorkflowRun,
 };
@@ -34,7 +34,7 @@ pub struct Ahead {
     checks: ByPr<Ci>,
     looks: ByPr<Look>,
     branches: Kept<Repo, String>,
-    branch_checks: Kept<(Repo, String), Vec<LastCheck>>,
+    branch_checks: Kept<(Repo, String), BranchChecks>,
     runs: Kept<(Repo, String), Vec<WorkflowRun>>,
     jobs: Kept<(Repo, u64), Vec<JobAttempt>>,
 }
@@ -100,7 +100,7 @@ impl Ahead {
         github: &impl GitHub,
         repo: &Repo,
         branch: &str,
-    ) -> Result<Vec<LastCheck>, GitHubError> {
+    ) -> Result<BranchChecks, GitHubError> {
         self.branch_checks
             .get((repo.clone(), branch.to_owned()), || {
                 github.branch_checks(repo, branch)
