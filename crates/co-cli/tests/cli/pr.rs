@@ -2702,8 +2702,8 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
-/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; let one through whose file
+/// a lint can't read, or name the way past it where the change is why; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2763,7 +2763,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+    let held = "stays a draft: the lints refuse:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
                 Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
@@ -2773,13 +2773,18 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
-    for passes in ["a build that failed for now", "a file that does not read"] {
-        let said = ready();
-        assert!(
-            !said.contains("stays a draft") && said.contains("no App token"),
-            "{passes}: {said}"
-        );
-    }
+    let said = ready();
+    assert!(
+        said.contains("the lints did not read `a/c.rs`: the disk is full")
+            && said.contains("`co pr pass"),
+        "{said}"
+    );
+    let said = ready();
+    assert!(
+        said.contains("the lints did not read `a/c.rs`: it does not read")
+            && !said.contains("co pr pass"),
+        "{said}"
+    );
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

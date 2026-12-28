@@ -30,6 +30,7 @@ use co_core::{
     RowIdError,
     Ruling,
     Sha,
+    UnreadFiles,
     company::OWNER,
 };
 use co_github::{
@@ -1028,8 +1029,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         sha: &Sha,
     ) -> Result<Option<Stop>, CompanyError> {
-        let passed = self.lints_passed(pr)?;
-        let (kind, why) = match self.lints.stops(pr, sha, &passed) {
+        let mut stop = self.lints.stops(pr, sha, &UnreadFiles::default());
+        // The task's log is read only where a team lead may have let something pass.
+        if let Ok(Some(Gap::Tool(_))) = stop {
+            stop = self.lints.stops(pr, sha, &self.lints_passed(pr)?);
+        }
+        let (kind, why) = match stop {
             Ok(None) => return Ok(None),
             Ok(Some(Gap::NotYet(why))) => (StopKind::Unread, why),
             Ok(Some(gap @ Gap::Tool(_))) => (StopKind::Unread, gap.told(pr)),

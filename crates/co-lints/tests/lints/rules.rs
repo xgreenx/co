@@ -223,7 +223,9 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
 /// pass; or let that pass cover another file, another lint or a fault of the change.
 #[test]
 fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
-    let rules = rules("[lint.nested-deep]\nmode = \"told\"\n").expect("it reads");
+    let modes =
+        "[lint.nested-deep]\nmode = \"told\"\n[lint.unused-code]\nmode = \"refuse\"\n";
+    let rules = rules(modes).expect("it reads");
     let name = |lint: &str| lint.parse::<LintName>().expect("a lint's name");
     let waits = || Gap::NotYet("its build waits".to_owned());
     let tool = || Gap::Tool("no such crate".to_owned());

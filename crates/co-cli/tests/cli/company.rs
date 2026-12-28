@@ -125,6 +125,10 @@ use co_github::{
     Known,
     Source,
 };
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::{
     envelope::{
         Envelope,
@@ -240,6 +244,10 @@ use co_watch::{
     },
     event::ApprovedRoute,
     lastmerge::Looks as _,
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -350,6 +358,7 @@ enum Written {
     Laid(LaidName),
     Question(Box<Asking>),
     Begun(NamedFiles),
+    Lints(LintAsk),
 }
 
 impl Post {
@@ -571,6 +580,12 @@ impl Case {
                     let mut queue = taken.1.lock().expect("the queue");
                     queue.begun = Some(begun);
                     Answer::of(&queue.also)
+                }
+                (LintRoute::NAME, Some(Written::Lints(_)), _) => {
+                    let mut linted = Linted::default();
+                    let lint = "free-function".parse().expect("a lint's name");
+                    linted.miss(lint, "a/b.rs", Gap::Tool("the disk is full".to_owned()));
+                    Answer::of(&linted)
                 }
                 (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),

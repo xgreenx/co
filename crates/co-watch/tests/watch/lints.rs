@@ -402,14 +402,19 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let waits = |said: &str, unbuilt: bool| {
+    let tells = |said: &str, unbuilt: bool| {
         let linted = case.says(&head);
         assert_eq!(linted.looked().next().is_none(), unbuilt, "{linted:?}");
-        assert_eq!(case.stops(&linted).is_some(), unbuilt, "{linted:?}");
+        let is_told = match case.stops(&linted) {
+            Some(Gap::NotYet(_)) => unbuilt,
+            Some(Gap::Tool(_)) => !unbuilt,
+            _ => false,
+        };
+        assert!(is_told, "{linted:?}");
         let unread = linted.unread().expect("a line");
         assert!(unread.contains(said), "{unread}");
     };
-    waits("the head waits for its build", true);
+    tells("the head waits for its build", true);
     let not_now = || NoIndex::NotNow {
         why: "the disk is full".to_owned(),
         again: Timestamp::UNIX_EPOCH,
@@ -417,13 +422,13 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let base = Some(&case.base);
     let shelf = case.shelf();
     shelf.keep_none(&head, base, not_now()).expect("kept");
-    waits(
+    tells(
         "did not look: the disk is full; the next try is at 1970-01-01T00:00:00Z",
         false,
     );
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
-    waits("the commit where the branch began: the disk is full", false);
+    tells("the commit where the branch began: the disk is full", false);
     shelf
         .keep(&Case::index(&case.base, &[]), None)
         .expect("kept");
@@ -446,7 +451,11 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = MainBranch::Unread("it stands in no project".to_owned());
     shelf.keep_main(&unread).expect("kept");
     let linted = case.says(&head);
-    assert_eq!(case.stops(&linted), None, "nobody builds it: {linted:?}");
+    let stop = case.stops(&linted);
+    assert!(
+        matches!(stop, Some(Gap::Tool(_))),
+        "nobody builds it: {linted:?}"
+    );
 }
 
 /// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while
