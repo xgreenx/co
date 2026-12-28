@@ -46,6 +46,7 @@ use co_core::{
     IfThere as _,
     Refusal,
     Repo,
+    RunError,
     Sha,
     System,
     Whole as _,
@@ -61,14 +62,11 @@ use co_sys::{
     FreeSpace as _,
     Size,
 };
-use co_watch::{
-    callersindex::{
-        Compiles,
-        Pace,
-        Place,
-        Unmade,
-    },
-    ends::Builds,
+use co_watch::callersindex::{
+    Compiles,
+    Pace,
+    Place,
+    Unmade,
 };
 use flate2::read::GzDecoder;
 use sha2::{
@@ -136,6 +134,8 @@ pub struct OwnCompiler {
     pub env: Env,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
+    /// How long one build may take.
+    pub longest: Duration,
 }
 
 impl Carried {
@@ -527,8 +527,15 @@ impl OwnCompiler {
         let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;
         env.0.insert(CLIPPY.into(), clippy.into());
         drop(laying);
-        let command = Command::new(words, Builds::LONGEST).cwd(copy).env(env);
-        let done = System::default().run(&command)?;
+        let command = Command::new(words, self.longest).cwd(copy).env(env);
+        let done = match System::default().run(&command) {
+            // It would take as long again.
+            Err(RunError::Timeout { .. }) if is_others => {
+                let why = "the code takes longer to read than a build may";
+                return Ok(Err(Unmade::ByCommit(why.to_owned())));
+            }
+            done => done?,
+        };
         let said = String::from_utf8_lossy(&done.stderr);
         let is_step = |line: &&str| line.contains(" INFO co_callers");
         for line in said.lines().filter(is_step) {

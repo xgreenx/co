@@ -147,7 +147,7 @@ impl Linted {
     /// Whether a lint that may keep the request a draft by `rules` has not looked, since the head is not built yet.
     pub fn is_unlooked(&self, rules: &LintRules) -> bool {
         let refuses = |lint: &Lint| rules.mode(lint.name) == LintMode::Refuse;
-        self.unbuilt && rules.in_rust().any(refuses)
+        self.unbuilt && rules.compiled().any(refuses)
     }
 
     /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.

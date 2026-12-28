@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for solc: keeps its environment and what it is asked in the folder that it is started in, and prints
+# `trees.json`.
+env > had.txt
+cat > asked.json
+cat "$(dirname "$0")/trees.json"

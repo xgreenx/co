@@ -8,7 +8,6 @@ use std::{
     },
 };
 
-use co_core::Globs;
 use similar::{
     DiffTag,
     TextDiff,
@@ -30,23 +29,19 @@ pub struct Tree<'c> {
     pub(crate) changed: &'c [Edited<'c>],
     /// Each file at the head that [`Tree::reads`], by its path.
     pub(crate) files: &'c BTreeMap<String, String>,
-    /// The files where its programs start; none where nobody named them.
-    pub(crate) entries: Option<&'c Globs>,
     /// What its scripts say of each other, and what they said before the change; made for the first lint that asks.
     projects: OnceCell<[Project; 2]>,
 }
 
 impl<'c> Tree<'c> {
-    /// The repository of `files`, which holds the change of `changed`, whose programs start in `entries`.
+    /// The repository of `files`, which holds the change of `changed`.
     pub(crate) fn of(
         changed: &'c [Edited<'c>],
         files: &'c BTreeMap<String, String>,
-        entries: Option<&'c Globs>,
     ) -> Tree<'c> {
         Tree {
             changed,
             files,
-            entries,
             projects: OnceCell::new(),
         }
     }

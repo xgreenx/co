@@ -19,7 +19,6 @@ use co_core::{
     Command,
     CommandRunner as _,
     Done,
-    Globs,
     RunError,
     System,
 };
@@ -71,9 +70,6 @@ pub struct Handed {
     /// those that read each file by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<BTreeMap<String, String>>,
-    /// The patterns of the files where the repository's programs start; none where nobody named them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entries: Option<Vec<String>>,
 }
 
 /// Why nothing was read of a change.
@@ -120,19 +116,10 @@ impl Sides {
     /// `output` before it reads the next: whoever waits knows at which file it ended. Beside a repository it writes the
     /// [`Found`] places on one line.
     pub fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
-        let Handed {
-            lints,
-            files,
-            tree,
-            entries,
-        } = serde_json::from_reader(input)?;
+        let Handed { lints, files, tree } = serde_json::from_reader(input)?;
         if let Some(tree) = tree {
-            let entries = entries
-                .map(Globs::new)
-                .transpose()
-                .map_err(io::Error::other)?;
             let changed: Vec<Edited<'_>> = files.iter().map(Edited::of).collect();
-            let tree = Tree::of(&changed, &tree, entries.as_ref());
+            let tree = Tree::of(&changed, &tree);
             let finds = lints.iter().flat_map(|lint| Lint::in_tree(lint, &tree));
             let finds: Vec<Found> = finds.collect();
             serde_json::to_writer(&mut output, &finds)?;
@@ -178,7 +165,6 @@ impl Reader {
             lints: over.lints.clone(),
             files: changed.iter().map(Edited::texts).collect(),
             tree: Some(tree),
-            entries: over.entries.as_ref().map(|entries| entries.globs.clone()),
         };
         let done = self.0.answer(serde_json::to_vec(&handed)?)?.checked()?;
         Ok(serde_json::from_slice(&done.stdout)?)
@@ -197,7 +183,6 @@ impl Reader {
                 lints: lints.clone(),
                 files: left.iter().map(Edited::texts).collect(),
                 tree: None,
-                entries: None,
             };
             let done = match self.0.answer(serde_json::to_vec(&handed)?) {
                 Err(RunError::Timeout { .. }) => {

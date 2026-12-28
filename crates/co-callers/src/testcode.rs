@@ -1,6 +1,7 @@
 //! Which code serves tests alone: files beside the program's own, and what an attribute marks inside one.
 
 use crate::{
+    contracts,
     lines::indent,
     texts::Texts,
 };
@@ -86,6 +87,9 @@ impl<'t> TestCode<'t> {
 
     /// Whether `file` stands beside the program's own, in a folder of tests.
     pub(crate) fn is_beside(file: &str) -> bool {
+        if contracts::is_contract(file) {
+            return contracts::is_test(file);
+        }
         file.split('/')
             .any(|part| matches!(part, "tests" | "benches" | "examples"))
     }

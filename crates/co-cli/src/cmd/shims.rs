@@ -572,7 +572,7 @@ impl RealGh<'_> {
                         }
                     };
                     return Ok(Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, and the builds that \
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, and the builds that \
                          nobody waits for stand behind it now: {wait}. Send the command again after that. It goes through \
                          once they have looked, or once the build gives them nothing to look at",
                         own.reference
