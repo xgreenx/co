@@ -178,12 +178,12 @@ class Store(unittest.TestCase):
         self.hand_in("two", b"x")
         self.assertIsNone(self.call({"of": self.key("one")})[1])
 
-    def test_a_start_takes_away_what_a_stop_left(self):
-        """Break: keep each disk; the room counts only those that a folder names."""
+    def test_a_start_begins_with_no_folder(self):
+        """Break: keep what stands there; after a power cut a disk may lack a part and nothing tells."""
         self.hand_in("one", b"x")
-        (self.place / "store" / "left.1.disk").touch()
-        folders.Folders(self.place / "store")
-        self.assertEqual(len(list((self.place / "store").glob("*.disk"))), 1)
+        self.folders = folders.Folders(self.place / "store")
+        self.assertEqual(self.call({"of": self.key("one")}), ({"state": None}, None))
+        self.assertEqual(list((self.place / "store").iterdir()), [])
 
     def test_holes_stay_holes(self):
         """Break: copy a disk byte for byte: each folder then takes the disk's whole size."""

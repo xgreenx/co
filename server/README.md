@@ -47,7 +47,7 @@ An order may name a folder: `"folder":{"branch":"…","kind":"tests","who":"…"
 - **On the disk** lies only what the branch built beyond its image: an overlay over the image's `target/`. A folder is used over its own image alone, and goes with it.
 - **What is built again:** cargo goes by the time of each file. The server keeps, outside the disk, each path that the branch ever changed, with its content's hash and when that first came, and the machine sets these times. Another content is new, and so is `main`'s own once the branch goes back to it.
 - **A job writes into a copy.** The service takes it over after a command that ended by itself; after one that was cut off, the folder before it stays. Where the machine itself broke off, the folder goes, since it may be the reason. Before a command starts, root in the machine sets each time that lies after the takeover back to it, so nothing passes for built that is not.
-- **Limits,** at the top of `host/folders.py`: 3 GB a folder, 60 folders, 200 GB together, two days without a job. The one used longest ago goes first.
+- **Limits,** at the top of `host/folders.py`: 3 GB a folder, 60 folders, 200 GB together, two days without a job. The one used longest ago goes first. A start of the service begins with none: a power cut may leave a disk half written.
 - **None** for a project without a recipe.
 - **What became of each:** `journalctl -u build-folders` and the journal of the job.
 

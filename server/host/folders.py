@@ -50,9 +50,8 @@ def key(repository: str, branch: str, kind: str, who: str) -> str:
 class Folders:
     def __init__(self, store: Path):
         self.store, self.turn = store, threading.Lock()
-        # What a stop in the middle left behind.
-        named = {self.disk(said).name for said in store.glob("*.json")}
-        for left in [*store.glob("*.part"), *(disk for disk in store.glob("*.disk") if disk.name not in named)]:
+        # A power cut may leave a disk that is half written and looks whole: each start begins with none.
+        for left in store.iterdir():
             left.unlink()
 
     def said(self, key: str) -> Path:
