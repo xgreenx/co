@@ -500,6 +500,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "timeout",
     "update duties",
     "update fetch",
+    "update samples",
     "update try",
     "version",
     "webhook",

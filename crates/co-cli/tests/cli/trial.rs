@@ -347,8 +347,9 @@ fn a_ringer_that_ends_fails_the_trial() {
 fn a_program_is_tried_with_the_samples_that_it_brings() {
     let column = "sed -e '/^|/s/$/ colour |/' -e '/^|---/s/ colour |$/---|/' \"$3/plan.md\" > \"$3/new\"";
     let lays = format!("real \"$@\" && {column} && mv \"$3/new\" \"$3/plan.md\"");
-    let needs = "held=$(cat); case \"$held\" in *'colour |'*) printf '%s\\n' \"$held\" | real \"$@\" ;; \
-                 *) echo 'no row says its colour' >&2; exit 1 ;; esac";
+    // The session is the process that the trial started, so the real program takes its place.
+    let needs = "cat > \"$0.in\"; grep -q 'colour |' \"$0.in\" || { echo 'no row says its colour' >&2; exit 1; }; \
+                 exec \"${0%/*}/real/${0##*/}\" \"$@\" < \"$0.in\"";
 
     let own = Tried::other(&[("update samples", &lays), ("plan T-0001", needs)]);
     assert_eq!(own.run(), Ok(()));
