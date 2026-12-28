@@ -67,17 +67,6 @@ impl Node {
         }
         rows
     }
-
-    /// Itself, a branch, and each that is asked where the one before fails.
-    fn steps(&self) -> Vec<&Node> {
-        let mut steps = Vec::new();
-        let mut next = Some(self);
-        while let Some(step) = next.filter(|node| node.is("IfStatement")) {
-            steps.push(step);
-            next = step.at(Role::Else);
-        }
-        steps
-    }
 }
 
 impl<'t> Look<'_, 't> {

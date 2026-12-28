@@ -56,6 +56,12 @@ impl Node {
         self.at(Role::Else).filter(|next| next.is("IfStatement"))
     }
 
+    /// Itself, a branch, and each that is asked where the one before fails.
+    pub(crate) fn steps(&self) -> Vec<&Node> {
+        let first = Some(self).filter(|one| one.is("IfStatement"));
+        iter::successors(first, |one| one.asked_next()).collect()
+    }
+
     /// The branches in it of which one alone runs: each asked where the one before fails.
     fn chains(&self) -> Vec<Vec<&Node>> {
         let mut chains = Vec::new();
@@ -63,8 +69,7 @@ impl Node {
             for (role, below) in &node.below {
                 let goes_on = *role == Role::Else && node.is("IfStatement");
                 if below.is("IfStatement") && !goes_on {
-                    let steps = iter::successors(Some(below), |one| one.asked_next());
-                    chains.push(steps.collect());
+                    chains.push(below.steps());
                 }
             }
             if matches!(node.kind.as_str(), "Block" | "UncheckedBlock") {
