@@ -59,6 +59,43 @@ fn a_feature_without_a_row_is_told_to_the_plans_writer_and_at_the_close() {
     assert!(closed.contains(&left), "{closed}");
 }
 
+/// Break: say it only of a task with features of its own, and nobody hears of a row that no member can take.
+#[test]
+fn a_silent_row_is_told_of_where_a_take_asks_for_its_feature() {
+    let desk = Desk::new();
+    let settings = desk.build.join("questions.toml");
+    fs::remove_file(&settings).expect("the shipped questions");
+    let asks = "author = \"Answer each.\"\nasked_at_once = { small = 5, large = 5, lines = 10 }\n[points]\n\
+                before = \"Do you build it as the owner asked?\"\n[points.question]\nname = \"as-asked\"\n\
+                text = \"Is it built as the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    fs::write(&settings, asks).expect("questions before the code");
+    let task = desk.case.task.as_str();
+    let told = |feature: &str| {
+        let held = desk.case.home.path().join("held.md");
+        let next = desk.case.home.path().join("next.md");
+        fs::copy(desk.case.path("plan.md"), &held).expect("the plan as it stands");
+        let text = format!(
+            "| task | owner | points | feature | state |\n|---|---|---|---|---|\n\
+             | Room | free (developer) | 1 | {feature} | open |\n"
+        );
+        fs::write(&next, text).expect("the next plan");
+        let files = [&held, &next].map(|file| file.to_str().expect("a path"));
+        let line = [
+            "plan",
+            task,
+            "plan.md",
+            "--base-file",
+            files[0],
+            "--body-file",
+            files[1],
+        ];
+        let printed = desk.runs("team-lead", &line).expect("a plan");
+        printed.contains("rows Room say nothing of a feature")
+    };
+    assert!(told("–"));
+    assert!(!told("none"));
+}
+
 /// test_a_plan_edit_briefs_only_the_members_its_changed_rows_name. Breaks: drop the briefs from `co plan`, and the
 /// developer never hears of its row; brief each member a row names rather than a changed row, and the developer hears
 /// again; send the brief as a notice, and a new owner owes no answer.
