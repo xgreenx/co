@@ -299,6 +299,7 @@ use crate::{
         msg::Print,
         update::Job,
     },
+    happened::Happened,
     unwound::Unwound,
 };
 
@@ -376,10 +377,20 @@ impl CliCommand for DaemonArgs {
             Job::Daemon.begin(ctx.company.build());
         }
         let build = ctx.company.build();
+        let store = match &self.tasks {
+            Some(tasks) => tasks.clone(),
+            None => Store::company_folder(&crate::Company::main_checkout_of(build)?),
+        };
+        // Before its settings are read, whose faults are the first that it can meet.
+        let home = Daemon::home_of_env()?;
+        let writes = StoreId::of(&store)
+            .map_err(Refusal::of)
+            .and_then(|id| Happened::begin(&home.state_dir(&id)).map_err(Refusal::of));
+        if let Err(error) = writes {
+            tracing::warn!(%error, "co daemon: a look at this version reads its log, not what happened");
+        }
         let daemon = match self.tasks {
-            Some(tasks) if self.rehearse => {
-                Daemon::rehearsing(build, Daemon::home_of_env()?, tasks)?
-            }
+            Some(tasks) if self.rehearse => Daemon::rehearsing(build, home, tasks)?,
             tasks => Daemon::of(build, tasks)?,
         };
         if daemon.lacks_app() {

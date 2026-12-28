@@ -34,6 +34,10 @@ use co_cli::{
         Daemon,
         copies::CopyUse,
     },
+    happened::{
+        Happened,
+        What,
+    },
     unwound::Unwound,
 };
 use co_command::ghapp::{
@@ -80,6 +84,11 @@ use co_store::task::Step;
 use co_sys::{
     Process,
     Used,
+};
+use co_watch::duty::Records;
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -308,6 +317,87 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
 
     assert!(ran, "the run watch kept no record within {DEADLINE:?}");
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
+}
+
+/// The program itself writes down what happens to it, from before its duties begin. Breaks: write down only what the log lets
+/// through; forget what stood in the file, or keep what is older than two days; leave out whose turn a warning or a state that
+/// did not read is of; leave out the state.
+#[test]
+fn a_daemon_writes_down_what_happens_whatever_its_log_lets_through() {
+    let lab = Lab::open();
+    let bin = lab.main().join("bin");
+    fs::create_dir(&bin).expect("a folder of programs");
+    let program = bin.join(format!("co-{}", "0123456789".repeat(4)));
+    fs::hard_link(env!("CARGO_BIN_EXE_co"), &program).expect("the program");
+    // Beside a program the sample's settings are refused.
+    let sample = fs::read_to_string(lab.build().path().join("company.toml"));
+    let settings = sample
+        .expect("the settings")
+        .replace("\nsample = true\n", "\n");
+    fs::write(program.with_added_extension("toml"), settings).expect("its settings");
+    let daemon = lab
+        .rehearsing(lab.copy.root(), lab.home.path())
+        .expect("a rehearsal");
+    let folder = daemon.folder();
+    let state = folder.parent().expect("the daemon's state");
+    let records = Records::in_state(state);
+    fs::create_dir_all(&records.folder).expect("the records' folder");
+    let record = records.folder.join("runs.json");
+    fs::write(&record, "{").expect("a record that does not read");
+    let hour = SignedDuration::from_hours(1);
+    let [old, late] = [50, 40].map(|hours| Happened {
+        at: Timestamp::now() - hour * hours,
+        what: What::Begins,
+    });
+    let lines = [&old, &late].map(|one| serde_json::to_string(one).expect("a line"));
+    fs::write(state.join("happened.jsonl"), lines.join("\n") + "\n")
+        .expect("what happened before");
+    let mut kept = Restart::of(&records.folder, DEADLINE).expect("a watch on it");
+    let log = lab.company.path().join("log");
+    let mut serving = Command::new(&program)
+        .args(["daemon", "--rehearse", "--tasks"])
+        .arg(lab.copy.root())
+        .current_dir(lab.main())
+        .env("HOME", lab.home.path())
+        .env("RUST_LOG", "error")
+        .stderr(fs::File::create(&log).expect("a log"))
+        .spawn()
+        .expect("a daemon");
+    let failing = |records: &Records| {
+        let fails = records.fails().unwrap_or_default();
+        fails.iter().any(|fails| fails.duty == "runs")
+    };
+    while !failing(&records) && kept.wait() {}
+    let fails = failing(&records);
+    serving.kill().expect("the daemon stops");
+    serving.wait().expect("its end");
+
+    let log = fs::read_to_string(log).expect("the log");
+    assert!(
+        fails,
+        "the run watch did not fail within {DEADLINE:?}: {log}"
+    );
+    assert!(!log.contains("WARN"), "{log}");
+    let happened = Happened::all(state).expect("what happened");
+    assert_eq!(happened[0], late);
+    assert_eq!(happened[1].what, What::Begins, "{happened:?}");
+    let unread = What::Unread {
+        path: record,
+        duty: Some("runs".to_owned()),
+    };
+    assert!(
+        happened.iter().any(|one| one.what == unread),
+        "{happened:?}"
+    );
+    let warned = happened.iter().any(|one| match &one.what {
+        What::Warning(words) => {
+            words.module == "co_watch::duty"
+                && words.duty.as_deref() == Some("runs")
+                && words.cause.is_some()
+        }
+        _ => false,
+    });
+    assert!(warned, "{happened:?}");
 }
 
 /// Names the test's daemon child that logs what each turn asked for.

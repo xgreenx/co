@@ -1,6 +1,8 @@
-//! What a log complains of in a stretch of time, so that a new program's faults show beside those of the one before.
+//! What went wrong in a stretch of a daemon's time, so that a new program's faults show beside those of the one before.
+//! A fault is known by where it is, never by its words.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -10,6 +12,7 @@ use std::{
         Display,
         Formatter,
     },
+    path::PathBuf,
     sync::LazyLock,
 };
 
@@ -19,44 +22,141 @@ use jiff::{
     Timestamp,
 };
 use regex::Regex;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-/// What differs between two lines of one fault: ids, numbers, commits.
+use crate::happened::{
+    Happened,
+    What,
+};
+
+/// What differs between two causes that are one: ids, numbers, commits.
 static VARIES: LazyLock<Regex> = pattern!(r"\b[0-9a-f]{7,}\b|\d+");
-
-/// Where a line's words end and its fields begin, such as ` route=msg.post`.
-static FIELD: LazyLock<Regex> = pattern!(r" [a-z_][a-z0-9_.]*=");
-
-/// Where a line names the cause of its fault.
-const CAUSE: &str = " error=";
 
 /// How many times a known fault has to come for a new cause to be told, and how many times as often as before to have
 /// grown: fewer happen by chance on a quiet day.
 const GROWN: usize = 3;
 
-/// The faults in a stretch of a log. A warning is known by its words: its fields name what it met this time, a route, a
-/// branch or a caller, so with them a warning of every day would be new at each name. An error or a panic is known by its
-/// whole line.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Faults(BTreeMap<String, Met>);
+/// One kind of fault, by where it is.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fault {
+    /// A duty can't do a thing.
+    Duty {
+        /// Its name.
+        duty: String,
+        /// The thing, as the duty names it.
+        what: String,
+    },
+    /// The log has an error of a module.
+    Error {
+        /// The module.
+        module: String,
+    },
+    /// A thread panicked in a source file.
+    Panic {
+        /// The file.
+        file: String,
+        /// The duty whose turn it ended.
+        duty: Option<String>,
+    },
+    /// A file of the daemon's state did not read.
+    Unread {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The log has a warning of a module.
+    Warning {
+        /// The module.
+        module: String,
+        /// The names of its fields, which tell the warnings of one module apart.
+        fields: BTreeSet<String>,
+        /// The duty that it is about.
+        duty: Option<String>,
+    },
+}
 
-/// How a stretch of a log met one fault: each time and its line, without the numbers and ids in it. Never empty.
+impl Fault {
+    /// Whether a version that brings it stops. A warning says that the program went on: a duty that could not go on fails,
+    /// and so does one whose turn panicked.
+    pub fn stops(&self) -> bool {
+        match self {
+            Fault::Duty { .. } | Fault::Error { .. } | Fault::Unread { .. } => true,
+            Fault::Panic { duty, .. } => duty.is_none(),
+            Fault::Warning { .. } => false,
+        }
+    }
+
+    /// The fault that `what` is, with its line for people and the error that it names; none where it is none, and for a state
+    /// that a duty's turn did not read, since that duty fails.
+    fn of(what: &What) -> Option<(Fault, Cow<'_, str>, Option<&str>)> {
+        Some(match what {
+            What::Begins | What::Unread { duty: Some(_), .. } => return None,
+            What::Unread { path, duty: None } => {
+                let line = format!("the state {} did not read", path.display());
+                (Fault::Unread { path: path.clone() }, line.into(), None)
+            }
+            What::Panic { file, duty, line } => {
+                let (file, duty) = (file.clone(), duty.clone());
+                (Fault::Panic { file, duty }, line.into(), None)
+            }
+            What::Error(words) => {
+                let module = words.module.clone();
+                let cause = words.cause.as_deref();
+                (Fault::Error { module }, (&words.line).into(), cause)
+            }
+            What::Warning(words) => {
+                let fault = Fault::Warning {
+                    module: words.module.clone(),
+                    fields: words.fields.clone(),
+                    duty: words.duty.clone(),
+                };
+                (fault, (&words.line).into(), words.cause.as_deref())
+            }
+        })
+    }
+}
+
+impl Display for Fault {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::Duty { duty, what } => write!(f, "{duty}, {what}"),
+            Fault::Error { module } => write!(f, "an error of {module}"),
+            Fault::Panic { file, .. } => write!(f, "a panic in {file}"),
+            Fault::Unread { path } => write!(f, "the state {}", path.display()),
+            Fault::Warning { module, .. } => write!(f, "a warning of {module}"),
+        }
+    }
+}
+
+/// The faults in a stretch of time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Met(Vec<(Timestamp, String)>);
+pub struct Faults(BTreeMap<Fault, Met>);
+
+/// How a stretch of time met one fault. Never empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Met(Vec<Once>);
+
+/// One time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Once {
+    at: Timestamp,
+    line: String,
+    /// The error that it names, without the numbers and ids in it.
+    cause: Option<String>,
+}
 
 impl Met {
     /// Its first line.
     fn line(&self) -> &str {
-        self.0.first().map_or("", |(_, line)| line)
-    }
-
-    /// The causes that its lines name.
-    fn causes(&self) -> BTreeSet<&str> {
-        self.0.iter().filter_map(|(_, line)| cause(line)).collect()
+        self.0.first().map_or("", |once| &once.line)
     }
 
     /// How often it came in the busiest stretch of `length`.
     fn busiest(&self, length: SignedDuration) -> usize {
-        let mut times: Vec<Timestamp> = self.0.iter().map(|(at, _)| *at).collect();
+        let mut times: Vec<Timestamp> = self.0.iter().map(|once| once.at).collect();
         times.sort_unstable();
         let mut from = 0;
         let mut most = 0;
@@ -68,16 +168,6 @@ impl Met {
         }
         most
     }
-}
-
-/// The cause that `line` names, up to its next field.
-fn cause(line: &str) -> Option<&str> {
-    let (_, cause) = line.split_once(CAUSE)?;
-    Some(
-        FIELD
-            .find(cause)
-            .map_or(cause, |field| &cause[..field.start()]),
-    )
 }
 
 /// A fault known from before that came in another way than then.
@@ -117,45 +207,59 @@ impl Display for Grown<'_> {
     }
 }
 
+/// A fault that a stretch of time has and the one before had not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct New<'a> {
+    /// The fault.
+    pub fault: &'a Fault,
+    /// Its first line, for people.
+    pub line: &'a str,
+    /// How often it came.
+    pub count: usize,
+}
+
+impl Display for New<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{} times: {}", self.count, self.line)
+    }
+}
+
 impl Faults {
-    /// Those of `log` from `from` up to `to`: each warning, each error and each panic. A line without a time of its own
-    /// is of the one above it.
-    pub fn between(log: &str, from: Timestamp, to: Timestamp) -> Faults {
+    /// Those of `happened` from `from` up to `to`.
+    pub fn between<'a>(
+        happened: impl IntoIterator<Item = &'a Happened>,
+        from: Timestamp,
+        to: Timestamp,
+    ) -> Faults {
         let mut faults = Faults::default();
-        let mut at = None;
-        for line in log.lines() {
-            let dated = line.split_once(' ').and_then(|(time, said)| {
-                Some((time.parse::<Timestamp>().ok()?, said.trim_start()))
-            });
-            let said = match dated {
-                Some((time, said)) => {
-                    at = Some(time);
-                    said
-                }
-                None => line,
-            };
-            let fault = match dated {
-                Some(_) => said.starts_with("WARN ") || said.starts_with("ERROR "),
-                None => said.contains(" panicked at "),
-            };
-            if let Some(at) = at.filter(|at| fault && from <= *at && *at < to) {
-                let line = VARIES.replace_all(said, "#").into_owned();
-                let words = FIELD.find(&line).filter(|_| line.starts_with("WARN "));
-                let known =
-                    line[..words.map_or(line.len(), |field| field.start())].to_owned();
-                faults.0.entry(known).or_default().0.push((at, line));
+        for Happened { at, what } in happened {
+            if *at < from || to <= *at {
+                continue;
             }
+            let Some((fault, line, cause)) = Fault::of(what) else {
+                continue;
+            };
+            faults.0.entry(fault).or_default().0.push(Once {
+                at: *at,
+                line: line.into_owned(),
+                cause: cause.map(|cause| VARIES.replace_all(cause, "#").into_owned()),
+            });
         }
         faults
     }
 
-    /// Those that `before` has not, each by its first line and with its count.
-    pub fn new_since(&self, before: &Faults) -> Vec<(&str, usize)> {
+    /// Those that `before` has not.
+    pub fn new_since(&self, before: &Faults) -> Vec<New<'_>> {
         let new = self
             .0
             .iter()
             .filter(|(fault, _)| !before.0.contains_key(*fault));
-        new.map(|(_, met)| (met.line(), met.0.len())).collect()
+        new.map(|(fault, met)| New {
+            fault,
+            line: met.line(),
+            count: met.0.len(),
+        })
+        .collect()
     }
 
     /// Those that `before` has too and that came for a new cause, or far more often than in its busiest `length`, which
@@ -165,15 +269,14 @@ impl Faults {
             .iter()
             .filter_map(|(fault, met)| {
                 let before = before.0.get(fault)?;
-                let causes = before.causes();
-                let new = met.0.iter().map(|(_, line)| line.as_str());
-                let new: Vec<&str> = new
-                    .filter(|line| {
-                        cause(line).is_some_and(|cause| !causes.contains(cause))
-                    })
-                    .collect();
+                let known: BTreeSet<&Option<String>> =
+                    before.0.iter().map(|once| &once.cause).collect();
+                let is_new =
+                    |once: &&Once| once.cause.is_some() && !known.contains(&once.cause);
+                let new: Vec<&Once> = met.0.iter().filter(is_new).collect();
                 let count = new.len();
-                if let Some(line) = new.first().filter(|_| count >= GROWN) {
+                if let Some(once) = new.first().filter(|_| count >= GROWN) {
+                    let line = &once.line;
                     return Some(Grown::Caused { line, count });
                 }
                 let (count, most) = (met.0.len(), before.busiest(length));

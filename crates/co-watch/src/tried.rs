@@ -89,6 +89,13 @@ struct Failure {
 }
 
 impl Failing {
+    /// Each thing, and since when it fails.
+    pub fn all(&self) -> impl Iterator<Item = (&str, Timestamp)> {
+        self.0
+            .iter()
+            .map(|(what, failure)| (what.as_str(), failure.since))
+    }
+
     /// Moves the record of what `address` hears of on past `tried` at `now`, and answers its notice where there is
     /// something to hear.
     pub fn after(

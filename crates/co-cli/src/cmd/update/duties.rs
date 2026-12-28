@@ -677,8 +677,9 @@ impl Copy {
     fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
         let mut daemon = self.daemon()?;
         let before = daemon.until(&[SERVES])?;
-        let mut unread = daemon.says(time, StateError::unread)?;
-        unread.extend(before.into_iter().filter(|line| StateError::unread(line)));
+        let is_unread = |line: &str| StateError::unread(line).is_some();
+        let mut unread = daemon.says(time, is_unread)?;
+        unread.extend(before.into_iter().filter(|line| is_unread(line)));
         Ok(unread)
     }
 
