@@ -196,6 +196,7 @@ pub use github::{
         Head,
         HeadCheck,
         Headline,
+        LastCheck,
         Look,
         MergeMethod,
         MergeMethods,

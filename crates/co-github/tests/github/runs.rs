@@ -16,6 +16,7 @@ use co_github::{
     Headline,
     JobAttempt,
     Landed,
+    LastCheck,
     OpenPull,
     RunEvent,
     RunStand,
@@ -404,6 +405,40 @@ mod jobs {
         assert_eq!(
             merged(None),
             [newest, &own, "https://github.com/o/r/pull/10"]
+        );
+    }
+
+    /// The newest commit has no check yet, and those of the one before run, were cancelled or skipped. Breaks: take one of
+    /// these for a result; take an older result over a newer one; or let one check that passed hide another of its name that
+    /// failed.
+    #[test]
+    fn a_check_of_a_branch_is_told_by_the_newest_commit_with_a_result() {
+        let answer = include_str!("fixtures/branch-checks.json");
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let last = script.gh().branch_checks(&repo("o/r"), "trunk");
+        let told = |check: &LastCheck| {
+            format!(
+                "{} {:?} {}",
+                check.name,
+                check.outcome,
+                &check.commit.as_str()[..1]
+            )
+        };
+        assert_eq!(
+            last.expect("the checks")
+                .iter()
+                .map(told)
+                .collect::<Vec<_>>(),
+            ["lints Passed c", "tests Failed c", "sign-off Passed b"]
+        );
+        assert!(script.query(0).contains("history(first: 20)"));
+
+        let gone = r#"{"data": {"repository": {"ref": null}}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(gone)]);
+        let refused = script.gh().branch_checks(&repo("o/r"), "trunk");
+        assert!(
+            matches!(&refused, Err(GitHubError::NoRef { refs, .. }) if refs == "trunk"),
+            "{refused:?}"
         );
     }
 

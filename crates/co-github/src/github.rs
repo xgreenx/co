@@ -79,6 +79,7 @@ use crate::github::{
         GitHubReview,
         Head,
         Headline,
+        LastCheck,
         Look,
         MergeState,
         Merged,
@@ -218,6 +219,9 @@ pub trait GitHub: Sync {
     -> Result<Vec<Landed>>;
     /// The newest pull requests of `repo` that the account `author` opened, in any state, up to [`Opened::MOST`].
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;
+    /// How each check of the branch `branch` last ended, at the newest of its last 20 commits that the check says something
+    /// of. One that says nothing of them is left out.
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<Vec<LastCheck>>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
     /// The open pull requests of `repo`, up to a hundred, the one that changed last first.

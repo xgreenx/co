@@ -17,6 +17,7 @@ use crate::github::reader::Reader;
 mod activity;
 mod annotated;
 mod author;
+mod branch_checks;
 mod checks;
 mod ends;
 mod files;
@@ -44,6 +45,10 @@ pub(crate) use annotated::Annotated;
 pub(crate) use author::{
     Author,
     Named,
+};
+pub(crate) use branch_checks::{
+    BRANCH_CHECKS,
+    BranchChecksRaw,
 };
 pub(crate) use checks::ChecksRaw;
 pub(crate) use ends::EndsRaw;

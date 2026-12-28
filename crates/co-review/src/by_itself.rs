@@ -19,6 +19,7 @@ use co_core::{
 };
 use co_github::{
     Act,
+    Ci,
     Committed,
     Ended,
     Gate,
@@ -28,6 +29,7 @@ use co_github::{
     MainRow,
     MergeStatus,
     Note,
+    Outcome,
     RequiredChecks,
     RollupState,
     Touched,
@@ -183,9 +185,24 @@ pub enum Leaves {
         /// Its run.
         run: RunRef,
     },
-    /// No row of `runs.toml` names the checks on the branch it goes into.
-    #[error("no [[main]] row of runs.toml names the checks on {0}")]
+    /// The branch it goes into is red by a check that is required there, and stays so until a later commit passes it.
+    #[error("{branch} is red: the check \"{check}\" failed at {commit}")]
+    RedCheck {
+        /// The branch.
+        branch: String,
+        /// The check.
+        check: String,
+        /// The commit.
+        commit: Sha,
+    },
+    /// Nothing names the checks on the branch it goes into: no row of `runs.toml`, nor a rule at GitHub.
+    #[error(
+        "GitHub requires no check on {0}, and no [[main]] row of runs.toml names one"
+    )]
     Unwatched(String),
+    /// None of the checks that are required on the branch it goes into has a result on its last commits.
+    #[error("no check that is required on {0} has a result on its last commits")]
+    UnsaidChecks(String),
     /// None of the last runs of this workflow on the branch it goes into says how its files stand.
     #[error("none of the last runs of {workflow} on {branch} tells whether it passes")]
     Unsaid {
@@ -201,7 +218,11 @@ impl Leaves {
     fn of_base(&self) -> bool {
         matches!(
             self,
-            Leaves::Red { .. } | Leaves::Unwatched(_) | Leaves::Unsaid { .. }
+            Leaves::Red { .. }
+                | Leaves::RedCheck { .. }
+                | Leaves::Unwatched(_)
+                | Leaves::Unsaid { .. }
+                | Leaves::UnsaidChecks(_)
         )
     }
 
@@ -243,8 +264,10 @@ impl Leaves {
             | Leaves::Person { .. }
             | Leaves::Stranger { .. }
             | Leaves::Unchecked
+            | Leaves::RedCheck { .. }
             | Leaves::Unwatched(_)
-            | Leaves::Unsaid { .. } => true,
+            | Leaves::Unsaid { .. }
+            | Leaves::UnsaidChecks(_) => true,
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
@@ -304,7 +327,12 @@ impl Leaves {
             Leaves::Red { .. } | Leaves::Unsaid { .. } => {
                 "a run that passes there clears it"
             }
-            Leaves::Unwatched(_) => "a row in runs.toml clears it",
+            Leaves::RedCheck { .. } | Leaves::UnsaidChecks(_) => {
+                "a commit there that passes it clears it"
+            }
+            Leaves::Unwatched(_) => {
+                "a rule at GitHub that requires a check on that branch clears it, or a row in runs.toml"
+            }
             Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => {
                 "it passes"
             }
@@ -317,6 +345,32 @@ impl Leaves {
             | Leaves::Stranger { .. }
             | Leaves::Unchecked => "it merges by hand",
         }
+    }
+
+    /// What the checks that are required of a request with the checks `ci` leave to a person, by how each last ended on the
+    /// branch that it goes into. One without a result there keeps nothing beside another, since some run on requests alone;
+    /// nor does one that is `spared`.
+    fn red_checks(
+        github: &impl GitHub,
+        ahead: &Ahead,
+        (repo, ci): (&Repo, &Ci),
+        spared: impl Fn(&str) -> bool,
+    ) -> Result<Vec<Leaves>, GitHubError> {
+        let mut last = ahead.branch_checks(github, repo, &ci.base)?;
+        last.retain(|check| ci.required.contains(&check.name));
+        if last.is_empty() {
+            return Ok(vec![Leaves::UnsaidChecks(ci.base.clone())]);
+        }
+        let red = last
+            .into_iter()
+            .filter(|check| check.outcome == Outcome::Failed && !spared(&check.name));
+        Ok(red
+            .map(|check| Leaves::RedCheck {
+                branch: ci.base.clone(),
+                check: check.name,
+                commit: check.commit,
+            })
+            .collect())
     }
 
     /// What the checks on the default branch of `repo` leave to a person, as `mains` names them: of each workflow, the
@@ -747,7 +801,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
-        let red = Leaves::red(github, ahead, (&pr.repo, mains), spared)?.into_iter();
+        let is_watched = |row: &MainRow| row.repo == pr.repo && !row.workflows.is_empty();
+        let red = match mains.iter().any(is_watched) || ci.required.is_empty() {
+            true => Leaves::red(github, ahead, (&pr.repo, mains), spared)?,
+            false => Leaves::red_checks(github, ahead, (&pr.repo, ci), spared)?,
+        };
+        let red = red.into_iter();
         // Where no job tests a request, none tests the branch.
         leaves.extend(
             red.filter(|why| !(only_settings && matches!(why, Leaves::Unwatched(_)))),

@@ -1,0 +1,230 @@
+{
+  "data": {
+    "repository": {
+      "ref": {
+        "target": {
+          "history": {
+            "nodes": [
+              {
+                "oid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "statusCheckRollup": null
+              },
+              {
+                "oid": "dddddddddddddddddddddddddddddddddddddddd",
+                "statusCheckRollup": {
+                  "state": "PENDING",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "d1",
+                        "name": "tests",
+                        "status": "IN_PROGRESS",
+                        "conclusion": null,
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": null,
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "id": "d2",
+                        "name": "lints",
+                        "status": "COMPLETED",
+                        "conclusion": "CANCELLED",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "id": "d3",
+                        "name": "page",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-page10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "page"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "cccccccccccccccccccccccccccccccccccccccc",
+                "statusCheckRollup": {
+                  "state": "PENDING",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "c1",
+                        "name": "tests",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "id": "c2",
+                        "name": "tests",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-nightly10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "nightly"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "id": "c3",
+                        "name": "lints",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "statusCheckRollup": {
+                  "state": "PENDING",
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "id": "b1",
+                        "name": "tests",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "id": "b2",
+                        "name": "lints",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "startedAt": "2026-12-20T10:00:00Z",
+                        "completedAt": "2026-12-20T10:00:30Z",
+                        "checkSuite": {
+                          "id": "suite-ci10:00",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "app": {
+                            "slug": "github-actions"
+                          },
+                          "workflowRun": {
+                            "event": "push",
+                            "workflow": {
+                              "id": "ci"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "sign-off",
+                        "state": "SUCCESS",
+                        "createdAt": "2026-12-20T09:00:00Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

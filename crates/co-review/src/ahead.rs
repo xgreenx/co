@@ -17,6 +17,7 @@ use co_github::{
     GitHub,
     GitHubError,
     JobAttempt,
+    LastCheck,
     Look,
     WorkflowRun,
 };
@@ -33,6 +34,7 @@ pub struct Ahead {
     checks: ByPr<Ci>,
     looks: ByPr<Look>,
     branches: Kept<Repo, String>,
+    branch_checks: Kept<(Repo, String), Vec<LastCheck>>,
     runs: Kept<(Repo, String), Vec<WorkflowRun>>,
     jobs: Kept<(Repo, u64), Vec<JobAttempt>>,
 }
@@ -90,6 +92,19 @@ impl Ahead {
     ) -> Result<String, GitHubError> {
         self.branches
             .get(repo.clone(), || github.repo_default_branch(repo))
+    }
+
+    /// How each check of `branch` of `repo` last ended.
+    pub(crate) fn branch_checks(
+        &self,
+        github: &impl GitHub,
+        repo: &Repo,
+        branch: &str,
+    ) -> Result<Vec<LastCheck>, GitHubError> {
+        self.branch_checks
+            .get((repo.clone(), branch.to_owned()), || {
+                github.branch_checks(repo, branch)
+            })
     }
 
     /// The runs of `workflow` that a push to `branch`, the default one of `repo`, started.

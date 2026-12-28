@@ -203,7 +203,7 @@ impl Context {
     }
 
     /// How it ended; none where it said nothing of the commit, as a skipped one.
-    fn outcome(&self) -> Option<Outcome> {
+    pub(crate) fn outcome(&self) -> Option<Outcome> {
         match self {
             _ if self.failed() => Some(Outcome::Failed),
             Self::CheckRun { conclusion, .. } => {

@@ -633,6 +633,17 @@ pub enum Outcome {
     Failed,
 }
 
+/// How a check of a branch last ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastCheck {
+    /// Its name.
+    pub name: String,
+    /// How.
+    pub outcome: Outcome,
+    /// The commit, the newest one that it says something of.
+    pub commit: Sha,
+}
+
 /// A PR's head commit, whether it is a draft, and how the head's checks stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ci {

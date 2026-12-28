@@ -1,0 +1,35 @@
+# The checks of the newest commits of a branch, the newest commit first: how each one last ended there tells whether the
+# branch is red. The commits after the last result have checks that wait, run, or were cancelled.
+query BranchChecks($owner: String!, $name: String!, $branch: String!) {
+  repository(owner: $owner, name: $name) {
+    ref(qualifiedName: $branch) {
+      target {
+        ... on Commit {
+          history(first: 20) {
+            nodes {
+              oid
+              statusCheckRollup {
+                state
+                contexts(first: 100) {
+                  nodes {
+                    __typename
+                    ... on CheckRun {
+                      id
+                      name
+                      status
+                      conclusion
+                      startedAt
+                      completedAt
+                      checkSuite { id createdAt app { slug } workflowRun { event workflow { id } } }
+                    }
+                    ... on StatusContext { context state createdAt }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
