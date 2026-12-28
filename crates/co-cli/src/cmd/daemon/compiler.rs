@@ -264,7 +264,7 @@ impl Compiles for OwnCompiler {
         let give_back = |had| {
             self.give_back(&folder, had).unwrap_or_else(|error| {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
-                false
+                Filled::HasRoom
             })
         };
         let mut lacking = Lacking::default();
@@ -340,7 +340,7 @@ impl Compiles for OwnCompiler {
         }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
-        // What came of one build, and whether what was there before left it too little room.
+        // What came of one build, and whether it lacked room for what was there before.
         let once = |begin: &dyn Fn() -> Result<(), Refusal>| {
             let begun = self
                 .has_room()
@@ -351,10 +351,16 @@ impl Compiles for OwnCompiler {
                 Err(error) => (Err(error), 0),
             };
             let made = made.unwrap_or_else(|error| Err(for_now(error)));
-            (made, give_back(had) && had > 0)
+            let lacked_room = match give_back(had) {
+                Filled::HasRoom => false,
+                Filled::NextPasses => matches!(made, Err(Unmade::ForNow(_))),
+                // An index that it gave all the same may lack a part.
+                Filled::Passed => true,
+            };
+            (made, lacked_room && had > 0)
         };
         let (mut made, was_full) = once(&|| self.begin(&folder, &main, begins));
-        if was_full && matches!(made, Err(Unmade::ForNow(_))) {
+        if was_full {
             tracing::info!(%repo, ?place, %commit, "the folder of a build was full, so it is built once more from an empty one");
             // Main's may be as full.
             (made, _) = once(&|| match folder == main {
@@ -819,11 +825,11 @@ impl OwnCompiler {
 
     /// Removes what the build in `folder` left where the queue's runs need the room as much as they lack, and where the next
     /// build there would have too little: one more that adds as much would pass [`OwnCompiler::most`]. The folder held `had`
-    /// bytes when the build began. One that began with none tells nothing of the next, which adds far less. Answers whether
-    /// it was too much.
-    fn give_back(&self, folder: &Path, had: u64) -> Result<bool, Refusal> {
+    /// bytes when the build began. One that began with none tells nothing of the next, which adds far less. Answers how
+    /// far the folder was filled.
+    fn give_back(&self, folder: &Path, had: u64) -> Result<Filled, Refusal> {
         if !self.folder.exists() {
-            return Ok(false);
+            return Ok(Filled::HasRoom);
         }
         let failed = |error: io::Error| folder.refused()(error);
         let least = self.least()?;
@@ -834,11 +840,13 @@ impl OwnCompiler {
             0 => 0,
             had => left.saturating_sub(had),
         };
-        let is_too_much = left.saturating_add(added) >= self.most.0;
-        if is_too_much {
-            fs::remove_dir_all(folder).if_there().map_err(failed)?;
-        }
-        Ok(is_too_much)
+        let filled = match self.most.0 {
+            most if left > most => Filled::Passed,
+            most if left.saturating_add(added) >= most => Filled::NextPasses,
+            _ => return Ok(Filled::HasRoom),
+        };
+        fs::remove_dir_all(folder).if_there().map_err(failed)?;
+        Ok(filled)
     }
 
     /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
@@ -959,6 +967,17 @@ impl Vacates for Path {
         let paths = entries.map(|entry| Ok(entry?.path()));
         Size::of(&paths.collect::<io::Result<Vec<_>>>()?)
     }
+}
+
+/// How far a build filled its folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filled {
+    /// Another build that adds as much fits in.
+    HasRoom,
+    /// Another one would pass the bound.
+    NextPasses,
+    /// It passed the bound itself, so the fence ended a step of it.
+    Passed,
 }
 
 /// The folders in a folder; none where that is not there.
