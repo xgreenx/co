@@ -16,6 +16,7 @@ use std::{
         Mutex,
         MutexGuard,
         atomic::{
+            AtomicBool,
             AtomicU64,
             Ordering,
         },
@@ -200,6 +201,8 @@ pub struct CallBoard {
     /// The requests whose answer about the design could not be written: their architects are called without it.
     gave_up: Arc<Mutex<BTreeSet<PullRequestRef>>>,
     waits: Arc<WaitBell>,
+    /// Whether a pass of the duty has filled it since the daemon started.
+    filled: Arc<AtomicBool>,
 }
 
 impl CallBoard {
@@ -211,6 +214,7 @@ impl CallBoard {
     ) {
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
+        self.filled.store(true, Ordering::Release);
         if !self.waiting().is_empty() {
             self.waits.bell.ring();
         }
@@ -268,6 +272,20 @@ impl CallBoard {
     pub fn seats(&self, change: &impl NamesChange) -> Option<Followed> {
         let name = self.listed(change.name());
         self.followed.lock().whole().get(&name).cloned()
+    }
+
+    /// Each change with an open seat that a member has, and those of its seats; none before the first pass of the duty.
+    pub fn taken(&self) -> Option<Vec<(ChangeName, Followed)>> {
+        if !self.filled.load(Ordering::Acquire) {
+            return None;
+        }
+        let followed = self.followed.lock().whole();
+        let taken = followed.iter().map(|(change, one)| {
+            let mut one = one.clone();
+            one.seats.retain(|seat| seat.to.is_some());
+            (change.clone(), one)
+        });
+        Some(taken.filter(|(_, one)| !one.seats.is_empty()).collect())
     }
 
     /// The name that `change` stands under here: its link where a request shows it.

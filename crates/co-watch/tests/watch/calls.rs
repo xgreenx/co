@@ -760,6 +760,22 @@ fn who_reads_a_change_keeps_the_seat_once_a_request_shows_it() {
     assert_eq!(seats.open(FIRST), 1, "its ask stands");
 }
 
+/// Breaks: take a board that no pass has filled for one without a seat; tell of an open seat as of one that is read.
+#[test]
+fn the_taken_seats_are_known_from_the_first_pass_on() {
+    let mut seats = Seats::of(READY);
+    let readers = |seats: &Seats| {
+        let taken = seats.duty.board.taken()?;
+        let seats = taken.into_iter().flat_map(|(_, one)| one.seats);
+        Some(seats.map(|seat| seat.to).collect::<Vec<_>>())
+    };
+    assert_eq!(readers(&seats), None);
+    seats.turn();
+    assert_eq!(readers(&seats), Some(vec![]));
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(readers(&seats), Some(vec![Some(FIRST.to_owned())]));
+}
+
 /// Breaks: go by the switch alone and not by when the request was linked; by the link and not by the draft; or judge a draft
 /// that calls no role, which reads as one whose reviews are all in.
 #[test]

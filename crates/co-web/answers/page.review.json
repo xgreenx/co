@@ -1,0 +1,97 @@
+{
+  "chat": {
+    "lines": [
+      {
+        "at": "2026-05-04T10:00:00+00:00",
+        "kind": "asked",
+        "by": {
+          "text": "co-watch"
+        },
+        "text": {
+          "text": "Please read https://github.com/acme/site/pull/12 of T-0001."
+        }
+      },
+      {
+        "at": "2026-05-04T10:01:30+00:00",
+        "kind": "said",
+        "text": {
+          "text": "I read the basket first."
+        }
+      },
+      {
+        "at": "2026-05-04T10:02:30+00:00",
+        "kind": "ran",
+        "text": {
+          "text": "Show the change"
+        }
+      },
+      {
+        "at": "2026-05-04T10:03:30+00:00",
+        "kind": "read",
+        "file": {
+          "text": "basket.rs"
+        }
+      },
+      {
+        "at": "2026-05-04T10:04:00+00:00",
+        "kind": "asked",
+        "by": {
+          "text": "dev-1"
+        },
+        "text": {
+          "text": "T-0001 now sells by weight too."
+        }
+      },
+      {
+        "at": "2026-05-04T10:04:30+00:00",
+        "kind": "searched"
+      },
+      {
+        "at": "2026-05-04T10:05:00+00:00",
+        "kind": "asked",
+        "by": {
+          "text": "dev-2"
+        },
+        "text": null
+      },
+      {
+        "at": "2026-05-04T10:05:30+00:00",
+        "kind": "browsed"
+      },
+      {
+        "at": "2026-05-04T10:06:30+00:00",
+        "kind": "delegated"
+      },
+      {
+        "at": "2026-05-04T10:07:30+00:00",
+        "kind": "changed",
+        "file": {
+          "text": "findings.md"
+        }
+      },
+      {
+        "at": "2026-05-04T10:08:30+00:00",
+        "kind": "used"
+      },
+      {
+        "at": "2026-05-04T10:09:30+00:00",
+        "kind": "ran",
+        "text": null
+      },
+      {
+        "at": "2026-05-04T10:10:30+00:00",
+        "kind": "said",
+        "text": "held"
+      },
+      {
+        "at": "2026-05-04T10:11:30+00:00",
+        "kind": "said",
+        "text": {
+          "text": "The weight is rounded twice."
+        }
+      }
+    ],
+    "more": false,
+    "broken": 0
+  }
+}
