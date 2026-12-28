@@ -90,7 +90,9 @@ impl Lints {
         // A crate is compiled once more with its own tests.
         let finds: BTreeSet<&Find> = all().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
-        finds.extend(Asks::of(crates, known).in_loops());
+        let asks = Asks::of(crates, known);
+        finds.extend(asks.in_loops());
+        finds.extend(asks.starts());
         finds.sort_unstable();
         // The second of one key in a file gets a 2 behind it.
         let mut met: HashMap<(String, String, String), u32> = HashMap::new();

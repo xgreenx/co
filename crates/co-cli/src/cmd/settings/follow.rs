@@ -7,6 +7,7 @@ use std::{
     os::unix::process::CommandExt as _,
     path::PathBuf,
     process::{
+        Child,
         Command as Process,
         Stdio,
     },
@@ -20,6 +21,7 @@ use co_core::{
     ORIGIN_MAIN,
     Refusal,
     Sha,
+    StartsAlone as _,
     company::remote,
 };
 use co_github::FetchesMain as _;
@@ -161,9 +163,12 @@ impl<C> MainCheckout<C> {
             .env_clear()
             .envs(&env.0)
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             // The hook leaves an update behind that may start the daemon anew: in a group of its own it outlives that.
             .process_group(0)
-            .output()
+            .start_alone()
+            .and_then(Child::wait_with_output)
             .map_err(|e| Refusal::new(format!("git merge: {e}")))?;
         if moved.status.success() {
             tracing::info!(%main, "the main checkout follows main");

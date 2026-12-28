@@ -46,6 +46,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    StartsAlone as _,
     System,
     company::{
         Settings,
@@ -708,7 +709,7 @@ impl<'a> Running<'a> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()
+            .start_alone()
             .map_err(failed)?;
         let (says, heard) = mpsc::channel();
         let log = child.stderr.take();

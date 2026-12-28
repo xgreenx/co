@@ -48,6 +48,7 @@ use co_core::{
     Refuses,
     Replace as _,
     Sha,
+    StartsAlone as _,
     TaskId,
 };
 use co_sys::{
@@ -1081,6 +1082,6 @@ impl Place {
             .stdout(Stdio::from(self.log.try_clone()?))
             .stderr(Stdio::from(self.log))
             .new_session()
-            .spawn()
+            .start_alone()
     }
 }

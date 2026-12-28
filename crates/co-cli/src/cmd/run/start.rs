@@ -23,6 +23,7 @@ use co_core::{
     Env,
     GitDir,
     Refusal,
+    StartsAlone as _,
     TaskId,
 };
 use co_messages::queue::QueueCheck;
@@ -400,7 +401,8 @@ impl HereAndNow for process::Command {
     fn here_and_now(&mut self, name: &str) -> ExitCode {
         let Env(env) = Env::current().without_builds();
         // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
-        let started = self.env_clear().envs(env).env_remove(CHECKOUT).status();
+        self.env_clear().envs(env).env_remove(CHECKOUT);
+        let started = self.start_alone().and_then(|mut child| child.wait());
         match started {
             Ok(status) => ExitCode::from(
                 status

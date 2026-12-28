@@ -18,7 +18,11 @@ use std::{
         unix::process::ExitStatusExt,
     },
     path::Path,
-    process::Command as Spawn,
+    process::{
+        Child,
+        Command as Spawn,
+        Stdio,
+    },
     sync::mpsc,
     thread,
     time::{
@@ -38,6 +42,7 @@ use co_core::{
     ProcessStart,
     RunError,
     Say,
+    StartsAlone as _,
     System,
 };
 use co_fixtures::Helper;
@@ -166,12 +171,55 @@ fn of_a_guests_output_the_first_part_is_kept() {
     assert_eq!(done.stderr, b"end\n");
 }
 
+/// The command that lists what it has open.
+const OPEN: [&str; 2] = ["/bin/ls", "/dev/fd"];
+
+/// A program started by itself, as a server or a session is, holds no pipe of a command that starts beside it. Break: start
+/// it by `spawn` on macOS.
+#[test]
+fn a_program_that_is_started_by_itself_holds_nothing_of_a_command() {
+    let open = || {
+        let mut list = Spawn::new(OPEN[0]);
+        let list = list
+            .arg(OPEN[1])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        let done = list.start_alone().and_then(Child::wait_with_output);
+        String::from_utf8(done.expect("it lists them").stdout).expect("numbers")
+    };
+    let alone = open();
+
+    let beside: Vec<_> = thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..40 {
+                    let command =
+                        Command::new(OPEN.map(str::to_owned), Duration::from_secs(20));
+                    System::default()
+                        .run(&command.input("a word"))
+                        .expect("it runs");
+                }
+            });
+        }
+        let threads: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| (0..40).map(|_| open()).collect::<Vec<_>>()))
+            .collect();
+        let each = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("no panic"));
+        each.flatten().collect()
+    });
+
+    let more = beside.iter().filter(|open| **open != alone).count();
+    assert_eq!(more, 0, "of {} with more than {alone:?}", beside.len());
+}
+
 /// A command holds no pipe of one that starts beside it, whose input would else stay open. Break: let commands start side by
 /// side on macOS.
 #[test]
 fn commands_that_start_side_by_side_hold_nothing_of_each_other() {
     let open = || {
-        let list = ["/bin/ls", "/dev/fd"].map(str::to_owned);
+        let list = OPEN.map(str::to_owned);
         let list = Command::new(list, Duration::from_secs(20)).input("a word");
         let done = System::default().run(&list).expect("it lists them");
         String::from_utf8(done.stdout).expect("numbers")
