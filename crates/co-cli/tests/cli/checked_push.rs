@@ -431,6 +431,23 @@ fn a_forced_push_overwrites_no_commit_that_came_during_its_checks() {
     assert_eq!(pushes.tip(LIGHTS), clone.head());
 }
 
+/// Breaks: take what one branch holds there for what the other does; or ask for the first alone.
+#[test]
+fn branches_are_forced_together_each_over_what_it_holds() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let first = ["push", "-o", "unchecked=first", "origin"];
+    pushes.goes(&[&first[..], &["lights"]].concat());
+    pushes.commits("bulb");
+    pushes.goes(&[&first[..], &["lights:lamps"]].concat());
+    let alone = clone.run(&["commit-tree", "-m", "alone", "HEAD^{tree}"]);
+    clone.run(&["reset", "-q", "--soft", &alone]);
+    pushes.waits(&["push", "--force", "origin", "lights", "lights:lamps"]);
+    pushes.over(1 + 2);
+    assert_eq!(pushes.tip(LIGHTS), alone);
+    assert_eq!(pushes.tip("refs/heads/lamps"), alone);
+}
+
 /// Breaks: ask for checks of what no check is for; or start some before the clone's hook searched the commits.
 #[test]
 fn a_push_of_no_branch_starts_no_check_and_one_that_the_hook_refuses_neither() {

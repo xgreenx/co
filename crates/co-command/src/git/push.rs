@@ -1,6 +1,7 @@
 //! A push by its words, and by what git says that it would send.
 
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     path::Path,
     time::Duration,
@@ -306,31 +307,39 @@ impl GitShim<'_> {
         Ok(())
     }
 
-    /// The commit, or the tag, that the ref `name` holds now where a push to `remote` goes.
-    pub fn there(
+    /// What each ref of `names` holds now where a push to `remote` goes, a commit or a tag, all by one question.
+    pub fn there<'n>(
         &self,
         call: &GitCall,
         remote: &str,
-        name: &str,
-    ) -> Result<Sha, GitShimError> {
+        names: &[&'n str],
+    ) -> Result<BTreeMap<&'n str, Sha>, GitShimError> {
+        if names.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let told = self.ask(call, &["remote", "get-url", "--push", "--", remote])?;
         let address = match told.succeeded() {
             true => String::from_utf8_lossy(&told.stdout).trim().to_owned(),
             // git takes the text as the address itself.
             false => remote.to_owned(),
         };
-        let asks = self.within(TIMEOUT, call, &["ls-remote", "--", &address, name])?;
+        let mut question = vec!["ls-remote", "--", &address];
+        question.extend(names);
+        let asks = self.within(TIMEOUT, call, &question)?;
         let done = System::default().run(&asks)?;
         let said = String::from_utf8_lossy(&done.stdout);
-        let mut lines = said.lines().filter_map(|line| line.split_once('\t'));
-        let there = lines.find(|(_, own)| *own == name);
-        there
-            .and_then(|(id, _)| id.parse().ok())
-            .ok_or_else(|| GitShimError::NoAnswer {
+        let lines = said.lines().filter_map(|line| line.split_once('\t'));
+        let held: BTreeMap<&str, &str> = lines.map(|(id, name)| (name, id)).collect();
+        let holds = names.iter().map(|&name| {
+            let id = held.get(name).and_then(|id| id.parse().ok());
+            let id = id.ok_or_else(|| GitShimError::NoAnswer {
                 remote: remote.to_owned(),
                 name: name.to_owned(),
                 said: done.said(),
-            })
+            })?;
+            Ok((name, id))
+        });
+        holds.collect()
     }
 
     /// The remote that git pushes to where the words of `call` name none.

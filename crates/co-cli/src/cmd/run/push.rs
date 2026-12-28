@@ -237,20 +237,18 @@ impl Pushing<'_, '_> {
         remote: &str,
         sent: &'s [Sent],
     ) -> Result<Vec<Pinned<'s>>, Refusal> {
+        let forced = sent.iter().filter(|sent| sent.forced);
+        let forced: Vec<&str> = forced.map(|sent| sent.to.as_str()).collect();
+        let there = self.git.there(call, remote, &forced)?;
         let pinned = sent.iter().map(|sent| {
             let commit = sent.commit.as_ref().map(Sha::to_string);
-            let from = commit.unwrap_or_else(|| sent.from.clone());
-            let replaces = match sent.forced {
-                true => Some(self.git.there(call, remote, &sent.to)?),
-                false => None,
-            };
-            Ok(Pinned {
+            Pinned {
                 sent,
-                from,
-                replaces,
-            })
+                from: commit.unwrap_or_else(|| sent.from.clone()),
+                replaces: there.get(sent.to.as_str()).cloned(),
+            }
         });
-        pinned.collect()
+        Ok(pinned.collect())
     }
 
     fn unchecked(&self, why: &str) {
