@@ -137,6 +137,7 @@ impl Finished {
     /// no file of a workflow, so whoever changes one opens a request of their own.
     fn may_group(&self) -> bool {
         self.waits()
+            && !self.unbuilt
             && !self.files.iter().any(|file| file.starts_with(WORKFLOWS))
             && self.mends.is_none()
             && self.apart.is_none()

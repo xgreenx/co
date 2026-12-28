@@ -1,0 +1,1 @@
+- **One `gh pr ready` is enough:** a draft whose last commit is not built, or for which no place is free, waits in line, and `co` marks it ready once both are there. Where something else holds it back by then, such as what a lint found, its author hears what.
