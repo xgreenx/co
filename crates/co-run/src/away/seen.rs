@@ -52,7 +52,7 @@ pub(crate) struct Shown {
 pub struct Look(Begun<Result<Shown, Stays>>);
 
 impl Look {
-    /// Asks `address` for `repo` with `runner`; the clone gets the head of `main`.
+    /// Asks `address` for `repo` with `runner`; the clone gets the head of its default branch.
     pub(crate) fn begin(
         address: &str,
         runner: Arc<dyn CommandRunner + Send + Sync>,
@@ -107,8 +107,8 @@ impl GitHub<'_> {
         })
     }
 
-    /// What it shows of `repo`. The head of `main` is in the clone then: without it, what the clone has of `main` would
-    /// count as shown to nobody.
+    /// What it shows of `repo`. The head of its default branch is in the clone then: without it, what the clone has of that
+    /// branch would count as shown to nobody.
     pub(crate) fn shown(&self, git: &Git<'_>, repo: &Repo) -> Result<Shown, Stays> {
         let from = format!("{}/{repo}", self.address);
         let asked = self.ask(Path::new("/"), &["ls-remote", &from], NAMES)?;
@@ -124,9 +124,8 @@ impl GitHub<'_> {
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
             .collect();
-        let main = heads.get("refs/heads/main").or_else(|| heads.get("HEAD"));
-        let Some(main) = main.cloned() else {
-            return Err(Stays::here("its repository has no main or default branch"));
+        let Some(main) = heads.get("HEAD").cloned() else {
+            return Err(Stays::here("its repository has no default branch"));
         };
         if !git.holds(&main)? {
             // It writes no ref and no FETCH_HEAD, so the member's clone looks as before.

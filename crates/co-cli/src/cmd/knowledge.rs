@@ -17,11 +17,13 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    ORIGIN_MAIN,
     PrState,
     PullRequestRef,
     Refusal,
-    company::OWNER,
+    company::{
+        OWNER,
+        main_ref,
+    },
 };
 use co_github::{
     Answers,
@@ -110,9 +112,9 @@ enum Action {
         #[arg(long)]
         repo: Option<String>,
         /// Read the playbook as committed at this ref of the knowledge repository: the full name, for git takes a tag
-        /// named `origin/main` first, merged or not.
-        #[arg(long = "ref", default_value = ORIGIN_MAIN)]
-        at: String,
+        /// named `origin/main` first, merged or not. The company's main branch without it.
+        #[arg(long = "ref")]
+        at: Option<String>,
         /// Read the playbook as it is on disk.
         #[arg(long)]
         files: bool,
@@ -153,7 +155,7 @@ impl Action {
                 let source = if files {
                     Checkout::on_disk(root)
                 } else {
-                    Checkout::at(root, at)
+                    Checkout::at(root, at.unwrap_or_else(|| main_ref().to_owned()))
                 };
                 let printed = Playbooks::read(&source)
                     .and_then(|books| books.printout(repo.as_deref(), cwd.as_deref()));

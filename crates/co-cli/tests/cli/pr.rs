@@ -541,29 +541,42 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
+impl Case {
+    /// It in a company whose build folder holds `text` as `file`, with that company's folder.
+    fn set(mut self, file: &str, text: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
+        let company = TempDir::new()?;
+        let copied = Command::new("cp")
+            .arg("-R")
+            .args([
+                Build::compiled().path().join("."),
+                company.path().join("build"),
+            ])
+            .status()?;
+        assert!(copied.success());
+        fs::write(company.path().join("build").join(file), text)?;
+        fs::create_dir(company.path().join("bin"))?;
+        let program = company.path().join("bin/co-test");
+        program.copy_of(&self.program)?;
+        fs::write(company.path().join("bin/co-test.toml"), settings("company"))?;
+        company.path().init("main");
+        company.path().commit_paths(&["build"], "settings");
+        self.program = program;
+        Ok((self, company))
+    }
+
+    /// It in a company whose lint of free functions keeps a request a draft.
+    fn refusing(self) -> (Case, TempDir) {
+        let rule = "[lint.free-function]\nmode = \"refuse\"\n";
+        self.set("lints.toml", rule).expect("a company")
+    }
+}
+
 /// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
 /// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
 fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
-    let mut case = Case::new();
-    let company = TempDir::new()?;
-    let copied = Command::new("cp")
-        .arg("-R")
-        .args([
-            Build::compiled().path().join("."),
-            company.path().join("build"),
-        ])
-        .status()?;
-    assert!(copied.success());
     let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
                      name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
-    fs::write(company.path().join("build/questions.toml"), questions)?;
-    fs::create_dir(company.path().join("bin"))?;
-    let program = company.path().join("bin/co-test");
-    program.copy_of(&case.program)?;
-    fs::write(company.path().join("bin/co-test.toml"), settings("company"))?;
-    company.path().init("main");
-    company.path().commit_paths(&["build"], "settings");
-    case.program = program;
+    let (case, company) = Case::new().set("questions.toml", questions)?;
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
                 | Lock: one key | dry-developer | Keys | open |\n"
         .replace("dry-developer", owner);
@@ -680,6 +693,7 @@ fn a_change_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dy
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
     checkout.commit("b.txt", "two\n");
     let said = case.tools.path().join("text.md");
     fs::write(&said, "One key opens all.\n")?;
@@ -1245,7 +1259,7 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
 /// a stranger's contracts here.
 #[test]
 fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
-    let case = Case::alone();
+    let (case, _company) = Case::alone().refusing();
     let checkout = Checkout::on(BRANCH);
     let base = checkout.commit("a.sol", "contract A {}\n");
     let head = checkout.commit("a.sol", "contract A { uint a; }\n");
@@ -2582,6 +2596,7 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    joining.checkout.path().holds_origins("main", "main");
     let at = |name: &str| {
         joining
             .checkout
@@ -2762,6 +2777,7 @@ fn a_draft_that_is_not_built_is_put_in_line() {
         home,
         ..joining.case
     };
+    let (case, _company) = case.refusing();
     let call = ["gh-app", "gh", "pr", "ready", URL];
     let said = case.co("developer", &call, &joining.checkout.path()).err;
     assert!(
@@ -2830,6 +2846,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         home,
         ..joining.case
     };
+    let (case, _company) = case.refusing();
     let ready = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
@@ -2884,6 +2901,7 @@ fn a_file_let_pass_keeps_no_draft() {
         home,
         ..joining.case
     };
+    let (case, _company) = case.refusing();
     let is_kept = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         let said = case.co("developer", &call, &joining.checkout.path()).err;
@@ -2913,6 +2931,7 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
     let head = checkout.commit("b.txt", "two\n");
     case.gh(&head, &"b".repeat(40));
     let said = case.tools.path().join("text.md");
@@ -2993,6 +3012,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
+    at.holds_origins("main", "main");
     // Longer than what is added to it later, so that this is read alone.
     let text = "two\n".repeat(400);
     let first = checkout.commit("b.txt", &text);

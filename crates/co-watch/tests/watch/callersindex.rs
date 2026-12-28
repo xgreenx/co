@@ -68,7 +68,6 @@ use co_watch::{
         Compiles,
         IndexNews,
         KeepsNothing,
-        Main,
         Pace,
         Place,
         Reviewed,
@@ -78,6 +77,7 @@ use co_watch::{
     duty::Duty as _,
     event::GitHubEvent,
     hook::Kind,
+    mainnames::MainNames,
     prs::Hears as _,
     turns::{
         Head,
@@ -324,11 +324,8 @@ impl Desk {
         let head = Desk::commit("b");
         self.settle(&head);
         let mut duty = self.duty(FakeGitHub::new(), slice::from_ref(&head));
-        let main = Main {
-            name: "as-it-was".to_owned(),
-            asked: Desk::at(0),
-        };
-        duty.mains.insert(self.repo.clone(), main);
+        duty.mains
+            .keep(self.repo.clone(), "as-it-was".to_owned(), Desk::at(0));
         duty
     }
 
@@ -360,7 +357,7 @@ impl Desk {
             runs: self.runs(),
             heard,
             compiler: Arc::new(self.compiler.clone()),
-            mains: BTreeMap::new(),
+            mains: MainNames::default(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,

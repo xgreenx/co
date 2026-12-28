@@ -59,9 +59,6 @@ mod uses;
 mod walk;
 mod workspaces;
 
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
-
 pub use alone::Alone;
 pub use build::BuildError;
 pub use co_facts::Find;

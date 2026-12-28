@@ -113,7 +113,7 @@ impl Lint {
         Lint {
             name: "free-function",
             question: "Why is this no method of its first parameter's type?",
-            starts: LintMode::Refuse,
+            starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
             finds: Finds::InChange,
@@ -345,7 +345,7 @@ impl Lint {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    /// Whether the authors of changes are asked. Where they are not, those lints alone run that refuse from the start.
+    /// Whether the authors of changes are asked. Where they are not, no lint runs.
     #[serde(default = "Settings::asked")]
     asked: bool,
     /// By the lint's name. One that is not named does what it starts with.
@@ -359,6 +359,16 @@ struct Settings {
 impl Settings {
     fn asked() -> bool {
         true
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            asked: Settings::asked(),
+            lint: BTreeMap::new(),
+            _solc: IgnoredAny,
+        }
     }
 }
 
@@ -392,8 +402,8 @@ pub enum LintsError {
 
 impl Refuses for LintsError {}
 
-/// What each lint does, by a company's settings. Without them, or where they ask nobody, those alone run that refuse from
-/// the start.
+/// What each lint does, by a company's settings: what it starts with where they are not there, and nothing where they ask
+/// nobody.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LintRules(Option<Settings>);
 
@@ -418,11 +428,11 @@ impl Switches for LintRules {
 impl LintRules {
     /// Those of the build folder.
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
-        let settings = build.read_if_there::<Settings>(LINTS)?;
-        let mut named = settings.iter().flat_map(|settings| settings.lint.keys());
+        let settings = build.read_if_there::<Settings>(LINTS)?.unwrap_or_default();
+        let mut named = settings.lint.keys();
         match named.find(|name| Lint::called(name.as_str()).is_none()) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
-            None => Ok(LintRules(settings.filter(|settings| settings.asked))),
+            None => Ok(LintRules(settings.asked.then_some(settings))),
         }
     }
 
@@ -517,7 +527,6 @@ impl LintRules {
                 .get(lint.name)
                 .and_then(|of| of.mode)
                 .unwrap_or(lint.starts),
-            None if lint.starts == LintMode::Refuse => LintMode::Refuse,
             None => LintMode::Off,
         }
     }

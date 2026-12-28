@@ -77,7 +77,7 @@ impl Main {
         mends: Option<&str>,
     ) -> Outcome<Result<Merged, String>> {
         let mains = MainRow::read(&format!(
-            "[[main]]\nrepo = {REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\n\
+            "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\nworkflows = {{ \"ci.yml\" = \"ci\" }}\n\
              stops_merges = {}\n",
             self.stops_merges
         ))?;
@@ -193,9 +193,8 @@ fn a_main_that_tells_nothing_or_stops_nothing_lets_a_merge_go() -> Outcome {
         runs: vec![pushed(7, "ci.yml", Conclusion::Failure)?],
     };
     assert_eq!(watched.merges(&desk, None)??.trunk, None);
-    let checkless = format!(
-        "[[main]]\nrepo = {REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\nworkflows = {{}}\n"
-    );
+    let checkless =
+        format!("[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\nworkflows = {{}}\n");
     assert!(MainRow::read(&checkless).is_ok());
     assert!(MainRow::read(&format!("{checkless}stops_merges = true\n")).is_err());
     Ok(())

@@ -473,7 +473,7 @@ fn only_a_repository_the_company_names_is_approved_there() -> Outcome {
 fn nothing_is_approved_onto_a_red_main() -> Outcome {
     let mut shop = Shop::open()?;
     shop.mains = MainRow::read(&format!(
-        "[[main]]\nrepo = {SECOND_REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\nstops_merges = true\n\
+        "[[main]]\nrepo = {SECOND_REPO:?}\nrepair = \"30m\"\nstops_merges = true\n\
          workflows = {{ \"ci.yml\" = \"ci\" }}\n"
     ))?;
     let asked = [SECOND_REPO, "ci.yml", "push", TRUNK].map(str::to_owned);

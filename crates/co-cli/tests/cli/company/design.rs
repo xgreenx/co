@@ -27,6 +27,7 @@ use co_fixtures::{
     github::{
         FakeGitHub,
         Repo as _,
+        TRUNK,
         opened,
     },
     tasks::{
@@ -107,7 +108,7 @@ fn opens(
 fn a_design_goes_to_no_repository_that_strangers_see() {
     let root = tempfile::tempdir().expect("a folder");
     let origin = root.path().join("origin");
-    origin.init("main");
+    origin.init(TRUNK);
     fs::write(origin.join("README.md"), "kept\n").expect("a file");
     origin.commit_all("first");
     for (seen_by, may) in [
@@ -131,10 +132,11 @@ fn a_design_goes_to_no_repository_that_strangers_see() {
 /// before died after the first; take a closed request for the design's, or its dropped text for the goal; or open a second
 /// one beside an open one.
 #[test]
-fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
+fn a_design_is_one_commit_on_the_default_branch_and_one_draft_whatever_call_died_before()
+{
     let root = tempfile::tempdir().expect("a folder");
     let origin = root.path().join("origin");
-    origin.init("main");
+    origin.init(TRUNK);
     fs::write(origin.join("README.md"), "kept\n").expect("a file");
     let main = origin.commit_all("first");
     let mut github = FakeGitHub::new();
@@ -177,7 +179,7 @@ fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     let file = origin.join("designs/T-0001-Menu/design.md");
     fs::write(&file, "# The goal\n\nIts dropped design.\n").expect("a file");
     origin.commit_all("a design");
-    origin.run(&["checkout", "--quiet", "main"]);
+    origin.run(&["checkout", "--quiet", TRUNK]);
     let old = Opening::default();
     let why = opens(&origin, &github, &old).expect_err("it holds a design");
     assert!(why.to_string().contains("delete the branch"), "{why}");

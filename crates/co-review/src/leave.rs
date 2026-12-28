@@ -17,6 +17,7 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    GitDir,
     Left,
     PrRowLeft,
     PushRef,
@@ -26,6 +27,7 @@ use co_core::{
     Stored,
     TaskId,
 };
+use co_github::NotFound;
 use co_store::{
     LastPlanned,
     OwnerCell,
@@ -184,7 +186,10 @@ impl Leaving {
         let origin = text(&["remote", "get-url", "origin"]).unwrap_or_default();
         let pushed = match Repo::of_remote(&origin) {
             Some(repo) => {
-                PushRef::pushed(repo, |args| Ok::<_, Refusal>(text(args).ok()))?
+                let main = GitDir::of(folder).and_then(|clone| clone.origin_main());
+                let main =
+                    main.ok_or_else(|| Refusal::of(NotFound::NoMain(repo.clone())))?;
+                PushRef::pushed(repo, &main, |args| Ok::<_, Refusal>(text(args).ok()))?
             }
             None => None,
         };

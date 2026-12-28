@@ -198,7 +198,7 @@ impl Complete {
         };
         github.touched.insert(URL.to_owned(), touched);
         let mains = MainRow::read(&format!(
-            "[[main]]\nrepo = {REPO:?}\nbranch = {TRUNK:?}\nrepair = \"30m\"\n\
+            "[[main]]\nrepo = {REPO:?}\nrepair = \"30m\"\n\
              workflows = {{ \"ci.yml\" = \"ci\", \"macos.yml\" = \"macos\" }}\n"
         ))?;
         let mut request = Complete {
@@ -898,7 +898,7 @@ fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -
     Ok(())
 }
 
-/// Break: take a repository without a row for one whose checks pass; or read the row of another branch.
+/// Break: take a repository without a row for one whose checks pass.
 #[test]
 fn a_default_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome
 {
@@ -906,8 +906,6 @@ fn a_default_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -
         "no [[main]] row of runs.toml names the checks on {TRUNK}"
     )];
     let mut request = Complete::open()?;
-    request.mains[0].branch = "release".to_owned();
-    assert_eq!(request.leaves()?, unwatched);
     request.mains.clear();
     assert_eq!(request.leaves()?, unwatched);
     Ok(())
@@ -1388,6 +1386,10 @@ fn a_check_that_no_rule_requires_holds_no_merge() -> Outcome {
 fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
     let mut request = Complete::open()?;
     request.github.touched.clear();
+    assert!(request.leaves().is_err());
+    // Which branch is the default one is GitHub's word alone here.
+    let mut request = Complete::open()?;
+    request.github.unnamed = true.into();
     assert!(request.leaves().is_err());
     Ok(())
 }

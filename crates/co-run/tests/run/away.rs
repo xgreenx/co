@@ -164,7 +164,7 @@ impl Bench {
             folder,
         };
         fs::create_dir(&bench.clone)?;
-        bench.git(&["init", "-q", "-b", "main"])?;
+        bench.git(&["init", "-q", "-b", "trunk"])?;
         for (key, value) in [
             ("user.name", "Lin"),
             ("user.email", "lin@example.com"),
@@ -176,10 +176,18 @@ impl Bench {
             bench.git(&["config", key, value])?;
         }
         bench.commit(&[("kept.txt", "committed\n")])?;
-        bench.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        bench.git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"])?;
+        bench.calls_default("trunk")?;
         let github = bench.shown().display().to_string();
         bench.git(&["clone", "-q", "--bare", ".", &github])?;
         Ok(bench)
+    }
+
+    /// The clone is told that origin's default branch is `branch`.
+    fn calls_default(&self, branch: &str) -> Outcome {
+        let named = format!("refs/remotes/origin/{branch}");
+        self.git(&["symbolic-ref", "refs/remotes/origin/HEAD", &named])?;
+        Ok(())
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -243,9 +251,9 @@ impl Bench {
         Ok(())
     }
 
-    /// `HEAD` is what the clone has of `main`.
+    /// `HEAD` is what the clone has of the default branch.
     fn fetched(&self) -> Outcome {
-        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])
+        self.git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"])
             .map(drop)
     }
 
@@ -477,7 +485,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
 #[test]
 fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
     let bench = Bench::open()?;
-    bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+    bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
     let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
     let lists = Calls::of("for-each-ref");
@@ -501,10 +509,10 @@ fn as_many_programs_start_for_many_files_as_for_two() -> Outcome {
     let started = |many: usize, command: &[&str]| -> Outcome<usize> {
         let bench = Bench::open()?;
         for at in 0..many {
-            bench.git(&["checkout", "-q", "-b", &format!("private-{at}"), "main"])?;
+            bench.git(&["checkout", "-q", "-b", &format!("private-{at}"), "trunk"])?;
             bench.commit(&[(&format!("hidden{at}"), &format!("{at}\n"))])?;
         }
-        bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+        bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
         for at in 0..many {
             let test = format!("{MAC}#[test]\nfn on_mac_{at}() {{}}\n");
             bench.commit(&[
@@ -624,19 +632,29 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     Ok(())
 }
 
-/// Break: take a project without a `main` for none, though its default branch has another name.
+/// Break: take `main` for the default branch of a project that calls another one so.
 #[test]
 fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
     let bench = Bench::open()?;
     let github = bench.shown();
-    Bench::git_in(&github, &["branch", "-m", "main", "trunk"])?;
+    Bench::git_in(&github, &["branch", "-m", "trunk", "line"])?;
+    // A branch of that name is one like the others.
+    bench.git(&["commit", "-q", "--allow-empty", "-m", "aside"])?;
+    bench.git(&[
+        "push",
+        "-q",
+        "--no-verify",
+        &github.display().to_string(),
+        "HEAD:refs/heads/main",
+    ])?;
+    bench.git(&["reset", "-q", "--hard", "HEAD^"])?;
     let what = bench.run(&TEST)?;
     let job = bench.job(&what)?;
     assert_eq!(Some(&job.commit), what.commit.as_ref());
     assert_eq!(job.shown, what.commit);
 
     Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
-    bench.stays("no main or default branch", &what)?;
+    bench.stays("no default branch", &what)?;
     Ok(())
 }
 
@@ -664,7 +682,7 @@ fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
     Bench::git_in(&other, &words)?;
     Bench::git_in(
         &other,
-        &["push", "-q", "--no-verify", "origin", "HEAD:main"],
+        &["push", "-q", "--no-verify", "origin", "HEAD:trunk"],
     )?;
     let github = format!("file://{}", bench.folder.path().join("github").display());
     bench.git(&[
@@ -714,7 +732,7 @@ fn a_clone_that_fetches_on_demand_fetches_no_head_it_lacks() -> Outcome {
 fn a_clone_behind_main_still_sends_its_run_from_the_main_it_has() -> Outcome {
     let bench = Bench::open()?;
     let has = bench.commit(&[("src/disk.rs", &format!("{MAC}fn file_of() {{}}\n"))])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     bench.fetched()?;
     let other = bench.folder.path().join("other");
     Bench::git_in(
@@ -735,7 +753,7 @@ fn a_clone_behind_main_still_sends_its_run_from_the_main_it_has() -> Outcome {
     Bench::git_in(&other, &words)?;
     Bench::git_in(
         &other,
-        &["push", "-q", "--no-verify", "origin", "HEAD:main"],
+        &["push", "-q", "--no-verify", "origin", "HEAD:trunk"],
     )?;
     let refs = bench.git(&["for-each-ref"])?;
     let what = What {
@@ -776,7 +794,7 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
     );
     let local = bench.commit(&[("src/plain.rs", "fn local() {}\n")])?;
     bench.git(&["checkout", "-q", "--detach", local.as_str()])?;
-    bench.git(&["branch", "-q", "-f", "main", "HEAD^"])?;
+    bench.git(&["branch", "-q", "-f", "trunk", "HEAD^"])?;
     let Goes::Not(why) = bench.goes(&bench.run(&TEST)?)? else {
         return Err("a commit on no branch goes".into());
     };
@@ -893,7 +911,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         assert!(files.contains("src/disk.rs"), "{files:?}");
     }
     bench.fetched()?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     assert!(
         bench.unbuilt(&bench.run(&["cargo", "check"])?)?.is_empty(),
         "main holds it"
@@ -905,7 +923,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
 fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
     let bench = Bench::open()?;
     bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() {}\n")])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     bench.fetched()?;
     for (before, after, unbuilt) in changes {
         assert!(text.contains(before), "{before}");
@@ -1056,7 +1074,7 @@ fn changes_go_on_the_newest_commit_that_github_shows() -> Outcome {
         bench.git(&["for-each-ref", "--contains", goes.as_str()])?,
         ""
     );
-    bench.push("main")?;
+    bench.push("trunk")?;
     assert_eq!(bench.job(&bench.run(&TEST)?)?.commit, local);
     bench.git(&["checkout", "-q", "--orphan", "other"])?;
     bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
@@ -1139,7 +1157,7 @@ fn a_branch_that_nobody_may_see_yet_stays() -> Outcome {
     bench.git(&["checkout", "-q", "-b", "fix-sec/one"])?;
     let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
     bench.stays("the branch fix-sec/one", &what)?;
-    bench.git(&["checkout", "-q", "-f", "main"])?;
+    bench.git(&["checkout", "-q", "-f", "trunk"])?;
     bench.stays_since("the branch fix-sec/one", &what, LONG_AGO)?;
     bench.job(&bench.run(&TEST)?)?;
     Ok(())
@@ -1160,7 +1178,7 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
         "dev/fix-sec-one yet, and its commit holds",
         &bench.run(&TEST)?,
     )?;
-    bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+    bench.git(&["checkout", "-q", "-b", "work", "trunk"])?;
     bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
     bench.job(&bench.run(&TEST)?)?;
     bench.git(&["checkout", "-q", fix.as_str(), "--", "src/plain.rs"])?;
@@ -1217,11 +1235,11 @@ fn a_commit_that_holds_work_of_such_a_branch_stays() -> Outcome {
     bench.git(&["checkout", "-q", "-b", "above"])?;
     bench.commit(&[("src/plain.rs", "fn more() {}\n")])?;
     bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
-    bench.git(&["checkout", "-q", "-b", "merges", "main"])?;
+    bench.git(&["checkout", "-q", "-b", "merges", "trunk"])?;
     bench.commit(&[("src/other.rs", "fn other() {}\n")])?;
     bench.git(&["merge", "-q", "--no-verify", "-m", "both", "private-two"])?;
     bench.stays("private-two yet, and its commit holds", &bench.run(&TEST)?)?;
-    bench.git(&["checkout", "-q", "main"])?;
+    bench.git(&["checkout", "-q", "trunk"])?;
     bench.job(&bench.run(&TEST)?)?;
     Ok(())
 }
@@ -1290,11 +1308,11 @@ fn after_a_merge_the_changes_are_those_of_the_branch() -> Outcome {
     let bench = Bench::open()?;
     bench.git(&["checkout", "-q", "-b", "work"])?;
     bench.commit(&[("work.txt", "work\n")])?;
-    bench.git(&["checkout", "-q", "main"])?;
+    bench.git(&["checkout", "-q", "trunk"])?;
     let shown = bench.commit(&[("picture", "\0\u{1}")])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     bench.git(&["checkout", "-q", "work"])?;
-    bench.git(&["merge", "-q", "--no-verify", "-m", "main", "main"])?;
+    bench.git(&["merge", "-q", "--no-verify", "-m", "main", "trunk"])?;
     let goes = bench.job(&bench.run(&TEST)?)?.commit;
     assert_eq!(
         bench.git(&["rev-parse", &format!("{goes}^")])?,
@@ -1442,7 +1460,7 @@ fn a_commit_that_names_other_packages_than_main_stays() -> Outcome {
     bench.commit(&[])?;
     bench.push("topic")?;
     bench.stays("other packages or submodules", &bench.run(&TEST)?)?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     bench.job(&bench.run(&TEST)?)?;
     bench.commit(&[("web/pnpm-lock.yaml", "new\n")])?;
     bench.push("topic")?;
@@ -1472,7 +1490,7 @@ fn a_run_stays_that_needs_a_package_which_main_lacks() -> Outcome {
         ),
         ("lints/Cargo.lock", &lock(&[("regex", "1.12.2")])),
     ])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     let own = "[[package]]\nname = \"acme\"\nversion = \"0.2.0\"\n";
     let known = lock(&[("regex", "1.12.2"), ("sha2", "0.10.9")]) + own;
     bench.commit(&[("Cargo.lock", &known)])?;
@@ -1584,7 +1602,7 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
             ),
         ),
     ])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     Ok(bench)
 }
 
@@ -1677,7 +1695,7 @@ fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome
         "{why}"
     );
 
-    bench.git(&["switch", "-q", "main"])?;
+    bench.git(&["switch", "-q", "trunk"])?;
     bench.commit(&[(".github/workflows/ci.yml", "on: push\n")])?;
     bench.push("known")?;
     let changed = bench.goes(&bench.run(&words)?)?;
@@ -1686,7 +1704,7 @@ fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome
         "{changed:?}"
     );
     // Nor does an older copy than that of main.
-    bench.push("main")?;
+    bench.push("trunk")?;
     bench.git(&["switch", "-q", "-c", "older", "HEAD~1"])?;
     let older = bench.goes(&bench.run(&words)?)?;
     assert!(

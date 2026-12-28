@@ -665,7 +665,8 @@ pub struct Ci {
     /// The name of each check that has not ended, and what is still to list its own: a workflow, as `workflow CI`, or the
     /// head's first one.
     pub running: Vec<String>,
-    /// The name of each check the base branch's rules require, whether the head runs it or not.
+    /// The name of each check that the company's settings require for the base branch, or where they name none, its rules at
+    /// GitHub, whether the head runs it or not.
     pub required: Vec<String>,
     /// The name of each check that tests what goes into the base branch, by the company's settings, whether the head
     /// runs it or not.
@@ -768,8 +769,6 @@ impl fmt::Display for RequiredChecks {
 }
 
 impl Ci {
-    /// The check a head must pass where its base branch's rules require none.
-    const USUAL: &'static str = "ci";
     /// What a head without any workflow waits for while its checks are fresh.
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
@@ -855,19 +854,16 @@ impl Ci {
         missing.cloned().collect()
     }
 
-    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none,
-    /// `ci`, or every check of a head that runs no `ci`; and beside them those that test the change.
+    /// How the checks the head must pass stand: those that are required for the base branch, or where none is, each
+    /// that ran; and beside them those that test the change.
     pub fn required_checks(&self) -> RequiredChecks {
         let untested = self.untested();
         if self.state.is_none() && untested.is_empty() {
             return RequiredChecks::Absent(self.required.clone());
         }
-        let run = self.run();
-        let mut must: IndexSet<&String> = if self.required.is_empty() {
-            let usual = run.iter().copied().find(|name| *name == Self::USUAL);
-            usual.map_or(run, |usual| IndexSet::from([usual]))
-        } else {
-            self.required.iter().collect()
+        let mut must: IndexSet<&String> = match self.required.is_empty() {
+            true => self.run(),
+            false => self.required.iter().collect(),
         };
         must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
@@ -887,8 +883,8 @@ impl Ci {
         }
     }
 
-    /// Whether each check that the rules of the base branch require passed, however the others stand; no where they
-    /// require none.
+    /// Whether each check that is required for the base branch passed, however the others stand; no where
+    /// none is.
     pub fn passes_the_rules(&self) -> bool {
         !self.required.is_empty() && self.required_checks() == RequiredChecks::Passed
     }

@@ -52,6 +52,7 @@ use co_core::{
     Command as Run,
     CommandRunner as _,
     Env,
+    GitDir,
     Home,
     Pid,
     Proc,
@@ -62,12 +63,12 @@ use co_core::{
     daemon::ask,
 };
 use co_github::{
+    FoundRepo,
     GitHub,
     LoginFile as _,
     MainRow,
     PLACE,
     PullRequest,
-    crowd::Few,
 };
 use co_lints::{
     Gap,
@@ -650,10 +651,9 @@ impl RealGh<'_> {
                 (None, Some(tip), Changed::default())
             }
             OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => {
-                let base = Few::of(&rows, &repo).base;
                 let of_folder = self
                     .tip(&cwd)
-                    .and_then(|tip| Ok((tip, self.changed(&cwd, &base)?)));
+                    .and_then(|tip| Ok((tip, self.changed(&cwd, &repo)?)));
                 let (tip, changed) = of_folder.unwrap_or_else(|why| {
                     // Standard error may be closed; the open requests are counted all the same.
                     writeln!(
@@ -711,9 +711,14 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// What the commits of the folder `cwd` change since they left origin's `base`.
-    fn changed(&self, cwd: &Path, base: &str) -> Result<Changed, Refusal> {
-        let since = Changed::since(base);
+    /// What the commits of the folder `cwd` change since they left the default branch of `repo`, its origin.
+    fn changed(&self, cwd: &Path, repo: &Repo) -> Result<Changed, Refusal> {
+        let clone = GitDir::of(cwd).ok_or_else(|| {
+            Refusal::new(format!("{} is no checkout of git", cwd.display()))
+        })?;
+        let github = self.company.github()?;
+        let found = FoundRepo::asked(repo, &clone, &github);
+        let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
         let args = [&Changed::ARGS[..], &[&since]].concat();
         Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))
     }
