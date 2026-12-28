@@ -1350,12 +1350,22 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
             .args(words)
             .env("PATH", &path)
             .env("SECONDS", seconds);
-        Ok(turn.heard(&String::from_utf8(command.output()?.stdout)?))
+        let log = String::from_utf8(command.output()?.stdout)?;
+        assert_eq!(InTurn::left_out(&log), ["old"]);
+        Ok(turn.heard(&log))
     };
     assert_eq!(
         heard("0")?,
         Some(vec![Heard::Noticed, Heard::Missed, Heard::Unsure])
     );
+    let log = "\nin turn: 9\nleft out mine\n\nin turn: 2\nleft out old|setUp\n1 missed\n";
+    assert_eq!(InTurn::left_out(log), ["old", "setUp"]);
+    let ran = "\nRan 1 test for test/a.t.sol:A\n[SKIP: no node] old() (gas: 0)\nRan 2 tests for test/b.t.sol:B\n\
+               [SKIP] one() (gas: 0)\n[PASS] two() (gas: 1)\n\nin turn: 2\n1 missed\n";
+    let ran = ["test/a.t.sol", "test/b.t.sol", "test/c.t.sol"]
+        .map(|file| InTurn::may_have_run(ran, file));
+    assert_eq!(ran, [false, true, true]);
+    assert!(InTurn::left_out("\nleft out it\nin turn: 1\n1 missed\n").is_empty());
     assert_eq!(heard("1500")?, Some(vec![Heard::Unsure; 3]));
     assert_eq!(turn.heard("error: it does not build"), None);
 

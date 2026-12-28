@@ -2722,6 +2722,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
+            by_hand: Vec::new(),
             waits: false,
             unbuilt: false,
             unread: Vec::new(),

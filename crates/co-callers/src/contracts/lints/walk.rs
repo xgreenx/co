@@ -492,6 +492,7 @@ impl<'w, 't> Walk<'w, 't> {
                 operator,
                 left_hand_side,
                 right_hand_side,
+                ..
             } => {
                 if let Expression::Tuple { components, .. } = &**left_hand_side
                     && components.first().is_some_and(Option::is_none)
@@ -522,6 +523,7 @@ impl<'w, 't> Walk<'w, 't> {
             Expression::UnaryOperation {
                 operator,
                 sub_expression,
+                ..
             } => {
                 let by = self.value(sub_expression);
                 match operator.as_str() {
@@ -535,6 +537,7 @@ impl<'w, 't> Walk<'w, 't> {
                 condition,
                 true_expression,
                 false_expression,
+                ..
             } => {
                 let mut origins = self.condition(condition);
                 origins.extend(self.value(true_expression));
