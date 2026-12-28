@@ -137,7 +137,7 @@ mod noted;
 pub(crate) mod pin;
 pub mod proofs;
 mod stopped;
-mod swapped;
+pub(crate) mod swapped;
 pub mod trial;
 pub mod turn;
 pub mod version;
