@@ -16,13 +16,13 @@ use co_core::{
     System,
 };
 use co_fixtures::{
+    github::OWNER_LOGIN,
     store::{
         git,
         repository,
     },
     tasks::REPO,
 };
-use co_github::github::login::OWNER_LOGIN;
 use co_lints::{
     LintRules,
     Linted,
@@ -201,7 +201,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
         (by_github("grace"), false),
         ("grace@example.com".to_owned(), false),
         ("t@t".to_owned(), true),
-        (by_github(&OWNER_LOGIN), true),
+        (by_github(OWNER_LOGIN), true),
         (by_github(APP_LOGIN), true),
     ] {
         git(clone, &["checkout", "-q", "--detach", main.as_str()]);

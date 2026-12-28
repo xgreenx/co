@@ -1,11 +1,12 @@
 //! Tells `co --version` what the program is built from: for a release build the commit and its time where git knows them,
 //! and whether it is the latest state of `main` instead of a numbered version. A development build reads no commit, so
-//! none builds the crate again.
+//! none builds the crate again. It carries the sample company's files, which `co init` writes into a new company.
 
 use std::{
     env,
     error::Error,
     fs,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -15,6 +16,9 @@ use std::{
 
 /// Set for a build of `main` between two numbers.
 const OF_MAIN: &str = "CO_OF_MAIN";
+
+/// The sample company, below the workspace, which `co init` writes into a new company.
+const SAMPLE: &str = "sample";
 
 /// Names the clippy of ours that the program carries, packed by gzip.
 const CLIPPY: &str = "CO_CLIPPY_PACKED";
@@ -56,6 +60,54 @@ impl Checkout {
     }
 }
 
+/// The sample company's folder.
+struct Sample(PathBuf);
+
+impl Sample {
+    /// Adds each file below `folder` to `found`, by its path in the sample, in a stable order.
+    fn walk(
+        &self,
+        folder: &Path,
+        found: &mut Vec<PathBuf>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let path = entry.path();
+            match entry.file_type()?.is_dir() {
+                true => self.walk(&path, found)?,
+                false => found.push(path.strip_prefix(&self.0)?.to_owned()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the sample's files into the program as `SAMPLE`, each by its path in the folder, its text and whether it
+    /// runs.
+    fn carry(&self) -> Result<(), Box<dyn Error>> {
+        println!("cargo::rerun-if-changed={}", self.0.display());
+        let mut found = Vec::new();
+        self.walk(&self.0, &mut found)?;
+        let mut code = String::from(
+            "/// The sample company's files, each by its path, its text and whether it runs.\n",
+        );
+        code.push_str("pub(crate) const SAMPLE: &[(&str, &str, bool)] = &[\n");
+        for path in &found {
+            let file = self.0.join(path);
+            let runs = fs::metadata(&file)?.permissions().mode() & 0o111 != 0;
+            code.push_str(&format!(
+                "    ({:?}, include_str!({:?}), {runs}),\n",
+                path.to_str().ok_or("a sample path is no text")?,
+                file.to_str().ok_or("a sample path is no text")?,
+            ));
+        }
+        code.push_str("];\n");
+        let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("no OUT_DIR")?);
+        fs::write(out.join("sample.rs"), code)?;
+        Ok(())
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
     let crates = env::var_os("CARGO_MANIFEST_DIR").ok_or("no CARGO_MANIFEST_DIR")?;
@@ -91,5 +143,5 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (name, time) = commit.unwrap_or_default();
     println!("cargo::rustc-env=CO_COMMIT={name}");
     println!("cargo::rustc-env=CO_COMMIT_TIME={time}");
-    Ok(())
+    Sample(root.join(SAMPLE)).carry()
 }

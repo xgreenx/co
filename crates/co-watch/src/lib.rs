@@ -31,7 +31,6 @@ pub mod designdrafts;
 pub mod diskspace;
 pub mod dockerkeep;
 pub mod duty;
-pub mod ends;
 pub mod event;
 pub mod followmain;
 pub mod githubcalls;

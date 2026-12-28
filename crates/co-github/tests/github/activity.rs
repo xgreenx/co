@@ -4,16 +4,14 @@
 use co_fixtures::github::{
     APP_LOGIN,
     BOT_LOGIN,
+    OWNER_LOGIN,
 };
 use std::{
     collections::HashSet,
     time::Duration,
 };
 
-use co_core::{
-    At,
-    company::OWNER_LOGIN,
-};
+use co_core::At;
 use co_fixtures::github::{
     Answer,
     ScriptedGh,
@@ -212,14 +210,14 @@ fn the_oldest_unanswered_note_is_the_one_shown() {
 fn the_owners_unsigned_note_asks_since_the_app_posts_for_agents_and_was_an_agents_before()
 {
     // NOW is 2026-11-02 16:00: half a day ago is after the App took over, two days ago before it.
-    let own = asked(&OWNER_LOGIN, 0.5);
+    let own = asked(OWNER_LOGIN, 0.5);
     assert_eq!(activity(5.0, &[&own]).unanswered(), Some(&own));
     assert_eq!(
-        activity(5.0, &[&asked(&OWNER_LOGIN, 2.0)]).unanswered(),
+        activity(5.0, &[&asked(OWNER_LOGIN, 2.0)]).unanswered(),
         None
     );
     // Before the App, an agent's reply under the owner's login answered the review before it.
-    let (review, reply) = (asked("bo", 20.0), asked(&OWNER_LOGIN, 10.0));
+    let (review, reply) = (asked("bo", 20.0), asked(OWNER_LOGIN, 10.0));
     assert_eq!(activity(28.0, &[&review, &reply]).unanswered(), None);
 }
 
@@ -253,7 +251,7 @@ fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
         None
     );
     let read = ours(
-        &[commit(&stamp(28.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(28.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
         &[
             Comment {
                 association: "NONE",
@@ -283,8 +281,8 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     let question = [Comment::by("bo", &stamp(10.0), "Why this bound?").json()];
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
-            commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge"),
         ],
         &question,
     );
@@ -292,7 +290,7 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     assert_eq!(read.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
     // Only merges of main among the newest commits: no push of ours answers the comment.
     let merged_only = ours(
-        &[commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge")],
+        &[commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge")],
         &question,
     );
     assert_eq!(merged_only.pushed, None);
@@ -307,7 +305,7 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
 fn a_persons_commit_is_a_note_and_no_push_of_ours() {
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
             commit(&stamp(20.0), 1, Some(OPENER), "fix: a thing"),
             commit(&stamp(15.0), 1, None, "fix: a thing"),
             commit(
@@ -419,10 +417,10 @@ fn only_the_owners_login_signs_for_an_agent() {
     let line =
         "Approved at dbebba1 by the team-lead, developer and security-auditor agents.";
     let read = ours(
-        &[commit(&stamp(5.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(5.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
         &[
             Comment::by("bo", &stamp(3.0), "Why this bound?").json(),
-            Comment::by(&OWNER_LOGIN, &stamp(0.5), line).json(),
+            Comment::by(OWNER_LOGIN, &stamp(0.5), line).json(),
             Comment::by(
                 "mallory",
                 &stamp(0.4),
@@ -492,7 +490,7 @@ fn the_query_answer_reads_push_comments_and_reviews() {
             &[commit(
                 "2026-10-05T13:38:35Z",
                 1,
-                Some(&OWNER_LOGIN),
+                Some(OWNER_LOGIN),
                 "fix: a thing",
             )],
             &[Comment {
