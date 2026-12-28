@@ -1435,10 +1435,10 @@ fn a_fresh_head_waits_for_its_first_workflow() {
     );
 }
 
-/// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
-/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
-/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
-/// change stand in place of the others.
+/// The required checks alone say how a head stands: the ones the rules require; without rules each that ran,
+/// whatever it is called; and beside them the ones that test the change. Break: read the rollup's own state; take one
+/// check for the only one by its name; count a check the head does not run yet as passed, a required one or one that
+/// tests the change; or let those that test the change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> {
@@ -1460,8 +1460,8 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
         ),
         (
             head(&[], &["macos"], &[], &["ci"]),
-            RequiredChecks::Passed,
-            "passed",
+            RequiredChecks::Failed(names(&["macos"])),
+            "FAILED: macos",
         ),
         (
             head(&[], &[], &[], &["site"]),
@@ -1529,8 +1529,8 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
                 tests: names(&["ci"]),
                 ..head(&[], &["site"], &[], &["DCO", "ci"])
             },
-            RequiredChecks::Passed,
-            "passed",
+            RequiredChecks::Failed(names(&["site"])),
+            "FAILED: site",
         ),
         (
             Ci {

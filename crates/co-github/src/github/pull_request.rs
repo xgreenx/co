@@ -760,8 +760,6 @@ impl fmt::Display for RequiredChecks {
 }
 
 impl Ci {
-    /// The check a head must pass where its base branch's rules require none.
-    const USUAL: &'static str = "ci";
     /// What a head without any workflow waits for while its checks are fresh.
     pub const FIRST_WORKFLOW: &'static str = "the first workflow";
     /// How long after its last check ended such a head may still get one.
@@ -847,19 +845,16 @@ impl Ci {
         missing.cloned().collect()
     }
 
-    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none,
-    /// `ci`, or every check of a head that runs no `ci`; and beside them those that test the change.
+    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none, each
+    /// that ran; and beside them those that test the change.
     pub fn required_checks(&self) -> RequiredChecks {
         let untested = self.untested();
         if self.state.is_none() && untested.is_empty() {
             return RequiredChecks::Absent(self.required.clone());
         }
-        let run = self.run();
-        let mut must: IndexSet<&String> = if self.required.is_empty() {
-            let usual = run.iter().copied().find(|name| *name == Self::USUAL);
-            usual.map_or(run, |usual| IndexSet::from([usual]))
-        } else {
-            self.required.iter().collect()
+        let mut must: IndexSet<&String> = match self.required.is_empty() {
+            true => self.run(),
+            false => self.required.iter().collect(),
         };
         must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
