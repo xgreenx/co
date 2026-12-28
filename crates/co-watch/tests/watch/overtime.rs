@@ -466,6 +466,18 @@ fn a_stop_that_excepts_a_row_asks_on_about_the_review_of_a_request_from_outside(
     assert_eq!(theirs.asks("10:20").len(), 1);
 }
 
+/// Break: go by the last take alone, and a member is asked about a row that the plan gave to another.
+#[test]
+fn nobody_is_asked_about_a_row_that_the_plan_gave_to_another() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let plan = desk.task_file("plan.md");
+    let given = fs::read_to_string(&plan).expect("the plan");
+    let cell = OVEN.split('|').nth(2).expect("an owner");
+    fs::write(&plan, given.replace(cell, " baker ")).expect("the plan");
+    assert_eq!(desk.asks("11:00"), [""; 0]);
+}
+
 /// Break: ask at the first pass about the time that went before it.
 #[test]
 fn the_first_pass_asks_nobody() {
