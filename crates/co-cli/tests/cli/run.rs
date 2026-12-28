@@ -983,6 +983,7 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
     let others = folders.iter().skip(1).filter(|one| {
         !["/usr/bin", "/bin", "/usr/sbin", "/sbin"].contains(one)
             && !one.ends_with("/Developer/usr/bin")
+            && !one.ends_with("/XcodeDefault.xctoolchain/usr/bin")
     });
     assert_eq!(others.count(), 0, "{journal}");
     let looks = format!("it looks for its programs in {path}\n");
@@ -1013,6 +1014,33 @@ fn a_run_of_a_commit_takes_no_program_that_its_caller_names() {
         settings.display()
     );
     assert!(case.journal().ends_with(&theirs), "{}", case.journal());
+}
+
+/// Breaks: leave the folder of Apple's compilers off the PATH, or the variable that has them asked for anew.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_run_of_a_commit_starts_the_tools_of_the_developer_folder() {
+    let script = "command -v cc >> \"$HOME/journal\"\n\
+                  for cc in cc /usr/bin/cc; do xcrun_verbose=1 $cc --version >> \"$HOME/journal\" 2>&1; done";
+    let (company, case) = Case::copied(script);
+    let commit = case.path("clone").commit_all("a change");
+    let programs = case.path(".cargo/bin");
+    fs::create_dir_all(&programs).expect("a folder");
+    fs::copy(case.path("bin/cargo"), programs.join("cargo")).expect("a program");
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = []\nkept = [\"~/.cargo/bin\"]\n";
+    fs::write(company.at("build/shell.toml"), table).expect("the table");
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    case.passes(
+        "ada",
+        &[&["add", "--commit", commit.trim()], &test[..]].concat(),
+    );
+    case.ended(1);
+    let journal = case.journal();
+    assert!(!journal.starts_with("/usr/bin/"), "{journal}");
+    assert_eq!(journal.matches("Target: ").count(), 2, "{journal}");
+    assert!(journal.contains("xcodebuild -find"), "{journal}");
 }
 
 /// Breaks: borrow the objects of the clone, by which a file under the id of another is laid as it stands; or let git

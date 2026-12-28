@@ -26,6 +26,15 @@ pub const PROGRAMS: [&str; 2] = [".cargo/bin", ".foundry/bin"];
 /// The folders of macOS's own programs.
 const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
+/// Where Xcode's folder of developer tools holds its compilers. Apple's smaller package has them in its `usr/bin`.
+const COMPILERS: &str = "Toolchains/XcodeDefault.xctoolchain/usr/bin";
+
+/// Where a folder of developer tools holds what programs for macOS are built against: Xcode's, and the smaller package's.
+const SDKS: [&str; 2] = [
+    "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+    "SDKs/MacOSX.sdk",
+];
+
 /// What a run of a commit gets of its caller's variables, a name of a kind by its start with the `_`. None of them names a
 /// program, or a folder or settings of one.
 const PLAIN: [&str; 6] = ["USER", "LOGNAME", "LANG", "LC_", "TERM", "TZ"];
@@ -43,8 +52,8 @@ pub trait PastBuilds {
     /// them, and rustup's nowhere there.
     fn with_compiler(self, bin: &Path) -> Env;
 
-    /// The environment of a run of a commit in `home`: of this one the plain variables alone, and `folders` and those of
-    /// macOS on PATH.
+    /// The environment of a run of a commit in `home`: of this one the plain variables alone, and `folders`, Apple's compilers
+    /// and the folders of macOS on PATH.
     fn of_commit(self, home: &Path, folders: &[PathBuf]) -> Result<Env, JoinPathsError>;
 }
 
@@ -106,9 +115,17 @@ impl PastBuilds for Env {
     ) -> Result<Env, JoinPathsError> {
         self.0.retain(|name, _| name.is_among(&PLAIN));
         self.0.insert("HOME".into(), home.into());
-        let folders = folders.iter().map(PathBuf::as_path);
+        let developer = Env::developer_folder();
+        let compilers = Some(developer.join(COMPILERS)).filter(|folder| folder.is_dir());
+        let folders = folders.iter().chain(&compilers).map(PathBuf::as_path);
         let path = env::join_paths(folders.chain(SYSTEM.map(Path::new)))?;
         self.0.insert("PATH".into(), path);
+        // With both, a run starts the tools of the developer folder itself.
+        let sdk = SDKS.map(|below| developer.join(below));
+        if let Some(sdk) = sdk.into_iter().find(|sdk| sdk.is_dir()) {
+            self.0.insert("SDKROOT".into(), sdk.into());
+        }
+        self.0.insert("xcrun_nocache".into(), "1".into());
         Ok(self)
     }
 }
