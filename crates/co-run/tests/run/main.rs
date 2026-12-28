@@ -1187,7 +1187,7 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
-/// Breaks: take the oldest; one over other files; one of another command; one that nobody let end; or one from before.
+/// Breaks: take the oldest; one over other files; one of a longer command; one that nobody let end; or one from before.
 #[test]
 fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let machine = Machine::new();
@@ -1206,10 +1206,13 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let what = machine.what(&["true", "--all"]);
     assert_eq!(words(&what, "true --all"), None);
     ends(&["true", "--all"]);
-    let failed = ends(&["false", "true", "--all"]);
-    assert_eq!(words(&what, "true --all"), Some((failed, false)));
-    let passed = ends(&["true", "--all", "-q"]);
-    ends(&["false"]);
+    let passed = ends(&["true", "--all"]);
+    // Each holds the words, and the last runs one test alone.
+    ends(&["false", "true", "--all"]);
+    ends(&["true", "--all", "--test", "one"]);
+    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    let failed = ends(&["false"]);
+    assert_eq!(words(&what, "false"), Some((failed, false)));
     let waits = machine.runs.add(what.clone(), SystemClock.now().into());
     let waits = waits.expect("a place");
     assert_eq!(words(&what, "true --all"), Some((passed, true)));

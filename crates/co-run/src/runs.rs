@@ -796,7 +796,7 @@ impl Runs {
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
-    /// The newest run over exactly the files of `tree` whose command holds `words`, among those that passed or failed: its
+    /// The newest run over exactly the files of `tree` whose command is `words`, among those that passed or failed: its
     /// number, and whether it passed. None older than `since` is read.
     pub fn last_of(
         &self,
@@ -819,7 +819,7 @@ impl Runs {
             };
             let what = run.what;
             let there = what.tree.is_some_and(|own| own.as_str() == tree)
-                && what.command.join(" ").contains(words);
+                && what.command.join(" ") == words;
             there.then_some((run.id, passed))
         }))
     }
