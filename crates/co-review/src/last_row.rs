@@ -691,7 +691,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             small: SmallRows {
                 store: self.store.as_ref(),
                 routing: &self.config.routing,
-                limits: self.build.limits()?,
+                limits: self.build.limits_by(&self.config.routing)?,
                 board,
             },
         })
@@ -833,7 +833,7 @@ impl Company<'_> {
         questions: TaskQuestions,
     ) -> Result<AfterEnded, CompanyError> {
         let roster = self.staff()?;
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store;
         let known = Known {
             questions,
@@ -879,7 +879,7 @@ impl Company<'_> {
         let Some(member) = roster.by_session(session) else {
             return Ok(None);
         };
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store;
         let known = self.known_now()?;
         store.write(|write| {

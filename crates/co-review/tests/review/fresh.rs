@@ -268,8 +268,8 @@ fn a_rows_end_counts_for_nobody_who_let_it_go() -> Outcome {
     Ok(())
 }
 
-/// Dev-row took row A, and dev-two writes its end after a look. Breaks: end the conversation of whoever writes the line; or
-/// count a word on a look.
+/// Dev-row took row A, and dev-two writes its end after a look, then takes it. Breaks: end the conversation of whoever
+/// writes the line, or of whoever takes the row later; or count a word on a look.
 #[test]
 fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
     let desk = desk(ForWhom::Every(Every::All))?;
@@ -288,6 +288,9 @@ fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
     let awaiting = desk.awaiting()?;
     let sessions: Vec<_> = awaiting.iter().map(|(session, _)| session).collect();
     assert_eq!(sessions, ["local_dev-row"]);
+    let desk = desk.later();
+    desk.write_as("dev-two", takes("A"))?;
+    assert_eq!(desk.awaiting()?, awaiting);
     Ok(())
 }
 

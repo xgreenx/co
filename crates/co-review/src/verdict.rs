@@ -859,7 +859,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(member) = staff.by_session(writer) else {
             return Ok(None);
         };
-        let over = self.build.limits()?.over(&member.name, Work::Seat(pr));
+        let over = self
+            .build
+            .limits_by(&self.config.routing)?
+            .over(&member.name, Work::Seat(pr));
         Ok(over.map(|over| over.limit))
     }
 

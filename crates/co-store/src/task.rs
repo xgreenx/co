@@ -1435,8 +1435,8 @@ impl Task {
     /// is none.
     pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
         let answers = self.notes().filter(|note| {
-            self.held(row, note.by)
-                && note.told.late.as_ref().is_some_and(|late| late.row == row)
+            note.told.late.as_ref().is_some_and(|late| late.row == row)
+                && self.held(row, note.by)
         });
         answers.last()
     }
@@ -1475,12 +1475,11 @@ impl Task {
     /// The member whose work on the row of id `row` the event `end` is the end of: whoever took it last until then,
     /// whoever writes that it is done. The writer, where nobody took it or whoever did let it go.
     pub fn ended_for<'t>(&'t self, end: &'t Event, row: &str) -> &'t str {
-        let before = self.events.iter().rev().skip_while(|one| one.at > end.at);
+        let told = self.events_of(row).rev().map(|(_, one)| one);
+        let before = told.skip_while(|one| one.at > end.at);
         let mut holders = before.filter_map(|one| match &one.body {
-            Body::Taken(taken) if Row::id_of(&taken.row) == row => {
-                Some(Some(taken.member.as_str()))
-            }
-            Body::Left(left) if Row::id_of(&left.row) == row => Some(None),
+            Body::Taken(taken) => Some(Some(taken.member.as_str())),
+            Body::Left(_) => Some(None),
             _ => None,
         });
         let holder = holders.next().flatten();

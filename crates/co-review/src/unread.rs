@@ -100,7 +100,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// neither linked nor judged it before, `member` being such a one. Those whose head needed the most review groups
     /// come first, then the oldest.
     pub fn unread_merges(&self, member: &Member) -> Result<UnreadMerges, CompanyError> {
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store.as_ref();
         let from = store.now() - OFFERED;
         let tasks = store.tasks()?.tasks;

@@ -498,7 +498,7 @@ impl Company<'_> {
         pr: &PullRequestRef,
         named: Option<OpenRow>,
     ) -> Result<RowOfPr, CompanyError> {
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         self.write_with_questions(|co, write, asked| {
             // A stop is written under the same lock, so none comes between this read and the link's record.
             let roster = co.staff()?;

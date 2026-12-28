@@ -9,7 +9,6 @@ use co_store::{
     Need,
     Outside,
     Plan,
-    Row,
     What,
     raised::{
         self,
@@ -21,17 +20,17 @@ use co_store::{
     task::Task,
 };
 
-/// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
-fn rows(lines: &[&str]) -> Vec<Row> {
+/// A plan whose lines give the label, the owner, the `after` cell and the state.
+fn plan(lines: &[&str]) -> Plan {
     let table = "| task | owner | after | state |\n|---|---|---|---|\n".to_owned();
-    Plan::from((table + &lines.join("\n")).as_str()).rows()
+    Plan::from((table + &lines.join("\n")).as_str())
 }
 
-/// Why nobody can start the row `id` of `own`, where T-0002's plan has the rows `other`; empty for a row to start.
-fn wait(own: &[Row], other: &[Row], id: &str) -> String {
-    let row = own.iter().find(|row| row.id() == id).expect("the row");
+/// Why nobody can start the row `id` of `own`, where T-0002's plan is `other`; empty for a row to start.
+fn wait(own: &Plan, other: &Plan, id: &str) -> String {
+    let row = own.of_id(id).next().expect("the row");
     let needed = row.needed(
-        own,
+        Some(own),
         |task| (task.as_str() == "T-0002").then_some(other),
         &Outside::default(),
     );
@@ -41,9 +40,9 @@ fn wait(own: &[Row], other: &[Row], id: &str) -> String {
 }
 
 /// Why nobody can start the row `id` of `own`, as `outside` tells; empty for a row to start.
-fn wait_outside(own: &[Row], id: &str, outside: &Outside) -> String {
-    let row = own.iter().find(|row| row.id() == id).expect("the row");
-    row.held(row.needed(own, |_| None, outside))
+fn wait_outside(own: &Plan, id: &str, outside: &Outside) -> String {
+    let row = own.of_id(id).next().expect("the row");
+    row.held(row.needed(Some(own), |_| None, outside))
         .map(|wait| wait.to_string())
         .unwrap_or_default()
 }
@@ -80,7 +79,7 @@ fn told(questions: &[(&str, Option<Answer>)]) -> TaskQuestions {
 /// Breaks: open the row on any answer where it names one, on a question taken back, or on an answer without words.
 #[test]
 fn a_question_holds_the_row_until_the_answer_it_names() {
-    let own = rows(&[
+    let own = plan(&[
         "| Any | dev-1 | Q-0012 | waiting |",
         "| Yes | dev-1 | after Q-0013 yes | waiting |",
     ]);
@@ -129,12 +128,12 @@ fn a_question_holds_the_row_until_the_answer_it_names() {
 fn a_row_waits_until_every_name_of_its_after_cell_is_done() {
     let last = "| Last | dev-1 | after `Mark`, T-0002 Runs | waiting |";
     let (open, done) = (
-        rows(&["| Mark: it | dev-1 | | open |", last]),
-        rows(&["| Mark: it | dev-1 | none | done |", last]),
+        plan(&["| Mark: it | dev-1 | | open |", last]),
+        plan(&["| Mark: it | dev-1 | none | done |", last]),
     );
     let (runs, ran) = (
-        rows(&["| Runs | dev-2 | | open |"]),
-        rows(&["| Runs | dev-2 | | done (merged) |"]),
+        plan(&["| Runs | dev-2 | | open |"]),
+        plan(&["| Runs | dev-2 | | done (merged) |"]),
     );
     assert_eq!(
         wait(&open, &runs, "Last"),
@@ -148,14 +147,17 @@ fn a_row_waits_until_every_name_of_its_after_cell_is_done() {
 /// Break: take a row that was given up for one that is done, or pass over a name that no plan has.
 #[test]
 fn a_name_that_never_comes_holds_the_row() {
-    let own = rows(&[
+    let own = plan(&[
         "| Mark | dev-1 | | dropped |",
         "| Last | dev-1 | Mark | open |",
         "| Typo | dev-1 | Mrak and T-0009 Runs | open |",
     ]);
-    assert_eq!(wait(&own, &[], "Last"), "waits for `Mark` (dropped)");
     assert_eq!(
-        wait(&own, &[], "Typo"),
+        wait(&own, &Plan::default(), "Last"),
+        "waits for `Mark` (dropped)"
+    );
+    assert_eq!(
+        wait(&own, &Plan::default(), "Typo"),
         "waits for `Mrak` (no such row), `T-0009 Runs` (no such row)"
     );
 }
@@ -167,30 +169,31 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
         "https://github.com/o/r/pull/7",
         "https://github.com/o/r/releases/tag/v1.2",
     );
-    let own = rows(&[&format!(
+    let own = plan(&[&format!(
         "| Last | dev-1 | run 128, {release} and <{request}> | waiting |"
     )]);
     let said =
         format!("waits for `run 128`, `{release}`, `{request}` (linked in no task)");
-    assert_eq!(wait(&own, &[], "Last"), said);
+    assert_eq!(wait(&own, &Plan::default(), "Last"), said);
 }
 
 /// Breaks: take a run for a row's name; let the row wait on though a log tells that the run is over; or take another run's
 /// end for it; or read a hold word by word, and it names no run.
 #[test]
 fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
-    let own = rows(&["| Last | dev-1 | run 128 | waiting |"]);
-    assert_eq!(wait(&own, &[], "Last"), "waits for `run 128`");
+    let own = plan(&["| Last | dev-1 | run 128 | waiting |"]);
+    assert_eq!(wait(&own, &Plan::default(), "Last"), "waits for `run 128`");
     let over = |run| Task {
         runs_over: [run].into(),
         ..Task::default()
     };
-    let waits = |task: Task| wait_outside(&own, "Last", &Outside::of(&own, &[&task]));
+    let waits =
+        |task: Task| wait_outside(&own, "Last", &Outside::of(own.every(), &[&task]));
     assert_eq!(waits(over(127)), "waits for `run 128`");
     assert_eq!(waits(over(128)), "");
 
-    let held = rows(&["| Last | dev-1 | | held (until Run 128 of 3 is over) |"]);
-    let names: Vec<Need> = held[0].held_for();
+    let held = plan(&["| Last | dev-1 | | held (until Run 128 of 3 is over) |"]);
+    let names: Vec<Need> = held.every()[0].held_for();
     assert!(
         matches!(
             names[..],
@@ -207,9 +210,9 @@ fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
 #[test]
 fn a_drafts_page_never_comes() {
     let draft = "https://github.com/o/r/releases/tag/untagged-0a1b2c";
-    let own = rows(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
+    let own = plan(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
     assert_eq!(
-        wait(&own, &[], "Last"),
+        wait(&own, &Plan::default(), "Last"),
         format!("waits for `{draft}` (a draft's page)")
     );
 }
@@ -232,14 +235,17 @@ fn a_releases_page_names_its_tag_as_git_has_it() {
 /// Break: open a parked row with what it names, or a waiting one whose table has no `after` column to read.
 #[test]
 fn a_state_a_person_wrote_holds_the_row_whatever_it_names() {
-    let own = rows(&[
+    let own = plan(&[
         "| Mark | dev-1 | | done |",
         "| Later | dev-1 | Mark | parked (a yes) |",
     ]);
-    assert_eq!(wait(&own, &[], "Later"), "is parked (a yes)");
+    assert_eq!(wait(&own, &Plan::default(), "Later"), "is parked (a yes)");
     let old = "| task | owner | state |\n|---|---|---|\n| Mark | dev-1 | done |\n\
                | Later | dev-1 | waiting |\n";
-    assert_eq!(wait(&Plan::from(old).rows(), &[], "Later"), "is waiting");
+    assert_eq!(
+        wait(&Plan::from(old), &Plan::default(), "Later"),
+        "is waiting"
+    );
 }
 
 /// Break: write the state into the first table alone, or into every row of the id.

@@ -198,7 +198,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another
     /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
     pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
-        let limits = self.build.limits()?;
+        let limits = self.build.limits_by(&self.config.routing)?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
         let open = Open::of(&snapshot)?;
