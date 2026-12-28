@@ -760,6 +760,7 @@ impl Daemon {
             },
         ));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
+            .told_by(parts.hooks())
             .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
