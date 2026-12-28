@@ -755,7 +755,8 @@ fn a_base_whose_files_were_not_parsed_hides_what_stood_there() {
     assert!(is_told(&parsed));
 }
 
-/// Breaks: keep the package to itself; name it at each place; or name it where the lint is off.
+/// Breaks: keep the package to itself; name it at each place; name the row of a crate for a script; or
+/// name it where the lint is off.
 #[test]
 fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     let case = Case::new();
@@ -774,6 +775,18 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
         NEXT.file
     );
     assert_eq!(told, Some(line));
+    let page = Found {
+        file: "page/board.ts",
+        ..calls(1)
+    };
+    let scripted = case.push(page.file, "export const board = 1;\n");
+    case.built(&scripted, &[page]);
+    let told = case.said_by(&case.asks(), &scripted).by_hand();
+    let told = told.expect("a line");
+    assert!(
+        told.contains("a `[[module]]` row in callers.toml"),
+        "{told}"
+    );
     let mut off = case.asks();
     let build = case.root().join("off");
     fs::create_dir_all(&build).expect("a folder");

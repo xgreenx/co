@@ -124,6 +124,20 @@ pub enum BuildError {
 
 impl Refuses for BuildError {}
 
+impl Rules {
+    /// Those of the commit of `files`; the usual ones where it has none.
+    pub(crate) fn at(files: &Files<'_>) -> Result<Rules, BuildError> {
+        let texts = files.texts_within([RULES], MOST_TEXT)?;
+        Rules::among(&texts.ok_or(BuildError::TooMuch)?)
+    }
+
+    /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
+    fn among(texts: &Texts) -> Result<Rules, BuildError> {
+        let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
+        Ok(rules.transpose()?.unwrap_or_default())
+    }
+}
+
 impl Index {
     /// The index of `commit` in `clone`, where `scip` is what the indexer wrote of it. Its `callers.toml` tells the
     /// entry points; without one they are each `main` and each command that clap reads.
@@ -159,10 +173,7 @@ impl Index {
             .chain(beside.filter(|path| loaded::tells(path)));
         let texts = held.texts_within(files, MOST_TEXT)?;
         let texts = texts.ok_or(BuildError::TooMuch)?;
-        let rules = match texts.get(RULES) {
-            Some(rules) => toml::from_str(rules)?,
-            None => Rules::default(),
-        };
+        let rules = Rules::among(&texts)?;
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
         let code = Code::of(documents, None, &texts);
@@ -199,17 +210,14 @@ impl Index {
             commit: &at,
             runner,
         };
-        let texts = files.texts_within([RULES], MOST_TEXT)?;
-        let texts = texts.ok_or(BuildError::TooMuch)?;
         let mut unruled = None;
-        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
-            None => Rules::default(),
+        let rules = match Rules::at(&files) {
             // The error quotes the file.
-            Some(Err(_)) if compiled.others => {
+            Err(BuildError::Rules(_)) if compiled.others => {
                 unruled = Some(format!("Its {RULES} does not read."));
                 Rules::default()
             }
-            Some(rules) => rules?,
+            rules => rules?,
         };
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);

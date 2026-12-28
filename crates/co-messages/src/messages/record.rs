@@ -36,6 +36,7 @@ use co_github::{
 use co_store::{
     Need,
     Stands,
+    order::Subtask,
 };
 use jiff::{
     Timestamp,
@@ -214,6 +215,9 @@ pub struct Sent {
     /// When it reaches its recipient, as logged; an older line has none ([`Sent::wakes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wake: Option<Wake>,
+    /// The row of its sender's that waits for the answer to it; none where its sender named none and it tells none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Subtask>,
 }
 
 /// A member's mark that it read a message in full.

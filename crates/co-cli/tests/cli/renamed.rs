@@ -41,6 +41,10 @@ use co_messages::{
     question::RaisedRoute,
     queue::Item,
 };
+use co_review::at_rest::{
+    Moves,
+    MovesRoute,
+};
 use co_store::raised::TaskQuestions;
 use serde::{
     Deserialize,
@@ -72,7 +76,7 @@ const BRANCH: &str = "a-dish";
 #[serde(untagged)]
 enum Asked {
     /// To send a message.
-    Message(Outgoing),
+    Message(Box<Outgoing>),
     /// Anything else.
     Other(IgnoredAny),
 }
@@ -145,7 +149,7 @@ impl Company {
         .serve(move |Request { route, ask }: Request<Option<Asked>>| {
             match (route.as_str(), ask) {
                 (SendRoute::NAME, Some(Asked::Message(outgoing))) => {
-                    sent.lock().expect("the messages").push(outgoing);
+                    sent.lock().expect("the messages").push(*outgoing);
                     Answer::of(&SentTo {
                         id: "M-0001".parse().expect("an id"),
                         to: Vec::new(),
@@ -158,6 +162,7 @@ impl Company {
                 }
                 (StandsRoute::NAME, _) => Answer::of(&None::<String>),
                 (RaisedRoute::NAME, _) => Answer::of(&TaskQuestions::default()),
+                (MovesRoute::NAME, _) => Answer::of(&Moves::default()),
                 _ => Answer::of(&Vec::<Item>::new()),
             }
         });

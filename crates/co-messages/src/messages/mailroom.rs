@@ -63,6 +63,7 @@ use co_github::{
 use co_store::{
     Need,
     by_id::ById,
+    order::Subtask,
     store::CURRENT,
 };
 use co_sys::{
@@ -71,6 +72,10 @@ use co_sys::{
 };
 
 use memchr::memmem::Finder;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use sha2::{
     Digest,
     Sha256,
@@ -1152,12 +1157,18 @@ impl Mailroom {
         inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
     }
 
-    /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
-    pub fn awaits(&self, asker: &str) -> Option<At> {
+    /// The asks of `asker`'s that somebody owes it an answer to, but for those that carry a question: it tells itself what
+    /// it is about.
+    pub fn awaits(&self, asker: &str) -> BTreeSet<OpenAsk> {
         let open = self.index.inboxes.values().flat_map(Inbox::open);
         open.filter(|ask| ask.sent.sender == asker)
-            .map(|ask| ask.sent.at)
-            .max()
+            .filter(|ask| self.question_of(ask.sent.id).is_none())
+            .map(|ask| OpenAsk {
+                id: ask.sent.id,
+                at: ask.sent.at,
+                about: ask.sent.about.clone(),
+            })
+            .collect()
     }
 
     /// Each open ask with the member that owes its answer, by member.
@@ -1410,6 +1421,17 @@ impl Written {
             })
         }
     }
+}
+
+/// An ask that somebody owes its sender an answer to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct OpenAsk {
+    /// The ask.
+    pub id: MessageId,
+    /// When it was sent.
+    pub at: At,
+    /// The row that waits for the answer; none where the ask tells none.
+    pub about: Option<Subtask>,
 }
 
 /// A message's line in the log, read alone: one read of its bytes, checked against the digest the fold took of them.

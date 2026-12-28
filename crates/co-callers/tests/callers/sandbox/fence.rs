@@ -239,6 +239,12 @@ impl Project {
         Ok((index.lacks()?, true))
     }
 
+    /// What ended the build of our own code in the fence, and whether each other try ends so too.
+    fn ended(&self, bounds: Bounds) -> Outcome<(String, bool)> {
+        let commit = self.clone.path().commit_all("the project");
+        self.lacks(&commit, Whose::Fenced(bounds), &System::default())
+    }
+
     /// That the process whose pid the project left in `name` is gone.
     fn is_gone(&self, name: &str) -> Outcome {
         let pid = self.word(name)?.ok_or("it left no pid")?;
@@ -1010,16 +1016,19 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
     Ok(())
 }
 
-/// Break: let the watch pass over the time.
+/// Breaks: let the watch pass over the time; tell that the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
     let began = Instant::now();
-    let refused = project.refused(Bounds {
+    let (ended, is_final) = project.ended(Bounds {
         time: Duration::from_secs(20),
         ..Bounds::default()
     })?;
-    assert!(refused.contains("it took longer than 20s"), "{refused}");
+    assert!(
+        !is_final && ended.contains("it took longer than 20s"),
+        "{ended}"
+    );
     assert!(
         began.elapsed() < Duration::from_secs(60),
         "{:?}",
@@ -1055,7 +1064,7 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
     project.is_gone("pid")
 }
 
-/// Break: count the memory of the first process alone.
+/// Breaks: count the memory of the first process alone; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
     let then = "let mut held = Vec::new();
@@ -1064,18 +1073,18 @@ fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let refused = project.refused(Bounds {
+    let (ended, is_final) = project.ended(Bounds {
         memory: Bytes(2 * Bytes::GB),
         ..Bounds::default()
     })?;
     assert!(
-        refused.contains("it took more than 2.0 GB of memory"),
-        "{refused}"
+        is_final && ended.contains("it took more than 2.0 GB of memory"),
+        "{ended}"
     );
     project.is_gone("pid")
 }
 
-/// Break: count the folder once.
+/// Breaks: count the folder once; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_writes_too_much_is_ended() -> Outcome {
     let then = "let path = std::env::var(\"OUT_DIR\").unwrap();
@@ -1084,11 +1093,14 @@ fn a_build_that_writes_too_much_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let refused = project.refused(Bounds {
+    let (ended, is_final) = project.ended(Bounds {
         folder: Bytes(Bytes::GB / 2),
         ..Bounds::default()
     })?;
-    assert!(refused.contains("it wrote more than 500 MB"), "{refused}");
+    assert!(
+        is_final && ended.contains("it wrote more than 500 MB"),
+        "{ended}"
+    );
     project.is_gone("pid")
 }
 

@@ -254,6 +254,7 @@ impl Post {
             notice: false,
             ask,
             files: Vec::new(),
+            about: None,
         };
         self.desk.resolve(who, answer)
     }
@@ -574,6 +575,7 @@ fn an_answer_takes_the_files_that_the_page_may_show() {
             notice: false,
             ask: false,
             files: files.iter().map(|&file| file.clone().into()).collect(),
+            about: None,
         };
         post.desk.resolve(ME, answer)
     };
@@ -670,6 +672,7 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         kind: Kind::Ask,
         no_deadline: false,
         merge: None,
+        about: None,
     };
     assert_eq!(
         Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked)
@@ -704,6 +707,7 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
         notice: false,
         ask: false,
         files: Vec::new(),
+        about: None,
     };
     assert_eq!(
         post.desk.resolve(BOSS, elsewhere),

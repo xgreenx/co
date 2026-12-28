@@ -16,6 +16,7 @@ use co_core::{
     LookOpened,
     NamesChange,
     OneLine as _,
+    PartSeen,
     SeenOnce,
 };
 use jiff::{
@@ -23,7 +24,10 @@ use jiff::{
     Timestamp,
 };
 
-use super::Task;
+use super::{
+    Of,
+    Task,
+};
 use crate::plan::Row;
 
 /// The most letters of what a look found that a list of rows shows.
@@ -42,6 +46,8 @@ pub struct LastLook {
     pub holder: Option<Looker>,
     /// What it waits for, as whoever had it last said: what it has to see had not happened yet.
     pub waits: Option<LookWait>,
+    /// The parts of the row that were seen since it opened: it is about the others alone.
+    pub seen: Vec<PartSeen>,
 }
 
 /// What a look waits for.
@@ -109,8 +115,25 @@ pub struct EndedLook {
     pub by: Option<String>,
     /// When it said so.
     pub at: At,
-    /// What it saw.
+    /// What it saw, all in all.
     pub found: Found,
+    /// What each part of the row showed.
+    pub shown: Vec<PartSeen>,
+    /// The parts of a row seen to work that nothing was said of.
+    pub unsaid: Vec<String>,
+}
+
+impl EndedLook {
+    /// What it showed of the part `says` of its row, as the end of a line; nothing where it does not name that part.
+    pub fn of_part(&self, says: &str) -> String {
+        if self.unsaid.iter().any(|part| part == says) {
+            return "; nothing was said of it live".to_owned();
+        }
+        let shown = self.shown.iter().find(|part| part.says == says);
+        shown.map_or(String::new(), |part| {
+            format!("; seen: {}", part.saw.one_line())
+        })
+    }
 }
 
 impl fmt::Display for EndedLook {
@@ -242,17 +265,90 @@ impl Task {
     }
 
     /// What opens the look at `row` about `requests`; none where the last look there was about the same ones, open or
-    /// ended.
+    /// ended, or saw that the row does not work with each of them.
     pub fn opens_look(
         &self,
         row: &str,
         requests: BTreeSet<ChangeName>,
     ) -> Option<LookOpened> {
         let last = self.row_looks.get(row).map(RowLook::requests);
-        (last != Some(&requests)).then(|| LookOpened {
+        let looked = last == Some(&requests) || self.is_unmended(row, &requests);
+        (!looked).then(|| LookOpened {
             row: row.to_owned(),
             requests: requests.into(),
         })
+    }
+
+    /// What opens a look at `row` about `requests` whatever the last one there came to; none while one is open, or without
+    /// a request.
+    pub fn opens_again(
+        &self,
+        row: &str,
+        requests: BTreeSet<ChangeName>,
+    ) -> Option<LookOpened> {
+        let opens = self.open_look(row).is_none() && !requests.is_empty();
+        opens.then(|| LookOpened {
+            row: row.to_owned(),
+            requests: requests.into(),
+        })
+    }
+
+    /// Whether the last look at `row` saw that it works with `requests`.
+    pub fn works_with(&self, row: &str, requests: &BTreeSet<ChangeName>) -> bool {
+        matches!(
+            self.row_looks.get(row),
+            Some(RowLook::Over(look)) if !look.found.fails() && look.requests == *requests
+        )
+    }
+
+    /// The merged requests that were linked for the work of `row`, whoever had it then.
+    pub fn merged_for(&self, row: &str) -> BTreeSet<ChangeName> {
+        self.requests_with_rows(Of::Work)
+            .filter(|(pr, rows)| rows.iter().any(|one| one == row) && self.merged(*pr))
+            .map(|(pr, _)| pr.clone())
+            .collect()
+    }
+
+    /// The parts of `row` that a look at it answers for, seen or not, each once: of a row that ended, the sentences it ended
+    /// with that no other row has; else each sentence of its text.
+    pub fn looked_parts(&self, row: &Row) -> Vec<String> {
+        let mut ends = self
+            .events
+            .iter()
+            .rev()
+            .filter_map(|event| match &event.body {
+                Body::Finished(end) if end.row == row.id() => Some(&end.parts),
+                _ => None,
+            });
+        let mut parts = match ends.next().filter(|parts| row.ended() && !parts.is_empty())
+        {
+            Some(parts) => {
+                let own = parts.iter().filter(|part| part.row.is_none());
+                own.map(|part| part.says.clone()).collect()
+            }
+            None => row.sentences(),
+        };
+        let mut once = BTreeSet::new();
+        parts.retain(|says| once.insert(says.clone()));
+        parts
+    }
+
+    /// The last look at `row`, once it ended with what it showed.
+    pub fn ended_look(&self, row: &str) -> Option<&EndedLook> {
+        match self.row_looks.get(row)? {
+            RowLook::Failed(look) | RowLook::Over(look) => Some(look),
+            RowLook::Open(_) | RowLook::Dropped(_) => None,
+        }
+    }
+
+    /// The last looks that found a row not to work, or that said nothing of a part of it, each with the row's id, also where
+    /// somebody took the row since.
+    pub fn unsettled_looks(&self) -> impl Iterator<Item = (&str, &EndedLook)> {
+        let ended = self
+            .row_looks
+            .keys()
+            .filter_map(|row| Some((row.as_str(), self.ended_look(row)?)));
+        ended.filter(|(_, look)| look.found.fails() || !look.unsaid.is_empty())
     }
 
     /// The open look at the row that `named` gives, to change it.
@@ -287,6 +383,7 @@ impl Task {
                     opened: event.at,
                     holder: None,
                     waits: None,
+                    seen: Vec::new(),
                 };
                 let row = Row::id_of(&opened.row).to_owned();
                 self.row_looks.insert(row, RowLook::Open(look));
@@ -334,6 +431,10 @@ impl Task {
                         seen: waits.seen.clone(),
                         at: event.at,
                     });
+                    look.seen.retain(|part| {
+                        waits.shown.iter().all(|shown| shown.says != part.says)
+                    });
+                    look.seen.extend(waits.shown.iter().cloned());
                 }
             }
             Body::LookEnded(ended) => {
@@ -346,6 +447,8 @@ impl Task {
                     by: look.holder.map(|holder| holder.name),
                     at: event.at,
                     found: ended.found.clone(),
+                    shown: ended.shown.clone(),
+                    unsaid: ended.unsaid.clone(),
                 };
                 let look = if ended.found.fails() {
                     self.row_takes.shift_remove(row);

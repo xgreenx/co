@@ -196,12 +196,15 @@ impl CompileError {
         }
     }
 
-    /// Whether the commit itself gives no index, whenever it is tried: cargo refuses it without a sign of what may pass, or has
-    /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
-    /// bound of the fence. Another try at the code of others would let them keep this machine at work.
+    /// Whether the commit itself gives no index, whenever it is tried: cargo refuses it without a sign of what may pass, has
+    /// nothing to compile, or takes more memory or folder than the fence lets it. Anything else may pass, such as a network
+    /// that fails or, where people of ours wrote the code, a build that ran out of time. Another try at the code of others
+    /// would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
-            CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
+            CompileError::Nothing(NoWorkspace::Run(
+                RunError::TooMuch { .. } | RunError::PastBound(_),
+            )) => true,
             CompileError::Run(refused) => !refused.may_pass(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
@@ -1412,7 +1415,7 @@ impl FirstError for RunError {
                     && !stderr.contains(Self::NO_KEY)
                     && SIGNS.iter().any(|sign| stderr.contains(sign))
             }
-            RunError::TooMuch { .. } => false,
+            RunError::TooMuch { .. } | RunError::PastBound(_) => false,
             _ => true,
         }
     }
