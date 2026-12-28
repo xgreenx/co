@@ -2276,6 +2276,23 @@ fn a_push_that_only_merged_the_base_asks_no_reviewer_to_look_again() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// Break: count any approve at the commit, and one that its giver took back there stands.
+#[test]
+fn a_release_sent_back_after_its_approve_wakes_nobody() {
+    let release = &format!("release:{REPO}@v1.2.0");
+    let judged = |folder: &TaskFolder, task: &Task| {
+        folder.release(&task.id, release, Decision::Approve);
+        folder.release(&task.id, release, Decision::Changes)
+    };
+    let ended = running(vec![run("v1.2.0", "completed", "success", 1)]);
+    let watched = Watched::with(ended, false, judged);
+
+    assert_eq!(watched.ask(&run_ended(MERGE)), Reply::Answer(()));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// Break: count the verdict of a member that takes no reviews, and each push asks for another that fills no seat.
 #[test]
 fn a_push_asks_nobody_for_another_verdict_beside_the_seats() {
