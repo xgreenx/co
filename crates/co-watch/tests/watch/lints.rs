@@ -232,7 +232,9 @@ impl Case {
     /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
     fn push_twice(&mut self) -> Sha {
         self.build = self.asks().build;
-        let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
+        let refuse = ["value-written-twice", "free-function"]
+            .map(|lint| format!("[lint.{lint}]\nmode = \"refuse\"\n"))
+            .concat();
         fs::write(self.root().join("build/lints.toml"), refuse).expect("the settings");
         self.write("a.ts", "export const lamp = '#123ABC';\n");
         self.write("b.ts", "export const ink = '#123ABC';\n");
