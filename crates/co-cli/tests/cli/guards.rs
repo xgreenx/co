@@ -202,7 +202,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         "Which test do you add, or why can the guard go?",
         "chain/src/Vault.sol:13",
         "chain/src/Vault.sol:17",
-        "1 of the guards below ./chain/:",
+        "- `./chain/`: the tests came to no end without 1 of the guards there",
     ] {
         assert!(said.contains(words), "{words}\n{said}");
     }
