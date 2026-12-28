@@ -45,7 +45,6 @@ use co_review::{
         LookWords,
         OneLine,
     },
-    pr_row::OpenRow,
 };
 
 use super::Post;
@@ -230,10 +229,7 @@ impl Command for LinkArgs {
             post.out.print(co.asks_looks(&id, &url)?)?;
             return Ok(ExitCode::SUCCESS);
         }
-        let open = row
-            .iter()
-            .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
-        let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
+        let rows = co.open_rows(&id, &row)?;
         let mended = mends.map(|merged| co.mended(&id, &merged)).transpose()?;
         let rows = match mended {
             Some(_) => rows,

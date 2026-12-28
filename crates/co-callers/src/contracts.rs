@@ -256,9 +256,11 @@ impl Reader for Contracts<'_> {
         let mut whole = Whole::of(files, store)?;
         let tests = whole.texts(tests.map(String::as_str))?;
         let folders = Folders::of(&paths).with_sources(&paths, &mut whole)?;
+        let projects = folders.projects(&paths);
         let mut commit = Commit {
             paths: &paths,
             folders: &folders,
+            settings: Folders::settings(&projects, &mut whole)?,
             tests: Tests::of(&tests),
             whole,
             installed: Installed::below(self.home).map_err(failed(self.home))?,
@@ -283,7 +285,7 @@ impl Reader for Contracts<'_> {
         };
         let mut refused = Vec::new();
         let mut said = Said::default();
-        for folder in folders.projects(&paths) {
+        for folder in projects {
             match commit.add(folder, &mut index, &mut said) {
                 Ok(parts) => refused.extend(parts),
                 Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why),
@@ -350,6 +352,8 @@ struct Commit<'c> {
     /// The path of each of its files.
     paths: &'c [String],
     folders: &'c Folders<'c>,
+    /// The settings of all its projects.
+    settings: Texts,
     tests: Tests<'c>,
     whole: Whole<'c>,
     installed: Installed,
@@ -370,7 +374,8 @@ impl Commit<'_> {
         index: &mut Index,
         said: &mut Said,
     ) -> Result<Vec<Left>, NoContracts> {
-        let project = Project::read(folder, (self.paths, self.folders), &mut self.whole)?;
+        let read = (self.paths, self.folders, &self.settings);
+        let project = Project::read(folder, read, &mut self.whole)?;
         let lacks = project.lacking.as_ref().map(|lacking| {
             let files = match lacking.files {
                 1 => "1 file of contracts was".to_owned(),

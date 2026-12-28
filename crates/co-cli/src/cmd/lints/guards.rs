@@ -21,7 +21,6 @@ use co_lints::{
     Linted,
 };
 use co_run::{
-    Adder,
     End,
     Entry,
     Heard,
@@ -111,29 +110,14 @@ impl TriesGuards for Switched {
         (tree, turn): (Sha, InTurn),
     ) -> What {
         What {
-            owner,
-            task: None,
-            row: None,
             repo: Some(change.repo.clone()),
-            clone: clone.to_owned(),
             folder: self.folder.trim_end_matches('/').into(),
             commit: Some(change.head.clone()),
-            of_commit: false,
             tree: Some(tree),
-            command: TESTS.map(str::to_owned).into(),
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
             server: Some("it tries the tests of a change without its guards".to_owned()),
-            public: false,
-            part: None,
             in_turn: Some(turn),
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of(owner, clone, TESTS)
         }
     }
 }

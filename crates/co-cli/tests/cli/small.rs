@@ -327,6 +327,25 @@ impl Small {
         Ok(small)
     }
 
+    /// Opens its first task, beside a daemon that has no message for anybody.
+    fn opens_task(&self) -> Outcome {
+        self.co(&[
+            "task",
+            "new",
+            "--repo",
+            REPO,
+            "--goal",
+            "The shop has a page.",
+            "The first page",
+        ])?;
+        let daemon = StandIn {
+            home: self.user.path(),
+            tasks: &self.tasks(),
+        };
+        daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+        Ok(())
+    }
+
     /// `co decision add` of words that ask for `asked`, a file of features, and hold for all rows of the task that
     /// records them, with `flags` beside it.
     fn decides(&self, asked: Option<&str>, flags: &[&str]) -> Outcome<Output> {
@@ -733,21 +752,8 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
 #[test]
 fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
     let small = Small::serving()?;
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
+    small.opens_task()?;
     let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     let columns = "| task | owner | files it owns | after | points | feature | what | why | gives | state |\n";
     let plan = format!("# Plan\n\n{columns}{}|\n", "|---".repeat(10));
     fs::write(tasks.join("T-0001/plan.md"), &plan)?;
@@ -789,21 +795,7 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     let own = format!(
         r#"{{ title = "Pictures", repos = ["{REPO}"], goal = "Pictures of the shop." }}"#
     );
-    small.co(&[
-        "task",
-        "new",
-        "--repo",
-        REPO,
-        "--goal",
-        "The shop has a page.",
-        "The first page",
-    ])?;
-    let tasks = small.tasks();
-    let daemon = StandIn {
-        home: small.user.path(),
-        tasks: &tasks,
-    };
-    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+    small.opens_task()?;
     let before = small.written()?;
 
     let unsaid = small.decides(None, &["--task", "T-0001"])?;

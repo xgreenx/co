@@ -71,11 +71,9 @@ use co_messages::{
     question::About,
 };
 use co_run::{
-    Adder,
     End,
     Entry,
     InTurn,
-    Lane,
     Runs,
     What,
 };
@@ -358,29 +356,9 @@ impl Case {
     /// The same, which gets the words of `in_turn`.
     fn adds(&self, owner: &str, added: &str, ended: &str, in_turn: Option<InTurn>) {
         let what = What {
-            owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
-            row: None,
-            repo: None,
-            clone: PathBuf::from("/work/menu"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
-            lane: Lane::Main,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
             in_turn,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of(owner, "/work/menu", ["cargo", "test"])
         };
         let runs = Runs::at(self.queue.path()).unwrap();
         let place = runs.add(what, added.parse().unwrap()).unwrap();

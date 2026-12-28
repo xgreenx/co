@@ -69,7 +69,6 @@ use co_github::{
     Source,
 };
 use co_run::{
-    Adder,
     Lane,
     Runs,
     What,
@@ -462,29 +461,9 @@ impl Desk {
     /// Adds a run in a clone of `repo` to it.
     fn run(&self, repo: &str, minutes: u64) {
         let what = What {
-            owner: "ada".to_owned(),
-            task: None,
-            row: None,
             repo: Some(repo.parse().expect("a repository")),
-            clone: PathBuf::from("/work/clone"),
-            folder: PathBuf::new(),
-            commit: None,
-            of_commit: false,
-            tree: None,
-            command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: None,
-            public: false,
-            part: None,
-            in_turn: None,
-            picked: None,
-            push: None,
-            trial: false,
-            adder: Adder::default(),
-            github: None,
+            ..What::of("ada", "/work/clone", ["cargo", "test"])
         };
         drop(
             self.runs()

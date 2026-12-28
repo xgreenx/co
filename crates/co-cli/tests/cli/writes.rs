@@ -4,7 +4,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        mpsc::channel,
+        mpsc::{
+            Sender,
+            channel,
+        },
     },
     thread,
     time::Duration,
@@ -321,8 +324,15 @@ fn who_has_an_answer_waits_for_no_later_round() {
             let left = leaves.recv_timeout(Duration::from_secs(20));
             left.expect("whoever has an answer leaves");
         };
+        let joins = |job: u8, began: Sender<usize>| {
+            let answer = line.done(job, |jobs| {
+                began.send(jobs.len()).expect("a listener");
+                answers(jobs)
+            });
+            assert_eq!(answer, Some(job + 10));
+        };
         thread::scope(|scope| {
-            let (line, answers) = (&line, &answers);
+            let (line, answers, joins) = (&line, &answers, &joins);
             let (first, gone) = (began.clone(), left.clone());
             scope.spawn(move || {
                 let answer = line.done(1, |jobs| {
@@ -338,11 +348,7 @@ fn who_has_an_answer_waits_for_no_later_round() {
                 let (began, left, sent) = (began.clone(), left.clone(), sent.clone());
                 scope.spawn(move || {
                     sent.send(()).expect("a listener");
-                    let answer = line.done(job, |jobs| {
-                        began.send(jobs.len()).expect("a listener");
-                        answers(jobs)
-                    });
-                    assert_eq!(answer, Some(job + 10));
+                    joins(job, began);
                     left.send(()).expect("a listener");
                 });
             }

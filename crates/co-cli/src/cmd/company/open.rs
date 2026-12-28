@@ -26,7 +26,6 @@ use co_messages::queue::QueueCheck;
 use co_review::{
     change::Checkout,
     opened::Branch,
-    pr_row::OpenRow,
 };
 use co_store::task::{
     Tasks as _,
@@ -92,10 +91,7 @@ impl Command for OpenArgs {
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let branch = place.branch_in(&here)?;
         let co = &mut place.judging(place.store(&checked)?)?;
-        let open = row
-            .iter()
-            .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
-        let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
+        let rows = co.open_rows(&id, &row)?;
         let known = co.store.load(id.as_str())?;
         let standing = known
             .opened_on(&branch.repo, &branch.name)
