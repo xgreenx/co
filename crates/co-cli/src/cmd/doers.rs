@@ -27,6 +27,7 @@ use co_core::{
     Build,
     Doer,
     Home,
+    ProgramSetup,
     PullRequestRef,
     Repo,
     Sha,
@@ -100,6 +101,8 @@ pub struct CompanyDoers {
     settings: Settings,
     /// The folder of the company's own programs.
     programs: PathBuf,
+    /// How each of them runs.
+    setup: ProgramSetup,
     home: PathBuf,
     locks: PathBuf,
     copies: Mirrors,
@@ -123,6 +126,7 @@ impl CompanyDoers {
             app: Arc::new(build.clone()),
             settings: settings.clone(),
             programs: Acts::beside(&program),
+            setup: Acts::installed(build)?.program().clone(),
             home: home.path().to_owned(),
             locks: state.join(LOCKS),
             copies: Mirrors {
@@ -148,6 +152,7 @@ impl CompanyDoers {
             programs: Programs {
                 folder: self.programs.clone(),
                 home: self.home.clone(),
+                setup: self.setup.clone(),
                 approvals: self.settings.now().config.approvals.clone(),
             },
             locks: self.locks.clone(),

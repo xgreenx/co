@@ -407,13 +407,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.unlinked(tasks, task, pr)
     }
 
-    /// Refused where this session's position in `task` brings no change in: links no PR and opens no branch.
+    /// Refused where this session's position in `task` brings no change in: links no PR and opens no branch. The only member
+    /// of a company does the work of each position.
     pub(crate) fn links_changes(&self, task: &Task) -> Result<(), CompanyError> {
         let linkers = self.config.approvals.gate(GateName::Ready).ok_or_else(|| {
             Refusal::new("approvals.toml names no ready gate, so no position links a PR.")
         })?;
         let linkers: Vec<&str> = linkers.owners.iter().map(String::as_str).collect();
-        self.member(task, &linkers)?;
+        let staff = self.staff()?;
+        let any = staff.is_of_one() && staff.by_session(&self.session.id).is_some();
+        self.member_in(task, &staff, if any { &[] } else { &linkers })?;
         Ok(())
     }
 
@@ -730,7 +733,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Refused where a review group `pr` needs has staffed members and `author` is every one of them: the author's
     /// verdict is a self-review, so nobody would be left to give it. An outside author's PR has no self-review, so its
-    /// linker's verdict counts and neither link nor tag asks.
+    /// linker's verdict counts and neither link nor tag asks. Where one member is the whole staff, the owner gives it.
     pub(crate) fn only_reviewer(
         &self,
         write: &Write<'_>,
@@ -739,6 +742,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         author: &str,
     ) -> Result<(), CompanyError> {
         let roster = Roster::of(write)?;
+        if roster.is_of_one() {
+            return Ok(());
+        }
         for group in groups {
             let holds = |role: &str| {
                 group

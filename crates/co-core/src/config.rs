@@ -73,6 +73,8 @@ pub use acts::{
     NoDoer,
     NoProgramFile,
     ProgramFile,
+    ProgramSetup,
+    SearchFolder,
 };
 use approvals::ApprovalsFile;
 pub use approvals::{

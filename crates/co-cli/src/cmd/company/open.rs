@@ -121,8 +121,9 @@ impl Command for OpenArgs {
         let turn = opened.task.turns(co.carry.as_mut()).turn(&name)?;
         let missing = turn.map(|turn| turn.missing).unwrap_or_default();
         if !missing.is_empty() {
+            let yes = co.asks_a_yes(&name, &branch.head)?;
             post.out.print(format_args!(
-                "It needs the approve of: {}.\n",
+                "It needs the approve of: {}.{yes}\n",
                 Turn::positions(&missing)
             ))?;
         }

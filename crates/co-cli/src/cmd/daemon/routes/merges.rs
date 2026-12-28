@@ -30,6 +30,7 @@ use crate::cmd::daemon::{
     common::Common,
     headtests::TestedHeads,
     localmerge::LocalMerges,
+    owners_yes::OwnersYeses,
 };
 
 impl Common<'_> {
@@ -52,6 +53,10 @@ impl Common<'_> {
         };
         vec![
             Arc::new(Served::<LocalMergeRoute, _>::of(local, identify.clone())),
+            Arc::new(OwnersYeses {
+                looks: looks(),
+                callers: self.callers.clone(),
+            }),
             Arc::new(Served::<TestedRoute, _>::of(
                 TestedHeads(looks()),
                 identify.clone(),

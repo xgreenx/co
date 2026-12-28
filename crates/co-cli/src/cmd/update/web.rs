@@ -59,7 +59,7 @@ use super::{
 /// The settings that name the page.
 pub(crate) const WEB: &str = "build/web.toml";
 /// The page's folder in its repository.
-const PAGE: &str = "page/";
+pub(crate) const PAGE: &str = "page/";
 /// The file of `bin` that holds the commit whose page did not answer: no update lays that page again.
 const PUT_BACK: &str = ".co-page-put-back";
 /// The file of `bin` that stands while nobody has yet heard whether the page laid last answers. It holds the folder of
@@ -256,7 +256,8 @@ impl Update<'_> {
         {
             read(&folder)?;
         } else {
-            page.prove(self.github).map_err(|e| unfit(e.to_string()))?;
+            page.prove_early(self.github)
+                .map_err(|e| unfit(e.to_string()))?;
             let staged = bin.join(format!(".{}", name.display()));
             self.fetch_page(page, tree)?
                 .stage(&staged)

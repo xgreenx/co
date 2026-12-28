@@ -24,6 +24,7 @@ use co_core::{
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
+    company::OWNER_WORD,
     daemon::Route,
 };
 use co_ledger::{
@@ -215,6 +216,8 @@ impl Hands {
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
             // So is the word that puts a member on a row.
             Body::Taken(taken) if taken.word.is_some() => Hands::Daemon,
+            // The owner gives it in a terminal of their own, which the daemon looks at.
+            Body::Verdict(verdict) if verdict.role == OWNER_WORD => Hands::Daemon,
             // The daemon alone reads what a change holds.
             Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
             // Written anew with another role, or with none, it takes the named one off without a word.

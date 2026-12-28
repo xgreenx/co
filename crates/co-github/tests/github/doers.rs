@@ -15,13 +15,20 @@ use std::{
         self,
         ErrorKind,
     },
+    num::NonZeroU32,
     os::unix::fs::{
         PermissionsExt,
         symlink,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -30,8 +37,10 @@ use co_core::{
     Build,
     Config,
     Doer,
+    ProgramSetup,
     PullRequestRef,
     Repo,
+    SearchFolder,
     Sha,
 };
 use co_fixtures::{
@@ -95,6 +104,7 @@ struct Company {
     approvals: Approvals,
     gh: Gh,
     app: App,
+    setup: ProgramSetup,
     now: &'static str,
 }
 
@@ -112,6 +122,7 @@ impl Company {
                 .approvals,
             gh,
             app: App(Ok("made-up")),
+            setup: ProgramSetup::default(),
             now: START,
         }
     }
@@ -131,6 +142,7 @@ impl Company {
             programs: Programs {
                 folder: self.home.path().join("acts"),
                 home: self.home.path().to_owned(),
+                setup: self.setup.clone(),
                 approvals: self.approvals.clone(),
             },
             locks: self.home.path().join("locks"),
@@ -1341,6 +1353,110 @@ fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
             "{seen:?}"
         );
     }
+}
+
+/// Breaks: leave the folders of `co` beside the company's; take one that others write, or one that is none; refuse all for
+/// one that is not there or for a usual one, or search where the program runs with none left; or give each program the time of `co`.
+#[test]
+fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
+    let mut company = Company::new(ScriptedGh::new(&[open()]).gh());
+    let tools = company
+        .home
+        .path()
+        .canonicalize()
+        .expect("a home")
+        .join("tools");
+    fs::create_dir(&tools).expect("a folder");
+    tools
+        .join("shows")
+        .script("#!/bin/sh\necho \"$PATH\" > \"$HOME/path\"\n")
+        .expect("a tool");
+    let (more, linked) = (tools.join("more"), tools.join("linked"));
+    fs::create_dir(&more).expect("a folder");
+    fs::set_permissions(&more, Permissions::from_mode(0o755)).expect("its permissions");
+    symlink(&more, &linked).expect("a link");
+    let mode = |mode: u32| {
+        fs::set_permissions(&tools, Permissions::from_mode(mode))
+            .expect("its permissions")
+    };
+    let path = |folder: &Path| {
+        let folder = SearchFolder::try_from(folder.to_owned()).expect("a whole path");
+        let more = SearchFolder::try_from(linked.clone()).expect("a whole path");
+        Some(vec![folder, more])
+    };
+    let start = |company: &mut Company| {
+        let script = ScriptedGh::new(&[open(), passed(), open()]);
+        company.gh = script.gh();
+        company
+            .doers()
+            .start(&merge(), &doer("program:deploy"), &before("ada"))
+    };
+    let shown = company.home.path().join("path");
+    company.program("shows; echo '{\"v\":1}'");
+
+    company.setup.path = path(&tools);
+    mode(0o775);
+    let seen = start(&mut company);
+    assert!(
+        format!("{seen:?}").contains("written by other accounts"),
+        "{seen:?}"
+    );
+    company.setup.path = path(&tools.join("shows"));
+    mode(0o755);
+    let seen = start(&mut company);
+    assert!(format!("{seen:?}").contains("it is no folder"), "{seen:?}");
+    assert!(!shown.exists());
+
+    company.setup.path = path(&tools.join("gone"));
+    company
+        .setup
+        .path
+        .as_mut()
+        .expect("two folders")
+        .truncate(1);
+    let seen = start(&mut company);
+    assert!(
+        format!("{seen:?}").contains("none of its folders is there"),
+        "{seen:?}"
+    );
+    let parted = tools.join("a:b");
+    fs::create_dir(&parted).expect("a folder");
+    fs::set_permissions(&parted, Permissions::from_mode(0o755)).expect("its permissions");
+    symlink(&parted, tools.join("parted")).expect("a link");
+    company.setup.path = path(&tools.join("parted"));
+    let seen = start(&mut company);
+    assert!(
+        format!("{seen:?}").contains("`path` of `[program]`"),
+        "{seen:?}"
+    );
+    assert!(!shown.exists());
+    company.setup.path = path(&tools);
+    let gone = SearchFolder::try_from(tools.join("gone")).expect("a whole path");
+    let usual =
+        SearchFolder::try_from(PathBuf::from("/opt/homebrew/bin")).expect("a whole path");
+    company
+        .setup
+        .path
+        .as_mut()
+        .expect("two folders")
+        .extend([gone, usual]);
+    let seen = start(&mut company);
+    let shown = fs::read_to_string(shown).unwrap_or_else(|e| panic!("{e}: {seen:?}"));
+    assert_eq!(
+        shown,
+        format!("{}:{}:/opt/homebrew/bin\n", tools.display(), more.display())
+    );
+
+    company.setup.path = None;
+    company.program("sleep 60");
+    company.setup.seconds = NonZeroU32::new(1);
+    let began = Instant::now();
+    start(&mut company);
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 /// Break: follow a link, or run what another account can write.

@@ -87,14 +87,14 @@ use crate::fixture::{
     Refused,
 };
 
-const SHOP: &str = "this.computer/shop";
+pub(crate) const SHOP: &str = "this.computer/shop";
 
 /// The run that a change of `build/` asks for in the shop.
 const TESTED: &str = "[[gate.merge.tested]]\nrepo = \"this.computer/shop\"\nglobs = [\"build/**\"]\nrun = \"make test\"\n";
 
 /// A project on this computer, `brakes` a branch of it with one commit, and the desk that reviews it.
-struct Shop {
-    desk: Desk,
+pub(crate) struct Shop {
+    pub(crate) desk: Desk,
     clones: Clones,
     place: Place,
     asks: Machine,
@@ -138,12 +138,12 @@ impl AsksBeforeMerge for Machine {
 }
 
 impl Shop {
-    fn open() -> Outcome<Shop> {
+    pub(crate) fn open() -> Outcome<Shop> {
         Shop::over(Desk::open()?, SHOP)
     }
 
     /// The desk's project `repo`, whose main branch is `master`.
-    fn over(desk: Desk, repo: &str) -> Outcome<Shop> {
+    pub(crate) fn over(desk: Desk, repo: &str) -> Outcome<Shop> {
         let clones = Clones::open();
         git(clones.dir(), &["init", "-q", "-b", "master", "shop"]);
         let shop = Shop {
@@ -189,14 +189,14 @@ impl Shop {
     }
 
     /// A commit of `name` on `brakes`: its commit.
-    fn pushes(&self, name: &str, text: &str) -> Outcome<String> {
+    pub(crate) fn pushes(&self, name: &str, text: &str) -> Outcome<String> {
         self.git(&["switch", "-q", "brakes"]);
         let head = self.commits(name, text)?;
         self.git(&["switch", "-q", "master"]);
         Ok(head)
     }
 
-    fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         self.git(&["rev-parse", "brakes"])
     }
 
@@ -205,12 +205,17 @@ impl Shop {
     }
 
     /// `brakes` as the developer opens it, from where it left `master`.
-    fn opens(&self) -> Outcome<ChangeId> {
-        let base = self.git(&["merge-base", "master", "brakes"]);
-        self.opens_from(&base)
+    pub(crate) fn opens(&self) -> Outcome<ChangeId> {
+        self.opens_as("developer")
     }
 
-    fn opens_from(&self, base: &str) -> Outcome<ChangeId> {
+    /// The same, opened by the member `key`.
+    pub(crate) fn opens_as(&self, key: &str) -> Outcome<ChangeId> {
+        let base = self.git(&["merge-base", "master", "brakes"]);
+        self.opens_from(key, &base)
+    }
+
+    fn opens_from(&self, key: &str, base: &str) -> Outcome<ChangeId> {
         let files = self.git(&["diff", "--name-only", base, "brakes"]);
         let branch = Branch {
             repo: self.place.repo.clone(),
@@ -220,7 +225,7 @@ impl Shop {
             head: self.head().parse()?,
             files: files.lines().map(str::to_owned).collect(),
         };
-        let mut author = self.desk.co("developer");
+        let mut author = self.desk.co(key);
         let opened = author.open_change(self.desk.id(), &branch, "Brakes hold.")?;
         Ok(opened.change)
     }
@@ -247,13 +252,17 @@ impl Shop {
         Ok(change)
     }
 
-    fn approves(&self, change: ChangeId) -> Outcome {
+    pub(crate) fn approves(&self, change: ChangeId) -> Outcome {
         self.judges(("peer", "developer"), change, Decision::Approve)?;
         self.judges(("team-lead", "team-lead"), change, Decision::Approve)
     }
 
     /// `change` with every check of its merge for `key` behind it.
-    fn clears(&self, key: &str, change: ChangeId) -> Result<Cleared, CompanyError> {
+    pub(crate) fn clears(
+        &self,
+        key: &str,
+        change: ChangeId,
+    ) -> Result<Cleared, CompanyError> {
         let places = [self.place.clone()];
         let local = Local {
             places: &places,
@@ -265,7 +274,11 @@ impl Shop {
     }
 
     /// The merge of `change`, as the daemon makes it for `key`.
-    fn merges(&self, key: &str, change: ChangeId) -> Result<LocalMerge, CompanyError> {
+    pub(crate) fn merges(
+        &self,
+        key: &str,
+        change: ChangeId,
+    ) -> Result<LocalMerge, CompanyError> {
         let cleared = self.clears(key, change)?;
         cleared.moves()?;
         let daemon = Company {
@@ -520,7 +533,7 @@ fn commits_that_no_reviewer_was_shown_stop_the_merge() -> Outcome {
     let shop = Shop::open()?;
     let hidden = shop.head();
     shop.pushes("more.txt", "more\n")?;
-    let change = shop.opens_from(&hidden)?;
+    let change = shop.opens_from("developer", &hidden)?;
     shop.approves(change)?;
     let why = shop.refuses(change)?;
     assert!(why.contains("does not hold"), "{why}");
@@ -929,7 +942,7 @@ fn a_reviewer_who_is_asked_again_is_shown_what_the_new_base_adds() -> Outcome {
     shop.commits("shop.txt", "closed\n")?;
     shop.brakes_follow();
     shop.pushes("shop.txt", "open\n")?;
-    let change = shop.opens_from(&older)?;
+    let change = shop.opens_from("developer", &older)?;
     let read = Verdict {
         subject: Subject::Change(change).into(),
         sha: Some(shop.head().parse()?),
@@ -972,7 +985,7 @@ fn a_change_opened_from_another_commit_waits_for_its_reviews_again() -> Outcome 
     let older = shop.main();
     shop.commits("shop.txt", "closed\n")?;
     shop.brakes_follow();
-    let change = shop.opens_from(&older)?;
+    let change = shop.opens_from("developer", &older)?;
     shop.approves(change)?;
     let why = shop.refuses(change)?;
     assert!(why.contains("its reviewers read it from"), "{why}");
