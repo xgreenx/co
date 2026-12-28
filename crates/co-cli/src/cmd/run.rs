@@ -1038,10 +1038,14 @@ impl AddArgs {
             }
         };
         let repo = what.repo.clone();
+        let before = match what.takes_place_there() && what.is_short() {
+            true => ", before the long runs,",
+            false => "",
+        };
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         let said = format!(
-            "{tests}{github}{untold}{shared}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
+            "{tests}{github}{untold}{shared}{here}run {id} waits in the {lane} lane{before} for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         );

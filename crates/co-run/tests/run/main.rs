@@ -1104,6 +1104,140 @@ fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
     assert_eq!(turns, [ada.id(), ben.id()]);
 }
 
+/// A run of `owner` for another machine: two named tests where `is_short`, else a whole suite.
+fn suite(machine: &Machine, owner: &str, is_short: bool) -> What {
+    let named: &[&str] = if is_short {
+        &["a_name", "another"]
+    } else {
+        &[]
+    };
+    let words = [&["cargo", "test", "-p", "engine"], named].concat();
+    What {
+        owner: owner.to_owned(),
+        lane: Lane::Away,
+        ..machine.what(&words)
+    }
+}
+
+/// Breaks: order the runs by their number alone, or by the runs of their member first; or let one that nobody waits for, or one
+/// without a reason to go in front, go before those that have it.
+#[test]
+fn on_another_machine_a_few_named_tests_go_before_whole_suites() {
+    let machine = Machine::new();
+    let add = |what: What| {
+        machine
+            .runs
+            .add(what, SystemClock.now().into())
+            .expect("a place")
+    };
+    let going = add(suite(&machine, "Ada", false));
+    let long = add(suite(&machine, "Ben", false));
+    let short = add(suite(&machine, "Ada", true));
+    let check = add(What {
+        command: ["cargo", "check", "-p", "engine"].map(str::to_owned).into(),
+        ..suite(&machine, "Ada", false)
+    });
+    let front = add(What {
+        front: Some("logs".to_owned()),
+        ..suite(&machine, "Ada", false)
+    });
+    let waiting = [&long, &short, &check, &front].map(Place::entry);
+    let turns = Parts::of(&[]).fair([going.entry()], waiting);
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [&front, &short, &check, &long].map(Place::id));
+}
+
+/// Breaks: let short runs pass a long one without end; let each long one that waits go before the next short one; or count a
+/// short one that was added before the long one.
+#[test]
+fn after_three_short_runs_one_long_one_goes() {
+    let machine = Machine::new();
+    let lengths = [true, false, false, true, true, true, true, true, true, true];
+    let places = lengths.map(|is_short| {
+        let what = suite(&machine, "Ada", is_short);
+        machine
+            .runs
+            .add(what, SystemClock.now().into())
+            .expect("a place")
+    });
+    let turns = Parts::of(&[]).fair([], places.iter().map(Place::entry));
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [1, 4, 5, 6, 2, 7, 8, 9, 3, 10]);
+}
+
+/// Breaks: forget the short runs that are over, in one look or in the next; or settle a long one that is over while its start
+/// still says that no short one passed the next.
+#[test]
+fn a_long_run_that_three_short_ones_passed_goes_next() {
+    let machine = Machine::new();
+    let now = SystemClock.now();
+    let at = |minutes| At::from(now + SignedDuration::from_mins(minutes));
+    let add = |is_short, minutes| {
+        let what = suite(&machine, "Ada", is_short);
+        machine.runs.add(what, at(minutes)).expect("a place")
+    };
+    let went = |place: Place, minutes| {
+        let mut entry = place.entry().clone();
+        (entry.started, entry.ended) = (Some(at(minutes)), Some(at(minutes)));
+        entry.end = Some(End::Passed);
+        let file = machine.path(&format!("runs/{}.json", entry.id));
+        fs::write(file, serde_json::to_vec(&entry).expect("a run")).expect("its file");
+    };
+    let standing = |place: &Place, over: &mut Over| {
+        let standing = machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, over);
+        standing.expect("a look")
+    };
+    let behind = |place: &Place| Standing::Behind(vec![(place.id(), Lane::Away)]);
+    let (first, second) = (add(false, 0), add(false, 0));
+    for minutes in [1, 2] {
+        went(add(true, minutes), minutes);
+    }
+    let third = add(true, 3);
+    let mut over = Over::default();
+    assert_eq!(standing(&first, &mut over), behind(&third));
+    went(third, 3);
+    let next = add(true, 4);
+    for _ in 0..2 {
+        assert_eq!(standing(&first, &mut over), Standing::First(1));
+    }
+    assert_eq!(standing(&next, &mut Over::default()), behind(&first));
+    went(first, 5);
+    let last = add(true, 6);
+    assert_eq!(standing(&second, &mut over), behind(&next));
+    assert_eq!(standing(&next, &mut Over::default()), Standing::First(1));
+    drop(last);
+}
+
+/// Breaks: take a run whose process orders by number alone for a short one, or for one whose turn is due after three short
+/// ones: the others then wait for it while it waits for them.
+#[test]
+fn a_run_of_an_earlier_version_keeps_the_place_of_its_number() {
+    let machine = Machine::new();
+    let places = [false, true, true, true, true].map(|is_short| {
+        let what = suite(&machine, "Ada", is_short);
+        machine
+            .runs
+            .add(what, SystemClock.now().into())
+            .expect("a place")
+    });
+    let earlier = |at: usize| Entry {
+        v: 1,
+        ..places[at].entry().clone()
+    };
+    let turns = |waiting: &[Entry]| {
+        let turns = Parts::of(&[]).fair([], waiting);
+        turns.into_iter().map(|entry| entry.id).collect::<Vec<_>>()
+    };
+    let now = |at: usize| places[at].entry().clone();
+    assert_eq!(turns(&[now(0), earlier(1)]), [1, 2]);
+    assert_eq!(
+        turns(&[earlier(0), now(1), now(2), now(3), now(4)]),
+        [2, 3, 4, 5, 1]
+    );
+}
+
 /// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
 #[test]
 fn a_run_that_github_has_takes_no_place_on_another_machine() {

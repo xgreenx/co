@@ -40,7 +40,10 @@ use crate::{
 };
 
 /// The version of the file.
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
+
+/// The first version whose runs order those that wait on another machine by their length.
+const BY_LENGTH: u32 = 2;
 
 /// Who asks for the runs that `co` adds by itself. No session has this name.
 pub const OURS: &str = "co";
@@ -165,6 +168,11 @@ impl What {
         }
     }
 
+    /// Whether it is a few named tests, or the check of one crate: on another machine such a one goes before the long ones.
+    pub fn is_short(&self) -> bool {
+        Lane::of(&self.command) == Lane::Short
+    }
+
     /// Whether it needs one of the places of the other machine.
     pub fn takes_place_there(&self) -> bool {
         self.lane == Lane::Away && self.github.is_none()
@@ -212,6 +220,23 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether its process orders those that wait by their length. A process keeps the program that it began with, so one of
+    /// an earlier version may wait beside it. Were that one taken for short, or for one whose turn is due, the others would
+    /// wait for it while it waits for them.
+    pub(crate) fn goes_by_length(&self) -> bool {
+        self.v >= BY_LENGTH
+    }
+
+    /// Whether it goes before the long ones on another machine.
+    pub(crate) fn is_short(&self) -> bool {
+        self.goes_by_length() && self.what.is_short()
+    }
+
+    /// Whether its turn on another machine counts for those that wait there.
+    pub(crate) fn counts_there(&self) -> bool {
+        self.what.takes_place_there() && self.what.is_awaited()
+    }
+
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.
     pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
         let own = &self.what;

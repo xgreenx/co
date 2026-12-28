@@ -279,8 +279,8 @@ impl Standing {
     }
 }
 
-/// The runs somebody found over, which never come back: it reads none of them again. One that went alone is kept, for
-/// the order of the runs asks when it ended.
+/// The runs somebody found over, which never come back: it reads none of them again. One that went alone or on another machine
+/// is kept, for the order of the runs asks when it ended or began.
 #[derive(Debug, Default)]
 pub struct Over(BTreeMap<u64, Option<Seen>>);
 
@@ -288,8 +288,9 @@ impl Over {
     /// Keeps `seen` where it is over.
     fn keep(&mut self, seen: &Seen) {
         if !seen.alive {
-            self.0
-                .insert(seen.entry.id, seen.entry.what.alone.then(|| seen.clone()));
+            let entry = &seen.entry;
+            let asked = entry.what.alone || entry.counts_there();
+            self.0.insert(entry.id, asked.then(|| seen.clone()));
         }
     }
 }
