@@ -165,7 +165,7 @@ fn page(file: &str) -> Post {
         .position(|(name, ..)| *name == file)
         .expect("a script");
     scripts.swap(0, at);
-    Post::page(&scripts, SPEC)
+    Post::page(&scripts, SPEC, &[])
 }
 
 /// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.
@@ -211,7 +211,39 @@ fn a_button_is_named_by_its_words() {
     );
 }
 
-/// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
+/// Breaks: read a template in a template by a call of the same function.
+#[test]
+fn templates_stand_in_each_other_as_deep_as_they_like() {
+    let deep = 100_000;
+    let (opens, closes) = ("`${".repeat(deep), "}`".repeat(deep));
+    let halted = "is ${{ a: '}' }.a} halted";
+    let nested = ways("page/card.js", halted, &format!("is ${{{opens}1{closes}}}"));
+    assert!(!nested.is_empty());
+    assert_eq!(nested, ways("page/card.js", halted, "stands"));
+}
+
+/// Breaks: read a script for its code, however large it is.
+#[test]
+fn a_script_that_nobody_wrote_shows_no_button() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    assert_eq!(
+        ways("page/card.js", halted, &"=".repeat(4 << 20)),
+        [("page::card.js::halt".to_owned(), Vec::new())]
+    );
+}
+
+/// Breaks: count the lines from the start of the text for each import; or read on to its end for each `export {` that
+/// nothing closes. Then this takes hours.
+#[test]
+fn many_imports_are_read_in_one_pass() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    let many = "\nexport {\nimport'a'".repeat(200_000);
+    let text = format!("stands`\n}}\n{many}\nfunction last() {{\n  return `");
+    assert!(!ways("page/card.js", halted, &text).is_empty());
+}
+
+/// Breaks, each in turn: leave what stands at the top of a script to nobody; call a scroll a button; or take the end of a
+/// signal, which something else began, for an entry point.
 #[test]
 fn a_listener_without_words_is_named_by_its_event() {
     assert_eq!(
@@ -227,6 +259,8 @@ fn a_listener_without_words_is_named_by_its_event() {
     let sorted = ways("page/card.js", "all.sort()", "all.toSorted()");
     let by = "Handler scroll in page::card.js::lists, untested: page::card.js::lists";
     assert!(sorted[0].1.contains(&by.to_owned()), "{sorted:?}");
+    let ended = ways("page/card.js", "'scroll'", "'abort'");
+    assert_eq!(ended, [("page::card.js::lists".to_owned(), Vec::new())]);
 }
 
 /// Break: take the function that hands a listener on for the button.

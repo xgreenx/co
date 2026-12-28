@@ -22,6 +22,7 @@ mod live;
 mod named;
 mod noted;
 mod others;
+mod point;
 mod pr_state;
 mod process;
 mod realpath;

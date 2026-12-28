@@ -594,6 +594,7 @@ impl Program {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
         }
     }
@@ -1516,7 +1517,7 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     ] {
         fs::remove_file(clone.join(file))?;
     }
-    why("holds no Rust code")
+    why("holds no code that can be read here")
 }
 
 /// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
@@ -1652,6 +1653,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);

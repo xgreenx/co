@@ -3,7 +3,9 @@
 
 use crate::{
     BuildError,
+    Files,
     Index,
+    checkout::CheckoutError,
     facts::Target,
     fence::Bounds,
     fenced::{
@@ -29,7 +31,6 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
-    IfThere as _,
     Refuses,
     RunError,
     Sha,
@@ -119,6 +120,15 @@ pub enum CompileError {
 }
 
 impl Refuses for CompileError {}
+
+impl From<CheckoutError> for CompileError {
+    fn from(error: CheckoutError) -> CompileError {
+        match error {
+            CheckoutError::Git(refused) => CompileError::Run(refused),
+            CheckoutError::Io { path, source } => CompileError::Io { path, source },
+        }
+    }
+}
 
 impl CompileError {
     /// Why, in one line: of a compiler that refused the code, its first error and where.
@@ -316,14 +326,14 @@ pub enum Whose {
 
 impl Whose {
     /// The bounds of its fence; none where it needs none.
-    fn bounds(self) -> Option<Bounds> {
+    pub(crate) fn bounds(self) -> Option<Bounds> {
         match self {
             Whose::Ours => None,
             Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
         }
     }
 
-    fn is_others(self) -> bool {
+    pub(crate) fn is_others(self) -> bool {
         matches!(self, Whose::Others(_))
     }
 }
@@ -343,6 +353,8 @@ pub struct Build<'b> {
     pub clippy: &'b Path,
     /// The compiler that it is of.
     pub compiler: Compiler,
+    /// The folder of the programs that read scripts, as [`crate::ScriptPrograms::place`] tells it.
+    pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
 }
@@ -355,7 +367,12 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
         let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
-        self.check_out(commit, runner)?;
+        let files = Files {
+            clone: self.clone,
+            commit,
+            runner,
+        };
+        files.lay(&self.code(), self.whose)?;
         let mut so_far = SoFar {
             began: Instant::now(),
             done: BTreeSet::new(),
@@ -672,53 +689,7 @@ impl Build<'_> {
                 .any(Built::is_library),
         })
     }
-
-    /// Brings the checkout to `commit`. It holds no commit itself: it reads them from the clone.
-    fn check_out(
-        &self,
-        commit: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<(), CompileError> {
-        let code = self.code();
-        fs::create_dir_all(&code).map_err(io_at(&code))?;
-        // Whoever builds has the folder alone, so these are of a build that was cut while git wrote. A copy has them too.
-        for lock in GIT_LOCKS {
-            let lock = code.join(lock);
-            fs::remove_file(&lock).if_there().map_err(io_at(&lock))?;
-        }
-        // A git hook hands on the names of its own repository, which would otherwise be the one written to.
-        let env = Env::current().real().for_repo();
-        let env = match self.whose.is_others() {
-            false => env,
-            // The files of others name filters, of which only this user's settings could make programs.
-            true => env.own_git(),
-        };
-        let git = |args: &[&str], at: &Path| {
-            runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()))
-        };
-        let objects = [
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ];
-        let objects = git(&objects, self.clone)?.checked()?.stdout;
-        git(&["init", "--quiet"], &code)?.checked()?;
-        let from = code.join(".git/objects/info/alternates");
-        fs::write(&from, objects).map_err(io_at(&from))?;
-        // It answers with a failure where a file differs, which the next one mends. Without it, git writes each file anew
-        // in a folder that was copied, and all would compile again.
-        git(&["update-index", "-q", "--refresh"], &code)?;
-        let commit = commit.to_string();
-        git(&["read-tree", "--reset", "-u", &commit], &code)?.checked()?;
-        // For a build script that asks which commit it is.
-        git(&["update-ref", "--no-deref", "HEAD", &commit], &code)?.checked()?;
-        Ok(())
-    }
 }
-
-/// What git locks where [`Build::check_out`] has it write.
-const GIT_LOCKS: [&str; 3] = [".git/config.lock", ".git/index.lock", ".git/HEAD.lock"];
 
 /// Of a path, the error that names it.
 fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {

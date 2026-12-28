@@ -11,9 +11,12 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_watch::callersindex::{
-    CallersIndex,
-    Reviewed,
+use co_watch::{
+    callersindex::{
+        CallersIndex,
+        Reviewed,
+    },
+    ends::Builds,
 };
 
 use super::Starting;
@@ -48,6 +51,7 @@ impl Starting<'_> {
                 build: daemon.build.clone(),
                 env: Env::current(),
                 laying: Mutex::default(),
+                longest: Builds::LONGEST,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
