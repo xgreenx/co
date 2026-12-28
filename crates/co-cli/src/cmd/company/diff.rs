@@ -122,8 +122,9 @@ impl Command for DiffArgs {
             (&co, &pr),
             acting,
             (&github, &source, followed),
-            (&cwd, &place.state_dir()?),
             (
+                &cwd,
+                &place.state_dir()?,
                 |pull: &PullRequest| {
                     let rules = place.lint_rules()?;
                     Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
@@ -228,8 +229,9 @@ impl DiffArgs {
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        (cwd, state): (&Path, &Path),
-        (linted, runs): (
+        (cwd, state, linted, runs): (
+            &Path,
+            &Path,
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
             &Runs,
         ),
