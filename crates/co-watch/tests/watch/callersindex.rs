@@ -1318,6 +1318,27 @@ fn an_ask_at_a_head_that_is_not_read_yet_keeps_its_place() {
     assert_eq!(queue.pass(&[rests, second, first]), [1, 2, 3]);
 }
 
+/// Break: keep the ask of a request that is open no more.
+#[test]
+fn an_ask_goes_with_its_request() {
+    let mut queue = Queue::new();
+    let closes = queue.draft("p/q", 1, Some(1));
+    let stays = queue.draft("p/q", 2, Some(2));
+    let last = queue.draft("a/b", 3, Some(3));
+    let open = [closes.clone(), stays.clone(), last.clone()];
+    let served = queue.served(&open);
+    for request in [&closes, &stays] {
+        served.serve(Head::of(request)).expect("an answer");
+    }
+    let served = queue.served(&[stays.clone(), last.clone()]);
+    served.serve(Head::of(&last)).expect("an answer");
+    let kept = queue.two.desk.state.path().join("index-asks.json");
+    let kept = fs::read_to_string(kept).expect("the asks");
+    let [closed, stays, last] =
+        [closes, stays, last].map(|one| kept.contains(&one.pr.to_string()));
+    assert_eq!((closed, stays, last), (false, true, true), "{kept}");
+}
+
 /// All indexes are made anew, as a new version does. Breaks: build the finished requests, whose readers alone may ask, before
 /// the draft whose author was refused just now; or take a finished one for asked, since its author was refused once.
 #[test]

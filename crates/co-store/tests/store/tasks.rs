@@ -57,6 +57,13 @@ use co_github::{
     Tips,
 };
 use co_store::{
+    order::{
+        Base,
+        Change as Ordered,
+        OrderError,
+        Stamp,
+        Subtask,
+    },
     steps::{
         StepRow,
         StepsError,
@@ -1290,6 +1297,27 @@ fn steps_and_orders_are_read_once_for_each_change() {
         Ok::<_, StepsError>(write.steps(&task)?.of_row("Door").is_some())
     });
     assert!(seen.expect("a write"), "a write reads the steps it added");
+
+    let before = format!("{:?}", store.orders().expect("the orders"));
+    let seen = store.write(|write| {
+        let order = Ordered::Subtasks {
+            written: Stamp {
+                at,
+                by: "local_manager".to_owned(),
+                base: Base::default(),
+                word: None,
+            },
+            of: task.parse().expect("a task's id"),
+            keys: vec![format!("{task}/Door").parse::<Subtask>().expect("a row")],
+        };
+        write.add_rows(&[order], "order")?;
+        Ok::<_, OrderError>(format!("{:?}", write.orders()?))
+    });
+    assert_ne!(
+        seen.expect("a write"),
+        before,
+        "a write reads the order it gave"
+    );
 }
 
 /// A write takes each task and plan as the store keeps it, but for those that it changes itself.
