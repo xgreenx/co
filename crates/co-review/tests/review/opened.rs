@@ -1,6 +1,7 @@
 //! `co change open`: a branch becomes a change of a task by its number, and its reviewers read it at its head.
 
 use std::{
+    error::Error,
     fmt,
     time::Duration,
 };
@@ -8,6 +9,7 @@ use std::{
 use co_core::{
     ChangeId,
     ChangeName,
+    CompanySession,
     Decision,
     NamesChange as _,
     PrLinked,
@@ -32,8 +34,10 @@ use co_github::{
     Carries,
     Tips,
 };
+use co_messages::answer::Asking;
 use co_review::{
     company::CompanyError,
+    hands::Giver,
     link::{
         Link,
         LinkedFrom,
@@ -47,14 +51,24 @@ use co_review::{
         RowOfPr,
     },
 };
-use co_store::task::{
-    NoCarry,
-    Of,
-    Task,
-    TaskFile,
-    Tasks as _,
-    Turn,
-    Who,
+use co_store::{
+    roster::Directory,
+    store::{
+        Hand,
+        Handed,
+        Store,
+        StoreError,
+        Way,
+    },
+    task::{
+        NoCarry,
+        Of,
+        Task,
+        TaskFile,
+        Tasks as _,
+        Turn,
+        Who,
+    },
 };
 
 use crate::fixture::{
@@ -159,6 +173,52 @@ fn an_opened_branch_waits_for_its_reviewers() -> Outcome {
     assert!(
         turn.missing.contains(&vec![TEAM_LEAD.to_owned()]),
         "{turn:?}"
+    );
+    Ok(())
+}
+
+/// Applies what a command hands over, as the daemon does for `giver`.
+struct Applier {
+    store: Store,
+    directory: Directory,
+    giver: &'static str,
+}
+
+impl Way for Applier {
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
+        let member: CompanySession = self.giver.parse().expect("a session");
+        let asking = Asking {
+            name: self.directory.name_of(&member),
+            member: member.clone(),
+            session: member,
+        };
+        let giver = Giver {
+            asking: &asking,
+            directory: &self.directory,
+            store: self.store.reading(),
+        };
+        let taken = self
+            .store
+            .take(handed, |handed| Ok::<_, Box<dyn Error>>(giver.may(handed)?));
+        taken.map_err(|why| StoreError::NotTaken(why.to_string()))
+    }
+}
+
+/// Break: let the daemon take no thread that is named by a change's number.
+#[test]
+fn a_change_is_opened_where_the_daemon_applies_the_writes() -> Outcome {
+    let mut desk = Desk::open()?;
+    let applier = Applier {
+        store: Store::folder(desk.store().root()),
+        directory: Directory::load(desk.store().reading())?,
+        giver: "local_developer",
+    };
+    desk.handing(applier);
+    let opened = desk.opens_change("developer", &branch("brakes", HEAD)?)?;
+    assert_eq!(opened.change.to_string(), "C-0001");
+    assert!(
+        desk.file("threads/C-0001.md")
+            .contains("The pads are wider.")
     );
     Ok(())
 }

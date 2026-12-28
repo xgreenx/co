@@ -18,6 +18,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeId,
     FileStamp,
     Whole as _,
 };
@@ -284,15 +285,27 @@ impl Handed {
     }
 
     /// Whether `path` is spelt in the letters the store's files have and stays in the store: it ends up in a stream of
-    /// commands for git, where a line end would begin another. Capitals stand in a task's id alone, since a disk that
-    /// ignores case opens `T-0001/Intake.md` as `T-0001/intake.md`.
+    /// commands for git, where a line end would begin another. Capitals stand in a task's id and in the name of a change's
+    /// thread alone, since a disk that ignores case opens `T-0001/Intake.md` as `T-0001/intake.md`.
     fn plain(path: &str) -> bool {
         let small =
             |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b);
-        path.split('/').all(|part| {
+        let folder = match path.rsplit_once('/') {
+            Some((folder, name)) if Handed::is_thread_of_change(folder, name) => folder,
+            _ => path,
+        };
+        folder.split('/').all(|part| {
             let spelt = !part.is_empty() && !part.starts_with('.');
             Task::is_id(part) || spelt && part.bytes().all(small)
         })
+    }
+
+    /// Whether `name` in `folder` is the thread of a change by its number, as [`Task::thread_path`] names it.
+    fn is_thread_of_change(folder: &str, name: &str) -> bool {
+        folder.ends_with("/threads")
+            && name
+                .strip_suffix(".md")
+                .is_some_and(|number| number.parse::<ChangeId>().is_ok())
     }
 
     /// Whether `path` is a log that no command adds to: an older part, which the store itself cuts off, or a task's
