@@ -756,12 +756,13 @@ fn a_press_beside_a_run_without_one_deletes_or_is_refused() {
 /// Break: keep no reason of a run without a press that failed.
 #[test]
 fn a_run_without_a_press_that_fails_says_why() {
-    let lost = format!("keep = [\"not-there\"]\n{BY_ITSELF}");
-    let page = Page::itself(&lost, LATER);
+    let under_a_file =
+        format!("keep = [\"company/build/page.toml/within\"]\n{BY_ITSELF}");
+    let page = Page::itself(&under_a_file, LATER);
     let CameTo::Failed(why) = page.freed() else {
         panic!("it says nothing")
     };
-    assert!(why.contains("not-there"), "{why}");
+    assert!(why.contains("page.toml/within"), "{why}");
     assert!(page.has_package());
 }
 
