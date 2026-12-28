@@ -700,6 +700,13 @@ impl Plan {
         })
     }
 
+    /// Whether the member `name` took the row with the id `id`, and that serves a feature of `row`.
+    pub fn took_beside(&self, name: &str, id: &str, row: &Row) -> bool {
+        self.every().iter().any(|one| {
+            one.id() == id && one.taker() == Some(name) && one.shares_feature(row)
+        })
+    }
+
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
         self.every().to_vec()

@@ -1143,17 +1143,13 @@ impl Company<'_> {
                 }
                 // Work that has begun goes on past what the row waits for, and past its other open requests.
                 let state = waits.state(&task.id, row);
-                let own = |id: &str| {
-                    plan.rows().iter().any(|one| {
-                        one.id() == id
-                            && one.taker() == Some(&name)
-                            && one.shares_feature(row)
-                    })
-                };
                 let stops = match state {
                     RowState::Held(_) => true,
                     // Its member builds the rows of one feature in their order, in one request.
-                    RowState::Waits { ref wait, .. } if wait.is_for(task_id, own) => {
+                    RowState::Waits { ref wait, .. }
+                        if wait
+                            .is_for(task_id, |id| plan.took_beside(&name, id, row)) =>
+                    {
                         false
                     }
                     RowState::Waits { .. } | RowState::InReview { .. } => board.is_some(),
