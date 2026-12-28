@@ -5,6 +5,7 @@ use co_callers::{
     Picked,
 };
 use co_core::System;
+use co_fixtures::github::Repo as _;
 use std::collections::BTreeSet;
 
 use crate::{
