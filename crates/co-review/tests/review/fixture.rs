@@ -72,6 +72,10 @@ use co_review::{
         AsksOwner,
         GivenAnswers,
     },
+    at_rest::{
+        EachMoves,
+        Moves,
+    },
     company::{
         Company,
         CompanyError,
@@ -79,6 +83,7 @@ use co_review::{
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
     merge::{
@@ -239,6 +244,16 @@ impl TellsStages for &StagesOf {
     }
 }
 
+/// What moves the members' rows on, as a test says it.
+#[derive(Default)]
+pub(crate) struct MovesOf(pub(crate) RefCell<EachMoves>);
+
+impl TellsMoves for &MovesOf {
+    fn moves(&self) -> EachMoves {
+        self.0.borrow().clone()
+    }
+}
+
 /// The question `id` to the manager, which blocks nothing and `stands` so.
 pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
     Ok(Raised {
@@ -310,6 +325,8 @@ pub(crate) struct Desk {
     pub(crate) owner: PutToOwner,
     /// How far the rows are; nobody tells it until a test does.
     pub(crate) stages: StagesOf,
+    /// What moves the rows of the members on; nothing until a test says.
+    pub(crate) moves: MovesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -379,6 +396,7 @@ impl Desk {
             ),
             owner: PutToOwner::default(),
             stages: StagesOf::default(),
+            moves: MovesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
@@ -781,6 +799,17 @@ impl Desk {
         Ok(())
     }
 
+    /// From now on a run of the member `key` goes on for `row` of the task, or for the task alone.
+    pub(crate) fn runs_for(&self, key: &str, row: Option<&str>) -> Outcome {
+        let moves = Moves {
+            work: [(self.task.parse()?, row.map(str::to_owned))].into(),
+            ..Moves::default()
+        };
+        let session = member(key).id;
+        *self.moves.0.borrow_mut() = EachMoves([(session, moves)].into());
+        Ok(())
+    }
+
     /// The company as the member `key` acts through it, with no GitHub to carry verdicts.
     pub(crate) fn co(&self, key: &str) -> Company<'_> {
         Company {
@@ -793,6 +822,7 @@ impl Desk {
             lints: Box::new(&self.lints),
             questions: Box::new(&self.questions),
             stages: Box::new(&self.stages),
+            moves: Box::new(&self.moves),
         }
     }
 

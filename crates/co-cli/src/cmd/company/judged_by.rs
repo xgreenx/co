@@ -53,10 +53,15 @@ use co_messages::{
 };
 use co_review::{
     answers::AsksOwner,
+    at_rest::{
+        EachMoves,
+        EachMovesRoute,
+    },
     company::Company,
     holds::{
         HeadLints,
         Holds,
+        TellsMoves,
         TellsStages,
     },
 };
@@ -136,6 +141,16 @@ impl AsksOwner for crate::Company<'_> {
 impl TellsStages for &crate::Company<'_> {
     fn stages(&self) -> Option<Stages> {
         crate::Company::stages(self, None).ok()
+    }
+}
+
+impl TellsMoves for &crate::Company<'_> {
+    fn moves(&self) -> EachMoves {
+        let daemon = self.daemon();
+        let told =
+            daemon.and_then(|daemon| Ok(ask::<EachMovesRoute>(daemon, &(), ANSWER)?));
+        told.inspect_err(|error| tracing::warn!(%error, "co: whose rows wait for an answer or a run is not known"))
+            .unwrap_or_default()
     }
 }
 
@@ -231,6 +246,7 @@ impl crate::Company<'_> {
             lints: Box::new(Told(self)),
             questions: Box::new(self),
             stages: Box::new(self),
+            moves: Box::new(self),
         })
     }
 
