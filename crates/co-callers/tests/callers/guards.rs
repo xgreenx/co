@@ -262,31 +262,43 @@ fn a_long_chain_of_helpers_is_read() {
     assert!(read(&trees), "each way through it ends in a refusal");
 }
 
-/// Break: keep the condition around each guard whatever its length, so that a small contract fills the memory.
+/// Breaks: keep the condition around each guard whatever its length, or the checks of its modifier, so that a small contract
+/// fills the memory.
 #[test]
 fn guards_that_repeat_too_much_are_not_read() {
-    let part = |from: &str, to: &str| {
-        let start = DEEP_TREES.find(from).expect(from);
-        let length = DEEP_TREES[start..].find(to).expect(to) + to.len();
-        &DEEP_TREES[start..start + length]
-    };
-    // Two hundred of its one guard, below a condition of a hundred thousand bytes.
-    let guard = part(
+    // What stands at `place` takes a hundred thousand bytes, and the node between `from` and `to` stands two hundred times.
+    let refused =
+        |(file, text, trees): (&str, &str, &str), place: &str, from, to: &str| {
+            let start = trees.find(from).expect(from);
+            let length = trees[start..].find(to).expect(to) + to.len();
+            let node = &trees[start..start + length];
+            let (at, rest) = place.split_once(':').expect("a place");
+            let (_, source) = rest.split_once(':').expect("a source");
+            let trees = trees.replace(node, &vec![node; 200].join(",")).replace(
+                &format!(r#""src":"{place}""#),
+                &format!(r#""src":"{at}:100000:{source}""#),
+            );
+            let clone = Clone::printing(&trees);
+            let long = format!("{text}{}", " ".repeat(100_000));
+            let commit = clone.holding(&[(file, &long), ("lib/Own.sol", OWN)]);
+            let index = clone.read(&commit).expect("who calls whom is known");
+            let index = format!("{index:?}");
+            let why = "the guards of the contracts repeat more than";
+            assert!(index.contains(why), "{place}: {index}");
+        };
+    // A `require` below a long condition.
+    refused(
+        ("src/Deep.sol", DEEP, DEEP_TREES),
+        "1986:6:0",
         r#"{"expression":{"arguments":[{"commonType":{"typeIdentifier":"t_uint256","typeString":"uint256"},"id":419,"#,
         r#""nodeType":"ExpressionStatement","src":"1996:15:0"}"#,
     );
-    let guards = vec![guard; 200].join(",");
-    let trees = DEEP_TREES
-        .replace(guard, &guards)
-        .replace(r#""src":"1986:6:0""#, r#""src":"1986:100000:0""#);
-    let clone = Clone::printing(&trees);
-    let long = format!("{DEEP}{}", " ".repeat(100_000));
-    let commit = clone.holding(&[("src/Deep.sol", &long)]);
-    let index = clone.read(&commit).expect("who calls whom is known");
-    let index = format!("{index:?}");
-    assert!(
-        index.contains("the guards of the contracts repeat more than"),
-        "{index}"
+    // The long modifier `open`, named again and again.
+    refused(
+        ("src/Vault.sol", VAULT, TREES),
+        "288:100:1",
+        r#"{"arguments":[{"hexValue":"3630","id":156,"#,
+        r#""nodeType":"ModifierInvocation","src":"675:8:1"}"#,
     );
 }
 
