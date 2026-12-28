@@ -13,6 +13,8 @@ const ORIGIN: &str = "refs/remotes/origin/";
 const HEADS: &str = "refs/heads/";
 /// Which of origin's branches a clone took for the default one when it was made, or was told since.
 pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+/// What to do about a clone that was never told of it.
+pub const ORIGIN_UNTOLD: &str = "this clone does not know origin's default branch: `git remote set-head origin -a` asks for it";
 /// How a git file says that it names another ref.
 const REF: &str = "ref: ";
 
