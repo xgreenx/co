@@ -168,6 +168,7 @@ pub fn ci_at(
         last_owed: None,
         cancelled: Vec::new(),
         running: Vec::new(),
+        awaits_first: false,
         required: Vec::new(),
         tests: Vec::new(),
         opener: app(),

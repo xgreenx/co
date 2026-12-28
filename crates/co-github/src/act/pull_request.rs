@@ -32,6 +32,7 @@ use crate::{
         WaitsOn,
     },
     github::{
+        company_approval::CompanyApproval,
         error::GitHubError,
         gh::Sign,
         rest::{
@@ -528,7 +529,7 @@ impl OnGitHub for OnPull<'_> {
                     body: ready
                         .before
                         .by_agent()
-                        .then(|| GitHubReview::text_by_company(sha)),
+                        .then(|| CompanyApproval(sha.clone()).to_string()),
                 };
                 github.write("POST", &format!("{route}/reviews"), &review, sign)
             }

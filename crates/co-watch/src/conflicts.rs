@@ -456,7 +456,7 @@ impl<G: GitHub> Conflicts<G> {
     /// Whether a request is open, was opened by the company, and stands on a branch only the repository's people push
     /// to.
     fn ours(head: &Head) -> bool {
-        head.state == PrState::Open && head.author.opened_by_us() && !head.fork
+        head.state == PrState::Open && head.author.looked_after() && !head.fork
     }
 
     /// Tries the merge of each of `due`, requests of `repo`, all in one git and none whose two commits were tried

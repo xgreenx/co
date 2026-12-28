@@ -12,6 +12,7 @@ pub mod blocked;
 pub mod by_daemon;
 pub mod checkout;
 pub mod commit;
+pub(crate) mod company_approval;
 pub mod connection;
 mod copied;
 pub mod counts;

@@ -57,7 +57,7 @@ impl From<SettledRaw> for Settlement {
             state: raw.state,
             title: Title {
                 text: raw.title,
-                outside: !raw.author_association.inside() && !opener.opened_by_us(),
+                outside: !raw.author_association.inside() && !opener.looked_after(),
             },
             at: if merged { raw.merged_at } else { raw.closed_at }.map(|s| s.0),
             by: raw

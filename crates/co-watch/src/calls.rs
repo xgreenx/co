@@ -956,7 +956,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             let live = Live {
                 sha: head.sha,
-                ours: head.author.opened_by_us(),
+                ours: head.author.looked_after(),
                 stage,
                 files,
                 read: now,
