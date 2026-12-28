@@ -60,9 +60,9 @@ impl Reads {
     }
 }
 
-/// `data/kept-reads.txt` holds the name, what logs of each kind are read to, and the prices their tokens are kept at, as
-/// the build that gave the name kept them. This build has to hold the same once it has read them back, so a field that
-/// only went keeps the name. So does a price's page or day alone. Break: count one token more of a line.
+/// `data/kept-reads.txt` holds the name and what logs of each kind are read to, as the build that gave the name kept them.
+/// This build has to hold the same once it has read them back, so a field that only went keeps the name. The prices have a
+/// name of their own beside it. Break: count one token more of a line.
 #[test]
 fn a_log_is_read_to_what_its_name_says() {
     let logs = [
@@ -76,21 +76,14 @@ fn a_log_is_read_to_what_its_name_says() {
     .map(|(kind, log)| Reads::of(kind, log));
     let kept = include_str!("data/kept-reads.txt");
     let (name, rest) = kept.split_once('\n').expect("a name");
-    let mut rest = rest.splitn(logs.len() + 1, '\n');
-    let read_back: Vec<String> =
-        rest.by_ref().take(logs.len()).map(Reads::again).collect();
+    let read_back: Vec<String> = rest.lines().map(Reads::again).collect();
 
     assert_eq!(
-        (name, read_back.as_slice(), rest.next()),
-        (
-            READS,
-            logs.as_slice(),
-            Some(Prices::default().to_string().as_str())
-        ),
+        (name, read_back.as_slice()),
+        (READS, logs.as_slice()),
         "daemons hold reads this build would not make: first give READS a new name, then data/kept-reads.txt is\n\
-         {READS}\n{}\n{}",
-        logs.join("\n"),
-        Prices::default()
+         {READS}\n{}",
+        logs.join("\n")
     );
 }
 

@@ -4,3 +4,4 @@
   - `[unused_tools]` of `build/wake.toml`: a tool that a woken member starts without, or `false` to give one back.
   - `model` of a role in `build/roles.toml`: any model by its name.
   - `[model]` of `build/memory.toml`: the model that `co recall` finds a note by its meaning with.
+  - `[program]` of `build/acts/acts.toml`: where your own programs find others, and after how many seconds one is ended.

@@ -3,6 +3,7 @@
 use std::{
     env,
     fs,
+    num::NonZeroU64,
     path::{
         Path,
         PathBuf,
@@ -18,6 +19,7 @@ use co_core::{
     Kind,
     NoDoer,
     ProgramFile,
+    ProgramSetup,
     Repo,
 };
 use tempfile::TempDir;
@@ -40,6 +42,30 @@ fn refused(text: &str, app: bool) -> NoDoer {
     match read(text, app) {
         Err(ActsError::Doer { source, .. }) => source,
         read => panic!("{text}: {read:?}"),
+    }
+}
+
+/// Break: take a folder that is found from wherever a program starts.
+#[test]
+fn a_program_s_folders_are_whole_paths() {
+    let setup = |text: &str| {
+        read(&format!("[program]\n{text}"), true).map(|acts| acts.program().clone())
+    };
+    let own = setup("path = [\"/opt/tools\"]\nseconds = 600").expect("the tables");
+    assert_eq!(own.seconds.map(NonZeroU64::get), Some(600));
+    assert_eq!(
+        own.path.expect("folders")[0].as_ref(),
+        Path::new("/opt/tools")
+    );
+    assert_eq!(setup("").expect("the tables"), ProgramSetup::default());
+    for text in [
+        "path = [\"tools\"]",
+        "path = [\"~/tools\"]",
+        "path = [\"/opt/tools:/tmp\"]",
+        "seconds = 0",
+        "minutes = 2",
+    ] {
+        assert!(setup(text).is_err(), "{text}");
     }
 }
 

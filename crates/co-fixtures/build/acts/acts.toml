@@ -18,6 +18,12 @@ release = { "*" = "app", "acme-labs/Engine" = "owner" }
 comment = "app"
 push = "app"
 
+# How your programs run, each key as it is where it is left out: where they find other programs, and after how many seconds one
+# is ended with all it started. A folder that you name belongs to your account or to the machine, and nobody else writes it.
+[program]
+path = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+seconds = 120
+
 # What a button of the owner's page starts.
 [press]
 merge = "owner"

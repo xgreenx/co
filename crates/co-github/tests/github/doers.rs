@@ -14,13 +14,20 @@ use std::{
         self,
         ErrorKind,
     },
+    num::NonZeroU64,
     os::unix::fs::{
         PermissionsExt,
         symlink,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -29,7 +36,9 @@ use co_core::{
     Build,
     Config,
     Doer,
+    ProgramSetup,
     Repo,
+    SearchFolder,
     Sha,
 };
 use co_fixtures::{
@@ -93,6 +102,7 @@ struct Company {
     approvals: Approvals,
     gh: Gh,
     app: App,
+    setup: ProgramSetup,
     now: &'static str,
 }
 
@@ -110,6 +120,7 @@ impl Company {
                 .approvals,
             gh,
             app: App(Ok("made-up")),
+            setup: ProgramSetup::default(),
             now: START,
         }
     }
@@ -129,6 +140,7 @@ impl Company {
             programs: Programs {
                 folder: self.home.path().join("acts"),
                 home: self.home.path().to_owned(),
+                setup: self.setup.clone(),
                 approvals: self.approvals.clone(),
             },
             locks: self.home.path().join("locks"),
@@ -1230,6 +1242,70 @@ fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
             "{seen:?}"
         );
     }
+}
+
+/// Breaks: leave the folders of `co` beside the company's; take one that others write, or one that is none; or give each
+/// program the time of `co`.
+#[test]
+fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
+    let script = ScriptedGh::new(&[open(), passed(), open(), open(), passed(), open()]);
+    let mut company = Company::new(script.gh());
+    let tools = company
+        .home
+        .path()
+        .canonicalize()
+        .expect("a home")
+        .join("tools");
+    fs::create_dir(&tools).expect("a folder");
+    tools
+        .join("shows")
+        .script("#!/bin/sh\necho \"$PATH\" > \"$HOME/path\"\n")
+        .expect("a tool");
+    let mode = |mode: u32| {
+        fs::set_permissions(&tools, Permissions::from_mode(mode))
+            .expect("its permissions")
+    };
+    let path = |folder: &Path| {
+        let folder = SearchFolder::try_from(folder.to_owned()).expect("a whole path");
+        let bin = SearchFolder::try_from(PathBuf::from("/bin")).expect("a whole path");
+        Some(vec![folder, bin])
+    };
+    let start = |company: &Company| {
+        company
+            .doers()
+            .start(&merge(), &doer("program:deploy"), &before("ada"))
+    };
+    let shown = company.home.path().join("path");
+    company.program("shows; echo '{\"v\":1}'");
+
+    company.setup.path = path(&tools);
+    mode(0o775);
+    let seen = start(&company);
+    assert!(
+        format!("{seen:?}").contains("written by other accounts"),
+        "{seen:?}"
+    );
+    company.setup.path = path(&tools.join("shows"));
+    mode(0o755);
+    let seen = start(&company);
+    assert!(format!("{seen:?}").contains("it is no folder"), "{seen:?}");
+    assert!(!shown.exists());
+
+    company.setup.path = path(&tools);
+    start(&company);
+    let shown = fs::read_to_string(shown).expect("the program ran");
+    let real = Path::new("/bin").canonicalize().expect("a folder");
+    assert_eq!(shown, format!("{}:{}\n", tools.display(), real.display()));
+
+    company.program("sleep 60");
+    company.setup.seconds = NonZeroU64::new(1);
+    let began = Instant::now();
+    start(&company);
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 /// Break: follow a link, or run what another account can write.
