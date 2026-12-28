@@ -44,7 +44,7 @@ const MAIN: [&str; 3] = ["\"main\"", "origin/main", "heads/main"];
 
 /// The files that may, below `crates/`, by what they name so. The branch of the company's own repository is
 /// `co_core::company::MAIN`, the default branch of any other what `co_github::FoundRepo` finds.
-const NAMES_MAIN: [(&str, &[&str]); 5] = [
+const NAMES_MAIN: [(&str, &[&str]); 6] = [
     (
         "what the branch of the company's own repository is called where its settings name none",
         &["co-core/src/company.rs"],
@@ -73,6 +73,10 @@ const NAMES_MAIN: [(&str, &[&str]); 5] = [
     (
         "a folder or a repository that `co` makes",
         &["co-cli/src/cmd/daemon/compiler.rs", "co-run/src/copies.rs"],
+    ),
+    (
+        "the key of a settings row that holds the branch",
+        &["co-cli/src/cmd/init.rs"],
     ),
     (
         "a repository that a test makes",
