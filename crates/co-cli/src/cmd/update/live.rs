@@ -19,7 +19,6 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
@@ -32,7 +31,9 @@ use co_github::{
     Commit,
     CommitError,
     GitHub,
+    GitHubError,
     Landed,
+    Proof,
     PullRequest,
     crowd::ALONE,
 };
@@ -47,6 +48,7 @@ use super::{
     FOLDER,
     beside::ACTS,
     web::{
+        PAGE,
         Page,
         WEB,
         Web,
@@ -87,7 +89,7 @@ impl LiveArgs {
     /// Goes on from where the page stands, in the company of `ctx`.
     pub(crate) fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
-        let github = ctx.company.owners_github()?;
+        let github = ctx.company.github()?;
         let server = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -381,14 +383,13 @@ impl Live<'_> {
     }
 
     /// The open request that a run before made for one of the commits of `next`, the newest first: it goes in before a
-    /// newer commit gets its own. Refused where the newest commit's was closed.
+    /// newer commit gets its own. None where a run before ended right after it pushed the branch, or the request was closed.
     fn asked(&self, ours: &Repo, next: &Next) -> Result<Option<PullRequest>, Refusal> {
         let pushed = self.here().git(&[
             "ls-remote",
             &self.here().address()?,
             &format!("refs/heads/{BRANCH}*"),
         ])?;
-        let mut closed = None;
         for one in &next.brings {
             let branch = one.commit.page_branch();
             if !pushed
@@ -397,25 +398,16 @@ impl Live<'_> {
             {
                 continue;
             }
-            // Without a request, a run before ended right after it pushed the branch.
-            if let Ok(request) =
-                self.github
-                    .pull_request(Some(&branch), Some(ours), &self.main)
-            {
-                if request.state == PrState::Open {
-                    return Ok(Some(request));
-                }
-                if one.commit == next.newest.rev {
-                    closed = Some(request.reference);
-                }
+            if let Some(request) = self.github.open_pr(ours, &branch)? {
+                let link = request.to_string();
+                return Ok(Some(self.github.pull_request(
+                    Some(&link),
+                    None,
+                    &self.main,
+                )?));
             }
         }
-        closed.map_or(Ok(None), |request| {
-            let newest = &next.newest;
-            Err(Refusal::new(format!(
-                "{request} is no longer open, and main does not name {newest}"
-            )))
-        })
+        Ok(None)
     }
 
     /// The commit of origin's main after a fetch now, and the page that it names.
@@ -434,8 +426,9 @@ impl Live<'_> {
         Ok(web.into())
     }
 
-    /// The newest commit after `named` whose checks passed; none where `named` is it. Each newer one whose checks have
-    /// not is said on `out`.
+    /// The newest commit after `named` that [`Commit::prove_early`] proves; none where `named` is it. Each newer one that
+    /// it does not prove is said on `out`. None either where nothing of the page changed since `named`, which `out` hears:
+    /// the next commit that changes it brings the others along.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread =
             |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
@@ -458,12 +451,20 @@ impl Live<'_> {
                 repo: named.repo.clone(),
                 rev: first.commit.clone(),
             };
-            match newest.prove(self.github) {
-                Ok(_) => {
+            match newest.prove_early(self.github) {
+                Ok(proof) => {
+                    if !self.changes_the_page(named, &newest).map_err(unread)? {
+                        out.print(format_args!(
+                            "{newest} changes nothing of the page since {}: no request\n",
+                            named.rev
+                        ))?;
+                        return Ok(None);
+                    }
                     let named = named.clone();
                     return Ok(Some(Next {
                         named,
                         newest,
+                        proof,
                         brings,
                     }));
                 }
@@ -473,6 +474,23 @@ impl Live<'_> {
             brings.remove(0);
         }
         Ok(None)
+    }
+
+    /// Whether a file of the page differs between `named` and the `newest` commit after it. A compare too long for GitHub to
+    /// tell whole counts as one that does.
+    fn changes_the_page(
+        &self,
+        named: &Commit,
+        newest: &Commit,
+    ) -> Result<bool, GitHubError> {
+        let compared = self
+            .github
+            .whole_compare(&named.repo, &named.rev, &newest.rev);
+        match compared {
+            Ok(compare) => Ok(compare.paths().iter().any(|path| path.starts_with(PAGE))),
+            Err(GitHubError::Capped { .. }) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// Pushes the branch of `next`: one commit on `head` that names the newest commit in [`WEB`] and changes no other
@@ -614,6 +632,8 @@ impl PageBranch for Sha {
 struct Next {
     named: Commit,
     newest: Commit,
+    /// On what the newest one is proven.
+    proof: Proof,
     /// What merged between the two, newest first.
     brings: Vec<Landed>,
 }
@@ -635,14 +655,22 @@ impl Next {
         let Next {
             named,
             newest,
+            proof,
             brings,
         } = self;
+        let left = match proof {
+            Proof::Main => "",
+            Proof::Request(_) => {
+                "- Its checks on `main`, which go on. Where they fail, a revert in the page's repository and `co page live` \
+                 after it bring the page before back.\n"
+            }
+        };
         let brings: String = brings.iter().map(|one| format!("  - {one}\n")).collect();
         let (url, rev, old) = (newest.url(), &newest.rev, &named.rev);
         format!(
             "The page gets its newest checked version.\n\n**Changes**\n- `{WEB}` names {url}/commit/{rev} in place of \
              `{old}`.\n- It brings, newest first:\n{brings}\n**Verified**\n- The commit comes after the old one on \
-             `main`, and its checks passed there: `co page live` asked GitHub.\n\n**Not verified**\n- The page in a \
+             `main`: `co page live` asked GitHub.\n- How it was tested: {proof}.\n\n**Not verified**\n{left}- The page in a \
              browser. `co update` asks the page's server for this commit and goes back to the old one without the \
              right answer.\n"
         )

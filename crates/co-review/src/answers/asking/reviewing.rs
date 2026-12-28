@@ -314,7 +314,7 @@ impl Company<'_, Store> {
                 .map(str::to_owned)
                 .collect();
             let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
-            if asker.role.as_str() != judge_of(&required) {
+            if asker.role.as_str() != judge_of(&required, &self.config.roles) {
                 return Ok(String::new());
             }
         }

@@ -58,7 +58,7 @@ impl<'a> GitIn<'a> {
 
     /// The repository that the folder's origin names.
     pub(crate) fn repository(&self) -> Result<Repo, Refusal> {
-        let ours = GitDir::of(self.folder).and_then(|git| git.origin());
+        let ours = GitDir::of(self.folder).and_then(|git| git.github_origin());
         ours.ok_or_else(|| {
             Refusal::new("the main checkout's origin is no repository on GitHub")
         })
