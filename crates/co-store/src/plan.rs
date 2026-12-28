@@ -703,6 +703,36 @@ impl Plan {
         self.rows.get_or_init(|| self.build())
     }
 
+    /// Refused, with why, unless `row` is an open row of it that names `feature`, `T-0001/Talk`, for the task `own`: what
+    /// is left to a row is left to one that builds it.
+    pub fn left_to(&self, own: &str, row: &str, feature: &str) -> Result<(), String> {
+        let open = self.open_rows();
+        let Some(open) = open.iter().find(|one| one.id() == row) else {
+            return Err(format!("{row} is no open row of {own}"));
+        };
+        match open
+            .features
+            .iter()
+            .any(|one| one.qualified(own) == feature)
+        {
+            true => Ok(()),
+            false => Err(format!(
+                "{row} does not name {feature}: a point is left to a row that builds its feature"
+            )),
+        }
+    }
+
+    /// The features that the rows named `rows` of the task `own` name, each with its task: `T-0001/Talk`.
+    pub fn features_of(&self, own: &str, rows: &[String]) -> BTreeSet<String> {
+        let named = self
+            .every()
+            .iter()
+            .filter(|row| rows.iter().any(|one| one == row.id()));
+        named
+            .flat_map(|row| row.features.iter().map(|feature| feature.qualified(own)))
+            .collect()
+    }
+
     fn build(&self) -> Vec<Row> {
         let mut found = Vec::new();
         for table in self

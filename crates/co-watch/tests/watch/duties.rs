@@ -356,6 +356,14 @@ impl Desk {
         Desk::over(tasks, alerts)
     }
 
+    /// Another desk over the same store, as a daemon that starts anew: it has read nothing yet.
+    pub(crate) fn anew(self) -> Desk {
+        let now = self.now.now();
+        let desk = Desk::over(self.tasks, ALERTS);
+        desk.now.set(now);
+        desk
+    }
+
     /// The desk over the store in `tasks`.
     pub(crate) fn of(tasks: TaskFolder) -> Desk {
         Desk::over(tasks, ALERTS)

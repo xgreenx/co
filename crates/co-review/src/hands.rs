@@ -295,6 +295,7 @@ impl Hands {
             | Body::PrHelped(_)
             | Body::ShapeAsked(_)
             | Body::ShapeSettled(_)
+            | Body::PointAnswered(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -309,7 +310,7 @@ impl Hands {
             ("gripes", "ended") => Hands::Manager,
             ("notes" | "gripes" | "reminders", _) | ("staff", "began") => Hands::Any,
             ("staff", "held" | "lifted" | "rest" | "rest-end")
-            | ("decisions", "wanted" | "confirmed") => Hands::Leads,
+            | ("decisions", "wanted" | "confirmed" | "agreed") => Hands::Leads,
             // Any other line of a decision holds the owner's words.
             ("staff" | "order" | "decisions", _) => Hands::Manager,
             _ => Hands::Daemon,

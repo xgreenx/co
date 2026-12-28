@@ -55,8 +55,16 @@ use co_fixtures::{
 };
 use co_github::Carry;
 use co_ledger::stages::Stages;
-use co_messages::queue::HeldPr;
+use co_messages::{
+    question,
+    queue::HeldPr,
+};
 use co_review::{
+    answers::{
+        Answering,
+        AsksOwner,
+        GivenAnswers,
+    },
     company::{
         Company,
         CompanyError,
@@ -248,6 +256,20 @@ impl TellsQuestions for AskedOf {
     }
 }
 
+/// What was put to the owner, the first as `Q-0101`.
+#[derive(Default)]
+pub(crate) struct PutToOwner(pub(crate) RefCell<Vec<question::Change>>);
+
+impl AsksOwner for PutToOwner {
+    fn change(&self, change: &question::Change) -> Result<QuestionId, Refusal> {
+        let mut put = self.0.borrow_mut();
+        put.push(change.clone());
+        let id = format!("Q-{:04}", 100 + put.len());
+        id.parse()
+            .map_err(|_| Refusal::new(format!("{id} is no id")))
+    }
+}
+
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
@@ -257,6 +279,8 @@ pub(crate) struct Desk {
     pub(crate) holds: Told,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
+    /// What was put to the owner.
+    pub(crate) owner: PutToOwner,
     /// How far the rows are; nobody tells it until a test does.
     pub(crate) stages: StagesOf,
     /// Its store once [`Desk::later`].
@@ -318,10 +342,22 @@ impl Desk {
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
             ),
+            owner: PutToOwner::default(),
             stages: StagesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
+        })
+    }
+
+    /// `given` answers of an author, whose changed points reach [`Desk::owner`].
+    pub(crate) fn answering<'a>(
+        &'a self,
+        given: Option<&'a GivenAnswers>,
+    ) -> Option<Answering<'a>> {
+        given.map(|answers| Answering {
+            answers,
+            owner: &self.owner,
         })
     }
 

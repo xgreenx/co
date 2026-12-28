@@ -7,7 +7,6 @@ use co_core::{
     DEVELOPER,
     Designs,
     Group,
-    InScope,
     MANAGER,
     PrTagged,
     PullRequestRef,
@@ -29,6 +28,7 @@ use co_store::{
 };
 
 use crate::{
+    before_code::RowPoints,
     company::{
         Company,
         CompanyError,
@@ -37,10 +37,6 @@ use crate::{
 };
 
 pub mod rows;
-
-/// The scope of a change to a row that came from a merged design, for a question to its reviewers: no line of the change
-/// puts it there, so `scopes.toml` does not hold it.
-pub(crate) const DESIGNED: &str = "designed";
 
 /// What each asks of their own design while they write it.
 const SPECIAL: &str = "**While you write, ask yourself:** which cases have a rule, a flag, a mode or a value with a meaning of its own, \
@@ -161,8 +157,13 @@ impl Briefs for ReadStore {
         let names: Vec<RowName> =
             rows.iter().filter_map(|row| row.parse().ok()).collect();
         let decided = self.decided_for(&task, &names, projects)?;
+        let points = RowPoints::of(self, &task.id, &plan, rows)?.to_string();
+        let points = match points.is_empty() {
+            true => points,
+            false => format!("{points}\n\n"),
+        };
         Ok(format!(
-            "{}\n{decided}\n{SPECIAL}\n\n{DATA}",
+            "{}\n{decided}\n{points}{SPECIAL}\n\n{DATA}",
             goals.join("\n")
         ))
     }
@@ -175,19 +176,6 @@ pub struct Behind<'a> {
     pub task: &'a str,
     /// What the task's log keeps of it.
     pub design: &'a RowsDesigned,
-}
-
-impl Behind<'_> {
-    /// It as what puts a change in [`DESIGNED`].
-    pub(crate) fn scope(&self) -> Result<InScope, Refusal> {
-        Ok(InScope {
-            scope: DESIGNED.parse().map_err(Refusal::of)?,
-            file: self.to_string(),
-            line: None,
-            lines: 1,
-            texts: None,
-        })
-    }
 }
 
 impl fmt::Display for Behind<'_> {

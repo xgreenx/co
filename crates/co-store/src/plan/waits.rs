@@ -17,6 +17,7 @@ use co_core::{
     Body,
     ChangeName,
     Finished,
+    PointId,
     PrState,
     PullRequestRef,
     QuestionId,
@@ -79,18 +80,6 @@ enum Asked {
     Open,
     /// It ended so.
     Ended(Answer),
-}
-
-impl Asked {
-    /// Whether `words` begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
-    fn begins(words: &str, answer: &str) -> bool {
-        let words = words.trim_start();
-        let Some(head) = words.get(..answer.len()) else {
-            return false;
-        };
-        let rest = &words[answer.len()..];
-        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
-    }
 }
 
 /// What a name in a cell stands for.
@@ -375,8 +364,8 @@ impl Outside {
             Some(Asked::Open) => Stands::Open,
             Some(Asked::Ended(Answer::TakenBack)) => Stands::TakenBack,
             Some(Asked::Ended(Answer::Wordless)) if answer.is_some() => Stands::Unjudged,
-            Some(Asked::Ended(Answer::Words(words)))
-                if answer.is_some_and(|answer| !Asked::begins(words, answer)) =>
+            Some(Asked::Ended(given))
+                if answer.is_some_and(|answer| !given.says(answer)) =>
             {
                 Stands::Dropped
             }
@@ -587,6 +576,9 @@ pub struct Waits {
     outside: Outside,
     /// What each row of an open task waits for since its member let it go, by the task and the row's id.
     left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
+    /// A point that a row of an open task would build otherwise than the owner said while no question asks him, by the task
+    /// and the row's id.
+    unasked: BTreeMap<String, BTreeMap<String, PointId>>,
     /// The open requests for each row of an open task, by the task and the row's id.
     linked: BTreeMap<String, BTreeMap<String, Vec<ChangeName>>>,
 }
@@ -638,6 +630,11 @@ impl Waits {
             .iter()
             .filter(|task| task.open())
             .map(|task| (task.id.clone(), Waits::left(task)));
+        let unasked = tasks
+            .iter()
+            .filter(|task| task.open())
+            .map(|task| (task.id.clone(), Waits::unasked(task, &outside)));
+        let unasked = unasked.collect();
         let linked = tasks
             .iter()
             .filter(|task| task.open())
@@ -653,6 +650,7 @@ impl Waits {
             looked: looked.collect(),
             outside,
             left: left.collect(),
+            unasked,
             linked: linked.collect(),
         })
     }
@@ -668,15 +666,30 @@ impl Waits {
         linked
     }
 
-    /// What each row of `task` waits for since its last let-go.
+    /// What each row of `task` waits for by the log alone: what its last let-go names, and the owner's answer to each
+    /// point that it would build otherwise than he said.
     fn left(task: &Task) -> BTreeMap<String, Vec<Need>> {
-        let waits = task.row_lefts.iter().map(|(row, left)| {
-            (
-                row.clone(),
-                left.waits.iter().map(|one| Need::of(one)).collect(),
-            )
+        let mut waits: BTreeMap<String, Vec<Need>> = BTreeMap::new();
+        for (row, left) in &task.row_lefts {
+            let needs = left.waits.iter().map(|one| Need::of(one));
+            waits.entry(row.clone()).or_default().extend(needs);
+        }
+        for (row, asked) in task.points_asked() {
+            let need = Need::of(&asked.to_string());
+            waits.entry(row.to_owned()).or_default().push(need);
+        }
+        waits
+    }
+
+    /// Each row of `task` that would build a point otherwise than the owner said while no question asks him: none was put, or
+    /// it was taken back.
+    fn unasked(task: &Task, outside: &Outside) -> BTreeMap<String, PointId> {
+        let unasked = task.points_changed().filter(|(_, _, asked)| {
+            asked.is_none_or(|asked| outside.question(&asked, None) == Stands::TakenBack)
         });
-        waits.collect()
+        unasked
+            .map(|(row, point, _)| (row.to_owned(), point))
+            .collect()
     }
 
     /// How each row that `task`'s log has ended stood at its last end.
@@ -706,6 +719,18 @@ impl Waits {
     /// Why nobody can start `row` of the open task `task` now; none for a row to start.
     pub fn wait(&self, task: &str, row: &Row) -> Option<Wait> {
         row.held(self.needed(task, row))
+            .or_else(|| self.rests(task, row))
+    }
+
+    /// The rest of `row`, which a member has, until the owner is asked about each point that it would build otherwise than he
+    /// said. A free row is taken first, and the take asks him.
+    fn rests(&self, task: &str, row: &Row) -> Option<Wait> {
+        row.taker()?;
+        let point = self.unasked.get(task)?.get(row.id())?;
+        Some(Wait::State(format!(
+            "held until the owner is asked about {point}: `co point {task} {row} \"{point}=<answer>\"`",
+            row = row.id()
+        )))
     }
 
     /// How `row` of the open task `task` stands now.

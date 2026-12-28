@@ -37,6 +37,7 @@ mod live;
 mod okapi;
 mod orbit;
 mod pattern;
+mod point;
 mod pr_state;
 mod process;
 mod realpath;
@@ -134,6 +135,7 @@ pub use event::{
     PieceNamed,
     Pinned,
     PlanSplit,
+    PointAnswered,
     PrHeld,
     PrHelped,
     PrJoined,
@@ -212,6 +214,16 @@ pub use lenient::{
 pub use live::Live;
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use point::{
+    AnsweredPoint,
+    AnsweredPointError,
+    Elsewhere,
+    Instead,
+    PointAnswer,
+    PointAnswerError,
+    PointId,
+    PointIdError,
+};
 pub use pr_state::{
     PrState,
     PrStateError,

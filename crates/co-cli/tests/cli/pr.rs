@@ -3,7 +3,11 @@
 
 use co_fixtures::github::APP_LOGIN;
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
     fs::{
         self,
         Permissions,
@@ -50,6 +54,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    company::OWNER,
     daemon::{
         Request,
         Route as _,
@@ -78,6 +83,10 @@ use co_github::{
     GitHubReadRoute,
     Read,
 };
+use co_ledger::decisions::{
+    Decision,
+    Wanted,
+};
 use co_lints::{
     Find,
     Found,
@@ -90,8 +99,15 @@ use co_messages::{
         Outgoing,
         SendRoute,
         SentTo,
+        StandsRoute,
     },
     messages::record::MergeLine,
+    question::{
+        self,
+        ChangeRoute,
+        Placed,
+        RaisedRoute,
+    },
     queue::{
         Item,
         OpenRoute,
@@ -110,10 +126,12 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
+    raised::TaskQuestions,
     roster::{
         Change,
         FOLDER,
     },
+    spec::FeatureName,
     store::{
         StoreError,
         Writer,
@@ -147,6 +165,7 @@ use crate::{
         Ran,
         short_home,
     },
+    settings::settings,
     stand_in::{
         Answer,
         StandIn,
@@ -201,6 +220,8 @@ pub(crate) struct Case {
     pub(crate) program: PathBuf,
     /// Each message the daemon took, in order.
     sent: Arc<Mutex<Vec<Outgoing>>>,
+    /// Each change of a point that was put to the owner through the daemon.
+    put: Arc<Mutex<Vec<question::Change>>>,
     /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
     hands: Arc<AtomicBool>,
 }
@@ -224,6 +245,7 @@ impl Case {
             tools: TempDir::new().expect("a tools folder"),
             program: env!("CARGO_BIN_EXE_co").into(),
             sent: Arc::default(),
+            put: Arc::default(),
             hands: Arc::default(),
         }
     }
@@ -244,7 +266,24 @@ impl Case {
         };
         let (sent, hands) = (Arc::clone(&self.sent), Arc::clone(&self.hands));
         let gh = self.tools.path().join("gh");
+        let put = Arc::clone(&self.put);
         stand_in.serve(move |asked: Request<Box<RawValue>>| {
+            if asked.route == ChangeRoute::NAME {
+                let change = serde_json::from_str(asked.ask.get()).expect("a change");
+                put.lock().expect("the changes").push(change);
+                return Answer::of(&Placed {
+                    id: "Q-0007".parse().expect("an id"),
+                    to: OWNER.to_owned(),
+                    members: Vec::new(),
+                    item: Some(1),
+                });
+            }
+            if asked.route == StandsRoute::NAME {
+                return Answer::of(&None::<String>);
+            }
+            if asked.route == RaisedRoute::NAME {
+                return Answer::of(&TaskQuestions::default());
+            }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
             }
@@ -499,6 +538,203 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
     );
+}
+
+/// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
+/// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
+fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
+    let mut case = Case::new();
+    let company = TempDir::new()?;
+    let copied = Command::new("cp")
+        .arg("-R")
+        .args([
+            Build::compiled().path().join("."),
+            company.path().join("build"),
+        ])
+        .status()?;
+    assert!(copied.success());
+    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
+                     name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
+    fs::write(company.path().join("build/questions.toml"), questions)?;
+    fs::create_dir(company.path().join("bin"))?;
+    let program = company.path().join("bin/co-test");
+    program.copy_of(&case.program)?;
+    fs::write(company.path().join("bin/co-test.toml"), settings("company"))?;
+    company.path().init("main");
+    company.path().commit_paths(&["build"], "settings");
+    case.program = program;
+    let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
+                | Lock: one key | dry-developer | Keys | open |\n"
+        .replace("dry-developer", owner);
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
+    let keys = FeatureName {
+        task: Some(case.task.parse()?),
+        name: "Keys".to_owned(),
+    };
+    let decision = Decision {
+        id: "P-0001".parse()?,
+        at: "2026-12-01T10:00:00+00:00".parse()?,
+        said: "2026-12-01".parse()?,
+        words: "One key opens all.".to_owned(),
+        settles: "One key.".to_owned(),
+        task: Some(case.task.clone()),
+        source: "chat:1".parse()?,
+        supersedes: None,
+        reach: None,
+        keeps: None,
+        wanted: Some(Wanted::Features(vec![keys.clone()])),
+        parts: BTreeMap::from([(keys, "One key opens all".to_owned())]),
+        named: Vec::new(),
+        word: None,
+        by: None,
+        asked: None,
+    };
+    let decisions = case.folder.root().join("decisions");
+    fs::create_dir_all(&decisions)?;
+    fs::write(
+        decisions.join("events.jsonl"),
+        decision.log_line().line()? + "\n",
+    )?;
+    Ok((case, company))
+}
+
+/// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
+/// tell the author that answered it.
+#[test]
+fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<dyn Error>>
+{
+    let (case, company) = of_a_point("dry-developer")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let answers = company.path().join("answers.json");
+    fs::write(
+        &answers,
+        r#"{"answers": [{"set": "points", "place": 1, "question": "as-asked",
+            "changed": {"proposed": "Two keys", "why": "one door is old"}}]}"#,
+    )?;
+    let link = |more: &[&str]| {
+        let words = [&["pr", "link", &case.task, NEW][..], more].concat();
+        case.co("developer", &words, &checkout.path())
+    };
+
+    let first = link(&["--row", "Lock"]);
+    assert!(
+        first.out.contains("One key opens all"),
+        "{}{}",
+        first.out,
+        first.err
+    );
+    let answered = link(&["--answers", &answers.display().to_string()]);
+    assert_eq!(answered.code, Some(0), "{}", answered.err);
+    let put = case.put.lock().expect("the changes").clone();
+    let [change] = &put[..] else {
+        panic!("one question to the owner: {put:?}");
+    };
+    assert_eq!(change.about.to_string(), format!("{}/Lock", case.task));
+    assert_eq!(
+        (change.proposed.as_str(), change.why.as_str()),
+        ("Two keys", "one door is old")
+    );
+    let told = "Q-0007: P-0001.1";
+    let heard = case.inbox("team-lead");
+    assert_eq!(
+        heard.iter().filter(|text| text.contains(told)).count(),
+        1,
+        "{heard:?}"
+    );
+    assert!(answered.out.contains(told), "{}", answered.out);
+    assert!(
+        !case
+            .inbox("developer")
+            .iter()
+            .any(|text| text.contains(told))
+    );
+    Ok(())
+}
+
+/// Breaks: leave out the question that a take, or a later answer of the row, puts to the owner.
+#[test]
+fn a_take_and_a_later_answer_put_a_changed_point_to_the_owner()
+-> Result<(), Box<dyn Error>> {
+    let (case, _company) = of_a_point("free (developer)")?;
+    let hired = Change::Hired {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        session: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        role: "developer".to_owned(),
+        harness: "claude".to_owned(),
+    };
+    let hired = hired.line()?;
+    case.folder.store().log(FOLDER, "staff", |_| {
+        Ok::<_, StoreError>(vec![hired.clone()])
+    })?;
+    let folder = TempDir::new()?;
+    let put = || -> Vec<String> {
+        let put = case.put.lock().expect("the changes");
+        put.iter().map(|change| change.proposed.clone()).collect()
+    };
+    let two = "P-0001.1=changed: Two keys; why: one door is old";
+    let took = case.co(
+        "developer",
+        &["take", &case.task, "Lock", "--point", two],
+        folder.path(),
+    );
+    assert_eq!(took.code, Some(0), "{}{}", took.out, took.err);
+    assert_eq!(put(), ["Two keys"]);
+    let rests = "Row Lock rests until he answers";
+    assert!(took.out.contains(rests), "{}", took.out);
+
+    let three = "P-0001.1=changed: Three keys; why: two doors are old";
+    let anew = case.co(
+        "developer",
+        &["point", &case.task, "Lock", three],
+        folder.path(),
+    );
+    assert_eq!(anew.code, Some(0), "{}{}", anew.out, anew.err);
+    assert_eq!(put(), ["Two keys", "Three keys"]);
+    assert!(anew.out.contains(rests), "{}", anew.out);
+    Ok(())
+}
+
+/// Break: hand in a draft that says nothing of a point.
+#[test]
+fn a_draft_that_leaves_out_a_point_of_the_owner_is_not_handed_in()
+-> Result<(), Box<dyn Error>> {
+    let (case, company) = of_a_point("dry-developer")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let linked = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW, "--row", "Lock"],
+        &checkout.path(),
+    );
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    let draft = company.path().join("draft.md");
+    fs::write(&draft, "One lock with one key.\n")?;
+    let draft = draft.display().to_string();
+    let handed = case.co(
+        "developer",
+        &["pr", "propose", NEW, "--body-file", &draft],
+        &checkout.path(),
+    );
+    assert_ne!(handed.code, Some(0), "{}", handed.out);
+    assert!(
+        handed.err.contains("does not say how it builds each point"),
+        "{}",
+        handed.err
+    );
+    assert!(handed.err.contains("One key opens all"), "{}", handed.err);
+    Ok(())
 }
 
 /// Breaks: drop the words of the first link, or of a later one; let a later one's row stand in place of the request's rows;

@@ -15,8 +15,9 @@ use co_core::{
     TaskId,
 };
 use co_github::{
-    GitHub as _,
+    GitHub,
     GitReads as _,
+    PullRequest,
 };
 use co_ledger::Consent;
 use co_messages::{
@@ -25,11 +26,13 @@ use co_messages::{
 };
 use co_review::{
     answers::{
+        Answering,
         AskedAt,
         Callers,
         GivenAnswers,
         NoCallers,
     },
+    company::Company,
     link::{
         Link,
         LinkedFrom,
@@ -96,6 +99,41 @@ pub struct LinkArgs {
     all: bool,
 }
 
+/// What the author of a linked request is asked, with the answers that this command brings.
+struct AsksAuthor<'a, G> {
+    id: &'a TaskId,
+    url: &'a PullRequestRef,
+    github: &'a G,
+    callers: &'a dyn Callers,
+    answers: Option<&'a GivenAnswers>,
+    /// Whether the questions past the limit are printed too.
+    all: bool,
+}
+
+impl<G: GitHub> AsksAuthor<'_, G> {
+    /// Keeps the answers, whose changed points `post` puts to the owner, and prints the questions that are open at the head
+    /// of `pr`.
+    fn ask(
+        &self,
+        post: &mut Post<'_, '_>,
+        co: &Company<'_>,
+        pr: &PullRequest,
+    ) -> Result<(), Refusal> {
+        let linted = post.linted(pr)?;
+        let at = AskedAt {
+            task_id: self.id.as_str(),
+            pr: self.url,
+            sha: &pr.head_sha,
+            callers: self.callers,
+            linted: linted.as_ref(),
+        };
+        let owner = post.place;
+        let given = self.answers.map(|answers| Answering { answers, owner });
+        let told = co.ask_author(self.github, at, given, self.all)?;
+        post.asked(co, at, &told)
+    }
+}
+
 impl Command for LinkArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
@@ -141,7 +179,14 @@ impl Command for LinkArgs {
             .transpose()
             .map_err(|e| Refusal::new(format!("--answers {e}")))?;
         let followed = InClone::now(place);
-        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
+        let asks = AsksAuthor {
+            id: &id,
+            url: &url,
+            github: &github,
+            callers: followed.as_ref().map_or(&NoCallers, |clone| clone),
+            answers: answers.as_ref(),
+            all,
+        };
         let co = &mut place.judging(place.store(&checked)?)?;
         if let Some(words) = &words
             && co.links(&id, &url)?
@@ -165,17 +210,7 @@ impl Command for LinkArgs {
             }
             if answers.is_some() || co.asks_authors()? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
-                let linted = post.linted(&pr)?;
-                let sha = pr.head_sha;
-                let at = AskedAt {
-                    task_id: id.as_str(),
-                    pr: &url,
-                    sha: &sha,
-                    callers,
-                    linted: linted.as_ref(),
-                };
-                let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
-                post.out.print(asked)?;
+                asks.ask(&mut post, co, &pr)?;
             }
             post.out.print(co.asks_looks(&id, &url)?)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
@@ -210,7 +245,6 @@ impl Command for LinkArgs {
             from,
             pushed: pushed.clone(),
         };
-        let sha = linked.pr.head_sha.clone();
         let pr = linked.pr.clone();
         let linked = co.link(id.as_str(), &linked)?;
         let task = &linked.task;
@@ -260,16 +294,7 @@ impl Command for LinkArgs {
         if let Some(words) = &words {
             co.say_look(&id, &url, &row, words)?;
         }
-        let linted = post.linted(&pr)?;
-        let at = AskedAt {
-            task_id: id.as_str(),
-            pr: &url,
-            sha: &sha,
-            callers,
-            linted: linted.as_ref(),
-        };
-        let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
-        post.out.print(asked)?;
+        asks.ask(&mut post, co, &pr)?;
         post.out.print(co.asks_looks(&id, &url)?)?;
         post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
         Ok(ExitCode::SUCCESS)

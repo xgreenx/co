@@ -41,12 +41,14 @@ use crate::{
     details::Details,
     named,
     orbit::Orbit,
+    point::AnsweredPoint,
     pr_state::PrState,
     role::RoleKey,
     row_id::{
         ChangeId,
         DecisionId,
         NoteId,
+        QuestionId,
         RowId,
         WordId,
     },
@@ -284,6 +286,19 @@ pub struct TakeSaid {
     /// What of its own broke live, which it mends before the piece it has in work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mend: Option<String>,
+}
+
+/// How a plan row builds a point of the owner: the newest answer of a row to a point holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PointAnswered {
+    /// The row's id.
+    pub row: String,
+    /// The point and its answer.
+    #[serde(flatten)]
+    pub answered: AnsweredPoint,
+    /// The question that asks the owner whether it may be changed so; none for another answer, and until he is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<QuestionId>,
 }
 
 /// A row of the task's plan ended.
@@ -1638,6 +1653,7 @@ bodies! {
     LookEnded => "look-ended",
     ShapeAsked => "shape-asked",
     ShapeSettled => "shape-settled",
+    PointAnswered => "point-answered",
     Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
