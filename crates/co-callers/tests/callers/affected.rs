@@ -20,7 +20,11 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
 };
 use tempfile::TempDir;
 
@@ -987,7 +991,8 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
 
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
 /// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
-/// lists that open requests need, a stranger's among them; or fail for a record or a list that is damaged.
+/// lists that open requests need, a stranger's among them; or fail for a record or a list that is damaged, also where it may
+/// not be removed.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -1040,8 +1045,9 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     let folder = state.path().join("indexes/a/shop");
     let record = folder.join(format!("{}.ran-1.gz", first.commit()));
     let whole = fs::read(&record)?;
-    for bytes in [&whole[..whole.len() / 2], &[]] {
+    for (bytes, mode) in [(&whole[..whole.len() / 2], 0o500), (&[], 0o700)] {
         fs::write(&record, bytes)?;
+        fs::set_permissions(&folder, Permissions::from_mode(mode))?;
         let without = picked(&shelf)?.ok_or("no list")?;
         assert_eq!(without.since, base, "a damaged record is none");
     }

@@ -410,8 +410,9 @@ impl Shelf {
         let Some(path) = error.damaged() else {
             return Err(error);
         };
-        fs::remove_file(path).if_there().map_err(failed(path))?;
-        tracing::warn!(%error, "a damaged file of a commit is let go");
+        // Whoever may only read the folder cannot remove it: it counts as none all the same.
+        let is_gone = fs::remove_file(path).if_there().is_ok();
+        tracing::warn!(%error, is_gone, "a damaged file of a commit counts as none");
         Ok(None)
     }
 
