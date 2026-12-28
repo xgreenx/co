@@ -311,7 +311,7 @@ impl Manifests {
             .get_mut(WORKSPACE)
             .and_then(|one| one.get_mut(NORMAL));
         if let Some(given) = given.and_then(Value::as_table_mut) {
-            given.retain(|name, _| used.contains(name.as_str()));
+            given.retain(|name, _| used.contains(name));
         }
     }
 }
