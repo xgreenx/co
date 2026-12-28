@@ -52,6 +52,7 @@ use co_core::{
 };
 use co_fixtures::{
     Program,
+    clock::Hands,
     github::Repo as _,
     logs::Warnings,
     store::{
@@ -1780,9 +1781,8 @@ fn a_write_starts_one_git_under_the_lock() {
             ("ls-files", false),
             ("status", false),
             ("fast-import", true),
-            // The index follows, and what is unpublished is told.
+            // The index follows. What is unpublished was told after the first write.
             ("update-index", false),
-            ("log", false),
         ]
     );
 }
@@ -2740,6 +2740,50 @@ fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
     fs::remove_file(main.join(".git/refs/heads/tasks")).expect("a loose ref");
     fs::remove_file(main.join(".git/refs/remotes/origin/tasks")).expect("a loose ref");
     assert!(store.unpublished().is_err(), "nothing tells of either");
+}
+
+/// Breaks, each in turn: ask git after each write; go by what was told before a push; or by the oldest commit however long it
+/// waits.
+#[test]
+fn a_write_asks_git_what_waits_once_after_each_push() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let logs = Arc::clone(&asked);
+    let counting = Watched::new(move |call: &Call<'_>| {
+        if call.sub == "log" && call.names("--not") {
+            logs.fetch_add(1, Ordering::Relaxed);
+        }
+        call.run()
+    });
+    let clock = Hands::at(jiff::Timestamp::now());
+    let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
+    let store = store.with_clock(clock.clone());
+    let write = || {
+        let written = store.log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        });
+        written.expect("the write");
+    };
+    let push = || {
+        let branch = "HEAD:refs/heads/tasks";
+        git(&main.join(".tasks"), &["push", "-q", "origin", branch]);
+        git(&main, &["fetch", "-q", "origin"]);
+    };
+    write();
+    for pushes in 1..=2 {
+        push();
+        asked.store(0, Ordering::Relaxed);
+        for _ in 0..3 {
+            write();
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "after push {pushes}");
+    }
+
+    clock.pass(jiff::SignedDuration::from_secs(90));
+    let ((), said) = Warnings::during(write);
+    assert!(said.contains("commits wait for co publish"), "{said}");
+    assert!(said.contains("commits=4"), "each of them counts: {said}");
 }
 
 /// A commit time git prints as no time is an error, never a commit unpublished since 1970.
