@@ -1,9 +1,12 @@
 //! What a change brings by the lints. A program is compiled before the change and after it, in one folder, and each test
 //! reads the two indexes.
 
-use crate::compiled::{
-    Outcome,
-    Program,
+use crate::{
+    compiled::{
+        Outcome,
+        Program,
+    },
+    scriptlints::Place,
 };
 use co_callers::{
     Asked,
@@ -929,24 +932,68 @@ fn what_nothing_outside_tests_calls_is_named() {
     );
 }
 
-/// Breaks: name a build script as a file that no compiler read; read it and leave out what the lints find there; or take
-/// its `main` for an entry point of the program.
+/// Breaks: name a build script as a file that no compiler read, below the repository's folder or beside another language
+/// too; read it and leave out what the lints find there, a block that it has from a crate or a type that it stores; or tell what stands in the
+/// build script of a package that is no member.
 #[test]
 fn a_build_script_is_read() -> Outcome {
     const SCRIPT: &str = "struct Cup(u8);\n\nfn main() {\n    Cup(1);\n}\n";
-    let program = Program::of(&[
-        (
-            "Cargo.toml",
-            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        ),
-        ("src/lib.rs", "pub fn first() {}\n"),
-        ("build.rs", SCRIPT),
-    ])?;
-    let base = program.indexed()?;
-    let emptied = "fn empties(cup: &Cup) -> bool {\n    cup.0 == 0\n}\n";
-    let head = SCRIPT.replace("Cup(1);", "empties(&Cup(1));");
-    program.write("build.rs", &format!("{head}\n{emptied}"))?;
-    let head = program.indexed()?;
+    const EMPTIES: &str = "\nfn empties(cup: &Cup) -> bool {\n    cup.0 == 0\n}\n";
+    let sums: String = (1..13)
+        .map(|n| format!("    let b{n} = a * {n} + {n};\n    drop(b{n});\n"))
+        .collect();
+    let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
+    let fired = |fields: &str| {
+        format!(
+            "\n#[derive(serde::Serialize, serde::Deserialize)]\nstruct Fired {{ {fields} }}\n"
+        )
+    };
+    let program = Program::below(
+        "kiln",
+        &[
+            (
+                "kiln/Cargo.toml",
+                &package(
+                    "kiln",
+                    "[dependencies]\ncopied = { path = \"copied\" }\n\n\
+                 [build-dependencies]\nserde = { path = \"serde\" }\n\n\
+                 [workspace]\nexclude = [\"copied\", \"serde\", \"serde_derive\"]\n",
+                ),
+            ),
+            (
+                "kiln/src/lib.rs",
+                &format!("pub fn first(a: u32) {{\n{sums}}}\n"),
+            ),
+            ("kiln/build.rs", &format!("{SCRIPT}{}", fired("heat: u32"))),
+            (
+                "kiln/serde/Cargo.toml",
+                &package(
+                    "serde",
+                    "[dependencies]\nserde_derive = { path = \"../serde_derive\" }\n",
+                ),
+            ),
+            ("kiln/serde/src/lib.rs", SERDE),
+            (
+                "kiln/serde_derive/Cargo.toml",
+                &package("serde_derive", "[lib]\nproc-macro = true\n"),
+            ),
+            ("kiln/serde_derive/src/lib.rs", SERDE_DERIVE),
+            ("kiln/copied/Cargo.toml", &package("copied", "")),
+            ("kiln/copied/src/lib.rs", ""),
+            ("kiln/copied/build.rs", SCRIPT),
+            ("package.json", "{}"),
+            ("page.ts", "1\n"),
+        ],
+    )?;
+    let place =
+        Place::that_writes("{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}")?;
+    let base = program.indexed_with(place.path())?;
+    let copied = SCRIPT.replace("Cup(1);", "empties(&Cup(1));") + EMPTIES;
+    program.write("kiln/copied/build.rs", &copied)?;
+    let a_block = format!("{copied}\nconst _: fn(u32) = |a| {{\n{sums}}};\n");
+    let refired = fired("heat: u32, at: u32");
+    program.write("kiln/build.rs", &format!("{a_block}{refired}"))?;
+    let head = program.indexed_with(place.path())?;
 
     let state = tempfile::tempdir()?;
     let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
@@ -957,13 +1004,31 @@ fn a_build_script_is_read() -> Outcome {
         base: base.commit().clone(),
         head: head.commit().clone(),
     };
-    let brought = shelf.brings(&asked, &["build.rs"].into(), &System::default())?;
-    let Brought::Looked { finds, unread, .. } = brought else {
-        return Err(format!("{brought:?}").into());
+    let brings = |touched: &[&str]| -> Outcome<_> {
+        let touched = touched.iter().copied().collect();
+        let brought = shelf.brings(&asked, &touched, &System::default())?;
+        let Brought::Looked { finds, unread, .. } = brought else {
+            return Err(format!("{brought:?}").into());
+        };
+        let finds: Vec<_> = finds
+            .into_iter()
+            .map(|find| (find.file, find.lint, find.line))
+            .collect();
+        Ok((finds, unread))
     };
+    let (finds, unread) = brings(&["kiln/build.rs"])?;
     assert_eq!(unread, Vec::<String>::new());
-    let finds: Vec<_> = finds.iter().map(|find| (&*find.lint, find.line)).collect();
-    assert_eq!(finds, [("free-function", 7)]);
+    let of = |lint: &str, line| ("kiln/build.rs".to_owned(), lint.to_owned(), line);
+    assert_eq!(
+        finds,
+        [
+            of("free-function", 7),
+            of("copied-block", 12),
+            of("stored-form", 39)
+        ]
+    );
+    let (finds, _) = brings(&["kiln/copied/build.rs"])?;
+    assert_eq!(finds, [], "it is no member");
     Ok(())
 }
 
