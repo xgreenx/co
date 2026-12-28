@@ -1302,6 +1302,22 @@ fn drafts_whose_authors_were_refused_go_by_the_first_refusal() {
     assert_eq!(queue.pass(&[moved, newest, later, refused]), [2, 3, 1, 4]);
 }
 
+/// Two authors push and ask at once, and the daemon reads the heads only then. Break: let an ask go whose head is not the one
+/// that the daemon read last.
+#[test]
+fn an_ask_at_a_head_that_is_not_read_yet_keeps_its_place() {
+    let mut queue = Queue::new();
+    let old = queue.draft("p/q", 1, Some(1));
+    let second = queue.draft("p/q", 2, Some(2));
+    let rests = queue.draft("p/q", 3, Some(90));
+    let served = queue.served(&[old, second.clone(), rests.clone()]);
+    let first = queue.draft("p/q", 1, Some(3));
+    let early = served.serve(Head::of(&first)).expect("an answer");
+    assert_eq!(early, None, "it is not read yet");
+    served.serve(Head::of(&second)).expect("an answer");
+    assert_eq!(queue.pass(&[rests, second, first]), [1, 2, 3]);
+}
+
 /// All indexes are made anew, as a new version does. Breaks: build the finished requests, whose readers alone may ask, before
 /// the draft whose author was refused just now; or take a finished one for asked, since its author was refused once.
 #[test]
@@ -1450,6 +1466,35 @@ fn a_build_that_a_daemon_before_began_tells_no_time() {
         assert_eq!(own(), None, "orderly: {orderly}");
         assert_eq!(queue.pass(slice::from_ref(&second)), [2]);
         assert!(own().is_some(), "orderly: {orderly}");
+    }
+}
+
+/// Break: wait for ever for the turn of a head that is closed or pushed over, whose build went on as the daemon ended: its
+/// repository then tells no time any more.
+#[test]
+fn a_build_of_a_head_that_is_gone_keeps_no_time_back() {
+    for pushed_again in [false, true] {
+        let mut queue = Queue::new();
+        let first = queue.draft("p/q", 1, Some(1));
+        let next = match pushed_again {
+            true => queue.draft("p/q", 1, Some(2)),
+            false => queue.draft("p/q", 2, Some(2)),
+        };
+        let asks = queue.draft("p/q", 3, Some(3));
+        let desk = &queue.two.desk;
+        desk.compiler
+            .set(|given| given.dies_at = Some(first.head.clone()));
+        let died =
+            panic::catch_unwind(AssertUnwindSafe(|| queue.pass(slice::from_ref(&first))));
+        assert!(died.is_err());
+        desk.compiler.set(|given| given.dies_at = None);
+        assert_eq!(queue.pass(slice::from_ref(&next)), [next.pr.number]);
+        let wait = queue
+            .served(slice::from_ref(&asks))
+            .serve(Head::of(&asks))
+            .expect("an answer");
+        let own = wait.expect("it waits").own;
+        assert!(own.is_some(), "pushed again: {pushed_again}");
     }
 }
 

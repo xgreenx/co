@@ -457,17 +457,15 @@ pub struct TurnServed {
 }
 
 impl TurnServed {
-    /// Keeps that `head` was asked for at `now`, and lets go the asks of requests that are open no more.
+    /// Keeps that `head` was asked for at `now`, and lets go the asks of requests that are open no more. One at another head
+    /// than the open request has stays: the daemon may not have read the last push yet.
     fn keep(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
-        asks.0.retain(|pr, asked| {
+        asks.0.retain(|pr, _| {
             let open = self.reviewed.under_review(&pr.repo);
-            open.is_none_or(|open| {
-                open.iter()
-                    .any(|one| one.pr == *pr && one.head == asked.head)
-            })
+            open.is_none_or(|open| open.iter().any(|one| one.pr == *pr))
         });
         let asked = Asked {
             head: head.sha.clone(),

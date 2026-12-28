@@ -568,7 +568,7 @@ impl RealGh<'_> {
                     // From this ask on, its build goes before those that nobody asked for.
                     let wait = match self.company.turn(&own) {
                         Ok(Some(wait)) => wait.to_string(),
-                        Ok(None) => "its build has just ended".to_owned(),
+                        Ok(None) => "its build has just ended, or the daemon has not read this commit yet".to_owned(),
                         Err(why) => {
                             format!("how long its build takes is not known: {why}")
                         }
