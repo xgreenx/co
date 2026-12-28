@@ -249,17 +249,25 @@ impl Index {
         let missing = [
             (Part::Tests, &compiled.no_tests),
             (Part::Code, &compiled.unread),
+            (Part::Beside, &compiled.beside),
         ];
         let mut lacks = index.gaps.clone();
         for (part, places) in missing {
             let told = part.told(places);
-            // A test in what was not read may reach anything.
-            lacks.extend(told.iter().cloned());
+            // A test in what was not read may reach anything; no test run starts what stands beside.
+            if part != Part::Beside {
+                lacks.extend(told.iter().cloned());
+            }
             index.gaps.extend(told);
             for (place, why) in places {
                 index.miss(part.missing(place), why.clone());
             }
         }
+        index
+            .gaps
+            .extend(compiled.off.iter().map(|(file, features)| {
+                format!("`{file}` was not read: cargo compiles it only with {features}.")
+            }));
         let other_rust = compiled.other_rust.iter();
         index
             .gaps
@@ -299,10 +307,12 @@ impl Index {
 }
 
 /// What of a package or a workspace was not read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     Code,
     Tests,
+    /// An example or a bench.
+    Beside,
 }
 
 impl Part {
@@ -320,6 +330,7 @@ impl Part {
             (Part::Tests, file) if file.ends_with(".rs") => {
                 format!("The tests of `{file}` were not read")
             }
+            (Part::Beside, file) => format!("`{file}` was not read"),
             (Part::Code, folder) => format!("The code below `{folder}` was not read"),
             (Part::Tests, folder) => {
                 format!("None of the tests below `{folder}` was read")
@@ -341,9 +352,10 @@ impl Part {
                     let part = match self {
                         Part::Code => "code",
                         Part::Tests => "tests",
+                        Part::Beside => "example or bench",
                     };
                     let (first, more) = (first.join(", "), more.len());
-                    vec![format!("No {part} was read of {first} and {more} more")]
+                    vec![format!("No {part} of {first} and {more} more was read")]
                 }
                 _ => places.iter().map(|place| self.missing(place)).collect(),
             };

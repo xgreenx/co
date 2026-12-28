@@ -78,7 +78,7 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 /// How long git, or the compiler asked for its version, may take.
 const ASK: Duration = Duration::from_secs(60);
 /// What is compiled where all of it compiles. `--tests` alone leaves out a program whose own tests are off.
-const TARGETS: [&str; 2] = ["--bins", "--tests"];
+const TARGETS: [&str; 4] = ["--bins", "--tests", "--examples", "--benches"];
 /// The same of a library. Cargo refuses it where no package has one.
 const LIBRARY: &str = "--lib";
 
@@ -266,14 +266,36 @@ impl Built {
             .any(|kind| kind.ends_with("lib") || kind == "proc-macro")
     }
 
-    /// Whether cargo compiles it with its tests, or else without them, in each check of all.
-    fn comes(&self, tests: bool) -> bool {
+    fn is(&self, what: &str) -> bool {
+        self.kind.iter().any(|kind| kind == what)
+    }
+
+    /// Whether it gives `part` in each check of all.
+    fn gives(&self, part: Part) -> bool {
         self.needs.is_empty()
-            && match tests {
-                true => self.test && !self.kind.iter().any(|kind| kind == "custom-build"),
-                false => self.is_library() || self.kind.iter().any(|kind| kind == "bin"),
+            && match part {
+                Part::Code => self.is_library() || self.is("bin"),
+                Part::Tests => self.test && !self.is("custom-build") && !self.is("bench"),
+                Part::Beside => self.is("example") || self.is("bench"),
             }
     }
+
+    /// How [`Message::made`] tells of its `part`: cargo compiles a bench as a test.
+    fn told(&self, part: Part) -> (&Path, bool) {
+        let tests = part == Part::Tests || part == Part::Beside && self.is("bench");
+        (&self.src_path, tests)
+    }
+}
+
+/// What a crate gives to an index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The code of a library or a program.
+    Code,
+    /// The tests of one, or a test program.
+    Tests,
+    /// An example or a bench: no test run starts it.
+    Beside,
 }
 
 /// What `cargo metadata` says of the checkout.
@@ -291,18 +313,17 @@ struct Package {
 }
 
 impl Package {
-    /// Those of its crates that a check of all compiles with their `tests`, or else without them, and that are not among the
-    /// ones `made`: its folder where that is each of them, else the first file of each.
-    fn lacks(&self, made: &BTreeSet<(&Path, bool)>, tests: bool) -> Vec<&Path> {
-        let all = || self.targets.iter().filter(|built| built.comes(tests));
+    /// Those of its crates that give `part` in a check of all and are not among the ones `made`: its folder where that is
+    /// each of them, else the first file of each. An example is always told by itself.
+    fn lacks(&self, made: &BTreeSet<(&Path, bool)>, part: Part) -> Vec<&Path> {
+        let all = || self.targets.iter().filter(|built| built.gives(part));
         let missing: Vec<&Path> = all()
+            .filter(|built| !made.contains(&built.told(part)))
             .map(|built| &*built.src_path)
-            .filter(|file| !made.contains(&(*file, tests)))
             .collect();
+        let whole = !missing.is_empty() && missing.len() == all().count();
         match self.manifest_path.parent() {
-            Some(folder) if !missing.is_empty() && missing.len() == all().count() => {
-                vec![folder]
-            }
+            Some(folder) if whole && part != Part::Beside => vec![folder],
             _ => missing,
         }
     }
@@ -357,16 +378,18 @@ impl Workspace {
         }
         let others = compiled.others;
         for package in &self.packages {
-            let code = package.lacks(made, false);
+            let code = package.lacks(made, Part::Code);
             let is_whole = code.first().copied() == package.manifest_path.parent();
-            let tests = match is_whole {
-                // Its tests need it.
+            let rest = |part| match is_whole {
+                // All else of it needs its code.
                 true => Vec::new(),
-                false => package.lacks(made, true),
+                false => package.lacks(made, part),
             };
+            let (tests, beside) = (rest(Part::Tests), rest(Part::Beside));
             for (parts, into) in [
                 (code, &mut compiled.unread),
                 (tests, &mut compiled.no_tests),
+                (beside, &mut compiled.beside),
             ] {
                 let parts = parts.into_iter().filter_map(|part| self.within(part));
                 let why = |part: &str| (part.to_owned(), refused.no_part(others));
@@ -374,6 +397,32 @@ impl Workspace {
             }
         }
         true
+    }
+
+    /// Whether each library, program and test is among the ones `made`.
+    fn is_all_but_beside(&self, made: &BTreeSet<(&Path, bool)>) -> bool {
+        let parts = [Part::Code, Part::Tests];
+        let mut each = self.packages.iter();
+        each.all(|package| {
+            parts
+                .into_iter()
+                .all(|part| package.lacks(made, part).is_empty())
+        })
+    }
+
+    /// Those that cargo passed over for want of a feature, by their first files, each with the features.
+    fn off(&self, made: &BTreeSet<(&Path, bool)>) -> BTreeMap<String, String> {
+        let each = self.packages.iter().flat_map(|package| &package.targets);
+        let off = each.filter(|built| {
+            let is_made = |tests| made.contains(&(&*built.src_path, tests));
+            !built.needs.is_empty() && !is_made(true) && !is_made(false)
+        });
+        off.filter_map(|built| {
+            let needs: Vec<String> =
+                built.needs.iter().map(|one| format!("`{one}`")).collect();
+            Some((self.within(&built.src_path)?.to_owned(), needs.join(", ")))
+        })
+        .collect()
     }
 
     /// What `cargo check` of the `targets` says of each crate. One that does not compile leaves those that do without it.
@@ -440,6 +489,10 @@ pub struct Compiled {
     pub(crate) no_tests: BTreeMap<String, NoPart>,
     /// Why nothing was read of a workspace or a package, by its folder, or of one crate, by its first file.
     pub(crate) unread: BTreeMap<String, NoPart>,
+    /// Why an example or a bench was not read, by its first file.
+    pub(crate) beside: BTreeMap<String, NoPart>,
+    /// What cargo passes over while a feature is off, by its first file, with the features that it needs.
+    pub(crate) off: BTreeMap<String, String>,
     /// Which other compiler the project names, where a part was not read by this one.
     pub(crate) other_rust: Option<String>,
     /// Whether other people wrote all of this.
@@ -752,11 +805,14 @@ impl Build<'_> {
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
+        let made = messages.iter().filter_map(Message::made).collect();
+        so_far.compiled.off.extend(workspace.off(&made));
         if let Err(refused) = done.checked() {
-            if !nightly && refused.asks_for_nightly() {
+            // For an example alone the rest is not compiled in another way.
+            let for_more = !workspace.is_all_but_beside(&made);
+            if !nightly && for_more && refused.asks_for_nightly() {
                 return Err(theirs(refused.into()));
             }
-            let made = messages.iter().filter_map(Message::made).collect();
             if !workspace.tell_missing(&made, &refused, &mut so_far.compiled) {
                 return Err(theirs(refused.into()));
             }

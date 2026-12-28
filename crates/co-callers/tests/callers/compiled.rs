@@ -1494,7 +1494,7 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     program.write("lend/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
     program.lock()?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
-    let line = r#""gaps":["No code was read of `a`, `b`, `c` and 2 more: error[E0425]"#;
+    let line = r#""gaps":["No code of `a`, `b`, `c` and 2 more was read: error[E0425]"#;
     assert!(index.contains(line), "{index}");
     assert!(
         index.contains(r#"at lend/src/lib.rs:2:5."],"unread""#),
@@ -1502,6 +1502,45 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     );
     // Each stands by itself for whoever compares two commits.
     assert!(index.contains("The code below `d` was not read"), "{index}");
+    Ok(())
+}
+
+/// Breaks: read no example or bench; let one that does not compile, or that waits for a feature, take another with it or go
+/// without a word; take its call for one that keeps code in use; or pick every test for it.
+#[test]
+fn examples_and_benches_are_read_as_tests_are() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n\n[features]\nmore = []\n\n[[example]]\nname = \"late\"\nrequired-features = [\"more\"]\n",
+        ),
+        ("src/lib.rs", "mod inner;\n\npub fn opens() {}\n"),
+        ("src/inner.rs", "pub fn shown() {}\n"),
+        (
+            "examples/shows.rs",
+            "fn main() {\n    top::opens();\n    left();\n}\n\nfn left() {\n    let cups = 1;\n    println!(\"{}\", cups);\n    return;\n}\n",
+        ),
+        ("examples/broken.rs", "fn main() {\n    missing();\n}\n"),
+        ("examples/late.rs", "fn main() {}\n"),
+        ("benches/times.rs", "fn main() {\n    top::opens();\n}\n"),
+        (
+            "benches/night.rs",
+            "#![feature(test)]\n\nextern crate test;\n\nfn main() {}\n",
+        ),
+    ])?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    for told in [
+        r#""files":["benches/times.rs","examples/shows.rs","src/inner.rs","src/lib.rs"]"#,
+        "`examples/broken.rs` was not read: error",
+        "`benches/night.rs` was not read: error",
+        "`examples/late.rs` was not read: cargo compiles it only with `more`.",
+        r#""name":"left","at":{"file":"examples/shows.rs""#,
+        r#""lacks":[]"#,
+    ] {
+        assert!(index.contains(told), "{told}: {index}");
+    }
+    let finds = index.split(r#""lints":"#).nth(1).unwrap_or_default();
+    assert!(finds.contains("examples/shows.rs"), "{finds}");
     Ok(())
 }
 
