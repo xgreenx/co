@@ -305,7 +305,8 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     assert_eq!(record.commit.to_string(), commit);
 }
 
-/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; or take one of two workspaces.
+/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; run
+/// tests side by side that share a folder; or take one of two workspaces.
 #[test]
 fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
     let root = TempDir::new().unwrap();
@@ -314,7 +315,9 @@ fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
         fs::create_dir_all(folder.join("src")).unwrap();
         let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
         fs::write(folder.join("Cargo.toml"), manifest).unwrap();
-        fs::write(folder.join("src/lib.rs"), "#[test]\nfn sells() {}\n").unwrap();
+        let code = "fn alone() {\n    std::fs::create_dir(\"open\").unwrap();\n    std::thread::sleep(std::time::Duration::from_millis(500));\n    \
+                    std::fs::remove_dir(\"open\").unwrap();\n}\n#[test]\nfn sells() {\n    alone();\n}\n#[test]\nfn buys() {\n    alone();\n}\n";
+        fs::write(folder.join("src/lib.rs"), code).unwrap();
     };
     package("rust");
     let commit = "0123456789abcdef0123456789abcdef01234567";
@@ -324,7 +327,7 @@ fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
     let output = String::from_utf8(ended.stdout).unwrap();
     let record = Record::in_output(&output, &commit.parse().unwrap());
     let record = record.unwrap().unwrap();
-    assert_eq!(record.tests.len(), 1);
+    assert_eq!(record.tests.len(), 2, "both passed");
     let files: BTreeSet<&str> = record
         .functions
         .iter()

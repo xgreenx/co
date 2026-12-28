@@ -57,6 +57,8 @@ const COMPILER: &str = "compiler";
 const TESTS_FAILED: i32 = 100;
 /// The file by which a folder is a package or a workspace of cargo.
 const MANIFEST: &str = "Cargo.toml";
+/// By this file a project says that nextest runs its tests, side by side in a process each.
+const SETTINGS: &str = ".config/nextest.toml";
 /// How cargo calls the crate of a build script, which no test runs.
 const SCRIPT: &str = "build_script_";
 
@@ -223,10 +225,13 @@ impl Recorder {
             command
         };
         // It takes in what each test and the programs it leaves behind print, so nothing comes after its end.
-        let ended = nextest("run")
-            .args(["--no-fail-fast", "--no-tests=pass"])
-            .status()
-            .map_err(Refusal::of)?;
+        let mut run = nextest("run");
+        run.args(["--no-fail-fast", "--no-tests=pass"]);
+        // Tests made for one process keep out of each other's way by its locks, which no other process sees.
+        if !workspace.join(SETTINGS).is_file() {
+            run.arg("--test-threads=1");
+        }
+        let ended = run.status().map_err(Refusal::of)?;
         if !ended.success() && ended.code() != Some(TESTS_FAILED) {
             return Err(Refusal::new(format!("cargo nextest ended with {ended}")));
         }
