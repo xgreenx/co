@@ -45,6 +45,8 @@ pub struct Facts {
     pub left_out: Vec<LeftOut>,
     /// What the lints find that need to see one crate alone.
     pub finds: Vec<Find>,
+    /// Its functions that may belong on the type of their first parameter.
+    pub free: Vec<Free>,
     /// The types of its program that serde writes and reads.
     pub stored: Vec<Stored>,
     /// The code of its files in pieces, those that follow one another in one list.
@@ -167,6 +169,55 @@ pub struct Find {
     pub key: String,
     /// One sentence that says what was found.
     pub says: String,
+}
+
+/// A function of no type, whose first parameter is a value of a type that has a name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Free {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its name.
+    pub name: String,
+    /// The type of its first parameter.
+    pub takes: Held,
+    /// Whether it borrows that.
+    pub lent: bool,
+    /// The types that its answer holds; none where one of them has no name, as what a trait stands for.
+    pub gives: Option<Vec<Held>>,
+}
+
+impl Free {
+    /// Which type it belongs on, in a sentence, where `is_value` tells the types that hold a value alone; none where it is
+    /// right as it is.
+    pub fn belongs(&self, is_value: impl Fn(&Held) -> bool) -> Option<String> {
+        // One that takes a value and gives another makes it from the first.
+        let makes = || {
+            !self
+                .gives
+                .as_ref()
+                .is_some_and(|held| held.iter().all(&is_value))
+        };
+        if is_value(&self.takes) || (!self.lent && makes()) {
+            return None;
+        }
+        let path = &self.takes.path;
+        let on = path.rsplit("::").next().unwrap_or(path);
+        Some(format!(
+            "fn {} belongs on {on}: make it a method, or a trait's where the type is another crate's",
+            self.name
+        ))
+    }
+}
+
+/// A type of a value.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Held {
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// Whether it is another crate's and holds a value alone, as a text, a number or a list does.
+    pub is_value: bool,
 }
 
 /// A type that serde writes and reads.
