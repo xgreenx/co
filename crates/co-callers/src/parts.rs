@@ -12,7 +12,9 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    mem,
     ops::RangeInclusive,
+    thread,
 };
 use syn::{
     Attribute,
@@ -210,9 +212,22 @@ impl Within<'_> {
 }
 
 impl Parts {
-    /// Those of `text`; none where it does not read.
+    /// Those of `text`; none where it does not read or is too long. They are read on a stack that fits any text of its length,
+    /// however deep it is nested: no caller could catch the end of one.
     pub(crate) fn of(text: &str) -> Option<Parts> {
-        let file = text.is_shallow().then(|| syn::parse_file(text).ok())??;
+        let stack = (text.signs() + 64).checked_mul(FOR_A_SIGN)?;
+        if stack > LARGEST_STACK {
+            return None;
+        }
+        thread::scope(|scope| {
+            let reader = thread::Builder::new().stack_size(stack);
+            let reader = reader.spawn_scoped(scope, || Parts::read(text)).ok()?;
+            reader.join().ok()?
+        })
+    }
+
+    fn read(text: &str) -> Option<Parts> {
+        let file = syn::parse_file(text).ok()?;
         let mut parts = Parts::default();
         for one in file.attrs.iter().filter(|one| !one.path().is_ident("doc")) {
             let text = one.to_token_stream();
@@ -242,6 +257,15 @@ impl Parts {
             }
         }
         Some(parts)
+    }
+
+    /// The functions that a test program starts.
+    pub(crate) fn tests(&self) -> impl Iterator<Item = &Key> {
+        let tests = self
+            .parts
+            .iter()
+            .filter(|(_, parts)| parts.iter().any(|part| part.is_test));
+        tests.map(|(key, _)| key)
     }
 
     /// What `now` does not share with it.
@@ -436,25 +460,26 @@ impl Parts {
     }
 }
 
-/// How deep a text may be nested for the parser, which takes a part of the stack for each level.
-const DEEPEST: u32 = 128;
+/// The stack that the parser takes at most for a sign of the text: one alone, such as a `!`, takes it a level down.
+const FOR_A_SIGN: usize = 32 * 1024;
+/// The largest stack that it gets, of which a text takes what its depth needs: enough for 130,000 signs.
+const LARGEST_STACK: usize = 4 * 1024 * 1024 * 1024;
 
 /// A text of code.
-trait Shallow {
-    /// Whether its brackets, those in its texts counted too, stand no deeper than the parser may go.
-    fn is_shallow(&self) -> bool;
+trait Signs {
+    /// How many words and marks it has at most, those in its texts and comments counted too.
+    fn signs(&self) -> usize;
 }
 
-impl Shallow for str {
-    fn is_shallow(&self) -> bool {
-        let mut depth = 0_u32;
-        self.bytes().all(|byte| {
-            match byte {
-                b'(' | b'[' | b'{' | b'<' => depth += 1,
-                b')' | b']' | b'}' | b'>' => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            depth <= DEEPEST
-        })
+impl Signs for str {
+    fn signs(&self) -> usize {
+        let is_word =
+            |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii();
+        let mut in_word = false;
+        let begins = self.bytes().filter(|byte| {
+            let was_in_word = mem::replace(&mut in_word, is_word(*byte));
+            !byte.is_ascii_whitespace() && !(in_word && was_in_word)
+        });
+        begins.count()
     }
 }
