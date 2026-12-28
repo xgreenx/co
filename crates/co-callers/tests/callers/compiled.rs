@@ -1170,6 +1170,9 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
     let build = program.build();
     build.run(&first, &System::default())?;
     let before = program.taken()?;
+    for of in ["lend-", "shop-", "plain-"] {
+        assert!(before.iter().any(|name| name.starts_with(of)), "{before:?}");
+    }
     build.run(&first, &System::default())?;
     assert_eq!(program.taken()?, before, "nothing changed");
     program.write("shop/tests/plain.rs", &format!("{TEST}\n"))?;
@@ -1240,6 +1243,33 @@ fn a_build_that_lacks_a_part_leaves_each_incremental_folder() -> Outcome {
         assert!(after.is_superset(&before), "{files:?}");
         assert!(after.len() > before.len(), "{files:?}: the build began");
     }
+    Ok(())
+}
+
+/// Break: remove the incremental folders of a crate whose facts name none.
+#[test]
+fn a_crate_that_names_no_incremental_folder_keeps_each() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let build = program.build();
+    build.run(&commit, &System::default())?;
+    let before = program.taken()?;
+    let folder = tempfile::tempdir()?;
+    let other = another_version(folder.path())?;
+    let silent = folder.path().join("silent-clippy");
+    clippy_that(
+        "sed -i.of-ours 's/\"incremental\":\"[^\"]*\"/\"incremental\":null/' {}",
+        &silent,
+    )?;
+    let of_other = Build {
+        program: &other,
+        clippy: &silent,
+        ..build
+    };
+    of_other.run(&commit, &System::default())?;
+    let after = program.taken()?;
+    assert!(after.is_superset(&before), "{before:?}, then {after:?}");
+    assert!(after.len() > before.len(), "the build began");
     Ok(())
 }
 

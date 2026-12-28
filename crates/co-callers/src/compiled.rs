@@ -366,7 +366,7 @@ struct SoFar {
 struct Kept {
     /// They, as the crates' facts name them.
     folders: BTreeSet<String>,
-    /// The crates in folders of the repository that no clippy read, so that nothing tells their folders' names.
+    /// The crates whose folders' names nothing tells: their facts name none, or no clippy read them.
     untold: BTreeSet<String>,
 }
 
@@ -740,8 +740,12 @@ impl Build<'_> {
         let facts = Facts::read(&text)
             .ok()
             .filter(|facts| facts.maker == co_facts::CODE);
-        let folder = facts.as_ref().and_then(|facts| facts.incremental.clone());
-        so_far.kept.folders.extend(folder);
+        if let Some(facts) = &facts {
+            match &facts.incremental {
+                Some(folder) => so_far.kept.folders.insert(folder.clone()),
+                None => so_far.kept.untold.insert(name.to_owned()),
+            };
+        }
         Ok((file, facts))
     }
 
