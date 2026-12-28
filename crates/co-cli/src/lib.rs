@@ -58,6 +58,7 @@ pub mod cmd {
     pub mod task;
     pub mod tell;
     pub mod timeout;
+    pub mod toolchain;
     pub mod unreleased;
     pub mod update;
     pub mod usage;

@@ -15,7 +15,9 @@ use cargo_metadata::Message;
 use co_core::{
     Command,
     CommandRunner as _,
+    Env,
     IfThere as _,
+    Refusal,
     System,
 };
 use co_run::PastBuilds as _;
@@ -27,6 +29,7 @@ use co_sys::{
 use super::{
     BUILD,
     CURRENT,
+    OwnToolchain,
     Sources,
     Step,
     Stop,
@@ -130,8 +133,13 @@ impl Update<'_> {
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
             .map_err(Stop::file(Some(tree), &settings))?;
-        // The real cargo, past the stand-in that sends a member's cargo to the queue.
-        let mut env = self.env.clone().real().with_programs();
+        let mut env = self.env_of_builds().map_err(|e| {
+            Stop::new(
+                Some(tree),
+                Step::Build,
+                format!("{e}; {CURRENT} still serves"),
+            )
+        })?;
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),
             ("CO_BUILD", self.checkout.join("build").into_os_string()),
@@ -150,6 +158,10 @@ impl Update<'_> {
             None => (Update::compile(), rust, WORKSPACE.to_owned()),
         };
         let failed = |why: String| Stop::new(Some(tree), Step::Build, why);
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let (argv, folder) = self
+            .cargo(&words, &folder)
+            .map_err(|e| failed(format!("{e}; {CURRENT} still serves")))?;
         let done = System::default()
             .run(&Command::new(argv, BUILD).cwd(&folder).env(env))
             .map_err(|e| {
@@ -168,6 +180,45 @@ impl Update<'_> {
         }
     }
 
+    /// The compiler that it starts, laid where it is not there yet; none where that is the one on PATH.
+    fn compiler(&self) -> Result<Option<OwnToolchain>, Refusal> {
+        let own = self.toolchains.as_ref();
+        own.map(|own| own.laid(&System::default()))
+            .transpose()
+            .map_err(Refusal::of)
+    }
+
+    /// The environment of what it starts: the real cargo, past the stand-in that sends a member's cargo to the queue.
+    pub(crate) fn env_of_builds(&self) -> Result<Env, Refusal> {
+        let env = self.env.clone().real();
+        Ok(match self.compiler()? {
+            Some(own) => own.env(env),
+            None => env.with_programs(),
+        })
+    }
+
+    /// cargo with `words` for the workspace in `folder`, and where it starts. Cargo reads settings in each folder above the
+    /// one that it starts in, so the compiler of its own folder starts at the root and is told where the workspace is.
+    pub(crate) fn cargo(
+        &self,
+        words: &[&str],
+        folder: &Path,
+    ) -> Result<(Vec<String>, PathBuf), Refusal> {
+        let own = self.compiler()?;
+        let program = own.as_ref().map_or("cargo".into(), OwnToolchain::cargo);
+        let mut argv = vec![program.display().to_string()];
+        argv.extend(words.iter().map(|word| (*word).to_owned()));
+        if own.is_none() {
+            return Ok((argv, folder.to_owned()));
+        }
+        // An install takes its workspace from git.
+        if words.first() != Some(&"install") {
+            let manifest = folder.join("Cargo.toml").display().to_string();
+            argv.extend(["--manifest-path".to_owned(), manifest]);
+        }
+        Ok((argv, PathBuf::from("/")))
+    }
+
     /// The folder cargo installs a pinned commit's `co` into.
     fn installed(&self) -> PathBuf {
         self.builds.join("out")
@@ -176,7 +227,6 @@ impl Update<'_> {
     /// cargo's build of the workspace it runs in.
     fn compile() -> Vec<String> {
         [
-            "cargo",
             "build",
             "--release",
             "--locked",
@@ -192,7 +242,6 @@ impl Update<'_> {
     fn install(pin: &Pin) -> Vec<String> {
         let url = pin.url();
         [
-            "cargo",
             "install",
             "--git",
             &url,

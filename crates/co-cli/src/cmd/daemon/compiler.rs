@@ -40,9 +40,15 @@ use std::{
 };
 
 use super::lacking::Lacking;
-use crate::cmd::compiles::{
-    Given,
-    Machine,
+use crate::cmd::{
+    compiles::{
+        Given,
+        Machine,
+    },
+    toolchain::{
+        OwnToolchain,
+        OwnToolchains,
+    },
 };
 use co_callers::{
     CLIPPY,
@@ -154,6 +160,8 @@ pub struct OwnCompiler {
     pub program: PathBuf,
     /// The clippy that it carries, packed by gzip; empty where it has none, and then the one beside it serves.
     pub clippy: Carried,
+    /// Where the compiler lies that it starts; without it the machine's own reads the code.
+    pub toolchains: Option<OwnToolchains>,
     /// Whose queue goes first.
     pub home: Home,
     /// The settings, which say what stays free on the disk.
@@ -335,6 +343,7 @@ impl Compiles for OwnCompiler {
             let begun = Begun {
                 asked: &asked,
                 before: &laid.before,
+                toolchain: laid.toolchain.as_ref(),
                 beside: &beside,
                 turn: &turn,
             };
@@ -698,6 +707,7 @@ impl OwnCompiler {
         let Begun {
             asked,
             before,
+            toolchain,
             beside,
             turn,
         } = begun;
@@ -711,7 +721,7 @@ impl OwnCompiler {
         ]);
         let mut words = words.chain([OsStr::new(commit.as_str())]);
         let first = words.next().unwrap_or(self.program.as_os_str());
-        let mut env = self.env();
+        let mut env = self.env(toolchain);
         env.0.insert(CLIPPY.into(), asked.clippy.clone().into());
         env.0.insert(BEFORE.into(), before.into());
         let mut child = Process::new(first)
@@ -719,6 +729,11 @@ impl OwnCompiler {
             .arg(beside.came())
             .args(asked.others.then_some("--others"))
             .args(&asked.lent)
+            .args(
+                toolchain
+                    .iter()
+                    .flat_map(|own| [OsStr::new("--toolchain"), own.root().as_os_str()]),
+            )
             .current_dir(copy)
             .env_clear()
             .envs(env.0)
@@ -766,7 +781,13 @@ impl OwnCompiler {
             // Another clippy may come to stand at the same path.
             false => self.program.clone(),
         };
-        Ok(Laid { clippy, before })
+        let own = self.toolchains.as_ref();
+        let toolchain = own.map(|own| own.laid(&System::default()));
+        Ok(Laid {
+            clippy,
+            before,
+            toolchain: toolchain.transpose().map_err(Refusal::of)?,
+        })
     }
 
     /// This program beside `clippy`, whose path tells it from each other clippy. Cargo compiles each crate of a workspace again
@@ -795,10 +816,14 @@ impl OwnCompiler {
         Ok(at)
     }
 
-    /// This program's own with the real cargo on PATH, which launchd leaves out. What the code starts gets one of
-    /// the fence's own.
-    fn env(&self) -> Env {
-        let mut env = self.env.clone().without_builds().with_programs();
+    /// This program's own with the cargo of `toolchain` on PATH, else the real one, which launchd leaves out. What the code
+    /// starts gets one of the fence's own.
+    fn env(&self, toolchain: Option<&OwnToolchain>) -> Env {
+        let env = self.env.clone().without_builds();
+        let mut env = match toolchain {
+            Some(own) => own.env(env),
+            None => env.with_programs(),
+        };
         env.0
             .insert("RUST_LOG".into(), "warn,co_callers=info".into());
         env
@@ -894,12 +919,15 @@ struct Laid {
     clippy: PathBuf,
     /// The program that cargo starts in the compiler's place, which hands over to the clippy.
     before: PathBuf,
+    /// The compiler that cargo is of; none where the machine's own serves.
+    toolchain: Option<OwnToolchain>,
 }
 
 /// A build that begins.
 struct Begun<'b> {
     asked: &'b Asked,
     before: &'b Path,
+    toolchain: Option<&'b OwnToolchain>,
     beside: &'b Beside,
     /// The turn at its repository, of which it gets a share.
     turn: &'b File,

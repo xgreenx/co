@@ -40,12 +40,20 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-use co_callers::LeftIn;
+use std::ffi::OsStr;
+
 use co_callers::{
     Bounds,
     MAKER,
     Started,
 };
+#[cfg(target_os = "macos")]
+use co_callers::{
+    Compiler,
+    LeftIn,
+};
+#[cfg(target_os = "macos")]
+use co_cli::cmd::toolchain::OwnToolchains;
 use co_cli::cmd::{
     compiles::{
         Given,
@@ -136,6 +144,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
         clippy: NO_CLIPPY,
+        toolchains: None,
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -1238,6 +1247,67 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
         station.join("7/moment").exists(),
         "it has its own name again"
     );
+    Ok(())
+}
+
+/// The compiler that reads the code lies in a folder of its own. Break: ask rustup where it lies, or start a cargo by its
+/// name.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
+    fs::create_dir_all(clone.join("src"))?;
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    fs::write(
+        clone.join("Cargo.toml"),
+        format!("[package]\n{package}edition = \"2024\"\n"),
+    )?;
+    fs::write(
+        clone.join("Cargo.lock"),
+        format!("version = 4\n\n[[package]]\n{package}"),
+    )?;
+    fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
+    let commit = clone.commit_all("a train").parse()?;
+    let version = Compiler::SERVES.version();
+    let sysroot = Command::new("rustc")
+        .args([&format!("+{version}"), "--print", "sysroot"])
+        .output()?;
+    let sysroot = String::from_utf8(sysroot.stdout)?;
+    let toolchains = OwnToolchains {
+        folder: world.path().join("toolchains"),
+        archives: &[],
+    };
+    fs::create_dir(&toolchains.folder)?;
+    symlink(sysroot.trim(), toolchains.folder.join(version))?;
+    let marks = world.path().join("marks");
+    let rustups = world.path().join("home/.cargo/bin");
+    fs::create_dir_all(&rustups)?;
+    for name in ["cargo", "rustc", "rustup"] {
+        let program = rustups.join(name);
+        let marking =
+            format!("#!/bin/sh\necho {name} >> '{}'\nexit 1\n", marks.display());
+        fs::write(&program, marking)?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    }
+    let mut env = Env::current();
+    let path = env.0.remove(OsStr::new("PATH")).unwrap_or_default();
+    let path = env::join_paths([rustups].into_iter().chain(env::split_paths(&path)))?;
+    env.0.insert("PATH".into(), path);
+    env.0
+        .insert("HOME".into(), world.path().join("home").into());
+    env.0.insert("CO_CLIPPY".into(), TESTED.into());
+    let compiler = OwnCompiler {
+        env,
+        program: env!("CARGO_BIN_EXE_co").into(),
+        toolchains: Some(toolchains),
+        ..compiler(world.path(), &[])?
+    };
+    let at = (Place::Main, Pace::AtLeisure);
+    let index = compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
+    assert_eq!(index.commit(), &commit);
+    assert!(!marks.exists(), "{}", fs::read_to_string(&marks)?);
     Ok(())
 }
 

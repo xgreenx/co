@@ -98,6 +98,7 @@ mod taking;
 mod task;
 mod ten_rows;
 mod tokens;
+mod toolchain;
 mod trial;
 mod triggers;
 mod unlisted;
