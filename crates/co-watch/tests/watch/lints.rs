@@ -2,7 +2,10 @@
 //! folder of its own.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     mem,
     path::PathBuf,
@@ -1516,6 +1519,8 @@ fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once(
     let own = "mode = \"told\"\nquestion = \"Whose is it?\"\n";
     let mut case = Case::new();
     mode(&mut case, &format!("[lint.free-function]\n{own}"));
+    case.write("a.ts", "export const lamp = '#123ABC';\n");
+    case.write("b.ts", "export const ink = '#123ABC';\n");
     let head = case.opens("pub fn next(row: &Row) {}\n");
     assert_eq!(case.pass_here().0, [], "its build may find more");
     case.built(&head, &[NEXT]);
@@ -1531,6 +1536,10 @@ fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once(
     }
     assert_eq!(case.stops_change(&head, &UnreadFiles::default()), None);
     assert_eq!(case.pass_here().0, [], "the same commit");
+    let kept = serde_json::to_string(&case.told).expect("the marks");
+    let read: BTreeMap<String, Sha> =
+        serde_json::from_str(&kept).expect("an earlier version reads them");
+    assert_eq!(read.len(), 1, "{kept}");
 
     let ask = own.replace("told", "ask");
     mode(&mut case, &format!("[lint.free-function]\n{ask}"));
@@ -1543,8 +1552,6 @@ fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once(
     );
 
     mode(&mut case, "[lint.free-function]\nmode = \"refuse\"\n");
-    case.write("a.ts", "export const lamp = '#123ABC';\n");
-    case.write("b.ts", "export const ink = '#123ABC';\n");
     let both = case.opens("pub fn next(row: &Row, at: u8) {}\n");
     case.built(&both, &[NEXT]);
     let (sent, _) = case.pass_here();
@@ -1555,19 +1562,20 @@ fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once(
     let beside = tell.text.find("is '#123ABC', and so is").expect("the rest");
     assert!(refused < beside, "{}", tell.text);
 
-    let late = case.opens("pub fn next(row: &Row, on: u8) {}\n");
-    case.never_builds(&late);
-    let (sent, _) = case.pass_here();
-    assert!(matches!(sent.as_slice(), [tell] if tell.notice), "{sent:?}");
-    let base = Case::index(&case.base, &[]);
-    case.shelf().keep(&base, None).expect("kept");
-    case.built(&late, &[NEXT]);
-    let (sent, _) = case.pass_here();
     let refuses = |tell: &Tell| !tell.notice && tell.text.contains(NEXT.says);
-    assert!(
-        matches!(sent.as_slice(), [tell] if refuses(tell)),
-        "a later look refuses: {sent:?}"
-    );
+    let later: [(&str, &[Found]); 2] = [("on", &[]), ("or", &[NEXT])];
+    for (name, finds) in later {
+        let late = case.opens(&format!("pub fn next(row: &Row, {name}: u8) {{}}\n"));
+        case.never_builds(&late);
+        let (sent, _) = case.pass_here();
+        assert!(matches!(sent.as_slice(), [tell] if tell.notice), "{sent:?}");
+        let base = Case::index(&case.base, &[]);
+        case.shelf().keep(&base, None).expect("kept");
+        case.built(&late, finds);
+        let (sent, _) = case.pass_here();
+        assert_eq!(sent.len(), finds.len(), "a later look: {sent:?}");
+        assert!(sent.iter().all(refuses), "{sent:?}");
+    }
 
     mode(&mut case, &format!("[lint.free-function]\n{own}"));
     let shown = case.push(NEXT.file, "pub fn next(row: &Row, to: u8) {}\n");

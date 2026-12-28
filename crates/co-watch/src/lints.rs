@@ -583,15 +583,18 @@ pub struct Lints<G> {
     pub again: bool,
 }
 
-/// The last commit of each open request and change of which its author heard from the lints, by its name.
+/// The last commit of each open request and change of which its author heard all that the lints refuse, by its name. By
+/// `found in` and the name of a change, the one of which they heard what the lints found and did not refuse.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LintsTold {
-    /// All that they refuse.
-    #[serde(flatten)]
-    pub refused: BTreeMap<String, Sha>,
-    /// What they found in a change of which they refused nothing then: a later look may still refuse.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub found: BTreeMap<String, Sha>,
+pub struct LintsTold(pub BTreeMap<String, Sha>);
+
+impl LintsTold {
+    const FOUND: &str = "found in ";
+
+    /// The key for what was found in the change `link`, beside its own: a later look may still refuse.
+    fn found(link: &str) -> String {
+        format!("{}{link}", Self::FOUND)
+    }
 }
 
 impl<G: GitHub> Lints<G> {
@@ -599,7 +602,7 @@ impl<G: GitHub> Lints<G> {
     /// message always goes first, and a try that failed is made again at the next pass.
     fn turn_back(&self, ready: &[UnderReview], told: &LintsTold) {
         for UnderReview { name, head, .. } in ready {
-            let is_told = told.refused.get(&name.to_string()) == Some(head);
+            let is_told = told.0.get(&name.to_string()) == Some(head);
             let stop = self
                 .looks
                 .stops(&name.change(), head, &UnreadFiles::default());
@@ -825,12 +828,11 @@ impl<G: GitHub> Lints<G> {
             .iter()
             .map(|request| request.name.to_string())
             .collect();
-        for told in [&mut told.refused, &mut told.found] {
-            told.retain(|link, _| {
-                let of_unknown = |name: ReviewName| unknown.contains(name.repo());
-                links.contains(link) || link.parse().is_ok_and(of_unknown)
-            });
-        }
+        told.0.retain(|key, _| {
+            let link = key.strip_prefix(LintsTold::FOUND).unwrap_or(key);
+            let of_unknown = |name: ReviewName| unknown.contains(name.repo());
+            links.iter().any(|one| one == link) || link.parse().is_ok_and(of_unknown)
+        });
         self.turn_back(&ready, told);
         let due = self.due(due, now);
         if due.is_empty() {
@@ -867,39 +869,36 @@ impl<G: GitHub> Lints<G> {
             };
             let link = request.name.to_string();
             let stop = linted.stops(&rules, &UnreadFiles::default());
-            let is_told =
-                |told: &BTreeMap<String, Sha>| told.get(&link) == Some(&request.head);
+            let is_told = |key: &str| told.0.get(key) == Some(&request.head);
             // One message says all of a commit, so it waits for the first build.
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
-            let is_new = !request.draft && is_whole && !is_told(&told.refused);
+            let is_new = !request.draft && is_whole && !is_told(&link);
             // One that nobody can be told of stays ready, and its merge waits.
             if is_new && let Some(author) = authors.get(&request.name.change()) {
                 let author = &author.session;
-                let (tell, told) = match stop {
+                let found = LintsTold::found(&link);
+                let (tell, key) = match stop {
                     Some(Gap::Author(why)) => {
-                        let mut text = Self::refused(&request.name, &request.head, &why);
-                        if pr.is_none()
-                            && let Some(asked) = linted.asked(&rules)
-                        {
-                            text.push_str(&format!("They also ask:\n{asked}"));
-                        }
-                        let tell = Tell::ask(author.clone(), text, Wake::Now);
-                        (Some(tell), &mut told.refused)
+                        let beside = linted.asked(&rules).filter(|_| pr.is_none());
+                        let beside =
+                            beside.map(|asked| format!("They also ask:\n{asked}"));
+                        let text = Self::refused(&request.name, &request.head, &why)
+                            + &beside.unwrap_or_default();
+                        (Some(Tell::ask(author.clone(), text, Wake::Now)), link)
                     }
-                    _ if is_told(&told.found) => (None, &mut told.found),
+                    _ if is_told(&found) => (None, found),
                     _ => {
                         let head = Head {
                             name: request.name.clone(),
                             sha: request.head.clone(),
                         };
-                        let tell = Self::found(&head, &linted, &rules, author);
-                        (tell, &mut told.found)
+                        (Self::found(&head, &linted, &rules, author), found)
                     }
                 };
                 if let Some(tell) = tell {
                     tells.push(tell);
-                    told.insert(link, request.head.clone());
+                    told.0.insert(key, request.head.clone());
                 }
             }
             let said = Said {
