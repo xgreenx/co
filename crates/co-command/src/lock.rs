@@ -101,6 +101,12 @@ pub struct Variable(String);
 #[error("`{0}` names no variable: capital letters, digits and `_` alone, a letter first")]
 pub struct NoVariable(String);
 
+impl fmt::Display for Variable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl TryFrom<String> for Variable {
     type Error = NoVariable;
 
@@ -582,6 +588,35 @@ impl Lock {
     /// Whether no locked command writes to `path`, in `home`, or below it.
     pub fn keeps(&self, path: &Path, home: &Path) -> bool {
         self.kept.iter().any(|kept| kept.holds(path, home))
+    }
+
+    /// The closed place that `folder`, by its path without links, lies in or holds; none where it is clear of all. It goes
+    /// through the names in the folder and follows no link: where one leads is closed by its own path.
+    pub fn closes(&self, folder: &Path, home: &Path) -> io::Result<Option<&LockedPath>> {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let whole = lower(folder);
+        let holds = |place: &&LockedPath| {
+            // What is not there yet may come.
+            place.holds(folder, home) || lower(&place.split(home).0).starts_with(&whole)
+        };
+        if let Some(place) = self.places.iter().find(holds) {
+            return Ok(Some(place));
+        }
+        let mut folders = vec![folder.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).of(&folder)? {
+                let entry = entry.of(&folder)?;
+                let path = entry.path();
+                if let Some(place) = self.places.iter().find(|one| one.holds(&path, home))
+                {
+                    return Ok(Some(place));
+                }
+                if entry.file_type().of(&path)?.is_dir() {
+                    folders.push(path);
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.

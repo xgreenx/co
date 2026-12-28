@@ -38,6 +38,9 @@ pub struct MainRow {
     /// How many of its pull requests are ready at most, before no further one is opened.
     #[serde(default = "MainRow::most_ready")]
     pub most_ready: usize,
+    /// How many of its drafts are open at most beside those, before a further change goes into one of them.
+    #[serde(default = "MainRow::most_drafts")]
+    pub most_drafts: usize,
     /// How many points the rows of one request have together at most, where several finished changes go into it.
     #[serde(default = "MainRow::most_points")]
     pub most_points: u32,
@@ -89,6 +92,11 @@ impl MainRow {
     /// Where a row names no number, and for a repository without a row.
     pub const fn most_ready() -> usize {
         5
+    }
+
+    /// Where a row names no number of drafts, and for a repository without a row.
+    pub const fn most_drafts() -> usize {
+        3
     }
 
     /// Where a row names no number of points, and for a repository without a row.

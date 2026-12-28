@@ -14,12 +14,12 @@ use co_core::{
     PrState,
     PullRequestRef,
     Verdict,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
     },
     pr,
     tasks::{
@@ -356,7 +356,7 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
 #[test]
 fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
     let desk = Desk::open()?;
-    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
     for act in [merge(MergeMethod::Squash, true)?, approval()?] {
         let why = desk.stopped(&own, &act)?;
         assert!(why.contains("nobody approve their own"), "{why}");
@@ -526,7 +526,7 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     desk.ready(&github, &read)?;
     assert_eq!(co.merge_of(&github, &pr, false)?, merge(how, false)?);
     assert_eq!(co.approval_of(&github, &pr)?, approval()?);
-    let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
+    let own = with(|ci, _, _| ci.opener = Login::from(OWNER_LOGIN))?;
     assert!(matches!(
         co.merge_of(&own, &pr, true)?,
         Act::Merge {

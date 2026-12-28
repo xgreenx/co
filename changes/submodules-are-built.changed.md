@@ -1,0 +1,1 @@
+- **The index of a repository with submodules is built with them.** `co` fetches the commit that each submodule names, signed in as nobody, from `https://github.com/<owner>/<name>` alone. A request from outside gets only those that a build of the main branch used. A build that fails says which submodule it lacked.

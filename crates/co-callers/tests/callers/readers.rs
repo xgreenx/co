@@ -14,7 +14,9 @@ use co_callers::{
     Compiler,
     Index,
     NoPart,
+    Opened,
     Readers,
+    STOP,
     Whose,
 };
 use co_core::{
@@ -146,6 +148,8 @@ impl Station {
             compiler: Compiler::SERVES,
             typescript,
             whose: Whose::Ours,
+            submodules: &[],
+            opened: Opened::default(),
         };
         with(Readers::of(build, self.kept.path()))
     }
@@ -259,6 +263,24 @@ fn rust_that_does_not_compile_leaves_the_scripts() -> Outcome {
         index.contains("The Rust was not read: error[E0425]"),
         "{index}"
     );
+    Ok(())
+}
+
+/// Break: keep the scripts alone for a commit whose Rust a stop cut off.
+#[test]
+fn a_part_that_a_stop_cut_off_leaves_no_index() -> Outcome {
+    let station = Station::of_two()?;
+    let place = Place::that_writes(TOLD)?;
+    station
+        .code
+        .path()
+        .put("src/main.rs", "fn main() {\n    arrive();\n}\n")?;
+    let commit = station.commit()?;
+    let stop = station.kept.path().canonicalize()?.with_extension(STOP);
+    fs::write(&stop, "")?;
+    let refused = station.read(&commit, place.path());
+    fs::remove_file(&stop)?;
+    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
     Ok(())
 }
 

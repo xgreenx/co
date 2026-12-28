@@ -31,15 +31,16 @@ use co_core::{
     Doer,
     Repo,
     Sha,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     Program,
     clock::StoppedAt,
     github::{
         Answer,
+        OWNER_LOGIN,
         ScriptedGh,
     },
+    settings::without,
 };
 use co_github::{
     Act,
@@ -179,7 +180,7 @@ fn before(by: &str) -> Before {
 fn before_a_draft() -> Before {
     Before {
         draft: true,
-        ..before(&OWNER_LOGIN)
+        ..before(OWNER_LOGIN)
     }
 }
 
@@ -272,7 +273,7 @@ fn by_company(head: &str) -> String {
 /// Break: merge whatever the pull request ends at, without `sha`.
 #[test]
 fn the_owners_account_merges_at_the_head_that_was_named() {
-    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
     let script =
         ScriptedGh::new(&[open(), open(), passed(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
@@ -280,7 +281,7 @@ fn the_owners_account_merges_at_the_head_that_was_named() {
     let before = doers.before(&merge(), &owner, false).expect("it can start");
     assert_eq!(
         (before.by.as_deref(), before.base.as_deref()),
-        (Some(&*OWNER_LOGIN), Some("main"))
+        (Some(OWNER_LOGIN), Some("main"))
     );
     let done = Seen::Done {
         link: Some(PR.into()),
@@ -337,12 +338,12 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
         };
         let mut answers = vec![open(), passed(), opened(login, kind)];
         answers.extend(body.map(squash_text));
-        answers.extend([Answer::ok("{}"), pull(HEAD, "main", Some(&OWNER_LOGIN))]);
+        answers.extend([Answer::ok("{}"), pull(HEAD, "main", Some(OWNER_LOGIN))]);
         let script = ScriptedGh::new(&answers);
         let company = Company::new(script.gh());
         let seen = company
             .doers()
-            .start(&act, &doer("owner"), &before(&OWNER_LOGIN));
+            .start(&act, &doer("owner"), &before(OWNER_LOGIN));
         assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
         script.body(answers.len() - 1)
     };
@@ -384,7 +385,7 @@ fn a_squash_whose_text_cant_be_read_isnt_sent() {
     let company = Company::new(script.gh());
     let seen = company
         .doers()
-        .start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+        .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
     assert!(!matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(script.writes(), 0);
 }
@@ -419,18 +420,18 @@ fn a_merge_that_nobody_pressed_needs_each_required_check() {
             false,
         ),
     ] {
-        let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+        let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
         let script = ScriptedGh::new(&[open(), answer, open(), Answer::ok("{}"), merged]);
         let company = Company::new(script.gh());
-        let seen = company.doers().start(&act, &owner, &before(&OWNER_LOGIN));
+        let seen = company.doers().start(&act, &owner, &before(OWNER_LOGIN));
         assert_eq!(matches!(seen, Seen::Done { .. }), goes, "{why}: {seen:?}");
         assert_eq!(script.writes(), usize::from(goes), "{why}");
     }
     let pressed = Before {
         pressed: true,
-        ..before(&OWNER_LOGIN)
+        ..before(OWNER_LOGIN)
     };
-    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
     let script = ScriptedGh::new(&[open(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let seen = company.doers().start(&act, &owner, &pressed);
@@ -476,7 +477,7 @@ fn a_merge_that_a_rule_holds_back_doesnt_start() {
         );
         let seen = company
             .doers()
-            .start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{state}: {seen:?}");
         assert_eq!(script.writes(), 0);
     }
@@ -496,7 +497,7 @@ fn the_owners_press_asks_github_past_a_rule() {
     let (act, owner) = (merge(), doer("owner"));
     for state in ["blocked", "behind"] {
         let held = || mergeable(state);
-        let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+        let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
         let script = ScriptedGh::new(&[held(), held(), held(), Answer::ok("{}"), merged]);
         let company = Company::new(script.gh());
         let before = company
@@ -570,10 +571,10 @@ fn the_owners_press_waits_for_what_can_pass() {
     }
     let pressed = Before {
         pressed: true,
-        ..before(&OWNER_LOGIN)
+        ..before(OWNER_LOGIN)
     };
     let other = pull(&"b".repeat(40), "main", None);
-    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
     for (why, answer) in [
         ("it merges", open()),
         ("another commit", other),
@@ -676,7 +677,7 @@ fn the_owners_press_waits_for_the_end_of_a_rate_limit() {
 /// Break: refuse a draft, and the owner's press on one does nothing; or merge it as it stands, which GitHub refuses.
 #[test]
 fn a_draft_is_marked_ready_and_then_merged() {
-    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
     let ok = || Answer::ok("{}");
     let script = ScriptedGh::new(&[
         draft(),
@@ -905,7 +906,7 @@ fn what_github_refuses_is_not_done() {
     let company = Company::new(script.gh());
     let seen = company
         .doers()
-        .start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+        .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
     let Seen::NotDone { why } = seen else {
         panic!("{seen:?}")
     };
@@ -920,13 +921,13 @@ fn an_approval_is_sent_for_the_commit_that_was_read_and_merges_nothing() {
         Answer::ok("[]"),
         Answer::ok("{}"),
         open(),
-        approved(41, HEAD, &OWNER_LOGIN),
+        approved(41, HEAD, OWNER_LOGIN),
     ];
     let script = ScriptedGh::new(&answers);
     let company = Company::new(script.gh());
     let seen = company
         .doers()
-        .start(&approve(), &doer("owner"), &before(&OWNER_LOGIN));
+        .start(&approve(), &doer("owner"), &before(OWNER_LOGIN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(script.writes(), 1);
     let sent = script.calls()[2].join(" ");
@@ -945,13 +946,13 @@ fn an_approval_the_owner_pressed_is_his_own() {
         Answer::ok("[]"),
         Answer::ok("{}"),
         open(),
-        approved(41, HEAD, &OWNER_LOGIN),
+        approved(41, HEAD, OWNER_LOGIN),
     ];
     let script = ScriptedGh::new(&answers);
     let company = Company::new(script.gh());
     let pressed = Before {
         pressed: true,
-        ..before(&OWNER_LOGIN)
+        ..before(OWNER_LOGIN)
     };
     let seen = company.doers().start(&approve(), &doer("owner"), &pressed);
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
@@ -967,8 +968,8 @@ fn only_the_approval_that_the_company_gave_is_taken_back() {
     // The owner pressed Approve himself meanwhile.
     let both = format!(
         "[{},{}]",
-        review(41, HEAD, &OWNER_LOGIN, ""),
-        review(42, HEAD, &OWNER_LOGIN, &by_company(HEAD))
+        review(41, HEAD, OWNER_LOGIN, ""),
+        review(42, HEAD, OWNER_LOGIN, &by_company(HEAD))
     );
     let script = ScriptedGh::new(&[Answer::ok(both), Answer::ok("{}")]);
     let company = Company::new(script.gh());
@@ -979,9 +980,9 @@ fn only_the_approval_that_the_company_gave_is_taken_back() {
     let call = "api -X PUT repos/acme/site/pulls/12/reviews/42/dismissals --input -";
     assert_eq!(script.calls()[1].join(" "), call);
     for other in [
-        approved(41, HEAD, &OWNER_LOGIN),
+        approved(41, HEAD, OWNER_LOGIN),
         signed(41, HEAD, "bea", &by_company(HEAD)),
-        signed(41, OTHER, &OWNER_LOGIN, &by_company(OTHER)),
+        signed(41, OTHER, OWNER_LOGIN, &by_company(OTHER)),
     ] {
         let script = ScriptedGh::new(&[other]);
         let company = Company::new(script.gh());
@@ -996,7 +997,7 @@ fn only_the_approval_that_the_company_gave_is_taken_back() {
 fn an_approval_github_keeps_is_told() {
     let refused = Answer::failed("gh: Not Found (HTTP 404)");
     let script =
-        ScriptedGh::new(&[signed(41, HEAD, &OWNER_LOGIN, &by_company(HEAD)), refused]);
+        ScriptedGh::new(&[signed(41, HEAD, OWNER_LOGIN, &by_company(HEAD)), refused]);
     let company = Company::new(script.gh());
     assert!(company.doers().withdraw(&approve()).is_err());
 }
@@ -1006,7 +1007,7 @@ fn an_approval_github_keeps_is_told() {
 #[test]
 fn an_approval_that_a_dead_run_left_is_taken_back() {
     let pr = PR.parse().expect("a pull request");
-    let left = |head: &str| signed(41, head, &OWNER_LOGIN, &by_company(head));
+    let left = |head: &str| signed(41, head, OWNER_LOGIN, &by_company(head));
 
     let script = ScriptedGh::new(&[Answer::failed("asked")]);
     let company = Company::new(script.gh());
@@ -1050,12 +1051,12 @@ fn an_approval_that_a_dead_run_left_is_taken_back() {
         false,
     );
     for other in [
-        approved(41, HEAD, &OWNER_LOGIN),
+        approved(41, HEAD, OWNER_LOGIN),
         signed(41, HEAD, "bea", &by_company(HEAD)),
         signed(
             41,
             HEAD,
-            &OWNER_LOGIN,
+            OWNER_LOGIN,
             &format!("{} And I.", by_company(HEAD)),
         ),
     ] {
@@ -1082,7 +1083,7 @@ fn one_run_reserves_a_pull_request_and_still_starts_its_acts() {
     let pr = PR.parse().expect("a pull request");
     let held = doers.reserve(&pr).expect("it is free");
     assert!(doers.reserve(&pr).is_err());
-    let seen = doers.start(&approve(), &doer("owner"), &before(&OWNER_LOGIN));
+    let seen = doers.start(&approve(), &doer("owner"), &before(OWNER_LOGIN));
     assert!(
         !matches!(&seen, Seen::NotDone { why } if why.contains("runs")),
         "{seen:?}"
@@ -1142,7 +1143,7 @@ fn a_merge_into_another_branch_than_the_one_read_never_starts() {
     let script = ScriptedGh::new(&[pull(HEAD, "release", None)]);
     let before = Before {
         base: Some("release".into()),
-        ..before(&OWNER_LOGIN)
+        ..before(OWNER_LOGIN)
     };
     let seen = Company::new(script.gh())
         .doers()
@@ -1159,7 +1160,7 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
         let company = Company::new(script.gh());
         let seen = company
             .doers()
-            .start(&merge(), &doer("owner"), &before(&OWNER_LOGIN));
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN));
         assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
         assert_eq!(script.writes(), 0);
     }
@@ -1168,7 +1169,7 @@ fn nothing_starts_once_the_base_or_the_head_has_changed() {
 /// Break: start without the lock, and a member's merge and the button's run at once.
 #[test]
 fn a_page_has_one_start_at_a_time() {
-    let merged = pull(HEAD, "main", Some(&OWNER_LOGIN));
+    let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
     let script = ScriptedGh::new(&[open(), passed(), open(), Answer::ok("{}"), merged]);
     let company = Company::new(script.gh());
     let locks = company.home.path().join("locks");
@@ -1179,7 +1180,7 @@ fn a_page_has_one_start_at_a_time() {
     let start = || {
         company
             .doers()
-            .start(&merge(), &doer("owner"), &before(&OWNER_LOGIN))
+            .start(&merge(), &doer("owner"), &before(OWNER_LOGIN))
     };
     let seen = start();
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
@@ -1274,4 +1275,32 @@ fn an_act_of_two_steps_has_no_single_start() {
     };
     let refused = company.doers().before(&act, &doer("owner"), false);
     assert!(matches!(refused, Err(ActError::NoStart)), "{refused:?}");
+}
+
+/// An act on the owner's account is refused before it is stored, in one line that names the missing setting. Break: start
+/// it for nobody, and no rule for the owner's account holds it.
+#[test]
+fn without_the_owner_s_login_nothing_is_done_from_their_account() {
+    without(
+        "login = \"ada\"\n",
+        "doers::the_child_without_the_owner_s_login",
+    );
+}
+
+/// The child that the case above runs with settings without the owner's login.
+#[test]
+#[ignore = "the child that a company without the owner's login runs"]
+fn the_child_without_the_owner_s_login() {
+    let script = ScriptedGh::new(&[]);
+    let company = Company::new(script.gh());
+    let refused = company
+        .doers()
+        .before(&merge(), &doer("owner"), true)
+        .expect_err("no account");
+    assert!(
+        refused
+            .to_string()
+            .contains("under `[owner]` in build/company.toml"),
+        "{refused}"
+    );
 }

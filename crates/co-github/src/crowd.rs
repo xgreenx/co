@@ -95,6 +95,15 @@ impl Change<'_> {
         other.files.iter().filter(own).map(String::as_str).collect()
     }
 
+    /// Whether at least half of the files of the smaller of the two are files of the other too. One file alone counts only
+    /// between two small ones: many changes share a file that wires the program up.
+    pub fn overlaps(&self, other: &OpenPull) -> bool {
+        let (own, others) = (self.files.len(), other.files.len());
+        let shared = self.shares(other).len();
+        let counts = shared > 1 || shared == 1 && own.max(others) <= 2;
+        counts && 2 * shared >= own.min(others)
+    }
+
     /// How many of its folders `other` changes files in.
     fn folders(&self, other: &OpenPull) -> usize {
         let of = |files: &[String]| -> BTreeSet<String> {
@@ -152,6 +161,8 @@ pub struct Few {
     pub base: String,
     /// How many of them are ready at most.
     pub most: usize,
+    /// How many drafts there are at most beside them.
+    pub most_drafts: usize,
     /// How many points the rows of one of them have together at most, where several changes go into it.
     pub most_points: u32,
 }
@@ -165,6 +176,7 @@ impl Few {
         Few {
             base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
+            most_drafts: row.map_or(MainRow::most_drafts(), |row| row.most_drafts),
             most_points: row.map_or(MainRow::most_points(), |row| row.most_points),
         }
     }
