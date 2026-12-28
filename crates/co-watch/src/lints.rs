@@ -642,15 +642,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
             let is_new = !request.draft && is_whole && !is_told;
-            if let Some(Gap::Author(why)) = stop.filter(|_| is_new) {
+            // One that nobody can be told of stays ready, and its merge waits.
+            if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
+                && let Some(author) = authors.get(&request.pr)
+            {
                 let text = format!(
                     "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
                     request.head
                 );
-                let author = authors.get(&request.pr);
-                tells.extend(
-                    author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
-                );
+                tells.push(Tell::ask(author.clone(), text, Wake::Now));
                 told.0.insert(link, request.head.clone());
             }
             let said = Said {
