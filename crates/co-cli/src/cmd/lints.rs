@@ -3,6 +3,7 @@
 
 use std::{
     env,
+    fmt,
     io::{
         self,
         Write,
@@ -19,12 +20,17 @@ use std::{
 use clap::Args;
 use co_callers::Shelf;
 use co_core::{
+    ChangeName,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
     System,
     UnreadFiles,
-    daemon::ask,
+    daemon::{
+        Route,
+        ask,
+    },
 };
 use co_github::{
     GitHub,
@@ -38,6 +44,10 @@ use co_lints::{
     Program,
     Reader,
     Sides,
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
 };
 use co_watch::{
     guests::{
@@ -54,6 +64,7 @@ use co_watch::{
     },
     turns::{
         Head,
+        MergeTurnRoute,
         TurnRoute,
         Wait,
     },
@@ -63,15 +74,27 @@ pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
-    Checked,
-    Command,
     Company,
-    Context,
-    QueueCheck,
+    cmd::msg::ANSWER,
 };
 
 /// How long the daemon may take: it may have to fetch the repository first.
 const JUDGED: Duration = Duration::from_secs(60);
+
+/// When the build comes that a head waits for, as the daemon tells it; none where it waits for no build.
+pub(crate) struct BuildTurn(Result<Option<Wait>, Refusal>);
+
+impl fmt::Display for BuildTurn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(Some(wait)) => wait.fmt(f),
+            Ok(None) => f.write_str(
+                "its build has just ended, or the daemon has not read this commit yet",
+            ),
+            Err(why) => write!(f, "how long its build takes is not known: {why}"),
+        }
+    }
+}
 
 /// What a change says without the lint of its guards, which no merge or approve waits for.
 trait WithoutGuards {
@@ -98,7 +121,7 @@ impl Company<'_> {
     ) -> Result<Option<Linted>, Refusal> {
         let asked = LintAsk::of(pr).map(|change| self.linted_at(&change));
         let linted = asked.transpose()?;
-        Ok(linted.filter(|linted| linted.outside || !pr.author.opened_by_us()))
+        Ok(linted.filter(|linted| !linted.origin.is_ours() || !pr.author.opened_by_us()))
     }
 
     /// What the lints say of `pr`; none where its base was not read. The tests of its contracts run here for a request of ours
@@ -108,7 +131,7 @@ impl Company<'_> {
             return Ok(None);
         };
         let mut linted = self.linted_at(&change)?;
-        if linted.outside || !pr.author.opened_by_us() {
+        if !linted.origin.is_ours() || !pr.author.opened_by_us() {
             return Ok(Some(linted));
         }
         let folder = env::current_dir()
@@ -167,32 +190,64 @@ impl Company<'_> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `pr` that the tool keeps from a lint which refuses, and the commit that a pass of them holds at alone: its
-    /// last where it is from outside, none where it is ours.
+    /// The files of `change` that the tool keeps from a lint which refuses, and the commit that a pass of them holds at alone:
+    /// its last where it is from outside, none where it is ours. `store` tells what stands behind a number; one that no task
+    /// gave has none.
     pub(crate) fn unread_by_tool(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
+        store: &ReadStore,
     ) -> Result<(UnreadFiles, Option<Sha>), Refusal> {
-        let folder = Path::new(".");
-        let request = self
-            .github()?
-            .pull_request(Some(&pr.to_string()), None, folder)?;
-        let Some(change) = LintAsk::of(&request) else {
+        let of_request = |pr: &PullRequestRef| -> Result<Option<LintAsk>, Refusal> {
+            let folder = Path::new(".");
+            let github = self.github()?;
+            let request = github.pull_request(Some(&pr.to_string()), None, folder)?;
+            Ok(LintAsk::of(&request))
+        };
+        let ask = match change.pull_request() {
+            Some(pr) => of_request(pr)?,
+            None => {
+                let (tasks, subject) = (store.tasks()?, change.subject());
+                let task = tasks.task_of(&subject);
+                match task.and_then(|task| task.link_of(&subject)) {
+                    Some(pr) => of_request(&pr)?,
+                    None => task
+                        .and_then(|task| task.unshown(&subject))
+                        .map(LintAsk::of_change),
+                }
+            }
+        };
+        let Some(change) = ask else {
             return Ok((UnreadFiles::default(), None));
         };
         let linted = self.linted_at(&change)?;
         let unread = linted.unread_by_tool(&self.lint_rules()?);
-        Ok((unread, linted.outside.then_some(change.head)))
+        Ok((unread, (!linted.origin.is_ours()).then_some(change.head)))
     }
 
-    /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from
-    /// now on; none where it waits for no build.
-    pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
+    /// When the build of the index of `pr`'s head comes, for its author: before what nobody waits for from now on.
+    pub(crate) fn turn(&self, pr: &PullRequest) -> BuildTurn {
         let head = Head {
-            pr: pr.reference.clone(),
+            name: pr.reference.clone().into(),
             sha: pr.head_sha.clone(),
         };
-        Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)
+        self.turn_by::<TurnRoute>(&head, JUDGED)
+    }
+
+    /// When the build of the index of `head` comes, which a merge by hand waits for: before all others from now on.
+    pub(crate) fn merge_turn(&self, head: &Head) -> BuildTurn {
+        self.turn_by::<MergeTurnRoute>(head, ANSWER)
+    }
+
+    fn turn_by<R: Route<Ask = Head, Answer = Option<Wait>>>(
+        &self,
+        head: &Head,
+        deadline: Duration,
+    ) -> BuildTurn {
+        BuildTurn(
+            self.daemon()
+                .and_then(|daemon| Ok(ask::<R>(daemon, head, deadline)?)),
+        )
     }
 
     /// What each lint does here.
@@ -255,34 +310,13 @@ impl FreeFunctionsArgs {
 
     /// Answers as a process that reads nothing but its standard input; 1 with `co: <why>` where that does not read.
     pub(crate) fn alone(&self) -> ExitCode {
-        match self.answer(io::stdout()) {
+        match Sides::answer(io::stdin().lock(), io::stdout()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(refusal) => {
+            Err(why) => {
                 // Standard error may be closed; the exit code still tells.
-                writeln!(io::stderr(), "co: {refusal}").ok();
+                writeln!(io::stderr(), "co: co {}: {why}", Self::NAME).ok();
                 ExitCode::FAILURE
             }
         }
-    }
-
-    fn answer(&self, out: impl Write) -> Result<(), Refusal> {
-        Sides::answer(io::stdin().lock(), out)
-            .map_err(|e| Refusal::new(format!("co {}: {e}", Self::NAME)))
-    }
-}
-
-impl Command for FreeFunctionsArgs {
-    /// It reads its standard input alone, so it never waits on a queue.
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Read
-    }
-
-    fn run(
-        self,
-        ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
-    ) -> Result<ExitCode, Refusal> {
-        self.answer(&mut ctx.out)?;
-        Ok(ExitCode::SUCCESS)
     }
 }

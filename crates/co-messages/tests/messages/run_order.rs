@@ -106,6 +106,7 @@ impl Origin {
                 address: format!("file://{}/", self.suite.root().display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
             forks: Arc::default(),
         }
@@ -120,6 +121,7 @@ fn nowhere() -> Mirrors {
             address: "file:///no-origin/".to_owned(),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     }

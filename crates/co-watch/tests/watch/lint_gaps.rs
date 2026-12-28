@@ -7,12 +7,14 @@ use co_core::{
     LintsPassed,
     Sha,
     StaffLimits,
+    UnreadFiles,
 };
 use co_fixtures::tasks::{
     URL,
     pull,
     session,
 };
+use co_lints::Gap;
 use co_store::settings::{
     Settings,
     SettingsSet,
@@ -162,6 +164,41 @@ fn the_team_lead_hears_again_of_a_file_that_passed_at_one_commit() {
     case.never_builds(&next);
     case.pass(&next);
     assert_eq!(hears(&case).iter().sum::<usize>(), 1, "once more");
+}
+
+/// Breaks: pass over a change that no pull request shows; name no command that takes its number; keep it from its merge for
+/// a file that its team lead let pass; or let a find in that file through with it.
+#[test]
+fn the_team_lead_lets_a_file_of_a_change_pass() {
+    let mut case = Case::new();
+    let mut told = LintGapsTold::default();
+    let head = case.opens("pub fn next(row: &Row) {}\n");
+    case.never_builds(&head);
+    case.pass_here();
+    assert_eq!(case.gaps_told(&mut told), [], "it is tried once more");
+    let sent = case.gaps_told(&mut told);
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    assert_eq!(tell.address, "local_team-lead");
+    let command = "`co pr pass C-0001 --file";
+    assert!(tell.text.contains(command), "{}", tell.text);
+
+    let files = case.unread();
+    let none = UnreadFiles::default();
+    assert!(matches!(
+        case.stops_change(&head, &none),
+        Some(Gap::Tool(_))
+    ));
+    assert_eq!(case.stops_change(&head, &files), None);
+    let more = case.opens("pub fn next(row: Row) {}\n");
+    case.shelf()
+        .keep(&Case::index(&case.base, &[]), None)
+        .expect("kept");
+    case.built(&more, &[NEXT]);
+    case.pass_here();
+    let stop = case.stops_change(&more, &files);
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
 /// Breaks: take a build that fails at each try for one that is on its way, so that nobody hears why the request waits; or

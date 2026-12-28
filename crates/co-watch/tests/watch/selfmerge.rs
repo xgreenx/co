@@ -101,6 +101,7 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     offers::OfferNews,
+    openchanges::Here,
     prs::Hears as _,
     selfmerge::{
         Judged,
@@ -139,7 +140,7 @@ struct Rules {
 }
 
 /// Which requests are open is not known yet.
-struct Unknown;
+pub(crate) struct Unknown;
 
 impl Reviewed for Unknown {
     fn repositories(&self) -> BTreeSet<Repo> {
@@ -359,6 +360,7 @@ impl Desk {
                 state: tasks.suite().root().to_owned(),
                 build: Build::at(tasks.suite().root().join("build")),
                 reviewed: Arc::new(Unknown),
+                here: Here { places: Vec::new() },
                 writes: Mutex::default(),
             }),
             news: news.clone(),
@@ -627,6 +629,7 @@ fn a_complete_line_waits_the_time_its_company_gives_a_hold() {
                 follows: None,
                 offer: false,
                 wake: None,
+                about: None,
             }));
         }
         let complete = Complete {

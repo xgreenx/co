@@ -34,6 +34,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::{
+    at_rest::MovesRoute,
     company::Took,
     decided::WholeTask,
     design::Behind,
@@ -171,6 +172,7 @@ impl Command for TakeArgs {
                 mend,
             },
             points,
+            moves: ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?,
         };
         let took = co.take(&id, wanted)?;
         for gone in &took.gone {

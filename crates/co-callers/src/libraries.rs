@@ -396,7 +396,7 @@ impl<'s> Store<'s> {
                     Some(FOR_GOOD.iter().any(|sentence| said.contains(sentence)))
                 }
                 // It passed a bound of the fence, and would again.
-                Err(RunError::Failed { .. }) => Some(true),
+                Err(RunError::Failed { .. } | RunError::PastBound(_)) => Some(true),
                 Err(_) => Some(false),
             };
             match for_good {
@@ -421,8 +421,8 @@ pub(crate) struct Whole<'w> {
     store: Store<'w>,
     /// The commit itself in the folder without a name, and each library, by its folder with a slash behind it.
     mounts: BTreeMap<String, Mount>,
-    /// Why a library is not there, by its folder.
-    pub(crate) missing: BTreeMap<String, String>,
+    /// Why a library is not there, by its folder. None is asked for twice.
+    pub(crate) missing: BTreeMap<String, NoPart>,
     /// How many bytes of text were read.
     read: u64,
 }
@@ -478,14 +478,20 @@ impl<'w> Whole<'w> {
                 true => {
                     Err("it stands too deep in others, or is one of too many".to_owned())
                 }
-                false => self.store.mount(module, deep)?,
+                false => match self.store.mount(module, deep) {
+                    Err(why @ NoPart::NoNetwork(_)) => {
+                        self.missing.insert(folder, why);
+                        continue;
+                    }
+                    mounted => mounted?,
+                },
             };
             match mounted {
                 Ok(mounted) => {
                     self.mounts.insert(format!("{folder}/"), mounted);
                 }
                 Err(why) => {
-                    self.missing.insert(folder, why);
+                    self.missing.insert(folder, NoPart::InCommit(why));
                 }
             }
         }

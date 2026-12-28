@@ -846,6 +846,7 @@ impl Asker {
             kind: Kind::Ask,
             no_deadline: false,
             merge: None,
+            about: None,
         };
         let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
             .unwrap_or_else(|e| panic!("{e}"));
@@ -907,6 +908,7 @@ impl Asker {
                     kind: Kind::Ask,
                     no_deadline: false,
                     merge: None,
+                    about: None,
                 };
                 let answer = ask::<SendRoute>(&socket, &outgoing, DEADLINE)
                     .unwrap_or_else(|e| panic!("{e}"));

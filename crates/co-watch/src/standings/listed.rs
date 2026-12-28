@@ -18,7 +18,10 @@ use co_github::{
 };
 use jiff::Timestamp;
 
-use crate::callersindex::UnderReview;
+use crate::callersindex::{
+    ReviewBase,
+    UnderReview,
+};
 
 use super::{
     MovedRepos,
@@ -43,9 +46,9 @@ impl UnderReview {
     /// One that GitHub's list alone tells of, which does not say who opened it; none for one without a commit.
     fn listed(pull: OpenPull) -> Option<UnderReview> {
         Some(UnderReview {
-            pr: pull.pr,
+            name: pull.pr.into(),
             head: pull.commits.last()?.clone(),
-            base: pull.base,
+            base: ReviewBase::Branch(pull.base),
             ours: false,
             draft: pull.draft,
             pushed: None,
@@ -120,7 +123,7 @@ impl Listed {
                 Ok(pulls) => {
                     let mut open: Vec<UnderReview> =
                         pulls.into_iter().filter_map(UnderReview::listed).collect();
-                    open.sort_by(|one, other| one.pr.cmp(&other.pr));
+                    open.sort_by(|one, other| one.name.cmp(&other.name));
                     is_new |= open != of.open;
                     *of = OfRepo {
                         asked: Some(now),

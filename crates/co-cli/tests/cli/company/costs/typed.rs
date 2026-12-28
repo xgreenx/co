@@ -435,6 +435,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "init",
     "lock",
     "look fails",
+    "look again",
     "look later",
     "look take",
     "look waits",

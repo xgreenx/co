@@ -23,7 +23,13 @@ use std::{
     },
     process::Command,
     slice,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
     thread,
     time::{
         Duration,
@@ -204,12 +210,26 @@ impl Project {
 
     /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
-        let Err(refused) = self.compiled(bounds)? else {
+        self.refused_by(bounds, &System::default())
+    }
+
+    /// The same, where `runner` starts each command.
+    fn refused_by(&self, bounds: Bounds, runner: &dyn CommandRunner) -> Outcome<String> {
+        let commit = self.clone.path().commit_all("the project");
+        let Err(refused) = self.build_by(&commit, Whose::Others(bounds), runner)? else {
             return Err("it compiled".into());
         };
         let told = refused.to_string();
         assert!(refused.lies_in_commit(), "{told}");
         Ok(told)
+    }
+
+    /// What ended its build.
+    fn ended(&self, bounds: Bounds) -> Outcome<RunError> {
+        match self.compiled(bounds)? {
+            Err(CompileError::Theirs(ended)) => Ok(ended),
+            other => Err(format!("{:?}", other.map(drop)).into()),
+        }
     }
 
     /// That the process whose pid the project left in `name` is gone.
@@ -815,15 +835,36 @@ fn no_provider_of_credentials_starts() -> Outcome {
     Ok(())
 }
 
-/// Break: allow the fetch each address at port 443.
+/// Runs what the system runs, in a fence that lets a fetch out at this port in the place of 443, which another program of the
+/// machine may hold.
+struct At {
+    port: u16,
+    /// How many programs it let out there.
+    let_out: AtomicUsize,
+}
+
+impl CommandRunner for At {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        let https = "(remote tcp4 \"*:443\")";
+        let own = format!("(remote tcp4 \"*:{}\")", self.port);
+        if command.argv().iter().any(|word| word.contains(https)) {
+            self.let_out.fetch_add(1, Ordering::Relaxed);
+        }
+        let words = command.argv().iter().map(|word| word.replace(https, &own));
+        System::default().run(&command.clone().with_argv(words))
+    }
+}
+
+/// Break: allow the fetch each address at the port of https.
 #[test]
 fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
-    let listens = TcpListener::bind("0.0.0.0:443")?;
+    let listens = TcpListener::bind("0.0.0.0:0")?;
     listens.set_nonblocking(true)?;
+    let port = listens.local_addr()?.port();
     // macOS answers for its own name with an address of its network card.
     let own = String::from_utf8(Command::new("/bin/hostname").output()?.stdout)?;
     for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]", own.trim()] {
-        let from = format!("https://{host}/lent");
+        let from = format!("https://{host}:{port}/lent");
         let project = Project::of(&[
             (
                 "Cargo.toml",
@@ -838,8 +879,13 @@ fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
                 ),
             ),
         ])?;
-        let refused = project.refused(Bounds::default())?;
+        let at = At {
+            port,
+            let_out: AtomicUsize::new(0),
+        };
+        let refused = project.refused_by(Bounds::default(), &at)?;
         assert!(refused.contains("is not to be had"), "{host}: {refused}");
+        assert!(at.let_out.into_inner() > 0, "{host}");
         let came = listens.accept().map_err(|error| error.kind());
         assert_eq!(came.err(), Some(ErrorKind::WouldBlock), "{host}");
     }
@@ -955,16 +1001,19 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
     Ok(())
 }
 
-/// Break: let the watch pass over the time.
+/// Breaks: let the watch pass over the time; tell that the next build would end so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
     let began = Instant::now();
-    let refused = project.refused(Bounds {
+    let ended = project.ended(Bounds {
         time: Duration::from_secs(20),
         ..Bounds::default()
     })?;
-    assert!(refused.contains("it took longer than 20s"), "{refused}");
+    assert!(
+        matches!(&ended, RunError::Failed { code: None, stderr, .. } if stderr.contains("it took longer than 20s")),
+        "{ended:?}"
+    );
     assert!(
         began.elapsed() < Duration::from_secs(60),
         "{:?}",
@@ -1000,7 +1049,7 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
     project.is_gone("pid")
 }
 
-/// Break: count the memory of the first process alone.
+/// Breaks: count the memory of the first process alone; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
     let then = "let mut held = Vec::new();
@@ -1009,18 +1058,18 @@ fn a_build_that_takes_too_much_memory_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let refused = project.refused(Bounds {
+    let ended = project.ended(Bounds {
         memory: Bytes(2 * Bytes::GB),
         ..Bounds::default()
     })?;
     assert!(
-        refused.contains("it took more than 2.0 GB of memory"),
-        "{refused}"
+        matches!(&ended, RunError::PastBound(why) if why == "it took more than 2.0 GB of memory"),
+        "{ended:?}"
     );
     project.is_gone("pid")
 }
 
-/// Break: count the folder once.
+/// Breaks: count the folder once; tell nobody that the next build ends so too.
 #[test]
 fn a_build_that_writes_too_much_is_ended() -> Outcome {
     let then = "let path = std::env::var(\"OUT_DIR\").unwrap();
@@ -1029,11 +1078,14 @@ fn a_build_that_writes_too_much_is_ended() -> Outcome {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }";
     let project = Project::of(&[("build.rs", &leaves_one(then))])?;
-    let refused = project.refused(Bounds {
+    let ended = project.ended(Bounds {
         folder: Bytes(Bytes::GB / 2),
         ..Bounds::default()
     })?;
-    assert!(refused.contains("it wrote more than 500 MB"), "{refused}");
+    assert!(
+        matches!(&ended, RunError::PastBound(why) if why == "it wrote more than 500 MB"),
+        "{ended:?}"
+    );
     project.is_gone("pid")
 }
 
@@ -1087,6 +1139,48 @@ fn a_link_in_the_place_of_the_workspace_is_not_followed() -> Outcome {
         let refused = refused.map(drop).expect_err("a link").to_string();
         assert!(refused.contains("passes a link"), "{refused}");
     }
+    Ok(())
+}
+
+/// Breaks: throw away the workspace at the top since one below it does not compile; or tell nothing of that one.
+#[test]
+fn a_workspace_of_others_that_does_not_compile_leaves_the_rest() -> Outcome {
+    let project = Project::of(&[
+        (
+            "fuzz/Cargo.toml",
+            "[package]\nname = \"fuzz\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        ),
+        ("fuzz/src/main.rs", "fn main() {\n    missing();\n}\n"),
+    ])?;
+    project.clone.path().join("fuzz").lock()?;
+    let commit = project.clone.path().commit_all("the project");
+    let compiled = project.build_at(&commit, Whose::Others(Bounds::default()))??;
+    let clone = project.clone.path();
+    let index =
+        Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("told"), "{index}");
+    assert!(
+        index.contains(
+            "The code below `fuzz/` was not read: error: the code does not compile here"
+        ),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Breaks: read nothing of a project whose lock file fell behind; or mend it in the clone.
+#[test]
+fn a_lock_file_that_fell_behind_is_mended_in_the_checkout() -> Outcome {
+    let project = Project::of(&[])?;
+    let later = "[package]\nname = \"theirs\"\nversion = \"0.2.0\"\nedition = \"2024\"\n";
+    project.write("Cargo.toml", later)?;
+    let lock = project.clone.path().join("Cargo.lock");
+    let before = fs::read_to_string(&lock)?;
+    project.compiled(Bounds::default())??;
+    assert_eq!(fs::read_to_string(&lock)?, before);
+    let ours = fs::read_to_string(project.kept()?.join("code/Cargo.lock"))?;
+    assert!(ours.contains("0.2.0"), "{ours}");
     Ok(())
 }
 
@@ -1294,5 +1388,15 @@ fn the_runs_of_a_reader_of_texts_share_one_time() -> Outcome {
     );
     let runs = fs::read_to_string(kept.path().join("moment/runs"))?;
     assert_eq!(runs, "x\nx\n", "none starts once the time is over");
+    Ok(())
+}
+
+/// Break: take a manifest that asks for a nightly for a package that nobody can have.
+#[test]
+fn a_manifest_of_others_that_asks_for_a_nightly_is_read() -> Outcome {
+    let manifest = "cargo-features = [\"profile-rustflags\"]\n\n[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\n";
+    let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
+    project.compiled(Bounds::default())??;
     Ok(())
 }

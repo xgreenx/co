@@ -16,6 +16,7 @@ use co_core::{
     LookTaken,
     LookWaits,
     PartEnd,
+    PartSeen,
     TakeSaid,
     Taken,
 };
@@ -28,6 +29,7 @@ use co_fixtures::{
     },
 };
 use co_store::{
+    Plan,
     page::Page,
     task::Task,
 };
@@ -90,6 +92,8 @@ impl Case {
         let ended = LookEnded {
             row: "Menu".into(),
             found,
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         };
         self.after("local_other", ended)
     }
@@ -238,8 +242,8 @@ fn what_a_look_saw_stands_after_it() {
     );
 }
 
-/// Breaks: say of a row that is done at its merge that it changes no program, while its look is open or once it ended; or
-/// tell of one row twice.
+/// Breaks: say of a row that is done at its merge that it changes no program, while its look is open or once it ended; tell
+/// of one row twice; or leave out what a sentence showed, or that nothing was said of it.
 #[test]
 fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
     let case = Case::new();
@@ -250,18 +254,23 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
         results: vec![ONE.into()],
         dropped: None,
         seen: None,
-        parts: vec![PartEnd {
-            says: "The page shows it.".into(),
-            row: None,
-        }],
+        parts: ["The page shows it.", "It prints."]
+            .map(|says| PartEnd {
+                says: says.into(),
+                row: None,
+            })
+            .into(),
         met: Vec::new(),
     };
-    let told = |task: &Task| {
+    let page = |task: &Task| {
         let store = case.folder.store();
         let store = store.reading();
         let index = store.index().expect("the index");
         let page = Page::of(store, &index, task, None, None).expect("the page");
-        let page = page.to_string();
+        page.to_string()
+    };
+    let told = |task: &Task| {
+        let page = page(task);
         let lines = page.lines().filter(|line| line.starts_with("  Menu: "));
         lines.map(str::to_owned).collect::<Vec<_>>()
     };
@@ -273,11 +282,66 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
     assert_eq!(open.len(), 1, "{open:?}");
     assert!(open[0].contains("its last look is free since"), "{open:?}");
 
-    let task = case.ended(Found::Works("a guest read it".into()));
+    let looked = LookEnded {
+        row: "Menu".into(),
+        found: Found::Works("a guest read it".into()),
+        shown: vec![PartSeen {
+            says: "The page shows it.".into(),
+            saw: "both rows".into(),
+        }],
+        unsaid: vec!["It prints.".into()],
+    };
+    let task = case.after("local_other", looked);
+    let page = page(&task);
+    for part in [
+        "done: The page shows it.; seen: both rows\n",
+        "done: It prints.; nothing was said of it live\n",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
     let seen = told(&task);
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(
         seen[0].ends_with("that it works: a guest read it"),
         "{seen:?}"
     );
+}
+
+/// Break: compare the requests as one set, and a look opens at what a failed one covered already.
+#[test]
+fn a_failed_look_is_outdated_by_a_request_that_it_did_not_cover() {
+    let case = Case::new();
+    case.opened(&[ONE, TWO]);
+    let task = case.ended(Found::Fails("the second is missing".into()));
+    assert_alike!(task.opens_look("Menu", about(&[TWO])), None);
+    let three = "https://github.com/acme/site/pull/9";
+    assert!(task.opens_look("Menu", about(&[TWO, three])).is_some());
+}
+
+/// Break: ask whoever looks for a sentence that another row has now, or by the plan's text once the row ended.
+#[test]
+fn a_look_answers_for_the_sentences_that_the_row_ended_with() {
+    let case = Case::new();
+    let part = |says: &str, row: Option<&str>| PartEnd {
+        says: says.to_owned(),
+        row: row.map(str::to_owned),
+    };
+    let finished = Finished {
+        row: "Menu".into(),
+        results: vec![ONE.to_owned()],
+        dropped: None,
+        seen: None,
+        parts: vec![
+            part("It lists both.", None),
+            part("It prints.", Some("Print")),
+        ],
+        met: Vec::new(),
+    };
+    let task = case.after("local_builder", finished);
+    let plan = Plan::from(PLAN);
+    let row = plan.of_id("Menu").next().expect("the row");
+    assert_eq!(task.looked_parts(row), ["It lists both."]);
+    let open = Plan::from(PLAN.replace("done", "open").as_str());
+    let row = open.of_id("Menu").next().expect("the row");
+    assert_eq!(task.looked_parts(row), ["Menu"]);
 }

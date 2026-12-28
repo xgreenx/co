@@ -17,6 +17,7 @@ use co_core::{
     AskedMethod,
     At,
     AtError,
+    ChangeName,
     Critical,
     Decision,
     DecisionId,
@@ -397,6 +398,15 @@ impl StopKind {
     }
 }
 
+/// What a request lacks whose last commit the lints have not looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlinted {
+    /// Their word alone: whoever merges it lifts all else by the merge.
+    Alone,
+    /// Something else too.
+    Beside,
+}
+
 /// One thing that keeps a PR from merging.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stop {
@@ -553,6 +563,8 @@ pub struct Attempt<'a> {
     pub state: Option<State>,
     /// How it merged, or why it did not.
     pub merged: Result<Merged, Refusal>,
+    /// Whether whoever asked may merge it, and nothing kept it but that the lints have not looked at its last commit.
+    pub unread: bool,
 }
 
 impl State {
@@ -700,6 +712,7 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
+            let mut unread = false;
             let merged = by.trunk.lets(by.github, request).and_then(|told| {
                 let merged = match mergeable {
                     Ok(mergeable) => self.land(&by, mergeable, &before),
@@ -707,6 +720,13 @@ impl Company<'_, Store> {
                         .merged_with_approval(&by, request, state.as_ref(), &before)
                         .unwrap_or_else(|| Err(why.into())),
                 };
+                if let (Err(_), Some(state)) = (&merged, &state)
+                    && self.may_merge(&request.pr).is_ok()
+                {
+                    // What does not read is no reason to build it first.
+                    let lacks = self.unlinted(by.github, request, state);
+                    unread = matches!(lacks, Ok(Some(Unlinted::Alone)));
+                }
                 let merged = merged?;
                 let trunk = match by.trunk.mends {
                     Some(_) => told.map(|told| self.noted(request, told)),
@@ -719,6 +739,7 @@ impl Company<'_, Store> {
                 request,
                 state,
                 merged,
+                unread,
             }
         })
     }
@@ -869,7 +890,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         request: &MergeRequest,
     ) -> Result<Option<Yes>, CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
-        if let Some(stop) = self.stop_of_lints(pr, sha)? {
+        if let Some(stop) = self.stop_of_lints(&pr.clone().into(), sha)? {
             return Err(Refusal::new(stop.why).into());
         }
         let look = request.look(At::from(self.store.as_ref().now()));
@@ -1066,26 +1087,57 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
+    /// What the lints keep of `change` at `sha`. That nobody tells is one more reason to wait.
     fn stop_of_lints(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         sha: &Sha,
     ) -> Result<Option<Stop>, CompanyError> {
-        let mut stop = self.lints.stops(pr, sha, &UnreadFiles::default());
+        let mut stop = self.lints.stops(change, sha, &UnreadFiles::default());
         // The task's log is read only where a team lead may have let something pass.
         if let Ok(Some(Gap::Tool(_))) = stop {
-            stop = self.lints.stops(pr, sha, &self.lints_passed(pr, sha)?);
+            stop = self
+                .lints
+                .stops(change, sha, &self.lints_passed(change, sha)?);
         }
         let (kind, why) = match stop {
             Ok(None) => return Ok(None),
             Ok(Some(Gap::NotYet(why))) => (StopKind::Unread, why),
-            Ok(Some(gap @ Gap::Tool(_))) => (StopKind::Unread, gap.told(pr)),
+            Ok(Some(gap @ Gap::Tool(_))) => (StopKind::Unread, gap.told(change)),
             Ok(Some(Gap::Author(why))) => (StopKind::Lints, why),
             Err(why) => (StopKind::Unread, why.to_string()),
         };
-        let why = format!("{pr} does not merge yet: {why}");
+        let why = format!("{change} does not merge yet: {why}");
         Ok(Some(Stop::new(kind, why)))
+    }
+
+    /// What `request`'s PR lacks at its last commit by `state` and what `github` tells; none once the lints looked there. A
+    /// merger reads open points and gives the approval, and a check that no rule requires holds no merge.
+    pub(crate) fn unlinted(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<Option<Unlinted>, CompanyError> {
+        let unread = |stop: &Stop| stop.kind == StopKind::Unread;
+        let of_lints = self.stop_of_lints(&request.pr.clone().into(), &request.sha)?;
+        if !of_lints.as_ref().is_some_and(unread) {
+            return Ok(None);
+        }
+        if state.standing.merge.status == MergeStatus::Unknown {
+            return Ok(Some(Unlinted::Beside));
+        }
+        let passes = state.standing.ci.passes_the_rules();
+        let stops = self.stops(github, request, state)?;
+        let alone = stops.iter().all(|stop| match stop.kind {
+            StopKind::Unread | StopKind::ToRead | StopKind::Approval => true,
+            StopKind::Checks | StopKind::Denied => passes,
+            _ => false,
+        });
+        Ok(Some(match alone {
+            true => Unlinted::Alone,
+            false => Unlinted::Beside,
+        }))
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
@@ -1120,7 +1172,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         );
         // What the lints keep of a draft its author hears from `gh pr ready`.
         if !ci.draft {
-            stops.extend(self.stop_of_lints(pr, sha)?);
+            stops.extend(self.stop_of_lints(&pr.clone().into(), sha)?);
         }
         if state.held() {
             let why = format!(

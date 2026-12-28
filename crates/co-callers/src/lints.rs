@@ -20,6 +20,7 @@ use self::{
 pub(crate) use self::{
     packages::{
         Lock,
+        Module,
         Package,
         Packages,
     },
@@ -27,6 +28,7 @@ pub(crate) use self::{
         Place,
         Places,
     },
+    uncalled::Elsewhere,
 };
 use crate::{
     compiled::Compiled,
@@ -97,12 +99,13 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. `packages` are the project's own rows of what asks.
+    /// program where `served` says so. What code that was not read names is `named`, and `packages` are the project's own rows
+    /// of what asks.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
-        items: &[Item],
-        served: &[bool],
+        (items, served): (&[Item], &[bool]),
+        named: &Elsewhere,
         packages: &[Package],
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
@@ -142,7 +145,7 @@ impl Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
-            uncalled: Uncalled::among(items, served, &handed),
+            uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
                 .scripts
                 .iter()

@@ -65,6 +65,8 @@ pub enum Whose {
     Company,
     /// The owner's or nobody's yet: something else than the owner's word is missing, or the line can't tell.
     NotYet,
+    /// Whoever merges it: nothing is missing but what the lints say of its last commit, which no event of the request tells.
+    Unread,
     /// Not yet, and no event tells when that ends: GitHub works out whether it merges, or the owner stops all work.
     Untold,
     /// The owner's, whose list it can't join: its author does not say what gets better and for whom.

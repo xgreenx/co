@@ -190,6 +190,7 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     }
 }
 

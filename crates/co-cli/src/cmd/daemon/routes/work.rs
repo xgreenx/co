@@ -9,6 +9,7 @@ use co_core::company::REPOSITORY;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::{
+    at_rest::MovesRoute,
     early::{
         EarlyRoute,
         EarlyWords,
@@ -40,6 +41,7 @@ use co_watch::{
         NextRoute,
         Nexts,
     },
+    turns::MergeTurnServed,
 };
 
 use super::Handlers;
@@ -55,7 +57,10 @@ use crate::cmd::{
             Free,
         },
         fresh::Freshness,
-        moving::Moving,
+        moving::{
+            Moving,
+            OwnMoves,
+        },
         news::News,
         own_runs::OwnRuns,
         pieces::Pieces,
@@ -97,7 +102,14 @@ impl Common<'_> {
             on_the_way: Mutex::default(),
             ripe: Arc::clone(&self.ripe),
         };
-        let free = Free { looks: looks() };
+        let free = Free {
+            looks: looks(),
+            moving: moving.clone(),
+        };
+        let moves = OwnMoves {
+            store: Arc::clone(&self.daemon.store),
+            moving: moving.clone(),
+        };
         let doing = EachDoing { looks: looks() };
         let also = AlsoChanges {
             looks: looks(),
@@ -167,6 +179,7 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<MovesRoute, _>::of(moves, identify.clone())),
             Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
             Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
@@ -189,11 +202,12 @@ impl Common<'_> {
             )),
             Arc::new(LintsServed {
                 linter: self.daemon.linter.clone(),
-                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
                 looks: self.daemon.head_looks.clone(),
             }),
             Arc::new(self.daemon.head_looks.clone()),
             self.turns.clone(),
+            Arc::new(MergeTurnServed(self.turns.clone())),
             Arc::new(Served::<ApartRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

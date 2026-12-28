@@ -1,4 +1,5 @@
-//! Which packages ask a network, a database or another program: ours of public ones, and the rows of a project.
+//! Which packages ask a network, a database or another program: ours of public ones, and the rows of a project. Crates and
+//! packages of npm stand apart, since one name may be both.
 
 use crate::facts::{
     crate_of,
@@ -7,6 +8,8 @@ use crate::facts::{
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
+    de::Error as _,
 };
 use std::{
     collections::{
@@ -33,6 +36,7 @@ struct Known {
     /// The packages that open a socket themselves.
     sockets: Vec<String>,
     package: Vec<Package>,
+    module: Vec<Module>,
 }
 
 /// What is known of a package, or of all whose names begin alike.
@@ -50,9 +54,44 @@ pub(crate) struct Package {
     within: Vec<String>,
 }
 
+/// What is known of a package of npm, or of all whose names begin alike.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Module {
+    /// Its name, without what follows it in an import; one that ends in `*` fits each that begins so.
+    #[serde(deserialize_with = "module_name")]
+    name: String,
+    /// The names of its calls that ask, `default` for what it is called by itself; none where it asks nobody.
+    #[serde(default)]
+    calls: Vec<String>,
+    /// Those of `calls` that answer with a client, whose calls ask as well.
+    #[serde(default)]
+    gives: Vec<String>,
+}
+
+impl Module {
+    /// Those that everybody may use.
+    pub(crate) fn public() -> &'static [Module] {
+        &PUBLIC.module
+    }
+}
+
 /// The name of a package's crate.
 fn crate_name<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
     String::deserialize(found).map(|name| name.replace('-', "_"))
+}
+
+/// The name of a package of npm. No import would fit one with a folder of the package behind it.
+fn module_name<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
+    let name = String::deserialize(found)?;
+    let parts = if name.starts_with('@') { 2 } else { 1 };
+    match name.match_indices('/').nth(parts - 1) {
+        Some((end, _)) => Err(D::Error::custom(format!(
+            "`{name}` is a part of the package `{}`: a row goes by the package",
+            &name[..end]
+        ))),
+        None => Ok(name),
+    }
 }
 
 impl Package {

@@ -1315,6 +1315,7 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
     let sysroot = String::from_utf8(sysroot.stdout)?;
     let toolchains = OwnToolchains {
         folder: world.path().join("toolchains"),
+        compiler: Compiler::SERVES,
         archives: &[],
     };
     fs::create_dir(&toolchains.folder)?;

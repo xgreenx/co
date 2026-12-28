@@ -2,12 +2,21 @@
 
 use std::{
     error::Error,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
     },
     process::Command,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -27,6 +36,7 @@ use co_store::{
         NoCarry,
     },
 };
+use tempfile::TempDir;
 
 use super::{
     COMMITS_AS,
@@ -46,6 +56,9 @@ const WIDER: &str =
 /// The approve of somebody who read the change.
 const REVIEW: &str = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the gate", "held": true, "why": "read"}]}"#;
 
+/// How long the lints may take to look at a commit that a member opened: far less than the time between two passes.
+const LOOKED: Duration = Duration::from_secs(30);
+
 /// `text` with `new` in the place of `old`, which it holds.
 fn swapped(text: &str, old: &str, new: &str) -> String {
     assert!(text.contains(old), "no {old} in {text}");
@@ -55,6 +68,8 @@ fn swapped(text: &str, old: &str, new: &str) -> String {
 /// A company on this computer alone, its daemon, and a checkout of dev-1's beside its main one.
 struct Alone {
     lab: Lab,
+    /// Where the main checkout stands, which the home links to: the watcher's duties run under no home that holds it.
+    _elsewhere: TempDir,
     /// What it calls its main branch.
     trunk: &'static str,
     main: PathBuf,
@@ -76,7 +91,11 @@ impl Alone {
             let text = fs::read_to_string(&gate)?;
             fs::write(&gate, swapped(&text, TAKEN, MAIN))
         })?;
-        let main = lab.home.path().join("main");
+        let elsewhere = TempDir::new()?;
+        let main = elsewhere.path().join("main");
+        let linked = lab.home.path().join("main");
+        fs::rename(&linked, &main)?;
+        symlink(&main, &linked)?;
         let own = lab.home.path().join("own");
         git(&main, &["branch", "-q", "-M", trunk]);
         git(&main, &["update-ref", "-d", "refs/remotes/origin/main"]);
@@ -93,18 +112,19 @@ impl Alone {
         );
         Ok(Alone {
             lab,
+            _elsewhere: elsewhere,
             trunk,
             main,
             own,
         })
     }
 
-    /// The installed program as the daemon of the store. It says on its errors that it serves.
+    /// The installed program as the daemon of the store, with the watcher's duties and no GitHub. It says on its errors that it serves.
     fn serving(&self) -> Result<Serving, Box<dyn Error>> {
         let program = self.lab.installed.as_ref().ok_or("no program")?;
         Ok(Serving::spawn(
             Command::new("/bin/sh")
-                .args(["-c", "exec \"$0\" daemon --tasks \"$1\" 2>&1"])
+                .args(["-c", "exec \"$0\" daemon --rehearse --tasks \"$1\" 2>&1"])
                 .arg(program)
                 .arg(self.lab.store.root())
                 .env("HOME", self.lab.home.path())
@@ -170,58 +190,88 @@ impl Alone {
             .to_owned()
     }
 
-    /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input.
+    /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input. A member whom a message keeps
+    /// from it reads that and asks again.
     fn co(&self, member: &str, folder: &Path, text: &str, args: &[&str]) -> Ran {
-        Ran::of(self.lab.co(member, text, args).current_dir(folder))
+        let until = Instant::now() + LOOKED;
+        loop {
+            let ran = Ran::of(self.lab.co(member, text, args).current_dir(folder));
+            if !ran.err.contains("resolve them first") || Instant::now() > until {
+                return ran;
+            }
+            self.mail(member);
+        }
     }
 
-    /// A change of who merges is opened, read and merged; only the rules of the main branch say by whom.
-    fn merges_by_its_main_branch(&self) -> Result<(), Box<dyn Error>> {
-        let task = self.task()?;
-        let gate = self.own.join("build/approvals.toml");
-        let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
-        fs::write(&gate, &wider)?;
-        fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
-        fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+    /// What `member`'s unread messages say, each read by its id: an inbox printed into a pipe marks none.
+    fn mail(&self, member: &str) -> String {
+        let run = |args: &[&str]| Ran::of(&mut self.lab.co(member, "", args)).out;
+        let told = run(&["msg", "inbox"]);
+        let lines = told.lines().filter_map(|line| line.split_once(" from "));
+        for (id, _) in lines.filter(|(id, _)| id.starts_with("M-")) {
+            run(&["msg", "read", id]);
+        }
+        told
+    }
+
+    /// Lands what a member's command wrote in `task`, as the store does for a member of its own: such a command holds the
+    /// store for a plain folder, whose writes the daemon does not hear.
+    fn lands(&self, task: &str) -> Result<(), Box<dyn Error>> {
+        let store = &self.lab.store;
+        store.git(&["add", "-A"]);
+        store.git(&["commit", "-q", "-m", task]);
+        let journal = store.store().journal()?.ok_or("no journal")?;
+        let mut journal = OpenOptions::new().append(true).open(journal)?;
+        Ok(writeln!(journal, "{task}")?)
+    }
+
+    /// A commit of dev-1's files, opened as the change of `task`: the commit.
+    fn opens(&self, task: &str, message: &str) -> Result<String, Box<dyn Error>> {
         git(&self.own, &["add", "a.ts", "b.ts"]);
-        git(&self.own, &["commit", "-qam", "A developer merges"]);
-        let head = git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned();
-        let before = self.head();
-
-        // A daemon reads the settings of the checkout as it starts.
-        let edited = self.main.join("build/approvals.toml");
-        let rules = fs::read_to_string(&edited)?;
-        fs::write(&edited, &wider)?;
-        let _serving = self.serving()?;
-
-        let opened = self.co(
-            "local_dev",
-            &self.own,
-            "A developer merges.",
-            &["change", "open", &task, "--body-file", "-"],
-        );
+        git(&self.own, &["commit", "-qam", message]);
+        let open = ["change", "open", task, "--body-file", "-"];
+        let opened = self.co("local_dev", &self.own, "A developer merges.", &open);
         assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
-        let merge =
-            |member: &str| self.co(member, &self.own, "", &["change", "merge", "C-0001"]);
-        let refuses = |why: &str, member: &str| {
-            let refused = merge(member);
-            assert_ne!(refused.code, Some(0), "{}", refused.out);
-            assert!(refused.err.contains(why), "{}", refused.err);
-            assert_eq!(self.head(), before);
-        };
-        refuses("manager", "local_dev");
-        refuses("the approve of", "local_boss");
-        fs::write(&edited, &rules)?;
+        self.lands(task)?;
+        Ok(git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned())
+    }
 
+    /// `member` asks for the merge of the change.
+    fn merge(&self, member: &str) -> Ran {
+        self.co(member, &self.own, "", &["change", "merge", "C-0001"])
+    }
+
+    /// The same of the manager's. Where the lints have not read its commit, the manager hears once it merges.
+    fn merge_looked(&self) -> Ran {
+        let ran = self.merge("local_boss");
+        if !ran.err.contains("tells you once") {
+            return ran;
+        }
+        self.hears("local_boss", "merges now: run `co change merge C-0001`");
+        self.merge("local_boss")
+    }
+
+    /// `member` reads their messages until one says `what`: none of their other commands goes on before that.
+    fn hears(&self, member: &str, what: &str) {
+        let until = Instant::now() + LOOKED;
+        let mut told = String::new();
+        while !told.contains(what) {
+            assert!(Instant::now() < until, "{told}");
+            told += &self.mail(member);
+        }
+    }
+
+    /// Both of its readers approve the change of `task` at `head`.
+    fn read(&self, task: &str, head: &str) -> Result<(), Box<dyn Error>> {
         let review = self.lab.home.path().join("review.json");
         fs::write(&review, REVIEW)?;
         let review = review.to_string_lossy();
         let read = [
             "verdict",
-            &task,
+            task,
             "C-0001",
             "--sha",
-            &head,
+            head,
             "--findings",
             &review,
         ];
@@ -229,25 +279,59 @@ impl Alone {
             let read = self.co(reviewer, &self.own, "", &read);
             assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
         }
-        refuses("manager", "local_dev");
+        self.lands(task)
+    }
+
+    /// A change of who merges is opened, read and merged; only the rules of the main branch say by whom, and
+    /// the lints read it first.
+    fn merges_by_its_main_branch(&self) -> Result<(), Box<dyn Error>> {
+        let task = self.task()?;
+        let gate = self.own.join("build/approvals.toml");
+        let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
+        fs::write(&gate, &wider)?;
+        fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+        fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+        let before = self.head();
+
+        // A daemon reads the settings of the checkout as it starts.
+        let edited = self.main.join("build/approvals.toml");
+        let rules = fs::read_to_string(&edited)?;
+        fs::write(&edited, &wider)?;
         let lints = self.main.join("build/lints.toml");
-        let stood = fs::read_to_string(&lints)?;
         fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
-        refuses("value-written-twice, b.ts:1", "local_boss");
-        fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
-        let merged = merge("local_boss");
+        let _serving = self.serving()?;
+
+        let head = self.opens(&task, "A developer merges")?;
+        self.hears("local_dev", "value-written-twice");
+        let refuses = |why: &str, refused: Ran| {
+            assert_ne!(refused.code, Some(0), "{}", refused.out);
+            assert!(refused.err.contains(why), "{}", refused.err);
+            assert_eq!(self.head(), before);
+        };
+        refuses("manager", self.merge("local_dev"));
+        refuses("the approve of", self.merge("local_boss"));
+        fs::write(&edited, &rules)?;
+
+        self.read(&task, &head)?;
+        refuses("manager", self.merge("local_dev"));
+        refuses("value-written-twice, b.ts:1", self.merge("local_boss"));
+
+        fs::write(
+            self.own.join("b.ts"),
+            "export { lamp as ink } from './a';\n",
+        )?;
+        let mended = self.opens(&task, "One value")?;
+        self.read(&task, &mended)?;
+        let merged = self.merge_looked();
         assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
-        let unread = "the compiler's lints look at the commits of pull requests alone";
-        assert!(merged.out.contains(unread), "{}", merged.out);
-        fs::write(&lints, stood)?;
-        assert_eq!(self.head(), head);
+        assert_eq!(self.head(), mended);
         assert_eq!(fs::read_to_string(&edited)?, wider);
         Ok(())
     }
 }
 
 /// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
-/// refuses; or keep to itself which files no lint read.
+/// refuses; or leave a change to the lints' next pass, a minute away, as it is opened and as it is mended.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     Alone::open("main")?.merges_by_its_main_branch()
@@ -257,4 +341,39 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
 #[test]
 fn a_change_goes_into_a_main_branch_of_another_name() -> Result<(), Box<dyn Error>> {
     Alone::open("trunk")?.merges_by_its_main_branch()
+}
+
+/// Breaks: read the text of a member's change on this computer as a stranger's, in a sandbox alone, so that a file which the
+/// lints read counts as one that the tool can't read.
+#[test]
+fn a_member_s_change_is_no_stranger_s_to_who_lets_a_file_pass()
+-> Result<(), Box<dyn Error>> {
+    let alone = Alone::open("main")?;
+    let task = alone.task()?;
+    let lints = alone.main.join("build/lints.toml");
+    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+    let _serving = alone.serving()?;
+    fs::write(alone.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+    fs::write(alone.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+    alone.opens(&task, "Two values")?;
+    alone.hears("local_dev", "value-written-twice, b.ts:1");
+    let pass = [
+        "pr",
+        "pass",
+        "C-0001",
+        "--file",
+        "b.ts",
+        "--because",
+        "it waits",
+    ];
+    let passed = alone.co("local_lead", &alone.own, "", &pass);
+    assert!(
+        passed.err.contains("no fault of the tool keeps b.ts"),
+        "{:?}: {}{}\n{}",
+        passed.code,
+        passed.out,
+        passed.err,
+        alone.lab.store.git(&["grep", "-h", "lints-passed"])
+    );
+    Ok(())
 }

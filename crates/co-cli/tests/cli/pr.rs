@@ -112,6 +112,10 @@ use co_messages::{
     },
 };
 use co_review::{
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     merge::{
         FilesRoute,
         MergeRequest,
@@ -292,6 +296,9 @@ impl Case {
             }
             if asked.route == RaisedRoute::NAME {
                 return Answer::of(&TaskQuestions::default());
+            }
+            if asked.route == MovesRoute::NAME {
+                return Answer::of(&Moves::default());
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
@@ -2769,7 +2776,7 @@ fn a_draft_that_is_not_built_is_put_in_line() {
             Answer::of(&missed(Gap::NotYet("its build has not come".to_owned())))
         }
         ReadyAsk::Turn(of) => {
-            assert_eq!(of.pr.to_string(), URL);
+            assert_eq!(of.name.to_string(), URL);
             Answer::of(&Some(Wait {
                 begun: false,
                 before: 0,
@@ -2840,7 +2847,10 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let ask = asked.ask.get();
         if asked.route == TurnRoute::NAME {
             let of: turns::Head = serde_json::from_str(ask).expect("a head");
-            assert_eq!((of.pr.to_string().as_str(), of.sha.as_str()), (URL, &*head));
+            assert_eq!(
+                (of.name.to_string().as_str(), of.sha.as_str()),
+                (URL, &*head)
+            );
             return Answer::of(&Some(&wait));
         }
         if asked.route != LintRoute::NAME {

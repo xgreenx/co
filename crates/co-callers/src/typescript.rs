@@ -16,9 +16,11 @@ use crate::{
     index::Cut as _,
     lints::{
         Lints,
+        Module,
         Place,
         Places,
     },
+    rules::Rules,
     scip::{
         Document,
         Occurrence,
@@ -35,7 +37,10 @@ use co_core::{
     RunError,
 };
 use rustix::process::Signal;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::{
     collections::BTreeSet,
     env,
@@ -106,7 +111,8 @@ impl ScriptPrograms {
             let path = place.join(name);
             let found = path.canonicalize().if_there().map_err(failed(&path))?;
             found.ok_or_else(|| {
-                NoPart::NotInstalled(format!("{} is not there", path.display()))
+                let why = format!("{} is not there", path.display());
+                NoPart::not_installed(why, [path])
             })
         };
         let node = found("node")?;
@@ -116,11 +122,12 @@ impl ScriptPrograms {
         let Package { version } = serde_json::from_slice(&text)
             .map_err(|error| NoPart::ForNow(format!("{}: {error}", says.display())))?;
         if version != ScriptPrograms::VERSION {
-            return Err(NoPart::NotInstalled(format!(
+            let why = format!(
                 "`typescript` {} is not there: {} holds {version}",
                 ScriptPrograms::VERSION,
                 place.display()
-            )));
+            );
+            return Err(NoPart::not_installed(why, []));
         }
         let script = folder.join("typescript.mjs");
         fs::write(&script, SCRIPT).map_err(failed(&script))?;
@@ -135,7 +142,8 @@ impl ScriptPrograms {
     fn started(&self) -> Result<Vec<PathBuf>, NoPart> {
         let beside = self.typescript.with_file_name("@typescript");
         let beside = beside.canonicalize().map_err(|error| {
-            NoPart::NotInstalled(format!("{}: {error}", beside.display()))
+            let why = format!("{}: {error}", beside.display());
+            NoPart::not_installed(why, [beside.clone()])
         })?;
         let mut starts = vec![self.node.clone(), beside];
         // Homebrew's `node` has its libraries in other packages.
@@ -211,7 +219,19 @@ impl Reader for TypeScript<'_> {
             &facts,
         ];
         let words = words.map(|word| word.display().to_string());
-        let given = serde_json::to_vec(&paths)
+        // The error may quote a file of theirs.
+        let unquoted = |error| match error {
+            NoPart::InCommit(_) if self.whose.is_others() => {
+                NoPart::InCommit("its names and rules make no index".to_owned())
+            }
+            error => error,
+        };
+        let rules = Rules::at(at).map_err(|error| unquoted(error.into()))?;
+        let given = Given {
+            paths: &paths,
+            modules: [&rules.module, Module::public()],
+        };
+        let given = serde_json::to_vec(&given)
             .map_err(|error| NoPart::ForNow(format!("the paths: {error}")))?;
         let command = Command::new(words, LONGEST).cwd(&folder).input(given);
         let ran = match self.whose.bounds() {
@@ -277,13 +297,6 @@ impl Reader for TypeScript<'_> {
         })?;
         let read = paths.into_iter().filter(|path| !told.unread.contains(path));
         let read: BTreeSet<String> = read.filter(|path| is_script(path)).collect();
-        // The error may quote a file of theirs.
-        let unquoted = |error| match error {
-            NoPart::InCommit(_) if self.whose.is_others() => {
-                NoPart::InCommit("its names and rules make no index".to_owned())
-            }
-            error => error,
-        };
         let documents = told.documents(&read).map_err(unquoted)?;
         let made = Index::of_documents(at.clone, at.commit.clone(), documents, at.runner);
         let mut index = made.map_err(|error| match error {
@@ -295,6 +308,15 @@ impl Reader for TypeScript<'_> {
         index.files = Some(read);
         Ok(index)
     }
+}
+
+/// What the script reads.
+#[derive(Debug, Serialize)]
+struct Given<'g> {
+    /// Each path of the commit.
+    paths: &'g [String],
+    /// The packages that are known: the project's own rows, which go first, and ours.
+    modules: [&'g [Module]; 2],
 }
 
 /// What the script writes.

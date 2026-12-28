@@ -672,6 +672,77 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
+/// The `Cargo.lock` by which a package `tool` below another workspace is one of its own.
+const TOOL_LOCK: (&str, &str) = (
+    "tool/Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+);
+
+/// Break: pick the tests that were read, though a crate that does not compile may hold others.
+#[test]
+fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
+    let broken = |(file, text)| match file {
+        "yard/src/lib.rs" => (file, "fn broken() {\n    missing();\n}\n"),
+        _ => (file, text),
+    };
+    let alone = |name| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n"
+        )
+    };
+    let (top, tool) = (alone("top"), alone("tool"));
+    let below = [
+        ("Cargo.toml", &*top),
+        ("src/lib.rs", "fn broken() {\n    missing();\n}\n"),
+        ("README.md", "A kit\n"),
+        ("tool/Cargo.toml", &*tool),
+        TOOL_LOCK,
+        ("tool/src/lib.rs", ""),
+    ];
+    for files in [&FILES.map(broken)[..], &below] {
+        let base = Base::of(files)?;
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::All(why) if why.contains("was not read")),
+            "{found:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run; or say
+/// nothing of a change of its code, though a test may start what is built of it.
+#[test]
+fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
+    // One lies beside the packages that were read, one inside of one.
+    for folder in ["tool", "kit/tool"] {
+        let [manifest, lock, code] = ["Cargo.toml", "Cargo.lock", "src/lib.rs"]
+            .map(|file| format!("{folder}/{file}"));
+        let apart = [
+            (
+                manifest.as_str(),
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
+            ),
+            (lock.as_str(), TOOL_LOCK.1),
+            (code.as_str(), ""),
+        ];
+        let base = Base::of(&[&FILES[..], &apart].concat())?;
+        let index = String::from_utf8(base.index.written()?)?;
+        assert!(
+            index.contains(&format!("The code below `{folder}/` was not read")),
+            "{index}"
+        );
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
+            "{found:?}"
+        );
+        let found = base.affected(&Change(&code, "", "pub fn new() {}\n"))?;
+        assert_eq!(found.unread, [code]);
+    }
+    Ok(())
+}
+
 /// Breaks: leave out the package whose tests alone use the one that differs, or take in those that use that package; or
 /// leave out who reaches another's code by a public name that means something else now.
 #[test]

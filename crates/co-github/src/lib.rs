@@ -21,6 +21,7 @@ pub use act::{
     Act,
     ActError,
     Acting,
+    Approval,
     Before,
     HeldBack,
     NotAWorkflowFile,
@@ -164,6 +165,7 @@ pub use github::{
     merging::Merging,
     mirror::{
         Brought,
+        Checkout,
         FetchLogin,
         Mirror,
         Mirrors,

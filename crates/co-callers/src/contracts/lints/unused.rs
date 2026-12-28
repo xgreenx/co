@@ -63,7 +63,7 @@ impl Look<'_, '_> {
             let node = one.node;
             if node.is_marked(&assembly)
                 || self.laid.tests.know(&node.name)
-                || self.is_unread(&node.name)
+                || self.is_named_beside(&node.name)
             {
                 continue;
             }
@@ -196,12 +196,10 @@ impl Look<'_, '_> {
         Ok(places)
     }
 
-    /// Whether a file that was left out names `name`.
-    fn is_unread(&self, name: &str) -> bool {
-        let lacking = self.laid.project.lacking.iter();
-        lacking
-            .flat_map(|lacking| &lacking.texts)
-            .any(|text| holds(text, name))
+    /// Whether a contract that is not among those read here names `name`.
+    fn is_named_beside(&self, name: &str) -> bool {
+        let mut beside = self.laid.project.beside.iter();
+        beside.any(|text| holds(text, name))
     }
 
     /// Whether another file may take `name` from the one at `path`.

@@ -10,7 +10,7 @@ use std::{
 };
 
 use co_core::{
-    PullRequestRef,
+    NamesChange,
     UnreadFiles,
     checked_text,
 };
@@ -131,15 +131,40 @@ impl Gap {
         }
     }
 
-    /// The same for `pr`, with how it goes on where neither time nor its author helps.
-    pub fn told(&self, pr: &PullRequestRef) -> String {
+    /// The same for `change`, with how it goes on where neither time nor its author helps.
+    pub fn told(&self, change: &impl NamesChange) -> String {
         match self {
             Gap::NotYet(why) | Gap::Author(why) => why.clone(),
             Gap::Tool(why) => format!(
                 "{why}\nIt is tried again by itself. A team lead of its task lets a file pass that can't wait for the mend: \
-                 `co pr pass {pr} --file <file> --because \"<why>\"`."
+                 `co pr pass {change} --file <file> --because \"<why>\"`."
             ),
         }
+    }
+}
+
+/// Whose a change is, by the list of the open requests that the daemon keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    /// The company's.
+    #[default]
+    Ours,
+    /// Somebody else's, or of a request that nobody here knows.
+    Outside,
+    /// The list has not told yet.
+    NotKnown,
+}
+
+impl Origin {
+    /// That of an answer which does not name it.
+    fn untold() -> Origin {
+        Origin::NotKnown
+    }
+
+    /// Whether it is known to be the company's.
+    pub fn is_ours(self) -> bool {
+        self == Origin::Ours
     }
 }
 
@@ -154,9 +179,9 @@ pub struct Linted {
     /// What no lint can look at in such a change, a line each: somebody does it by hand.
     #[serde(default)]
     pub by_hand: Vec<String>,
-    /// Whether the change is not known to be ours, so that nothing of it may run.
-    #[serde(default)]
-    pub outside: bool,
+    /// Whose it is: nothing may run of one that is not known to be ours.
+    #[serde(default = "Origin::untold")]
+    pub origin: Origin,
 }
 
 impl Linted {

@@ -16,6 +16,7 @@ use co_core::{
     Refusal,
     System,
     TaskId,
+    daemon,
 };
 use co_ledger::decisions::RowName;
 use co_messages::{
@@ -27,6 +28,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_review::{
+    at_rest::MovesRoute,
     company::Company,
     leave::{
         HowFar,
@@ -49,7 +51,10 @@ use crate::{
     Command,
     Context,
     cmd::{
-        msg::Print,
+        msg::{
+            ANSWER,
+            Print,
+        },
         question::AskArgs,
     },
 };
@@ -323,7 +328,8 @@ impl WaitArgs {
         ))?;
         let roster = Roster::of(&**store)?;
         let member = co.standing(&roster)?;
-        out.print(format_args!("{}\n", co.free_rows(member)?))?;
+        let moves = daemon::ask::<MovesRoute>(place.daemon()?, &(), ANSWER)?;
+        out.print(format_args!("{}\n", co.free_rows(member, &moves)?))?;
         Post { place, out }.next_piece()?;
         Ok(ExitCode::SUCCESS)
     }

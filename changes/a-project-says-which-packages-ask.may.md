@@ -8,5 +8,5 @@
   calls = ["send"]
   ```
 - **`ask-in-loop` names a package that it does not know:** where a loop calls one that leads to a socket, the list of what to
-  look at by hand has the call and its place. A Rust package over the standard library's plain sockets, and every package of
-  TypeScript, is still passed over in silence.
+  look at by hand has the call and its place. A Rust package over the standard library's plain sockets is still passed over in
+  silence.

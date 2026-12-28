@@ -57,6 +57,7 @@ use co_store::{
 use jiff::Timestamp;
 
 use crate::{
+    at_rest::Moves,
     at_work::Known,
     beside::SmallRows,
     company::{
@@ -415,14 +416,15 @@ impl<'r> Board<'r> {
     }
 
     /// The rows of [`FreeRow::among`] that wait for nothing and may be [offered](Board::offered) to `member`, none while it
-    /// has something in work, those of each task as [`Orders::by_row`] has them.
+    /// has something [in hand](Board::in_hand) beside `moves`, those of each task as [`Orders::by_row`] has them.
     pub(crate) fn free(
         &self,
         member: &Member,
         limits: &StaffLimits,
         staff: Option<&Roster>,
+        moves: &Moves,
     ) -> Vec<FreeRow> {
-        let in_work = self.now(member).in_work();
+        let in_work = self.in_hand(member, moves);
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
@@ -463,10 +465,35 @@ impl<'r> Board<'r> {
         Some((&*open.task, &*open.rows))
     }
 
+    /// Whether `change` is linked for the work of `row`, on an open task.
+    pub(crate) fn links(&self, row: &Subtask, change: &ChangeName) -> bool {
+        let planned = self.planned(row.task.as_str());
+        planned.is_some_and(|(task, _)| task.rows_of(change, Of::Work).contains(&row.row))
+    }
+
     /// Whether `member` gave `one` back as the last who let it go.
     pub(crate) fn gave_back(&self, one: &FreeRow, member: &Member) -> bool {
         let open = self.tasks.iter().find(|open| open.task.id == one.task);
         open.is_some_and(|open| open.task.gave_back(one.row.id(), &member.name))
+    }
+
+    /// The rows that `member` took and that are not ended.
+    pub(crate) fn held(&self, member: &Member) -> BTreeSet<Subtask> {
+        let took = |open: &OpenTask<'_>| {
+            let rows = open.rows.iter().filter(|row| {
+                let take = open.task.take_of(row);
+                take.is_some_and(|take| take.name == member.name)
+            });
+            let task = open.task.id.parse::<TaskId>().ok();
+            let held = rows.filter_map(|row| {
+                Some(Subtask {
+                    task: task.clone()?,
+                    row: row.id().to_owned(),
+                })
+            });
+            held.collect::<Vec<Subtask>>()
+        };
+        self.tasks.iter().flat_map(took).collect()
     }
 
     /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.
@@ -693,6 +720,7 @@ impl LastBoard<'_> {
                 member,
                 &self.limits,
                 company.sharing(self.roster, write.now()),
+                &Moves::default(),
             ),
             resting: self
                 .roster

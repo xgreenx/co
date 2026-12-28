@@ -102,6 +102,9 @@ struct PutOff {
     times: u32,
     /// What ended the last one, or the one that is told: other words would be told anew.
     why: String,
+    /// Whether this program lacks the compiler: none of them began then.
+    #[serde(default)]
+    elsewhere: bool,
 }
 
 /// A version that this machine builds.
@@ -165,13 +168,15 @@ pub trait Builds {
 /// Why no program came of a version.
 #[derive(Debug, thiserror::Error)]
 pub enum Unbuilt {
-    /// Another compiler builds it than the one that this program brings: GitHub's program of it is waited for.
-    #[error("this machine does not build it: {0}")]
+    /// Another compiler builds it than those that this program brings: GitHub's program of it is waited for.
+    #[error(
+        "this machine does not build it, and GitHub's program of it is waited for: {0}"
+    )]
     Elsewhere(MakeError),
     /// Nothing says that its code is at fault: a later call builds it.
     #[error("{0}")]
     Later(Refusal),
-    /// It does not compile, or its program is not what it has to be.
+    /// It does not compile, takes more than a build may, or its program is not what it has to be.
     #[error("{0}")]
     Faulty(MakeError),
 }
@@ -186,10 +191,11 @@ impl From<MakeError> for Unbuilt {
             | MakeError::NoProgram(_)
             | MakeError::NoSuite
             | MakeError::Refused(_)
-            | MakeError::Run(RunError::Failed { code: Some(_), .. }) => {
-                Unbuilt::Faulty(error)
-            }
-            // Without an exit code the fence ended it at a bound, or a signal did: a busy machine is enough for that.
+            | MakeError::Run(
+                RunError::Failed { code: Some(_), .. } | RunError::PastBound(_),
+            )
+            | MakeError::Unfetched(RunError::PastBound(_)) => Unbuilt::Faulty(error),
+            // Without an exit code its time was over, or a signal ended it: a busy machine is enough for that.
             MakeError::Run(_)
             | MakeError::Unfetched(_)
             | MakeError::Fenced(_)
@@ -220,11 +226,11 @@ pub(crate) struct InQueue<'q, 'c, 'e> {
 }
 
 impl InQueue<'_, '_, '_> {
-    /// Refused where this program's compiler is another than the one that `wanted` names.
-    fn compiles(&self, wanted: &Wanted) -> Result<(), Unbuilt> {
+    /// The compiler that `wanted` names; refused where this program does not bring it.
+    fn compiler(&self, wanted: &Wanted) -> Result<Compiler, Unbuilt> {
         let named = format!("{}:{COMPILER}", wanted.commit.rev);
         let named = GitIn::of(&wanted.history, self.env).git(&["show", &named])?;
-        Ok(Compiler::SERVES.builds(&named)?)
+        Ok(Compiler::named_in(&named)?)
     }
 
     /// Has `work` done at the commit of `wanted` once the turn has come, or at that of what `newer` gives then. The queue
@@ -240,7 +246,7 @@ impl InQueue<'_, '_, '_> {
             Refusal::new("this program names no compiler of its own for this system")
         })?;
         // Before the turn: a commit that waits for GitHub's program is met again at each call.
-        self.compiles(wanted)?;
+        let mut compiler = self.compiler(wanted)?;
         let what = What::by_itself(
             (&wanted.commit.repo, &wanted.history, &wanted.commit.rev),
             words.iter().map(|word| (*word).to_owned()).collect(),
@@ -248,15 +254,17 @@ impl InQueue<'_, '_, '_> {
         self.queue.in_turn(what, || {
             if let Some(newer) = newer(&wanted.commit)? {
                 *wanted = newer;
-                self.compiles(wanted)?;
+                compiler = self.compiler(wanted)?;
             }
             self.queue.room()?;
             let runner = System::default();
-            let compiler = toolchains.laid(&runner).map_err(Refusal::of)?;
+            let toolchain = toolchains.with(compiler).laid(&runner);
+            let toolchain = toolchain.map_err(Refusal::of)?;
             let here = Here {
                 history: &wanted.history,
                 folder: &wanted.folder,
-                toolchain: compiler.root(),
+                compiler,
+                toolchain: toolchain.root(),
                 carried: Carried::OURS,
                 serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
                 runner: &runner,
@@ -370,13 +378,20 @@ impl Way<'_> {
             "GitHub has no program of {}: this machine builds it\n",
             next.version
         ))?;
-        let PutOff { times, why, .. } = self.put_off(named).at(Stage::Fetch)?;
-        if times < TOLD_AT {
+        let put_off = self.put_off(named).at(Stage::Fetch)?;
+        if put_off.times < TOLD_AT {
             return Ok(End::Newest);
         }
-        let told = format!(
-            "{TOLD_AT} builds in a row gave no program, and another goes on: {why}"
-        );
+        let told = match put_off {
+            PutOff {
+                elsewhere: true,
+                why,
+                ..
+            } => why,
+            PutOff { why, .. } => format!(
+                "{TOLD_AT} builds in a row gave no program, and another goes on: {why}"
+            ),
+        };
         Err(told).at(Stage::Build)
     }
 
@@ -386,6 +401,7 @@ impl Way<'_> {
             named: named.rev.clone(),
             times: 0,
             why: String::new(),
+            elsewhere: false,
         };
         let file = self.folder().join(MISSED);
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
@@ -396,9 +412,15 @@ impl Way<'_> {
         Ok(if kept.named == none.named { kept } else { none })
     }
 
-    /// Counts a build that ended with `why`.
-    fn puts_off(&self, named: &Commit, why: &Refusal) -> Result<(), Refusal> {
+    /// Counts a build that ended with `why`: anew where only one of it and the one before lacked a
+    /// compiler.
+    fn puts_off(&self, named: &Commit, why: &Unbuilt) -> Result<(), Refusal> {
         let mut put_off = self.put_off(named)?;
+        let elsewhere = matches!(why, Unbuilt::Elsewhere(_));
+        if put_off.elsewhere != elsewhere {
+            put_off.times = 0;
+            put_off.elsewhere = elsewhere;
+        }
         if put_off.times < TOLD_AT {
             put_off.why = Tail(&why.to_string()).to_string();
         }
@@ -424,9 +446,10 @@ impl Way<'_> {
             Err(why) => {
                 out.print(format_args!("{}: {why}\n", next.version))?;
                 match why {
-                    Unbuilt::Elsewhere(_) => return Ok(()),
                     // The run's output in the queue holds all of it.
-                    Unbuilt::Later(why) => return self.puts_off(&named, &why),
+                    Unbuilt::Elsewhere(_) | Unbuilt::Later(_) => {
+                        return self.puts_off(&named, &why);
+                    }
                     Unbuilt::Faulty(why) => {
                         let why = Tail(&why.to_string()).to_string();
                         let why = format!("this machine does not build it: {why}");

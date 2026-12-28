@@ -2,6 +2,7 @@
 
 use crate::{
     Kind,
+    NoPart,
     Place,
     Source,
     commands::Commands,
@@ -23,11 +24,15 @@ use crate::{
     known::Known,
     lines::is_public,
     links::Links,
-    lints::Lints,
+    lints::{
+        Elsewhere,
+        Lints,
+    },
     loaded::{
         self,
         Loaded,
     },
+    missing::Missing,
     page::Page,
     rules::Rules,
     scip::{
@@ -119,6 +124,20 @@ pub enum BuildError {
 
 impl Refuses for BuildError {}
 
+impl Rules {
+    /// Those of the commit of `files`; the usual ones where it has none.
+    pub(crate) fn at(files: &Files<'_>) -> Result<Rules, BuildError> {
+        let texts = files.texts_within([RULES], MOST_TEXT)?;
+        Rules::among(&texts.ok_or(BuildError::TooMuch)?)
+    }
+
+    /// Those that `texts` of a commit hold, each by its path; the usual ones where they hold none.
+    fn among(texts: &Texts) -> Result<Rules, BuildError> {
+        let rules = texts.get(RULES).map(|rules| toml::from_str(rules));
+        Ok(rules.transpose()?.unwrap_or_default())
+    }
+}
+
 impl Index {
     /// The index of `commit` in `clone`, where `scip` is what the indexer wrote of it. Its `callers.toml` tells the
     /// entry points; without one they are each `main` and each command that clap reads.
@@ -154,10 +173,7 @@ impl Index {
             .chain(beside.filter(|path| loaded::tells(path)));
         let texts = held.texts_within(files, MOST_TEXT)?;
         let texts = texts.ok_or(BuildError::TooMuch)?;
-        let rules = match texts.get(RULES) {
-            Some(rules) => toml::from_str(rules)?,
-            None => Rules::default(),
-        };
+        let rules = Rules::among(&texts)?;
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
         let code = Code::of(documents, None, &texts);
@@ -194,17 +210,14 @@ impl Index {
             commit: &at,
             runner,
         };
-        let texts = files.texts_within([RULES], MOST_TEXT)?;
-        let texts = texts.ok_or(BuildError::TooMuch)?;
         let mut unruled = None;
-        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
-            None => Rules::default(),
+        let rules = match Rules::at(&files) {
             // The error quotes the file.
-            Some(Err(_)) if compiled.others => {
+            Err(BuildError::Rules(_)) if compiled.others => {
                 unruled = Some(format!("Its {RULES} does not read."));
                 Rules::default()
             }
-            Some(rules) => rules?,
+            rules => rules?,
         };
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);
@@ -231,13 +244,15 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(
+        let named = Elsewhere::of(compiled, &files)?;
+        let lints = Lints::of(
             compiled,
             &crates,
-            &index.items,
-            &served,
+            (&index.items, &served),
+            &named,
             &rules.package,
-        ));
+        );
+        index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());
         let facts = compiled.facts.values().flatten();
@@ -251,28 +266,35 @@ impl Index {
                 "The calls of what a build script writes are missing, such as those of `{name}`."
             )
         }));
-        let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
-            let what = match folder.as_str() {
-                "" => "None of the tests was read".to_owned(),
-                folder => format!("None of the tests below `{folder}` was read"),
-            };
-            (what, unread)
-        });
-        let no_code = compiled.unread.iter().map(|(folder, unread)| {
-            (format!("The code below `{folder}` was not read"), unread)
-        });
+        let missing = [
+            (Part::Tests, &compiled.no_tests, true),
+            (Part::Code, &compiled.unread, true),
+            // The list is of the tests of what was read, and those of another workspace are none of them.
+            (Part::Code, &compiled.apart, false),
+            // No test run starts what stands beside.
+            (Part::Beside, &compiled.beside, false),
+        ];
         let mut lacks = index.gaps.clone();
-        lacks.extend(
-            no_tests
-                .clone()
-                .map(|(what, unread)| format!("{what}: {}.", unread.why)),
-        );
-        for (what, unread) in no_tests.chain(no_code) {
-            index.gaps.push(format!("{what}: {}.", unread.why));
-            if unread.by_code {
-                index.unread.insert(what, unread.why.clone());
+        for (part, places, holds_tests) in missing {
+            let told = part.told(places);
+            // A test in what was not read may reach anything.
+            if holds_tests {
+                lacks.extend(told.iter().cloned());
+            }
+            index.gaps.extend(told);
+            for (place, why) in places {
+                index.miss(part.missing(place).to_string(), why.clone());
             }
         }
+        index
+            .gaps
+            .extend(compiled.off.iter().map(|(file, features)| {
+                format!("`{file}` was not read: cargo compiles it only with {features}.")
+            }));
+        let other_rust = compiled.other_rust.iter();
+        index
+            .gaps
+            .extend(other_rust.map(|other| format!("Where code was not read: {other}.")));
         index.gaps.extend(unruled);
         if !compiled.others {
             let links = Links::of(&compiled.facts, &crates);
@@ -297,12 +319,70 @@ impl Index {
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            absent: BTreeSet::new(),
+            later: false,
             outside: None,
             lints: None,
             shapes: None,
             tests: None,
             source: Source::Run,
         }
+    }
+}
+
+/// What of a package or a workspace was not read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Code,
+    Tests,
+    /// An example or a bench.
+    Beside,
+}
+
+impl Part {
+    /// How many places that are missing for one reason get a sentence each.
+    const EACH: usize = 3;
+
+    /// That it is missing at `place`, a folder or the first file of a crate.
+    fn missing(self, place: &str) -> Missing<'_> {
+        match self {
+            Part::Code => Missing::Code(place),
+            Part::Tests => Missing::Tests(place),
+            Part::Beside => Missing::Beside(place),
+        }
+    }
+
+    /// What is told of `places`, each with its reason: a sentence for each, or one for many that share a reason.
+    fn told(self, places: &BTreeMap<String, NoPart>) -> Vec<String> {
+        let mut by_reason = BTreeMap::<String, Vec<&str>>::new();
+        for (place, why) in places {
+            by_reason.entry(why.to_string()).or_default().push(place);
+        }
+        let told = by_reason.into_iter().flat_map(|(why, places)| {
+            let what = match places.split_at_checked(Part::EACH) {
+                Some((first, more)) if !more.is_empty() => {
+                    let first: Vec<String> = first
+                        .iter()
+                        .map(|place| self.missing(place).named())
+                        .collect();
+                    let part = match self {
+                        Part::Code => "code",
+                        Part::Tests => "tests",
+                        Part::Beside => "example or bench",
+                    };
+                    let (first, more) = (first.join(", "), more.len());
+                    vec![format!("No {part} of {first} and {more} more was read")]
+                }
+                _ => places
+                    .iter()
+                    .map(|place| self.missing(place).to_string())
+                    .collect(),
+            };
+            what.into_iter()
+                .map(move |what| format!("{what}: {why}."))
+                .collect::<Vec<_>>()
+        });
+        told.collect()
     }
 }
 

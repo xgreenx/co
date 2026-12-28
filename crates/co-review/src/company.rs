@@ -1238,14 +1238,17 @@ impl Company<'_> {
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.now(member).in_work(), |sum, row| {
-                    sum.without(task_id.as_str(), row)
-                });
+                let hand = board.in_hand(member, &wanted.moves);
+                let before =
+                    rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
                     && let Some(refusal) =
                         rows().find_map(|row| before.refuses(&task, row))
                 {
-                    return Err(refusal.into());
+                    let unnamed = board.unnamed(&before, member, &wanted.moves);
+                    return Err(
+                        Refusal::new(format!("{}{unnamed}", refusal.reason())).into()
+                    );
                 }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);

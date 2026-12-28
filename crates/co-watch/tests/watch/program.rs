@@ -126,6 +126,7 @@ impl Shelf {
                 address: format!("file://{}/", self.root.path().join("origin").display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
             forks: Arc::default(),
         };
