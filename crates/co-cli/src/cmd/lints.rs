@@ -19,6 +19,7 @@ use co_callers::{
 use co_core::{
     ChangeName,
     NamesChange as _,
+    PullRequestRef,
     Refusal,
     Repo,
     Sha,
@@ -40,7 +41,10 @@ use co_lints::{
     Sides,
 };
 use co_review::diff::Whole;
-use co_store::task::Listing;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 use co_watch::{
     lints::{
         Contracts,
@@ -151,25 +155,31 @@ impl Company<'_> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `change`, which one of `tasks` holds, that the tool keeps from a lint which refuses. None is said of a
-    /// request from outside, which no merge waits for, and of a number that no task gave.
+    /// The files of `change` that the tool keeps from a lint which refuses; `store` tells what stands behind a number. None
+    /// is said of a request from outside, which no merge waits for, and of a number that no task gave.
     pub(crate) fn unread_by_tool(
         &self,
         change: &ChangeName,
-        tasks: &Listing,
+        store: &ReadStore,
     ) -> Result<UnreadFiles, Refusal> {
-        let subject = change.subject();
-        let task = tasks.task_of(&subject);
-        let shown = task.and_then(|task| task.link_of(&subject));
-        let ask = match shown.as_ref().or(change.pull_request()) {
-            Some(pr) => {
-                let folder = Path::new(".");
-                let github = self.github()?;
-                LintAsk::of(&github.pull_request(Some(&pr.to_string()), None, folder)?)
+        let of_request = |pr: &PullRequestRef| -> Result<Option<LintAsk>, Refusal> {
+            let folder = Path::new(".");
+            let github = self.github()?;
+            let request = github.pull_request(Some(&pr.to_string()), None, folder)?;
+            Ok(LintAsk::of(&request))
+        };
+        let ask = match change.pull_request() {
+            Some(pr) => of_request(pr)?,
+            None => {
+                let (tasks, subject) = (store.tasks()?, change.subject());
+                let task = tasks.task_of(&subject);
+                match task.and_then(|task| task.link_of(&subject)) {
+                    Some(pr) => of_request(&pr)?,
+                    None => task
+                        .and_then(|task| task.unshown(&subject))
+                        .map(LintAsk::of_change),
+                }
             }
-            None => task
-                .and_then(|task| task.unshown(&subject))
-                .map(LintAsk::of_change),
         };
         let Some(change) = ask else {
             return Ok(UnreadFiles::default());

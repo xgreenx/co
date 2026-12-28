@@ -9,7 +9,6 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::lints_pass::LintsPass;
-use co_store::task::Tasks as _;
 
 use crate::{
     Checked,
@@ -55,7 +54,7 @@ impl Command for PassArgs {
         } = self;
         let place = &ctx.company;
         let mut co = place.judging(place.store(&checked)?)?;
-        let unread = place.unread_by_tool(&change, &co.store.as_ref().tasks()?)?;
+        let unread = place.unread_by_tool(&change, co.store.as_ref())?;
         let pass = LintsPass {
             change,
             files,
