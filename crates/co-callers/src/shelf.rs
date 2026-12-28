@@ -108,6 +108,8 @@ const NO_BASE: &str = "no commit before the branch has an index to compare it wi
 pub enum Why {
     /// The repository holds no code that an index is made of: nobody has to do anything.
     NoCode,
+    /// The commit is the head of a request that changes none of it: nobody has to do anything.
+    Untouched,
     /// What stands in the way, in one sentence.
     Hindered(String),
 }
@@ -117,6 +119,9 @@ impl Display for Why {
         match self {
             Why::NoCode => {
                 f.write_str("this repository holds no code that can be read here")
+            }
+            Why::Untouched => {
+                f.write_str("the change touches no code that can be read here")
             }
             Why::Hindered(why) => f.write_str(why),
         }
@@ -175,6 +180,11 @@ impl Note {
     /// Whether the commit is to be read again at `now`.
     pub fn is_due(&self, now: Timestamp) -> bool {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
+    }
+
+    /// Whether it was not read, as the head of a request that touches no code.
+    fn is_untouched(&self) -> bool {
+        matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
     }
 
     /// Whether an index stands behind it.
@@ -321,6 +331,12 @@ impl Shelf {
     /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
     pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
         Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))
+    }
+
+    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
+    pub fn is_base_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
+        let note = self.note(commit)?;
+        Ok(note.is_none_or(|note| note.is_due(now) || note.is_untouched()))
     }
 
     /// What `commit` gave; none where nobody read it yet.
@@ -658,23 +674,39 @@ impl Shelf {
         Ok(Some(Switched::all(added, &of(&asked.head))?))
     }
 
+    /// The nearest commit that has an index: `commit` of the repository at `clone`, or one before it.
+    pub fn last_indexed(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Sha>, ShelfError> {
+        let kept = self.kept(&Shelf::ending())?;
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        let asked = Asked {
+            clone,
+            base: commit.clone(),
+            head: commit.clone(),
+        };
+        for commit in asked.before(runner)? {
+            // Those that gave none are few.
+            if kept.contains_key(&commit) && self.holds(&commit)? {
+                return Ok(Some(commit));
+            }
+        }
+        Ok(None)
+    }
+
     /// The index of the nearest commit before the base that has one.
     fn before(
         &self,
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Index>, ShelfError> {
-        let kept = self.kept(&Shelf::ending())?;
-        if kept.is_empty() {
-            return Ok(None);
-        }
-        // Those that gave none are few.
-        let mut commits = asked.before(runner)?.into_iter();
-        commits
-            .by_ref()
-            .filter(|commit| kept.contains_key(commit))
-            .find_map(|commit| self.read(&commit).transpose())
-            .transpose()
+        let last = self.last_indexed(asked.clone, &asked.base, runner)?;
+        Ok(last.map(|last| self.read(&last)).transpose()?.flatten())
     }
 
     /// The tests of `commit`; none where they are not kept.
