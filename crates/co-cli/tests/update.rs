@@ -4740,13 +4740,18 @@ impl Versions {
 
     /// 0.5.0 comes out, with a note on what the company has to do.
     fn asks(&mut self) {
+        self.asks_as(1);
+    }
+
+    /// 0.5.0 comes out so, its commit in the place `at` of the commits.
+    fn asks_as(&mut self, at: usize) {
         let program = self.checkout._folder.path().join("program");
         fs::write(
             program.join("changes").join("a-key.do.md"),
             "- **Name a key** in `x.toml`.\n",
         )
         .expect("a note");
-        self.commits[1] = program.commit_all("a release");
+        self.commits[at] = program.commit_all("a release");
         program.run(&["tag", "0.5.0"]);
     }
 
@@ -4836,6 +4841,18 @@ impl Versions {
         seen: Option<&str>,
         done: Option<&str>,
     ) -> Result<String, Refusal> {
+        let mut out = Vec::new();
+        self.writes(to, (seen, done), &mut out)?;
+        Ok(String::from_utf8(out).expect("its output"))
+    }
+
+    /// `co version <to>` with what `--seen` and `--done` say, its output written to `out` as it comes.
+    fn writes(
+        &self,
+        to: &str,
+        (seen, done): (Option<&str>, Option<&str>),
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
@@ -4860,7 +4877,6 @@ impl Versions {
             work,
             up_within: Duration::from_secs(3),
         };
-        let mut out = Vec::new();
         let args = VersionArgs {
             to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
@@ -4870,11 +4886,10 @@ impl Versions {
             by_itself: self.by_itself,
         };
         if self.by_itself {
-            way.reports(&args, &mut out)?;
+            way.reports(&args, out)
         } else {
-            way.go(&args, &mut out)?;
+            way.go(&args, out)
         }
-        Ok(String::from_utf8(out).expect("its output"))
     }
 
     /// Merges the request `number` and installs nothing, as a call that ends there.
@@ -5524,6 +5539,48 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
 
     assert_eq!(versions.told(), Some(End::Live));
     assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// An answer is kept while the log of the version before is still to be read, and the call that waits for it goes on.
+/// Breaks: refuse the answer as long as that call is under way; tell that call nothing; take an answer that nothing asked
+/// for.
+#[test]
+fn an_answer_beside_a_look_has_the_next_version_tried_at_once() {
+    let mut versions = Versions::watched("5s", "true");
+    versions.asks_as(2);
+    let (read, mut write) = io::pipe().expect("a pipe");
+    let mut lines = BufReader::new(read)
+        .lines()
+        .map(|line| line.expect("a line"));
+    let next = Origin::link(2);
+
+    thread::scope(|scope| {
+        let versions = &versions;
+        let look = scope.spawn(move || {
+            versions
+                .writes("0.3.0", (None, None), &mut write)
+                .map_err(|e| e.to_string())
+        });
+        lines
+            .find(|line| line.starts_with("the next version waits: "))
+            .expect("the note stops it");
+        let kept = versions.done("named it").expect("an answer");
+        lines
+            .find(|line| line.starts_with(&format!("{next} names ")))
+            .expect("the request of the next version");
+        let unasked = versions.done("named it").expect_err("no question");
+
+        assert!(
+            kept.contains("the daemon goes on with `co version 0.5.0`"),
+            "{kept}"
+        );
+        assert_eq!(
+            unasked.to_string(),
+            "stopped at the step `checks`: nothing waits for --done or --again"
+        );
+        look.join().expect("the look").expect("live");
+    });
+    assert_eq!(versions.told(), Some(End::Live));
 }
 
 /// Break: hand the daemon a request that the call links itself.
