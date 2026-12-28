@@ -68,6 +68,12 @@ impl Builds {
             base: base.flatten(),
         })
     }
+
+    /// Whether one of them failed and is tried again, which may go on for long.
+    pub(crate) fn are_tried_again(&self) -> bool {
+        let both = [&self.head, &self.base];
+        both.into_iter().flatten().any(Note::is_tried_again)
+    }
 }
 
 /// What the lints said, and what they had for it.

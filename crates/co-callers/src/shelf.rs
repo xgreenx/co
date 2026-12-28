@@ -195,6 +195,11 @@ impl Note {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
     }
 
+    /// Whether it was not read for something that may pass, and another try comes.
+    pub fn is_tried_again(&self) -> bool {
+        matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
+    }
+
     /// Whether it was not read, as the head of a request that touches no code.
     fn is_untouched(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
