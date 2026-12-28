@@ -122,6 +122,12 @@ pub fn goes_by_an_error_that_is_written(fault: Box<dyn error::Error>) -> bool {
     format!("it said {fault}").contains("denied")
 }
 
+pub fn compares_a_code(ran: &Output, fault: &Fault) -> bool {
+    let Fault::Failed { why } = fault;
+    let is_known = matches!(why.as_str(), "offline" | "denied") || why == "limited";
+    is_known || String::from_utf8_lossy(&ran.stdout).trim() == "true"
+}
+
 pub struct Limits(bool);
 
 impl TryFrom<&Output> for Limits {
@@ -275,7 +281,7 @@ fn one_word_of_a_program_or_an_error_is_found() {
 }
 
 /// Breaks: find what a type reads of a text, the words that a type of their own keeps, an id, a path or an option, one word of a
-/// text that nobody knows, a sign, a text made at run time, two constants, a name in a list, or a test.
+/// text that nobody knows or that is all of an answer, a sign, a text made at run time, two constants, a name in a list, or a test.
 #[test]
 fn nothing_else_is_found() {
     let is_known = |says: &&String| {

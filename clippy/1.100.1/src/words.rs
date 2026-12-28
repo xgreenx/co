@@ -533,7 +533,8 @@ struct Tests<'a, 'tcx> {
 }
 
 impl<'tcx> Tests<'_, 'tcx> {
-    /// Takes in a test at `span` by `words`, of the text `of` where that is known.
+    /// Takes in a test at `span` by `words`, which are looked for in the text `of`. There is none where a text is compared as a
+    /// whole: one word is a value then, such as a code or a name.
     fn test(&mut self, span: Span, words: Vec<String>, of: Option<&'tcx Expr<'tcx>>) {
         let counts: Vec<String> =
             words.into_iter().filter(|words| words.has_word()).collect();
@@ -626,10 +627,10 @@ impl<'tcx> Visitor<'tcx> for Tests<'_, 'tcx> {
             {
                 match (code.constants(left), code.constants(right)) {
                     (words, other) if other.is_empty() => {
-                        self.test(expr.span, words, Some(right));
+                        self.test(expr.span, words, None);
                     }
                     (other, words) if other.is_empty() => {
-                        self.test(expr.span, words, Some(left));
+                        self.test(expr.span, words, None);
                     }
                     _ => {}
                 }
@@ -654,7 +655,7 @@ impl<'tcx> Visitor<'tcx> for Tests<'_, 'tcx> {
             let is_constant =
                 against.is_some_and(|of| !self.code.constants(of).is_empty());
             if !is_constant {
-                self.test(pat.span, self.text_of(held), against);
+                self.test(pat.span, self.text_of(held), None);
             }
         }
         intravisit::walk_pat(self, pat);
