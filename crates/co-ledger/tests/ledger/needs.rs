@@ -57,6 +57,7 @@ use co_github::{
     Activity,
     Answers,
     Association,
+    Blocked,
     GitHub as _,
     GitHubError,
     Login,
@@ -73,7 +74,6 @@ use co_github::{
 };
 use co_ledger::{
     needs::{
-        Blocked,
         Item,
         Needs,
         NeedsError,

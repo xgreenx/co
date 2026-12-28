@@ -25,12 +25,13 @@ use co_core::{
 };
 use co_github::{
     Answers,
+    Blocked,
     ByPr,
     Carry,
     Head,
     Known,
     Login,
-    MergeStatus,
+    MergeState,
     Unread,
     github::GitHub,
 };
@@ -233,6 +234,16 @@ enum Waits<'p> {
     Verdicts(Vec<Group>),
     /// A merge of its base, which it conflicts with.
     Conflict(&'p str),
+    /// A merge of its base, which a rule asks for.
+    Behind(&'p str),
+    /// The open PR whose branch is its base.
+    After(PullRequestRef),
+    /// The repo's default branch as its base.
+    Retarget,
+    /// The changes a review on GitHub asks for.
+    Changes,
+    /// Its author, who marks it ready.
+    Ready,
     /// The owner, whose merge the table makes it.
     Owner,
     /// Its author, a person outside the company.
@@ -249,8 +260,10 @@ struct Unmerged<'p> {
     head: &'p Head,
     /// The review groups whose verdicts it lacks.
     missing: Vec<Group>,
-    /// Whether it conflicts with its base.
-    conflicts: bool,
+    /// What keeps it from merging on GitHub.
+    blocks: Vec<Blocked>,
+    /// Whether somebody asks for changes on GitHub.
+    asks_changes: bool,
     /// The members' holds on it.
     holds: Vec<HeldPr>,
     /// Whether the table makes its merge the owner's.
@@ -258,14 +271,30 @@ struct Unmerged<'p> {
 }
 
 impl<'p> Unmerged<'p> {
-    /// Each thing it waits for: its missing verdicts, its conflict and the holds on it, else who merges it.
+    /// Each thing it waits for: its missing verdicts, what blocks it on GitHub and the holds on it, else who merges it.
     fn waits(self) -> Vec<Waits<'p>> {
         let mut waits = Vec::new();
         if !self.missing.is_empty() {
             waits.push(Waits::Verdicts(self.missing));
         }
-        if self.conflicts {
-            waits.push(Waits::Conflict(&self.head.base));
+        let base = self.head.base.as_str();
+        waits.extend(self.blocks.into_iter().filter_map(|blocked| {
+            Some(match blocked {
+                Blocked::Conflicts => Waits::Conflict(base),
+                Blocked::Behind => Waits::Behind(base),
+                Blocked::After(base) => Waits::After(base),
+                Blocked::OtherBase => Waits::Retarget,
+                Blocked::Draft => Waits::Ready,
+                // Told below, also where no rule counts the review.
+                Blocked::ChangesRequested => return None,
+                // Whoever merges it gives the approval and reads the checks.
+                Blocked::NeedsApproval | Blocked::CiRed | Blocked::RequiredCheck => {
+                    return None;
+                }
+            })
+        }));
+        if self.asks_changes {
+            waits.push(Waits::Changes);
         }
         waits.extend(self.holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
@@ -288,6 +317,11 @@ impl fmt::Display for Waits<'_> {
             Waits::Conflict(base) => {
                 write!(f, "a merge of {base}, which it conflicts with")
             }
+            Waits::Behind(base) => write!(f, "a merge of {base}, which it is behind"),
+            Waits::After(base) => write!(f, "the merge of {base}, its base"),
+            Waits::Retarget => f.write_str("its base to be the repo's default branch"),
+            Waits::Changes => f.write_str("the changes a review on GitHub asks for"),
+            Waits::Ready => f.write_str("its author to mark it ready"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
             Waits::Lift(HeldPr {
                 by,
@@ -423,7 +457,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
             let unmerged = Unmerged {
                 head,
                 missing,
-                conflicts: state.is_some_and(|state| state.status == MergeStatus::Dirty),
+                blocks: state.into_iter().flat_map(MergeState::blocks).collect(),
+                asks_changes: state.is_some_and(MergeState::asks_changes),
                 holds: self.room.held(&directory, slice::from_ref(&one.pr)),
                 owned,
             };

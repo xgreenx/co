@@ -12,7 +12,6 @@ mod store;
 
 pub use item::{
     Asked,
-    Blocked,
     Item,
     Owner,
     Priority,

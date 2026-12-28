@@ -16,7 +16,10 @@ use co_core::{
         OWNER_WORD,
     },
 };
-use co_github::MergeStatus;
+use co_github::{
+    Blocked,
+    MergeStatus,
+};
 use indexmap::{
     IndexMap,
     IndexSet,
@@ -171,6 +174,31 @@ enum Stop {
     Rests(String),
     /// Its author's move, as an instruction.
     Authors(String),
+}
+
+impl Stop {
+    /// Who moves on what `blocked` says; none where that is judged elsewhere: a missing approval by the merge owner, asked
+    /// changes by [`MergeState::asks_changes`], and checks at the merge.
+    fn of(blocked: Blocked) -> Option<Stop> {
+        Some(match blocked {
+            Blocked::Draft => Stop::Authors(
+                "on hold or unfinished: read its last comment first".to_owned(),
+            ),
+            Blocked::After(base) => {
+                Stop::Rests(format!("waits on {base}, its base, to merge first"))
+            }
+            Blocked::OtherBase => {
+                Stop::Authors("set its base to the repo's default branch".to_owned())
+            }
+            Blocked::Conflicts | Blocked::Behind => {
+                Stop::Authors("merge main".to_owned())
+            }
+            Blocked::NeedsApproval
+            | Blocked::ChangesRequested
+            | Blocked::CiRed
+            | Blocked::RequiredCheck => return None,
+        })
+    }
 }
 
 impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
@@ -423,12 +451,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Some(if let Some(settled) = settled {
             // GitHub settles it before co's next sync records it: without this a merged PR rings "your merge".
             Stop::Rests(format!("waits on co's sync: GitHub reports it {settled}"))
-        } else if state.status == MergeStatus::Draft {
-            Stop::Authors("on hold or unfinished: read its last comment first".to_owned())
-        } else if let Some(base) = &state.stacked_on {
-            Stop::Rests(format!("waits on {base}, its base, to merge first"))
-        } else if matches!(state.status, MergeStatus::Dirty | MergeStatus::Behind) {
-            Stop::Authors("merge main".to_owned())
+        } else if let Some(stop) = state.blocks().find_map(Stop::of) {
+            stop
         } else if !state.rebaseable
             && state.methods.rebase_alone()
             && state.status != MergeStatus::Unknown

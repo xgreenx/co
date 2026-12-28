@@ -39,6 +39,7 @@ use co_github::{
     Answers,
     AskAgain,
     Before,
+    Blocked,
     FileDiff,
     GitHub,
     GitHubReview,
@@ -51,7 +52,6 @@ use co_github::{
     Seen,
     TakenBack,
 };
-use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -1035,17 +1035,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if ci.draft {
             stops.push(Stop::draft(pr));
         }
-        if let Some(base) = &merge.stacked_on {
-            stops.push(Stop::company(format!(
-                "{pr} merges after {base}, its base."
-            )));
-        }
-        if !merge.into_default {
-            stops.push(Stop::company(format!(
-                "{pr} would merge into {}, not the repo's default branch: retarget it first.",
-                ci.base
-            )));
-        }
         let holds = state.holds.iter().flatten();
         stops.extend(holds.map(|hold| Stop::new(StopKind::Held, Held(hold).to_string())));
         stops.extend(
@@ -1064,11 +1053,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let vetoers = GitHubReview::vetoers(&reviews);
         let mut veto = StopKind::Company;
         // An unstable PR merges: its checks are read below.
-        if let Some(blocked) =
-            Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed)
-        {
+        for blocked in merge.blocks().filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
+                Blocked::After(base) => stops.push(Stop::company(format!(
+                    "{pr} merges after {base}, its base."
+                ))),
+                Blocked::OtherBase => stops.push(Stop::company(format!(
+                    "{pr} would merge into {}, not the repo's default branch: retarget it first.",
+                    ci.base
+                ))),
                 Blocked::Draft if ci.draft => {} // told above
                 // Read below.
                 Blocked::RequiredCheck
@@ -1087,7 +1081,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     stops.push(Stop::new(StopKind::Rule, why));
                 }
                 Blocked::Conflicts => stops.push(Stop::new(StopKind::Conflict, why)),
-                Blocked::CiRed | Blocked::After(_) => {
+                Blocked::CiRed => {
                     stops.push(Stop::new(StopKind::ForGood, why));
                 }
             }

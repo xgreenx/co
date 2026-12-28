@@ -40,6 +40,7 @@ use co_github::{
     Login,
     MergeState,
     MergeStatus,
+    ReviewDecision,
 };
 use co_messages::{
     members::KeptStaff,
@@ -351,6 +352,49 @@ fn a_conflict_is_named_beside_a_silent_seat() {
         merges.waits(),
         "a verdict of team-lead and a merge of main, which it conflicts with"
     );
+}
+
+/// Break: know a conflict alone, and its lead reads that it waits for a merge line, which is refused.
+#[test]
+fn what_keeps_an_approved_pr_from_merging_is_named() {
+    let stacked = MergeState {
+        stacked_on: Some(OWNERS.parse().expect("a PR link")),
+        into_default: false,
+        ..state(MergeStatus::Clean)
+    };
+    let other_base = MergeState {
+        into_default: false,
+        ..state(MergeStatus::Clean)
+    };
+    let vetoed = MergeState {
+        decision: Some(ReviewDecision::ChangesRequested),
+        ..state(MergeStatus::Blocked)
+    };
+    let plainly = MergeState {
+        vetoers: vec!["bo".to_owned()],
+        ..state(MergeStatus::Clean)
+    };
+    for (merge, waits) in [
+        (stacked, format!("the merge of {OWNERS}, its base")),
+        (
+            other_base,
+            "its base to be the repo's default branch".to_owned(),
+        ),
+        (
+            state(MergeStatus::Behind),
+            "a merge of main, which it is behind".to_owned(),
+        ),
+        (vetoed, "the changes a review on GitHub asks for".to_owned()),
+        (
+            plainly,
+            "the changes a review on GitHub asks for".to_owned(),
+        ),
+        (state(MergeStatus::Unstable), "its merge line".to_owned()),
+    ] {
+        let mut merges = Merges::approved();
+        merges.github().merge_state.insert(URL.into(), merge);
+        assert_eq!(merges.waits(), waits);
+    }
 }
 
 /// Break: leave the holds out, and a held PR is told as waiting for its merge; or name them alone, and its conflict is

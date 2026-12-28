@@ -789,6 +789,17 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
         .is(&[(LEAD, &format!("{URL}: your merge"))], "");
 }
 
+/// Break: judge the stacked one alone, and its lead is rung for a merge that is refused.
+#[test]
+fn an_approved_pr_into_another_branch_than_the_default_one_is_its_authors() {
+    let around = Around::merging(AtMerge::lead().at(MergeState {
+        into_default: false,
+        ..state(MergeStatus::Clean, None)
+    }));
+    let retarget = format!("{URL}: set its base to the repo's default branch");
+    around.owners(&approved([])).is(&[(DEV, &retarget)], "");
+}
+
 #[test]
 fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebases_alone()
 {

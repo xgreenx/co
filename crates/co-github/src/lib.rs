@@ -104,6 +104,7 @@ pub use github::{
         Unread,
     },
     beside::Beside,
+    blocked::Blocked,
     by_daemon::{
         DaemonReads,
         GitHubReadRoute,

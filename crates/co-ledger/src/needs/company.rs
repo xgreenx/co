@@ -14,6 +14,7 @@ use co_core::{
 use co_github::{
     Activity,
     Answers,
+    Blocked,
     ByPr,
     GitHubError,
     MergeState,
@@ -40,7 +41,6 @@ use super::{
     Reads,
     item::{
         Asked,
-        Blocked,
         Item,
         Owner,
     },
@@ -294,7 +294,7 @@ impl AtMerge {
             .into_iter()
             .chain(approved)
             .map(|(pr, item)| {
-                let blocked = Blocked::of(states.get(pr));
+                let blocked = states.get(pr).and_then(MergeState::button);
                 (
                     pr.clone(),
                     Item {
