@@ -1,7 +1,5 @@
 //! `co pr design`: who opens the design of a row, whom it calls, and who takes a role off.
 
-use co_fixtures::assert_alike;
-use co_store::task::Of;
 use std::fs;
 
 use co_core::{
@@ -14,6 +12,7 @@ use co_core::{
     Taken,
 };
 use co_fixtures::{
+    assert_alike,
     github::opened,
     pr,
     tasks::{
@@ -41,7 +40,10 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TaskQuestions,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::fixture::{

@@ -1,14 +1,6 @@
 //! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
-use co_fixtures::{
-    assert_alike,
-    github::APP_LOGIN,
-};
-use co_store::task::{
-    Of,
-    RequestKind,
-};
 use std::{
     collections::BTreeSet,
     fs,
@@ -37,7 +29,9 @@ use co_core::{
     company::OWNER,
 };
 use co_fixtures::{
+    assert_alike,
     github::{
+        APP_LOGIN,
         FakeGitHub,
         OWNER_LOGIN,
         opened,
@@ -81,6 +75,8 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
+        RequestKind,
         Step,
         Task,
         Tasks,

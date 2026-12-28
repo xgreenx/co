@@ -1,6 +1,5 @@
 //! `co shape`: what a fresh architect is told of a row, who asks and how often, and what is counted.
 
-use co_fixtures::assert_alike;
 use std::fs;
 
 use co_core::{
@@ -15,6 +14,7 @@ use co_core::{
     Taken,
 };
 use co_fixtures::{
+    assert_alike,
     pr,
     tasks::pull,
 };

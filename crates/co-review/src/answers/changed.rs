@@ -1,7 +1,6 @@
 //! The points of the owner that a change builds otherwise than he said: each is put to him with what is proposed in its
 //! place, and its approve waits until he says yes.
 
-use co_store::task::Of;
 use std::{
     collections::BTreeSet,
     fmt,
@@ -34,6 +33,7 @@ use co_store::{
         Store,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },

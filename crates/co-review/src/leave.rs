@@ -1,7 +1,6 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and what the row waits for since, so the member
 //! who goes on with it reads where it stands; or it gives the row back as it is, with one sentence why.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -36,6 +35,7 @@ use co_store::{
     roster::Roster,
     store::Write,
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks as _,

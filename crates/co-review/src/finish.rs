@@ -1,6 +1,5 @@
 //! `co finish`: a member ends a plan row with what it leaves, or its lead gives the row up.
 
-use co_store::task::Of;
 use std::{
     collections::BTreeSet,
     convert::Infallible,
@@ -42,6 +41,7 @@ use co_store::{
     roster::Roster,
     store::Write,
     task::{
+        Of,
         Task,
         Tasks,
     },

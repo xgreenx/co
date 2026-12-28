@@ -172,3 +172,16 @@ fn a_row_of_a_paused_task_is_not_in_work_and_keeps_its_member_from_rest() -> Out
     assert_eq!((now.doing(), now.rests()), (Doing::Free, false));
     Ok(())
 }
+
+/// Break: count a request of a paused task, and its member counts as busy with work that nobody goes on with.
+#[test]
+fn a_request_of_a_paused_task_is_none_that_goes_on() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "dev-row", "any", "open")])?;
+    desk.linked_to(&desk.task, pr!(21))?;
+    assert!(desk.dev_row()?.has_request());
+    let word = "W-0001".parse()?;
+    desk.write_as("manager", Paused { word })?;
+    assert!(!desk.dev_row()?.has_request());
+    Ok(())
+}

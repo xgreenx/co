@@ -2,7 +2,6 @@
 //! of that author: changes to answer, its self-review, a conflict, a failed check, or a draft to end. Who leads its task
 //! hears of it once, and decides whether another member goes on with it or it closes.
 
-use co_store::task::Of;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -38,6 +37,7 @@ use co_store::{
     roster::Roster,
     settings::Settings,
     task::{
+        Of,
         Task,
         Who,
     },

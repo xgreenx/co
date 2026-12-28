@@ -2,7 +2,6 @@
 //! the store, from what the daemon last heard of GitHub, and from the commit this program was built at. No ask waits for
 //! GitHub.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -83,6 +82,7 @@ use co_store::{
     },
     task::{
         Helped,
+        Of,
         Task,
         Tasks as _,
     },

@@ -14,7 +14,6 @@
 //!
 //! The team lead hears once of each merged design of an open row, with the command that writes its rows into the plan.
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -70,6 +69,7 @@ use co_store::{
         LastLook,
         LookWait,
         Looker,
+        Of,
         Task,
         Tasks as _,
     },

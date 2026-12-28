@@ -1,6 +1,5 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
-use co_core::PullRequestRef;
 use std::{
     fs,
     slice,
@@ -19,6 +18,7 @@ use co_core::{
     PrLinked,
     PrSettled,
     PrState,
+    PullRequestRef,
     Released,
     TaskId,
 };

@@ -1,8 +1,6 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
-use co_fixtures::github::APP_LOGIN;
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -65,7 +63,10 @@ use co_core::{
 use co_fixtures::{
     Program,
     account,
-    github::Repo,
+    github::{
+        APP_LOGIN,
+        Repo,
+    },
     name,
     store::{
         git,
@@ -139,6 +140,7 @@ use co_store::{
     },
     task::{
         NoCarry,
+        Of,
         Task,
         Tasks,
     },

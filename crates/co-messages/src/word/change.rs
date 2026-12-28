@@ -2,7 +2,6 @@
 //! the orders, whether a row is cancelled, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
-use co_store::task::Of;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -67,6 +66,7 @@ use co_store::{
     },
     task::{
         LoadError,
+        Of,
         Task,
         TaskFile,
         Tasks as _,

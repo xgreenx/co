@@ -1,8 +1,6 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
-use co_fixtures::assert_alike;
-use co_store::task::Of;
 use std::{
     collections::BTreeMap,
     fs,
@@ -28,6 +26,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     pr,
     store::git,
     tasks::{
@@ -61,6 +60,7 @@ use co_store::{
         Roster,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },

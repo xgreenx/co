@@ -9,7 +9,6 @@
 mod board;
 mod lonely;
 
-use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -88,6 +87,7 @@ use co_store::{
         Asking,
         Cast,
         LinkedRequest,
+        Of,
         OwnChecks,
         Task,
         Tasks as _,

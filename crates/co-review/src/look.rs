@@ -1,7 +1,6 @@
 //! How to see that what a pull request brings works once it is live, in the words of whoever builds it, which its
 //! reviewers read with the change.
 
-use co_store::task::Of;
 use std::{
     fmt,
     str::FromStr,
@@ -17,6 +16,7 @@ use co_core::{
 use co_store::{
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },

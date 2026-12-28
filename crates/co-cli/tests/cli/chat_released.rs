@@ -1,6 +1,5 @@
 //! What the application may tell of the company's tasks, over a real store.
 
-use co_core::PullRequestRef;
 use std::{
     fs,
     sync::Arc,
@@ -14,6 +13,7 @@ use co_core::{
     Build,
     KeptBack,
     PrLinked,
+    PullRequestRef,
     Released,
     StaffLimits,
 };

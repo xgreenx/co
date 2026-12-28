@@ -1,6 +1,5 @@
 //! `page.rows`: how far each row of a plan is, what it comes after, and what stays off the page.
 
-use co_core::PullRequestRef;
 use std::{
     fs::{
         self,
@@ -15,6 +14,7 @@ use co_core::{
     Finished,
     Orbit,
     PrRow,
+    PullRequestRef,
     RowMoved,
     daemon::Serves as _,
 };

@@ -1,7 +1,6 @@
 //! The other side of each bond of a change: a row of another repository with which its row does one thing. Its author
 //! says what of it they compared, and at which commit.
 
-use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -16,7 +15,10 @@ use co_github::GitHub;
 use co_ledger::LogError;
 use co_store::{
     store::ReadStore,
-    task::Tasks,
+    task::{
+        Of,
+        Tasks,
+    },
 };
 use indexmap::{
     IndexMap,

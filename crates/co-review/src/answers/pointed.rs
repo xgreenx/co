@@ -3,7 +3,6 @@
 //! what and why; or left to another open row that names it. One reviewer judges those answers: the task's lead, or an
 //! architect where the lead wrote a row of the change or builds it.
 
-use co_store::task::Of;
 use std::{
     cell::OnceCell,
     collections::{
@@ -37,6 +36,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },

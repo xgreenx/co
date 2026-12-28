@@ -1,6 +1,5 @@
 //! The index of every task: kept from one ask to the next, and equal to a whole fold after any change.
 
-use co_fixtures::assert_alike;
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -33,6 +32,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     tasks::{
         commit_id,
         linked,
