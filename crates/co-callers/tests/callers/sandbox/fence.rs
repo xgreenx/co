@@ -22,7 +22,13 @@ use std::{
     },
     process::Command,
     slice,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
     thread,
     time::{
         Duration,
@@ -202,7 +208,13 @@ impl Project {
 
     /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
-        let Err(refused) = self.compiled(bounds)? else {
+        self.refused_by(bounds, &System::default())
+    }
+
+    /// The same, where `runner` starts each command.
+    fn refused_by(&self, bounds: Bounds, runner: &dyn CommandRunner) -> Outcome<String> {
+        let commit = self.clone.path().commit_all("the project");
+        let Err(refused) = self.build_by(&commit, Whose::Others(bounds), runner)? else {
             return Err("it compiled".into());
         };
         let told = refused.to_string();
@@ -813,15 +825,36 @@ fn no_provider_of_credentials_starts() -> Outcome {
     Ok(())
 }
 
-/// Break: allow the fetch each address at port 443.
+/// Runs what the system runs, in a fence that lets a fetch out at this port in the place of 443, which another program of the
+/// machine may hold.
+struct At {
+    port: u16,
+    /// How many programs it let out there.
+    let_out: AtomicUsize,
+}
+
+impl CommandRunner for At {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        let https = "(remote tcp4 \"*:443\")";
+        let own = format!("(remote tcp4 \"*:{}\")", self.port);
+        if command.argv().iter().any(|word| word.contains(https)) {
+            self.let_out.fetch_add(1, Ordering::Relaxed);
+        }
+        let words = command.argv().iter().map(|word| word.replace(https, &own));
+        System::default().run(&command.clone().with_argv(words))
+    }
+}
+
+/// Break: allow the fetch each address at the port of https.
 #[test]
 fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
-    let listens = TcpListener::bind("0.0.0.0:443")?;
+    let listens = TcpListener::bind("0.0.0.0:0")?;
     listens.set_nonblocking(true)?;
+    let port = listens.local_addr()?.port();
     // macOS answers for its own name with an address of its network card.
     let own = String::from_utf8(Command::new("/bin/hostname").output()?.stdout)?;
     for host in ["127.0.0.1", "localhost", "[::ffff:127.0.0.1]", own.trim()] {
-        let from = format!("https://{host}/lent");
+        let from = format!("https://{host}:{port}/lent");
         let project = Project::of(&[
             (
                 "Cargo.toml",
@@ -836,8 +869,13 @@ fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
                 ),
             ),
         ])?;
-        let refused = project.refused(Bounds::default())?;
+        let at = At {
+            port,
+            let_out: AtomicUsize::new(0),
+        };
+        let refused = project.refused_by(Bounds::default(), &at)?;
         assert!(refused.contains("is not to be had"), "{host}: {refused}");
+        assert!(at.let_out.into_inner() > 0, "{host}");
         let came = listens.accept().map_err(|error| error.kind());
         assert_eq!(came.err(), Some(ErrorKind::WouldBlock), "{host}");
     }
