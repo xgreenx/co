@@ -2,7 +2,10 @@
 //! toolchain that formats the repository's code. Whatever keeps a file from its format is said, and the commit goes on.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ffi::OsString,
     fs,
     path::{
@@ -28,13 +31,76 @@ use co_run::{
     Lanes,
     PastBuilds as _,
 };
+use serde::Deserialize;
 
 /// How long rustfmt has for the files of a commit.
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// The options of `git commit` with which it tells what it would do and commits nothing.
 const TELLS: [&str; 4] = ["--dry-run", "--short", "--porcelain", "--long"];
-/// The files of rustfmt's settings, in any folder.
-const SETTINGS: [&str; 2] = [":(glob)**/rustfmt.toml", ":(glob)**/.rustfmt.toml"];
+/// The files that say how a file is formatted, in any folder: rustfmt's settings, and cargo's, which name the edition.
+const SETTINGS: [&str; 3] = [
+    ":(glob)**/rustfmt.toml",
+    ":(glob)**/.rustfmt.toml",
+    ":(glob)**/Cargo.toml",
+];
+/// The edition of a crate that names none.
+const OLDEST: &str = "2015";
+
+/// What a `Cargo.toml` says of editions.
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    package: Option<Package>,
+    workspace: Option<Workspace>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Workspace {
+    package: Option<Package>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Package {
+    edition: Option<Edition>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Edition {
+    Named(String),
+    /// `edition.workspace = true`.
+    OfWorkspace {},
+}
+
+impl Manifest {
+    /// The one in `folder`; none where there is none or it does not read.
+    fn read(folder: &Path) -> Option<Manifest> {
+        let text = fs::read_to_string(folder.join("Cargo.toml")).ok()?;
+        toml::from_str(&text).ok()
+    }
+
+    /// The edition of the crate that the files in `folder` of the repository in `root` belong to, which `cargo fmt` hands
+    /// to rustfmt; none where they belong to none, and rustfmt goes by its settings.
+    fn edition(root: &Path, folder: &Path) -> Option<String> {
+        let above: Vec<Manifest> = folder
+            .ancestors()
+            .filter_map(|folder| Manifest::read(&root.join(folder)))
+            .collect();
+        let own = above.iter().position(|one| one.package.is_some())?;
+        let above = above.get(own..)?;
+        let package = above.first()?.package.as_ref()?;
+        match &package.edition {
+            None => Some(OLDEST.to_owned()),
+            Some(Edition::Named(edition)) => Some(edition.clone()),
+            Some(Edition::OfWorkspace {}) => {
+                let workspace = above.iter().find_map(|one| one.workspace.as_ref())?;
+                match workspace.package.as_ref()?.edition.as_ref()? {
+                    Edition::Named(edition) => Some(edition.clone()),
+                    Edition::OfWorkspace {} => None,
+                }
+            }
+        }
+    }
+}
 
 /// The Rust files that a commit takes, by their paths in the repository.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -213,30 +279,55 @@ impl<'a> Format<'a> {
         Ok(formatted)
     }
 
-    /// Formats `files` of the folder `root`, and none of the modules that one names in files of their own.
+    /// Formats `files` of the folder `root`, each by the edition of its crate.
     fn rustfmt(&self, root: &Path, files: &[String]) -> Result<Formatted, Refusal> {
-        let is_file = |path: &PathBuf| {
-            fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
+        let is_file = |file: &&String| {
+            fs::symlink_metadata(root.join(file)).is_ok_and(|found| found.is_file())
         };
-        let files: Vec<String> = files
-            .iter()
-            .map(|file| root.join(file))
-            .filter(is_file)
-            .map(|file| file.display().to_string())
-            .collect();
-        if files.is_empty() {
-            return Ok(Formatted::default());
+        let mut folders: BTreeMap<&Path, Vec<&String>> = BTreeMap::new();
+        for file in files.iter().filter(is_file) {
+            let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+            folders.entry(folder).or_default().push(file);
         }
+        let mut editions: BTreeMap<Option<String>, Vec<&String>> = BTreeMap::new();
+        for (folder, files) in folders {
+            let edition = Manifest::edition(root, folder);
+            editions.entry(edition).or_default().extend(files);
+        }
+        let mut formatted = Formatted::default();
+        for (edition, files) in editions {
+            let one = self.rustfmt_by(root, edition.as_deref(), &files)?;
+            formatted.files.extend(one.files);
+            formatted.why = formatted.why.or(one.why);
+        }
+        Ok(formatted)
+    }
+
+    /// Formats `files` of the folder `root` by `edition`, and none of the modules that one names in files of their own.
+    fn rustfmt_by(
+        &self,
+        root: &Path,
+        edition: Option<&str>,
+        files: &[&String],
+    ) -> Result<Formatted, Refusal> {
         let toolchain = format!("+{}", self.toolchain);
+        let edition = edition.map(|edition| ["--edition", edition]);
         let words = [
             "rustfmt",
             &toolchain,
             "-l",
             "--config",
             "skip_children=true",
-            "--",
-        ];
-        let words = words.map(str::to_owned).into_iter().chain(files);
+        ]
+        .into_iter()
+        .chain(edition.into_iter().flatten())
+        .chain(["--"])
+        .map(str::to_owned)
+        .chain(
+            files
+                .iter()
+                .map(|file| root.join(file).display().to_string()),
+        );
         let mut env = self.git.env.clone().without_builds();
         // rustup says that a toolchain is not there, and fetches none.
         env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());

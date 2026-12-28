@@ -407,7 +407,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let designs = self.config.routing.designs();
         let is_theirs = designs.is_some_and(|designs| designs.repository == *repo);
-        if !is_theirs && !task.repos.iter().any(|one| one == repo.as_str()) {
+        if !is_theirs && !task.repos.contains(repo) {
             return Err(Refusal::new(format!(
                 "{repo} is not a repo of {task_id} ({}).",
                 task.repos.join(", ")
@@ -505,7 +505,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         files: &[String],
     ) -> Result<(), Refusal> {
         let designs = self.config.routing.designs();
-        if task.repos.iter().any(|one| one == repo.as_str())
+        if task.repos.contains(repo)
             || designs.is_some_and(|designs| designs.hold(repo, files))
         {
             return Ok(());

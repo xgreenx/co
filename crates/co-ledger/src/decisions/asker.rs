@@ -109,13 +109,9 @@ impl Work {
         let mut work = Work::default();
         for task in tasks {
             work.tasks.insert(task.id.clone());
-            for repo in task
-                .repos
-                .iter()
-                .filter_map(|repo| repo.parse::<Repo>().ok())
-            {
-                work.projects.extend(projects.of_repo(&repo).cloned());
-                work.repos.insert(repo);
+            for repo in &task.repos {
+                work.projects.extend(projects.of_repo(repo).cloned());
+                work.repos.insert(repo.clone());
             }
         }
         work

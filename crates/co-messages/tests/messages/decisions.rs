@@ -296,7 +296,7 @@ fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outco
     let daemon = company.daemon()?;
     assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
     assert_eq!(daemon.new_for("architect")?, [""; 0]);
-    let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
+    let repo = company.folder.shared().load(&company.task)?.repos[0].clone();
     company.decide_for(
         "all is plain",
         standing(Level::Company)?,

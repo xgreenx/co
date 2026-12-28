@@ -112,7 +112,7 @@ impl RustProject {
             || AppConfig::load(build)?
                 .installations
                 .keys()
-                .any(|account| account.eq_ignore_ascii_case(self.repo.owner()));
+                .any(|account| self.repo.is_of(account));
         let compiled = Projects::if_there(build)?
             .is_some_and(|projects| projects.of_repo(&self.repo).next().is_some());
         let questions = Questions::of(build)?;

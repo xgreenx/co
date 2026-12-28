@@ -62,6 +62,7 @@ use co_core::{
     CommandRunner,
     Refuses,
     RunError,
+    SolidityPath as _,
 };
 use std::{
     collections::{
@@ -74,26 +75,6 @@ use std::{
     path::Path,
     time::Instant,
 };
-
-/// Whether `file` holds contracts.
-pub(crate) fn is_contract(file: &str) -> bool {
-    file.ends_with(".sol")
-}
-
-/// Whether the contracts in `file` are never deployed: they test others, stand in for them, or start a deployment.
-pub(crate) fn is_test(file: &str) -> bool {
-    let beside = |part: &str| matches!(part, "mocks" | "script" | "test" | "tests");
-    is_contract(file)
-        && (file.ends_with(".t.sol")
-            || file.ends_with(".s.sol")
-            || file.split('/').any(beside))
-}
-
-/// Whether `file` holds contracts that are deployed and no library's, so that the lints ask about them.
-pub(crate) fn is_asked(file: &str) -> bool {
-    let is_library = |part: &str| matches!(part, "lib" | "node_modules");
-    is_contract(file) && !is_test(file) && !file.split('/').any(is_library)
-}
 
 /// Whether what the contracts are compiled with stands in `file`: the project's settings.
 pub(crate) fn is_setting(file: &str) -> bool {
@@ -217,7 +198,7 @@ impl Reader for Contracts<'_> {
             }
         };
         let paths = files.paths()?;
-        let tests = paths.iter().filter(|path| is_test(path));
+        let tests = paths.iter().filter(|path| path.is_beside_deployed());
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
         let mut whole = Whole::of(files, store)?;
         let tests = whole.texts(tests.map(String::as_str))?;
@@ -284,7 +265,7 @@ impl Reader for Contracts<'_> {
 impl Contracts<'_> {
     /// Whether `paths`, those of a commit, hold a project of contracts.
     pub(crate) fn is_among(paths: &[String]) -> bool {
-        !Project::folders(paths).is_empty() && paths.iter().any(|path| is_contract(path))
+        !Project::folders(paths).is_empty() && paths.iter().any(|path| path.is_solidity())
     }
 }
 

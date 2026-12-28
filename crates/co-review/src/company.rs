@@ -1294,7 +1294,11 @@ impl Company<'_> {
                 member: id.clone(),
                 name: name.clone(),
                 row: row.id().to_owned(),
-                repos: row.repos_in(&now.repos),
+                repos: row
+                    .repos_in(&now.repos)
+                    .iter()
+                    .map(Repo::to_string)
+                    .collect(),
                 word: None,
                 said: TakeSaid {
                     alone: said.alone.take(),
@@ -1411,7 +1415,7 @@ impl Company<'_> {
         let build = self.build;
         let created = Created {
             title: title.to_owned(),
-            repos: names,
+            repos: names.iter().map(Repo::to_string).collect(),
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
@@ -1498,7 +1502,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)).into());
             }
             let repo = repo
-                .map(|repo| repo.parse::<Repo>().map(String::from))
+                .map(|repo| repo.parse::<Repo>())
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
@@ -1524,7 +1528,7 @@ impl Company<'_> {
                 role: role.to_owned(),
                 member: member.to_owned(),
                 name: name.to_owned(),
-                repo,
+                repo: repo.map(String::from),
                 reviews: bound,
             };
             self.append(write, task_id.as_str(), assigned.into(), None)
@@ -1629,7 +1633,7 @@ impl Company<'_> {
             let held: Vec<&str> = names
                 .iter()
                 .filter(|name| task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !held.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1643,7 +1647,7 @@ impl Company<'_> {
                 write,
                 task_id,
                 ReposAdded {
-                    repos: names.clone(),
+                    repos: names.iter().map(Repo::to_string).collect(),
                 }
                 .into(),
                 None,
@@ -1844,7 +1848,7 @@ impl Company<'_> {
             let missing: Vec<&str> = names
                 .iter()
                 .filter(|name| !task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !missing.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1862,7 +1866,7 @@ impl Company<'_> {
             }
             let linked: Vec<String> = task
                 .unsettled_prs()
-                .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
+                .filter(|pr| names.contains(&pr.repo))
                 .map(PullRequestRef::to_string)
                 .collect();
             if !linked.is_empty() {
@@ -1872,7 +1876,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposRemoved { repos: names.clone() }.into(), None)
+            self.append(write, task_id, ReposRemoved { repos: names.iter().map(Repo::to_string).collect() }.into(), None)
         })
     }
 
@@ -1985,10 +1989,10 @@ impl Company<'_> {
 
 /// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,
 /// or one named twice, is refused.
-fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
-    let mut names: Vec<String> = Vec::with_capacity(repos.len());
+fn named_repos(repos: &[String]) -> Result<Vec<Repo>, Refusal> {
+    let mut names: Vec<Repo> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
+        let name: Repo = repo.parse().map_err(Refusal::from)?;
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

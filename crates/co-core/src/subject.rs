@@ -1,6 +1,7 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
 use std::{
+    borrow::Borrow,
     fmt,
     hash::{
         Hash,
@@ -62,15 +63,7 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
 #[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String", into = "String")]
 pub struct Repo {
@@ -108,7 +101,12 @@ impl Repo {
             .get()
             .into_iter()
             .chain(BOARD_ACCOUNTS.iter().copied())
-            .any(|account| self.owner().eq_ignore_ascii_case(account))
+            .any(|account| self.is_of(account))
+    }
+
+    /// Whether `account` holds it; GitHub matches an account without case too.
+    pub fn is_of(&self, account: &str) -> bool {
+        self.owner().eq_ignore_ascii_case(account)
     }
 
     /// Its name, without the owner.
@@ -135,6 +133,19 @@ impl Repo {
 }
 
 crate::as_text!(Repo);
+
+impl Borrow<str> for Repo {
+    fn borrow(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Hash for Repo {
+    /// As its text's, which [`Borrow`] asks.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
 
 impl FromStr for Repo {
     type Err = RepoError;

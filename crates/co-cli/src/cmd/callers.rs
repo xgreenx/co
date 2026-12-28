@@ -1,7 +1,10 @@
 //! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     env,
     fmt::{
         self,
@@ -391,6 +394,19 @@ impl OfArgs {
             else {
                 continue;
             };
+            Named {
+                names: self
+                    .name
+                    .iter()
+                    .chain(&self.stricter)
+                    .map(String::as_str)
+                    .collect(),
+                of: &self.of,
+                since: self.since.as_deref(),
+            }
+            .among(&followed.head, || {
+                reaches.changed.iter().map(|changed| changed.name.as_str())
+            })?;
             return Ok(Told {
                 reaches: &reaches,
                 names: self.names || !self.name.is_empty(),
@@ -401,6 +417,51 @@ impl OfArgs {
             .to_string());
         }
         Err(followed.no_index(&format!("co callers of {}", self.of))?)
+    }
+}
+
+/// The names that a reader asks about, one by one, of the change `of` from `since` on.
+struct Named<'a> {
+    names: Vec<&'a str>,
+    of: &'a Change,
+    since: Option<&'a str>,
+}
+
+impl Named<'_> {
+    /// Refused with each name that is none of those that the change to `head` has `changed`, and the ones that end with it.
+    fn among<'c, C: Iterator<Item = &'c str>>(
+        &self,
+        head: &Sha,
+        changed: impl Fn() -> C,
+    ) -> Result<(), Refusal> {
+        let missing = self
+            .names
+            .iter()
+            .filter(|name| !changed().any(|one| one == **name));
+        let why = missing.map(|name| {
+            let like: BTreeSet<&str> =
+                changed().filter(|one| one.ends_with(name)).collect();
+            let like: Vec<String> = like.iter().map(|one| format!("`{one}`")).collect();
+            let head = head.short_sha();
+            match &like[..] {
+                [] => format!("the change to {head} touches no `{name}`"),
+                like => format!(
+                    "the change to {head} touches no `{name}`, but {}: give the name in full",
+                    like.join(", ")
+                ),
+            }
+        });
+        let why: Vec<String> = why.collect();
+        if why.is_empty() {
+            return Ok(());
+        }
+        let since = self.since.map(|since| format!(" --since {since}"));
+        Err(Refusal::new(format!(
+            "co callers: {}. `co callers of {}{} --names` prints each name that it touches",
+            why.join("; "),
+            self.of,
+            since.unwrap_or_default()
+        )))
     }
 }
 

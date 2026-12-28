@@ -248,8 +248,8 @@ impl Live {
         task: &Task,
         pr: &PullRequestRef,
     ) -> Option<PrSettled> {
-        let recorded = task.settled.get(pr).map(|settled| settled.body.state);
-        (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
+        let lacks = self.state != PrState::Open && self.state != task.recorded_state(pr);
+        lacks.then(|| PrSettled {
             url: pr.clone().into(),
             state: self.state,
         })

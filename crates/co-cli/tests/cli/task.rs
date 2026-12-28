@@ -9,11 +9,13 @@ use std::{
 
 use co_core::{
     Body,
+    Repo,
     daemon::Request,
 };
 use co_fixtures::tasks::{
     REPO,
     TaskFolder,
+    repositories,
     session,
 };
 use co_messages::queue::Item;
@@ -131,7 +133,7 @@ impl Case {
     }
 
     /// The staffed task's repos as the store folds them now.
-    fn held(&self) -> Vec<String> {
+    fn held(&self) -> Vec<Repo> {
         self.folder
             .store()
             .load(&self.staffed)
@@ -185,7 +187,7 @@ fn the_manager_adds_a_repo_and_takes_it_off() {
         added.out,
         format!("{} repos: {REPO}, {SECOND}\n", case.staffed)
     );
-    assert_eq!(case.held(), [REPO, SECOND]);
+    assert_eq!(case.held(), repositories(&[REPO, SECOND]));
 
     let removed = case.repos("manager", "remove", &[SECOND]);
     assert_eq!(
@@ -195,7 +197,7 @@ fn the_manager_adds_a_repo_and_takes_it_off() {
         removed.err
     );
     assert_eq!(removed.out, format!("{} repos: {REPO}\n", case.staffed));
-    assert_eq!(case.held(), [REPO]);
+    assert_eq!(case.held(), repositories(&[REPO]));
 }
 
 /// Break: write what the other command says, or leave it off the task's screen.

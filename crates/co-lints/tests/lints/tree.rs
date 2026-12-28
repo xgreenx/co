@@ -214,7 +214,8 @@ fn an_error_and_a_contract_that_no_test_names_are_found() {
     );
 }
 
-/// Breaks: ask of what stood before the change, was moved by it, or is no contract that a test makes.
+/// Breaks: ask of what stood before the change, was moved by it, stands in for another, is a library's, or is no
+/// contract that a test makes.
 #[test]
 fn what_stood_before_and_what_others_test_is_not_asked_about() {
     let closed = "error Closed();\n";
@@ -240,6 +241,8 @@ fn what_stood_before_and_what_others_test_is_not_asked_about() {
             None,
             Some("contract Deploy is Script {}\n"),
         )],
+        vec![("contracts/mocks/Coin.sol", None, Some("contract Coin {}\n"))],
+        vec![("lib/sums/Sums.sol", None, Some("contract Sums {}\n"))],
     ] {
         assert_eq!(found(UNTESTED, &changed, &[]), [""; 0], "{changed:?}");
     }

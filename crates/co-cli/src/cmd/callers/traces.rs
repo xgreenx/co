@@ -21,6 +21,7 @@ use co_core::{
 
 use super::{
     By,
+    Named,
     followed::Change,
 };
 use crate::Context;
@@ -58,6 +59,14 @@ impl TracesArgs {
             Some(kept) => (kept, true),
             None => (self.made(ctx)?, false),
         };
+        Named {
+            names: self.name.iter().map(String::as_str).collect(),
+            of: &self.of,
+            since: self.since.as_deref(),
+        }
+        .among(&traces.head, || {
+            traces.changed().map(|(changed, _)| changed)
+        })?;
         match self.write(&traces, kept, ctx.out) {
             // Whoever read them has read enough.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),

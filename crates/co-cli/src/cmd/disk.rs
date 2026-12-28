@@ -81,7 +81,11 @@ impl DiskArgs {
             }
             false => "",
         };
-        Ok(self.printed(&look) + off)
+        let kept = match rules.keep_holds(disk.home) {
+            Ok(()) => String::new(),
+            Err(why) => format!("A run would stop: {why}\n"),
+        };
+        Ok(kept + &self.printed(&look) + off)
     }
 
     fn printed(&self, look: &Look) -> String {

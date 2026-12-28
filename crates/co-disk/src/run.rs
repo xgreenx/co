@@ -66,13 +66,10 @@ impl Run<'_> {
     /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work, and has
     /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
-        if let Some(keep) = self.disk.lost_keep() {
-            let why = format!(
-                "the settings keep {}, which is not there: nothing goes",
-                keep.display()
-            );
-            return Err(io::Error::other(why));
-        }
+        self.disk
+            .rules
+            .keep_holds(self.disk.home)
+            .map_err(io::Error::other)?;
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,

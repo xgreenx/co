@@ -7,6 +7,7 @@ use co_core::{
     LauncherRecord,
     Presence,
 };
+use jiff::Timestamp;
 
 /// The launchers' folders, `~/.cache/co-harness/<member name>`, one per member in another harness.
 #[derive(Clone, Debug)]
@@ -28,6 +29,12 @@ impl Launchers {
             (true, false) => Presence::Idle,
             (false, _) => Presence::Down,
         }
+    }
+
+    /// Whether the usage limit of the member's plan refuses its turns at `now`. False for a member without a launcher.
+    pub fn limited(&self, name: &str, now: Timestamp) -> bool {
+        let record = LauncherRecord::look(&self.0.join(name));
+        record.refused_until.is_some_and(|until| now < until)
     }
 }
 

@@ -117,7 +117,7 @@ impl<G: GitHub> Crowd<G> {
         if self.is_design(ask, now)? {
             return Ok(None);
         }
-        let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
+        let few = Few::of(&MainRow::all(&self.build)?, &ask.repo);
         if ask.own.is_some() {
             // Its author may have opened it or changed its text a moment ago, before the event of that came.
             self.pulls.moves(&ask.repo);

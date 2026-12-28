@@ -13,6 +13,11 @@ layer = 1
 [lib]
 test = false
 
+# Outside `src`, whose code names what makes an index: the daemon makes none by this program.
+[[bin]]
+name = "co-callers"
+path = "bin/main.rs"
+
 [dependencies]
 base64.workspace = true
 co-core.workspace = true
