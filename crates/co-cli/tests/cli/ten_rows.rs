@@ -461,13 +461,18 @@ impl Case {
     }
 }
 
-/// The sample's settings in the new folder `at`, with a next piece named to every member and nobody made to start anew.
-fn naming(at: &Path) -> Build {
+/// Puts a link to each table of the sample's settings into the new folder `at`.
+pub(crate) fn link_sample(at: &Path) {
     fs::create_dir(at).expect("a folder");
     for entry in fs::read_dir(Build::compiled().path()).expect("the sample") {
         let entry = entry.expect("a table");
         symlink(entry.path(), at.join(entry.file_name())).expect("a table");
     }
+}
+
+/// The sample's settings in the new folder `at`, with a next piece named to every member and nobody made to start anew.
+fn naming(at: &Path) -> Build {
+    link_sample(at);
     let routing = at.join("routing.toml");
     let table = fs::read_to_string(&routing).expect("the routing table");
     fs::remove_file(&routing).expect("the link to it");

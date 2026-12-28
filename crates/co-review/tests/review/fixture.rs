@@ -860,7 +860,7 @@ struct SelfMerges {
 }
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
-/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
+/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-staging`. The authors of the tasks
 /// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
 fn merges(
     own_checks: BTreeMap<&str, Vec<&str>>,
@@ -881,7 +881,7 @@ impl<'t> Table<'t> {
                 repos: vec![SECOND_REPO],
                 globs: vec!["live/**"],
                 role: "team-lead",
-                check: "on-testnet",
+                check: "on-staging",
             }],
             tested,
             own_checks,

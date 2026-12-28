@@ -265,6 +265,11 @@ impl Offering for LiveOffers {
     fn asks_steps(&self) -> bool {
         self.looks.settings().config.routing.asks_steps
     }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        let set = self.looks.settings();
+        Ok(self.looks.company(&set).asks_before_code()?)
+    }
 }
 
 impl Looks for LiveOffers {
