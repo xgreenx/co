@@ -17,7 +17,6 @@ use std::{
     io,
     os::unix::{
         fs::{
-            MetadataExt as _,
             OpenOptionsExt as _,
             symlink,
         },
@@ -162,8 +161,8 @@ pub struct OwnCompiler {
     pub env: Env,
     /// What the commits name of other repositories.
     pub submodules: Submodules,
-    /// Held while the clippy is laid down: two builds go on at a time.
-    pub laying: Mutex<()>,
+    /// The program that was laid beside the clippy, held while either is laid down: two builds go on at a time.
+    pub laying: Mutex<Option<PathBuf>>,
     /// How long one build may take, [`LONGEST`] unless a test says less.
     pub longest: Duration,
 }
@@ -729,10 +728,10 @@ impl OwnCompiler {
     fn lays(&self) -> Result<Laid, Refusal> {
         let folder = &self.folder;
         fs::create_dir_all(folder).map_err(folder.refused())?;
-        let _laying = self.laying.lock().whole();
+        let mut laid = self.laying.lock().whole();
         let clippy = self.clippy.serves(&self.env, &self.program, folder)?;
         let before = match clippy.parent() == Some(folder) {
-            true => self.lay_before(&clippy)?,
+            true => self.lay_before(&clippy, &mut laid)?,
             // Another clippy may come to stand at the same path.
             false => self.program.clone(),
         };
@@ -741,26 +740,27 @@ impl OwnCompiler {
 
     /// This program beside `clippy`, whose path tells it from each other clippy. Cargo compiles each crate of a workspace again
     /// where the program before the compiler has another path: so another version of this one compiles nothing again that
-    /// the same clippy read, and another clippy reads all of it anew.
-    fn lay_before(&self, clippy: &Path) -> Result<PathBuf, Refusal> {
+    /// the same clippy read, and another clippy reads all of it anew. `laid` is the one that it laid there before.
+    fn lay_before(
+        &self,
+        clippy: &Path,
+        laid: &mut Option<PathBuf>,
+    ) -> Result<PathBuf, Refusal> {
         let at = clippy.with_extension("co");
         let own = self
             .program
             .canonicalize()
             .map_err(self.program.refused())?;
-        let id = |path: &Path| fs::metadata(path).map(|file| (file.dev(), file.ino()));
-        let stands = id(&at).if_there().map_err(at.refused())?;
-        if stands == Some(id(&own).map_err(own.refused())?) {
+        if laid.as_ref() == Some(&own) && at.exists() {
             return Ok(at);
         }
         // A build that goes on may start it at any moment, so it is whole at each.
         let half = at.with_extension("half");
         fs::remove_file(&half).if_there().map_err(half.refused())?;
-        if fs::hard_link(&own, &half).is_err() {
-            // It lies on another disk.
-            fs::copy(&own, &half).map_err(half.refused())?;
-        }
+        // No second name of one file: macOS may tell the sandbox either, and it lets a program start by its path.
+        fs::copy(&own, &half).map_err(half.refused())?;
         fs::rename(&half, &at).map_err(at.refused())?;
+        *laid = Some(own);
         Ok(at)
     }
 

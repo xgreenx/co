@@ -17,6 +17,7 @@ use std::{
     num::ParseIntError,
     os::unix::{
         fs::{
+            MetadataExt as _,
             PermissionsExt as _,
             symlink,
         },
@@ -871,8 +872,9 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
 }
 
 /// Breaks: start the program before the compiler by a path that another version of this one has not, and cargo compiles all of
-/// a workspace again; keep the path where the clippy is another, and what that finds is not looked for; or leave a program
-/// there that is no version of now.
+/// a workspace again; keep the path where the clippy is another, and what that finds is not looked for; leave a program
+/// there that is no version of now; give one file two names, of which the sandbox may be told the other; or copy it for each
+/// build.
 #[test]
 fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -888,14 +890,22 @@ fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> 
             ..compiler(world.path(), &[])?
         };
         let at = (Place::Main, Pace::Awaited);
-        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
-        let Unmade::ByCommit(why) = made.expect_err("no commit") else {
-            return Err("it did not start".into());
+        let builds = || -> Result<(String, u64), Box<dyn Error>> {
+            let made =
+                compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+            let Unmade::ByCommit(why) = made.expect_err("no commit") else {
+                return Err("it did not start".into());
+            };
+            let (says, path) = why.split_once(" by ").ok_or("no path")?;
+            assert_eq!(says, version, "each version makes its own indexes");
+            assert_eq!(fs::read(path)?, fs::read(&program)?, "{version}");
+            let laid = fs::metadata(path)?;
+            assert_eq!(laid.nlink(), 1, "it has one name");
+            Ok((path.to_owned(), laid.ino()))
         };
-        let (says, path) = why.split_once(" by ").ok_or("no path")?;
-        assert_eq!(says, version, "each version makes its own indexes");
-        assert_eq!(fs::read(path)?, fs::read(&program)?, "{version}");
-        Ok(path.to_owned())
+        let first = builds()?;
+        assert_eq!(builds()?, first, "it is laid once");
+        Ok(first.0)
     };
     let first = stands("1", "one lint")?;
     assert_eq!(stands("2", "one lint")?, first);
