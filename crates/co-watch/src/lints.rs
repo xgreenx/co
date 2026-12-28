@@ -114,6 +114,8 @@ const EVERY: Duration = Duration::from_secs(60);
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
 const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
+/// The same of a change of a clone that is built now.
+const POINTED: &str = "the compiler's lints have not looked yet: the daemon builds the change now, which takes minutes";
 /// What is said of them where a head waits for a build that no pass makes.
 const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
 /// What is said of them for a change that no pull request shows.
@@ -317,6 +319,7 @@ impl Linter {
             Ok(Brought::NotYet) => match built {
                 HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
+                HeadBuild::Pointed => Gap::NotYet(POINTED.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
                 HeadBuild::Not(why) => {
                     Gap::Tool(format!("the compiler's lints did not look: {why}"))
@@ -469,6 +472,8 @@ pub enum HeadBuild {
     Last,
     /// Never, as far as whoever asks waits for it.
     Never,
+    /// It is built now, as a change of a clone: nobody knows who wrote it.
+    Pointed,
     /// Not by itself, for this reason, in one sentence.
     Not(String),
 }

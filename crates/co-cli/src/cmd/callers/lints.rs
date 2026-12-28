@@ -58,7 +58,8 @@ impl LintsArgs {
         let (shelf, waits) = followed.compared(ctx)?;
         let built = match waits {
             None => HeadBuild::Never,
-            Some(Waits::Soon | Waits::UnderWay) => HeadBuild::Soon,
+            Some(Waits::Soon) => HeadBuild::Soon,
+            Some(Waits::UnderWay) => HeadBuild::Pointed,
             Some(waits @ (Waits::Ended(_) | Waits::NoDaemon)) => {
                 HeadBuild::Not(waits.to_string())
             }
