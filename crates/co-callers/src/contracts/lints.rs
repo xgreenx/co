@@ -145,7 +145,7 @@ impl<'l, 't> Look<'l, 't> {
                 .map(|path| format!("{}{path}", project.folder))
                 .collect(),
             places: places.into_iter().flatten().collect(),
-            guards: Guard::all(project, units),
+            guards: Guard::all(project, units, &self.laid.code.limits)?,
         })
     }
 

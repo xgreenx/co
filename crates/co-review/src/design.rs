@@ -152,10 +152,7 @@ impl Briefs for ReadStore {
     ) -> Result<String, CompanyError> {
         let task = self.load(task)?;
         let plan = self.plan(&task.id)?;
-        let named: Vec<Row> = rows
-            .iter()
-            .filter_map(|id| plan.unfinished_row(id))
-            .collect();
+        let named: Vec<Row> = rows.iter().filter_map(|id| plan.open_row(id)).collect();
         let goals: Vec<String> = named.iter().map(Design::says).collect();
         let names: Vec<RowName> =
             rows.iter().filter_map(|row| row.parse().ok()).collect();
@@ -202,7 +199,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Design, CompanyError> {
         let Designers { roles, repository } = self.designers(row, named)?;
         let plan = self.store.as_ref().plan(row.task.as_str())?;
-        let goal = plan.unfinished_row(&row.row).ok_or_else(|| {
+        let goal = plan.open_row(&row.row).ok_or_else(|| {
             Refusal::new(format!("{} has no open row {}.", row.task, row.row))
         })?;
         Ok(Design {

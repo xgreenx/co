@@ -7,6 +7,7 @@ pub mod compiler;
 pub mod contentseats;
 pub mod copies;
 pub mod deciding;
+pub mod designs;
 pub mod duties;
 pub mod early;
 pub mod free;
@@ -760,6 +761,7 @@ impl Daemon {
             },
         ));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
+            .told_by(parts.hooks())
             .looking(parts.second_look.clone());
         Ok(Daemon {
             known,

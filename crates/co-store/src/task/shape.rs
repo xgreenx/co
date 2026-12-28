@@ -29,14 +29,21 @@ impl Task {
             .rfind(|told| self.shape_is(told, row, None) && told.asked.answer.is_some())
     }
 
-    /// What was answered about the code of `pr`, for all of its rows. None where nobody asked, or no answer came in time.
+    /// What was answered about the code of `pr`, for all of its rows, the newest one. None where nobody asked, or no answer
+    /// came in time.
     pub fn shape_in_code(&self, pr: &impl NamesChange) -> Option<&ShapeTold> {
-        self.shapes.iter().rfind(|told| {
-            told.asked
-                .pr
-                .as_ref()
-                .is_some_and(|asked| self.is_one(pr, asked.of(self).first().as_ref()))
-                && told.asked.answer.is_some()
+        self.tries_in_code(pr)
+            .rfind(|told| told.asked.answer.is_some())
+    }
+
+    /// Each question about the code of `pr`, with an answer or without, the oldest first.
+    pub fn tries_in_code(
+        &self,
+        pr: &impl NamesChange,
+    ) -> impl DoubleEndedIterator<Item = &ShapeTold> {
+        self.shapes.iter().filter(move |told| {
+            let asked = told.asked.pr.as_ref();
+            asked.is_some_and(|asked| self.is_one(pr, asked.of(self).first().as_ref()))
         })
     }
 

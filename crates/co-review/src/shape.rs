@@ -16,9 +16,12 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    Sha,
     ShapeAsked,
     ShapeSettled,
+    ShortSha as _,
     TaskId,
+    WATCHER,
 };
 use co_github::FileDiff;
 use co_ledger::{
@@ -114,6 +117,8 @@ pub enum Looked<'a> {
     Code {
         /// The request.
         pr: &'a PullRequestRef,
+        /// Its commit.
+        head: &'a Sha,
         /// The files it changes, with their patches.
         files: &'a [FileDiff],
     },
@@ -126,6 +131,17 @@ impl<'a> Looked<'a> {
             Looked::Code { pr, .. } => Some(pr),
         }
     }
+}
+
+/// Who puts the question about the code of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asks {
+    /// The daemon, once, before it calls the request's architect.
+    Daemon,
+    /// A member that wants to: the daemon starts no agent on the code of somebody outside the staff.
+    Member,
+    /// Nobody: no settings say what is asked, it is a design, or none of its rows says in plain words what it gives.
+    Nobody,
 }
 
 /// A question that may go out.
@@ -188,9 +204,62 @@ impl fmt::Display for Told<'_> {
     }
 }
 
+/// What an architect's call says of the question about the design of a request.
+pub struct ToldInCall<'a> {
+    /// What came of the question.
+    pub asked: &'a ShapeAsked,
+    /// The request's newest commit.
+    pub head: &'a Sha,
+}
+
+impl<'a> ToldInCall<'a> {
+    /// The newest answer about the code of `pr`, else the newest try that brought none; none where nobody was asked.
+    pub fn of(task: &'a Task, pr: &PullRequestRef, head: &'a Sha) -> Option<Self> {
+        let told = task
+            .shape_in_code(pr)
+            .or_else(|| task.tries_in_code(pr).next_back())?;
+        Some(ToldInCall {
+            asked: &told.asked,
+            head,
+        })
+    }
+}
+
+impl fmt::Display for ToldInCall<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ToldInCall { asked, head } = self;
+        write!(
+            f,
+            "- **An architect with an empty memory was asked about its design"
+        )?;
+        if let Some(at) = &asked.head {
+            write!(f, " at `{}`", at.short_sha())?;
+            if at != *head {
+                write!(f, ", and the request has moved since")?;
+            }
+        }
+        write!(f, ":** ")?;
+        if asked.answer.is_none() {
+            let why = asked.failed.as_deref().unwrap_or_default();
+            let why = why.trim().lines().next().unwrap_or("no reason is known");
+            return write!(f, "no answer came: {}.", why.trim_end_matches('.'));
+        }
+        match asked.proposes() {
+            Some(object) => write!(
+                f,
+                "it proposes another main object, {}. You judge that.",
+                object.trim_end_matches('.')
+            )?,
+            None => write!(f, "it proposes no other main object.")?,
+        }
+        write!(f, " The questions of your role show the whole answer.")
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The question about the design of the row that `named` gives, as the architect gets it. Refused for anybody but the
-    /// row's owner and the architects, for a row that nobody wrote in plain words, and a second time at one moment.
+    /// row's owner, the architects and the watcher, for a row that nobody wrote in plain words, and a second time at one moment:
+    /// an architect alone asks again about the code of a request, at another commit.
     pub fn pose(
         &self,
         settings: &ShapeToml,
@@ -211,7 +280,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 task.shape_in_words(row.id()),
                 format!("row {} of {task_id}", row.id()),
             ),
-            Looked::Code { pr, .. } => (task.shape_in_code(pr), pr.to_string()),
+            Looked::Code { pr, head, .. } => {
+                let told = task.shape_in_code(pr);
+                let moved = |at: &Sha| at != head;
+                let again = told
+                    .is_some_and(|told| told.asked.head.as_ref().is_some_and(moved))
+                    && self.is_architect()?;
+                (told.filter(|_| !again), pr.to_string())
+            }
         };
         if let Some(told) = told {
             return Err(Refusal::new(format!(
@@ -320,10 +396,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let staff = self.staff()?;
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let name = task.name_of(own, &staff);
-        let architect = staff
-            .by_session(&self.session.id)
-            .is_some_and(|member| member.role == ARCHITECT);
-        match architect || row.owned_by(name) {
+        let watcher = self.session.id == WATCHER;
+        match watcher || self.is_architect()? || row.owned_by(name) {
             true => Ok(row),
             false => Err(Refusal::new(format!(
                 "only who has row {} of {task_id}, or an architect, asks about its shape.",
@@ -331,6 +405,49 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into()),
         }
+    }
+
+    /// Whether this session is an architect of the staff.
+    fn is_architect(&self) -> Result<bool, CompanyError> {
+        let staff = self.staff()?;
+        let own = staff.by_session(&self.session.id);
+        Ok(own.is_some_and(|member| member.role == ARCHITECT))
+    }
+
+    /// Who puts the question about the code of `pr`, of `task`.
+    pub fn asks_about(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Asks, CompanyError> {
+        if ShapeToml::of(self.build)?.is_none()
+            || task.is_design(pr)
+            || self.row_to_ask(task, pr)?.is_none()
+        {
+            return Ok(Asks::Nobody);
+        }
+        Ok(match task.outside.contains_key(pr) {
+            true => Asks::Member,
+            false => Asks::Daemon,
+        })
+    }
+
+    /// The first row of `pr` that says in plain words what it gives: the question is asked about it.
+    pub fn row_to_ask(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Result<Option<String>, CompanyError> {
+        let named = task.rows_of(pr, Of::Any);
+        if named.is_empty() {
+            return Ok(None);
+        }
+        let rows = self.store.as_ref().plan(&task.id)?.rows();
+        let told = |id: &&String| {
+            rows.iter()
+                .any(|row| row.id() == id.as_str() && row.plain.is_some())
+        };
+        Ok(named.iter().find(told).cloned())
     }
 
     /// What is decided of `row` already: the owner's decisions that name the row or a repository it changes, and each
@@ -418,7 +535,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let plan = store.plan(&task.id)?;
             let left = own
                 .into_iter()
-                .filter(|(row, _)| plan.unfinished_row(row).is_some());
+                .filter(|(row, _)| plan.open_row(row).is_some());
             open.extend(left.map(|(row, take)| (take.at, &task.id, row)));
         }
         let newest = open.into_iter().max();
@@ -466,12 +583,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             let _ = writeln!(text, "{told}");
         }
-        if let Some(row) = rows.first().filter(|_| here.is_none()) {
-            let _ = writeln!(
-                text,
-                "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
-                 architect with an empty memory answers it, and you judge the answer. {TAKES}\n"
-            );
+        let asks = match here {
+            Some(_) => Asks::Nobody,
+            None => self.asks_about(task, pr)?,
+        };
+        match (asks, self.row_to_ask(task, pr)?) {
+            (Asks::Member, Some(row)) => {
+                let _ = writeln!(
+                    text,
+                    "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
+                     architect with an empty memory answers it, and you judge the answer. {TAKES}\n"
+                );
+            }
+            (Asks::Daemon, _) => match task.tries_in_code(pr).next_back() {
+                Some(told) => {
+                    let told = Told {
+                        task: &task_id,
+                        asked: &told.asked,
+                        open: false,
+                    };
+                    let _ = writeln!(text, "{told}");
+                }
+                None => text.push_str(
+                    "An architect with an empty memory is asked one question about it: this command shows the answer once it is \
+                     there, some minutes after the request is ready.\n",
+                ),
+            },
+            _ => {}
         }
         Ok(text)
     }

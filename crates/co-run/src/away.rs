@@ -7,6 +7,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     num::NonZeroUsize,
     path::{
         Path,
@@ -17,14 +18,19 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
+    CompanyRoles,
     Refuses,
     Repo,
+    RoleKey,
     Sha,
 };
 use serde::Deserialize;
 
 use crate::{
-    entry::What,
+    entry::{
+        Adder,
+        What,
+    },
     lanes::{
         NamedTests,
         Program,
@@ -92,6 +98,26 @@ const SUBMODULE: &str = "160000";
 const TEXT: [&str; 2] = ["100644", "100755"];
 const NO_FILE: &str = "000000";
 
+/// `[leaves.guarded]` of `lanes.toml`: whose changes of which repositories stay here until they are pushed, though those of
+/// others go.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Guarded {
+    roles: BTreeSet<RoleKey>,
+    repositories: BTreeSet<Repo>,
+}
+
+impl Guarded {
+    /// Whether changes of `repo` that `adder` tests stay. Those of an adder without a known role stay too; each may send
+    /// theirs by saying so.
+    fn keeps(&self, repo: &Repo, adder: &Adder) -> bool {
+        let named = |role: &RoleKey| self.roles.contains(role);
+        self.repositories.contains(repo)
+            && !adder.sends
+            && adder.role.as_ref().is_none_or(named)
+    }
+}
+
 /// `[leaves]` of `lanes.toml`: what may run on another machine, and what never leaves this one.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +133,9 @@ pub struct Leaves {
     /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
     #[serde(default)]
     unpushed: BTreeSet<Repo>,
+    /// Those of them of which some members' changes stay all the same.
+    #[serde(default)]
+    guarded: Guarded,
     /// How a part of a branch's name begins whose work nobody outside may see before it is merged.
     unseen: Vec<String>,
     /// The reasons to go ahead whose runs any machine answers; every other needs this one.
@@ -132,6 +161,19 @@ impl Leaves {
     /// Whether the changes of `repo` may go before they are pushed.
     pub fn changes_of(&self, repo: &Repo) -> bool {
         self.unpushed.contains(repo)
+    }
+
+    /// Each name in `guarded` that guards nothing: a role that `roles` lacks, or a repository whose changes stay anyway.
+    pub fn idle_guards(&self, roles: &CompanyRoles) -> Vec<String> {
+        let Guarded {
+            roles: guarded,
+            repositories,
+        } = &self.guarded;
+        let unknown = guarded.iter().filter(|role| !roles.has(role.as_str()));
+        let unknown = unknown.map(|role| format!("{role}, no role of roles.toml"));
+        let idle = repositories.difference(&self.unpushed);
+        let idle = idle.map(|repo| format!("{repo}, which `unpushed` does not name"));
+        unknown.chain(idle).collect()
     }
 
     /// The tests of `repo` that GitHub's macOS machines run.
@@ -212,6 +254,11 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// That git did not read a commit, for `error`.
+    fn unread(error: impl fmt::Display) -> Stays {
+        Stays::Here(format!("git does not read the commit: {error}"))
     }
 }
 
@@ -351,7 +398,7 @@ impl Away<'_> {
             })
         };
         let public = |files: Files<'_>| {
-            let (goes, shows) = self.leaving(repo, &files)?;
+            let (goes, shows) = self.leaving(what, repo, &files)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
@@ -382,7 +429,7 @@ impl Away<'_> {
             return Ok(at_github((Host::Mac, commit)));
         }
         let files = files()?;
-        let (goes, _) = self.leaving(repo, &files)?;
+        let (goes, _) = self.leaving(what, repo, &files)?;
         let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
         let pinned = |commit| self.pinned(&git, commit, builds_rust);
         if pinned(&goes)? != pinned(&files.shown.main)? {
@@ -428,7 +475,12 @@ impl Away<'_> {
     }
 
     /// The commit of `files` that may leave, and whether GitHub shows it.
-    fn leaving(&self, repo: &Repo, files: &Files<'_>) -> Result<(Sha, bool), Stays> {
+    fn leaving(
+        &self,
+        what: &What,
+        repo: &Repo,
+        files: &Files<'_>,
+    ) -> Result<(Sha, bool), Stays> {
         self.unseen(files)?;
         let public = files.public()?;
         if files.git.tree_of(&public)? == *files.tree {
@@ -437,6 +489,15 @@ impl Away<'_> {
         if !self.leaves.changes_of(repo) {
             return Err(Stays::Here(format!(
                 "what {repo} holds no pushed commit of stays on this machine: git push"
+            )));
+        }
+        if self.leaves.guarded.keeps(repo, &what.adder) {
+            let whose = match &what.adder.role {
+                Some(role) => format!("of the role {role}"),
+                None => "of nobody whose role is known".to_owned(),
+            };
+            return Err(Stays::Here(format!(
+                "changes {whose} in {repo} stay on this machine until they are pushed; `--server \"<why>\"` lets this run go"
             )));
         }
         Ok((self.changes(files, &public)?, false))

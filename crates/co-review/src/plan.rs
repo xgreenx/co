@@ -545,12 +545,6 @@ impl Planned {
             let held = |same: &dyn Fn(&Row) -> bool| {
                 before.iter().any(|old| old.id() == id && same(old))
             };
-            let restated = !held(&|old| old.state == row.state);
-            if row.half_closed() && !row.half_done() && restated {
-                said.push(format!(
-                    "{id} stays open: write its state as `dropped` alone, and the rest into its text"
-                ));
-            }
             let nowhere =
                 |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {

@@ -16,6 +16,8 @@ use std::{
 };
 
 use co_core::{
+    Ancestry as _,
+    Fork,
     Sha,
     Whole as _,
     pattern,
@@ -297,10 +299,16 @@ impl MacCode {
         git: &Git<'_>,
         commit: &Sha,
     ) -> Result<BTreeSet<String>, Stays> {
-        let base = git.sha(
-            git.read(&["merge-base", "refs/remotes/origin/main", commit.as_str()])?
-                .trim(),
-        )?;
+        let main = "refs/remotes/origin/main";
+        let base = match git.fork(main, commit.as_str()).map_err(Stays::unread)? {
+            Fork::At(base) => Git::id(&base)?,
+            Fork::Apart => {
+                return Err(Stays::here(format!("{commit} and {main} share no commit")));
+            }
+            Fork::NotHere => {
+                return Err(Stays::here(format!("{commit} or {main} is not here")));
+            }
+        };
         let changed = git.names(&[
             "diff",
             "--name-only",

@@ -487,7 +487,7 @@ impl Changes<'_> {
             let row = match thing {
                 Thing::Row(row) => {
                     let plan = write.plan(&task.id)?;
-                    plan.unfinished_row(&row.to_string()).map(Box::new)
+                    plan.open_row(&row.to_string()).map(Box::new)
                 }
                 // The one a word cancels is still to be done, the one an undo gives back is not.
                 Thing::Cancel(row) => {
@@ -504,7 +504,7 @@ impl Changes<'_> {
             }
             let closed = |row: &Option<Box<Row>>| {
                 row.as_ref()
-                    .is_none_or(|row| undone.is_none() && !row.unfinished())
+                    .is_none_or(|row| undone.is_none() && !row.open())
             };
             if let Thing::Row(name) | Thing::Cancel(name) = thing
                 && closed(&row)
@@ -612,12 +612,11 @@ impl Changes<'_> {
                         return Err(NotChanged::Edited(id.clone()));
                     }
                     let plan = Plan::from(text);
-                    let open = plan.unfinished_row(&row_id).ok_or_else(|| {
-                        NotChanged::NoRow {
+                    let open =
+                        plan.open_row(&row_id).ok_or_else(|| NotChanged::NoRow {
                             task: id.clone(),
                             row: row.clone(),
-                        }
-                    })?;
+                        })?;
                     let owners =
                         HashMap::from([(open.line.clone(), open.given_to(&shown))]);
                     found = Some(open.repos_in(&task.repos));
@@ -664,15 +663,12 @@ impl Changes<'_> {
                     .iter()
                     .any(|need| need.row(&of.id) == Some((&task, &row)))
             };
-            waiting.extend(
-                rows.iter()
-                    .filter(|one| one.unfinished())
-                    .filter(names)
-                    .map(|one| Subtask {
-                        task: id.clone(),
-                        row: one.id().to_owned(),
-                    }),
-            );
+            waiting.extend(rows.iter().filter(|one| one.open()).filter(names).map(
+                |one| Subtask {
+                    task: id.clone(),
+                    row: one.id().to_owned(),
+                },
+            ));
         }
         Ok(waiting)
     }

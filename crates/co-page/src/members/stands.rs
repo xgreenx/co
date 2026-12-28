@@ -219,7 +219,7 @@ impl Reasons {
 
     /// Counts the rows that `plan`, an open task's, says are taken and have something left to do.
     pub(crate) fn rows(&mut self, plan: &Plan) {
-        let rows = plan.unfinished();
+        let rows = plan.open_rows();
         let taken = rows.iter().filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => by.parse().ok(),
             _ => None,

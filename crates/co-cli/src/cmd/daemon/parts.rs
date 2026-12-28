@@ -17,6 +17,7 @@ use co_core::{
 };
 use co_docker::DockerRules;
 use co_github::{
+    Hooks,
     MainRow,
     SecondLook,
 };
@@ -306,6 +307,11 @@ pub struct Ready {
 }
 
 impl Parts {
+    /// The webhook of the App on the accounts it is installed on; every other repository is known by its own events.
+    pub(crate) fn hooks(&self) -> Hooks {
+        Hooks::of(self.app.iter().flat_map(|app| app.installations.keys()))
+    }
+
     /// The parts as their files stand. The log says in one line which files are not there.
     pub fn of(of: PartsOf) -> Parts {
         if let PartsOf::Company { main, .. } | PartsOf::Rehearsal(main) = &of {

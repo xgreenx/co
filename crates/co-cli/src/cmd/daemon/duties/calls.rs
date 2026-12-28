@@ -30,7 +30,11 @@ use co_watch::{
 };
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    common::Common,
+    designs::ToldDesigns,
+    serves::Serves,
+};
 
 /// What a call says beside the request: the other sides of its bonds, by its author's answers, or what a design is of.
 struct Bonded {
@@ -89,6 +93,11 @@ impl Starting<'_> {
             sides: Arc::new(Bonded {
                 store: Arc::clone(daemon.store.reading()),
                 build: daemon.build.clone(),
+            }),
+            designs: Arc::new(ToldDesigns {
+                store: Arc::clone(&daemon.store),
+                settings: daemon.settings.clone(),
+                asks: daemon.serves == Serves::Company,
             }),
             drafts: Arc::clone(drafts),
             sizes: Arc::new(daemon.machine(staff)),

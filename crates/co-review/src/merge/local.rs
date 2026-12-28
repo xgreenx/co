@@ -194,21 +194,16 @@ impl Company<'_> {
     ) -> Result<Cleared, CompanyError> {
         let name = &ChangeName::from(change);
         let stays = |why: String| Refusal::new(format!("{name} is not merged: {why}"));
-        let staff = self.staff()?;
         let listing = self.store.as_ref().tasks()?;
         let subject = name.subject();
         let Some(task) = listing.task_of(&subject) else {
             return Err(Refusal::new(format!("no task holds a change {name}.")).into());
         };
         let approvals = &self.config.approvals;
-        let owners = approvals.gate(GateName::Merge);
-        let owners: Vec<&str> = owners
-            .map(|gate| gate.owners.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        let role = self.member_in(task, &staff, &owners)?;
         if let Some(settled) = task.settled.get(name) {
             return Err(Refusal::new(format!("{name} is {}.", settled.body.state)).into());
         }
+        let role = self.merger(&listing, task, name)?;
         if let Some(link) = task.link_of(&subject) {
             return Err(stays(format!(
                 "{link} shows it, and that merges: co pr merge {link} --at <head>."
@@ -227,12 +222,6 @@ impl Company<'_> {
             ))
             .into());
         };
-        let hold = staff
-            .full_hold()
-            .or_else(|| staff.hold_of_merge(listing.iter(), name));
-        if let Some(hold) = hold {
-            return Err(stays(format!("all work is {hold}.")).into());
-        }
         let clone = Checkout::at(place.folder(local.home));
         let main_ref = place.main_ref();
         let stand = Stand::of(&clone, opened, &main_ref)?;

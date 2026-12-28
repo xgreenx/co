@@ -247,7 +247,7 @@ impl Company<'_> {
         let held = Plan::from(write.text(&task.id, rewrite.file.file())?.as_str());
         let closed = self.build.closed_tasks()?;
         let mut faults = Vec::new();
-        for row in plan.every().iter().filter(|row| row.unfinished()) {
+        for row in plan.every().iter().filter(|row| row.open()) {
             let stood = held.every().iter().any(|old| old.line == row.line);
             let shares = match &row.shares {
                 Ok(shares) => shares,

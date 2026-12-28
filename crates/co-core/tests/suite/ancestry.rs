@@ -7,21 +7,19 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner,
     Done,
     Env,
+    Fork,
+    Holds,
     RunError,
     System,
 };
 use co_fixtures::{
     Suite,
     github::Repo,
-};
-use co_github::{
-    Ancestry,
-    Fork,
-    Holds,
 };
 
 /// A folder whose git answers for it.
