@@ -162,13 +162,18 @@ impl Alone {
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     let company = Alone::open()?;
     let task = company.task()?;
-    let _serving = company.serving()?;
     let gate = company.own.join("build/approvals.toml");
     let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
     fs::write(&gate, &wider)?;
     git(&company.own, &["commit", "-qam", "A developer merges"]);
     let head = git(&company.own, &["rev-parse", "HEAD"]).trim().to_owned();
     let before = git(&company.main, &["rev-parse", "main"]);
+
+    // A daemon reads the settings of the checkout as it starts.
+    let edited = company.main.join("build/approvals.toml");
+    let rules = fs::read_to_string(&edited)?;
+    fs::write(&edited, &wider)?;
+    let _serving = company.serving()?;
 
     let opened = company.co(
         "local_dev",
@@ -186,13 +191,8 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
         assert!(refused.err.contains(why), "{}", refused.err);
         assert_eq!(git(&company.main, &["rev-parse", "main"]), before);
     };
-    let edited = company.main.join("build/approvals.toml");
-    let rules = fs::read_to_string(&edited)?;
-    for text in [&rules, &wider] {
-        fs::write(&edited, text)?;
-        refuses("manager", "local_dev");
-        refuses("the approve of", "local_boss");
-    }
+    refuses("manager", "local_dev");
+    refuses("the approve of", "local_boss");
     fs::write(&edited, &rules)?;
 
     let review = company.lab.home.path().join("review.json");
