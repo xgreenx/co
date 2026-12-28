@@ -58,7 +58,7 @@ xattr -d com.apple.quarantine co-aarch64-apple-darwin
 
 ## Build
 
-You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
+You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. A company needs git 2.42 or later, and Apple's may be older: `brew install git` brings a newer one. Git needs your `user.name` and `user.email`: `co` commits too.
 
 `co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too.
 
