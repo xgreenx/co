@@ -153,23 +153,13 @@ fn by_number<N: Names>(
     }
 }
 
-impl Stored<ChangeName> {
+#[expect(
+    private_bounds,
+    reason = "a name of a change is one of two kinds, and no other crate adds one"
+)]
+impl<N: Names> Stored<N> {
     /// What it names, as `by` knows it.
-    pub fn of<'n, S: Shows>(&'n self, by: &'n S) -> Opened<'n, ChangeName, S> {
-        Opened { held: &self.0, by }
-    }
-
-    pub(crate) fn by_number(
-        &mut self,
-        number_of: &impl Fn(&PullRequestRef) -> Option<ChangeId>,
-    ) {
-        by_number(&mut self.0, number_of);
-    }
-}
-
-impl Stored<Subject> {
-    /// What it names, as `by` knows it.
-    pub fn of<'n, S: Shows>(&'n self, by: &'n S) -> Opened<'n, Subject, S> {
+    pub fn of<'n, S: Shows>(&'n self, by: &'n S) -> Opened<'n, N, S> {
         Opened { held: &self.0, by }
     }
 
@@ -192,9 +182,7 @@ impl Stored<Subject> {
             | Subject::Route => None,
         }
     }
-}
 
-impl Stored<Subject> {
     /// The release that it is, which has this one name.
     pub fn release(&self) -> Option<&ReleaseRef> {
         match &self.0 {
