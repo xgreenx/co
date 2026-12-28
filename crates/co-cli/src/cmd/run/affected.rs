@@ -51,6 +51,11 @@ impl Choice {
         if let Some(why) = all {
             return Ok(Choice::All(format!("all tests run: {why}\n")));
         }
+        if command.iter().any(|word| word == "--") {
+            return Ok(Choice::All(
+                "all tests run: the names of some would stand behind the `--`, which this command has for itself\n".to_owned(),
+            ));
+        }
         Choice::made(files, company).or_else(|why| {
             tracing::debug!(%why, "co run: no tests are picked");
             Ok(Choice::All(format!("all tests run: {why}\n")))
@@ -82,9 +87,16 @@ impl Choice {
             Picked::All(why) => return Err(Refusal::new(why)),
             Picked::Some { tests, whole } => (tests, whole),
         };
+        let unknown = match affected.left_out.len() {
+            0 => String::new(),
+            many => format!(
+                "not known of {many} more, which are not compiled where the index was made, and they do not run: \
+                 `co callers tests` names them\n"
+            ),
+        };
         if tests.is_empty() {
             return Ok(Choice::Nothing(format!(
-                "nothing runs: what differs from main at {since} can affect none of the {all} tests. {EVERY}\n"
+                "nothing runs: what differs from main at {since} can affect none of the {all} tests. {EVERY}\n{unknown}"
             )));
         }
         let count = tests.len();
@@ -98,8 +110,8 @@ impl Choice {
             "{count} of {all} tests run, those that what differs from main at {since} can affect. {EVERY}"
         );
         let said = [first].into_iter().chain(whole);
-        let said = said.map(|line| format!("{line}\n")).collect();
-        Ok(Choice::Some(picked, said))
+        let said: String = said.map(|line| format!("{line}\n")).collect();
+        Ok(Choice::Some(picked, said + &unknown))
     }
 }
 

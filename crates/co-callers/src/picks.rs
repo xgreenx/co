@@ -93,6 +93,8 @@ struct Found {
     added: Vec<Vec<BTreeSet<u32>>>,
     /// The tests that it adds.
     new: BTreeSet<Test>,
+    /// The tests that were not compiled where the index was made, by their packages.
+    left_out: BTreeMap<String, BTreeSet<Test>>,
     /// The packages all of whose tests run, each with why.
     whole: BTreeMap<String, String>,
 }
@@ -161,8 +163,31 @@ impl Tests {
             own.push((number, piece));
         }
         change.take(&differing);
-        affected.all = affected.all + change.found.new.len() - change.found.gone.len();
+        let files: BTreeSet<&str> = self
+            .left_out
+            .iter()
+            .map(|(file, _)| file.as_str())
+            .collect();
+        let left_out = change.left_out(&self.left_out, &now.texts(files)?);
+        for (place, test) in &left_out {
+            let home = links.home_of(&place.0);
+            let of = home.map(|(_, package)| package.to_owned());
+            let own = change.found.left_out.entry(of.unwrap_or_default());
+            own.or_default().insert(test.clone());
+        }
+        let known = affected.all - change.found.gone.len();
+        let mut new = change.found.new.clone();
         affected.picked = change.found.picked(links, record);
+        if let Picked::Some { tests, .. } = &affected.picked {
+            let runs = left_out
+                .into_iter()
+                .filter(|(_, test)| tests.contains(test));
+            for (place, test) in runs {
+                affected.left_out.retain(|one| one != place);
+                new.insert(test);
+            }
+        }
+        affected.all = known + new.len();
         Ok(affected)
     }
 }
@@ -588,6 +613,25 @@ impl<'c> Change<'c> {
         }
     }
 
+    /// Those of the tests `left_out`, each by its file and name, that stand in `texts`.
+    fn left_out<'l>(
+        &self,
+        left_out: &'l BTreeSet<(String, String)>,
+        texts: &Texts,
+    ) -> Vec<(&'l (String, String), Test)> {
+        let parts = texts
+            .iter()
+            .filter_map(|(file, text)| Some((file, Parts::of(text)?)));
+        let parts: BTreeMap<&String, Parts> = parts.collect();
+        let mut found = Vec::new();
+        for place @ (file, name) in left_out {
+            let tests = parts.get(file).into_iter().flat_map(Parts::tests);
+            let named = tests.filter(|key| key.name == *name);
+            found.extend(named.filter_map(|key| Some((place, self.test(file, key)?))));
+        }
+        found
+    }
+
     /// The test `key` of `file`, as nextest names it.
     fn test(&self, file: &str, key: &Key) -> Option<Test> {
         let (folder, package) = self.links.home_of(file)?;
@@ -671,6 +715,9 @@ impl Found {
         let ran = record.map(|record| record.among(links));
         let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;
+        let left_out = self.left_out.into_iter();
+        let left_out = left_out.filter(|(package, _)| above.contains(package));
+        tests.extend(left_out.flat_map(|(_, own)| own));
         for (number, piece) in links.numbered() {
             let Some(program) = &piece.test else {
                 continue;
