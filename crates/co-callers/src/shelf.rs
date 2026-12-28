@@ -16,6 +16,7 @@ use crate::{
     Uses,
     contracts::Guard,
     index::MAKER,
+    ran::Record,
     script::holds_code,
     tests::Tests,
 };
@@ -86,9 +87,11 @@ const GIT: Duration = Duration::from_secs(10);
 const TRACES: &str = ".json.gz";
 /// The ending of every reading's file, whoever made it.
 const ENDING: &str = ".gz";
-/// The ending of the file of a commit's tests. Its number is that of the rule by which a test's digest is made, and of the
-/// file's form: a change of either raises it, since digests of two rules tell nothing of each other.
-const TESTS: &str = ".tests-1.gz";
+/// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
+/// version finds none of another's.
+const TESTS: &str = ".tests-2.gz";
+/// The ending of the file of what the tests of a commit ran. The record says its own form.
+const RAN: &str = ".ran.gz";
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// The file that names the newest commit of main.
@@ -455,7 +458,9 @@ impl Shelf {
         }
         let ending = Shelf::ending();
         for (name, path) in self.folder.files()? {
-            let is_known = name.ends_with(&ending) || name.ends_with(TESTS);
+            let is_known = [ending.as_str(), TESTS, RAN]
+                .iter()
+                .any(|own| name.ends_with(own));
             if name.ends_with(ENDING) && !is_known {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
@@ -469,7 +474,8 @@ impl Shelf {
             needed.insert(newest);
         }
         self.kept(&ending)?.make_room(&needed, MOST)?;
-        self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)
+        self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
+        self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
     }
 
     /// Lets go of what the strangers' requests gave, but for the head of each that is open, and answers with the commits that
@@ -549,22 +555,37 @@ impl Shelf {
         Ok(change.found(read, runner)?)
     }
 
-    /// The tests that `asked` can affect; where nothing is kept of its base, it is held against the nearest commit before
-    /// that. None where the tests of its head are not kept.
-    pub fn affected(
+    /// The tests that a change can affect which left main at `base` and whose files are those of `tree`, a commit or a tree
+    /// of git: by the list of the nearest commit at or before `base` that has one. None where no such commit has.
+    pub fn picked(
         &self,
-        asked: &Asked<'_>,
+        clone: &Path,
+        base: &Sha,
+        tree: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Affected>, ShelfError> {
-        let Some(tests) = self.tests(&asked.head)? else {
-            return Ok(None);
-        };
         let bases = self.bases();
-        let mut commits = asked.before(runner)?.into_iter();
-        let before = commits.find_map(|commit| bases.tests(&commit).transpose());
-        Ok(Some(
-            tests.affected(before.transpose()?.as_ref(), &asked.base),
-        ))
+        let asked = Asked {
+            clone,
+            base: base.clone(),
+            head: tree.clone(),
+        };
+        let mut nearest = None;
+        for commit in asked.before(runner)? {
+            if !bases.path_of_tests(&commit).is_file() {
+                continue;
+            }
+            let record = bases.path_of_record(&commit).unpack(Record::read)?;
+            if let Some(record) = record.flatten()
+                && let Some(tests) = bases.tests(&commit)?
+            {
+                return Ok(Some(tests.picked(clone, tree, Some(&record), runner)?));
+            }
+            nearest.get_or_insert(commit);
+        }
+        let tests = nearest.map(|commit| bases.tests(&commit)).transpose()?;
+        let picked = |tests: Tests| tests.picked(clone, tree, None, runner);
+        Ok(tests.flatten().map(picked).transpose()?)
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
@@ -710,6 +731,10 @@ impl Shelf {
     /// The tests of `commit`; none where they are not kept.
     fn tests(&self, commit: &Sha) -> Result<Option<Tests>, ShelfError> {
         self.path_of_tests(commit).unpack(Tests::read)
+    }
+
+    fn path_of_record(&self, commit: &Sha) -> PathBuf {
+        self.folder.join(format!("{commit}{RAN}"))
     }
 
     fn path_of_tests(&self, commit: &Sha) -> PathBuf {

@@ -442,10 +442,12 @@ dependencies = [
  "flate2",
  "heck",
  "jiff 0.2.46",
+ "proc-macro2",
+ "quote",
  "rustix",
  "serde",
  "serde_json",
- "sha2",
+ "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -863,6 +865,7 @@ dependencies = [
 name = "co-run"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "cargo_metadata",
  "co-core",
  "co-fixtures",
