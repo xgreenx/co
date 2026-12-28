@@ -40,6 +40,7 @@ use std::{
 };
 
 use co_core::{
+    AsSeen as _,
     Repo,
     Sha,
     StartsAlone as _,
