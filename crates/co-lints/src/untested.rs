@@ -59,7 +59,7 @@ impl<'t> Declared<'t> {
 
 impl Tree<'_> {
     /// Whether the file at `path` is a test or stands beside tests.
-    fn is_test(path: &str) -> bool {
+    pub(crate) fn is_test(path: &str) -> bool {
         let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
         above.split('/').any(|one| TESTS.contains(&one))
             || name.split('.').skip(1).any(|part| TEST.contains(&part))

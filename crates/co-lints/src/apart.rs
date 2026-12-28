@@ -66,6 +66,9 @@ pub struct Handed {
     pub lints: BTreeSet<LintName>,
     /// Each file that the change touches.
     pub files: Vec<Texts>,
+    /// The texts of [`Edited::below`], by the file's path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub below: BTreeMap<String, Vec<String>>,
     /// The repository at the head, each file's text by its path, for the lints that compare the change with it; none for
     /// those that read each file by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,9 +119,17 @@ impl Sides {
     /// `output` before it reads the next: whoever waits knows at which file it ended. Beside a repository it writes the
     /// [`Found`] places on one line.
     pub fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
-        let Handed { lints, files, tree } = serde_json::from_reader(input)?;
+        let Handed {
+            lints,
+            files,
+            below,
+            tree,
+        } = serde_json::from_reader(input)?;
         if let Some(tree) = tree {
-            let changed: Vec<Edited<'_>> = files.iter().map(Edited::of).collect();
+            let changed: Vec<Edited<'_>> = files
+                .iter()
+                .map(|texts| Edited::of(texts, &below))
+                .collect();
             let tree = Tree::of(&changed, &tree);
             let finds = lints.iter().flat_map(|lint| Lint::in_tree(lint, &tree));
             let finds: Vec<Found> = finds.collect();
@@ -127,7 +138,7 @@ impl Sides {
         }
         let on = |lint: &&Lint| lints.contains(lint.name);
         for texts in &files {
-            let edited = Edited::of(texts);
+            let edited = Edited::of(texts, &below);
             let (found, unread) = Lint::in_file(Lint::ALL.iter().filter(on), &edited);
             let sides = Sides { found, unread };
             serde_json::to_writer(&mut output, &sides)?;
@@ -139,11 +150,15 @@ impl Sides {
 }
 
 impl Edited<'_> {
-    fn of((path, before, after): &Texts) -> Edited<'_> {
+    fn of<'c>(
+        (path, before, after): &'c Texts,
+        below: &'c BTreeMap<String, Vec<String>>,
+    ) -> Edited<'c> {
         Edited {
             path,
             before: before.as_deref(),
             after: after.as_deref(),
+            below: below.get(path).map_or(&[], Vec::as_slice),
         }
     }
 
@@ -164,6 +179,7 @@ impl Reader {
         let handed = Handed {
             lints: over.lints.clone(),
             files: changed.iter().map(Edited::texts).collect(),
+            below: BTreeMap::new(),
             tree: Some(tree),
         };
         let done = self.0.answer(serde_json::to_vec(&handed)?)?.checked()?;
@@ -182,6 +198,11 @@ impl Reader {
             let handed = Handed {
                 lints: lints.clone(),
                 files: left.iter().map(Edited::texts).collect(),
+                below: left
+                    .iter()
+                    .filter(|file| !file.below.is_empty())
+                    .map(|file| (file.path.to_owned(), file.below.to_vec()))
+                    .collect(),
                 tree: None,
             };
             let done = match self.0.answer(serde_json::to_vec(&handed)?) {

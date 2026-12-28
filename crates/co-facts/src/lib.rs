@@ -13,9 +13,15 @@ use std::{
     io::Read,
 };
 
+mod blocks;
 mod cases;
 mod code;
 
+pub use blocks::{
+    Block,
+    Blocks,
+    Stands,
+};
 pub use cases::SerdeCase;
 pub use code::Code;
 
@@ -293,7 +299,9 @@ pub struct Piece {
     pub first: u32,
     /// Its last line.
     pub last: u32,
-    /// How many words it has.
+    /// How many of its lines a trait gives: those of the methods' signatures in an `impl` of that trait.
+    pub head: u32,
+    /// How many words it has, without those that a trait gives.
     pub words: u32,
     /// What two pieces of the same words have in common.
     pub mark: u64,

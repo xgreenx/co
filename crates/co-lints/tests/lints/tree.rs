@@ -45,6 +45,7 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
             path,
             before,
             after,
+            below: &[],
         })
         .collect();
     let after = changed
@@ -124,7 +125,24 @@ fn a_block_that_is_formatted_anew_is_no_find() {
     assert_eq!(found(COPIED, &changed, &[]).len(), 1, "a second one is new");
 }
 
-/// Break: ask once for each block that two files share.
+/// Breaks: name one of the places alone, a place inside the block itself, or the block's own; or name those in its own file
+/// first.
+#[test]
+fn a_block_is_named_with_each_place_where_it_stands() {
+    let block = block("same {");
+    let here = format!("{block}first +\n{block}");
+    let later = format!("later -\n{block}");
+    assert_eq!(
+        found(
+            COPIED,
+            &[("b.ts", Some(&*format!("{block}first +\n")), Some(&*here))],
+            &[("a.ts", &block), ("c.ts", &later)]
+        ),
+        ["b.ts:12: 10 lines stand at a.ts:1, c.ts:2 and b.ts:1 too"]
+    );
+}
+
+/// Breaks: ask once for each block that two files share, or for one that lies in another; or leave out where one of them stands.
 #[test]
 fn two_files_that_share_several_blocks_are_one_question() {
     let blocks = |between: &str| {
@@ -133,12 +151,22 @@ fn two_files_that_share_several_blocks_are_one_question() {
     };
     let (here, there) = (blocks("here()"), blocks("there()"));
     let finds = found(COPIED, &[("a.ts", None, Some(&here))], &[("b.ts", &there)]);
-    let of_the_other: Vec<&String> =
-        finds.iter().filter(|find| find.contains("b.ts:")).collect();
-    assert_eq!(of_the_other.len(), 1, "{finds:?}");
-    assert!(
-        of_the_other.iter().all(|find| find.contains("more blocks")),
-        "{finds:?}"
+    assert_eq!(
+        finds,
+        [
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 23 at b.ts:12, b.ts:23 and \
+             a.ts:12"
+        ]
+    );
+    let inner = block("two {").replace("share", "part");
+    let stood = [("b.ts", &*there), ("c.ts", &*inner)];
+    assert_eq!(
+        found(COPIED, &[("a.ts", None, Some(&here))], &stood),
+        [
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 12 at b.ts:12, b.ts:23, \
+             c.ts:1 and a.ts:23; 10 from line 23 at b.ts:12, b.ts:23, c.ts:1 and a.ts:12"
+        ],
+        "one that stands in a third file too"
     );
 }
 
