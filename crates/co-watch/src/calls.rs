@@ -135,7 +135,6 @@ pub use board::{
     TakeRoute,
     WaitsForDesign,
 };
-pub use covers::KnowsYes;
 
 use crate::{
     designdrafts::{
@@ -157,6 +156,7 @@ use crate::{
         Reader as PushReader,
     },
     unbegun::Attendance,
+    unsaid::KnowsYes,
 };
 
 /// How often the requests are read with no change of a task and no event, at least.

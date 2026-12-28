@@ -374,7 +374,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// What `member`, the author of `pr` of `task`, has to say before anybody is called for a merge that is the owner's
     /// whatever the reviewers of its `files` say: the decision that it goes by. None once it is named, and where the merge
-    /// hangs on the lines it changes.
+    /// hangs on the lines it changes, unless the task asks the owner about each of its merges.
     pub fn decision_to_name(
         &self,
         task: &Task,
@@ -391,7 +391,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let changed: Vec<Changed<'_>> =
             files.iter().map(|path| Changed::at(path)).collect();
         let merge = &self.config.approvals.merge;
-        match merge.ruling(&pr.repo, &changed, |_, _| true) {
+        let ruling = match task.asks_owner(pr) {
+            true => Ruling::Owner(Critical::Task(task.id.clone())),
+            false => merge.ruling(&pr.repo, &changed, |_, _| true),
+        };
+        match ruling {
             Ruling::Company
             | Ruling::Owner(
                 Critical::Unlisted
@@ -439,7 +443,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let word = self.word_asked(task, pr, verdict.role.as_str())?;
         let Some(WordAsked(id)) = word.filter(|WordAsked(id)| {
-            Verdict::covers(checks) != Some(*id) && !Verdict::denies(checks, *id)
+            !Verdict::covers(checks, *id) && !Verdict::denies(checks, *id)
         }) else {
             return Ok(None);
         };

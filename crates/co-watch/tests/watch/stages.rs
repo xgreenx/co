@@ -22,6 +22,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PrDecided,
     PrHelped,
     PrJoined,
     PrOutside,
@@ -133,6 +134,7 @@ use jiff::{
 use tempfile::TempDir;
 
 use crate::{
+    covers::Asks,
     crowded::event,
     moves::room,
     places::Leaves as _,
@@ -290,6 +292,7 @@ impl Epic {
             store,
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::clone(&github),
+            yes: Arc::new(Asks::of(true)),
             settings: settings(StaffLimits::default()),
             build: Build::at(self._kept.path()),
             room,
@@ -1045,6 +1048,56 @@ fn the_approves_its_files_ask_for_come_first() {
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 
+/// Breaks, each in turn: call a request ready to merge while others have yet to say whether the decision it names covers it;
+/// or leave a no to the reviewers.
+#[test]
+fn a_request_waits_for_the_word_on_the_decision_it_names() {
+    let next = |words: &[(&str, &str)]| {
+        let epic = Epic::open();
+        let named = PrDecided {
+            url: pull(URL).into(),
+            decision: "P-0001".parse().expect("an id"),
+        };
+        epic.folder
+            .append(&epic.task, &session(AUTHOR), named.into(), None)
+            .expect("a decision");
+        let ordinary = [("developer", ""), ("team-lead", "")];
+        for (role, check) in ordinary.iter().chain(words) {
+            let checks = [check].into_iter().filter(|check| !check.is_empty());
+            let verdict = Verdict {
+                required: [vec!["developer".to_owned()], vec!["team-lead".to_owned()]]
+                    .into(),
+                checks: checks.map(ToString::to_string).collect(),
+                ..verdict_of(role, Decision::Approve)
+            };
+            let by = session(&format!("local_{role}-9"));
+            epic.folder
+                .append(&epic.task, &by, verdict.into(), None)
+                .expect("a verdict");
+        }
+        let mut github = github();
+        github.add(URL, HEAD, &["CODEOWNERS"]);
+        let stages = epic
+            .reads(github)
+            .serve(Ask::default())
+            .expect("the store reads");
+        let mut rows = stages.rows.into_values();
+        let oven = rows.find(|row| row.requests == [pull(URL)]);
+        oven.expect("the row").next
+    };
+    let covers = "covers:P-0001";
+    let word = next(&[("architect", covers)]);
+    assert_eq!(word, "waits for the approval of a security-auditor");
+    let no = next(&[
+        ("architect", covers),
+        ("security-auditor", "not-covered:P-0001"),
+    ]);
+    assert!(!no.contains("security-auditor"), "{no}");
+    let both = next(&[("architect", covers), ("security-auditor", covers)]);
+    assert_ne!(both, no);
+    assert!(!both.contains("approval"), "{both}");
+}
+
 /// A merged change of the program itself is live once the program that runs holds it, and GitHub is asked that once.
 /// Breaks: take each merge for live; ask at each read.
 #[test]
@@ -1449,6 +1502,7 @@ fn a_large_row_says_how_far_its_design_is() {
             ..StaffLimits::default()
         };
         let reads = StageReads {
+            yes: Arc::new(Asks::of(true)),
             settings: settings(limits),
             ..epic.reads(github())
         };

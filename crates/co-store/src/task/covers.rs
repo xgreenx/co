@@ -108,6 +108,13 @@ impl fmt::Display for Uncovered {
     }
 }
 
+impl Uncovered {
+    /// Whether one of its members says that the decision does not cover the change.
+    pub fn is_denied(&self) -> bool {
+        self.said.iter().any(|one| one.why == Lacks::Denied)
+    }
+}
+
 impl Lacks {
     /// What keeps `verdict`, its giver's `own` or not, from naming `id` at `sha`; none where it does.
     fn of(verdict: &Verdict, own: bool, sha: &Sha, id: DecisionId) -> Option<Lacks> {
@@ -123,7 +130,7 @@ impl Lacks {
         if Verdict::denies(&verdict.checks, id) {
             return Some(Lacks::Denied);
         }
-        if Verdict::covers(&verdict.checks) == Some(id) {
+        if Verdict::covers(&verdict.checks, id) {
             return None;
         }
         let named = verdict

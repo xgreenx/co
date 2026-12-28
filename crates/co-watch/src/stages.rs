@@ -85,6 +85,7 @@ use co_store::{
         Of,
         Task,
         Tasks as _,
+        Uncovered,
     },
 };
 use jiff::Timestamp;
@@ -108,6 +109,11 @@ use crate::{
         Rests,
         Taken,
     },
+    unsaid::{
+        KnowsYes,
+        Unasked,
+        Words,
+    },
 };
 
 mod last;
@@ -127,6 +133,8 @@ pub struct StageReads<G> {
     pub standings: Arc<OpenRequests>,
     /// Tells the commit of each merge.
     pub github: Arc<G>,
+    /// What the owner's decisions say of the requests that name them.
+    pub yes: Arc<dyn KnowsYes>,
     /// Which approves a request needs, and who is off the staff.
     pub settings: Settings,
     /// The settings, whose table of times each ask reads.
@@ -358,6 +366,10 @@ impl<G> StageReads<G> {
             };
             known.iter().map(of).collect()
         })?;
+        let words = Words {
+            yes: &Unasked(&*self.yes),
+            config: &set.config,
+        };
         for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
                 let in_line = |one: &Finished| {
@@ -371,11 +383,19 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left =
-                reviewed.left(&ci.head, &set.config, standing, &mut kept.carried());
+            let diffs = || Ok(standing.whole_files().flatten());
+            let at = (&ci.head, &words);
+            let left = reviewed.left(at, standing, diffs, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
+                Ok(Left::Word(unsaid)) => match unsaid.roles {
+                    // Its author names another decision, or leaves out what this one lacks.
+                    roles if roles.iter().any(Uncovered::is_denied) => Lacks::Changes,
+                    roles => Lacks::Approves(
+                        roles.iter().map(|one| vec![one.role.to_owned()]).collect(),
+                    ),
+                },
                 Ok(Left::Line(_)) => Lacks::Nothing,
                 Err(error) => {
                     told.fails(&format!("{pr}: {error}"));

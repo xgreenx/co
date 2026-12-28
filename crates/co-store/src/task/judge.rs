@@ -80,6 +80,34 @@ impl Said {
         self.over(ruling) != Ruling::Company
     }
 
+    /// Whose merge a change of `files` in `repo` is by `table` and by what the approves say; the owner's where the list may be
+    /// cut short. `pin` tells the facts of a pinned line's move, asked only where the table leaves the merge to the owner.
+    pub fn ruled(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: Option<&[FileDiff]>,
+        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
+    ) -> Result<Ruling, GitHubError> {
+        let Some(files) = files else {
+            return Ok(Ruling::Owner(Critical::Unlisted));
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let ruling = table.ruling(repo, &changed, |role, check| self.holds(role, check));
+        let asked = matches!(
+            ruling,
+            Ruling::Owner(Critical::Path {
+                why: HeldBy::Asked { .. },
+                ..
+            })
+        );
+        Ok(match ruling {
+            Ruling::Company => self.company(),
+            _ if asked && pin(files)?.groups().is_some() => self.company(),
+            ruling => ruling,
+        })
+    }
+
     /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
     fn company(&self) -> Ruling {
         match &self.asking {
@@ -187,38 +215,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         files: Option<&[FileDiff]>,
         approvals: &dyn Approvals,
     ) -> Result<Ruling, GitHubError> {
-        self.ruled(pr, said, files, |files| {
+        said.ruled(self.table, &pr.repo, files, |files| {
             self.pin(&pr.repo, files, approvals)
-        })
-    }
-
-    /// Whose merge a change of `files` is, as [`Judge::over`] has it, with the facts of a pinned line's move from `pin`,
-    /// asked only where the table leaves the merge to the owner.
-    pub fn ruled(
-        &self,
-        pr: &PullRequestRef,
-        said: &Said,
-        files: Option<&[FileDiff]>,
-        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
-    ) -> Result<Ruling, GitHubError> {
-        let Some(files) = files else {
-            return Ok(Ruling::Owner(Critical::Unlisted));
-        };
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let ruling = self
-            .table
-            .ruling(&pr.repo, &changed, |role, check| said.holds(role, check));
-        let asked = matches!(
-            ruling,
-            Ruling::Owner(Critical::Path {
-                why: HeldBy::Asked { .. },
-                ..
-            })
-        );
-        Ok(match ruling {
-            Ruling::Company => said.company(),
-            _ if asked && pin(files)?.groups().is_some() => said.company(),
-            ruling => ruling,
         })
     }
 

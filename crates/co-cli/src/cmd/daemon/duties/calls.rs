@@ -9,29 +9,21 @@ use std::{
 
 use co_core::{
     Build,
-    DecisionId,
     PullRequestRef,
     Refusal,
 };
 use co_ledger::Projects;
 use co_review::{
     answers::AuthorsSides,
-    company::{
-        Company,
-        CompanyError,
-    },
+    company::CompanyError,
     design::Briefs as _,
 };
-use co_store::{
-    settings::Settings,
-    store::ReadStore,
-};
+use co_store::store::ReadStore;
 use co_watch::{
     calls::{
         self,
         Calls,
         KnowsSides,
-        KnowsYes,
     },
     duty::Records,
     recalls::Pushes,
@@ -67,20 +59,6 @@ impl KnowsSides for Bonded {
             tracing::warn!(%error, task, "co daemon: what a design is of did not read");
             format!("What it is of did not read: `co plan {task}` and `co decision list {task}` print it.")
         })
-    }
-}
-
-/// What the decisions of the owner say of the requests that name them.
-struct Decided {
-    store: Arc<ReadStore>,
-    settings: Settings,
-}
-
-impl KnowsYes for Decided {
-    fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal> {
-        let set = self.settings.now();
-        let company = Company::watcher(&set.config, &set.build, &*self.store);
-        Ok(company.asks_covers(pr, id)?)
     }
 }
 
@@ -121,10 +99,7 @@ impl Starting<'_> {
                 settings: daemon.settings.clone(),
                 asks: daemon.serves == Serves::Company,
             }),
-            yes: Arc::new(Decided {
-                store: Arc::clone(daemon.store.reading()),
-                settings: daemon.settings.clone(),
-            }),
+            yes: daemon.yes(),
             drafts: Arc::clone(drafts),
             sizes: Arc::new(daemon.machine(staff)),
             // The standard library seeds its hashers by chance.

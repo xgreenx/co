@@ -36,7 +36,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::moves::mailroom;
+use crate::{
+    covers::Asks,
+    moves::mailroom,
+};
 
 /// How long a pass gets to reach the message log: nothing tells that it waits there.
 const REACH: Duration = Duration::from_millis(500);
@@ -95,6 +98,7 @@ fn the_staff_answers_while_the_approved_requests_wait_for_the_log() {
         room: Arc::clone(&start.room),
         settings: settings(StaffLimits::default()),
         github: Arc::new(FakeGitHub::new()),
+        yes: Arc::new(Asks::of(false)),
         known: Known::new(start.tasks.root().join("known")),
         unread: false,
     });

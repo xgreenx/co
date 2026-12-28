@@ -153,6 +153,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
+            yes: self.daemon.yes(),
             settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
             room: self.room.clone(),

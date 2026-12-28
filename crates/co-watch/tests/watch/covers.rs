@@ -3,6 +3,10 @@
 use std::sync::{
     Arc,
     Mutex,
+    atomic::{
+        AtomicBool,
+        Ordering::Relaxed,
+    },
 };
 
 use co_core::{
@@ -14,6 +18,7 @@ use co_core::{
     Presence,
     PullRequestRef,
     Refusal,
+    Repo,
     Verdict,
     WATCHER,
 };
@@ -30,9 +35,18 @@ use co_fixtures::{
         verdict_of,
     },
 };
+use co_github::{
+    Commit,
+    FileDiff,
+    GitHubError,
+};
+use co_store::task::{
+    Pin,
+    Proven,
+};
 use co_watch::{
-    calls::KnowsYes,
     duty::Duty as _,
+    unsaid::KnowsYes,
 };
 
 use crate::calls::{
@@ -52,25 +66,48 @@ const AUDITOR: &str = "local_auditor";
 const OWNERS: &str = "CODEOWNERS";
 const ASKED: &str = ".github/dependabot.yml";
 
-/// Whether a named decision waits for those who say that it covers the change, as the store would tell.
+/// Whether a named decision waits for those who say that it covers the change, as the store would tell; and whether each
+/// change is the proven move of a pinned line.
 #[derive(Clone)]
-pub(crate) struct Asks(Arc<Mutex<Option<bool>>>);
+pub(crate) struct Asks {
+    covers: Arc<Mutex<Option<bool>>>,
+    proven: Arc<AtomicBool>,
+}
 
 impl Asks {
     pub(crate) fn of(asks: bool) -> Asks {
-        Asks(Arc::new(Mutex::new(Some(asks))))
+        Asks {
+            covers: Arc::new(Mutex::new(Some(asks))),
+            proven: Arc::default(),
+        }
     }
 
     /// It says `asks` from now on; none where it does not read.
-    fn set(&self, asks: Option<bool>) {
-        *self.0.lock().unwrap() = asks;
+    pub(crate) fn set(&self, asks: Option<bool>) {
+        *self.covers.lock().unwrap() = asks;
     }
 }
 
 impl KnowsYes for Asks {
     fn asks_covers(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
-        let asks = *self.0.lock().unwrap();
+        let asks = *self.covers.lock().unwrap();
         asks.ok_or_else(|| Refusal::new("the log does not read"))
+    }
+
+    fn pin(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
+        Ok(match self.proven.load(Relaxed) {
+            true => Pin::Proven(Proven {
+                path: files[0].filename.clone(),
+                key: "rev".to_owned(),
+                from: commit_id(HEAD),
+                commit: Commit {
+                    repo: repo.clone(),
+                    rev: commit_id(NEXT),
+                },
+                groups: vec![vec!["developer".to_owned()]],
+            }),
+            false => Pin::Not,
+        })
     }
 }
 
@@ -250,6 +287,21 @@ fn a_merge_that_a_check_may_give_to_the_company_waits_for_it() {
     kept.names("P-0001");
     kept.approves(AUDITOR, "security-auditor", HEAD, COVERS);
     assert_eq!(kept.beside(), ["architect"]);
+}
+
+/// Break: go by the table alone, which leaves the move to the owner.
+#[test]
+fn a_proven_move_of_a_pinned_line_calls_nobody_on_the_decision_it_names() {
+    let (mut seats, asks) = seats_of(ASKED);
+    seats.names("P-0001");
+    seats.approves(AUDITOR, "security-auditor", HEAD, &[]);
+    asks.proven.store(true, Relaxed);
+    assert_eq!(seats.beside(), [""; 0]);
+
+    let (mut unproven, _) = seats_of(ASKED);
+    unproven.names("P-0001");
+    unproven.approves(AUDITOR, "security-auditor", HEAD, &[]);
+    assert_eq!(unproven.beside(), BOTH);
 }
 
 /// Breaks: wait for the check on one path while another is the owner's whatever it says.

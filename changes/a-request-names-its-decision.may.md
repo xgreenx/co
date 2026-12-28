@@ -5,3 +5,5 @@
 - **Nobody is called** where the decision links the request itself, holds no more, or the merge is the company's. Where a
   reviewer's check may still give the merge to the company, the two are called once that reviewer approved without it.
 - **The author hears it with their own approve** where a merge is the owner's and the request names no decision.
+- **A no to the decision reaches the author,** and "every review is in", the daily notice of approved requests and the page of
+  stages wait for the two answers too.

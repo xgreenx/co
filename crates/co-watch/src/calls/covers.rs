@@ -2,11 +2,9 @@
 //! security auditor each say whether its words cover the change.
 
 use co_core::{
-    Changed,
     Config,
     DecisionId,
     PullRequestRef,
-    Refusal,
     company::OWNER,
 };
 use co_github::{
@@ -17,7 +15,6 @@ use co_store::task::{
     Lacks,
     Said,
     Task,
-    Uncovered,
     WordAsked,
 };
 
@@ -26,13 +23,10 @@ use super::{
     Live,
     Open,
 };
-use crate::unbegun::Attendance;
-
-/// Who knows what a decision of the owner says of a request.
-pub trait KnowsYes: Send + Sync {
-    /// Whether `id` holds for the merge of `pr` and does not link it, so that others say whether its words cover it.
-    fn asks_covers(&self, pr: &PullRequestRef, id: DecisionId) -> Result<bool, Refusal>;
-}
+use crate::{
+    unbegun::Attendance,
+    unsaid::Words,
+};
 
 /// The decision of the owner by which a request is to merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +96,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
         let own = |member: &str| task.self_reviewer(pr) == Some(member);
         let lacks = task.uncovered(&pr.into(), (&live.sha, named.id), &config.roles, own);
-        let denied =
-            |lacks: &Uncovered| lacks.said.iter().any(|one| one.why == Lacks::Denied);
-        let open = lacks.into_iter().filter(|lacks| !denied(lacks));
+        let open = lacks.into_iter().filter(|lacks| !lacks.is_denied());
         Ok(open
             .map(|lacks| {
                 let approved = lacks
@@ -138,8 +130,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             Some(&live.sha),
             self.sends.clock.now(),
         )?;
-        let files = listed.files().unwrap_or_default();
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        Ok(said.is_owners(&config.approvals.merge, &pr.repo, &changed))
+        let words = Words {
+            yes: &*self.yes,
+            config,
+        };
+        words.is_owners(pr, listed.files(), said)
     }
 }

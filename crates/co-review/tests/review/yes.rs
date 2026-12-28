@@ -245,8 +245,8 @@ fn it_passes_a_path_of_the_owners_too() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: ask one of the two alone; take an approve of another commit, one that names another decision or
-/// two of them, a review beside the seats, or one that asks for changes.
+/// Breaks, each in turn: ask one of the two alone; take an approve of another commit, one that names another decision, a
+/// review beside the seats, or one that asks for changes; or count none of the decisions that one approve names together.
 #[test]
 fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit() -> Outcome
 {
@@ -289,10 +289,6 @@ fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit()
             auditor(&[another]),
             format!("dry-security-auditor names {another}"),
         ),
-        (
-            auditor(&[yes, another]),
-            format!("dry-security-auditor names {yes}, {another}"),
-        ),
     ] {
         desk.write_as("security-auditor", given)?;
         let says = refused()?;
@@ -302,7 +298,7 @@ fn the_architect_and_the_security_auditor_both_name_the_decision_at_the_commit()
         );
     }
 
-    desk.write_as("security-auditor", auditor(&[yes]))?;
+    desk.write_as("security-auditor", auditor(&[another, yes]))?;
     assert_eq!(
         desk.merge_with("manager", &github(), &request(Some(yes))?)?,
         Ok(Some(yes))
@@ -883,7 +879,8 @@ fn the_state_asks_nobody_to_name_a_decision_that_links_the_request_or_holds_no_m
 }
 
 /// Breaks, each in turn: tell the author nothing of a merge that is the owner's; tell a reviewer; tell it of a merge that
-/// a check may give to the company; or tell it once more after the decision is named.
+/// a check may give to the company; tell nothing where the task asks the owner about each merge; or tell it once more after
+/// the decision is named.
 #[test]
 fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outcome {
     let (desk, _, pr) = Desk::path_of_the_owners()?;
@@ -900,6 +897,16 @@ fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outco
     let names = format!("`co pr link {} {pr} --decision P-…`", desk.id());
     assert!(says.contains(&names), "{says}");
     assert_eq!(asked("local_peer", owners)?, None);
+    assert_eq!(asked(author, "live/a.yaml")?, None);
+    let asks = |on| MergesWithoutOwner {
+        on,
+        decision: None,
+        word: None,
+    };
+    desk.write_as("manager", asks(false))?;
+    let says = asked(author, "live/a.yaml")?.ok_or("nothing asked")?;
+    assert!(says.contains(&names), "{says}");
+    desk.write_as("manager", asks(true))?;
     assert_eq!(asked(author, "live/a.yaml")?, None);
     assert!(
         desk.co("developer")

@@ -59,7 +59,6 @@ use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
     task::{
-        Judge,
         Listing,
         NoReviews,
         Pin,
@@ -1366,10 +1365,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<Ruling, CompanyError> {
         let table = &self.config.approvals.merge;
-        let judge = Judge { table, github };
         // The pin as `Company::state` judged it with the store's reviews.
         let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
-        Ok(judge.ruled(pr, &state.approved.said, state.files(github)?, pin)?)
+        let said = &state.approved.said;
+        Ok(said.ruled(table, &pr.repo, state.files(github)?, pin)?)
     }
 
     /// Refused as [`Company::merger`] refuses it.
