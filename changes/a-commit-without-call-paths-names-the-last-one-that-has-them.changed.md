@@ -1,1 +1,0 @@
-- **`co callers` of a commit without an index names the last commit of main before it that has one.**

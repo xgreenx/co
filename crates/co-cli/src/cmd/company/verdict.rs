@@ -88,6 +88,7 @@ use co_review::{
         ReadFirst,
         Reads,
     },
+    round::HasSeat,
     verdict::{
         Judgment,
         Word,
@@ -109,7 +110,10 @@ use co_store::{
     },
 };
 use co_watch::{
-    calls::ReadingRoute,
+    calls::{
+        CallsRoute,
+        ReadingRoute,
+    },
     lints::LintAsk,
 };
 
@@ -509,6 +513,28 @@ impl VerdictArgs {
         })
     }
 
+    /// Who has a seat of the change judged, where this session has none, as `taken` says. A daemon that does not tell holds
+    /// no verdict up.
+    fn reading(&self, place: &crate::Company<'_>, taken: Option<At>) -> Vec<HasSeat> {
+        let Some(change) = self.subject.change().filter(|_| taken.is_none()) else {
+            return Vec::new();
+        };
+        let told = place
+            .daemon()
+            .and_then(|daemon| Ok(ask::<CallsRoute>(daemon, &change, ANSWER)?));
+        let seats = told.unwrap_or_else(|error| {
+            tracing::warn!(%error, %change, "co_cli::cmd::company::verdict: who reads it is not known");
+            Vec::new()
+        });
+        let reads = seats.into_iter().filter_map(|seat| {
+            Some(HasSeat {
+                group: seat.group,
+                name: seat.name?,
+            })
+        });
+        reads.collect()
+    }
+
     /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
     /// its next verdict answers for.
     pub fn record(
@@ -649,6 +675,8 @@ impl VerdictArgs {
         let clone = pr.and_then(|pr| self.at_hand((github, &source), pr, live.as_ref()));
         let here = opened.map(|_| self.here()).transpose()?;
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
+        let taken = self.taken(place);
+        let reading = self.reading(place, taken);
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
@@ -664,7 +692,8 @@ impl VerdictArgs {
             words: &words,
             judged: &[],
             clone,
-            taken: self.taken(place),
+            taken,
+            reading: &reading,
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)
             == Some(Decision::Approve);

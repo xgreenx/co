@@ -88,6 +88,10 @@ use crate::{
     lanes::Lane,
     parts::Parts,
     programs::KIND,
+    turn::{
+        Turn,
+        TurnError,
+    },
 };
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
@@ -891,8 +895,8 @@ impl Runs {
             .filter(|_| took.len() >= USUAL_FROM))
     }
 
-    /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
-    /// task. `over` is what the caller found over before.
+    /// The tasks for which a run of the member named `owner`, who goes on after it, waits or goes on itself; none among them
+    /// for a run that names no task. `over` is what the caller found over before.
     pub fn queued(
         &self,
         owner: &str,
@@ -906,7 +910,7 @@ impl Runs {
         let of = seen.into_iter().filter(|run| stands(&run.state));
         let of = of
             .map(|run| run.entry.what)
-            .filter(|what| what.owner == owner);
+            .filter(|what| what.owner == owner && what.is_awaited());
         Ok(of.map(|what| what.task).collect())
     }
 
@@ -1173,6 +1177,11 @@ impl Place {
     /// The run, as its process is told of it.
     pub fn entry(&self) -> &Entry {
         &self.entry
+    }
+
+    /// Takes the place for this process, which does the work itself and writes the run's output, the file beside the turn.
+    pub fn taken(self, runs: &Runs) -> Result<(Turn, File), TurnError> {
+        Ok((Turn::take(runs.clone(), self.entry, &self.lock)?, self.log))
     }
 
     /// Hands the place to a process of its own that outlives this one, in a session of its own: `command` with the

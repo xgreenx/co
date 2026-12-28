@@ -22,6 +22,7 @@ impl Starting<'_> {
             state: daemon.home.state_dir(&daemon.id),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             staff: Arc::clone(staff),
+            looks: daemon.head_looks.clone(),
         })
     }
 }

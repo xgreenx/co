@@ -1,1 +1,0 @@
-- **A new version of co compiles no crate again for the index of who calls whom,** as long as it brings the same clippy. Cargo took each version for another compiler, by its path, so the first build of every repository and request after an update compiled all its crates from nothing. A version with another clippy still reads all of them anew.

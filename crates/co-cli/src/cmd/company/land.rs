@@ -51,6 +51,7 @@ impl fmt::Display for Told {
             head,
             runs,
             settings,
+            unread,
             ahead,
         } = &self.0;
         let at = head.short_sha();
@@ -62,8 +63,8 @@ impl fmt::Display for Told {
                 writeln!(f, "Passed on its files: run {}.", runs.join(", "))?;
             }
         }
-        if let Some(settings) = settings {
-            writeln!(f, "{settings}")?;
+        for told in [settings, unread].into_iter().flatten() {
+            writeln!(f, "{told}")?;
         }
         if let Some(branch) = ahead {
             writeln!(

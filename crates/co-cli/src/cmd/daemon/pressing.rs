@@ -32,6 +32,7 @@ use co_core::{
     Sha,
     SystemClock,
     TEAM_LEAD,
+    UnreadFiles,
     WATCHER,
     company::REPOSITORY,
     daemon::Handler,
@@ -137,6 +138,7 @@ use co_watch::{
     },
     stages::StageReads,
     standings::OpenRequests,
+    turns::TurnServed,
 };
 
 use super::{
@@ -209,8 +211,13 @@ impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
 struct Looked<'l>(&'l HeadLooks);
 
 impl HeadLints for Looked<'_> {
-    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.stops(pr, head))
+    fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.stops(pr, head, passed))
     }
 }
 
@@ -644,13 +651,14 @@ impl Daemon {
         )
     }
 
-    /// What merges complete merge lines by themselves, with what the routes `news` hear.
+    /// What merges complete merge lines by themselves, with what the routes `news` hear. One that waits for its index alone
+    /// has that built first by `turns`.
     pub fn self_merging(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        (news, kept): (OfferNews, MergeLooks<LiveLines>),
+        (news, kept, turns): (OfferNews, MergeLooks<LiveLines>, Arc<TurnServed>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
@@ -671,6 +679,7 @@ impl Daemon {
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
+            turns,
             news,
             judged: Judged::default(),
         })

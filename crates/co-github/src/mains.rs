@@ -1,6 +1,9 @@
 //! The main branches whose checks are watched: the `[[main]]` rows of `runs.toml`.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     Build,
@@ -26,10 +29,15 @@ const RUNS: &str = "runs.toml";
 pub struct MainRow {
     /// The repository.
     pub repo: Repo,
-    /// Its main branch.
-    pub branch: String,
+    /// What rows of an older form name. It decides nothing: GitHub names the default branch.
+    #[serde(default)]
+    branch: Option<String>,
     /// The job that passes when the tests did, by its workflow file.
     pub workflows: BTreeMap<String, String>,
+    /// The checks that a request into the default branch must pass, in place of those that its rules at GitHub require; those of
+    /// GitHub where none is named.
+    #[serde(default)]
+    pub required: Vec<String>,
     /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
     pub repair: SignedDuration,
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.
@@ -54,8 +62,16 @@ struct MainRows {
 }
 
 impl MainRow {
-    /// `rows`, refused where one stops merges and names no check that could turn red.
+    /// `rows`, refused where two are of one repository, and where one stops merges and names no check that could turn red.
     pub fn judged(rows: Vec<MainRow>) -> Result<Vec<MainRow>, ConfigError> {
+        let mut named = BTreeSet::new();
+        if let Some(row) = rows.iter().find(|row| !named.insert(&row.repo)) {
+            return Err(ConfigError::Twice {
+                place: format!("{RUNS}: [[main]]"),
+                named: row.repo.to_string(),
+                why: "each row stands for the default branch, whatever `branch` it says, so one holds all of it",
+            });
+        }
         match rows
             .iter()
             .find(|row| row.stops_merges && row.workflows.is_empty())
@@ -78,8 +94,9 @@ impl MainRow {
         if !self.stops_merges {
             return Ok(None);
         }
+        let branch = github.repo_default_branch(&self.repo)?;
         for (workflow, gate) in &self.workflows {
-            let runs = github.runs(&self.repo, workflow, "push", Some(&self.branch))?;
+            let runs = github.runs(&self.repo, workflow, "push", Some(&branch))?;
             let jobs = |run| github.job_attempts(&self.repo, run);
             let red = |ended: Ended| ended.red(|_| false);
             if let Some((run, Some(_))) = Gate(gate).newest(runs, jobs, red)? {

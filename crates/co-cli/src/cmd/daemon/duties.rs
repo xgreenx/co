@@ -21,6 +21,7 @@ mod disk_space;
 mod follow_main;
 mod github_calls;
 mod gripes;
+mod guard_runs;
 mod idle_lints;
 mod last_merge;
 mod lead_last;
@@ -28,6 +29,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod lint_gaps;
 mod lints;
 mod lock_gaps;
 mod locked;
@@ -204,12 +206,20 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.left_rows(),
     },
     Timed {
+        names: &["guard-runs"],
+        start: |starting| starting.guard_runs(),
+    },
+    Timed {
         names: &["idle-lints"],
         start: |starting| starting.idle_lints(),
     },
     Timed {
         names: &["lints"],
         start: |starting| starting.lints(),
+    },
+    Timed {
+        names: &["lint-gaps"],
+        start: |starting| starting.lint_gaps(),
     },
     Timed {
         names: &["unbuilt"],

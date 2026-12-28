@@ -390,6 +390,15 @@ impl Turn {
         self.end(End::Answered(answer), clock)
     }
 
+    /// Ends the run whose work this process did in its turn, and says whether that `passed`.
+    pub fn worked(self, passed: bool, clock: &impl Clock) -> Result<End, TurnError> {
+        let end = match passed {
+            true => End::Passed,
+            false => End::Failed(None),
+        };
+        self.end(end, clock)
+    }
+
     fn end(mut self, end: End, clock: &impl Clock) -> Result<End, TurnError> {
         self.entry.ended = Some(clock.now().into());
         self.entry.end = Some(end.clone());

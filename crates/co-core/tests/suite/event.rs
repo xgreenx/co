@@ -85,7 +85,7 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 84);
+    assert_eq!(lines.len(), 85);
     for line in lines {
         let event = Event::from_json(line)
             .expect("reads")

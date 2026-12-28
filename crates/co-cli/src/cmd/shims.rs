@@ -52,6 +52,7 @@ use co_core::{
     Command as Run,
     CommandRunner as _,
     Env,
+    GitDir,
     Home,
     Pid,
     Proc,
@@ -62,12 +63,12 @@ use co_core::{
     daemon::ask,
 };
 use co_github::{
+    FoundRepo,
     GitHub,
     LoginFile as _,
     MainRow,
     PLACE,
     PullRequest,
-    crowd::Few,
 };
 use co_lints::{
     Gap,
@@ -593,7 +594,9 @@ impl RealGh<'_> {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
         let mut unbuilt = None;
-        let (own, tip) = match &opening.kind {
+        let mut text = text.to_owned();
+        let mut draft = opening.kind == OpeningKind::Drafted;
+        let (own, tip, changed) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(
                     &self.company.github()?,
@@ -603,9 +606,18 @@ impl RealGh<'_> {
                 )?;
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
-                let stop = linted.and_then(|linted| linted.stops(&rules));
-                if let Some(Gap::Author(why) | Gap::Tool(why)) = &stop {
-                    return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
+                let passed = co.lints_passed(&own.reference)?;
+                let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
+                if let Some(gap @ (Gap::Author(_) | Gap::Tool(_))) = &stop {
+                    let pr = &own.reference;
+                    let again = match gap {
+                        Gap::Tool(_) => format!("\nThen run `gh pr ready {pr}` again."),
+                        _ => String::new(),
+                    };
+                    return Ok(Some(format!(
+                        "{pr} stays a draft: {}{again}",
+                        gap.told(pr)
+                    )));
                 }
                 if let Some(Gap::NotYet(why)) = &stop {
                     // From this ask on, its build goes before those that nobody asked for.
@@ -623,24 +635,46 @@ impl RealGh<'_> {
                     branch: own.head_branch,
                     head: own.head_sha,
                 };
-                (Some(own.reference), Some(tip))
+                (Some(own.reference), Some(tip), Changed::default())
+            }
+            // It is not among the open ones, so it counts as one more.
+            OpeningKind::Reopened(named) => {
+                let github = self.company.github()?;
+                let closed = self.opened(&github, opening, Some(named), &cwd)?;
+                let told = github.issue_text(&closed.reference)?;
+                text = told.body.unwrap_or_default();
+                draft = closed.draft;
+                let tip = Tip {
+                    branch: closed.head_branch,
+                    head: closed.head_sha,
+                };
+                (None, Some(tip), Changed::default())
             }
             OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => {
-                (None, self.tip(&cwd)?)
+                let of_folder = self
+                    .tip(&cwd)
+                    .and_then(|tip| Ok((tip, self.changed(&cwd, &repo)?)));
+                let (tip, changed) = of_folder.unwrap_or_else(|why| {
+                    // Standard error may be closed; the open requests are counted all the same.
+                    writeln!(
+                        io::stderr(),
+                        "gh-app: the branch of this folder was not looked at: {why}"
+                    )
+                    .ok();
+                    (None, Changed::default())
+                });
+                (None, tip, changed)
             }
         };
-        let Changed { files, lines } = match own {
-            Some(_) => Changed::default(),
-            None => self.changed(&cwd, &Few::of(&rows, &repo).base)?,
-        };
+        let Changed { files, lines } = changed;
         let change = CrowdAsk {
             repo,
             own,
             files,
             lines,
-            text: text.to_owned(),
+            text,
             tip,
-            draft: opening.kind == OpeningKind::Drafted,
+            draft,
             unbuilt: unbuilt.is_some(),
         };
         let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED);
@@ -677,9 +711,14 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// What the commits of the folder `cwd` change since they left origin's `base`.
-    fn changed(&self, cwd: &Path, base: &str) -> Result<Changed, Refusal> {
-        let since = Changed::since(base);
+    /// What the commits of the folder `cwd` change since they left the default branch of `repo`, its origin.
+    fn changed(&self, cwd: &Path, repo: &Repo) -> Result<Changed, Refusal> {
+        let clone = GitDir::of(cwd).ok_or_else(|| {
+            Refusal::new(format!("{} is no checkout of git", cwd.display()))
+        })?;
+        let github = self.company.github()?;
+        let found = FoundRepo::asked(repo, &clone, &github);
+        let since = Changed::since(&found.map_err(Refusal::of)?.main.name);
         let args = [&Changed::ARGS[..], &[&since]].concat();
         Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))
     }
@@ -745,10 +784,11 @@ impl RealGh<'_> {
             ))),
             OpeningKind::Api => Ok(Some(
                 "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
-                 which ask its author the questions on it first"
+                 which ask its author the questions on it first, and opened again by `gh pr reopen <link>`, which counts \
+                 the open ones"
                     .to_owned(),
             )),
-            OpeningKind::Drafted => Ok(None),
+            OpeningKind::Drafted | OpeningKind::Reopened(_) => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

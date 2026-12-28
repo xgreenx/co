@@ -284,7 +284,8 @@ fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
     read("a link is no part")
 }
 
-/// The index reads a closed part once: what changes is the last file. Break: fold every part again after each write.
+/// The index reads a closed part once and shares its events with who holds the task from before: what changes is the last
+/// file. Breaks: fold every part again after each write; or copy the closed events.
 #[test]
 fn a_closed_part_of_a_log_is_read_once() -> Outcome {
     let logs = readers()?;
@@ -294,17 +295,18 @@ fn a_closed_part_of_a_log_is_read_once() -> Outcome {
         folder.join("events-0001.jsonl"),
     )?;
     logs.write("T-0001", &[("local_member", noted("execution", "first"))])?;
-    let before = logs
-        .updated()?
-        .task(&"T-0001".parse()?)
-        .ok_or("no task")?
-        .events
-        .len();
+    let id = "T-0001".parse()?;
+    let closed = logs.updated()?.task(&id).ok_or("no task")?.events.len() - 1;
+    let held = logs.store.index()?;
+    let before = held.task(&id).ok_or("no task")?;
     fs::write(folder.join("events-0001.jsonl"), "no event\n")?;
     logs.write("T-0001", &[("local_member", noted("execution", "second"))])?;
     let index = logs.store.index()?;
-    let after = index.task(&"T-0001".parse()?).ok_or("no task")?;
-    assert_eq!(after.events.len(), before + 1);
+    let after = index.task(&id).ok_or("no task")?;
+    assert_eq!(after.events.len(), before.events.len() + 1);
+    assert!(closed > 0, "no closed event");
+    let mut events = before.events.iter().zip(&after.events).take(closed);
+    assert!(events.all(|(was, is)| Arc::ptr_eq(was, is)));
     Ok(())
 }
 
@@ -403,7 +405,7 @@ fn an_edit_that_leaves_the_last_line_is_read() -> Outcome {
     let task = &listing.tasks[1];
     assert_eq!(task.events.len(), edited.lines().count() + 1);
     let first = Event::from_json(edited.lines().next().ok_or("a line")?)?;
-    assert_alike!(task.events.first(), first.as_ref());
+    assert_alike!(task.events.first().map(Arc::as_ref), first.as_ref());
     fs::remove_file(&log)?;
     assert_eq!(ids(logs.store.tasks()?.iter()), ["T-0001", "T-0003"]);
     Ok(())

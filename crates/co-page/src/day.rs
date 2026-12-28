@@ -191,7 +191,7 @@ impl Serves for Days {
                 .iter()
                 .flat_map(|logged| {
                     let events = logged.task.events.iter();
-                    events.map(move |event| (logged, event))
+                    events.map(move |event| (logged, &**event))
                 })
                 .filter(|(_, event)| ask.since.is_none_or(|since| event.at >= since))
                 .collect();
@@ -465,6 +465,7 @@ impl Reader {
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
+            | Body::LintsPassed(_)
             | Body::Message(_)
             | Body::Pinned(_)
             | Body::Standing(_)

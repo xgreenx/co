@@ -14,18 +14,32 @@ use co_callers::{
     Shelf,
     Why,
 };
-use co_cli::cmd::daemon::readies::Readies;
+use co_cli::cmd::daemon::readies::{
+    Readies,
+    TurnedBack,
+};
 use co_core::{
     Build,
+    LintsPassed,
+    PrLinked,
     PullRequestRef,
     Refusal,
     Repo,
     Sha,
+    UnreadFiles,
 };
-use co_fixtures::github::{
-    Answer,
-    Repo as _,
-    ScriptedGh,
+use co_fixtures::{
+    Program as _,
+    github::{
+        Answer,
+        Repo as _,
+        ScriptedGh,
+    },
+    tasks::{
+        TaskFolder,
+        pull,
+        session,
+    },
 };
 use co_github::{
     Copies,
@@ -53,6 +67,7 @@ use co_watch::{
     lints::{
         Linter,
         LintsServed,
+        ToDraft as _,
     },
 };
 use jiff::Timestamp;
@@ -80,6 +95,8 @@ struct Draft {
     head: Sha,
     /// Whether it is under review.
     is_open: bool,
+    /// The company's tasks, where it has one.
+    tasks: Option<TaskFolder>,
 }
 
 impl Draft {
@@ -102,6 +119,7 @@ impl Draft {
             base,
             head,
             is_open: false,
+            tasks: None,
         })
     }
 
@@ -137,6 +155,8 @@ impl Draft {
             r#"{{"url":"https://github.com/acme/station/pull/7","headRefOid":"{}","baseRefName":"main","baseRefOid":"{}","author":{{"login":"ada"}},"changedFiles":1,"state":"OPEN","headRefName":"next","isDraft":true}}"#,
             self.head, self.base
         ))]);
+        let tasks = self.tasks.as_ref();
+        let tasks = tasks.map_or_else(|| at("tasks"), |tasks| tasks.root().to_owned());
         let reads = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
         let readies = Readies {
             github: Arc::new(github.gh()),
@@ -157,7 +177,7 @@ impl Draft {
                 },
                 reviewed: Arc::new(Open(open)),
             },
-            store: Arc::new(ReadStore::folder(at("tasks"))),
+            store: Arc::new(ReadStore::folder(tasks)),
             settings: Settings::of(&Build::compiled())?,
             build,
             main: self.folder.path().to_owned(),
@@ -191,8 +211,8 @@ fn a_draft_that_a_lint_refuses_is_held() -> Outcome {
     Ok(())
 }
 
-/// Breaks: mark a draft ready whose merge the lints keep: before its build, while that is tried again, or once the compiler
-/// refused it.
+/// Breaks: mark a draft ready whose merge the lints keep: before its build, or once the compiler refused it; or keep one in
+/// line whose build failed and may fail again.
 #[test]
 fn a_draft_waits_for_its_build_and_is_held_where_it_does_not_compile() -> Outcome {
     let mut draft = Draft::new()?;
@@ -211,7 +231,10 @@ fn a_draft_waits_for_its_build_and_is_held_where_it_does_not_compile() -> Outcom
     };
     shelf.keep_none(&draft.head, Some(&draft.base), not_now)?;
     let later = stands()?;
-    assert!(matches!(later, Ok(Stands::Unbuilt)), "{later:?}");
+    let Ok(Stands::Held(why)) = later else {
+        panic!("its build failed: {later:?}");
+    };
+    assert!(why.contains("the disk is full"), "{why}");
 
     let base = format!(r#"{{"commit":"{}","items":[],"unread":{{}}}}"#, draft.base);
     shelf.keep(&Index::read(base.as_bytes())?, None)?;
@@ -222,6 +245,77 @@ fn a_draft_waits_for_its_build_and_is_held_where_it_does_not_compile() -> Outcom
         panic!("it does not compile: {broken:?}");
     };
     assert!(why.contains("`page.ts`: error: no `go`"), "{why}");
+    Ok(())
+}
+
+/// Break: hold a draft in line for a file that its team lead let pass.
+#[test]
+fn a_file_let_pass_holds_no_draft_in_line() -> Outcome {
+    let mut draft = Draft::new()?;
+    draft.is_open = true;
+    let refuses = "[lint.unused-code]\nmode = \"refuse\"\n";
+    fs::write(draft.folder.path().join("build/lints.toml"), refuses)?;
+    let state = draft.folder.path().join("state");
+    let not_now = NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::MAX,
+    };
+    Shelf::of(&state, &"acme/station".parse()?).keep_none(
+        &draft.head,
+        Some(&draft.base),
+        not_now,
+    )?;
+    let tasks = TaskFolder::open();
+    let task = tasks.staffed().id;
+    let url = pull("https://github.com/acme/station/pull/7");
+    let linked = PrLinked {
+        url: url.clone().into(),
+        author: String::new(),
+    };
+    tasks.append(&task, &session("local_developer"), linked.into(), None)?;
+    draft.tasks = Some(tasks);
+    let is_kept = || -> Outcome<bool> {
+        let stands = draft.stands(&draft.head, "origin", draft.refusing())??;
+        Ok(matches!(stands, Stands::Held(why) if why.contains("the disk is full")))
+    };
+    assert!(is_kept()?);
+
+    let lints = ["unused-code".to_owned()].into();
+    let passed = LintsPassed {
+        url: url.into(),
+        files: UnreadFiles([("page.ts".to_owned(), lints)].into()),
+        because: "it is freed tomorrow".to_owned(),
+    };
+    let tasks = draft.tasks.as_ref().ok_or("the tasks")?;
+    tasks.append(&task, &session("local_team-lead"), passed.into(), None)?;
+    assert!(!is_kept()?);
+    Ok(())
+}
+
+/// Breaks: open the request to its reviewers in place of turning it back; or turn one back from a daemon that serves no
+/// company.
+#[test]
+fn a_request_is_turned_back_by_the_company_s_daemon_alone() -> Outcome {
+    let folder = TempDir::new()?;
+    let (co, calls) = (folder.path().join("co"), folder.path().join("calls"));
+    co.script(&format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\n",
+        calls.display()
+    ))?;
+    let url = "https://github.com/acme/station/pull/7";
+    let turns = |acts: bool| {
+        let turned = TurnedBack {
+            co: co.display().to_string(),
+            main: folder.path().to_owned(),
+            acts,
+        };
+        turned.to_draft(&pull(url))
+    };
+    assert!(turns(false).is_err());
+    assert!(!calls.exists());
+    turns(true)?;
+    let called = fs::read_to_string(&calls)?;
+    assert_eq!(called, format!("gh-app gh pr ready --undo {url}\n"));
     Ok(())
 }
 

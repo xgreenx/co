@@ -107,9 +107,9 @@ impl Moved {
         let task = self.desk.store().load(&self.desk.task)?;
         let mut joined = task
             .events
-            .into_iter()
-            .filter_map(|event| match event.body {
-                Body::Joined(joined) => Some(joined.claude_session),
+            .iter()
+            .filter_map(|event| match &event.body {
+                Body::Joined(joined) => Some(joined.claude_session.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();

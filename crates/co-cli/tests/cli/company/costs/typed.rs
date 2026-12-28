@@ -184,6 +184,9 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    // It ends with 1: no lint of the company runs.
+    typed("team-lead", "pr pass $PR --file a/b.rs --because no || [ $? = 1 ]")
+        .may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     // It ends with 1: the row builds no point of the owner.
@@ -500,6 +503,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "timeout",
     "update duties",
     "update fetch",
+    "update samples",
     "update try",
     "version",
     "webhook",

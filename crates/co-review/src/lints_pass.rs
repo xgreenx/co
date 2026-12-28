@@ -1,0 +1,89 @@
+//! Files that the lints can't read, let pass by a team lead.
+
+use co_core::{
+    LintsPassed,
+    PullRequestRef,
+    Refusal,
+    UnreadFiles,
+};
+
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
+
+use crate::company::{
+    Company,
+    CompanyError,
+};
+
+/// Files that a team lead lets pass on a request.
+#[derive(Clone, Debug)]
+pub struct LintsPass {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The files.
+    pub files: Vec<String>,
+    /// Why they can't wait for the mend.
+    pub because: String,
+}
+
+impl LintsPass {
+    /// Its files with the lints that can't read them, from all that the tool keeps from a lint there, `unread`. Refused where
+    /// one of them is read, waits, or has a fault of its own.
+    fn of(&self, unread: &UnreadFiles) -> Result<UnreadFiles, Refusal> {
+        let mut passed = UnreadFiles::default();
+        for file in &self.files {
+            let Some(lints) = unread.0.get(file) else {
+                let known: Vec<&str> = unread.0.keys().map(String::as_str).collect();
+                let known = match known.is_empty() {
+                    true => "it keeps none there".to_owned(),
+                    false => format!("it keeps {}", known.join(", ")),
+                };
+                return Err(Refusal::new(format!(
+                    "no fault of the tool keeps {file} of {} from a lint: {known}.",
+                    self.pr
+                )));
+            };
+            passed.0.insert(file.clone(), lints.clone());
+        }
+        Ok(passed)
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The files of `pr` that its merge waits for no lint at, with these lints.
+    pub fn lints_passed(&self, pr: &PullRequestRef) -> Result<UnreadFiles, CompanyError> {
+        Ok(self.store.as_ref().tasks()?.lints_passed(pr))
+    }
+}
+
+impl Company<'_> {
+    /// Lets `pass` through for the team lead of its open task, where `unread` is what the tool keeps from a lint at its head;
+    /// gives what was let pass.
+    pub fn pass_lints(
+        &mut self,
+        pass: &LintsPass,
+        unread: &UnreadFiles,
+    ) -> Result<UnreadFiles, CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = self.taggable(write, &pass.pr)?;
+            let files = pass.of(unread)?;
+            let words: Vec<&str> = pass.because.split_whitespace().collect();
+            if words.is_empty() {
+                return Err(Refusal::new(
+                    "say with `--because` why the files can't wait for the mend.",
+                )
+                .into());
+            }
+            let passed = LintsPassed {
+                url: pass.pr.clone().into(),
+                files: files.clone(),
+                because: words.join(" "),
+            };
+            self.append(write, &task.id, passed.into(), None)?;
+            Ok(files)
+        })
+    }
+}

@@ -803,7 +803,7 @@ fn a_standing_team_lead_on_no_task_is_woken_for_ready_and_merge() {
 }
 
 #[test]
-fn a_second_members_approval_does_not_lift_an_objection_of_the_same_position() {
+fn a_later_review_takes_the_place_of_an_objection_of_the_same_position() {
     let mut case = Case::new();
     case.assign("security-auditor", "aud2", "");
     case.review("security-auditor", HEAD, Decision::Changes);
@@ -812,10 +812,7 @@ fn a_second_members_approval_does_not_lift_an_objection_of_the_same_position() {
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
-    assert_eq!(
-        objectors,
-        IndexSet::from([("local_security-auditor", "security-auditor")])
-    );
+    assert_eq!(objectors, IndexSet::new());
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(reviews["security-auditor"].decision, Decision::Approve);
 }

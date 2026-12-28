@@ -159,8 +159,6 @@ impl OpenPull {
 /// How the ready pull requests of a repository are kept few.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Few {
-    /// The branch they merge into.
-    pub base: String,
     /// How many of them are ready at most.
     pub most: usize,
     /// How many drafts there are at most beside them.
@@ -174,7 +172,6 @@ impl Few {
     pub fn of(rows: &[MainRow], repo: &Repo) -> Few {
         let row = rows.iter().find(|row| row.repo == *repo);
         Few {
-            base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
             most_drafts: row.map_or(MainRow::most_drafts(), |row| row.most_drafts),
             most_points: row.map_or(MainRow::most_points(), |row| row.most_points),

@@ -1,1 +1,0 @@
-- **A run leaves this Mac more often.** A name that picks a test for macOS alone and others too no longer keeps `cargo test` here: the other machine runs the others, and the log names what it left out. A `cargo` run no longer stays for a changed `package-lock.json` or `pnpm-lock.yaml`. It stays where a `Cargo.lock` names a package from outside that `main` lacks, and says which.

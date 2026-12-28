@@ -145,6 +145,8 @@ struct Suite {
     conclusion: Option<Conclusion>,
     /// The workflow's file in the repository; a run's alone.
     path: Option<String>,
+    /// The branch it ran on; a run's alone.
+    head_branch: Option<String>,
 }
 
 impl Suite {
@@ -198,9 +200,16 @@ impl Payload {
             .action
             .filter(|_| kind == Kind::PullRequest)
             .map(PrChange::from);
-        let branch = self.moved.filter(|_| kind == Kind::Push);
-        let branch =
-            branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
+        let branch = match kind {
+            Kind::Push => self
+                .moved
+                .and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned)),
+            Kind::WorkflowRun => self
+                .workflow_run
+                .as_mut()
+                .and_then(|run| run.head_branch.take()),
+            _ => None,
+        };
         let workflow = self.workflow_run.as_ref().and_then(Suite::file);
         let base = self
             .pull_request

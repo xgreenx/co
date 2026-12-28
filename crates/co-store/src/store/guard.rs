@@ -19,7 +19,10 @@ use crate::hooks::{
 };
 use co_core::{
     IfThere as _,
+    Refusal,
+    Repo,
     RunError,
+    company::REPOSITORY,
 };
 use thiserror::Error;
 
@@ -49,6 +52,17 @@ pub(crate) enum Unlaid {
 }
 
 impl ReadStore {
+    /// Refuses `branch` of `repo` where it is the store's own: the hook guards the folders of this computer alone, and a
+    /// push from another one, or a merge at GitHub, would write past it.
+    pub fn is_not_on(repo: &Repo, branch: &str) -> Result<(), Refusal> {
+        if repo.as_str() != REPOSITORY || branch != BRANCH {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "branch {BRANCH} of {repo} holds the company's tasks, and `co` alone writes there: put the work on a branch of its own."
+        )))
+    }
+
     /// Lays the hook where it is missing or an older text of co's, once for this store. Someone else's hook stays, with a warning, and so
     /// does a hook that could not be laid: the store writes on, its next commit still checked against its logs.
     pub(crate) fn guard(&self) {

@@ -19,6 +19,7 @@ use std::{
         Condvar,
         Mutex,
         atomic::{
+            AtomicBool,
             AtomicUsize,
             Ordering,
         },
@@ -191,6 +192,8 @@ pub struct FakeGitHub {
     /// Whether the look at a merge's start, with the login that merges, shows no block where
     /// [`FakeGitHub::merge_state`] tells one.
     pub unblocked: bool,
+    /// Whether GitHub does not answer which branch is the default one.
+    pub unnamed: AtomicBool,
     /// The branches a ruleset or a protection guards.
     pub guarded: BTreeSet<String>,
     /// Each PR's changed paths by its link.
@@ -455,6 +458,13 @@ pub enum Asked {
 pub trait Repo {
     /// `git <args>` here, past the company's shims, as author and committer `t`; its output, a failure as GitHub's.
     fn git(&self, args: &[&str]) -> Result<String>;
+
+    /// The clone here holds origin's default branch, called `branch`, at `commit`, as after `git clone`.
+    fn holds_origins(&self, branch: &str, commit: &str) {
+        let named = format!("refs/remotes/origin/{branch}");
+        self.run(&["update-ref", &named, commit]);
+        self.run(&["symbolic-ref", "refs/remotes/origin/HEAD", &named]);
+    }
 
     /// `git <args>` here for a suite's setup: its output trimmed; a failure fails the suite.
     fn run(&self, args: &[&str]) -> String {
@@ -1408,7 +1418,10 @@ impl GitHub for FakeGitHub {
 
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {
         self.called("repo_default_branch", 1);
-        Ok(TRUNK.into())
+        match self.unnamed.load(Ordering::Relaxed) {
+            true => Err(FakeGitHub::none("the default branch".to_owned())),
+            false => Ok(TRUNK.into()),
+        }
     }
 
     fn guarded(&self, _repo: &RepoName, branch: &str) -> Result<bool> {

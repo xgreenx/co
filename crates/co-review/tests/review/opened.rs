@@ -11,12 +11,14 @@ use co_core::{
     ChangeName,
     CompanySession,
     Decision,
+    LintsPassed,
     NamesChange as _,
     PrLinked,
     PullRequestRef,
     Sha,
     Subject,
     TEAM_LEAD,
+    UnreadFiles,
     Verdict,
 };
 use co_fixtures::{
@@ -87,6 +89,7 @@ fn branch(name: &str, head: &str) -> Outcome<Branch> {
     Ok(Branch {
         repo: REPO.parse()?,
         name: name.to_owned(),
+        main: "trunk".to_owned(),
         base: commit_id("b"),
         head: commit_id(head),
         files: vec!["src/brakes.rs".to_owned()],
@@ -311,12 +314,22 @@ fn a_branch_that_cannot_be_a_change_is_refused() -> Outcome {
         )
     );
     let main = Branch {
-        name: "main".to_owned(),
+        name: good.main.clone(),
         ..good.clone()
     };
     assert_eq!(
         desk.opens_change("developer", &main).refused(),
-        "branch main is where changes go, and is none itself: put the work on a branch of its own."
+        "branch trunk is where changes go, and is none itself: put the work on a branch of its own."
+    );
+    let stores = Branch {
+        name: "tasks".to_owned(),
+        ..good.clone()
+    };
+    assert_eq!(
+        desk.opens_change("developer", &stores).refused(),
+        format!(
+            "branch tasks of {REPO} holds the company's tasks, and `co` alone writes there: put the work on a branch of its own."
+        )
     );
     let elsewhere = Branch {
         repo: "o/r".parse()?,
@@ -464,6 +477,38 @@ fn a_verdict_given_on_the_link_before_still_counts() -> Outcome {
     assert!(turns.own(&name, Some(&head))?.is_some());
     let reviewed = turns.reviews(&name, Some(&head))?;
     assert_eq!(reviewed.into_keys().collect::<Vec<_>>(), [TEAM_LEAD]);
+    Ok(())
+}
+
+/// Break: look under the link alone, or under the change's number alone, for what a team lead let pass, so that its merge waits
+/// for the lints again.
+#[test]
+fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome {
+    let desk = Desk::open()?;
+    let pr = pull(&url(4));
+    let linked = PrLinked {
+        url: pr.clone().into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let lets_pass = |file: &str| {
+        let lints = ["free-function".to_owned()].into();
+        let passed = LintsPassed {
+            url: pr.clone().into(),
+            files: UnreadFiles([(file.to_owned(), lints)].into()),
+            because: "no such crate".to_owned(),
+        };
+        desk.write_as("team-lead", passed)
+    };
+    lets_pass("a.rs")?;
+    let change = desk
+        .opens_change("developer", &branch("brakes", HEAD)?)?
+        .change;
+    let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
+    assert_eq!(linked.shows, Some(change));
+    lets_pass("b.rs")?;
+    let passed = desk.co("developer").lints_passed(&pr)?;
+    assert_eq!(passed.0.into_keys().collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     Ok(())
 }
 
