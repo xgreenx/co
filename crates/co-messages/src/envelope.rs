@@ -151,8 +151,9 @@ pub enum Kind {
     /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
     /// that names no such message is an ask.
     Answer,
-    /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
-    /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
+    /// It needs no answer and enters no queue. A notice of a member or a person rides with the recipient's next
+    /// prompt, an answer sent as one (an acknowledgement) included. Unread for 30 minutes, it wakes a recipient whose
+    /// session is down. The watcher's reaches its recipient as its producer says.
     Notice,
     /// A notice that prompts each recipient, whose next step it is: the changes a round of reviews asks of a PR's
     /// author. It is logged and read as a notice.
