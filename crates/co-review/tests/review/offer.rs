@@ -355,7 +355,7 @@ fn no_merge_is_offered_while_the_owner_stops_the_work_on_its_row() -> Outcome {
     for (except, held) in [(None, true), (Some("Docs"), true), (Some("Fee"), false)] {
         let desk = Desk::asking()?;
         let fee = PrRow {
-            url: URL.parse()?,
+            url: URL.parse::<PullRequestRef>()?.into(),
             row: "Fee".to_owned(),
             beside: Vec::new(),
         };

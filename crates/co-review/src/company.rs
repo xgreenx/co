@@ -172,7 +172,7 @@ pub enum Merges {
 }
 
 /// What a take gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Took {
     /// The task, with the takes.
     pub task: Task,
@@ -1057,10 +1057,10 @@ impl Company<'_> {
                 questions,
                 stages: stages.clone(),
             };
-            let mut board = co.board_of(write, open, &roster, known)?;
+            let board = co.board_of(write, open, &roster, known)?;
             if let Some(ended) = ended {
                 let fresh = co.fresh_start(&roster, None);
-                if !board.without_hold(|past| fresh.keeps_memory(past, &member.session, false)) {
+                if !fresh.keeps_memory(&board, &member.session, false) {
                     return Err(Refusal::new(format!(
                         "you ended row {} of {}: begin an empty conversation first, then take the next row.",
                         ended.row, ended.task
@@ -1205,7 +1205,7 @@ impl Company<'_> {
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.in_work(member), |sum, row| {
+                let before = rows().fold(board.now(member).in_work(), |sum, row| {
                     sum.without(task_id.as_str(), row)
                 });
                 if wanted.said.mend.is_none()
@@ -1302,12 +1302,12 @@ impl Company<'_> {
             }
             for url in now.goes_with(row.id()) {
                 let linked = PrLinked {
-                    url: url.clone(),
+                    url: url.clone().into(),
                     author: String::new(),
                 };
                 self.append(write, task_id.as_str(), linked.into(), None)?;
                 let named = PrRow {
-                    url,
+                    url: url.into(),
                     row: row.id().to_owned(),
                     beside: Vec::new(),
                 };

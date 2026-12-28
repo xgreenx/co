@@ -12,6 +12,7 @@ use co_core::{
     Env,
     Refusal,
 };
+use co_github::Forks;
 use co_watch::callersindex::{
     CallersIndex,
     Reviewed,
@@ -40,6 +41,7 @@ impl Starting<'_> {
         let program = env::current_exe()
             .map_err(|error| Refusal::new(format!("this program: {error}")))?;
         let state = daemon.home.state_dir(&daemon.id);
+        let runs = self.queue()?;
         self.start(CallersIndex {
             github: daemon.github(),
             compiler: Arc::new(OwnCompiler {
@@ -55,10 +57,12 @@ impl Starting<'_> {
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
+            forks: Forks::default(),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+            runs,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),

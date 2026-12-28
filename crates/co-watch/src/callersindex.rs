@@ -1,5 +1,5 @@
-//! The index of who calls whom at the newest state of main of each repository with an open request, which the daemon
-//! compiles from its own copy, and that of the head of each such request, which goes on from main's build.
+//! The index of who calls whom at the newest state of main of each repository in work, which the daemon compiles from its own
+//! copy, and that of the head of each open request there, which goes on from main's build.
 
 use std::{
     cmp::Reverse,
@@ -50,6 +50,7 @@ use co_core::{
     Whole as _,
 };
 use co_github::{
+    Forks,
     GitHub,
     GitHubError,
     Mirror,
@@ -57,6 +58,10 @@ use co_github::{
     Part,
 };
 use co_ledger::Projects;
+use co_run::{
+    Runs,
+    RunsError,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -251,7 +256,7 @@ impl Hears for IndexNews {
 }
 
 /// The duty: it keeps the index of the newest commit of the main branch, and the traces of each head under review, for
-/// each repository with an open request.
+/// each repository in work: one with an open request, and one of a project that somebody lately ran something in or pushed to.
 pub struct CallersIndex<G> {
     /// Names the main branch of a repository.
     pub github: Arc<G>,
@@ -259,6 +264,8 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
+    /// Where two commits part, as those copies told it.
+    pub forks: Forks,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
     /// The repositories whose newest commit came into `beside`, but for those pushed to since.
@@ -267,6 +274,8 @@ pub struct CallersIndex<G> {
     pub build: Build,
     /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
+    /// The queue, whose runs tell where members work.
+    pub runs: Runs,
     /// Makes the indexes: one at a time for ourselves, and one for strangers beside it.
     pub compiler: Arc<dyn Compiles>,
     /// What tells of a push.
@@ -438,6 +447,9 @@ pub enum CallersIndexError {
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
+    /// The queue did not tell where members work.
+    #[error(transparent)]
+    Runs(#[from] RunsError),
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
@@ -468,7 +480,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
-        let repos = self.reviewed.repositories();
+        let projects = Projects::of(&self.build)?;
+        let mut turns = Turns::of(&self.state)?;
+        let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
+        let mut kept = self.note_work(&mut turns, &pushed, now);
+        let repos = self.in_work(&turns, &projects);
         let open: Option<BTreeMap<Repo, BTreeSet<u64>>> = repos
             .iter()
             .map(|repo| {
@@ -481,9 +497,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         if let Some(open) = open.filter(|open| !open.is_empty()) {
             self.compiler.keep_only(&open);
         }
-        let mut kept = self.fetch_beside(now);
-        let projects = Projects::of(&self.build)?;
-        let mut turns = Turns::of(&self.state)?;
+        kept = kept.and(self.fetch_beside(&projects, &pushed, now));
         for repo in &repos {
             if projects.of_repo(repo).next().is_some() {
                 if !self.mains.contains_key(repo) {
@@ -502,7 +516,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         // Where nobody works, nobody waits.
         followed.sort_by_cached_key(|repo| {
             let cut = turns.lines.cut_mains.place(repo);
-            (cut, Reverse(self.last_push(repo)))
+            let last = self.last_push(repo).max(turns.lines.worked.last(repo));
+            (cut, Reverse(last))
         });
         for repo in followed {
             kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
@@ -515,23 +530,55 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    /// Keeps in `turns` that somebody worked in each repository of `pushed`, and in each that a run was added for.
+    fn note_work(
+        &self,
+        turns: &mut Turns,
+        pushed: &BTreeSet<(Repo, String)>,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        let worked = &mut turns.lines.worked;
+        for (repo, _) in pushed {
+            worked.note(repo.clone(), now);
+        }
+        let read = worked.note_runs(&self.runs, now);
+        worked.let_go(now);
+        turns.save()?;
+        Ok(read?)
+    }
+
+    /// The repositories in work: those with an open request, and of `projects` those that `turns` say somebody works in, once
+    /// the open requests there are known.
+    fn in_work(&self, turns: &Turns, projects: &Projects) -> BTreeSet<Repo> {
+        let mut repos = self.reviewed.repositories();
+        let worked = turns.lines.worked.repositories().filter(|repo| {
+            projects.of_repo(repo).next().is_some()
+                && self.reviewed.under_review(repo).is_some()
+        });
+        repos.extend(worked.cloned());
+        repos
+    }
+
     /// When we last pushed to an open request of `repo`.
     fn last_push(&self, repo: &Repo) -> Option<Timestamp> {
         let requests = self.reviewed.under_review(repo)?;
         requests.iter().filter_map(|request| request.pushed).max()
     }
 
-    /// Brings the newest commit of each repository beside one under review where it never came, its main branch was pushed
-    /// to, or it is older than [`STANDS`] at `now`. One that does not come is asked for at the next pass too, and keeps none
-    /// of the others back.
-    fn fetch_beside(&mut self, now: Timestamp) -> Result<(), CallersIndexError> {
-        let pushed = mem::take(&mut *self.heard.pushed.lock().whole());
+    /// Brings the newest commit of each repository beside one under review where it never came, `pushed` names its main
+    /// branch, or it is older than [`STANDS`] at `now`. One that does not come is asked for at the next pass too, and keeps
+    /// none of the others back.
+    fn fetch_beside(
+        &mut self,
+        projects: &Projects,
+        pushed: &BTreeSet<(Repo, String)>,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
         let moved =
             |repo: &Repo, main: &str| pushed.contains(&(repo.clone(), main.to_owned()));
         self.newest.retain(|repo, newest| {
             newest.came + STANDS > now && !moved(repo, &newest.main)
         });
-        let projects = Projects::of(&self.build)?;
         let reviewed = self.reviewed.repositories();
         let beside: BTreeSet<Repo> = reviewed
             .iter()
@@ -761,10 +808,15 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
+    /// The copy that tells what a request of the repository changes.
+    fn copy(&self) -> Mirror<'_> {
+        self.duty.mirrors.of(self.repo).keeping(&self.duty.forks)
+    }
+
     /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
     /// kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         let newest = copy.base(main)?;
         let shelf = self.shelf();
@@ -831,7 +883,7 @@ impl<G: GitHub> Watched<'_, G> {
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         match self.fetched(&copy, request)? {
             Some(ends) => self.build_head((&copy, &ends), request, now),
             None => Ok(()),
@@ -878,7 +930,7 @@ impl<G: GitHub> Watched<'_, G> {
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<Option<StrangerBuild>, CallersIndexError> {
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         let Some(ends) = self.fetched(&copy, request)? else {
             return Ok(None);
         };
@@ -957,7 +1009,7 @@ impl<G: GitHub> Watched<'_, G> {
         if due.is_empty() {
             return Ok(());
         }
-        let copy = self.duty.mirrors.of(self.repo);
+        let copy = self.copy();
         let main = self.duty.mains.get(self.repo).map(|main| &main.name);
         let bases = due.iter().map(|(request, _)| &request.base);
         let gone = copy.fetch(

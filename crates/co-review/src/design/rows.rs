@@ -30,6 +30,7 @@ use co_store::{
         RowLists,
     },
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -307,7 +308,7 @@ impl Company<'_> {
             self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
             let Taken { new, .. } = rows.over(&held, &task, of)?;
             let large = Plan::from(held.as_str()).one_row(&of.row).map_err(Refusal::of)?;
-            if let Some(pr) = task.open_requests_of(&of.row).next() {
+            if let Some(pr) = task.open_requests_of(&of.row, Of::Work).next() {
                 return Err(Refusal::new(format!(
                     "work of {of} stands in {pr}: it merges or closes before its parts take its place"
                 ))

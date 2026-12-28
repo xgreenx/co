@@ -50,6 +50,7 @@ use co_store::{
     task::{
         Clock,
         Helped,
+        Of,
         Task,
         Tasks as _,
     },
@@ -255,7 +256,7 @@ impl Look {
             .asked(&task.id)
             .any(|raised| asks(&raised.stands));
         let merged = task.merged_rows(None).contains_key(row.id())
-            && task.open_requests_of(row.id()).next().is_none();
+            && task.open_requests_of(row.id(), Of::Work).next().is_none();
         task.paused.is_none() && !(held || waits || asks || merged)
     }
 }
@@ -342,9 +343,9 @@ impl Duty for Overtime {
                 let gone = if used >= whole {
                     Gone::All
                 } else if used + used >= whole
-                    && !own
-                        .iter()
-                        .any(|row| task.open_requests_of(row.id()).next().is_some())
+                    && !own.iter().any(|row| {
+                        task.open_requests_of(row.id(), Of::Work).next().is_some()
+                    })
                 {
                     Gone::Half
                 } else {

@@ -35,7 +35,10 @@ use co_messages::messages::{
 };
 use co_store::{
     order::Subtask,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -43,6 +46,7 @@ use jiff::{
 };
 use serde::{
     Deserialize,
+    Deserializer,
     Serialize,
 };
 use thiserror::Error;
@@ -66,17 +70,18 @@ use crate::{
         StateError,
         StateFile,
     },
+    together::{
+        Counted,
+        Piece,
+    },
 };
 
 mod group;
 
+pub(crate) use group::Plans;
 pub use group::{
     Apart,
     Together,
-};
-pub(crate) use group::{
-    Plans,
-    Size,
 };
 
 /// How long a free place is kept for whoever heard of it, and after each move of its draft.
@@ -145,8 +150,10 @@ pub struct Finished {
     pub repo: Repo,
     /// Its draft, where it has one.
     pub own: Option<PullRequestRef>,
-    /// Its row of a plan; none where its author has several that it may be.
-    pub row: Option<Subtask>,
+    /// Its rows of a plan, each with the points that it had first; none where its author has several that it may be. An older
+    /// co kept one, without points.
+    #[serde(default, alias = "row", deserialize_with = "Kept::rows")]
+    pub rows: Vec<Counted>,
     /// Its branch as it was finished.
     pub tip: Tip,
     /// Since when it waits.
@@ -204,6 +211,26 @@ pub struct Finished {
     pub unread: bool,
 }
 
+/// The rows of a change in line, as a file of the line holds them.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    Rows(Vec<Counted>),
+    Row(Option<Subtask>),
+}
+
+impl Kept {
+    fn rows<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Counted>, D::Error> {
+        Ok(match Kept::deserialize(from)? {
+            Kept::Rows(rows) => rows,
+            Kept::Row(row) => {
+                let row = row.into_iter();
+                row.map(Counted::from).collect()
+            }
+        })
+    }
+}
+
 /// What a look at the free places brings.
 #[derive(Debug, Default)]
 pub(crate) struct Called {
@@ -218,7 +245,7 @@ pub(crate) struct Called {
 pub struct Waited {
     /// The repository it goes into.
     pub repo: Repo,
-    /// Its row of a plan, as [`Finished::row`] has it.
+    /// Its row of a plan, where it is for one alone.
     #[serde(default)]
     pub row: Option<Subtask>,
     /// Its draft, where it had one.
@@ -258,8 +285,9 @@ impl PlaceWaits {
         let own = self.0.iter().filter(|one| {
             let named =
                 |named: &Subtask| named.task.as_str() == task.id && named.row == row;
-            let linked =
-                |pr: &PullRequestRef| task.rows_of(pr).iter().any(|one| one == row);
+            let linked = |pr: &PullRequestRef| {
+                task.rows_of(pr, Of::Any).iter().any(|one| one == row)
+            };
             one.row.as_ref().is_some_and(named) || one.own.as_ref().is_some_and(linked)
         });
         own.map(|one| one.since.into()..one.until.into()).collect()
@@ -281,7 +309,7 @@ impl Finished {
             name: name.to_owned(),
             repo: repo.clone(),
             own: None,
-            row: None,
+            rows: Vec::new(),
             tip,
             since,
             told: None,
@@ -308,7 +336,10 @@ impl Finished {
     fn waited(&self, until: At) -> Waited {
         Waited {
             repo: self.repo.clone(),
-            row: self.row.clone(),
+            row: match self.rows.as_slice() {
+                [one] => Some(one.row.clone()),
+                _ => None,
+            },
             own: self.own.clone(),
             since: self.since,
             until,
@@ -745,7 +776,15 @@ impl PlaceLine {
                 .position(|one| one.is(&finished.repo, &finished.tip.branch));
             if let Some(stands) = at.map(|at| line.remove(at)) {
                 finished.since = stands.since;
-                finished.row = stands.row.or(finished.row.take());
+                let asked = mem::take(&mut finished.rows);
+                // A request names its rows itself; a branch keeps the ones that it came for.
+                let rows = match finished.own.is_some() && !asked.is_empty()
+                    || stands.rows.is_empty()
+                {
+                    true => asked,
+                    false => stands.rows.clone(),
+                };
+                finished.rows = Counted::kept(&stands.rows, rows);
                 finished.room = stands.room;
                 finished.first = stands.first;
                 finished.together = stands.together;
@@ -864,18 +903,19 @@ impl PlaceLine {
         });
     }
 
-    /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for a row
-    /// that `is_cancelled`.
+    /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for rows
+    /// each of which `is_cancelled`.
     pub(crate) fn let_go(
         &self,
         repo: &Repo,
         open: &[OpenPull],
         is_cancelled: impl Fn(&Subtask) -> bool,
     ) {
-        let over = |one: &Finished| {
-            one.repo == *repo
-                && (one.is_brought(open) || one.row.as_ref().is_some_and(&is_cancelled))
+        let for_none = |one: &Finished| {
+            !one.rows.is_empty() && one.rows.iter().all(|one| is_cancelled(&one.row))
         };
+        let over =
+            |one: &Finished| one.repo == *repo && (one.is_brought(open) || for_none(one));
         let line = self.line.lock().whole().state().clone();
         if !line.iter().any(over) {
             return;
@@ -940,6 +980,28 @@ impl PlaceLine {
         line.iter()
             .find(|other| other.is(repo, &together.into))
             .cloned()
+    }
+
+    /// The change on `branch` of `repo` as a part of one request; none where it waits in no line.
+    pub(crate) fn piece(&self, repo: &Repo, branch: &str) -> Option<Piece> {
+        let line = self.line.lock().whole();
+        let one = line.state().iter().find(|one| one.is(repo, branch))?;
+        Some(one.piece())
+    }
+
+    /// Those in the line of `repo` that go into the request of another, by the branch of that, but for the one on `branch`.
+    pub(crate) fn followers(
+        &self,
+        repo: &Repo,
+        branch: Option<&str>,
+    ) -> Vec<(String, Piece)> {
+        let line = self.line.lock().whole();
+        let followers = line.state().iter().filter(|one| {
+            one.repo == *repo && one.follows() && Some(one.tip.branch.as_str()) != branch
+        });
+        let into =
+            |one: &Finished| Some((one.together.as_ref()?.into.clone(), one.piece()));
+        followers.filter_map(into).collect()
     }
 
     /// Whether the change on `branch` of `repo` takes others of the line into its request.
@@ -1108,6 +1170,7 @@ impl PlaceLine {
                 if let Some(draft) = draft {
                     one.learn_from(draft);
                 }
+                one.rows = Counted::kept(&one.rows, plans.rows(one));
             }
             Finished::run_out(line, places.repo, places.now);
             line.retain(|one| {

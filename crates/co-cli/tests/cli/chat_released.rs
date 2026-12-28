@@ -13,6 +13,7 @@ use co_core::{
     Build,
     KeptBack,
     PrLinked,
+    PullRequestRef,
     Released,
     StaffLimits,
 };
@@ -76,7 +77,7 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
     office.writes(
         &id.to_string(),
         PrLinked {
-            url: URL.parse()?,
+            url: URL.parse::<PullRequestRef>()?.into(),
             author: String::new(),
         },
     )?;

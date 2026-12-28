@@ -49,6 +49,7 @@ use crate::{
         StateError,
         StateFile,
     },
+    worked::WorkedIn,
 };
 
 /// The file of [`Lines`] below the daemon's folder, which the duty alone writes.
@@ -139,6 +140,9 @@ pub(crate) struct Lines {
     /// How long the last turn of a request that gave an index took in each repository.
     #[serde(default)]
     pub(crate) took: BTreeMap<Repo, SignedDuration>,
+    /// Where members work.
+    #[serde(default)]
+    pub(crate) worked: WorkedIn,
 }
 
 impl Lines {

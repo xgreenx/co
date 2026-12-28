@@ -257,7 +257,9 @@ impl Reader {
         let Logged { id, repos, task } = logged;
         // The task that links a request tells of its end; one whose rows went into it does not tell it again.
         if let Body::PrSettled(settled) = &event.body
-            && !task.prs.contains_key(&settled.url)
+            && !task
+                .prs
+                .contains_key(settled.url.of(&**task).first().as_ref())
         {
             return None;
         }
@@ -328,7 +330,7 @@ impl Reader {
             }
             Body::PrSettled(settled) => {
                 let PrSettled { url, state } = &**settled;
-                let (pr, state) = (task.shown_by(url)?, *state);
+                let (pr, state) = (url.of(&**task).link()?, *state);
                 let text = Cow::Owned(pr.to_string());
                 let pr = pr.clone();
                 (Did::Settled { pr, state }, vec![text])
@@ -355,7 +357,7 @@ impl Reader {
                     lifts: _,
                     taken: _,
                 } = &**verdict;
-                let pr = task.request_of(subject);
+                let pr = subject.of(&**task).link();
                 let did = Did::Judged {
                     pr: pr.cloned(),
                     decision: *decision,
@@ -364,7 +366,10 @@ impl Reader {
                     .iter()
                     .flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
                 let texts = [note].into_iter().chain(checks).chain(found).chain(back);
-                let subject = pr.map_or_else(|| subject.to_string(), ToString::to_string);
+                let subject = pr.map_or_else(
+                    || subject.of(&**task).first().to_string(),
+                    ToString::to_string,
+                );
                 let subject = Cow::Owned(subject);
                 (
                     did,

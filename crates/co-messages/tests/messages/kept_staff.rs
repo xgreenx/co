@@ -33,9 +33,12 @@ use co_core::{
     Unassigned,
     company::OWNER_WORD,
 };
-use co_fixtures::staff::{
-    fired,
-    hired,
+use co_fixtures::{
+    assert_alike,
+    staff::{
+        fired,
+        hired,
+    },
 };
 use co_messages::{
     envelope::Asking,
@@ -398,14 +401,14 @@ fn a_read_takes_the_tasks_and_roster_any_write_left_and_the_members_after_it_agr
     logs.hire("local_lead", "lead-1");
     logs.hire("local_hired", "dev-9");
     let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
-    assert_eq!(logs.read(&kept), logs.whole());
+    assert_alike!(logs.read(&kept), logs.whole());
     assert_eq!(
         logs.names(&kept),
         ["local_dev", "local_hired", "local_lead"]
     );
 
     logs.assign("T-0001", "local_new");
-    assert_eq!(logs.read(&kept), logs.whole());
+    assert_alike!(logs.read(&kept), logs.whole());
     assert_eq!(
         logs.names(&kept),
         ["local_dev", "local_hired", "local_lead", "local_new"]
@@ -414,7 +417,7 @@ fn a_read_takes_the_tasks_and_roster_any_write_left_and_the_members_after_it_agr
     logs.fire("dev-9");
     let read = logs.read(&kept);
     assert_eq!(read.1, BTreeSet::from(["local_hired".to_owned()]));
-    assert_eq!(read, logs.whole());
+    assert_alike!(read, logs.whole());
     assert_eq!(logs.names(&kept), ["local_dev", "local_lead", "local_new"]);
 }
 

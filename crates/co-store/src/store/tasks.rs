@@ -15,14 +15,11 @@ use co_core::{
     At,
     Body,
     Build,
-    ChangeName,
     Created,
     Event,
     FileStamp,
     IfThere as _,
-    NamesChange,
     Routing,
-    Subject,
     Whole as _,
 };
 use co_github::NoCarry;
@@ -726,20 +723,18 @@ impl Write<'_> {
             body,
         };
         if let Body::PrHelped(help) = &event.body {
-            let path = format!("{task_id}/{}", Task::thread_path(&help.url));
+            let task = self.store.aside(|| self.shared(&task_id))?;
+            let change = help.url.of(&*task).first().into_owned();
+            let path = format!("{task_id}/{}", Task::thread_path(&change));
             let new = Write::read(self, &path)?.is_none();
-            self.add(&path, &Task::help_entry(event.at, help, new))?;
+            self.add(&path, &Task::help_entry(event.at, (&change, help), new))?;
         }
         if let Some(entry) = Entry::of(&event) {
-            let name = match entry.subject() {
-                Subject::Change(number) => Some(ChangeName::from(*number)),
-                on => on.pull_request().map(NamesChange::name),
+            let before = match before {
+                Some(before) => before,
+                None => self.store.aside(|| self.shared(&task_id))?,
             };
-            let before = match (&name, before) {
-                (Some(_), None) => Some(self.store.aside(|| self.shared(&task_id))?),
-                (_, before) => before,
-            };
-            if let Some((name, before)) = name.zip(before)
+            if let Some(name) = entry.subject().of(&*before).first().change()
                 && before.prs.contains_key(&name)
             {
                 let path = format!("{task_id}/{}", Task::thread_path(&name));

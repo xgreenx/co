@@ -11,7 +11,6 @@ use co_core::{
     RELEASE_OPERATOR,
     ReleaseRef,
     Sha,
-    Subject,
 };
 use co_github::ActionsRun;
 use co_store::index::Index;
@@ -40,7 +39,7 @@ impl Approved {
                 if verdict.role == operator
                     && verdict.decision == Decision::Approve
                     && verdict.sha.as_ref() == Some(sha)
-                    && let Subject::Release(release) = &verdict.subject
+                    && let Some(release) = verdict.subject.release()
                     && let Some(linked) =
                         Linked::of(task, task.member_id(given.session), present)
                 {

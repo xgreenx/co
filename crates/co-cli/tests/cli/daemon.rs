@@ -2471,6 +2471,21 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
     Ok(())
 }
 
+/// `co staff list` through a real daemon says what each member has to do. Break: no `staff.doing` handler, and the list
+/// says nothing of it.
+#[test]
+fn the_staff_list_says_what_each_member_has_to_do() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let listed = lab.run(&["staff", "list"]);
+    serving.crash();
+    assert_eq!((listed.code, listed.err.as_str()), (Some(0), ""));
+    let of = listed.out.lines().find(|line| line.starts_with("dev-2 "));
+    let line = of.ok_or("no dev-2")?;
+    assert!(line.contains(" unread, free"), "{}", listed.out);
+    Ok(())
+}
+
 /// `co take` without words through a real daemon, which reads the plan as `co plan` committed it. Breaks: no `rows.free`
 /// handler; answer for the daemon's own session, and nobody is a standing member; list by the task alone, and the manager
 /// reads the developer's row.

@@ -36,6 +36,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
         Take,
         Task,
         Tasks as _,
@@ -200,7 +201,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let task = store.load(task_id.as_str())?;
         let row = self.own_row(&task, task_id, named)?;
         if let Some(pr) = looked.pr()
-            && !task.rows_of(pr).iter().any(|one| one == row.id())
+            && !task.rows_of(pr, Of::Any).iter().any(|one| one == row.id())
         {
             return Err(Refusal::new(format!("{pr} is not for row {}.", row.id())).into());
         }
@@ -231,7 +232,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // A request may be for more rows than the one it is asked about.
         let beside = match looked.pr() {
             Some(pr) => {
-                let named = task.rows_of(pr);
+                let named = task.rows_of(pr, Of::Any);
                 let other = |one: &Row| {
                     one.id() != row.id() && named.iter().any(|name| name == one.id())
                 };
@@ -406,7 +407,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut open = Vec::new();
         for task in listing.iter() {
             let own = task.row_takes.iter().filter(|(row, take)| {
-                let linked = task.pr_rows.values().flatten().any(|one| one == *row);
+                let linked = task.requests_of(row, Of::Work).next().is_some();
                 take.name == member.name && !linked && task.shape_in_words(row).is_none()
             });
             let own: Vec<(&String, &Take)> = own.collect();
@@ -439,7 +440,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(String::new());
         }
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
-        let rows = task.rows_of(pr);
+        let rows = task.rows_of(pr, Of::Any);
         let words = rows.iter().filter_map(|row| task.shape_in_words(row));
         let elsewhere = rows.iter().filter_map(|row| task.shape_elsewhere(row, pr));
         let here = task.shape_in_code(pr);
@@ -449,7 +450,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .asked
                 .pr
                 .as_ref()
-                .filter(|other| !task.is_one(pr, other))
+                .map(|other| other.of(task).first())
+                .filter(|other| !task.is_one(pr, other.as_ref()))
             {
                 let _ = writeln!(
                     text,

@@ -46,7 +46,10 @@ use crate::{
         TaskQuestions,
     },
     store::StoreError,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 /// The state of a row that waits for what its plan names, and for nothing a person holds back.
@@ -673,7 +676,7 @@ impl Waits {
     fn linked(task: &Task) -> BTreeMap<String, Vec<ChangeName>> {
         let mut linked: BTreeMap<String, Vec<ChangeName>> = BTreeMap::new();
         for pr in task.awaited() {
-            for row in task.work_in(pr) {
+            for row in task.rows_of(pr, Of::Work) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
             }
         }

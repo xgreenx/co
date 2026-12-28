@@ -85,7 +85,10 @@ impl Desk {
     /// The staffed task links `url`.
     fn links(&self, url: &str) {
         let linked = PrLinked {
-            url: url.parse().expect("a pull request"),
+            url: url
+                .parse::<PullRequestRef>()
+                .expect("a pull request")
+                .into(),
             author: String::new(),
         };
         self.tasks
@@ -103,7 +106,10 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
         desk.links(url);
     }
     let merged = PrSettled {
-        url: MERGED.parse().expect("a pull request"),
+        url: MERGED
+            .parse::<PullRequestRef>()
+            .expect("a pull request")
+            .into(),
         state: PrState::Merged,
     };
     desk.tasks

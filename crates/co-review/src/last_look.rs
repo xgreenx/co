@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     Finished,
     Found,
     Left,
@@ -25,6 +26,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     SeenOnce,
+    Stored,
     TEAM_LEAD,
     TaskId,
     WATCHER,
@@ -350,7 +352,11 @@ impl Company<'_> {
                 &*write.plan(&task.id)?,
                 &[opened.row.as_str()],
             )?;
-            let requests = opened.requests.clone();
+            let requests: BTreeSet<ChangeName> = opened
+                .requests
+                .of(&task)
+                .map(|pr| pr.first().into_owned())
+                .collect();
             let opens = task.opens_look(row.id(), requests.clone());
             let task = match opens {
                 Some(opened) => {
@@ -471,7 +477,7 @@ impl Company<'_> {
             }
             let later = LookLater {
                 row: row.id().to_owned(),
-                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>(),
+                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>().into(),
                 comes: comes.to_owned(),
             };
             let task = self.append(write, task_id.as_str(), later.into(), None)?;
@@ -525,14 +531,14 @@ impl Company<'_> {
     }
 
     /// Gives the look at `row` to `member`, a member of the staff that never took the row, in place of `from`, who had it
-    /// until now; none where nobody had. Refused where that is no longer so, and for a row that is held.
+    /// until now; none where nobody had. Answers who has it from now on. Refused where that is no longer so, and for a row that is held.
     pub fn give_look(
         &mut self,
         task_id: &TaskId,
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), CompanyError> {
+    ) -> Result<Looker, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -555,8 +561,15 @@ impl Company<'_> {
                 member: member.session.clone(),
                 name: member.name.clone(),
             };
-            self.append(write, task_id.as_str(), given.into(), None)?;
-            Ok(())
+            let task = self.append(write, task_id.as_str(), given.into(), None)?;
+            let look = task.open_look(row.id());
+            look.and_then(|look| look.holder.clone()).ok_or_else(|| {
+                Refusal::new(format!(
+                    "the look at row {} of {task_id} was given, and the task's log has nobody who has it.",
+                    row.id()
+                ))
+                .into()
+            })
         })
     }
 
@@ -568,12 +581,12 @@ impl Company<'_> {
         staff: &Roster,
         free: &[Subtask],
     ) -> Result<bool, CompanyError> {
-        if staff.rest_of(&member.name).is_some() {
+        let stands = self.board(staff)?.now(member);
+        if stands.put_to_rest.is_some() || !stands.rests() {
             return Ok(false);
         }
         let fresh = self.awaiting_fresh(staff, Some(&member.session))?;
-        let busy = self.members_now(staff)?.busy;
-        if !fresh.is_empty() || busy.contains_key(&member.session) {
+        if !fresh.is_empty() {
             return Ok(false);
         }
         let for_it = |one: &&Subtask| self.is_for(one, member, staff).unwrap_or(false);
@@ -699,7 +712,7 @@ impl Company<'_> {
                 changes: String::new(),
                 because: None,
                 back: (!alone).then(|| said.clone()),
-                handed_on: BTreeMap::new(),
+                handed_on: Stored::default(),
             };
             self.append(write, task_id.as_str(), ended.into(), None)?;
             let (task, row) = self.let_go(write, task_id, left, done.as_ref())?;

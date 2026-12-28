@@ -141,6 +141,7 @@ pub use github::{
         Cause,
         GitHubError,
     },
+    forks::Forks,
     gate::{
         Ended,
         Gate,
