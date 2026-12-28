@@ -927,7 +927,7 @@ fn a_change_goes_into_the_draft_of_its_files_or_into_any_one() {
 }
 
 /// Breaks: send a finished change into a ready request, whose reviews start anew, or into the line while a draft stands; or
-/// send one that has a draft of its own into another.
+/// send one that has a draft of its own, or stands in line already, into another.
 #[test]
 fn a_finished_change_without_a_place_goes_into_a_draft() {
     let ready = [open(5, "a.rs"), open(12, "b.rs")];
@@ -938,6 +938,8 @@ fn a_finished_change_without_a_place_goes_into_a_draft() {
             .sends("oven", &["a.rs", "x.rs", "y.rs"], false),
         Some(3)
     );
+    crowding.judge.0.line.join(waits(None, "door"));
+    assert_eq!(crowding.judge.sends("door", &["d.rs"], false), None);
     let own = [&ready[..], &[drafts(3, "c.rs"), drafts(9, "d.rs")]].concat();
     let why = Crowding::new(own).judge.refused(Some(URL), &["d.rs"], "");
     let why = why.expect("two are ready");
@@ -1032,6 +1034,19 @@ fn a_version_is_told_by_its_branch() {
     ] {
         assert!(!brings(branch), "{branch}");
     }
+}
+
+/// Break: send a change into a small draft before a large one that changes more of its files.
+#[test]
+fn a_draft_is_picked_by_its_files_and_not_its_size() {
+    let large = OpenPull {
+        lines: 9000,
+        files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
+        ..drafts(3, "a.rs")
+    };
+    let crowding = Crowding::new(vec![large, drafts(4, "a.rs")]);
+    let into = crowding.judge.sends("oven", &["a.rs", "b.rs"], true);
+    assert_eq!(into, Some(3));
 }
 
 /// Break: keep finished work without a request where each of the drafts turns it away.
