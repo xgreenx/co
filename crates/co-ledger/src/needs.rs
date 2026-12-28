@@ -93,14 +93,18 @@ use crate::{
 pub(crate) static ANSWERED: LazyLock<Regex> =
     pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
-/// The search for open PRs that request the owner's review, in person or through a team.
-pub static REVIEW_REQUESTED: LazyLock<String> =
-    LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
+/// The search for open PRs that request the owner's review, in person or through a team; none where the company names no
+/// login of theirs.
+pub static REVIEW_REQUESTED: LazyLock<Option<String>> = LazyLock::new(|| {
+    OWNER_LOGIN
+        .get()
+        .map(|owner| format!("--review-requested={owner}"))
+});
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
-/// Whom the company's PRs open from: one search each; none for an App the company does not have.
+/// Whom the company's PRs open from: one search each; none for an account the company does not have.
 static OURS: [fn() -> Option<&'static str>; 2] =
-    [|| Some(&OWNER_LOGIN), || APP_LOGIN.get()];
+    [|| OWNER_LOGIN.get(), || APP_LOGIN.get()];
 /// How long a gripe may stand open before the owner hears of it.
 const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
@@ -246,7 +250,9 @@ impl Searches {
             // A search without an account would be one of all of GitHub: only those by the owner's login run then.
             let owned = !accounts.is_empty();
             let approved = owned.then(|| scope.beside(|| prs(APPROVED)));
-            let review = scope.beside(|| prs(&REVIEW_REQUESTED));
+            let review = REVIEW_REQUESTED
+                .as_deref()
+                .map(|search| scope.beside(move || prs(search)));
             let blocking = match owned {
                 true => found(SearchKind::Issues, &blocking),
                 false => Ok(Vec::new()),
@@ -261,7 +267,10 @@ impl Searches {
                     .map(ScopedAnswer::joined)
                     .transpose()?
                     .unwrap_or_default(),
-                review: review.joined()?,
+                review: review
+                    .map(ScopedAnswer::joined)
+                    .transpose()?
+                    .unwrap_or_default(),
                 blocking: blocking?,
             })
         })

@@ -107,17 +107,17 @@ impl<G: GitHub> Requests<G> {
     }
 
     /// Searches GitHub for the open PRs that request the owner's review, and tells through `log` each no open task
-    /// links. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
+    /// links; nothing where the company names no login of theirs. Once it ended it searches no more; one whose search, read or notice failed runs again at the next event.
     pub(crate) fn search(&mut self, log: &mut Logged) {
         if self.searched || self.reviews.task.now().is_none() {
             return;
         }
+        let Some(asked) = REVIEW_REQUESTED.as_deref() else {
+            self.searched = true;
+            return;
+        };
         let owners: Vec<&str> = self.reviews.owners.iter().map(String::as_str).collect();
-        let hits = match self.github.search(
-            SearchKind::Prs,
-            &owners,
-            &[&REVIEW_REQUESTED],
-        ) {
+        let hits = match self.github.search(SearchKind::Prs, &owners, &[asked]) {
             Ok(hits) => hits,
             Err(e) => {
                 tracing::warn!(error = %e, "co watch.github: the PRs requesting the owner's review were not searched");

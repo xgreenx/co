@@ -1,6 +1,6 @@
 //! `co init`: makes a company of an empty folder below the home folder. It makes the git repository, writes the sample
-//! company that this program carries with the owner's login, repository and folders in place of the sample's, the owner
-//! taken from git's own name, lays a copy of this program in `bin/` beside a link to the settings, and commits.
+//! company that this program carries with the owner's name and address, as git knows them, and the company's folders in
+//! place of the sample's, lays a copy of this program in `bin/` beside a link to the settings, and commits.
 
 use std::{
     env,
@@ -51,6 +51,16 @@ const LINKED: &str = "../build/company.toml";
 const SAMPLE_LINE: &str = "sample = true\n";
 /// The sample's repository on GitHub, with the words on it: a new company stands on this computer alone.
 const ON_GITHUB: &str = "# The repository that holds this file and the company's records.\nrepository = \"your-login/your-company\"\n";
+/// The sample's words on its owner, with a login at GitHub, and what a new company has there: no login, so nothing on
+/// GitHub is the owner's word.
+const OWNER: [&str; 2] = [
+    "# What co calls you, and your GitHub login.\nname = \"Owner\"\nlogin = \"your-login\"\n",
+    "# What co calls you. Once the company is on GitHub, `login` below it names your account there.\nname = \"Owner\"\n",
+];
+/// The sample's account whose repositories the board reads, and what a new company has there: none.
+const ACCOUNTS: [&str; 2] = ["accounts = [\"your-login\"]\n", "accounts = []\n"];
+/// The sample's address of its owner.
+const ADDRESS: &str = "your-login@users.noreply.github.com";
 /// How long one git of `co init` may run.
 const GIT: Duration = Duration::from_secs(30);
 
@@ -118,10 +128,8 @@ pub enum InitError {
 struct Owner {
     /// The owner's name, from git's `user.name`.
     name: String,
-    /// The owner's GitHub login.
-    login: String,
-    /// The owner's address, from git's `user.email`, where git names one.
-    email: Option<String>,
+    /// The owner's address, as git signs their commits.
+    email: String,
     /// The company's folder below the home folder.
     checkout: String,
     /// The folder's own name, which names the company.
@@ -129,39 +137,41 @@ struct Owner {
 }
 
 impl Owner {
-    /// `text` of the sample, with the company's `repository`, its folders and the owner's login in place of
-    /// `your-login` and `your-company`: a path below the home folder is the folder, a quoted one in the settings too.
+    /// `text` of the sample, with the company's `repository`, its folders and the owner's address in place of
+    /// the sample's: a path below the home folder is the folder, a quoted one in the settings too.
     fn fill(&self, text: &str, repository: &str) -> String {
         let quoted = |value: String| toml::Value::String(value).to_string();
         text.replace("your-login/your-company", repository)
+            .replace(ADDRESS, &self.email)
             .replace("~/your-company", &format!("~/{}", self.checkout))
             .replace("$HOME/your-company", &format!("$HOME/{}", self.checkout))
+            // The sandbox's rules put the home folder before it: `(string-append (param "HOME") "/your-company/…")`.
+            .replace("\"/your-company/", &format!("\"/{}/", self.checkout))
             .replace(
                 "\"your-company-work\"",
                 &quoted(format!("{}-work", self.checkout)),
             )
             .replace("\"your-company\"", &quoted(self.checkout.clone()))
             .replace("your-company", &self.folder)
-            .replace("your-login", &self.login)
     }
 
     /// The sample's settings as the company's: the owner's name and address written, and without the words on the
-    /// placeholders, the line that keeps them from serving and the repository on GitHub, which co then names as one
-    /// on this computer alone.
+    /// placeholders, the line that keeps them from serving, and the login, the board's account and the repository on
+    /// GitHub, which co then names as one on this computer alone.
     fn settings(&self, sample: &str) -> Result<String, InitError> {
         let (_, kept) = sample.split_once(SAMPLE_LINE).ok_or(InitError::NoSample)?;
         let (before, after) = kept.split_once(ON_GITHUB).ok_or(InitError::NoSample)?;
         let kept = format!("{}{after}", before.trim_start_matches('\n'));
-        let quoted = |value: &str| toml::Value::String(value.to_owned()).to_string();
-        let mut text = self.fill(&kept, "").replace(
-            "name = \"Owner\"",
-            &format!("name = {}", quoted(&self.name)),
-        );
-        if let Some(email) = &self.email {
-            let sample = format!("email = \"{}@users.noreply.github.com\"", self.login);
-            text = text.replace(&sample, &format!("email = {}", quoted(email)));
+        let mut kept = kept;
+        for [sample, own] in [OWNER, ACCOUNTS] {
+            let (before, after) = kept.split_once(sample).ok_or(InitError::NoSample)?;
+            kept = format!("{before}{own}{after}");
         }
-        Ok(text)
+        let quoted = |value: &str| toml::Value::String(value.to_owned()).to_string();
+        let email = format!("email = \"{ADDRESS}\"");
+        let kept = kept.replace(&email, &format!("email = {}", quoted(&self.email)));
+        let name = format!("name = {}", quoted(&self.name));
+        Ok(self.fill(&kept, "").replace("name = \"Owner\"", &name))
     }
 }
 
@@ -184,35 +194,39 @@ impl Folder {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
-    /// The value of git's setting `key`; none where git names none.
-    fn told(&self, key: &str) -> Result<Option<String>, InitError> {
+    /// The value of git's setting `key`, which the company needs.
+    fn needed(&self, key: &'static str, what: &'static str) -> Result<String, InitError> {
+        let none = InitError::NoGitSetting { key, what };
         match self.git(&["config", key]) {
-            Ok(value) => Ok(Some(value).filter(|value| !value.is_empty())),
+            Ok(value) if value.is_empty() => Err(none),
+            Ok(value) => Ok(value),
             // `git config` exits 1 where the key has no value.
             Err(InitError::Git {
                 source: RunError::Failed { code: Some(1), .. },
                 ..
-            }) => Ok(None),
+            }) => Err(none),
             Err(e) => Err(e),
         }
     }
 
-    /// The value of git's setting `key`, which the company needs.
-    fn needed(&self, key: &'static str, what: &'static str) -> Result<String, InitError> {
-        self.told(key)?.ok_or(InitError::NoGitSetting { key, what })
-    }
-
-    /// Whether git can say who commits: without `user.email` it takes an address of the computer's own, where there is one.
-    fn signs(&self) -> Result<(), InitError> {
+    /// The address git signs a commit with: without `user.email` one of the computer's own, where there is one.
+    fn address(&self) -> Result<String, InitError> {
+        let none = InitError::NoGitSetting {
+            key: "user.email",
+            what: "your address",
+        };
         match self.git(&["var", "GIT_COMMITTER_IDENT"]) {
-            Ok(_) => Ok(()),
+            // `Lin <lin@example.org> 1767225600 +0000`
+            Ok(ident) => ident
+                .rsplit_once('>')
+                .and_then(|(who, _)| who.rsplit_once('<'))
+                .map(|(_, address)| address.to_owned())
+                .filter(|address| !address.is_empty())
+                .ok_or(none),
             Err(InitError::Git {
                 source: RunError::Failed { .. },
                 ..
-            }) => Err(InitError::NoGitSetting {
-                key: "user.email",
-                what: "your address",
-            }),
+            }) => Err(none),
             Err(e) => Err(e),
         }
     }
@@ -274,15 +288,12 @@ impl InitArgs {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let company = Folder(folder);
-        // co takes a comment by this login for the owner's: it is never guessed.
         let owner = Owner {
             name: company.needed("user.name", "your name")?,
-            login: company.needed("github.user", "your GitHub login")?,
-            email: company.told("user.email")?,
+            email: company.address()?,
             checkout,
             folder: name,
         };
-        company.signs()?;
         let program = env::current_exe().map_err(unknown("this program"))?;
         let sample = SAMPLE
             .iter()
