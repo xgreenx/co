@@ -16,6 +16,11 @@ const LINT: &str = "untested-guard";
 
 /// The project after a change from `before`.
 fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
+    looked(before).expect("both sides were read")
+}
+
+/// The same; none where a side was not read.
+fn looked(before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let clone = Clone::printing(TREES);
     let kept = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
@@ -33,7 +38,7 @@ fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
         head,
     };
     let switched = shelf.switched(&asked, &System::default());
-    switched.expect("an answer").expect("both sides were read")
+    switched.expect("an answer")
 }
 
 /// Breaks: any rule of what a guard is. No guard: a modifier that writes or that ends after the function; a check whose
@@ -96,4 +101,11 @@ fn a_switch_stands_right_before_what_refuses() {
 #[test]
 fn a_guard_that_stood_before_gets_no_switch() {
     assert!(switched(&[("src/Vault.sol", VAULT)]).is_empty());
+}
+
+/// Break: take the guards of a file that the side before holds, and that was not read there, for new ones.
+#[test]
+fn a_guard_that_may_have_stood_unread_gets_no_switch() {
+    let unread = format!("import \"./None.sol\";\n{VAULT}");
+    assert!(looked(&[("src/Vault.sol", &unread)]).is_none());
 }

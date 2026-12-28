@@ -124,6 +124,14 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "repeated-branches",
+            question: "Can one function give all that a case has, so that a new case is added at one place?",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: CONTRACTS,
+            finds: Finds::InChange,
+        },
+        Lint {
             name: "flags-for-one-state",
             question: "Can one value with a name for each state say it, so that no two hold at once?",
             starts: LintMode::Told,

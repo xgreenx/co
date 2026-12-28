@@ -13,6 +13,7 @@ use co_callers::{
     Asked,
     ORIGIN_HEAD,
     Shelf,
+    ShelfError,
     Switched,
 };
 use co_core::{
@@ -39,6 +40,8 @@ const GIT: Duration = Duration::from_secs(60);
 
 /// How the name of a file of contracts ends.
 const CONTRACT: &str = ".sol";
+/// What is said while a side of the change waits for its index.
+const ON_ITS_WAY: &str = "no test ran without them yet: the change waits for its build, which takes a minute or two; run `co pr link` again after it";
 /// Whom git names as the committer of what GitHub merged.
 const GITHUB: &str = "noreply@github.com";
 
@@ -146,16 +149,29 @@ impl Contracts<'_> {
             base: start.clone(),
             head: change.head.clone(),
         };
+        // A side that nobody read yet, with no reason why it can't be.
+        let waits = |commit: &Sha| {
+            let is_kept = self.shelf.holds(commit)?;
+            Ok::<bool, ShelfError>(!is_kept && self.shelf.why(commit)?.is_none())
+        };
         Ok(Some(match self.shelf.switched(&asked, self.runner) {
             Ok(Some(switched)) => Given {
                 linted: Linted::default(),
                 switched,
                 clone: clone.to_owned(),
             },
-            Ok(None) => Given::unread(
-                clone,
-                "no compiler read both sides of the change yet, or ever",
-            ),
+            Ok(None) => {
+                let is_on_its_way =
+                    waits(&asked.head).and_then(|head| Ok(head || waits(&asked.base)?));
+                match is_on_its_way {
+                    Ok(true) => Given::unread(clone, ON_ITS_WAY),
+                    Ok(false) => Given::unread(
+                        clone,
+                        "the compiler did not read the contracts on both sides of the change",
+                    ),
+                    Err(why) => Given::unread(clone, why),
+                }
+            }
             Err(why) => Given::unread(clone, why),
         }))
     }

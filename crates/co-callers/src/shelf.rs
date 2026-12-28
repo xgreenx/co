@@ -15,7 +15,6 @@ use crate::{
     Uses,
     contracts::{
         self,
-        Contracts,
         Guard,
     },
     index::MAKER,
@@ -616,12 +615,19 @@ impl Shelf {
         let Some(now) = guards(&head) else {
             return Ok(None);
         };
-        let before = match guards(&base) {
-            Some(before) => before,
-            None if Contracts::is_among(&of(&asked.base).paths()?) => return Ok(None),
-            None => Vec::new(),
+        let added = Guard::since(&now, &guards(&base).unwrap_or_default());
+        let stood: BTreeSet<String> = of(&asked.base).paths()?.into_iter().collect();
+        let was_read = |file: &str| {
+            let lints = base.lints.as_ref();
+            lints.is_some_and(|lints| lints.has_read(file))
         };
-        let added = Guard::since(&now, &before);
+        // Then nobody knows which of its guards stood.
+        if added
+            .iter()
+            .any(|guard| stood.contains(&guard.file) && !was_read(&guard.file))
+        {
+            return Ok(None);
+        }
         Ok(Some(Switched::all(added, &of(&asked.head))?))
     }
 

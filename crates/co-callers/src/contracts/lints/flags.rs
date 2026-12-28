@@ -34,7 +34,7 @@ struct Together<'t> {
 
 impl Node {
     /// Itself without the parentheses around it.
-    fn bare(&self) -> &Node {
+    pub(crate) fn bare(&self) -> &Node {
         let mut below = self.below.iter().map(|(_, node)| node);
         match (self.is("TupleExpression"), below.next(), below.next()) {
             (true, Some(only), None) => only.bare(),

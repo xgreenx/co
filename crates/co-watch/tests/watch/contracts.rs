@@ -146,7 +146,7 @@ impl Case {
 }
 
 /// Breaks: read the base as it is now, not where the change left it; ask about a guard that stood there; read a change that
-/// touches no contract; say nothing in a folder without the commits, or say it of a change without contracts; or read where
+/// touches no contract; say that a build is on its way where one was, or the other way round; say nothing in a folder without the commits, or say it of a change without contracts; or read where
 /// the settings ask nothing.
 #[test]
 fn the_guards_of_a_change_are_read_in_a_clone_that_holds_it() {
@@ -169,16 +169,22 @@ fn the_guards_of_a_change_are_read_in_a_clone_that_holds_it() {
     }
 
     // Older versions made an index without the contracts.
-    for lints in [None, Some("")] {
+    for (lints, why) in [
+        (
+            None,
+            "no test ran without them yet: the change waits for its build, which takes a minute or two; run `co pr link` \
+             again after it",
+        ),
+        (
+            Some(""),
+            "the compiler did not read the contracts on both sides of the change",
+        ),
+    ] {
         if let Some(lints) = lints {
             case.keep(&start, lints);
         }
-        assert_eq!(
-            case.unread(&base, &head).as_deref(),
-            Some(
-                "the guards of the contracts: no compiler read both sides of the change yet, or ever"
-            )
-        );
+        let why = format!("the guards of the contracts: {why}");
+        assert_eq!(case.unread(&base, &head), Some(why));
     }
     case.keep(&start, r#","contracts":{"read":["End.sol"],"places":[]}"#);
     let given = case.given(below, &base, &head, "");

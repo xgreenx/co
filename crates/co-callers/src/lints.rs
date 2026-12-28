@@ -182,15 +182,9 @@ impl Lints {
             (&self.contracts, &before.contracts),
         ] {
             let Some(after) = after else { continue };
-            match before {
-                Some(before) => new.extend(after.since(before, touched)),
-                // It has the first files of its language, or was not read: then nobody knows what stood in the other files.
-                None => {
-                    let mut finds = after.since(&Places::default(), touched);
-                    finds.retain(|find| touched.contains(find.file.as_str()));
-                    new.extend(finds);
-                }
-            }
+            // Without them it had no file of the language, or none was read.
+            let none = Places::default();
+            new.extend(after.since(before.as_ref().unwrap_or(&none), touched));
         }
         new.sort_unstable();
         new

@@ -47,7 +47,7 @@ pub(crate) struct Guard {
     /// The folder of its project in the repository, which ends in a slash or is empty.
     folder: String,
     /// The file it stands in, by its path in the repository.
-    file: String,
+    pub(crate) file: String,
     line: u32,
     /// The function it is in: `Escrow.deposit`.
     within: String,

@@ -43,7 +43,7 @@ pub(crate) struct Open<'t> {
 
 impl Function {
     /// Whether somebody calls it once the contract stands. An initializer runs once, as a constructor does.
-    fn is_called(&self, code: &Code<'_>) -> bool {
+    pub(crate) fn is_called(&self, code: &Code<'_>) -> bool {
         let mut names = self.modifiers.iter().filter_map(|one| {
             let of = code.function(one.modifier_name.referenced_declaration)?;
             Some(of.name.as_str())

@@ -41,6 +41,10 @@ impl<'t> Walk<'_, 't> {
     }
 
     pub(crate) fn call(&mut self, call: &'t Call) -> Origins {
+        // An argument is read for its value and for the storage it points to: calls in each other double with each.
+        if !self.notes(1) {
+            return Origins::new();
+        }
         let points: Vec<Vec<Field>> = call
             .arguments
             .iter()

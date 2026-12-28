@@ -1,5 +1,6 @@
 //! What the lints find in the contracts of a project, by the trees that one run of solc printed.
 
+mod branches;
 mod calls;
 mod code;
 mod doubles;
@@ -135,6 +136,7 @@ impl<'l, 't> Look<'l, 't> {
             self.doubles()?,
             self.flags()?,
             self.nested()?,
+            self.branches()?,
         ];
         let project = self.laid.project;
         let read = project.own.iter();

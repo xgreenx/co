@@ -1290,6 +1290,27 @@ fn a_build_of_submodules_with_too_many_names_is_not_tried_again() -> Outcome {
     Ok(())
 }
 
+/// Break: fetch and lay each submodule that a commit names, however many they are.
+#[test]
+fn the_submodules_past_the_most_are_told_as_missing() -> Outcome {
+    let cups = Cups::new()?;
+    let manifest = "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/lib.rs", "")])?;
+    program.write("src/lib.rs", "pub fn one() {\n    missing();\n}\n")?;
+    let named: Vec<_> = (10..59)
+        .map(|nth| {
+            let path = format!("lib/cups{nth}");
+            (path, Cups::ADDRESS, cups.commits[0].as_str())
+        })
+        .collect();
+    let commit = program.path().commit_with(&named);
+    let refused = program.build().run(&commit, &cups.served()).map(drop);
+    let why = refused.expect_err("it does not compile").sentence();
+    assert!(why.contains("`lib/cups58`: it is one of too many"), "{why}");
+    assert!(!why.contains("cups57"), "{why}");
+    Ok(())
+}
+
 /// Commits what `folder` holds with 1,100 files of 1 MB beside it, which git keeps once: more than half of what may be laid.
 fn with_many(folder: &Path) -> Outcome<Sha> {
     let large = tempfile::NamedTempFile::new()?;

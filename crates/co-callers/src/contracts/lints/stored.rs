@@ -14,7 +14,6 @@ use super::{
     },
     tree::{
         Function,
-        FunctionKind,
         Id,
         Place,
     },
@@ -26,9 +25,6 @@ use super::{
         Seen,
     },
 };
-
-/// The modifiers of a function that runs once, before anything is set.
-const ONCE: [&str; 2] = ["initializer", "reinitializer"];
 
 /// A setter that changes what another function checked before it stored something.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -50,12 +46,7 @@ pub(crate) struct Loosened<'t> {
 impl Function {
     /// Whether somebody can call it again and again to change what is stored.
     fn sets(&self, code: &Code<'_>) -> bool {
-        let once = self.modifiers.iter().any(|modifier| {
-            let id = modifier.modifier_name.referenced_declaration;
-            code.function(id)
-                .is_some_and(|modifier| ONCE.contains(&modifier.name.as_str()))
-        });
-        self.changes() && !once && self.kind != Some(FunctionKind::Constructor)
+        self.changes() && self.is_called(code)
     }
 }
 

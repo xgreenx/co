@@ -201,7 +201,7 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     /// Counts `values` that it notes, and says whether it goes on.
-    fn notes(&mut self, values: usize) -> bool {
+    pub(crate) fn notes(&mut self, values: usize) -> bool {
         if self.stopped.is_none() {
             self.stopped = self.limits.note(values).err();
         }
@@ -483,6 +483,9 @@ impl<'w, 't> Walk<'w, 't> {
 
     /// What `expression` comes from.
     pub(crate) fn value(&mut self, expression: &'t Expression) -> Origins {
+        if !self.notes(1) {
+            return Origins::new();
+        }
         match expression {
             Expression::Assignment {
                 operator,

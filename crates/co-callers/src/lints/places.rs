@@ -13,8 +13,8 @@ use std::{
     },
 };
 
-/// The lints whose place may stand in a file that the change leaves alone: the last use went from another one, or another
-/// one now opens it.
+/// The lints whose place may stand in a file that the change leaves alone, where that was read before it too: the last use
+/// went from another one, or another one now opens it.
 const ANYWHERE: [&str; 4] = [
     "contract-hole",
     "loosened-check",
@@ -100,8 +100,9 @@ impl Places {
             });
         }
         let new = new.into_iter().filter(|(place, _)| {
-            ANYWHERE.contains(&place.lint.as_str())
-                || touched.contains(place.file.as_str())
+            touched.contains(place.file.as_str())
+                || (ANYWHERE.contains(&place.lint.as_str())
+                    && before.has_read(&place.file))
         });
         let mut finds: Vec<Find> = new
             .map(|(place, key)| Find {

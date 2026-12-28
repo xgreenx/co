@@ -35,6 +35,23 @@ fn brought_beside(there: &[(&str, &str)], (path, text): (&str, &str)) -> Vec<Str
         .collect()
 }
 
+/// Breaks: name branches that stand once, or two in a row; or miss the same ones side by side and behind an `else`, or in
+/// another order.
+#[test]
+fn branches_that_two_functions_repeat_are_named_in_both() {
+    let finds = brought((
+        "src/Branches.sol",
+        include_str!("solidity/src/Branches.sol"),
+    ));
+    assert_eq!(
+        finds,
+        [
+            "repeated-branches Harbour::crew:3 | if (ship == FERRY) return 12;",
+            "repeated-branches Harbour::berth:3 | if (kind == BARGE) {",
+        ]
+    );
+}
+
 /// Breaks: name the ways of a token, which move the amount the other way round; or one copy without the other.
 #[test]
 fn a_body_that_stands_twice_is_named_at_both_places() {
@@ -173,7 +190,30 @@ fn what_a_file_uses_that_was_not_read_is_not_named() {
     );
 }
 
-/// Breaks: follow calls to any depth, or any number of values on their way through them.
+/// Breaks: tell what stood in a file that the side before did not read, or had no contracts to read, as brought by the
+/// change that reads it.
+#[test]
+fn what_a_file_held_that_was_not_read_before_is_not_new() {
+    let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
+    let late = format!("import \"./Late.sol\";\n{}", unused.1);
+    let clone = Clone::printing(TREES);
+    let read = |files: &[(&str, &str)]| {
+        let commit = clone.holding(files);
+        clone.read(&commit).expect("an index")
+    };
+    let after = read(&[unused, NEAR]);
+    let told = |before: &[(&str, &str)], touched: &str| {
+        let finds = after.brings(&read(before), &BTreeSet::from([touched]));
+        finds.expect("the lints looked").len()
+    };
+    let near = "chain/src/Near.sol";
+    assert_eq!(told(&[(unused.0, &late)], near), 0, "it was left out");
+    assert_eq!(told(&[], near), 0, "nothing was read");
+    assert!(told(&[], "chain/src/Unused.sol") > 0, "the change adds it");
+}
+
+/// Breaks: follow calls to any depth, or any number of values on their way through them; or count no call that stands in
+/// another.
 #[test]
 fn contracts_whose_calls_have_no_end_are_not_read() {
     let clone = Clone::printing(TREES);
@@ -184,6 +224,10 @@ fn contracts_whose_calls_have_no_end_are_not_read() {
         ),
         (
             ("src/Wide.sol", include_str!("solidity/wide.txt")),
+            "the calls of the contracts pass on more than 2000000 values",
+        ),
+        (
+            ("src/Nested.sol", include_str!("solidity/nested.txt")),
             "the calls of the contracts pass on more than 2000000 values",
         ),
     ] {

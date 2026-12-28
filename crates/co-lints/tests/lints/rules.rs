@@ -144,6 +144,7 @@ fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
     assert_eq!(
         reads("src/Gate.sol"),
         [
+            "repeated-branches",
             "flags-for-one-state",
             "loop-in-loop",
             "value-written-twice",
