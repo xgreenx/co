@@ -156,6 +156,7 @@ pub use event::{
     Pinned,
     PlanSplit,
     PointAnswered,
+    PrDecided,
     PrHeld,
     PrHelped,
     PrHolds,

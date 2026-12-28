@@ -35,12 +35,9 @@ use sha2::{
     Sha256,
 };
 
-use crate::{
-    company::{
-        Company,
-        CompanyError,
-    },
-    state::LastVerdict,
+use crate::company::{
+    Company,
+    CompanyError,
 };
 
 /// Where a push stands: who asked for it, what the owner's decision for it settles where one is named, and what it
@@ -212,8 +209,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 if !yes.names && both {
                     // Whoever pushes it vouches for it no more than whoever wrote it.
                     let own = |member: &str| wrote(member) || member == pusher;
-                    let reviews = LastVerdict::all(task, &subject, own);
-                    let lacks = self.uncovered(&reviews, sha, id);
+                    let lacks = self.uncovered(task, &subject, (sha, id), own);
                     missing.extend(
                         lacks.map(|lacks| {
                             format!("{id} does not name the push, so {lacks}")

@@ -1111,6 +1111,54 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: drop the rows of the others, or that of whoever linked it before, once one more of a joint request links it; or
+/// keep the row of a wrong link that is replaced.
+#[test]
+fn a_joint_request_keeps_each_member_s_row_whoever_links_it() -> Outcome {
+    let desk = Desk::open()?;
+    let of = |id: &'static str, role: &str| {
+        (id, format!("dry-{role} (took; was free (developer))"))
+    };
+    let rows = [
+        of("A", "developer"),
+        of("B", "team-lead"),
+        of("C", "security-auditor"),
+    ];
+    let rows: Vec<(&str, &str, &str, &str)> = rows
+        .iter()
+        .map(|(id, owner)| (*id, owner.as_str(), "", "open"))
+        .collect();
+    desk.plan(&rows)?;
+    let task: TaskId = desk.task.parse()?;
+    let links = |role: &str, url: &str, row: &str| -> Outcome<Vec<String>> {
+        let link = PrLinked {
+            url: pull(url).into(),
+            author: String::new(),
+        };
+        desk.write_as(role, link)?;
+        let mut co = desk.co(role);
+        let named = co.open_row(&task, row)?;
+        co.row_of(&task, &pull(url), Some(named))?;
+        let task = desk.store().load(&desk.task)?;
+        let mut rows = task.rows_of(&pull(url), Of::Any).to_vec();
+        rows.sort();
+        Ok(rows)
+    };
+    assert_eq!(links("security-auditor", OTHER, "C")?, ["C"]);
+    assert_eq!(links("developer", OTHER, "A")?, ["A"], "C was a wrong link");
+
+    let joint = pull(URL);
+    let rows = desk.co("team-lead").rows_to_join(&joint, &[])?;
+    let rows: Vec<JoinedRows> = rows.into_iter().collect();
+    desk.co("team-lead")
+        .rows_go_along(&rows, (&joint, PrState::Open))?;
+    assert_eq!(links("developer", URL, "A")?, ["A", "B"]);
+    for (role, row) in [("security-auditor", "C"), ("developer", "A")] {
+        assert_eq!(links(role, URL, row)?, ["A", "B", "C"], "{role}");
+    }
+    Ok(())
+}
+
 /// Breaks: ask for an open row; take a request that is not merged; write the rows or the repair twice; drop the row that
 /// the request had.
 #[test]
