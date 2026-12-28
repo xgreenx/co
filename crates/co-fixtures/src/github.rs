@@ -1679,11 +1679,15 @@ pub struct ScriptedGh {
     dir: TempDir,
 }
 
-/// The script: numbers the call, keeps its arguments NUL-separated and its body, then answers.
+/// The script: takes the first number whose file no other call has made, so that calls at the same moment get one each;
+/// keeps its arguments NUL-separated and its body, then answers.
 const SCRIPT: &str = r#"#!/bin/sh
 d=$(dirname "$0")
-n=$(($(cat "$d/count") + 1))
-echo "$n" > "$d/count"
+n=1
+until (set -C; : > "$d/call.$n") 2> /dev/null; do
+    [ -e "$d/call.$n" ] || exit 1
+    n=$((n + 1))
+done
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
 printf '%s' "$GH_TOKEN" > "$d/token.$n"
 case "$*" in *"--input -") cat > "$d/body.$n" ;; esac
@@ -1702,7 +1706,6 @@ impl ScriptedGh {
         let write = |name: String, text: &str| {
             fs::write(at(name), text).expect("a writable temporary folder")
         };
-        write("count".into(), "0");
         write("last".into(), &answers.len().to_string());
         for (n, answer) in answers.iter().enumerate().map(|(i, a)| (i + 1, a)) {
             write(format!("out.{n}"), &answer.stdout);
@@ -1746,10 +1749,8 @@ impl ScriptedGh {
 
     /// How many calls it answered.
     fn count(&self) -> usize {
-        fs::read_to_string(self.dir.path().join("count"))
-            .ok()
-            .and_then(|c| c.trim().parse().ok())
-            .unwrap_or(0)
+        let made = |n: &usize| self.dir.path().join(format!("call.{n}")).exists();
+        (1..).take_while(made).count()
     }
 
     /// The query of call `n`, counted from 0: its last argument.
