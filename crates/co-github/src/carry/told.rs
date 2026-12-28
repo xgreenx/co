@@ -52,8 +52,9 @@ const MAKERS: [&str; 3] = [
 
 /// Where the comparisons of each copy are kept.
 #[derive(Debug)]
-pub(super) struct ToldFiles {
-    git: Tool,
+pub(crate) struct ToldFiles {
+    /// The git that makes them; none for the one on the search path.
+    git: Option<PathBuf>,
     /// The name of their folder, a digest of what makes them: that of another git or of other code is not read.
     made_by: OnceLock<Option<String>>,
     most: u64,
@@ -79,9 +80,9 @@ struct Telling<'t> {
 
 impl ToldFiles {
     /// Those that the git at hand makes.
-    pub(super) fn new() -> ToldFiles {
+    pub(crate) fn new() -> ToldFiles {
         ToldFiles {
-            git: Tool::own_git(),
+            git: None,
             made_by: OnceLock::new(),
             most: MOST,
         }
@@ -89,21 +90,21 @@ impl ToldFiles {
 
     /// The same, of at most `most` bytes for each copy.
     #[cfg(feature = "test-helpers")]
-    pub(super) fn holding(self, most: u64) -> ToldFiles {
+    pub(crate) fn holding(self, most: u64) -> ToldFiles {
         ToldFiles { most, ..self }
     }
 
     /// The same, made by `git`.
     #[cfg(feature = "test-helpers")]
-    pub(super) fn made_with(self, git: &Path) -> ToldFiles {
+    pub(crate) fn made_with(self, git: &Path) -> ToldFiles {
         ToldFiles {
-            git: Tool::new(git),
+            git: Some(git.to_owned()),
             ..self
         }
     }
 
     /// The comparison of `pair` in `repo` that the copy in `git_dir` keeps; none where it keeps none that reads.
-    pub(super) fn read(
+    pub(crate) fn read(
         &self,
         git_dir: &Path,
         repo: &Repo,
@@ -125,7 +126,7 @@ impl ToldFiles {
 
     /// Keeps `compare` as what the copy in `git_dir` tells of `pair` in `repo`. A copy that can't keep it is asked again
     /// after the next start.
-    pub(super) fn keep(
+    pub(crate) fn keep(
         &self,
         git_dir: &Path,
         repo: &Repo,
@@ -190,7 +191,8 @@ impl ToldFiles {
     /// The file for `pair` of the copy in `git_dir`; none where git does not tell its version.
     fn path(&self, git_dir: &Path, (base, head): (&Sha, &Sha)) -> Option<PathBuf> {
         let made_by = self.made_by.get_or_init(|| {
-            let version = self.git.command(&["--version"]).answer(&self.git.process);
+            let git = self.git.as_ref().map_or_else(Tool::own_git, Tool::new);
+            let version = git.command(&["--version"]).answer(&git.process);
             let version = version
                 .inspect_err(|error| tracing::warn!(%error, "co_github::carry::told::ToldFiles::path: no comparison is kept on disk"))
                 .ok()?;
