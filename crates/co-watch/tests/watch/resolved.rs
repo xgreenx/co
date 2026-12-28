@@ -70,7 +70,7 @@ const NOW: &str = "2026-12-18T10:00:00Z";
 /// Offers each free row to these members; to nobody where there are none.
 struct To(&'static [&'static str]);
 /// Every member who can take a free row is at work.
-struct AtWork;
+pub(crate) struct AtWork;
 
 impl Offering for To {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
