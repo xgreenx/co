@@ -69,6 +69,7 @@ use co_github::{
     Lines,
     Merged,
     News,
+    ReadBy,
     SecondLook,
     Step,
     Tips,
@@ -1125,6 +1126,7 @@ mod solved {
         let looking = |enforce_reviews| SecondLook {
             enforce_reviews,
             all_read: all_read.clone(),
+            ..SecondLook::default()
         };
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
             .looking(looking(false));
@@ -1138,6 +1140,7 @@ mod solved {
             changed: names(&[GATE_PY, "gone.txt"]),
             new: names(&["new.toml"]),
             all_read: Some("new.toml".to_owned()),
+            others: names(&[]),
         };
         let (pr, b) = (pull(URL), commit_id(&b));
         assert_eq!(
@@ -1152,6 +1155,81 @@ mod solved {
         );
         let merged = carry.step(&pr, &commit_id(&merged), &given);
         assert_eq!(merged.expect("told"), Some(Step::default()));
+    }
+
+    /// A step of a changed `gate.py`, a new `new.toml`, which all read, and a new `new.sol`, by who judged it before.
+    /// Breaks: leave a file of others among the new ones or find `all_read` in it, call a position that no entry of the
+    /// file names, or let `only_read_by` win over `always_read_by`.
+    #[test]
+    fn a_step_sets_the_files_of_others_apart() {
+        let mut case = Case::new("a_step_sets_the_files_of_others_apart");
+        let a = case.change(GATE_PY, 9, OWN, "the PR's line");
+        case.write("new.toml", &lines(&["more"]));
+        case.write("new.sol", &lines(&["contract"]));
+        case.change(GATE_PY, 4, "x = 1", "one more line and two files");
+        let b = case.path().head();
+        let fork = case.fork.clone();
+        case.based(&b, &fork);
+        let globs = |glob: &str| Globs::new(vec![glob.to_owned()]).expect("a glob");
+        let by = |glob: &str, roles: &[&str]| ReadBy {
+            files: globs(glob),
+            roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        };
+        let second_look = SecondLook {
+            enforce_reviews: false,
+            all_read: globs("*.toml"),
+            only_read_by: vec![
+                by("new.*", &["developer"]),
+                by("*.toml", &["architect"]),
+                by("build/**", &[]),
+            ],
+            always_read_by: vec![by("*.sol", &["security-auditor"])],
+        };
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
+            .looking(second_look);
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        for (role, new, all_read, others) in [
+            (
+                "developer",
+                &["new.sol", "new.toml"][..],
+                Some("new.toml"),
+                &[GATE_PY][..],
+            ),
+            (
+                "architect",
+                &["new.toml"],
+                Some("new.toml"),
+                &[GATE_PY, "new.sol"],
+            ),
+            (
+                "security-auditor",
+                &["new.sol"],
+                Some("new.sol"),
+                &[GATE_PY, "new.toml"],
+            ),
+            ("team-lead", &[], None, &[GATE_PY, "new.sol", "new.toml"]),
+        ] {
+            let given = Verdict {
+                role: role.into(),
+                ..verdict(&a, Some(&case.fork))
+            };
+            let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given);
+            assert_eq!(
+                step.expect("told"),
+                Some(Step {
+                    changed: names(&[]),
+                    new: names(new),
+                    all_read: all_read.map(str::to_owned),
+                    others: names(others),
+                }),
+                "{role}"
+            );
+        }
     }
 
     /// Both add lines at one place. Those of the PR stand before main's or after them, never among them or around

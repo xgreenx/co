@@ -74,7 +74,10 @@ pub use lent::{
     CarryRoute,
     Lent,
 };
-pub use second_look::SecondLook;
+pub use second_look::{
+    ReadBy,
+    SecondLook,
+};
 
 use crate::github::{
     GitHub,
@@ -1115,11 +1118,7 @@ impl<'a> Carry<'a> {
             match read {
                 Ok(read) => Ok(read.map(|[then, now, between]| {
                     let step = then.step_to(&now, Some(&between));
-                    let all_read = step.files().find(|file| carry.second_look.all_read.holds(file));
-                    Step {
-                        all_read: all_read.map(str::to_owned),
-                        ..step
-                    }
+                    carry.second_look.read_by(verdict.role.as_str(), step)
                 })),
                 Err(error) if error.answered() => {
                     if carry.first("step", pr, &[sha, given, base]) {

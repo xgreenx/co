@@ -209,6 +209,7 @@ pub fn makes(_oven: Oven) -> Bun {
 }
 
 pub fn plain(text: &str, all: Vec<Oven>) -> usize {
+    let _ = std::process::Command::new(text).spawn();
     text.len() + all.len()
 }
 
@@ -422,6 +423,15 @@ fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
             "a loop in `asks` calls `heat` once for each item, which asks through `Command::status`",
             "a loop in `asks_by_a_closure` calls `heat` once for each item, which asks through `Command::status`",
         ]
+    );
+}
+
+/// Break: name what starts one through another function.
+#[test]
+fn a_function_that_starts_a_program_itself_is_named() {
+    assert_eq!(
+        brings("program-start"),
+        ["`plain` starts a program by `Command::spawn`"]
     );
 }
 
