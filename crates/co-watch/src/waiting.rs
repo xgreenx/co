@@ -421,12 +421,12 @@ impl Waiting {
             known.activity.renew(now, follows);
             known.open.renew(now, follows);
             known.owners.retain(|ruled| age(ruled.at, now) < PERIOD);
-            // What is asked next of one that an event named keeps that it was moved.
-            named.contains(pr) || !known.is_empty()
+            // What this look asks of one that an event moved keeps that it was moved.
+            named.contains(pr) || repos.contains(&pr.repo) || !known.is_empty()
         });
     }
 
-    /// The requests with an old merge state of which every next change is announced, by the checks at their heads.
+    /// The requests with an old merge state at whose heads every check ended.
     fn settled(&self, outside: Outside<'_>, now: Timestamp) -> BTreeSet<PullRequestRef> {
         let old = |(pr, known): (&PullRequestRef, &Known)| {
             let state = &known.state;
@@ -442,8 +442,8 @@ impl Waiting {
         match (outside.checks)(&old) {
             Ok(checks) => {
                 let (checks, _) = checks.apart();
-                let announced = checks.into_iter().filter(|(_, ci)| ci.announced());
-                announced.map(|(pr, _)| pr).collect()
+                let ended = checks.into_iter().filter(|(_, ci)| ci.ended());
+                ended.map(|(pr, _)| pr).collect()
             }
             Err(error) => {
                 tracing::warn!(%error, "co_watch::waiting: no checks, so the merge states are read again");

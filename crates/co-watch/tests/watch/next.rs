@@ -83,14 +83,17 @@ use co_github::{
     Act,
     Activity,
     Carry,
+    CheckStands,
     Ci,
     Compare,
     GitHub,
+    HeadCheck,
     KeptCarry,
     Known,
     MergeMethods,
     MergeState,
     MergeStatus,
+    Outcome,
     RollupState,
     Tips,
     carry::FRESH,
@@ -2212,6 +2215,36 @@ fn an_unmoved_request_is_asked_about_soon_once_an_event_was_missed() {
     assert_eq!([12, 18].map(|at| round.asks_at(at)), [[1, 1]; 2]);
     round.hears_elsewhere(Kind::IssueComment);
     assert_eq!([24, 30].map(|at| round.asks_at(at)), [[0, 0]; 2]);
+}
+
+/// Break: answer who acts on a request now by a commit status that was read a while ago; or leave a request without one
+/// unanswered.
+#[test]
+fn a_request_with_a_commit_status_is_left_to_whoever_asks() {
+    let desk = Desk::open();
+    let check = |started| HeadCheck {
+        name: "preview".to_owned(),
+        stands: CheckStands::Ended {
+            outcome: Some(Outcome::Passed),
+            started,
+            ended: Some(desk.now.into()),
+        },
+    };
+    let (run, status) = (check(Some(desk.now.into())), check(None));
+    for (checks, answers) in [(vec![run.clone()], true), (vec![run, status], false)] {
+        let ci = Ci {
+            checks,
+            ..ci(HEAD, RollupState::Success, &[])
+        };
+        let github = FakeGitHub {
+            activities: [(URL.to_owned(), quiet())].into(),
+            ..github(ci)
+        };
+        let none = MovedRepos::default();
+        let told = desk.look(&github, &mut NoCarry, &Told::default(), &none);
+        assert!(told.fresh(&pull(URL), desk.now).is_some());
+        assert_eq!(told.answers(&pull(URL), desk.now).is_some(), answers);
+    }
 }
 
 /// Breaks: ask about every request of an account each five minutes because a check of one runs; or leave out one of those

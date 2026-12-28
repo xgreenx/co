@@ -394,6 +394,17 @@ fn an_answer_right_after_its_event_is_read_again_after_five_minutes() {
     case.hears(Kind::PullRequestReview, false);
     let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
     assert_eq!(asked, [[true; 2], [true; 2], [false; 2], [false; 2]]);
+
+    // Of one that is not ours the merge state alone is read.
+    let mut case = Case::new();
+    case.quiet();
+    case.stands = STANDS;
+    let ours = |(_, flag): &(SearchKind, String)| flag.starts_with("--author");
+    case.github.found.retain(|search, _| !ours(search));
+    assert_eq!(reads(&case, 0), state);
+    case.waiting.hear(&elsewhere);
+    let asked = [1, 6, 6, 40].map(|minutes| reads(&case, minutes));
+    assert_eq!(asked, [state, state, [false; 2], [false; 2]]);
 }
 
 /// Breaks: take a request that a used-up limit left unread for one that is gone; answer from memory without its name; or

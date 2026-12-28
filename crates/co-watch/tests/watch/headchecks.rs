@@ -226,9 +226,9 @@ fn runs_that_ended() -> String {
         .replace("createdAt", "startedAt")
 }
 
-/// Checks that ended stand for an hour where the events of the repository's checks come: the next change is announced.
+/// Checks that ended stand for an hour where the events of the repository's checks come, commit statuses too.
 /// Breaks: read them every five minutes there too; or let them stand so long where no event came or none of a check, while
-/// one runs, while a workflow has yet to list its own, or beside a commit status.
+/// one runs, or while a workflow has yet to list its own.
 #[test]
 fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
     let runs = runs_that_ended();
@@ -248,7 +248,7 @@ fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
         ("no event", &runs, None, short),
         ("one runs", RUNNING, Some(Kind::CheckSuite), short),
         ("one waits", &waits, Some(Kind::CheckSuite), short),
-        ("a status", ENDED, Some(Kind::CheckSuite), short),
+        ("a status", ENDED, Some(Kind::CheckSuite), long),
     ] {
         let asked = Asked::of(&[told; 3].map(Answer::ok));
         if let Some(kind) = heard {

@@ -52,7 +52,7 @@ use std::{
     time::Duration,
 };
 
-/// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
+/// How long an answer stands while a check goes on, or where no webhook covers the repository.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 
 /// The checks of each PR asked about, and the GitHub they are read from.
@@ -111,7 +111,7 @@ enum Stands {
 impl Kept {
     /// The answer that stands at `now`.
     fn answer(&self, now: Timestamp) -> Option<&Ci> {
-        let long = |ci: &Ci| match self.followed && ci.announced() {
+        let long = |ci: &Ci| match self.followed && ci.ended() {
             true => STANDS,
             false => PERIOD,
         };

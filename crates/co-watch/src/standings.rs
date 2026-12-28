@@ -315,9 +315,9 @@ impl<T> Kept<T> {
 enum Heard {
     /// One may have moved it.
     Moved,
-    /// None did, and not each change of it is announced.
+    /// None did, and it may change without one.
     Nothing,
-    /// None did, and each change of it is announced where the repository's events come here.
+    /// None did, and it stands where the repository's events come here.
     Same,
 }
 
@@ -485,6 +485,18 @@ impl Told {
         let standing = self.of(pr)?;
         let since = self.looked_at(pr)?.min(standing.read()?);
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
+    }
+
+    /// How `pr` stands for whoever acts on it now, as [`Told::fresh`] has it; none where a commit status is among its checks,
+    /// which may have changed since.
+    pub fn answers(
+        &self,
+        pr: &PullRequestRef,
+        now: Timestamp,
+    ) -> Option<(&Standing, Timestamp)> {
+        let sure =
+            |standing: &Standing| !standing.ci.as_ref().is_some_and(Ci::has_status);
+        self.fresh(pr, now).filter(|(standing, _)| sure(standing))
     }
 
     /// How old what it tells of the request is that was not read whole the longest; none where each was in the last look.
@@ -955,7 +967,7 @@ impl Look<'_> {
                 });
                 if since || moved.moves(pr, checks.get(pr)) {
                     Heard::Moved
-                } else if !working && checks.get(pr).is_some_and(Ci::announced) {
+                } else if !working && checks.get(pr).is_some_and(Ci::ended) {
                     Heard::Same
                 } else {
                     Heard::Nothing

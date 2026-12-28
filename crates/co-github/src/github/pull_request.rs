@@ -781,19 +781,12 @@ impl Ci {
             )
     }
 
-    /// Whether GitHub announces whatever moves this answer next: every check ended, and none is a commit status, of which
-    /// it sends no event here.
-    pub fn announced(&self) -> bool {
-        let run = |check: &HeadCheck| {
-            matches!(
-                check.stands,
-                CheckStands::Ended {
-                    started: Some(_),
-                    ..
-                }
-            )
+    /// Whether a commit status that is settled is among its checks: no event tells when it changes.
+    pub fn has_status(&self) -> bool {
+        let settled = |check: &HeadCheck| {
+            matches!(check.stands, CheckStands::Ended { started: None, .. })
         };
-        self.ended() && self.checks.iter().all(run)
+        self.checks.iter().any(settled)
     }
 
     /// When this answer changes with no event at GitHub: the head's wait for its first workflow ends.
