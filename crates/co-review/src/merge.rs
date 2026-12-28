@@ -1025,7 +1025,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
-    pub(crate) fn stop_of_lints(
+    fn stop_of_lints(
         &self,
         pr: &PullRequestRef,
         sha: &Sha,
