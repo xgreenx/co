@@ -65,10 +65,6 @@ impl ConflictsTold {
         mirror: &Mirror<'_>,
         aside: &BTreeSet<PullRequestRef>,
     ) -> Result<Meetings, GitHubError> {
-        let open: BTreeSet<PullRequestRef> = self.0.keys().cloned().collect();
-        for request in self.0.values_mut() {
-            request.meets.retain(|ready, _| open.contains(ready));
-        }
         let pairs = self.pairs(repo, aside);
         let heads: Vec<(&Sha, &Sha)> = pairs
             .iter()

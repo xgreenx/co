@@ -147,24 +147,6 @@ fn two_heads_already_tried_are_not_tried_again() {
     assert_eq!(desk.look(), []);
 }
 
-/// Break: keep what was tried with a request that has closed.
-#[test]
-fn a_ready_request_that_opens_again_is_told_again() {
-    let mut desk = Desk::ahead();
-    let open = desk.commits(10, "origin/main", "the ready one\ntwo\n");
-    desk.links_as(OTHER.0, 10, open.clone());
-    assert_eq!(desk.look(), [ahead()]);
-    let closed = Head {
-        state: PrState::Closed,
-        ..open.clone()
-    };
-    for (head, heard) in [(closed, vec![]), (open, vec![ahead()])] {
-        desk.stands(pull(10).to_string(), head);
-        desk.news.hear(&event(Kind::PullRequest, Some(10), None));
-        assert_eq!(desk.look(), heard);
-    }
-}
-
 /// Break: tell where the settings do not say so, or advise a branch on top of the ready one where its commits land anew, or none where
 /// they land as they are.
 #[test]
