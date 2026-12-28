@@ -32,6 +32,7 @@ use crate::{
     },
     workspaces::{
         NoWorkspace,
+        Root,
         Workspaces,
     },
 };
@@ -392,11 +393,7 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
-        let Workspaces {
-            folders,
-            locked,
-            linked,
-        } = Workspaces::of(self.clone, commit, runner)?;
+        let Workspaces { each, linked } = Workspaces::of(self.clone, commit, runner)?;
         let began = Instant::now();
         let files = Files {
             clone: self.clone,
@@ -418,7 +415,7 @@ impl Build<'_> {
                 ..Compiled::default()
             },
         };
-        for folder in folders {
+        for Root { folder, locked } in each {
             if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
             {
@@ -494,8 +491,8 @@ impl Build<'_> {
         )?)
     }
 
-    /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`,
-    /// it is not `locked`: cargo then writes one to our checkout alone.
+    /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`
+    /// of it, it is not `locked`: cargo then writes one to our checkout alone.
     fn compile(
         &self,
         folder: &str,

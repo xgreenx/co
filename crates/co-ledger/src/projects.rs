@@ -100,7 +100,18 @@ co_core::checked_text!(
 impl Projects {
     /// The projects in `build`, whose globs are held in lowercase, as [`Repo`] holds a repository.
     pub fn of(build: &Build) -> Result<Projects, ConfigError> {
-        let file: BTreeMap<ProjectName, Written> = build.read(FILE)?;
+        Projects::written(build.read(FILE)?)
+    }
+
+    /// The same; none for a company without the file.
+    pub fn if_there(build: &Build) -> Result<Option<Projects>, ConfigError> {
+        build
+            .read_if_there(FILE)?
+            .map(Projects::written)
+            .transpose()
+    }
+
+    fn written(file: BTreeMap<ProjectName, Written>) -> Result<Projects, ConfigError> {
         let held = file.into_iter().map(|(name, written)| {
             let (globs, earlier) = match written {
                 Written::Repositories(globs) => (globs, None),
