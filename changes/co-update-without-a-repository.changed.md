@@ -1,2 +1,0 @@
-- **`co update` works in a company without a repository on GitHub:** it reads the settings of the main checkout's own `main`.
-- **A cut loses no longer that the task store has a repository of its own:** the note that says so is laid again where it is missing.

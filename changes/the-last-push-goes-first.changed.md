@@ -1,1 +1,0 @@
-- **Indexes that are due together are built by the last push:** the request that was pushed to last goes first, and so does the main branch of its repository. Before, the order went by the name of the repository. Whoever waits already keeps their place.
