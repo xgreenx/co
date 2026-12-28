@@ -406,7 +406,7 @@ impl Changed for Task {
             .iter()
             .rev()
             .filter(move |event| thing.changed(&event.body));
-        changed.map(|event| (event, Thing::word(&event.body)))
+        changed.map(|event| (&**event, Thing::word(&event.body)))
     }
 
     fn since(&self, word: WordId, event: &Event, by: Option<WordId>) -> NotChanged {

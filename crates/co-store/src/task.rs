@@ -531,8 +531,8 @@ pub struct Task {
     pub chatted: Option<Chatted>,
     /// The security auditor who kept it back since it was released last.
     pub kept_by: Option<String>,
-    /// Every event, in order.
-    pub events: Vec<Event>,
+    /// Every event, in order, shared with the task as it stood before a later write.
+    pub events: Vec<Arc<Event>>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: IndexMap<Subject, Vec<usize>>,
     /// The PRs that are for each plan row, by its id: `requests` from the other side.
@@ -570,7 +570,7 @@ impl Shows for Task {
 impl Task {
     /// Whether the log tells how `attempt` of `run` ended.
     pub fn ran(&self, run: &RunRef, attempt: u64) -> bool {
-        let tells = |event: &Event| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
+        let tells = |event: &Arc<Event>| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
         self.events.iter().any(tells)
     }
 
@@ -583,14 +583,12 @@ impl Task {
     }
 
     /// The task `events` write, the first of them its creation.
-    pub fn fold(id: &str, events: Vec<Event>) -> Result<Task, TaskError> {
-        let Some(Event {
-            body: Body::Created(_),
-            ..
-        }) = events.first()
-        else {
+    pub fn fold(id: &str, events: Vec<impl Into<Arc<Event>>>) -> Result<Task, TaskError> {
+        let events: Vec<Arc<Event>> = events.into_iter().map(Into::into).collect();
+        let created = events.first().map(|event| &event.body);
+        if !matches!(created, Some(Body::Created(_))) {
             return Err(TaskError::Uncreated);
-        };
+        }
         let mut task = Task {
             id: id.to_owned(),
             events: Vec::with_capacity(events.len()),
@@ -603,9 +601,13 @@ impl Task {
         Ok(task)
     }
 
-    pub(crate) fn apply(&mut self, mut event: Event) -> Result<(), StepError> {
-        // Most verdicts of a task name the groups of the one before: they hold them together.
-        if let Body::Verdict(verdict) = &mut event.body
+    pub(crate) fn apply(&mut self, mut event: Arc<Event>) -> Result<(), StepError> {
+        // Most verdicts of a task name the groups of the one before: they hold them together. An event that another
+        // task holds too was given them there.
+        if let Some(Event {
+            body: Body::Verdict(verdict),
+            ..
+        }) = Arc::get_mut(&mut event)
             && let Some(before) = self.verdicts().next_back()
             && before.body.required == verdict.required
         {
@@ -802,7 +804,7 @@ impl Task {
                     .filter(|&at| {
                         self.events
                             .get(at)
-                            .and_then(Entry::of)
+                            .and_then(|event| Entry::of(event))
                             .is_some_and(|entry| {
                                 entry.verdict().is_some()
                                     && entry.sha() == Some(&counts.sha)
@@ -1111,7 +1113,7 @@ impl Task {
         row: &str,
     ) -> impl DoubleEndedIterator<Item = (usize, &'t Event)> + use<'t> {
         let places = self.row_events.get(row).into_iter().flatten();
-        places.filter_map(|&at| Some((at, self.events.get(at)?)))
+        places.filter_map(|&at| Some((at, &**self.events.get(at)?)))
     }
 
     /// The step it is at; a task with no step yet is at its intake.
@@ -1590,9 +1592,8 @@ impl Task {
 
     /// The notes to the owner, the oldest first.
     pub fn notes(&self) -> impl Iterator<Item = Note<'_>> {
-        self.told
-            .iter()
-            .filter_map(|&line| match self.events.get(line) {
+        self.told.iter().filter_map(|&line| {
+            match self.events.get(line).map(Arc::as_ref) {
                 Some(Event {
                     at,
                     session,
@@ -1604,7 +1605,8 @@ impl Task {
                     told,
                 }),
                 _ => None,
-            })
+            }
+        })
     }
 
     /// The newest note by a member who took `row` that answers why it took longer than its time; another member's answer
