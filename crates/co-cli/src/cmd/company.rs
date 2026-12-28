@@ -561,8 +561,7 @@ impl Post<'_, '_> {
     }
 
     /// Tells `member` `first` and the free rows it can take now, or with none the merged pull requests to read, which
-    /// wakes it; the writer reads it as a line of this
-    /// command's output.
+    /// wakes it; one put to rest hears `first` alone. The writer reads it as a line of this command's output.
     fn tell_free(
         &mut self,
         co: &Company<'_>,
@@ -573,6 +572,12 @@ impl Post<'_, '_> {
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
+        if roster.rest_of(&standing.name).is_some() {
+            return match member == co.session.id {
+                true => self.out.print(format_args!("{first}\n")),
+                false => self.tell(member, first, Kind::Notice),
+            };
+        }
         let free = co.free_rows(standing)?;
         let mut text = format!("{first} {free}");
         if free.0.is_empty() {
