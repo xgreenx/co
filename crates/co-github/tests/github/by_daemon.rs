@@ -248,6 +248,7 @@ fn full() -> FakeGitHub {
                 squash: true,
             },
             by_itself: false,
+            landed: None,
         },
     );
     github.activities.insert(

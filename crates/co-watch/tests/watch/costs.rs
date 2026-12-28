@@ -362,6 +362,7 @@ impl Tells for FakeGitHub {
             stacked_on: None,
             into_default: true,
             by_itself: false,
+            landed: None,
             methods: ALL_METHODS,
         };
         self.merge_state.insert(url.to_owned(), merge);

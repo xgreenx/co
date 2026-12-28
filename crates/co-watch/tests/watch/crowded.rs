@@ -2501,6 +2501,7 @@ fn merges(status: MergeStatus) -> MergeState {
         stacked_on: None,
         into_default: true,
         by_itself: false,
+        landed: None,
         methods: ALL_METHODS,
     }
 }

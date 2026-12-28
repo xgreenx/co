@@ -1,6 +1,9 @@
 //! `co pr state`: where a pull request stands.
 
-use std::process::ExitCode;
+use std::{
+    path::Path,
+    process::ExitCode,
+};
 
 use clap::Args;
 use co_core::{
@@ -12,6 +15,7 @@ use co_core::{
 };
 use co_github::{
     Ancestry as _,
+    GitHub as _,
     Holds,
 };
 use co_messages::queue::QueueCheck;
@@ -39,20 +43,29 @@ use crate::{
     },
 };
 
-/// Where a PR stands, in one short block: state, head, base, whether it merges now, checks, each reviewer's last
-/// verdict and the head it judged, and what people of the repo wrote since the last push.
+/// Where a PR stands, in one short block: draft or ready, title, head, branch, base, its merge or whether it merges now,
+/// checks that failed or run by name, each reviewer's last verdict and the head it judged, and what people of the repo
+/// wrote since the last push.
 #[derive(Debug, Args)]
 pub struct StateArgs {
-    /// https://github.com/<owner>/<repo>/pull/<n>
-    url: PullRequestRef,
+    /// https://github.com/<owner>/<repo>/pull/<n>, each with a block of its own; without one, the pull request of this
+    /// folder's branch
+    #[arg(value_name = "URL")]
+    urls: Vec<PullRequestRef>,
 }
 
 impl StateArgs {
     /// The request at the head that `here` pushed after the one `told`; none where that one is its newest.
-    fn just_pushed(&self, here: &Checkout, told: Option<&Head>) -> Option<JustPushed> {
+    fn just_pushed(
+        pr: &PullRequestRef,
+        here: &Checkout,
+        told: Option<&Head>,
+    ) -> Option<JustPushed> {
         let head = Self::pushed_after(here, told?)?;
-        let pr = self.url.clone();
-        Some(JustPushed { pr, head })
+        Some(JustPushed {
+            pr: pr.clone(),
+            head,
+        })
     }
 
     /// The commit that `here` pushed to `told`'s branch after `told`; none where it pushed none. It asks no remote.
@@ -89,7 +102,30 @@ impl Command for StateArgs {
         ctx: &mut Context<'_>,
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let url = &self.url;
+        let named = match self.urls.as_slice() {
+            [] => {
+                let github = ctx.company.github()?;
+                vec![github.pull_request(None, None, Path::new("."))?.reference]
+            }
+            urls => urls.to_vec(),
+        };
+        // One that cannot be told keeps no other from its block.
+        let mut refused = Ok(ExitCode::SUCCESS);
+        for (at, url) in named.iter().enumerate() {
+            if at > 0 {
+                ctx.out.print("\n")?;
+            }
+            if let Err(why) = Self::print(ctx, url) {
+                refused = refused.and(Err(why));
+            }
+        }
+        refused
+    }
+}
+
+impl StateArgs {
+    /// Prints where `url` stands.
+    fn print(ctx: &mut Context<'_>, url: &PullRequestRef) -> Result<(), Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         // Without the daemon, or where it does not keep all of it, GitHub tells.
@@ -98,7 +134,7 @@ impl Command for StateArgs {
             .and_then(|daemon| Ok(ask::<StateRoute>(daemon, url, ANSWER)?));
         let here = Checkout::at(".");
         match kept {
-            Ok(Some(kept)) => match self.just_pushed(&here, kept.head.as_ref()) {
+            Ok(Some(kept)) => match Self::just_pushed(url, &here, kept.head.as_ref()) {
                 Some(newer) => ctx.out.print(newer)?,
                 None => ctx.out.print(kept)?,
             },
@@ -116,7 +152,7 @@ impl Command for StateArgs {
                         let open = state.standing.merge.state == PrState::Open;
                         let told = open.then(|| Head::from(&state.standing.ci));
                         // GitHub too tells of the head before for some seconds.
-                        match self.just_pushed(&here, told.as_ref()) {
+                        match Self::just_pushed(url, &here, told.as_ref()) {
                             Some(newer) => ctx.out.print(newer)?,
                             None => ctx.out.print(state)?,
                         }
@@ -134,6 +170,6 @@ impl Command for StateArgs {
         for seat in seats.unwrap_or_default() {
             ctx.out.print(format_args!("{seat}\n"))?;
         }
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 }

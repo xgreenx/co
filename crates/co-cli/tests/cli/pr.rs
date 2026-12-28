@@ -1113,6 +1113,32 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     assert!(!printed(None).1, "GitHub is asked");
 }
 
+/// Several links have a block each, and none stands for the request of the folder's branch. Breaks: ask of the first alone;
+/// or end at the one that is not told.
+#[test]
+fn a_state_tells_of_each_link_and_without_one_of_the_branch_s_own() {
+    let case = Case::alone();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let home = case.home.path();
+    let stands =
+        |args: &[&str]| case.co("developer", &[&["pr", "state"], args].concat(), home);
+
+    let both = stands(&[SHOP, NEW]);
+    let blocks: Vec<&str> = both
+        .out
+        .split("\n\n")
+        .filter_map(|block| block.lines().next())
+        .collect();
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    assert_eq!(blocks, [format!("{SHOP}: open"), format!("{NEW}: open")]);
+
+    assert_eq!(
+        stands(&[]).code,
+        Some(1),
+        "no request of this folder's branch"
+    );
+}
+
 /// What the settings check finds at a request's merge stands in its state; nothing does where the daemon tells none.
 /// Break: leave it out.
 #[test]
@@ -1194,7 +1220,7 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         "{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: "
     );
     let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
-    let asked = format!("{NEW}: open\nhead: {after} into main\n");
+    let asked = format!("{NEW}: open\ntitle: One\nhead: {after}, {BRANCH} into main\n");
     for (keeps, told) in [(true, kept), (false, asked)] {
         let pushed = printed(&before, &after, keeps);
         assert!(pushed.starts_with(&new), "{pushed}");

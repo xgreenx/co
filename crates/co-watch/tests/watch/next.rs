@@ -383,6 +383,7 @@ fn github(ci: Ci) -> FakeGitHub {
         stacked_on: None,
         into_default: true,
         by_itself: false,
+        landed: None,
         methods: ALL_METHODS,
     };
     FakeGitHub {
@@ -1394,6 +1395,7 @@ fn a_merged_pr_drops() {
                 stacked_on: None,
                 into_default: true,
                 by_itself: false,
+                landed: None,
                 methods: ALL_METHODS,
             },
         )]
