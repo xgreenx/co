@@ -2,7 +2,7 @@ name: Release
 
 # Builds `co` for macOS on Apple's chips from every commit pushed to main, beside its tests, and puts it into a release
 # once `ci` passed: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state
-# of main, marked as a pre-release.
+# of main, marked as a pre-release. A version waits for the stranger's way too, which `scripts/stranger` goes.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -273,6 +273,8 @@ jobs:
     timeout-minutes: 45
     outputs: &outputs
       machine: ${{ steps.machine.outputs.came }}
+      # How the stranger's way ended, `success` or `failure`; empty or `skipped` where it was not begun.
+      stranger: ${{ steps.stranger.outcome }}
       # Set once every step passed.
       sha256: ${{ steps.passed.outputs.sha256 }}
     env: &env
@@ -365,6 +367,24 @@ jobs:
           # A second attempt of a run replaces the first one's.
           overwrite: true
 
+      # From the program alone and an empty folder to a merged change, without a network and without `gh`. A version that
+      # fails is not published. A state of main is, and the job `stranger` ends red.
+      - name: Go a stranger's way with it
+        id: stranger
+        # So that the job's own limit never ends it: a state of main would then not be published.
+        timeout-minutes: 10
+        continue-on-error: ${{ needs.number.outputs.version == 'no' }}
+        run: |
+          # The way needs git 2.42 or newer, which Apple ships with Xcode 26.
+          xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          if [ ! -d "$xcode" ]; then
+            echo "::error::this machine has no Xcode 26, so its git is too old for the stranger's way"
+            exit 1
+          fi
+          sudo -n xcode-select -s "$xcode"
+          /usr/bin/git --version
+          python3 -I scripts/stranger/prove.py "$RUNNER_TEMP/release/$PROGRAM"
+
       - name: Say that every step passed
         id: passed
         run: echo "sha256=$(cut -d' ' -f1 "$RUNNER_TEMP/release/$PROGRAM.sha256")" >> "$GITHUB_OUTPUT"
@@ -409,6 +429,28 @@ jobs:
     outputs: *outputs
     env: *env
     steps: *steps
+
+  # It fails where a program did not go the stranger's way to its end, and passes else, in a run that built none too. A run is
+  # red after each try without a machine as well, so who watches main goes by this job.
+  stranger:
+    name: A stranger's way
+    needs: [build, build-second, build-third]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      ENDED: ${{ join(needs.*.outputs.stranger, ' ') }}
+    steps:
+      - name: Look how it ended
+        run: |
+          case "$ENDED" in
+            *failure* | *cancelled*)
+              echo "::error::the program did not go from an empty folder to a merged change: the log of its build says why"
+              exit 1
+              ;;
+          esac
+          echo "it ended with: ${ENDED:-no program}"
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
