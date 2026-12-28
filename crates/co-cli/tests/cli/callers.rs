@@ -69,6 +69,7 @@ use co_watch::pointed::{
     Pointed,
     Pointing,
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::{
