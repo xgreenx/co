@@ -104,7 +104,7 @@ impl Case {
             commit,
             &format!(
                 r#","contracts":{{"read":["End.sol"],"places":[]}},"guards":[{{"folder":"","file":"End.sol",
-                    "line":2,"within":"End.end","words":"{words}","off":{{"Statement":4}}}}]"#
+                    "line":2,"within":"End.end","words":"{words}","decides":"","off":{{"Statement":4}}}}]"#
             ),
         );
     }
