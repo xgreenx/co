@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     env,
+    fmt,
     io,
     path::Path,
     process::ExitCode,
@@ -23,7 +24,10 @@ use co_core::{
     Sha,
     System,
     UnreadFiles,
-    daemon::ask,
+    daemon::{
+        Route,
+        ask,
+    },
 };
 use co_github::{
     GitHub,
@@ -51,6 +55,7 @@ use co_watch::{
     },
     turns::{
         Head,
+        MergeTurnRoute,
         TurnRoute,
         Wait,
     },
@@ -65,10 +70,26 @@ use crate::{
     Company,
     Context,
     QueueCheck,
+    cmd::msg::ANSWER,
 };
 
 /// How long the daemon may take: it may have to fetch the repository first.
 const JUDGED: Duration = Duration::from_secs(60);
+
+/// When the build comes that a head waits for, as the daemon tells it; none where it waits for no build.
+pub(crate) struct BuildTurn(Result<Option<Wait>, Refusal>);
+
+impl fmt::Display for BuildTurn {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Ok(Some(wait)) => wait.fmt(f),
+            Ok(None) => f.write_str(
+                "its build has just ended, or the daemon has not read this commit yet",
+            ),
+            Err(why) => write!(f, "how long its build takes is not known: {why}"),
+        }
+    }
+}
 
 /// What a change says without the lint of its guards, which no merge or approve waits for.
 trait WithoutGuards {
@@ -165,14 +186,29 @@ impl Company<'_> {
         Ok(self.linted_at(&change)?.unread_by_tool(&self.lint_rules()?))
     }
 
-    /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from
-    /// now on; none where it waits for no build.
-    pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
+    /// When the build of the index of `pr`'s head comes, for its author: before what nobody waits for from now on.
+    pub(crate) fn turn(&self, pr: &PullRequest) -> BuildTurn {
         let head = Head {
             pr: pr.reference.clone(),
             sha: pr.head_sha.clone(),
         };
-        Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)
+        self.turn_by::<TurnRoute>(&head, JUDGED)
+    }
+
+    /// When the build of the index of `head` comes, which a merge by hand waits for: before all others from now on.
+    pub(crate) fn merge_turn(&self, head: &Head) -> BuildTurn {
+        self.turn_by::<MergeTurnRoute>(head, ANSWER)
+    }
+
+    fn turn_by<R: Route<Ask = Head, Answer = Option<Wait>>>(
+        &self,
+        head: &Head,
+        deadline: Duration,
+    ) -> BuildTurn {
+        BuildTurn(
+            self.daemon()
+                .and_then(|daemon| Ok(ask::<R>(daemon, head, deadline)?)),
+        )
     }
 
     /// What each lint does here.

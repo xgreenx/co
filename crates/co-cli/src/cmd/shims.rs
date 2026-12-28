@@ -621,13 +621,7 @@ impl RealGh<'_> {
                 }
                 if let Some(Gap::NotYet(why)) = &stop {
                     // From this ask on, its build goes before those that nobody asked for.
-                    let wait = match self.company.turn(&own) {
-                        Ok(Some(wait)) => wait.to_string(),
-                        Ok(None) => "its build has just ended, or the daemon has not read this commit yet".to_owned(),
-                        Err(why) => {
-                            format!("how long its build takes is not known: {why}")
-                        }
-                    };
+                    let wait = self.company.turn(&own);
                     unbuilt =
                         Some(format!("{} stays a draft: {why}; {wait}", own.reference));
                 }
