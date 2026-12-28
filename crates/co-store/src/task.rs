@@ -1326,6 +1326,17 @@ impl Task {
         self.request(pr).map_or(&[], |request| request.rows_of(of))
     }
 
+    /// Whether `pr` holds work and nothing names the row it is for, so that it may be for any of its author's. A design is
+    /// none: no row's work is in it.
+    pub fn names_no_row(&self, pr: &impl NamesChange) -> bool {
+        match self.request(pr).map(LinkedRequest::kind) {
+            Some(RequestKind::Design) => false,
+            Some(RequestKind::Work { .. }) | None => {
+                self.rows_of(pr, Of::Work).is_empty()
+            }
+        }
+    }
+
     /// Whether `pr` is a design.
     pub fn is_design(&self, pr: &impl NamesChange) -> bool {
         self.request(pr).is_some_and(LinkedRequest::is_design)

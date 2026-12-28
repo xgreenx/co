@@ -1,5 +1,9 @@
 //! The rows their member works on no more: which come free again, which stay, who hears of one and what its log keeps.
 
+use co_core::{
+    PrTagged,
+    ScopePlaces,
+};
 use std::{
     cell::Cell,
     fs,
@@ -658,6 +662,29 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     for (what, case) in cases {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
+    }
+}
+
+/// Break: take a design that names no row for work on the row.
+#[test]
+fn a_design_without_a_row_is_no_sign_of_work() {
+    for design in [false, true] {
+        let case = Case::new();
+        let request = pull("https://github.com/acme/company/pull/12");
+        case.log(PrLinked {
+            url: request.clone().into(),
+            author: String::new(),
+        });
+        let seat = PrTagged {
+            url: request.into(),
+            importance: "design:architect".to_owned(),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        if design {
+            case.log(seat);
+        }
+        assert_eq!(case.told().is_empty(), !design, "design: {design}");
     }
 }
 

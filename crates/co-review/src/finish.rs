@@ -1,10 +1,6 @@
 //! `co finish`: a member ends a plan row with what it leaves, or its lead gives the row up.
 
-use co_store::task::{
-    LinkedRequest,
-    Of,
-    RequestKind,
-};
+use co_store::task::Of;
 use std::{
     collections::BTreeSet,
     convert::Infallible,
@@ -347,16 +343,11 @@ pub(crate) struct Requests<'t> {
 impl<'t> Requests<'t> {
     /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
     fn own(&self, pr: &impl NamesChange) -> Option<bool> {
-        match self.task.request(pr).map(LinkedRequest::kind) {
-            Some(RequestKind::Design) => Some(false),
-            Some(RequestKind::Work { .. }) | None => {
-                match self.task.rows_of(pr, Of::Work) {
-                    [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => {
-                        None
-                    }
-                    rows => Some(rows.iter().any(|row| row == self.row.id())),
-                }
-            }
+        let owners = self.task.prs.get(pr).is_some_and(|by| by == self.owner);
+        let rows = self.task.rows_of(pr, Of::Work);
+        match owners && self.task.names_no_row(pr) {
+            true => None,
+            false => Some(rows.iter().any(|row| row == self.row.id())),
         }
     }
 

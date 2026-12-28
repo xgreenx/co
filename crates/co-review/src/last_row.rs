@@ -224,7 +224,7 @@ impl OpenTask<'_> {
             requests: linked.len(),
             rowless: linked
                 .iter()
-                .filter(|pr| self.task.rows_of(**pr, Of::Any).is_empty())
+                .filter(|pr| self.task.names_no_row(**pr))
                 .count(),
         })
     }

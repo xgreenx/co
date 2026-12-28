@@ -103,7 +103,7 @@ pub(crate) struct OwnRows {
     pub(crate) rows: Vec<OwnRow>,
     /// How many of its pull requests are open.
     pub(crate) requests: usize,
-    /// How many of those name no row.
+    /// How many of those hold work and name no row.
     pub(crate) rowless: usize,
 }
 
