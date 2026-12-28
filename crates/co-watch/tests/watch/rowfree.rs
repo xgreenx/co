@@ -46,6 +46,7 @@ use co_fixtures::{
     AnySystem,
     Program as _,
     github::Repo as _,
+    logs::Warnings,
     store::{
         Clones,
         git,
@@ -449,7 +450,9 @@ impl Case {
             runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
-        let passed = self.desk.duties.turn(&mut duty);
+        let (passed, warned) = Warnings::during(|| self.desk.duties.turn(&mut duty));
+        // A row that does not read is asked nothing: a test that waited for a question shows why.
+        print!("{warned}");
         let Passed::Told(ids) = passed else {
             panic!("the pass did not run: {passed:?}")
         };
