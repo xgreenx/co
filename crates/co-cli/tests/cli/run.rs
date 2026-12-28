@@ -2681,17 +2681,13 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
 
     // A trial is held against the commit of the folder.
     let commit = clone.commit_all("one is three");
-    let keeps = |own: &str| {
-        let own = Index::read(own.as_bytes()).expect("an index");
-        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
-    };
     // A commit that has a list is told by that too: here the test of `one` is none any more.
     let of_commit = TWO_TESTS.replace("COMMIT", &commit);
     let of_one = r#""test":"engine::engine","for_tests":true,"uses":[0]"#;
-    keeps(&of_commit.replace(of_one, r#""test":null,"for_tests":true,"uses":[0]"#));
+    case.keeps(&of_commit.replace(of_one, r#""test":null,"for_tests":true,"uses":[0]"#));
     let said = case.passes("ada", &every);
     assert!(said.contains("can affect none of the 1 tests"), "{said}");
-    keeps(&of_commit);
+    case.keeps(&of_commit);
     let trial = [
         "add",
         "--trial",
@@ -2733,7 +2729,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         "{said}"
     );
     let idle = own.replace(r#""uses":[1]"#, r#""uses":[]"#);
-    keeps(&idle);
+    case.keeps(&idle);
     let beside = lib.replace("    1", "    3").replace("    2", "    4");
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
