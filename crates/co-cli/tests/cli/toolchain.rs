@@ -5,6 +5,7 @@ use std::{
     error::Error,
     ffi::OsStr,
     fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -110,7 +111,7 @@ impl Server {
     fn lies(&self, within: &str) -> Result<Vec<String>, Box<dyn Error>> {
         let mut names = fs::read_dir(self.world.path().join("toolchains").join(within))?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-            .collect::<Result<Vec<_>, std::io::Error>>()?;
+            .collect::<Result<Vec<_>, io::Error>>()?;
         names.sort();
         Ok(names)
     }
