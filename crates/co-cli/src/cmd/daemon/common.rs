@@ -3,7 +3,6 @@
 use std::sync::{
     Arc,
     Mutex,
-    OnceLock,
 };
 
 use co_core::{
@@ -19,6 +18,7 @@ use co_core::{
         REPOSITORY,
     },
 };
+use co_disk::RunLog;
 use co_github::{
     Gh,
     KeptCarry,
@@ -45,7 +45,10 @@ use co_messages::{
     word::Words,
 };
 use co_page::{
-    disk::DiskLooks,
+    disk::{
+        DiskLooker,
+        DiskLooks,
+    },
     seen::Seen,
     written::Written,
 };
@@ -112,6 +115,7 @@ use super::{
     now::Now,
     pressing::LiveLines,
     readies::Readies,
+    removable::LockedPaths,
 };
 use crate::{
     cmd::update::fetch::Release,
@@ -125,8 +129,9 @@ pub struct Common<'d> {
     pub daemon: &'d Daemon,
     /// The messages.
     pub room: Arc<Room>,
-    /// The machine's disk, from its first use on.
-    pub disk: OnceLock<DiskLooks>,
+    /// The machine's disk: one for the page's look, for the press that deletes and for a run without a press, so that no
+    /// two of them go on at once.
+    pub disk: DiskLooks,
     /// The store's one fold of the members and their plans.
     pub staff: Arc<KeptStaff>,
     /// What the routes read GitHub through.
@@ -329,6 +334,22 @@ impl<'d> Common<'d> {
                 )))
             },
         );
+        let desk = docker.map(DockerKeep::desk);
+        let disk = DiskLooks::of(DiskLooker {
+            build: daemon.build.clone(),
+            home: daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: clock.clone(),
+            room: Arc::clone(&room),
+            store: Arc::clone(daemon.store.reading()),
+            log: daemon.home.state_dir(&daemon.id).join(RunLog::FILE),
+            screens: screens.clone(),
+            docker: desk.clone().map(|desk| Arc::new(desk) as _),
+            closes: Arc::new(LockedPaths {
+                build: daemon.build.clone(),
+                home: daemon.home.path().to_owned(),
+            }),
+        });
         Ok(Common {
             waiting: Arc::new(Waiting::of(
                 &BOARD_ACCOUNTS,
@@ -369,7 +390,7 @@ impl<'d> Common<'d> {
             drafts: Arc::new(drafts),
             crowd: Arc::new(crowd),
             row_runs: Arc::new(RowRuns::of(queue)),
-            docker: docker.map(DockerKeep::desk),
+            docker: desk,
             docker_heard: docker.map(DockerKeep::heard),
             room,
             staff,
@@ -379,7 +400,7 @@ impl<'d> Common<'d> {
             hearing: Arc::new(hearing),
             screens,
             begun: Arc::default(),
-            disk: OnceLock::new(),
+            disk,
             daemon,
         })
     }
