@@ -97,6 +97,8 @@ pub struct Affected {
     pub picked: Picked,
     /// How many tests there are.
     pub all: usize,
+    /// Whether a record of what each test ran there is among what tells them.
+    pub recorded: bool,
     /// The tests that the compiler left out where the index was made, by file and name: whether one is affected is not
     /// known.
     pub left_out: Vec<(String, String)>,

@@ -65,6 +65,7 @@ use co_core::{
     SolidityPath as _,
 };
 use std::{
+    cell::Cell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -209,6 +210,7 @@ impl Reader for Contracts<'_> {
             installed: Installed::below(self.home).map_err(failed(self.home))?,
             empty: &empty,
             fence: fence.as_ref(),
+            quoted: Cell::default(),
             runner: files.runner,
         };
         let mut index = Index {
@@ -279,6 +281,8 @@ struct Commit<'c> {
     /// The folder that solc starts in.
     empty: &'c Path,
     fence: Option<&'c Fence>,
+    /// How many bytes of the contracts their guards repeat so far.
+    quoted: Cell<usize>,
     runner: &'c dyn CommandRunner,
 }
 
@@ -320,7 +324,7 @@ impl Commit<'_> {
             }
         };
         let nodes = trees.nodes.iter().map(|(path, tree)| (path.as_str(), tree));
-        let code = Code::of(nodes, &project.own, self.fence)?;
+        let code = Code::of(nodes, &project.own, (self.fence, &self.quoted))?;
         let laid = Laid::of(&project, &code, &self.tests);
         let before = index.items.len();
         if let Err(why) = laid.add_to(index) {

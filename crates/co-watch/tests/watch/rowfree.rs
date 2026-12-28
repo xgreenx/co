@@ -70,6 +70,7 @@ use co_messages::{
     question::About,
 };
 use co_run::{
+    Adder,
     End,
     Entry,
     Lane,
@@ -368,6 +369,7 @@ impl Case {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();

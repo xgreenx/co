@@ -228,7 +228,7 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     let head = clone.commit_all("a number");
     let some = world.co(&["tests"])?;
     let expected = format!(
-        "1 of 2 tests, {} against {base}.\nstation::main it_runs\n{left_out}",
+        "1 of 2 tests, {} against {base}.\nWhat each test runs is not recorded there: these are all that its code can reach.\nstation::main it_runs\n{left_out}",
         &head[..7]
     );
     assert_eq!(some.stdout, expected, "{some}");
