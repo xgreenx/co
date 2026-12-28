@@ -52,6 +52,7 @@ use co_messages::{
         RunOrderRoute,
     },
 };
+use co_run::Runs;
 use co_store::{
     log::LogRow as _,
     roster::{
@@ -434,6 +435,9 @@ fn a_run_is_added_runs_by_itself_and_stays_listed_with_its_end() {
     );
     case.ended(1);
     assert_eq!(case.journal(), "cargo test -p engine a_name\n");
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let run = runs.one(1).expect("the run").entry;
+    assert_eq!(run.what.branch.as_deref(), Some("main"));
     assert_eq!(case.passes("ada", &["list"]), "the queue is empty\n");
     let listed = case.passes("ada", &["list", "--all"]);
     assert!(listed.starts_with("1 passed"), "{listed}");
