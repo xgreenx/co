@@ -569,3 +569,18 @@ mod numbers {
         assert_eq!((read[0].id, read[0].attempt), (5, 2));
     }
 }
+
+/// GitHub's ci.yml runs with status=in_progress and per_page=1, keeping only the fields read by Gh.
+#[test]
+fn a_live_run_has_no_conclusion() {
+    let script = ScriptedGh::new(&[Answer::ok(include_str!("in_progress.json"))]);
+    let runs = script
+        .gh()
+        .runs(&repo("xgreenx/co"), "ci.yml", "pull_request", None)
+        .expect("the workflow runs");
+    let [run] = runs.as_slice() else {
+        panic!("expected the one recorded run");
+    };
+    assert_eq!(run.id, 52_397_343_991);
+    assert_eq!(run.conclusion, None);
+}

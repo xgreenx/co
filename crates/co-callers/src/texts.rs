@@ -261,7 +261,29 @@ impl Files<'_> {
         Ok(texts)
     }
 
-    /// The same where they take no more than `most` bytes; else none.
+    /// The text of each of `files` that `ids`, all that the commit lists, names. One whose content the clone lacks is an
+    /// error: git tells it apart from a file that is not there by no word.
+    pub(crate) fn listed_texts<'f>(
+        &self,
+        ids: &Ids,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<Texts, RunError> {
+        let files = Files::askable(files);
+        let texts = self.texts(files.iter().copied())?;
+        // `<mode> blob <id>`: a submodule's content lies in no clone.
+        let is_file =
+            |file: &str| ids.0.get(file).is_some_and(|of| of.contains(" blob "));
+        let lacks = |file: &&&str| is_file(file) && !texts.contains_key(**file);
+        match files.iter().find(lacks) {
+            Some(file) => Err(RunError::Lacks {
+                file: (*file).to_owned(),
+                commit: self.commit.clone(),
+            }),
+            None => Ok(texts),
+        }
+    }
+
+    /// The same as [`Files::texts`] where they take no more than `most` bytes; else none.
     pub(crate) fn texts_within<'f>(
         &self,
         files: impl IntoIterator<Item = &'f str>,

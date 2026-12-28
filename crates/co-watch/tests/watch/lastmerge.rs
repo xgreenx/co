@@ -816,11 +816,12 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
 }
 
 /// Breaks: give a look before the program holds the merge; give it to the builder, to a role that takes none, or to a
-/// developer while a helper is at rest; tell more than the one who has it, or tell them at each pass.
+/// developer while a helper is at rest; leave a part out of the command that ends it; tell more than the one who has it, or tell them at each pass.
 #[test]
 fn a_ripe_look_is_given_to_one_who_helps_and_never_to_its_builder() {
     let url = &program();
     let mut case = Case::new();
+    case.plan(&TAKEN.replace("the page", "the page opens. It prints."));
     case.links(url);
     case.settles(url, PrState::Merged);
     case.steps(&["Write the page", "live: the page is seen"], 1);
@@ -849,7 +850,10 @@ fn a_ripe_look_is_given_to_one_who_helps_and_never_to_its_builder() {
         text.contains("  What to see: live: the page is seen\n"),
         "{text}"
     );
-    assert!(text.contains("co look works T-0001 Menu"), "{text}");
+    assert!(text.contains("\n2. It prints.\n"), "{text}");
+    let whole = "`bin/co look works T-0001 Menu \"<what, where, what it showed>\" --seen \"1=<what it showed>\" \
+                 --seen \"2=<what it showed>\"` ends the look.";
+    assert!(text.contains(whole), "{text}");
     assert_eq!(case.told(), []);
 }
 
@@ -1386,5 +1390,6 @@ fn the_look_at_a_done_row_that_nobody_holds_is_given() {
     let told = case.told();
     assert_eq!(case.looker("Menu").as_deref(), Some("dev-3"));
     let told = [told, case.told()].concat();
-    assert!(told[0].1.contains("Say of each of its 2 parts"), "{told:?}");
+    let parts = "1. the page.\n2. It lists both.\n";
+    assert!(told[0].1.contains(parts), "{told:?}");
 }

@@ -227,11 +227,22 @@ impl<D: Disk> DiskClean<D> {
             Some(free) => format!("{} are free now.", Bytes(free)),
             None => "The run was cut off before its end.".to_owned(),
         };
-        format!(
-            "**co freed {} of the disk by itself, which had {} left:** {}. {end}",
-            Bytes(bytes),
-            Bytes(ran.free_before),
-            DiskClean::<D>::kinds(&ran.went)
-        )
+        let mut text = if ran.went.is_empty() {
+            format!("**co freed nothing by itself.** {end}")
+        } else {
+            format!(
+                "**co freed {} of the disk by itself, which had {} left:** {}. {end}",
+                Bytes(bytes),
+                Bytes(ran.free_before),
+                DiskClean::<D>::kinds(&ran.went)
+            )
+        };
+        if !ran.lost.is_empty() {
+            let paths = ran.lost.iter().map(|path| path.display().to_string());
+            text.push_str(" Missing folders in `keep`: ");
+            text.push_str(&paths.collect::<Vec<_>>().join(", "));
+            text.push('.');
+        }
+        text
     }
 }

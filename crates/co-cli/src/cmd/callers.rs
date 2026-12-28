@@ -71,6 +71,7 @@ use co_core::{
     RunError,
     Sha,
     ShortSha as _,
+    SteadyGit,
     System,
 };
 use co_github::PullRequest;
@@ -397,7 +398,7 @@ impl Here {
 
 impl Ancestry for Here {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        System::default().run(&Run::git(args, GIT).cwd(&self.clone))
+        SteadyGit::default().run(&Run::git(args, GIT).cwd(&self.clone))
     }
 }
 
