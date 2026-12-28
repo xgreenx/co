@@ -523,6 +523,15 @@ impl Desk {
         ))
     }
 
+    /// The same push, as GitHub delivers it to the daemon.
+    fn delivered(repo: &str, branch: &str) -> GitHubEvent {
+        let delivery = "0a1b2c3d-0000-4000-8000-000000000001";
+        GitHubEvent {
+            delivery: Some(delivery.parse().expect("a delivery id")),
+            ..Desk::push(repo, branch)
+        }
+    }
+
     /// What GitHub tells of a push to `branch` of `repo`.
     fn push(repo: &str, branch: &str) -> GitHubEvent {
         GitHubEvent {
@@ -684,15 +693,7 @@ impl Told {
     /// GitHub tells at `minute` that `branch` moved.
     fn push(&self, minute: u64, branch: &str) {
         self.minutes.store(minute, Ordering::Relaxed);
-        let event = GitHubEvent {
-            delivery: Some(
-                "0a1b2c3d-0000-4000-8000-000000000001"
-                    .parse()
-                    .expect("a delivery id"),
-            ),
-            ..Desk::push("o/r", branch)
-        };
-        Hears::hear(&*self.carry, &event);
+        Hears::hear(&*self.carry, &Desk::delivered("o/r", branch));
     }
 
     /// The newest commit that a pass knows which began at `began` and looks at `minute`.
@@ -784,7 +785,7 @@ fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
     let head = Desk::merged(&checkout, 2);
     checkout.run(&["checkout", "--quiet", "trunk"]);
     let carry = desk.carry(|| Duration::ZERO);
-    Hears::hear(&*carry, &Desk::push("o/r", "other"));
+    Hears::hear(&*carry, &Desk::delivered("o/r", "other"));
     let mut duty = CallersIndex {
         carry,
         ..desk.duty_here(&place, vec![Desk::change(&place, &main, &head)])
