@@ -838,6 +838,17 @@ fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the scopes, which no question before the code names, to learn whether a take asks one.
+#[test]
+fn an_offer_and_a_take_read_no_scopes() -> Outcome {
+    let case = Case::of_free_rows()?;
+    case.set("scopes.toml", "no scope")?;
+    assert_eq!(case.offered()?, ["Oven", "Alone"]);
+    let refused = case.takes("Silent", &[])?;
+    assert!(refused.contains("names no feature"), "{refused}");
+    Ok(())
+}
+
 /// Breaks: let a row that leaves its feature open join one that names its own, whose take is then refused; or part the two in
 /// a company that asks nothing about points.
 #[test]

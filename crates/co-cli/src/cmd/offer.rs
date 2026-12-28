@@ -268,7 +268,7 @@ impl Offering for LiveOffers {
 
     fn asks_feature(&self) -> Result<bool, Refusal> {
         let set = self.looks.settings();
-        Ok(self.looks.company(&set).asks_before_code()?)
+        Ok(self.looks.company(&set).asks_before_code())
     }
 }
 
