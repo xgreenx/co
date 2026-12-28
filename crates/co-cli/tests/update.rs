@@ -147,6 +147,7 @@ use co_core::{
     company::{
         PROGRAM_REPOSITORY,
         REPOSITORY,
+        remote,
     },
     daemon::{
         Route,
@@ -164,6 +165,7 @@ use co_fixtures::{
         Repo as _,
         opened,
     },
+    renamed::Renamed,
     settings::settings,
     staff::hired,
     store::GitStore,
@@ -3943,7 +3945,7 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     assert_eq!(ran.told(), [checkout.tree().failed(Step::OffMain)]);
     assert!(
-        ran.err.contains("HEAD is not in origin/main"),
+        ran.err.contains("HEAD is not in refs/remotes/origin/main"),
         "{}",
         ran.err
     );
@@ -3951,6 +3953,25 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// The suite runs this again as a program of such a company, whose checkout has another main of an `origin`. Break: ask
+/// origin's main whether it holds HEAD.
+#[test]
+fn a_company_without_a_remote_serves_what_its_own_main_holds() {
+    if remote() {
+        let alone = Renamed::alone().expect("the company");
+        let test = "a_company_without_a_remote_serves_what_its_own_main_holds";
+        return alone.passes(&[test]).expect("its suite");
+    }
+    let checkout = Checkout::open();
+    fs::write(checkout.root.join("build/rust/lib.rs"), "local").expect("the file");
+    checkout.git(&["commit", "-qam", "local"]);
+
+    let ran = checkout.update(&[]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.serves(), format!("built {}", checkout.tree()));
 }
 
 /// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
@@ -3974,7 +3995,7 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
 
     assert!(
         ran.err
-            .contains("git cannot tell whether HEAD is in origin/main"),
+            .contains("git cannot tell whether HEAD is in refs/remotes/origin/main"),
         "{}",
         ran.err
     );

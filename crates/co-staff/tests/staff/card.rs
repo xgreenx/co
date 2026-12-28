@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs,
     os::unix::fs::symlink,
+    path::PathBuf,
 };
 
 use co_core::{
@@ -11,7 +12,10 @@ use co_core::{
     Build,
     company::OWNER,
 };
-use co_staff::card::Card;
+use co_staff::card::{
+    Card,
+    Pinned,
+};
 use co_store::{
     Template,
     roster::Member,
@@ -67,7 +71,21 @@ impl Company {
 
     /// `member`'s card, in a wake when `in_wake`.
     fn card(&self, member: &Member, in_wake: bool) -> Result<String, Box<dyn Error>> {
-        Ok(Card::of(member, &self.build())?.text(PIN, CO, in_wake))
+        self.pinned(member, None, in_wake)
+    }
+
+    /// The same, with the role card's `file` where the checkout serves it.
+    fn pinned(
+        &self,
+        member: &Member,
+        file: Option<PathBuf>,
+        in_wake: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let pinned = Pinned {
+            pin: PIN.to_owned(),
+            file,
+        };
+        Ok(Card::of(member, &self.build())?.text(&pinned, CO, in_wake))
     }
 }
 
@@ -189,5 +207,20 @@ fn a_card_without_templates_keeps_its_loop() -> Outcome {
         "{card}"
     );
     assert!(card.contains(&format!("`{CO} msg wait`")), "{card}");
+    Ok(())
+}
+
+/// Break: name the command where the checkout serves the role card already.
+#[test]
+fn a_card_names_the_file_of_a_role_card_that_is_served() -> Outcome {
+    let company = Company::open()?;
+    let member = member("dev-1", "developer", "", "claude")?;
+    let file = PathBuf::from("/company/personality/pin.agents/developer.md");
+    let card = company.pinned(&member, Some(file), false)?;
+    assert!(
+        card.contains("1. Read your role card, `/company/personality/pin.agents/developer.md`, in full"),
+        "{card}"
+    );
+    assert!(!card.contains("roles card"), "{card}");
     Ok(())
 }

@@ -6,26 +6,8 @@ use std::{
     fmt,
 };
 
-use co_core::{
-    At,
-    PullRequestRef,
-    Repo,
-};
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
-
 use crate::{
-    github::{
-        GitHub,
-        error::GitHubError,
-        pull_request::{
-            Ci,
-            OpenPull,
-            Outcome,
-        },
-    },
+    github::pull_request::OpenPull,
     mains::MainRow,
 };
 
@@ -51,9 +33,6 @@ impl fmt::Display for FromBranch<'_> {
         write!(f, ", from the branch `{}`", self.0)
     }
 }
-
-/// How long nobody pushed to a draft whose checks passed before it counts as finished.
-const RESTS: SignedDuration = SignedDuration::from_mins(10);
 
 /// From how many changed lines on a pull request takes another in only where no small one can. The time from ready to merged
 /// grows up to about there, to three times that of a small one.
@@ -127,14 +106,13 @@ impl Change<'_> {
         of(self.files).intersection(&of(&other.files)).count()
     }
 
-    /// The one of `others` that it is best joined with: the one that shares the most files, then the most folders, one
-    /// that is ready before a draft, the oldest first.
+    /// The one of `others` that it is best joined with: the one that shares the most files, then the most folders, the
+    /// oldest first.
     pub fn nearest<'o>(&self, others: &[&'o OpenPull]) -> Option<&'o OpenPull> {
         others.iter().copied().max_by_key(|one| {
             (
                 self.shares(one).len(),
                 self.folders(one),
-                !one.draft,
                 Reverse(one.opened),
             )
         })
@@ -142,28 +120,9 @@ impl Change<'_> {
 }
 
 impl OpenPull {
-    /// The open ones of `repo`, as [`GitHub::open_pulls`] tells them. Of a draft whose head shows no red check, the checks
-    /// that test it are read too: a workflow that leaves drafts out passes on one without a test.
-    pub fn of(github: &impl GitHub, repo: &Repo) -> Result<Vec<OpenPull>, GitHubError> {
-        let mut open = github.open_pulls(repo)?;
-        let passed = open.iter().filter(|one| one.draft && one.passed.is_some());
-        let drafts: Vec<PullRequestRef> = passed.map(|one| one.pr.clone()).collect();
-        if drafts.is_empty() {
-            return Ok(open);
-        }
-        let checks = github.checks(&drafts)?.whole()?;
-        for one in open.iter_mut().filter(|one| one.draft) {
-            let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
-            one.passed
-                .take_if(|_| !checks.get(&one.pr).is_some_and(tested));
-        }
-        Ok(open)
-    }
-
-    /// Whether it is ready, or a draft that is finished at `now`: its checks passed and nobody pushed to it for a while.
-    pub fn done(&self, now: Timestamp) -> bool {
-        let rested = At::from(now - RESTS);
-        !self.draft || self.passed.is_some_and(|since| since <= rested)
+    /// Whether it takes one of the places of its repository: a draft has none until it is ready.
+    pub fn takes_place(&self) -> bool {
+        !self.draft && !self.fork
     }
 
     /// Whether it may take another in, by itself: not one of a fork, or one that stands alone.
@@ -191,7 +150,7 @@ impl OpenPull {
 pub struct Few {
     /// The branch they merge into.
     pub base: String,
-    /// How many of them are ready or finished drafts at most.
+    /// How many of them are ready at most.
     pub most: usize,
     /// How many points the rows of one of them have together at most, where several changes go into it.
     pub most_points: u32,

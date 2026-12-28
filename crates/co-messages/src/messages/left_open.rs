@@ -12,6 +12,7 @@ use serde::{
 };
 
 use super::{
+    inbox::Ask,
     mailroom::Mailroom,
     record::MessageId,
 };
@@ -49,6 +50,16 @@ impl fmt::Display for LeftOpen {
 }
 
 impl Mailroom {
+    /// Whether no message needs what `member` knows: it read no ask that it still owes an answer to, parked or not, it
+    /// waits for no answer to an ask of its own, and no answer waits to be read.
+    pub fn at_rest(&self, member: &str) -> bool {
+        let owes = |to: &str, ask: &Ask| to == member && ask.read.is_some();
+        let asks = self.open_asks();
+        let mut asks = asks.iter();
+        !asks.any(|(to, ask)| ask.sent.sender == member || owes(to, ask))
+            && !self.inbox(member).unread().any(|sent| sent.answer)
+    }
+
     /// What `member`, by its session, left open.
     pub fn left_open(&self, member: &str) -> LeftOpen {
         let asks = self.open_asks();
