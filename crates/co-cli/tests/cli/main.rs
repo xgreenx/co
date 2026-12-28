@@ -34,8 +34,6 @@ mod duties;
 mod git;
 mod guardruns;
 mod guards;
-#[cfg(target_os = "macos")]
-mod guests;
 mod heard;
 mod hearing;
 mod held_but;
@@ -88,6 +86,8 @@ mod ring;
 mod roles;
 mod run;
 mod sample_tests;
+#[cfg(target_os = "macos")]
+mod sandbox;
 mod sessions;
 mod settings;
 mod shelf;
