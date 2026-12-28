@@ -517,14 +517,12 @@ impl TurnServed {
         self.waits(&head, by, now).map_err(Refusal::of)
     }
 
-    /// The heads of the open changes whose merge somebody waits for.
+    /// The heads of the changes whose merge somebody waits for.
     pub(crate) fn changes_asked(&self) -> Result<Vec<Head>, StateError> {
         let file = Asks::file(&self.state)?;
         let asks = file.state().0.iter();
         let of_change = asks.filter(|(name, asked)| {
-            name.pull_request().is_none()
-                && asked.by == Asker::Merge
-                && self.is_open(name)
+            name.pull_request().is_none() && asked.by == Asker::Merge
         });
         let heads = of_change.map(|(name, asked)| Head {
             name: name.clone(),
@@ -578,12 +576,6 @@ impl TurnServed {
         self.keep(head, (Asker::Merge, None), now)
     }
 
-    /// Whether `name` is under review, as far as the daemon knows.
-    fn is_open(&self, name: &ReviewName) -> bool {
-        let open = self.reviewed.under_review(name.repo());
-        open.is_none_or(|open| open.iter().any(|one| one.name == *name))
-    }
-
     /// Keeps that `by` asked for `head` at `now`, and in which `session`, and lets go the asks of requests that are open no
     /// more. One at another head than the open request has stays: the daemon may not have read the last push yet.
     fn keep(
@@ -595,7 +587,10 @@ impl TurnServed {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
-        asks.0.retain(|name, _| self.is_open(name));
+        asks.0.retain(|name, _| {
+            let open = self.reviewed.under_review(name.repo());
+            open.is_none_or(|open| open.iter().any(|one| one.name == *name))
+        });
         let known = asks.0.get_mut(&head.name);
         match known.filter(|known| known.head == head.sha && known.by == by) {
             Some(known) => known.sessions.extend(session.cloned()),

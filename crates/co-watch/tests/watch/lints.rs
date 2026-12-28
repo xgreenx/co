@@ -1512,8 +1512,8 @@ fn a_refused_merge_of_a_change_is_told_to_whoever_asked_once_it_goes() {
     assert_eq!(case.pass_here().0, [], "it was answered");
 }
 
-/// The lints let the change go after its merge was refused, and it is merged before their next pass. Break: tell whoever asked
-/// that a change merges which is open no more.
+/// The lints let the change go after its merge was refused, and it is merged before their next pass. Break: keep the look
+/// of a change that is open no more.
 #[test]
 fn nobody_hears_that_a_closed_change_merges() {
     let mut case = Case::new();
