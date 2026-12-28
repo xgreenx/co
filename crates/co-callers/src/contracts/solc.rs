@@ -113,6 +113,11 @@ impl Version {
 }
 
 impl Version {
+    /// Whether it is of an older line, which may read what a newer one refuses: 0.7.6 beside 0.8.0.
+    pub(crate) fn is_older_line(self, than: Version) -> bool {
+        self.0[..2] < than.0[..2]
+    }
+
     /// The oldest version that each part of `bounds` names as one it holds.
     pub(crate) fn named(bounds: &str) -> impl Iterator<Item = Version> {
         let named = BOUND.captures_iter(bounds).filter(|bound| {
@@ -165,7 +170,7 @@ impl Installed {
 pub(crate) struct Solc {
     /// Its path without links.
     pub(crate) program: PathBuf,
-    version: Version,
+    pub(crate) version: Version,
 }
 
 /// Contracts to read.
@@ -217,6 +222,8 @@ struct Answered<T> {
 struct Fault {
     severity: Severity,
     message: String,
+    /// What solc knows this kind of fault by; an old one has none.
+    error_code: Option<String>,
     source_location: Option<Location>,
 }
 
@@ -264,6 +271,8 @@ pub(crate) enum SolcError {
     Refused {
         /// The first of them.
         says: String,
+        /// The number that it is known by.
+        code: Option<u32>,
         /// The files that it finds a fault in; none where the fault is in no file.
         files: Vec<String>,
     },
@@ -340,6 +349,7 @@ impl Solc {
             Some(first) => {
                 let places = faults.iter().filter_map(|one| one.source_location.as_ref());
                 Err(SolcError::Refused {
+                    code: first.error_code.as_ref().and_then(|code| code.parse().ok()),
                     says: first.message.replace('\n', " "),
                     files: places.map(|place| place.file.clone()).collect(),
                 })
