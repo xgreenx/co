@@ -100,10 +100,16 @@ exit 3
 
 /// A CLI whose plan refuses its first turn. Its second one keeps what the launcher's record says meanwhile.
 const REFUSED: &str = r#"echo "started ${1:-c-1}"
-[ -e "$HOME/record.json" ] || { : > "$HOME/record.json"; echo "ended limited"; exit 1; }
+[ -e "$HOME/record.json" ] || { : > "$HOME/record.json"; echo "ended limited 100"; exit 1; }
 cp "$HOME/../record.json" "$HOME/record.json"
 cat > /dev/null
 echo "ended done"
+"#;
+
+/// A CLI whose plan refuses its turns for an hour.
+const REFUSED_LONG: &str = r#"echo "started ${1:-c-1}"
+echo "ended limited 3600000"
+exit 1
 "#;
 
 /// A CLI that says it holds no sign-in as often as `$HOME/no` has lines, then breaks as often as `$HOME/breaks` has,
@@ -264,6 +270,13 @@ impl Adapter for Script {
             self.mailbox.step(|steps| steps.done += 1);
             return Some(Heard::Finished(Conversation(conversation.to_owned())));
         }
+        if let Some(millis) = line.strip_prefix("ended limited ") {
+            let lifts = Duration::from_millis(millis.parse().expect("a time"));
+            return Some(Heard::Ended(Ended::Limited {
+                error: "the plan's limit".to_owned(),
+                refresh: Some(Timestamp::now() + lifts),
+            }));
+        }
         match (from, line) {
             (Output::Stdout, "ended done") => {
                 self.mailbox.step(|steps| steps.done += 1);
@@ -272,10 +285,6 @@ impl Adapter for Script {
             (Output::Stdout, "ended failed") => {
                 Some(Heard::Ended(Ended::Failed("no answer".to_owned())))
             }
-            (Output::Stdout, "ended limited") => Some(Heard::Ended(Ended::Limited {
-                error: "the plan's limit".to_owned(),
-                refresh: Some(Timestamp::now() + LIFTS),
-            })),
             (Output::Stderr, "no such thread") => Some(Heard::Lost),
             (Output::Stderr, "no sign-in") => Some(Heard::SignedOut),
             (Output::Stderr, _) => None,
@@ -683,6 +692,39 @@ fn a_refusal_by_the_plans_limit_stands_in_the_record_until_a_turn_is_done() {
     let until = refused.refused_until.expect("the refusal");
     assert!(until >= before + LIFTS, "{until}");
     assert_eq!(place.record().refused_until, None);
+}
+
+/// Whoever asks meanwhile reads the record. Break: leave the save to the read of the usage, which a fresh one skips, and the
+/// refusal is written only as the next turn starts.
+#[test]
+fn a_refusal_is_in_the_record_while_it_lasts_though_the_usage_is_fresh() {
+    let place = Place::new();
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    let read = LauncherRecord {
+        limits_at: Some(Timestamp::now()),
+        ..LauncherRecord::default()
+    };
+    read.save(&place.folder()).expect("the record written");
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place
+        .launch(REFUSED_LONG, &mailbox)
+        .open()
+        .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            let since = Instant::now();
+            while place.record().refused_until.is_none() {
+                assert!(since.elapsed() < PATIENCE, "no refusal in the record");
+                thread::sleep(Duration::from_millis(5));
+            }
+            drop(stop);
+        });
+        launcher.run()
+    });
+    assert_eq!(place.state("reads"), "");
 }
 
 #[test]

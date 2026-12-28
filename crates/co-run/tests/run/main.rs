@@ -1714,6 +1714,39 @@ fn the_programs_of_a_run_that_died_go_and_those_of_one_that_goes_on_stay() {
     machine.ended(goes_on);
 }
 
+/// One that wrote its end still holds its lock until its process is gone. Break: ask for the state alone, and its files go
+/// under the process.
+#[test]
+fn the_programs_of_a_run_that_ended_stay_while_its_process_lives() {
+    let machine = Machine::new();
+    let now = SystemClock.now();
+    let place = machine
+        .runs
+        .add(machine.what(&["true"]), now.into())
+        .expect("a place");
+    let run = place.id();
+    let folder = machine.path(&format!("runs/{run}.programs"));
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("tool"), "built").expect("a program");
+    let mut entry = machine.runs.one(run).expect("the run").entry;
+    entry.ended = Some((now - SignedDuration::from_hours(3)).into());
+    entry.end = Some(End::Passed);
+    let file = machine.path(&format!("runs/{run}.json"));
+    fs::write(file, serde_json::to_string(&entry).expect("a document"))
+        .expect("its file");
+    let spared = || {
+        machine
+            .runs
+            .spare_programs(now.into(), || Ok(true))
+            .expect("the disk");
+        machine.runs.programs(run).expect("a folder").len()
+    };
+
+    assert_eq!(spared(), 1);
+    machine.leaves(place);
+    assert_eq!(spared(), 0);
+}
+
 /// A little less than what is free, in the GB of 10^9 bytes in which macOS and Docker count. Break: count 2^30 bytes for one,
 /// and the disk is short of what it has.
 #[test]
