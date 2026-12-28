@@ -1,4 +1,5 @@
-//! The order of the runs that wait, in which the parts of one measurement let others go between them.
+//! The order of the runs that wait, in which the parts of one measurement let others go between them, and a few named tests go
+//! before whole suites on another machine.
 
 use std::collections::BTreeMap;
 
@@ -19,9 +20,22 @@ use crate::{
 /// So long after a run that went alone its owner's next one is still a part of the same work.
 const GAP: SignedDuration = SignedDuration::from_mins(10);
 
+/// So many short runs go on another machine before the next long one that waits there.
+const PASSED: usize = 3;
+
 /// The runs that go alone, which say of a waiting one whether it is a further part.
 #[derive(Debug, Default)]
 pub struct Parts(Vec<Alone>);
+
+/// Which runs go first on another machine, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pace {
+    /// A short one whose turn is before the next long one.
+    Short,
+    Long,
+    /// A short one that lets a long one go first.
+    Yields,
+}
 
 /// A run that goes alone.
 #[derive(Debug)]
@@ -79,8 +93,9 @@ impl Parts {
     }
 
     /// Those of `waiting` in the order of their turns on another machine, whose places are apart from each other: a free one
-    /// goes to a run with a reason to go in front, then to the member with the fewest runs `going` there, then by number. One
-    /// that nobody waits for goes behind all others and counts for no member.
+    /// goes to a run with a reason to go in front, then to a short one, then to the member with the fewest runs `going` there,
+    /// then by number. A short one lets long ones go first while more of those added before it wait than [`Parts::passes`] told
+    /// it. One that nobody waits for goes behind all others and counts for no member.
     pub fn fair<'e>(
         &self,
         going: impl IntoIterator<Item = &'e Entry>,
@@ -90,25 +105,78 @@ impl Parts {
         for entry in going.into_iter().filter(|run| run.what.is_awaited()) {
             *has.entry(&entry.what.owner).or_default() += 1;
         }
-        let mut turns: Vec<_> = waiting
-            .into_iter()
-            .map(|entry| {
-                let (behind, id) = self.place(entry);
-                ((behind, !entry.what.is_awaited(), id), entry)
+        let mut waiting: Vec<_> = waiting.into_iter().collect();
+        let mut turns = Vec::with_capacity(waiting.len());
+        // Each turn counts for the next one, as if that run went already.
+        loop {
+            let long: Vec<u64> = waiting
+                .iter()
+                .filter(|run| run.is_long())
+                .map(|run| run.id)
+                .collect();
+            let turn = |entry: &Entry| {
+                let before = long.iter().filter(|id| **id < entry.id).count();
+                let pace = match entry.passes {
+                    None => Pace::Long,
+                    Some(passes) if before <= passes => Pace::Short,
+                    Some(_) => Pace::Yields,
+                };
+                let has = has.get(entry.what.owner.as_str()).copied();
+                let (is_behind, id) = self.place(entry);
+                (
+                    is_behind,
+                    !entry.what.is_awaited(),
+                    pace,
+                    has.unwrap_or_default(),
+                    id,
+                )
+            };
+            let next = (0..waiting.len()).min_by_key(|at| turn(waiting[*at]));
+            let Some(next) = next else {
+                return turns;
+            };
+            let entry = waiting.swap_remove(next);
+            *has.entry(&entry.what.owner).or_default() += 1;
+            turns.push(entry);
+        }
+    }
+
+    /// How many of the long runs that wait on another machine among `seen` may still wait when a short one added now has its
+    /// turn: [`PASSED`] short ones go before each of them. The run is told once and keeps it, so its place beside the others
+    /// hangs on those that wait alone, and two of them never each find the other ahead.
+    pub(crate) fn passes(seen: &[Seen]) -> usize {
+        let there = || {
+            seen.iter().filter(|run| {
+                run.entry.what.takes_place_there() && run.entry.shut.is_none()
             })
+        };
+        let waiting = || there().filter(|run| run.waits()).map(|run| &run.entry);
+        let long: Vec<u64> = waiting()
+            .filter(|run| run.is_long())
+            .map(|run| run.id)
             .collect();
-        turns.sort_unstable_by_key(|(place, _)| *place);
-        // Each of a member's runs counts for its next one, as if it went already.
-        let mut turns: Vec<_> = turns
-            .into_iter()
-            .map(|((behind, is_hint, id), entry)| {
-                let has = has.entry(&entry.what.owner).or_default();
-                *has += 1;
-                ((behind, is_hint, *has, id), entry)
-            })
-            .collect();
-        turns.sort_unstable_by_key(|(turn, _)| *turn);
-        turns.into_iter().map(|(_, entry)| entry).collect()
+        if !waiting().all(Entry::goes_by_length) {
+            return long.len();
+        }
+        // How many short ones go before the first long one, before the second, and so on.
+        let mut before = vec![0; long.len()];
+        for run in there() {
+            let Some(passes) = run.entry.passes else {
+                continue;
+            };
+            let earlier = long.iter().filter(|id| **id < run.entry.id).count();
+            let lets = match run.waits() {
+                true => Some(earlier.saturating_sub(passes)),
+                // One that had its turn counts while no long one has gone since.
+                false => (run.entry.started.is_some() && earlier == passes).then_some(0),
+            };
+            let short = lets
+                .filter(|_| earlier > 0)
+                .and_then(|lets| before.get_mut(lets));
+            short.into_iter().for_each(|short| *short += 1);
+        }
+        let lets = before.iter().position(|short| *short < PASSED);
+        long.len() - lets.unwrap_or(long.len())
     }
 
     /// Whether an earlier run of its owner that goes alone was not over [`GAP`] before `entry` was added. That moment is

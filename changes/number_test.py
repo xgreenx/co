@@ -23,7 +23,6 @@ import number  # noqa: E402
 # It answers from the files beside it and keeps the arguments of the request that it opens.
 GH = """#!/bin/sh
 case "$1 $2" in
-"release list") cat "$0.releases" ;;
 "pr list") cat "$0.open" ;;
 "pr create") [ ! -e "$0.refuses" ] || { echo "no place is free" >&2; exit 1; }
   printf '%s\\n' "$@" > "$0.opened"; echo https://github.com/acme/co/pull/8 ;;
@@ -82,16 +81,16 @@ class Numbers(unittest.TestCase):
     def answers(self, name: str, answer: list[dict[str, object]]) -> None:
         self.gh.with_name(f"gh.{name}").write_text(json.dumps(answer))
 
-    def released(self, *states: tuple[str, bool]) -> None:
-        """GitHub's releases, the newest first: each tag, and whether it is a pre-release."""
-        self.answers("releases", [{"tagName": tag, "isPrerelease": pre, "isDraft": False} for tag, pre in states])
+    def serves(self, commit: str) -> None:
+        """Has origin say that `commit` serves."""
+        self.git("push", "--quiet", "--force", "origin", f"{commit}:{number.SERVES}")
 
     def noted(self, note: str) -> str:
         """A state of main with `note`, which served, and open requests that are no number's."""
         self.answers("open", OTHERS)
         self.write(f"changes/{note}", "- Two.\n")
         commit = self.state()
-        self.released((f"main-{commit[:8]}", False), ("0.3.0", False))
+        self.serves(commit)
         return commit
 
     def cut(self) -> str:
@@ -146,7 +145,6 @@ class Numbers(unittest.TestCase):
         self.write("changes/edited.changed.md", "- A later text.\n")
         self.write("changes/new.do.md", "- A step to take.\n")
         main = self.state()
-        self.released((f"main-{main[:8]}", True), (f"main-{served[:8]}", False), ("0.3.0", False))
 
         self.cut()
 
@@ -200,11 +198,9 @@ class Numbers(unittest.TestCase):
 
     def test_nothing_is_cut_without_a_reason(self) -> None:
         with self.subTest("no state served"):
-            self.released(("0.3.0", False))
             self.assertIn("no state of main has served", self.not_due())
         with self.subTest("no note"):
-            commit = self.git("rev-parse", "HEAD")
-            self.released((f"main-{commit[:8]}", False))
+            self.serves("HEAD")
             self.assertIn("has no note", self.not_due())
         with self.subTest("a note taken back since"):
             self.noted("a.changed.md")
@@ -221,6 +217,21 @@ class Numbers(unittest.TestCase):
             self.write("crates/co-cli/Cargo.toml", '[package]\nname = "co-cli"\nversion = "0.3.1"\n')
             self.state()
             self.assertIn("0.3.1 is on its way", self.not_due())
+
+    def test_a_state_beside_main_cuts_nothing(self) -> None:
+        """Break: take the word of whoever moved the ref for a commit that never came to main."""
+        self.noted("a.changed.md")
+        self.git("switch", "--quiet", "--create", "beside")
+        self.write("changes/b.do.md", "- Three.\n")
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "beside")
+        self.serves("HEAD")
+        self.git("switch", "--quiet", "main")
+
+        with self.assertRaises(number.Failed):
+            number.main([])
+
+        self.assertEqual(self.git("branch", "--list", "version-*", at=self.origin), "")
 
     def test_a_number_that_is_not_published_yet_waits(self) -> None:
         self.noted("a.changed.md")

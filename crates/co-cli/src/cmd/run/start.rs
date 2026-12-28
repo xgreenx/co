@@ -422,6 +422,7 @@ impl CliCommand for StartCommand {
             server: None,
             public: false,
             all: None,
+            trial: false,
             command,
         };
         let added = add.run(&Queue::of(&ctx.company)?)?;

@@ -80,6 +80,10 @@ use co_github::{
     OpenPull,
     RollupState,
 };
+use co_ledger::reviews::{
+    ReviewStands,
+    TellsReviews as _,
+};
 use co_messages::{
     answer::Answer,
     doubles::{
@@ -101,6 +105,7 @@ use co_messages::{
             Record,
             Wake,
         },
+        room::Part,
         taken::Taken as Marked,
     },
     send::Sending,
@@ -277,6 +282,24 @@ impl Seats {
         let room = Arc::clone(&self.desk.room);
         self.duty.checks = Arc::new(HeadChecks::of(Arc::clone(&github), room));
         self.duty.github = github;
+    }
+
+    /// The work of every task but one is stopped.
+    fn stops(&mut self) {
+        let hold = Change::Held {
+            at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+            entry: "u-1".into(),
+            words: "all but T-0999".into(),
+            except: ["T-0999".to_owned()].into(),
+        };
+        self.desk.roster(hold, "staff hold");
+    }
+
+    /// How the page shows the review of the request that `role` gives.
+    pub(crate) fn stands(&self, role: &str) -> ReviewStands {
+        let reviews = self.duty.board.reviews().remove(&pull(URL)).unwrap();
+        let mut of_role = reviews.into_iter().filter(|one| one.group == [role]);
+        of_role.next().unwrap().stands
     }
 
     /// The drafts of the designs, as the daemon of `desk` keeps them.
@@ -1295,6 +1318,61 @@ fn the_first_take_gets_the_seat() {
     assert!(seats.take(SECOND, Some(URL)).is_err(), "after a look too");
 }
 
+/// Breaks: leave a seat with its first reader once it passed on; keep an approve that a push made old; say anything of a
+/// request before the first look; leave a change of it without a word to the page; or send one where nothing changed.
+#[test]
+fn the_reviews_of_a_request_show_how_each_stands_and_who_reads() {
+    let at = |at: &str| At::from(at.parse::<jiff::Timestamp>().expect("a moment"));
+    let free = |since| ReviewStands::Free { since: at(since) };
+    let read = |by: &str, since| ReviewStands::Read {
+        by: by.to_owned(),
+        since: at(since),
+    };
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    let mut rung = 0;
+    let mut shows = |seats: &Seats, now: [&ReviewStands; 2], rings: u64| {
+        let reviews = seats.duty.board.reviews().remove(&pull(URL));
+        let reviews: BTreeMap<Group, ReviewStands> = reviews
+            .expect("its reviewers are called")
+            .into_iter()
+            .map(|one| (one.group, one.stands))
+            .collect();
+        let of = |role: &str| &reviews[&vec![role.to_owned()]];
+        assert_eq!([of("developer"), of("team-lead")], now);
+        rung += rings;
+        assert_eq!(seats.desk.room.moves(Part::Seats), rung, "{now:?}");
+    };
+    assert_eq!(seats.duty.board.reviews(), BTreeMap::new());
+    seats.called();
+    shows(&seats, [&free(NOW), &free(NOW)], 1);
+    seats.called();
+    shows(&seats, [&free(NOW), &free(NOW)], 0);
+    seats.take(FIRST, None).unwrap();
+    shows(&seats, [&read(FIRST, NOW), &free(NOW)], 1);
+
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    let given = ReviewStands::Given {
+        by: LEAD.to_owned(),
+        decision: Decision::Approve,
+        at: at(AT),
+    };
+    shows(&seats, [&read(FIRST, NOW), &given], 1);
+
+    let later = "2026-12-17T10:20:00Z";
+    seats.desk.at(later);
+    seats.is(SECOND, "developer", Presence::Idle);
+    seats.called();
+    shows(&seats, [&free(later), &given], 1);
+    seats.take(SECOND, None).unwrap();
+    shows(&seats, [&read(SECOND, later), &given], 1);
+
+    seats.github(Told { sha: NEXT, ..READY });
+    seats.called();
+    shows(&seats, [&read(SECOND, later), &read(LEAD, later)], 1);
+}
+
 /// Break: take the first request of the list, and the one that waits longest goes on waiting.
 #[test]
 fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
@@ -1320,7 +1398,8 @@ fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
 }
 
 /// Breaks: call a member whose limits say that it takes no review; or leave a seat that nobody can fill without a word,
-/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back.
+/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back; or show the
+/// page that the seat is free.
 #[test]
 fn a_seat_that_nobody_can_fill_is_the_leads_once() {
     let mut seats = Seats::of(READY);
@@ -1339,12 +1418,17 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
+    assert_eq!(seats.stands("developer"), ReviewStands::NobodyCan);
+    let told = seats.desk.room.moves(Part::Seats);
     for _ in 0..2 {
         assert_eq!(seats.called(), Vec::<String>::new());
         assert_eq!(seats.open(LEAD), 1, "the word about the seat");
     }
     seats.is(FIRST, "developer", Presence::Idle);
     assert_eq!(seats.called(), [FIRST]);
+    let stands = seats.stands("developer");
+    assert!(matches!(stands, ReviewStands::Free { .. }), "{stands:?}");
+    assert_eq!(seats.desk.room.moves(Part::Seats), told + 1);
     assert_eq!(
         seats.open(LEAD),
         0,
@@ -1509,6 +1593,22 @@ fn the_leads_ask_names_who_heard_at_work_and_who_let_the_time_pass() {
     assert!(text.contains("**Called:** dry-peer, dry-second."), "{text}");
 }
 
+/// Breaks: show the page that nobody can take a free seat of stopped work; or say nothing of the stop, or at each pass.
+#[test]
+fn a_free_seat_of_stopped_work_stands_as_stopped() {
+    let mut seats = Seats::of(READY);
+    assert!(!seats.called().is_empty());
+    let free = seats.stands("developer");
+    assert!(matches!(free, ReviewStands::Free { .. }), "{free:?}");
+    let told = seats.desk.room.moves(Part::Seats);
+    seats.stops();
+    for _ in 0..2 {
+        assert_eq!(seats.called(), [""; 0]);
+        assert_eq!(seats.stands("developer"), ReviewStands::Stopped);
+        assert_eq!(seats.desk.room.moves(Part::Seats), told + 1);
+    }
+}
+
 /// Break: take the lead's ask back while the work is stopped, or GitHub does not tell of the request.
 #[test]
 fn the_leads_ask_stands_through_a_stop_and_a_silent_github() {
@@ -1519,13 +1619,7 @@ fn the_leads_ask_stands_through_a_stop_and_a_silent_github() {
         seats.desk.at("2026-12-17T10:25:00Z");
         assert_eq!(seats.called(), [LEAD]);
         if stops {
-            let hold = Change::Held {
-                at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
-                entry: "u-1".into(),
-                words: "all but T-0999".into(),
-                except: ["T-0999".to_owned()].into(),
-            };
-            seats.desk.roster(hold, "staff hold");
+            seats.stops();
         } else {
             let mut silent = FakeGitHub::from(PASSED);
             silent.head_states.clear();

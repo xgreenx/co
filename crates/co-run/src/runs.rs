@@ -214,6 +214,11 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// Whether it lives and had no turn yet.
+    pub(crate) fn waits(&self) -> bool {
+        self.alive && self.entry.started.is_none()
+    }
+
     /// Since when it is over; none while it takes a place or anything of it lives. One that died has no end, so it is over
     /// since its start, or since it was added.
     pub(crate) fn over_since(&self) -> Option<Timestamp> {
@@ -263,6 +268,11 @@ impl Standing {
             there.filter(|entry| entry.what.takes_place_there() && entry.shut.is_none());
         let (going, mut waiting): (Vec<_>, Vec<_>) =
             there.partition(|entry| entry.started.is_some());
+        // With one of these taken out `mine` may go before the others.
+        let long = waiting
+            .iter()
+            .filter(|run| run.is_long() && run.id < mine.id);
+        let long: Vec<_> = long.filter(|_| mine.passes.is_some()).copied().collect();
         waiting.push(mine);
         let free = places.get().saturating_sub(going.len());
         let turns = parts.fair(going.iter().copied(), waiting);
@@ -279,6 +289,11 @@ impl Standing {
         let before = going.iter().chain(next).filter(|entry| entry.id != mine.id);
         let mut behind = unread;
         behind.extend(before.map(|entry| (entry.id, entry.what.lane)));
+        for run in long {
+            if !behind.iter().any(|(id, _)| *id == run.id) {
+                behind.push((run.id, run.what.lane));
+            }
+        }
         Standing::Behind(behind)
     }
 }
@@ -544,6 +559,9 @@ impl Runs {
         let id = order
             .next(highest)
             .map_err(RunsError::io(&self.folder.join(ORDER)))?;
+        let is_short = what.lane == Lane::Away && what.is_short();
+        let seen = is_short.then(|| self.unsettled()).transpose()?;
+        let passes = seen.map(|seen| Parts::passes(&seen));
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
         let entry = Entry {
@@ -551,6 +569,7 @@ impl Runs {
             id,
             what,
             added,
+            passes,
             process: None,
             started: None,
             place: None,

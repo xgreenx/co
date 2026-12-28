@@ -10,6 +10,7 @@ use super::{
     GhCall,
     Shim,
     ShimError,
+    flags::Flags,
 };
 use crate::args::GhArgs;
 
@@ -79,7 +80,11 @@ impl GhCall<'_> {
         }
         match self.verb()? {
             "create" | "new" => {
-                let flags = Flags(words);
+                let flags = Flags {
+                    words,
+                    valued: &VALUED,
+                    valued_short: VALUED_SHORT,
+                };
                 let prints =
                     flags.has("--dry-run", None) || flags.has("--web", Some('w'));
                 let kind = match flags.has("--draft", Some('d')) {
@@ -106,43 +111,6 @@ impl GhCall<'_> {
             }
             _ => None,
         }
-    }
-}
-
-/// The arguments of `gh pr create` after the verb.
-struct Flags<'a>(&'a [String]);
-
-impl Flags<'_> {
-    /// Whether the flag without a value `long`, or `short` alone or in a run such as `-df`, is on.
-    fn has(&self, long: &str, short: Option<char>) -> bool {
-        let mut words = self.0.iter();
-        while let Some(word) = words.next() {
-            if word == "--" {
-                return false;
-            }
-            if word.starts_with("--") {
-                if VALUED.contains(&word.as_str()) {
-                    words.next();
-                }
-                let on = word
-                    .strip_prefix(long)
-                    .map(|rest| rest.is_empty() || rest == "=true");
-                if on == Some(true) {
-                    return true;
-                }
-            } else if let Some(run) = word.strip_prefix('-') {
-                let valued = run.find(|flag| VALUED_SHORT.contains(flag));
-                let bare = &run[..valued.unwrap_or(run.len())];
-                if short.is_some_and(|short| bare.contains(short)) {
-                    return true;
-                }
-                // A run that ends with the flag takes its value from the next word.
-                if valued.is_some_and(|at| at + 1 == run.len()) {
-                    words.next();
-                }
-            }
-        }
-        false
     }
 }
 

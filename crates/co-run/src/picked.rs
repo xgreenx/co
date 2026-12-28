@@ -24,6 +24,8 @@ const DIGEST: usize = 3;
 /// The most tests of which another machine is told: it reads what it is told of a run as one line of 32 kB, and each takes
 /// four letters there.
 const MOST: usize = 6_000;
+/// The option by which a run tells every test that fails, in cargo and in nextest.
+pub(crate) const GOES_ON: &str = "--no-fail-fast";
 
 /// They, by their names in the test programs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
