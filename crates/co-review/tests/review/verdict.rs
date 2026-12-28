@@ -65,6 +65,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        numbered,
         pull,
         subject,
     },
@@ -882,7 +883,8 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
 }
 
 /// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
-/// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
+/// message, with a warning for one that is older than the finding or speaks of something else, by neither name of the
+/// change. Breaks: take a word from
 /// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
 /// its id alone.
 #[test]
@@ -970,6 +972,19 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     );
     let astray = format!("\n  Warning: it names neither {URL} nor {}", bench.task);
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
+    for body in numbered(URL) {
+        bench
+            .folder
+            .append(&bench.task, &member("developer"), body, None)?;
+    }
+    again()?;
+    let [mut by_number] = word("team-lead")?;
+    by_number.text = "Finding 1 of C-0001 stays open.".to_owned();
+    approve("peer", &[by_number])?;
+    let thread = bench.folder.root().join(&bench.task);
+    let thread = fs::read_to_string(thread.join("threads/C-0001.md"))?;
+    let last = thread.trim_end().lines().last().ok_or("no thread")?;
+    assert!(last.contains("Finding 1 of C-0001 stays open."), "{last}");
     again()?;
     let linked = PrLinked {
         url: pull(URL).into(),

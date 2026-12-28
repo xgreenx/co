@@ -217,8 +217,9 @@ impl Word {
         pr: &impl NamesChange,
         found: At,
     ) -> Said<'w> {
-        let named = PullRequestRef::linked(&self.text).any(|one| pr.is(&one.into()))
-            || ChangeId::named_in(&self.text).any(|one| pr.is(&one.into()))
+        let named = PullRequestRef::linked(&self.text)
+            .any(|one| task.is_one(pr, &one.into()))
+            || ChangeId::named_in(&self.text).any(|one| task.is_one(pr, &one.into()))
             || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
         let mut doubts = Vec::new();
         if self.at < found {
