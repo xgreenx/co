@@ -25,13 +25,13 @@ use std::{
         LazyLock,
         Mutex,
         OnceLock,
-        PoisonError,
     },
 };
 
 use co_core::{
     IfThere as _,
     Replace as _,
+    Whole as _,
     pattern,
 };
 use co_watch::{
@@ -260,9 +260,7 @@ fn write(what: What) {
         .map_err(io::Error::other)
         .and_then(|mut line| {
             line.push(b'\n');
-            file.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .write_all(&line)
+            file.lock().whole().write_all(&line)
         });
     if let Err(error) = written {
         writeln!(io::stderr(), "co daemon: {FILE} lacks a line: {error}").ok();
