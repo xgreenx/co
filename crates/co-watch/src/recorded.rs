@@ -198,7 +198,7 @@ impl Before {
             .and_then(|last| Timestamp::try_from(last.written).ok());
         let is_old = written.is_none_or(is_past);
         let is_far = last.is_some_and(|last| last.behind > renewal.commits);
-        (is_old || is_far).then(|| Due {
+        (is_old || is_far).then_some(Due {
             commit,
             stays: is_old,
         })
@@ -337,13 +337,12 @@ impl Recordings {
         lanes: &Lanes,
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
-        let is_quiet = self.waiting()? == 0;
         for repo in self.work.repositories() {
             if !lanes.sends_command(&repo, &[PROGRAM.to_owned()]) {
                 continue;
             }
             let before = before.entry(repo.clone()).or_default();
-            match self.started(&repo, before, lanes.renewal(), is_quiet, now) {
+            match self.started(&repo, before, lanes.renewal(), now) {
                 Ok(None) => {}
                 Ok(going) => return Ok(going),
                 Err(error) => {
@@ -354,13 +353,12 @@ impl Recordings {
         Ok(None)
     }
 
-    /// Adds the recording of `repo` that is due after those `before`; `is_quiet` says that nobody waits for a place.
+    /// Adds the recording of `repo` that is due after those `before`, one that may give way only while nobody waits.
     fn started(
         &mut self,
         repo: &Repo,
         before: &Before,
         renewal: Renewal,
-        is_quiet: bool,
         now: Timestamp,
     ) -> Result<Option<Recording>, RecordingsError> {
         let shelf = Shelf::of(&self.state, repo);
@@ -372,10 +370,12 @@ impl Recordings {
         let look = shelf.recorded(&copy, &main, last, &System::default())?;
         let recorded = look.recorded.clone();
         self.looks.insert(repo.clone(), look);
-        let due = before.due(recorded, renewal, now);
-        let Some(Due { commit, stays }) = due.filter(|due| due.stays || is_quiet) else {
+        let Some(Due { commit, stays }) = before.due(recorded, renewal, now) else {
             return Ok(None);
         };
+        if !stays && self.waiting()? > 0 {
+            return Ok(None);
+        }
         let command = Recording::command(&commit);
         let run = match self.added(repo, &command)? {
             Some(run) => run,
