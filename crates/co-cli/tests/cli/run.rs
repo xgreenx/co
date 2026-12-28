@@ -103,7 +103,7 @@ const FULL: u64 = 1_000_000_000;
 /// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
 pub(crate) struct Case {
     folder: TaskFolder,
-    home: TempDir,
+    pub(crate) home: TempDir,
     program: PathBuf,
     /// The task the company works on.
     task: String,
@@ -307,7 +307,7 @@ impl Case {
     }
 
     /// The task's plan is `plan`.
-    fn planned(&self, plan: &str) {
+    pub(crate) fn planned(&self, plan: &str) {
         let store = self.folder.store();
         let write = |write: &mut Write<'_>| {
             write.replace(
@@ -321,7 +321,7 @@ impl Case {
     }
 
     /// The owner stops all work but the rows `except` of the task.
-    fn holds_but(&self, except: &[&str]) {
+    pub(crate) fn holds_but(&self, except: &[&str]) {
         self.holds_but_for(
             except
                 .iter()
@@ -377,7 +377,7 @@ impl Case {
         command
     }
 
-    fn passes(&self, name: &str, args: &[&str]) -> String {
+    pub(crate) fn passes(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
         assert!(
             ran.status.success(),
@@ -387,14 +387,14 @@ impl Case {
         String::from_utf8(ran.stdout).expect("text")
     }
 
-    fn refused(&self, name: &str, args: &[&str]) -> String {
+    pub(crate) fn refused(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
         assert!(!ran.status.success(), "{args:?} passed");
         String::from_utf8(ran.stderr).expect("text")
     }
 
     /// Waits until the process of run `id` is gone.
-    fn ended(&self, id: u64) {
+    pub(crate) fn ended(&self, id: u64) {
         let lock = Home::at(self.home.path())
             .work()
             .join(format!("runs/{id}.lock"));
@@ -1026,11 +1026,10 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
     case.ended(1);
 }
 
-/// Break: have each run of one call ask GitHub for the jobs of the same commit.
+/// Break: have one call ask GitHub for the jobs of its commit at each place that needs them.
 #[test]
 fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
-    let beside = "beside = [{ with = \"cargo test -p engine\", run = \"cargo test -p engine brakes\" }]";
-    let (_company, case) = Case::scripted(beside);
+    let (_company, case) = Case::scripted("");
     case.tested("success", None);
     let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
     let script = fs::read_to_string(&gh).expect("the stand-in gh");
@@ -1042,12 +1041,8 @@ fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
         "ada",
         &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
     );
-    assert!(
-        said.contains("run 1 waits") && said.contains("run 2 waits"),
-        "{said}"
-    );
+    assert!(said.contains("run 1 waits"), "{said}");
     case.ended(1);
-    case.ended(2);
     let asked = fs::read_to_string(asked).expect("what gh was asked");
     let mut lines: Vec<&str> = asked.lines().collect();
     let all = lines.len();
@@ -1930,34 +1925,6 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
         .map_err(|refusal| refusal.to_string());
     assert_eq!(stopped, Err("not done: the run goes on".to_owned()));
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
-}
-
-/// Breaks: leave out the run that the settings put beside this one; put it beside each run; or refuse the one that was
-/// asked for where the other may not start.
-#[test]
-fn a_run_brings_the_one_that_the_settings_put_beside_it() {
-    let beside =
-        |run: &str| format!("beside = [{{ with = \"cargo check\", run = \"{run}\" }}]");
-    let (_company, case) = Case::scripted(&beside("cargo test layers"));
-    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
-    assert!(said.contains("run 1 waits"), "{said}");
-    let (_, other) = said
-        .split_once("beside it `cargo test layers`: ")
-        .expect("the other one is named");
-    assert!(other.contains("run 2 waits"), "{said}");
-    let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
-    assert!(
-        said.contains("run 3 waits") && !said.contains("beside it"),
-        "{said}"
-    );
-
-    let (_company, case) = Case::scripted(&beside("make layers"));
-    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
-    assert!(
-        said.contains("run 1 waits")
-            && said.contains("beside it `make layers` does not run: "),
-        "{said}"
-    );
 }
 
 /// `co cargo fmt` starts the copy of the toolchain that the repository's settings name for the format, a stand-in's call

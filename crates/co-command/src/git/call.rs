@@ -229,8 +229,32 @@ impl GitCall {
         self
     }
 
+    /// The same call with `rest` after its command.
+    pub(crate) fn with_rest(self, rest: Vec<OsString>) -> GitCall {
+        GitCall { rest, ..self }
+    }
+
+    /// `command` with the words `rest` and its own options, but for the folder that it changes to: it starts there.
+    pub(crate) fn elsewhere(&self, command: &str, rest: Vec<OsString>) -> GitCall {
+        let mut own = Vec::new();
+        let mut options = self.own.iter();
+        while let Some(option) = options.next() {
+            let valued = VALUED.iter().any(|valued| option == *valued);
+            let value = valued.then(|| options.next()).flatten();
+            if option != "-C" {
+                own.push(option.clone());
+                own.extend(value.cloned());
+            }
+        }
+        GitCall {
+            own,
+            command: Some(command.into()),
+            rest,
+        }
+    }
+
     /// Its words, as git gets them.
-    pub(crate) fn words(&self) -> impl Iterator<Item = &OsString> {
+    pub fn words(&self) -> impl Iterator<Item = &OsString> {
         self.own.iter().chain(&self.command).chain(&self.rest)
     }
 

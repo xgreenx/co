@@ -40,7 +40,7 @@ part = "20m"
 run = "build/run.sh"
 away = "build/away.sh"
 ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
-beside = [{ with = "cargo clippy", run = "cargo test --test lints" }]
+push = [["cargo check", "all-tests --quick"], ["cargo test --workspace"]]
 "#;
 
 fn lanes() -> Lanes {
@@ -192,20 +192,27 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     }
 }
 
-/// Breaks: go by the program alone, or put the run beside those of every repository.
+/// Breaks: start the steps of the settings as one; ask nothing of a repository without the setting; name what the queue does
+/// not start; or put the manifests' own checks before what the settings say.
 #[test]
-fn a_run_stands_beside_those_of_its_repository_that_begin_alike() {
+fn a_push_is_checked_as_the_settings_say_or_else_as_its_manifest_asks() {
     let lanes = lanes();
-    let beside = |repo: &str, line: &str| {
-        lanes.beside(&repo.parse().expect("a repository"), &words(line))
+    let clone = TempDir::new().expect("a folder");
+    let push = |repo: Option<&str>| {
+        let repo: Option<Repo> = repo.map(|repo| repo.parse().expect("a repository"));
+        lanes.push(clone.path(), repo.as_ref())
     };
-    let lints = "cargo clippy --workspace";
-    assert_eq!(
-        beside("ada/engine", lints),
-        [words("cargo test --test lints")]
-    );
-    assert_eq!(beside("ada/engine", "cargo test").len(), 0);
-    assert_eq!(beside("ada/other", lints).len(), 0);
+    let steps = [
+        vec![words("cargo check"), words("all-tests --quick")],
+        vec![words("cargo test --workspace")],
+    ];
+    assert_eq!(push(Some("ada/engine")), steps);
+    assert_eq!(push(Some("ada/other")).len(), 0);
+    fs::write(clone.path().join("Cargo.toml"), "").expect("a manifest");
+    // The queue starts no Clippy here.
+    let tests = [vec![words("cargo test --workspace --no-fail-fast")]];
+    assert_eq!(push(Some("ada/other")), tests);
+    assert_eq!(push(None), tests);
 }
 
 #[test]

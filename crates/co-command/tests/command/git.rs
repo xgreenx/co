@@ -12,11 +12,16 @@ use std::{
 
 use co_command::git::{
     Difference,
+    GitCall,
     GitSettings,
+    Pinned,
     PublicClones,
+    PushWords,
+    Sent,
 };
 use co_core::{
     Env,
+    Sha,
     company::CHECKOUT,
 };
 
@@ -199,4 +204,64 @@ fn the_first_variable_by_name_that_differs_is_named_with_its_fix() {
         differs.to_string(),
         "GIT_CONFIG_KEY_5: set .claude/settings.json's env entry to \"protocol.ssh.allow\""
     );
+}
+
+/// Breaks: read `-fu` as one option; take the value of an option for the remote; hand git the reason; or send the refspecs of
+/// before beside the new ones.
+#[test]
+fn a_push_is_read_by_its_words_and_sent_again_by_commit() -> Result<(), Box<dyn Error>> {
+    let call = |line: &str| GitCall::of(line.split_whitespace().map(OsString::from));
+    let push = |line: &str| PushWords::of(&call(line)).ok_or("a push");
+    assert_eq!(PushWords::of(&call("commit -m push")), None);
+    for line in [
+        "push -fu origin lights",
+        "push --force --set-upstream origin lights",
+        "push --repo=origin -u -f -- origin lights",
+    ] {
+        let words = push(line)?;
+        assert_eq!(words.remote, Some("origin".into()), "{line}");
+        assert_eq!(words.refspecs, ["lights"], "{line}");
+        assert!(words.sets_upstream() && !words.is_dry(), "{line}");
+    }
+    for line in [
+        "push -o unchecked=red -o ci.skip origin",
+        "push --push-option unchecked=red -oci.skip origin",
+        "push -ounchecked=red --push-option=ci.skip origin",
+    ] {
+        let words = push(line)?;
+        assert_eq!(words.unchecked.as_deref(), Some("red"), "{line}");
+        let sent = words.for_git(call(line));
+        let sent = sent.words().map(|word| word.to_string_lossy().into_owned());
+        let sent: Vec<String> = sent.collect();
+        assert!(
+            !sent.iter().any(|word| word.contains("unchecked")),
+            "{sent:?}"
+        );
+        assert!(sent.iter().any(|word| word.contains("ci.skip")), "{sent:?}");
+        assert_eq!(words.remote, Some("origin".into()), "{line}");
+    }
+    let line = "-C elsewhere -c a.b=c push --force -v origin +lights";
+    let (id, there): (Sha, Sha) = ("a".repeat(40).parse()?, "b".repeat(40).parse()?);
+    let sent = Sent {
+        forced: true,
+        from: "refs/heads/lights".to_owned(),
+        to: "refs/heads/lights".to_owned(),
+    };
+    let refs = [Pinned {
+        sent: &sent,
+        from: id.to_string(),
+        replaces: Some(there.clone()),
+    }];
+    let again = push(line)?.of_refs(&call(line), "origin", &refs);
+    let again: Vec<String> = again
+        .words()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    let lease = format!("--force-with-lease=refs/heads/lights:{there}");
+    let refspec = format!("{id}:refs/heads/lights");
+    let words = [
+        "-c", "a.b=c", "push", "-v", &lease, "--", "origin", &refspec,
+    ];
+    assert_eq!(again, words);
+    Ok(())
 }

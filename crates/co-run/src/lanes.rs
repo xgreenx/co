@@ -217,19 +217,22 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
-    /// The runs that are added beside others, on the same files.
-    #[serde(default)]
-    beside: Vec<Beside>,
+    /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
+    /// of them passed. Without it, what the manifest at the top of the clone asks for.
+    push: Option<Vec<Vec<Program>>>,
 }
 
-/// A run that is added beside each one that begins with the words of `with`: a quick test that a member would find red only
-/// after the push.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Beside {
-    with: Program,
-    run: Program,
-}
+/// What checks a commit before it is pushed where the settings say nothing, by the manifest at the top of the clone.
+const PUSH: [(&str, &[&str]); 2] = [
+    (
+        "Cargo.toml",
+        &[
+            "cargo clippy --workspace --all-targets",
+            "cargo test --workspace --no-fail-fast",
+        ],
+    ),
+    ("foundry.toml", &["forge test"]),
+];
 
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -841,11 +844,21 @@ impl Lanes {
         self.repo.get(repo)?.format.as_deref()
     }
 
-    /// The commands that run beside `command` of `repo`, on the same files.
-    pub fn beside(&self, repo: &Repo, command: &[String]) -> Vec<Vec<String>> {
-        let rows = self.repo.get(repo).into_iter().flat_map(|row| &row.beside);
-        rows.filter(|row| row.with.starts(command))
-            .map(|row| row.run.0.clone())
+    /// The commands that check a commit of the clone at `clone` before it is pushed, step by step; none where nothing does.
+    pub fn push(&self, clone: &Path, repo: Option<&Repo>) -> Vec<Vec<Vec<String>>> {
+        let own = repo.and_then(|repo| self.repo.get(repo)?.push.as_ref());
+        if let Some(steps) = own {
+            let words = |step: &Vec<Program>| -> Vec<Vec<String>> {
+                step.iter().map(|run| run.0.clone()).collect()
+            };
+            return steps.iter().map(words).collect();
+        }
+        let there = |(manifest, _): &&(&str, _)| clone.join(manifest).is_file();
+        let steps = PUSH.iter().filter(there).flat_map(|(_, steps)| *steps);
+        steps
+            .map(|step| Program::from((*step).to_owned()).0)
+            .filter(|command| self.starts(command))
+            .map(|command| vec![command])
             .collect()
     }
 

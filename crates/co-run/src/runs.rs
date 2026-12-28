@@ -576,8 +576,10 @@ impl Runs {
             quiet: false,
             slow_server: None,
             shut: None,
+            cleared: None,
             ended: None,
             end: None,
+            tells: None,
         };
         self.write(&entry)?;
         Ok(Place { entry, lock, log })

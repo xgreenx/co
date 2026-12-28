@@ -48,6 +48,7 @@ use std::{
     thread,
     time::{
         Duration,
+        Instant,
         SystemTime,
     },
 };
@@ -87,6 +88,7 @@ use co_run::{
     Runs,
     RunsError,
     Sends,
+    Silence,
     Standing,
     Starts,
     State,
@@ -359,6 +361,7 @@ impl Machine {
             part: None,
             in_turn: None,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
             github: None,
@@ -920,6 +923,8 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     let entry = Entry {
         place: None,
         slow_server: None,
+        cleared: None,
+        tells: None,
         shut: None,
         ..machine.runs.one(first).expect("the run").entry
     };
@@ -1485,6 +1490,12 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
         (Lane::Away, None, None)
     );
     assert!(seen.shut.is_some());
+    // Its silence counts from the first look at it, and a run that goes ends it.
+    let (mut silence, now) = (Silence::default(), Instant::now());
+    let minute = Duration::from_secs(60);
+    let one = |id: u64| machine.runs.one(id).expect("the run");
+    let lasts = [now, now + minute].map(|at| silence.lasts(&[one(waits)], at));
+    assert_eq!(lasts, [Duration::ZERO, minute]);
 
     // A word about nothing new asks nobody.
     machine.go("news");
@@ -1492,6 +1503,8 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     fs::remove_file(&closed).expect("it opens");
     let new = machine.add_with(only("new"), &[(AWAY, &script)]);
     machine.started("new");
+    let both = [one(waits), one(new)];
+    assert_eq!(silence.lasts(&both, now + minute), Duration::ZERO);
     machine.go("news");
     machine.go("new");
     machine.started("waits");

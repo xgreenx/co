@@ -3,6 +3,7 @@
 //! shim that stands before git.
 
 mod call;
+mod push;
 mod shim;
 
 use std::{
@@ -25,6 +26,12 @@ use co_store::publish::{
 };
 
 pub use call::GitCall;
+pub use push::{
+    Pinned,
+    PushWords,
+    Sent,
+    Would,
+};
 pub use shim::{
     GitShim,
     GitShimError,

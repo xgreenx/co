@@ -46,5 +46,7 @@ reasons = ["macos"]
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
-# A run that is added beside each one that begins with the words of `with`, on the same files.
-# beside = [{ with = "cargo clippy", run = "cargo test --test layers" }]
+# What a `git push` has its commit pass before it sends it, where `away` or `[leaves]` takes the runs of the repository: the
+# commands of one step side by side, then those of the next. Without the line `Cargo.toml` asks for Clippy and the tests, and
+# `foundry.toml` for `forge test`.
+# push = [["cargo clippy --all-targets"], ["cargo test"]]

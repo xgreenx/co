@@ -20,6 +20,7 @@ use crate::{
     package::Manifest,
 };
 use co_core::{
+    At,
     Command,
     CommandRunner,
     Env,
@@ -32,6 +33,7 @@ use co_core::{
     Sha,
     System,
 };
+use jiff::Timestamp;
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
@@ -143,6 +145,22 @@ impl Files {
         })
     }
 
+    /// The files of `commit` in the clone `folder` is in, asked for at its top.
+    pub fn at(folder: &Path, commit: Sha) -> Result<Files, TreeError> {
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let clone = git.checkout().to_owned();
+        let tree = format!("{commit}^{{tree}}");
+        let tree = Files::git(&clone, None, &["rev-parse", "--verify", &tree])?;
+        Ok(Files {
+            folder: PathBuf::new(),
+            repo: git.origin(),
+            commit: Some(commit),
+            tree: tree.trim().parse()?,
+            clone,
+        })
+    }
+
     /// The path from the clone's top of each file that origin's default branch, as last fetched, holds otherwise or not at
     /// all; of every file in a clone that knows no such branch.
     pub fn changed(&self) -> Result<Vec<PathBuf>, TreeError> {
@@ -168,6 +186,18 @@ impl Files {
             )
         })?;
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
+    }
+
+    /// When its commit was made; before every moment where it has none.
+    pub fn committed_at(&self) -> Result<At, TreeError> {
+        let Some(commit) = &self.commit else {
+            return Ok(Timestamp::MIN.into());
+        };
+        let shown = ["show", "-s", "--format=%ct", commit.as_str()];
+        let shown = Files::git(&self.clone, None, &shown)?;
+        let second = shown.trim().parse().ok();
+        let made = second.and_then(|second| Timestamp::from_second(second).ok());
+        Ok(made.unwrap_or(Timestamp::MIN).into())
     }
 
     /// Whether the files are those of its commit.
