@@ -282,7 +282,10 @@ use serves::{
     Rehearsal,
     Serves,
 };
-use sessions::AwsSessions;
+use sessions::{
+    AwsSessions,
+    LastRead,
+};
 use tokens::Tokens;
 
 use crate::{
@@ -740,6 +743,8 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
+        let guests = FreeFunctionsArgs::guests(state.join("guests"))
+            .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let forks = Arc::<Forks>::default();
         let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
@@ -775,6 +780,7 @@ impl Daemon {
             linter: Linter {
                 copies,
                 reader,
+                guests: Arc::new(guests),
                 state: home.state_dir(&id),
                 build: build.clone(),
             },
@@ -1272,6 +1278,7 @@ impl Daemon {
             main: self.main.clone(),
             env: Env::current(),
             installed: Installed { identify },
+            read: LastRead::default(),
         }
     }
 

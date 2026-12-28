@@ -88,6 +88,10 @@ pub struct What {
     pub folder: PathBuf,
     /// The clone's commit.
     pub commit: Option<Sha>,
+    /// Whether it was asked for by that commit alone: its files then come from no other place, and it builds over nothing that
+    /// another run left.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub of_commit: bool,
     /// Git's tree of the files to test, uncommitted ones included.
     pub tree: Option<Sha>,
     /// The words of one command; none only holds the queue.
@@ -165,6 +169,7 @@ impl What {
             clone: clone.to_owned(),
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
+            of_commit: false,
             tree: None,
             command: words,
             lane: Lane::Main,
