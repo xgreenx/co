@@ -2127,7 +2127,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     let checks = [
         "build".to_owned(),
         "covers:P-12".to_owned(),
-        "covers:x".to_owned(),
+        "not-covered:x".to_owned(),
     ];
     let done = bench.verdict(
         "peer",
@@ -2139,7 +2139,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
     );
     assert_eq!(
         done.refused(),
-        "--checks covers:P-12, covers:x: covers: names one decision id, as covers:P-0001."
+        "--checks covers:P-12, not-covered:x: covers: and not-covered: name one decision id, as covers:P-0001."
     );
     let checks = ["covers:P-0008".to_owned()];
     bench.verdict(

@@ -40,6 +40,17 @@ pub struct Changed<'f> {
     pub lines: Option<Vec<&'f str>>,
 }
 
+impl<'f> Changed<'f> {
+    /// The file at `path`, of which nothing more is known.
+    pub fn at(path: &'f str) -> Changed<'f> {
+        Changed {
+            path,
+            previous: None,
+            lines: None,
+        }
+    }
+}
+
 impl Changed<'_> {
     /// Its path, and its old path where it was renamed.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {

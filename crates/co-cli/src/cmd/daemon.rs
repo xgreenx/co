@@ -6,6 +6,7 @@ pub mod common;
 pub mod compiler;
 pub mod contentseats;
 pub mod copies;
+pub mod decided;
 pub mod deciding;
 pub mod designs;
 pub mod duties;
@@ -1019,6 +1020,7 @@ impl Daemon {
                 build: self.build.clone(),
                 reach,
                 carry: Arc::clone(&self.carry),
+                yes: self.yes(),
                 clock,
             },
             ledgers: Ledgers {
