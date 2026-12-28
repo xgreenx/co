@@ -10,6 +10,7 @@ use crate::{
         Id,
         Node,
         Role,
+        Span,
     },
     lints::Place,
 };
@@ -25,9 +26,42 @@ const LEAST: usize = 25;
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Does(Vec<String>);
 
-impl Does {
+impl Node {
+    /// Whether its sign stands behind what it changes: `count++` gives the value from before.
+    fn is_behind(&self) -> bool {
+        let of = self.below.first().map(|(_, of)| of.src.start);
+        self.is("UnaryOperation") && of == Some(self.src.start)
+    }
+}
+
+impl Look<'_, '_> {
+    /// Which of its places `node` leaves empty, where it takes or gives several values: how many commas stand before each
+    /// one that it fills.
+    fn gaps(&self, node: &Node) -> Vec<usize> {
+        if !matches!(
+            &*node.kind,
+            "TupleExpression" | "VariableDeclarationStatement"
+        ) {
+            return Vec::new();
+        }
+        let mut from = node.src.start;
+        let gaps = node.below.iter().map(|(_, one)| {
+            let gap = Node {
+                src: Span {
+                    start: from,
+                    length: one.src.start.saturating_sub(from),
+                    source: node.src.source,
+                },
+                ..Node::default()
+            };
+            from = one.src.start + one.src.length;
+            self.text(&gap).matches(',').count()
+        });
+        gaps.collect()
+    }
+
     /// What `function` does; none without a body that is long enough.
-    fn of(function: &Node) -> Option<Does> {
+    fn does(&self, function: &Node) -> Option<Does> {
         let body = function.at(Role::Body)?;
         let own = function
             .within()
@@ -41,11 +75,18 @@ impl Does {
         let parts = parts.map(|node| {
             let own = node.names.or(Some(node.id)).and_then(|id| numbers.get(&id));
             let name = own.map_or_else(|| node.name.clone(), |nth| format!("#{nth}"));
-            let text = node.text.as_deref().unwrap_or_default();
+            // Bytes that are no text stand in the code alone.
+            let text = match &node.text {
+                None if node.is("Literal") => self.text(node),
+                text => text.clone().unwrap_or_default(),
+            };
             let (kind, member) = (&node.kind, &node.member);
             format!(
-                "{kind} {} {} {name} {member} {text}",
-                node.sort, node.operator
+                "{kind} {} {} {} {:?} {name} {member} {text}",
+                node.sort,
+                node.operator,
+                node.is_behind(),
+                self.gaps(node)
             )
         });
         let parts: Vec<String> = parts.collect();
@@ -59,7 +100,7 @@ impl Look<'_, '_> {
         let mut alike: BTreeMap<Does, Vec<(Id, &Node)>> = BTreeMap::new();
         for (id, node) in self.functions() {
             self.has_time()?;
-            if let Some(does) = Does::of(node) {
+            if let Some(does) = self.does(node) {
                 alike.entry(does).or_default().push((id, node));
             }
         }

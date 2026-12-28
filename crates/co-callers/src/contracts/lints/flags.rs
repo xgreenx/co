@@ -166,6 +166,7 @@ impl Look<'_, '_> {
             self.has_time()?;
             let of = self.laid.code.declared.get(&id).and_then(|one| one.of);
             for one in self.together(function) {
+                self.has_time()?;
                 let groups = groups.entry((of, one.holder)).or_default();
                 let met = groups
                     .iter_mut()
