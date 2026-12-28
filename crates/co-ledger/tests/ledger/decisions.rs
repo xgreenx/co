@@ -1149,7 +1149,8 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
 /// A line of the owner's words is undecided until a decision cites it or holds its words, or the manager says why it
 /// holds none. A decision of another task with the same words, said the same day, holds none of its lines. Breaks: count
 /// only the cited lines, and a decision recorded from elsewhere leaves its line undecided; let the words of any task's
-/// decision hold a line; or let a line that a decision cites be called plain.
+/// decision hold a line; let a line that a decision cites be called plain; or take the word of
+/// one person, or a confirmation of another reason.
 #[test]
 fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
     let mut records = Records::new();
@@ -1203,13 +1204,41 @@ fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
     records.log.push_str(&format!("{}\n", line.line()?));
 
     let sayings = Saying::all(&intake);
+    let undecided = |ledger: &Ledger| -> Vec<usize> {
+        let undecided = ledger.undecided("T-0001", &sayings).into_iter();
+        undecided.map(|saying| saying.number).collect()
+    };
+    assert_eq!(undecided(&records.ledger()?), [3, 4], "one person said so");
+    let second = Signature {
+        by: "local_lead",
+        ..by
+    };
+    let agreed = records.ledger()?.agree(&source(3)?, second)?;
+    records.log.push_str(&format!("{}\n", agreed.line()?));
     let ledger = records.ledger()?;
-    let undecided: Vec<usize> = ledger
-        .undecided("T-0001", &sayings)
-        .into_iter()
-        .map(|saying| saying.number)
-        .collect();
-    assert_eq!(undecided, [4]);
+    assert_eq!(undecided(&ledger), [4]);
+    let twice = |line: usize| -> Result<Option<String>, Box<dyn Error>> {
+        Ok(ledger
+            .agree(&source(line)?, second)
+            .err()
+            .map(|e| e.to_string()))
+    };
+    for line in [3, 4] {
+        let refused = twice(line)?.ok_or("nothing waits")?;
+        assert!(refused.contains("waits for no confirmation"), "{refused}");
+    }
+    assert_eq!(
+        twice(1)?,
+        Some(format!("{} holds {}", source(1)?, cited.id))
+    );
+
+    let anew = ledger.plain(source(3)?, "rule D-12".parse()?, by)?;
+    let log = format!("{}{}\n", records.log, anew.line()?);
+    assert_eq!(
+        undecided(&log.parse()?),
+        [3, 4],
+        "another reason waits anew"
+    );
 
     let refused = |source: Source, because: Because| {
         ledger

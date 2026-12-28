@@ -51,12 +51,15 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
+    PointAnswered,
+    PointId,
     PrHelped,
     PrLook,
     PrSettled,
     PrState,
     PullRequestRef,
     PushCounts,
+    QuestionId,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -423,6 +426,8 @@ pub struct Task {
     pub row_looks: BTreeMap<String, RowLook>,
     /// What an agent answered about the design of plan rows, the oldest first.
     pub shapes: Vec<ShapeTold>,
+    /// What each row answered last to each point of the owner, by the row's id.
+    pub points: BTreeMap<String, BTreeMap<PointId, PointAnswered>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
@@ -930,6 +935,10 @@ impl Task {
             }
             Body::ShapeAsked(asked) => self.shape_asked(asked, event.at),
             Body::ShapeSettled(settled) => self.shape_settled(settled),
+            Body::PointAnswered(said) => {
+                let row = self.points.entry(said.row.clone()).or_default();
+                row.insert(said.answered.point, (**said).clone());
+            }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => {
@@ -1209,21 +1218,6 @@ impl Task {
         self.pr_rows.get(pr).map_or_else(design, Vec::as_slice)
     }
 
-    /// The merged designs that the rows of `pr` came from, each once.
-    pub fn designs_behind(&self, pr: &impl NamesChange) -> Vec<&RowsDesigned> {
-        let mut behind: Vec<&RowsDesigned> = Vec::new();
-        for design in self
-            .work_in(pr)
-            .iter()
-            .filter_map(|row| self.designed.get(row))
-        {
-            if behind.iter().all(|one| one.url != design.url) {
-                behind.push(design);
-            }
-        }
-        behind
-    }
-
     /// Those of [`Task::rows_of`] whose work is in `pr`: none for a design.
     pub fn work_in(&self, pr: &impl NamesChange) -> &[String] {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
@@ -1318,6 +1312,39 @@ impl Task {
             .iter()
             .filter(|(pr, _)| !self.settled.contains_key(*pr));
         links.map(|(pr, by)| (pr, by.as_str()))
+    }
+
+    /// Each point that a row would build otherwise than the owner said, with its row and the question that asks him; none
+    /// where he was not asked yet.
+    pub fn points_changed(
+        &self,
+    ) -> impl Iterator<Item = (&str, PointId, Option<QuestionId>)> {
+        self.points.iter().flat_map(|(row, points)| {
+            let changed = points
+                .iter()
+                .filter(|(_, said)| said.answered.answer.proposed().is_some());
+            changed.map(move |(point, said)| (row.as_str(), *point, said.asked))
+        })
+    }
+
+    /// The questions that ask the owner about a point that a row would build otherwise than he said, each with its row.
+    pub fn points_asked(&self) -> impl Iterator<Item = (&str, QuestionId)> {
+        self.points_changed()
+            .filter_map(|(row, _, asked)| Some((row, asked?)))
+    }
+
+    /// The question by which a row of `pr` put `proposed` in place of `point` to the owner before its code.
+    pub fn asked_before_code(
+        &self,
+        pr: &impl NamesChange,
+        point: PointId,
+        proposed: &str,
+    ) -> Option<QuestionId> {
+        self.rows_of(pr).iter().find_map(|row| {
+            let said = self.points.get(row)?.get(&point)?;
+            said.asked
+                .filter(|_| said.answered.answer.proposed() == Some(proposed))
+        })
     }
 
     /// Whether the member `name` gave `row` back as the last who let it go.

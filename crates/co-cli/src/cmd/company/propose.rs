@@ -12,7 +12,9 @@ use co_core::{
     daemon::ask,
 };
 use co_messages::queue::QueueCheck;
+use co_review::before_code::RowPoints;
 use co_watch::designdrafts::{
+    DraftText,
     HandIn,
     HandInRoute,
     Handed,
@@ -37,7 +39,8 @@ use crate::{
 pub struct ProposeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
-    /// The draft, 25 lines at most; - reads standard input.
+    /// The draft, 25 lines at most, with a line more for each point of the owner: `P-0001.2=as asked`; - reads standard
+    /// input.
     #[arg(long, value_name = "path")]
     body_file: Option<BodyFile>,
     /// Why you have no draft.
@@ -54,10 +57,15 @@ impl Command for ProposeArgs {
     fn run(
         self,
         ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
+        checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let handed = match self.body_file {
-            Some(file) => Handed::Draft(file.read()?.try_into()?),
+            Some(file) => {
+                let draft: DraftText = file.read()?.try_into()?;
+                let store = ctx.company.store(&checked)?;
+                RowPoints::of_design(store, &self.url)?.answered_in(draft.as_ref())?;
+                Handed::Draft(draft)
+            }
             None => Handed::Nothing(self.none.unwrap_or_default().try_into()?),
         };
         let hand_in = HandIn {

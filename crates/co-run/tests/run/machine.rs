@@ -256,11 +256,11 @@ fn the_server_s_own_words_are_read() -> Outcome {
 fn a_run_waits_for_its_place_longer_than_a_machine_has_to_open() -> Outcome {
     let bench = Bench::cargo()?;
     let script = format!(
-        "echo 'waits 1'\nsleep 6\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
+        "echo 'waits 1'\nsleep 3\necho '{STARTED}'\necho '{PASSED}'\necho '{}'\n",
         ended(0)
     );
     let slow = Machine {
-        opens: Duration::from_secs(5),
+        opens: Duration::from_secs(2),
         ..bench.machine(&script)?
     };
     assert_eq!(bench.run(&slow)?.0, Ok(0));

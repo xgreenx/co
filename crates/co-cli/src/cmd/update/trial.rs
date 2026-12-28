@@ -509,18 +509,12 @@ impl Place<'_> {
         Ok(())
     }
 
-    /// A message ends its member's wait, and the member reads and answers it.
+    /// A message ends its member's wait, and the member reads and answers it. A wait's first poll looks at the end of its
+    /// time.
     fn wait(&self) -> Result<(), Refusal> {
         self.passes(Who::First, &["msg", "inbox"], "")?;
-        let (waited, asked) = thread::scope(|scope| {
-            let wait = scope.spawn(|| {
-                self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], "")
-            });
-            let asked = self.asked(Who::First);
-            (wait.join(), asked)
-        });
-        let asked = asked?;
-        waited.map_err(|_| Refusal::new("the wait's thread panicked"))??;
+        let asked = self.asked(Who::First)?;
+        self.passes(Who::First, &["msg", "wait", "--timeout", "1s"], "")?;
         self.reads(Who::First, &asked)?;
         self.answers(Who::First, &asked)
     }
