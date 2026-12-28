@@ -1656,8 +1656,8 @@ fn what_goes_together_has_eight_points_at_most() {
     }
 }
 
-/// Breaks: count the changes or the points of one feature's parts; join one that serves another feature, or none; or read
-/// the features of a request's rows alone.
+/// Breaks: count the changes or the points of one feature's parts; join one that serves another feature or none, or that
+/// names no row; read the features of a request's rows alone; or part one whose feature the plan names no more.
 #[test]
 fn the_parts_of_one_feature_go_together_however_many_they_are() {
     let part = |name: &str| Finished {
@@ -1666,6 +1666,11 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
     };
     let names = ["Oven", "Door", "Sale", "Sign", "Roof"];
     let mut crowding = Crowding::full(names.map(part).to_vec());
+    let of_three = OpenPull {
+        body: "Why it is.\n\n**Joined**\n\n- One\n- Two\n".to_owned(),
+        ..open(12, "b.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), of_three]);
     let tasks = &crowding.desk.tasks;
     let plan = "| task | feature | owner | points | state |\n|---|---|---|---|---|\n\
                 | Oven: it bakes | Bread | a | 5 | open |\n\
@@ -1674,7 +1679,7 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
                 | Sign: it shines | Bread | a | 5 | open |\n\
                 | Roof: it holds | Bread | a | 5 | open |\n\
                 | Till: it counts | – | a | 5 | open |\n";
-    fs::write(tasks.root().join(TASK).join("plan.md"), plan).expect("a plan");
+    let path = tasks.root().join(TASK).join("plan.md");
     let theirs = PrRow {
         url: open(12, "").pr.into(),
         row: "Oven".to_owned(),
@@ -1683,9 +1688,7 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
     tasks
         .append(TASK, &session(LEAD), theirs.into(), None)
         .expect("their row");
-    crowding.told();
     let one = Some("oven");
-    let groups: BTreeMap<_, _> = crowding.groups().into_iter().collect();
     let expected = [
         ("oven", one),
         ("door", one),
@@ -1693,27 +1696,34 @@ fn the_parts_of_one_feature_go_together_however_many_they_are() {
         ("sign", one),
         ("roof", one),
     ];
-    let expected = expected.map(|(name, group)| into(name, group));
-    assert_eq!(groups, BTreeMap::from(expected));
+    let expected = BTreeMap::from(expected.map(|(name, group)| into(name, group)));
+    // The part whose feature the plan names no more stays with the others.
+    let unnamed = plan.replace("it shines | Bread", "it shines | –");
+    for now in [plan, &unnamed] {
+        fs::write(&path, now).expect("a plan");
+        crowding.told();
+        let groups: BTreeMap<_, _> = crowding.groups().into_iter().collect();
+        assert_eq!(groups, expected, "{now}");
+    }
 
-    let fits = |row: &str| {
+    let fits = |row: Option<&str>| {
         let ask = FitsAsk {
             into: open(12, "").pr,
             branch: "wall".to_owned(),
             own: None,
             files: vec!["wall.rs".to_owned()],
             lines: Some(1),
-            rows: vec![format!("{TASK}/{row}").parse().expect("a row")],
+            rows: row.into_iter().flat_map(rows).map(|one| one.row).collect(),
             because: None,
         };
         let asker = asking("local_developer");
         let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &asker, ask);
         answer.expect("an answer")
     };
-    assert_eq!(fits("Roof"), None);
-    for other in ["Sale", "Till"] {
+    assert_eq!(fits(Some("Roof")), None);
+    for other in [Some("Sale"), Some("Till"), None] {
         let why = fits(other).expect("no part of it");
-        assert!(why.contains("more than 8 points"), "{other}: {why}");
+        assert!(why.contains("more than 3 changes"), "{other:?}: {why}");
     }
 }
 
