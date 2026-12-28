@@ -1877,6 +1877,12 @@ fn passed_ci_of_a_request_that_shows_a_change_tells_each_reviewer_left_behind() 
     passed_ci_is_told(|folder, task| folder.numbers(&task.id, "local_developer"));
 }
 
+/// Break: ask one again whose place another of the role took since.
+#[test]
+fn passed_ci_is_told_to_the_last_reader_of_a_role_alone() {
+    passed_ci_is_told(|folder, task| folder.approve(&task.id, "local_abel", BEFORE));
+}
+
 /// Each reviewer hears it of PR 9, on whose task `begins` wrote before their verdicts.
 fn passed_ci_is_told(begins: impl Fn(&TaskFolder, &Task)) {
     let judged = |folder: &TaskFolder, task: &Task| {

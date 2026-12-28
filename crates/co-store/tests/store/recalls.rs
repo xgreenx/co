@@ -337,10 +337,9 @@ fn an_approve_without_a_list_and_one_beside_a_refusal_do_not_stand() {
         Decision::Changes,
         On::pr(FIRST, SEATS),
     );
-    let refused = ("peer", "its position asks for a change");
     assert_eq!(
         case.called(pushed),
-        whys(&[("other", "asked for a change"), refused, lead])
+        whys(&[("other", "asked for a change"), lead])
     );
     assert!(!case.counted(pushed).contains("peer"));
 }
@@ -366,4 +365,59 @@ fn an_approve_that_stands_says_none_of_its_checks() {
         task.turns(&mut pushed)
             .said(&pull(URL), Some(&commit_id(HEAD)), [&task]);
     assert!(!said.holds("security-auditor", "not-critical"));
+}
+
+/// The later reader of a role speaks for it alone. Breaks: let the earlier approve fill the role although the later reader
+/// has to read again; or ask the earlier one again.
+#[test]
+fn the_last_reader_of_a_role_speaks_for_it_alone() {
+    let mut case = approved();
+    let approve = Verdict {
+        back: vec!["web/**".to_owned()],
+        ..On::pr(SECOND, SEATS).ballot("developer", Decision::Approve)
+    };
+    case.by("other", approve);
+    let of_the_last = Pushed {
+        files: &["web/page.ts"],
+        ..Pushed::default()
+    };
+    assert_eq!(
+        case.called(of_the_last),
+        whys(&[("other", "named web/page.ts")])
+    );
+    let counted = case.counted(of_the_last);
+    assert!(!counted.contains("peer") && !counted.contains("other"));
+    let of_the_first = Pushed {
+        files: &["src/main.rs"],
+        ..Pushed::default()
+    };
+    assert!(!case.called(of_the_first).contains_key("peer"));
+    let counted = case.counted(of_the_first);
+    assert!(counted.contains("other") && !counted.contains("peer"));
+}
+
+/// Breaks: let the `changes` of an earlier reader hold the request once another of the role approved; or let an approve that
+/// came before a `changes` fill the role.
+#[test]
+fn a_changes_ends_with_the_next_reader_and_so_does_an_approve() {
+    let mut case = approved();
+    case.refuses("peer", FIRST);
+    case.verdict_as("other", "developer", Decision::Approve, On::pr(HEAD, SEATS));
+    let pushed = Pushed::default();
+    let counted = case.counted(pushed);
+    assert!(counted.contains("other") && !counted.contains("peer"));
+    let task = case.task();
+    assert!(task.asking(&pull(URL), &"developer".into()).is_empty());
+    case.refuses("peer", HEAD);
+    let counted = case.counted(pushed);
+    assert!(counted.contains("peer") && !counted.contains("other"));
+}
+
+/// Break: let the author's own approve, given in the role of developer, end the review of that role.
+#[test]
+fn the_author_s_own_approve_takes_nobody_s_place() {
+    let mut case = approved();
+    case.approves("developer", HEAD, &["src/**"]);
+    let counted = case.counted(Pushed::default());
+    assert!(counted.contains("peer") && counted.contains("developer"));
 }

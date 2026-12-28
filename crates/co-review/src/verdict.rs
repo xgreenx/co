@@ -78,6 +78,10 @@ use crate::{
         Read,
         ReadFirst,
     },
+    round::{
+        HasSeat,
+        Second,
+    },
     step::Seen,
 };
 
@@ -114,6 +118,8 @@ pub struct Judgment<'a> {
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
+    /// Who else has a seat of the change now.
+    pub reading: &'a [HasSeat],
 }
 
 /// A message a typed review names, as the messages log holds it.
@@ -619,6 +625,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(on_pr) => self.beside(&task, on_pr.change)?,
             None => None,
         };
+        let second = pr.zip(sha).filter(|_| beside.is_none());
+        let second = second.map(|(on_pr, sha)| Second {
+            task: &task,
+            pr: on_pr.change,
+            member: &member,
+            role: &role,
+            sha,
+            reading: asked.reading,
+        });
+        if let Some(why) = second.as_ref().and_then(Second::refusal) {
+            return Err(why.into());
+        }
         // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
         if seated
             && asked.typed.is_none()
@@ -770,6 +788,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        let judges = |by: &str| lifts.contains_key(by);
+        if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
+            return Err(why.into());
         }
         let (mut required, mut base_sha) = (Vec::new(), None);
         if let (Some(on_pr), Some(sha)) = (pr, sha) {

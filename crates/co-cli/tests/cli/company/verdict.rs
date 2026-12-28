@@ -737,3 +737,17 @@ fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
     let own = desk.judge("developer", &["approve"]);
     assert!(own.starts_with("recorded: developer approve"), "{own}");
 }
+
+/// Breaks: record it all the same; or ask the daemon for nothing, so that who lost the seat is not told.
+#[test]
+fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
+    let desk = Desk::new();
+    desk.sent.1.lock().expect("the queue").reads = Some("aud-2".to_owned());
+    let line = [URL, "changes", "--note", "a race", "--sha", HEAD];
+    let refused = desk.verdict("security-auditor", &line);
+    let refused = refused.expect_err("another reads").to_string();
+    assert!(refused.contains("and aud-2 reads it now"), "{refused}");
+    let task = desk.case.folder.store().load(&desk.case.task).expect("it");
+    assert_eq!(task.verdicts().count(), 0);
+    desk.judge("peer", &["changes", "--note", "a race"]);
+}

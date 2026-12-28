@@ -78,6 +78,8 @@ pub struct Entry<'t> {
     /// Whether its change went from another commit then, so its writer was shown another difference; false outside
     /// [`Task::thread`].
     rebased: bool,
+    /// Where in the thread the review stands that took this one's place; none outside [`Task::thread`].
+    successor: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,6 +100,7 @@ impl<'t> Entry<'t> {
             said,
             own: false,
             rebased: false,
+            successor: None,
         })
     }
 
@@ -167,6 +170,17 @@ impl<'t> Entry<'t> {
     /// The verdict it is, where that counts: one given beside the seats fills no place and holds no merge.
     pub fn counted(&self) -> Option<&'t Verdict> {
         self.verdict().filter(|verdict| verdict.beside.is_none())
+    }
+
+    /// Where in the thread the first review stands that another member of its role gave after it: that one speaks for the
+    /// role since. None for the role's last reader, for the author's own verdict and for a manager's.
+    pub fn successor(&self) -> Option<usize> {
+        self.successor
+    }
+
+    /// Whether no other member of its role took its place among the thread's first `until` entries.
+    pub(crate) fn stands(&self, until: usize) -> bool {
+        self.successor.is_none_or(|at| at >= until)
     }
 }
 
@@ -390,7 +404,60 @@ impl Task {
                 None => author = Some(member),
             }
         }
+        if let Some(change) = on.change() {
+            self.succeed(&change, &mut thread);
+        }
         thread
+    }
+
+    /// Tells each review of `change` in `thread` which one took its place: one member of a role reads a change at a time,
+    /// and the last one speaks for the role.
+    fn succeed(&self, change: &ChangeName, thread: &mut [Entry<'_>]) {
+        let author = self.self_reviewer(change);
+        // By role, the member whose reviews in a row were seen last from the end, where these begin, and what follows them.
+        let mut rows: HashMap<&str, (&str, usize, Option<usize>)> = HashMap::new();
+        for (at, entry) in thread.iter_mut().enumerate().rev() {
+            let Some((member, role)) = self.reads(author, entry) else {
+                continue;
+            };
+            let next = match rows.get(role) {
+                Some(&(same, _, next)) if same == member => next,
+                Some(&(_, first, _)) => Some(first),
+                None => None,
+            };
+            entry.successor = next;
+            rows.insert(role, (member, at, next));
+        }
+    }
+
+    /// The member and role whose review of a change by `author` the entry is; none for the author's own verdict, one given
+    /// beside the seats, and a manager's, which holds the merge until its giver ends it.
+    fn reads<'t>(
+        &'t self,
+        author: Option<&str>,
+        entry: &Entry<'t>,
+    ) -> Option<(&'t str, &'t str)> {
+        let verdict = entry.counted()?;
+        let member = self.member_id(&entry.event.session);
+        let own = author.is_some_and(|author| entry.own || author == member);
+        (!own && verdict.role != *MANAGER).then_some((member, verdict.role.as_str()))
+    }
+
+    /// The member that reviewed `change` at `sha` for `role`, with the verdict, while it speaks for the role.
+    pub fn reader_at(
+        &self,
+        change: &impl NamesChange,
+        role: &RoleKey,
+        sha: &Sha,
+    ) -> Option<(&str, &Verdict)> {
+        let author = self.self_reviewer(change);
+        let mut thread = self.thread(&change.subject()).into_iter().rev();
+        thread.find_map(|entry| {
+            let (member, as_role) = self.reads(author, &entry)?;
+            let verdict = entry.verdict()?;
+            let there = as_role == role.as_str() && verdict.sha.as_ref() == Some(sha);
+            (there && entry.successor.is_none()).then_some((member, verdict))
+        })
     }
 
     /// Whether `entry` was written by its PR's recorded author, whom another member has replaced since.
@@ -689,19 +756,16 @@ impl Task {
         &last.findings
     }
 
-    /// Each `changes` in `role` that stands on a PR: the last verdict there of a member other than its author, which no
-    /// other review lifted.
+    /// Each `changes` in `role` that stands on a PR: the last verdict there of the member that speaks for the role, or of
+    /// each manager; never of its author.
     pub fn asking(&self, pr: &impl NamesChange, role: &RoleKey) -> Vec<Asking<'_>> {
         let author = self.self_reviewer(pr);
         let mut last: IndexMap<&str, Asking<'_>> = IndexMap::new();
         for entry in self.thread(&pr.subject()) {
-            let Some(verdict) = entry.counted().filter(|verdict| verdict.role == *role)
-            else {
+            let given = entry.counted().filter(|_| entry.successor.is_none());
+            let Some(verdict) = given.filter(|verdict| verdict.role == *role) else {
                 continue;
             };
-            for lifted in verdict.lifts.keys() {
-                last.shift_remove(lifted.as_str());
-            }
             let member = self.member_id(&entry.event.session);
             let at = entry.event.at;
             last.insert(
@@ -833,8 +897,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
     /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
-    /// ([`Carries::reads_on`]). One that another member's review lifted counts nowhere, nor does what its giver said
-    /// before it. One given as the PR's author by a member another has replaced counts nowhere:
+    /// ([`Carries::reads_on`]). One counts nowhere once another member reviewed in that position after it: whoever read the
+    /// PR last speaks for the role. One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
     ///
     /// An approve of a change that no pull request shows counts while the change goes from the commit that it went from then.
@@ -915,11 +979,6 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
-            for lifted in verdict.lifts.keys() {
-                let seat = (lifted.as_str(), verdict.role.as_str());
-                latest.shift_remove(&seat);
-                stepped.shift_remove(&seat);
-            }
             let key = (task.member_id(&entry.event.session), verdict.role.as_str());
             let steps = steps.entry(key).or_default();
             match verdict.read {
@@ -939,7 +998,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 }
                 None => {}
             }
-            if entry.counted().is_none() || task.replaced(entry) {
+            let gone = !entry.stands(thread.len()) || task.replaced(entry);
+            if gone || entry.counted().is_none() {
                 continue;
             }
             // On GitHub `on_base` below tells it.
@@ -1013,7 +1073,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let author = task.self_reviewer(pr);
         let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
-        for entry in thread {
+        for entry in thread.iter().filter(|entry| entry.stands(thread.len())) {
             if let Some(verdict) = entry.counted() {
                 last.insert(
                     (task.member_id(&entry.event.session), verdict.role.as_str()),
@@ -1091,8 +1151,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     }
 
     /// Each reviewing member and position whose latest verdict at one commit asks for changes: a member in two
-    /// positions objects in each on its own. Another member's approval of the same position alone does not lift it: that
-    /// member's review names it in its `lifts`. `until` as in [`Turns::ballots`].
+    /// positions objects in each on its own. A later review by another member of the position ends it. `until` as in [`Turns::ballots`].
     pub fn objectors(
         &mut self,
         pr: &impl NamesChange,

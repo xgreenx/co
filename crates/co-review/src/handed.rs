@@ -87,7 +87,8 @@ impl fmt::Display for Size {
 }
 
 /// What the other reviewers of a request ask to change, as whoever gave a verdict on it reads it: before that it would
-/// lead their look. One who approved since asks nothing any more.
+/// lead their look. One who approved since asks nothing any more, nor does one whose place
+/// another of the role took.
 #[derive(Clone, Debug)]
 pub struct Others<'t> {
     asking: Vec<(&'t str, &'t Verdict)>,
@@ -106,14 +107,10 @@ impl<'t> Others<'t> {
             return Others { asking };
         }
         for entry in task.thread(&pr.subject()) {
-            if let Some(verdict) = entry.verdict() {
-                asking.retain(|(who, last)| {
-                    last.role != verdict.role || !verdict.lifts.contains_key(*who)
-                });
-            }
             let by = task.member_id(&entry.event.session);
             let Some(verdict) = entry
                 .verdict()
+                .filter(|_| entry.successor().is_none())
                 .filter(|given| by != member || given.role != *role)
             else {
                 continue;
