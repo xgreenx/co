@@ -166,6 +166,7 @@ use crate::{
 
 /// The name of the row that a task opened outside every session begins with.
 const FIRST_ROW: &str = "First";
+
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merges {
