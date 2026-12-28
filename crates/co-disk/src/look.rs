@@ -504,14 +504,6 @@ impl Disk<'_> {
             .then(|| "it is marked to be kept".to_owned()))
     }
 
-    /// A folder the settings keep that is not there: a word that holds nothing, such as a misspelt one.
-    pub(crate) fn lost_keep(&self) -> Option<&PathBuf> {
-        self.rules
-            .keep
-            .iter()
-            .find(|keep| !self.home.join(keep).exists())
-    }
-
     /// Why the clone at `top` keeps `folder`; none for a clone of a named repository. What its owner changed there does
     /// not count: only what a program writes again goes.
     fn clone_keeps(

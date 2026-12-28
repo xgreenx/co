@@ -1,6 +1,12 @@
 //! `disk.toml`: what may go from the machine's disk, because it can be built or fetched again.
 
-use std::path::PathBuf;
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::{
     Build,
@@ -53,6 +59,43 @@ impl DiskRules {
     ) -> Result<DiskRules, Refusal> {
         build.read_on_main(DiskRules::FILE, runner)
     }
+
+    /// Everything that stays is there below `home`: a kept path that is not, such as a misspelt one, holds nothing back.
+    pub fn keep_holds(&self, home: &Path) -> Result<(), KeepError> {
+        let mut gone = Vec::new();
+        for keep in &self.keep {
+            match home.join(keep).try_exists() {
+                Ok(true) => {}
+                Ok(false) => gone.push(keep.display().to_string()),
+                Err(source) => {
+                    return Err(KeepError::Unread {
+                        keep: keep.clone(),
+                        source,
+                    });
+                }
+            }
+        }
+        match gone.is_empty() {
+            true => Ok(()),
+            false => Err(KeepError::Gone(gone)),
+        }
+    }
+}
+
+/// Why nothing goes while the settings keep what they do.
+#[derive(Debug, thiserror::Error)]
+pub enum KeepError {
+    /// These are not there.
+    #[error("nothing goes while the settings keep what is not there: {}", .0.join(", "))]
+    Gone(Vec<String>),
+    /// Nobody can tell whether it is there.
+    #[error("nothing goes while the settings keep {}, which does not read: {source}", .keep.display())]
+    Unread {
+        /// What the settings keep.
+        keep: PathBuf,
+        /// What the system said.
+        source: io::Error,
+    },
 }
 
 /// A folder of what a program fetched and fetches again.
