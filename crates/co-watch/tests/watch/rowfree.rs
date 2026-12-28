@@ -579,6 +579,25 @@ fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
     assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
 }
 
+/// Break: name the branch that a clone follows whatever it is, and a branch begun at the trunk is told as pushed to it.
+#[test]
+fn a_row_that_is_free_again_names_no_trunk_as_its_work() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(&clone, &["branch", "-m", "work"]);
+    git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+    assert_eq!(left.branch, None);
+}
+
 /// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
 /// past the row's take where its member asked for none.
 #[test]
