@@ -191,6 +191,7 @@ use co_watch::{
         Unread,
         Unsaid,
     },
+    openchanges::ReviewName,
     prs::Hears,
     queues::{
         Queued,
@@ -2664,9 +2665,9 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     };
     let is_told = |head: &str| {
         let told = UnderReview {
-            pr: unlinked.clone(),
+            name: unlinked.clone().into(),
             head: commit_id(head),
-            base: TRUNK.to_owned(),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: false,
             draft: head == HEAD,
             pushed: None,
@@ -2679,9 +2680,9 @@ fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
     is_told(HEAD);
     let here = pull(URL).repo;
     let told = standings.under_review(&here).expect("they are known");
-    let told: Vec<(&PullRequestRef, bool)> =
-        told.iter().map(|one| (&one.pr, one.ours)).collect();
-    let (linked, beside) = (pull(URL), pull(ASIDE));
+    let told: Vec<(&ReviewName, bool)> =
+        told.iter().map(|one| (&one.name, one.ours)).collect();
+    let (linked, beside) = (pull(URL).into(), pull(ASIDE).into());
     assert_eq!(told, [(&linked, true), (&beside, false)], "each once");
     assert_eq!(standings.repositories(), [site.clone(), here].into());
 
