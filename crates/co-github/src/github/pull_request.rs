@@ -651,6 +651,36 @@ pub enum Outcome {
     Failed,
 }
 
+/// How the checks of a branch last ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchChecks {
+    /// Each that says something of one of its last commits.
+    pub last: Vec<LastCheck>,
+    /// Where the read ended before the branch did, if there: nothing older tells of any.
+    pub cut: Option<Cut>,
+}
+
+/// Why the checks of a branch were not all read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cut {
+    /// This commit has more checks than are read, and none of them is told.
+    Checks(Sha),
+    /// This is the last commit of the branch that was read: those of merged requests took the place of the ones before.
+    Commits(Sha),
+}
+
+/// How a check of a branch last ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastCheck {
+    /// Its name.
+    pub name: String,
+    /// How.
+    pub outcome: Outcome,
+    /// The commit, the newest one that it says something of.
+    pub commit: Sha,
+}
+
 /// A PR's head commit, whether it is a draft, and how the head's checks stand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ci {

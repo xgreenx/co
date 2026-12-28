@@ -27,6 +27,7 @@ use co_fixtures::{
     renamed::{
         CALLED,
         Renamed,
+        TRUNK,
     },
 };
 use co_github::MergeMethod;
@@ -106,7 +107,7 @@ impl Company {
             .expect("the program");
         let checkout = company.at("");
         let checkout = checkout.as_path();
-        checkout.init("main");
+        checkout.init(TRUNK);
         checkout.commit_paths(&["."], "The company");
         checkout.run(&["remote", "add", "origin", &checkout.display().to_string()]);
         company.daemon();

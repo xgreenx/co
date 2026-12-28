@@ -96,6 +96,11 @@ test('flags that one chain asks for stand for one state', () => {
     assert.deepEqual(flags(`${two} (${chain})\n`), [], chain)
 })
 
+// Break: end at a flag that has no name.
+test('a state of which only the setter is taken is no flag', () => {
+  assert.deepEqual(flags("import { useState } from 'react'\nexport function Card() {\n  const [, setCopied] = useState(false)\n  const copy = () => {\n    setCopied(true)\n  }\n  return <p onClick={copy}>copy</p>\n}\n"), [])
+})
+
 // Breaks: ask about flags that one condition joins, each a thing of its own, or about names worked out of others.
 test('flags that one condition joins are left alone', () => {
   assert.deepEqual(flags('export const rests = (page: { calm: boolean; shown: boolean; near: boolean }) => {\n  if (page.calm || !page.shown || !page.near) return true\n  return false\n}\n'), [])

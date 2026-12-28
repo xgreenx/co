@@ -1,7 +1,6 @@
 //! The branches that runs pushed for GitHub's macOS machines: a run takes its own away, unless its process died.
 
 use std::{
-    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -32,8 +31,6 @@ pub struct LeftBranches {
     pub build: Build,
     /// The queue.
     pub runs: Runs,
-    /// The company's checkout, in which git starts.
-    pub checkout: PathBuf,
     /// What runs git.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
 }
@@ -67,7 +64,6 @@ impl Duty for LeftBranches {
             let branches = Branches {
                 leaves,
                 github: GITHUB,
-                clone: &self.checkout,
                 runner: &*self.runner,
             };
             branches.clear(&self.runs)?;

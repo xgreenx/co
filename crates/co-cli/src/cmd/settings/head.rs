@@ -15,12 +15,12 @@ use co_core::{
     Home,
     LIMITS,
     NamesChange,
-    ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
     Sha,
     System,
     company::{
+        main_fetched,
         main_ref,
         remote,
     },
@@ -251,7 +251,7 @@ impl HeadCheck<'_> {
 
     /// Fetches main and `sha` into the main checkout, in a company with a remote: main's commit.
     fn fetched(&self, sha: &str) -> Result<String, String> {
-        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        let main = main_fetched();
         let fetch = ["fetch", "--quiet", "--no-tags", "origin", &main, sha];
         if remote() {
             self.checkout

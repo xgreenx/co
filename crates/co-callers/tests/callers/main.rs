@@ -15,6 +15,7 @@ mod loaded;
 mod older;
 mod opens;
 mod own_tests;
+mod packages;
 mod page;
 mod readers;
 #[cfg(target_os = "macos")]
@@ -24,6 +25,7 @@ mod sent;
 mod solidity;
 mod suites;
 mod uses;
+mod versions;
 
 use co_callers::{
     Answer,
@@ -798,7 +800,7 @@ fn every_way_is_kept_and_read_again() {
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 
-    assert!(!kept.holds(&head).expect("a look"));
+    assert!(kept.read(&head).expect("a look").is_none());
     kept.keep(&traces).expect("kept");
     let traces = kept.read(&head).expect("read").expect("it is kept");
     let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();

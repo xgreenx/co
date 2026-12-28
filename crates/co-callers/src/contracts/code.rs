@@ -37,7 +37,17 @@ pub(crate) struct Limits<'f> {
     quoted: &'f Cell<usize>,
 }
 
-impl Limits<'_> {
+impl<'f> Limits<'f> {
+    /// Those within the time of the `fence`, beside what is `quoted` so far.
+    pub(crate) fn of(fence: Option<&'f Fence>, quoted: &'f Cell<usize>) -> Limits<'f> {
+        Limits {
+            fence,
+            links: Cell::default(),
+            notes: Cell::default(),
+            quoted,
+        }
+    }
+
     /// Counts `more` links that are held from now on; refused where they or the time are too much.
     pub(crate) fn hold(&self, more: usize) -> Result<(), NoPart> {
         if let Some(fence) = self.fence {
@@ -132,12 +142,7 @@ impl<'t> Code<'t> {
             contracts: HashMap::new(),
             declared: BTreeMap::new(),
             own,
-            limits: Limits {
-                fence,
-                links: Cell::default(),
-                notes: Cell::default(),
-                quoted,
-            },
+            limits: Limits::of(fence, quoted),
         };
         for (file, tree) in trees {
             for node in tree.all(Role::Other) {
