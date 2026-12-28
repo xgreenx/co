@@ -1377,6 +1377,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
         } else if waits {
             // Its architect may take it, and nobody hears of it before the answer.
+            call.at = self.board.waits_since(pr, group).unwrap_or(call.at);
         } else {
             late.extend(had);
             let lonely = last.and_then(|last| last.lonely.as_ref());

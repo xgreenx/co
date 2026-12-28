@@ -292,16 +292,25 @@ impl CallBoard {
         change: &ChangeName,
         group: &Group,
     ) -> (BTreeSet<String>, Option<At>) {
+        self.of_seat(change, group, |seat| (seat.heard.clone(), seat.asked))
+            .unwrap_or_default()
+    }
+
+    /// Since when the seat of `group` on `change` waits for the answer about its design.
+    pub(crate) fn waits_since(&self, change: &ChangeName, group: &Group) -> Option<At> {
+        self.of_seat(change, group, |seat| seat.waits.then_some(seat.since))?
+    }
+
+    /// What `read` makes of the seat of `group` on `change`.
+    fn of_seat<T>(
+        &self,
+        change: &ChangeName,
+        group: &Group,
+        read: impl FnOnce(&OpenSeat) -> T,
+    ) -> Option<T> {
         let followed = self.followed.lock().whole();
-        let seats = followed
-            .get(change)
-            .map(|followed| followed.seats.as_slice());
-        let seat = seats
-            .unwrap_or_default()
-            .iter()
-            .find(|seat| seat.group == *group);
-        seat.map(|seat| (seat.heard.clone(), seat.asked))
-            .unwrap_or_default()
+        let mut seats = followed.get(change)?.seats.iter();
+        seats.find(|seat| seat.group == *group).map(read)
     }
 
     /// What the ask of who reads for the seat of `group` on `change` says; none while nobody does.

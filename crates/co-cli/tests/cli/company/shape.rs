@@ -377,3 +377,33 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
     let again = station.asks().ask(&station.of).failed.unwrap_or_default();
     assert!(again.contains("it is asked once"), "{again}");
 }
+
+/// Break: write the answer as it came. The store refuses it three times, and what was paid for is lost.
+#[test]
+fn the_daemon_keeps_an_answer_without_its_credential() {
+    let token = format!("ghp_{}", "a".repeat(36));
+    let station =
+        Station::new(&format!("It holds {token}\\nAnother main object: the fire"));
+    let station = Station {
+        desk: station.desk.with_card(),
+        ..station
+    };
+    let asks = station.asks();
+    let asked = asks.ask(&station.of);
+    assert!(
+        asked
+            .answer
+            .as_deref()
+            .is_some_and(|text| text.contains(&token))
+    );
+    asks.note(&station.of, &asked).expect("kept");
+
+    let task = station.desk.case.folder.shared().shared(&station.of.task);
+    let task = task.expect("the task");
+    let kept = task.shape_in_code(&station.of.pr).expect("an answer");
+    let kept = kept.asked.answer.as_deref().unwrap_or_default();
+    assert!(
+        kept.contains("The answer held a credential") && !kept.contains(&token),
+        "{kept}"
+    );
+}

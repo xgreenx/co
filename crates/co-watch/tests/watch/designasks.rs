@@ -7,6 +7,7 @@ use std::sync::{
 
 use co_core::{
     Decision,
+    Presence,
     PullRequestRef,
     Refusal,
     Sha,
@@ -36,6 +37,7 @@ use co_watch::{
 
 use crate::calls::{
     ARCHITECT,
+    AUTHOR,
     DESIGN,
     FIRST,
     LEAD,
@@ -46,6 +48,8 @@ use crate::calls::{
     Told,
 };
 
+/// Another architect.
+const OTHER: &str = "local_other-architect";
 const LINE: &str = "- **What was asked about its design:** the answer.";
 
 /// The questions of one request, and what the tasks hold of them.
@@ -281,6 +285,74 @@ fn a_seat_that_was_called_already_stays_called() {
     assert_eq!(bench.seats.called(), [""; 0]);
     assert_eq!(bench.seats.duty.board.waiting(), []);
     bench.seats.take(ARCHITECT, Some(URL)).unwrap();
+}
+
+/// Break: have the seat wait of an architect who judged the request before the question was answered.
+#[test]
+fn an_architect_who_judged_the_request_before_is_called_at_once_after_a_push() {
+    let mut bench = Bench::of(READY, Questions::default());
+    assert_eq!(bench.seats.called(), [FIRST, LEAD]);
+    bench
+        .seats
+        .verdict(ARCHITECT, "architect", Decision::Changes);
+    assert_eq!(bench.seats.called(), [""; 0]);
+    bench.seats.github(Told {
+        sha: NEXT,
+        file: DESIGN,
+        ..READY
+    });
+    assert!(bench.seats.called().contains(&ARCHITECT.to_owned()));
+    assert_eq!(bench.seats.duty.board.waiting(), []);
+}
+
+/// Breaks: offer the seat to an architect whose turn ends while it waits; or keep it from that architect after the answer.
+#[test]
+fn an_architect_whose_turn_ends_hears_of_the_seat_once_the_question_is_answered() {
+    let mut bench = Bench::of(READY, Questions::default());
+    bench.seats.is(ARCHITECT, "architect", Presence::Working);
+    bench.seats.desk.hire(OTHER, "dry-other", "architect");
+    bench.seats.is(OTHER, "architect", Presence::Idle);
+    bench.seats.called();
+    bench.seats.desk.at("2026-12-17T10:08:00Z");
+    assert_eq!(bench.seats.hears(ARCHITECT), None);
+    bench.asks();
+    bench.asks();
+    assert_eq!(bench.seats.called(), [OTHER]);
+    bench.seats.desk.at("2026-12-17T10:12:00Z");
+    assert!(bench.seats.hears(ARCHITECT).is_some());
+}
+
+/// Break: say of a waiting seat that it opened at the last look.
+#[test]
+fn a_waiting_seat_says_since_when_it_is_open() {
+    let mut bench = Bench::of(READY, Questions::default());
+    let since = |bench: &Bench| {
+        let shown = bench.seats.duty.board.seats(&pull(URL)).unwrap().seats;
+        shown.iter().find(|seat| seat.waits).unwrap().since
+    };
+    bench.seats.called();
+    let first = since(&bench);
+    bench.seats.desk.at("2026-12-17T10:08:00Z");
+    bench.seats.called();
+    assert_eq!(since(&bench), first);
+}
+
+/// Break: ask about all that wait at once, on a day when many requests become ready.
+#[test]
+fn three_questions_are_asked_side_by_side_and_the_next_one_after_them() {
+    let mut bench = Bench::of(READY, Questions::default());
+    let told = Told {
+        file: DESIGN,
+        ..READY
+    };
+    bench.seats.requests_like(&told, AUTHOR, 10..=12);
+    bench.seats.called();
+    assert_eq!(bench.seats.duty.board.waiting().len(), 4);
+    bench.asks();
+    bench.asks();
+    assert_eq!(bench.asked(), 3);
+    bench.asks();
+    assert_eq!(bench.asked(), 4);
 }
 
 impl Questions {

@@ -162,7 +162,7 @@ fn found() -> Tags {
 const TASK: &str = "T-0001";
 const LINKED: &str = "2026-12-17T10:00:00Z";
 const NOW: &str = "2026-12-17T10:05:00Z";
-const AUTHOR: &str = "local_developer";
+pub(crate) const AUTHOR: &str = "local_developer";
 pub(crate) const FIRST: &str = "local_peer";
 pub(crate) const SECOND: &str = "local_second";
 const THIRD: &str = "local_third";
@@ -361,10 +361,20 @@ impl Seats {
 
     /// The same, linked by the member `by`.
     fn requests_of(&mut self, by: &str, new: RangeInclusive<u64>) {
-        let mut github = FakeGitHub::from(READY);
+        self.requests_like(&READY, by, new);
+    }
+
+    /// The same, GitHub telling of each what `told` says.
+    pub(crate) fn requests_like(
+        &mut self,
+        told: &Told,
+        by: &str,
+        new: RangeInclusive<u64>,
+    ) {
+        let mut github = FakeGitHub::from(told.clone());
         for number in 10..=*new.end() {
             let url = URL.replace("/pull/9", &format!("/pull/{number}"));
-            READY.add(&url, &mut github);
+            told.add(&url, &mut github);
             if new.contains(&number) {
                 self.write(by, linked(&url));
             }
@@ -372,7 +382,7 @@ impl Seats {
         self.reads(Arc::new(github));
     }
 
-    fn is(&self, session: &str, role: &str, state: Presence) {
+    pub(crate) fn is(&self, session: &str, role: &str, state: Presence) {
         let mut rows = self.rows.0.lock().unwrap();
         rows.retain(|row| row.session != session);
         rows.push(StaffRow {
@@ -494,7 +504,7 @@ impl Seats {
     }
 
     /// What `member` hears as its turn ends.
-    fn hears(&self, member: &str) -> Option<String> {
+    pub(crate) fn hears(&self, member: &str) -> Option<String> {
         Answer::<HearRoute>::answer(&self.takes(), &asking(member), ()).unwrap()
     }
 
