@@ -35,7 +35,8 @@ use crate::{
     lints::HeadLooks,
 };
 
-/// How often the record is looked at. A gap that stands at two looks was tried once more in between, by the lints' own duty.
+/// How often the record is looked at. The lints try a gap once more after five minutes, so that one which stands at two
+/// looks was tried again in between.
 const EVERY: Duration = Duration::from_secs(6 * 60);
 
 /// The duty.
