@@ -37,23 +37,28 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 
 This text is for `main`, and a command it names may be newer than your program. The text for a version stands at its tag: for 0.9.0, https://github.com/xgreenx/co/blob/0.9.0/README.md.
 
+Fetch it, and look whether it arrived whole:
+
 ```sh
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin &&
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256 &&
-shasum -a 256 -c co-aarch64-apple-darwin.sha256 &&
-chmod +x co-aarch64-apple-darwin &&
-./co-aarch64-apple-darwin --version
+shasum -a 256 -c co-aarch64-apple-darwin.sha256
 ```
 
-`shasum` says `OK` when the file arrived whole.
-
-**With [`gh`](https://cli.github.com), signed in,** you can also check GitHub's signed record that this repository built it. Do so before the `chmod` line:
+`shasum` says `OK` where it did, and nothing of who built it. GitHub's signed record says from which commit this repository built it. With [`gh`](https://cli.github.com), signed in, check that too:
 
 ```sh
 gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
 ```
 
-**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After `shasum`, and before you start it for the first time, take the mark off:
+Then start it:
+
+```sh
+chmod +x co-aarch64-apple-darwin &&
+./co-aarch64-apple-darwin --version
+```
+
+**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After the checks, and before you start it for the first time, take the mark off:
 
 ```sh
 xattr -d com.apple.quarantine co-aarch64-apple-darwin
