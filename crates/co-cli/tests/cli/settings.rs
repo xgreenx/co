@@ -228,7 +228,7 @@ impl Installed {
     /// What it says as it refuses to run.
     fn refusal(&self) -> Result<String, Box<dyn Error>> {
         let ran = self.hooks()?;
-        assert_eq!(ran.status.code(), Some(1));
+        assert_eq!(ran.status.code(), Some(1), "{ran:?}");
         assert_eq!(String::from_utf8(ran.stdout)?, "");
         Ok(String::from_utf8(ran.stderr)?)
     }

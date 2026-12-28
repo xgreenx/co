@@ -336,7 +336,7 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
     let home = Home::open()?;
     let copy = call("clonefile", 0);
     let swap = call("renamex_np", 2);
-    let image = "hdiutil create -quiet -skipunreadable -format UDRW";
+    let image = "hdiutil create -skipunreadable -format UDRW";
     for session in ["member", "lead"] {
         let to = |from: &str| format!("{session}-{}", from.replace(['/', '.'], "-"));
         for (from, read) in [
@@ -364,7 +364,8 @@ fn a_folder_above_a_place_stays_one() -> Outcome {
         }
         assert!(!home.images(&format!("{session}.dmg"))?, "{session}");
         let line = format!(
-            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg",
+            "{copy} work {} && cat {}/word && {image} -srcfolder work {session}-work.dmg > said 2>&1 || \
+             {{ cat said; false; }}",
             to("work"),
             to("work")
         );
