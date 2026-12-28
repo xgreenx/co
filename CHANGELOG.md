@@ -34,6 +34,9 @@ The middle number grows when a company has to do something: a settings file, a c
 - **Take `.github/workflows/callers.yml` out of your repositories before the update:** the workflow that it calls is gone.
   The daemon makes the index of each repository that a project in `projects.toml` names. `co settings project` lays no
   workflow, and says where a project is missing.
+- **Name `started` in `kept` of your `[lock]`,** in the daemon's state `~/.local/state/co/<id>`, and lay the lock before you
+  take this version, also where you start nobody by `co start`: that folder says which program is which member, and this
+  version asks it about each caller. Where `kept` names the whole state folder, `started` is in it already.
 - **On a machine that is no Mac with Apple's chip, install the toolchain that reads your code of Rust** before the update,
   where the daemon runs: `rustup toolchain install 1.100.1 --profile minimal`. Without it no request gets the lints of Rust
   or call paths there, and a request from outside that was tried without it gets them only with its next commit. On a Mac
@@ -91,8 +94,6 @@ The middle number grows when a company has to do something: a settings file, a c
   name can be started again once the program ended.
   - **Refused:** a start from inside a member's session or from a macOS sandbox, a name that somebody else has, and a role
     that `[lock]` of `shell.toml` leaves out.
-  - **With a `[lock]`,** name `started`, in the daemon's state `~/.local/state/co/<id>`, in `kept` and lay the lock
-    before you take this version: it holds who each program is.
   - **Without `[lock]`,** nothing tells a program that left its session behind from one that you started.
 - **`second-look.toml` names files that only some roles read again after a push:** `[[only_read_by]]` with `files` and
   `roles`, also for a new file and one of `all_read`; with `roles = []` such a file calls nobody. An approve that names
