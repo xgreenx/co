@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     fmt::Display,
     path::Path,
+    str::FromStr,
     time::Duration,
 };
 
@@ -202,10 +203,10 @@ impl TryFrom<String> for RefName {
     }
 }
 
-impl TryFrom<&str> for RefName {
-    type Error = NoRefName;
+impl FromStr for RefName {
+    type Err = NoRefName;
 
-    fn try_from(name: &str) -> Result<RefName, NoRefName> {
+    fn from_str(name: &str) -> Result<RefName, NoRefName> {
         name.to_owned().try_into()
     }
 }
@@ -702,7 +703,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 let repo = repo.clone();
                 let named = match text.parse() {
                     Ok(number) => Named::Number(number),
-                    Err(_) => Named::Branch(text.try_into()?),
+                    Err(_) => Named::Branch(text.parse()?),
                 };
                 Ok(Read::PullRequest { repo, named })
             },
@@ -816,8 +817,8 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::Compare {
                     repo: repo.clone(),
-                    base: base.try_into()?,
-                    head: head.try_into()?,
+                    base: base.parse()?,
+                    head: head.parse()?,
                 })
             },
         )
@@ -902,7 +903,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::BranchChecks {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -914,7 +915,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::Guarded {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -926,7 +927,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             || {
                 Ok(Read::OpenPr {
                     repo: repo.clone(),
-                    branch: branch.try_into()?,
+                    branch: branch.parse()?,
                 })
             },
         )
@@ -1021,7 +1022,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 Ok(Read::FileTexts {
                     repo: repo.clone(),
                     paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-                    at: git_ref.try_into()?,
+                    at: git_ref.parse()?,
                 })
             },
         )
