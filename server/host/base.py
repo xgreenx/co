@@ -21,9 +21,6 @@ HERE = Path(__file__).resolve().parent
 STORE = Path("/var/lib/build-server")
 UBUNTU = "https://cloud-images.ubuntu.com/noble/current/"
 IMAGE = "noble-server-cloudimg-amd64.img"
-# How many images of a repository stay. A job starts from one of the two newest, and the third is there for a job that
-# chose the older of them just before the next image came.
-STAY = 3
 KEYS = "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg"
 NETWORK = ["-netdev", "user,id=net,ipv6=off", "-device", "virtio-net-pci,netdev=net"]
 
@@ -145,7 +142,8 @@ def main(repository: str):
     new.symlink_to(made.name)
     new.replace(link)
     known.write_text(now)
-    for old in sorted(link.parent.glob(f"{link.stem}.*.qcow2"))[:-STAY]:
+    # A job may have opened the one before; older ones go.
+    for old in sorted(link.parent.glob(f"{link.stem}.*.qcow2"))[:-2]:
         old.unlink()
         old.with_suffix(".commit").unlink(missing_ok=True)
 

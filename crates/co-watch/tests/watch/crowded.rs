@@ -1626,7 +1626,6 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         clone: "/work/oven".into(),
         folder: "".into(),
         commit: Some(commit.repeat(40).parse().expect("a commit")),
-        branch: None,
         tree: None,
         command: vec!["cargo".to_owned(), "test".to_owned()],
         lane: Lane::Main,

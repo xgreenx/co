@@ -192,7 +192,6 @@ impl Guards<'_, '_> {
             clone: self.clone.to_owned(),
             folder: project.folder.trim_end_matches('/').into(),
             commit: Some(change.head.clone()),
-            branch: None,
             tree: Some(head),
             command: TESTS.map(str::to_owned).into(),
             lane: Lane::Away,
