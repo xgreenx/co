@@ -93,6 +93,7 @@ use co_ledger::decisions::{
 use co_lints::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
 };
@@ -1279,7 +1280,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         .keep_none(&commit, None, NoIndex::Never(why))
         .expect("kept");
     let unbuilt = read(stranger);
-    let why = "to post with your review:\n- the compiler's lints did not look: error: the code does not compile here";
+    let why = "to post with your review:\n- `a.rs`: the compiler's lints did not look: error: the code does not compile here";
     assert!(unbuilt.contains(why), "{unbuilt}");
     for (commit, finds) in [
         (&base, ""),
@@ -2649,6 +2650,14 @@ enum ReadyAsk {
     Crowd(Box<CrowdAsk>),
 }
 
+/// What the lint of a function's place says of a change whose `a/c.rs` it did not read, for `gap`.
+fn missed(gap: Gap) -> Linted {
+    let mut linted = Linted::default();
+    let lint = "free-function".parse().expect("a lint's name");
+    linted.miss(lint, "a/c.rs", gap);
+    linted
+}
+
 /// Breaks: refuse a draft that is not built before the daemon hears of it, so that its author asks again; or leave out
 /// that its build is what it waits for.
 #[test]
@@ -2662,11 +2671,7 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
         ReadyAsk::Lint(ask) => {
             assert!(URL.contains(ask.repo.as_str()), "{}", ask.repo);
-            Answer::of(&Linted {
-                waits: true,
-                unbuilt: true,
-                ..Linted::default()
-            })
+            Answer::of(&missed(Gap::NotYet("its build has not come".to_owned())))
         }
         ReadyAsk::Turn(of) => {
             assert_eq!(of.pr.to_string(), URL);
@@ -2691,14 +2696,14 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     let said = case.co("developer", &call, &joining.checkout.path()).err;
     assert!(
         said.contains(
-            "have not looked at its last commit yet; its build is next. It waits in line"
+            "stays a draft: the lints did not read `a/c.rs`: its build has not come; its build is next. It waits in line"
         ),
         "{said}"
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
-/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one for a
+/// file that a tool can't read; pass one that does not compile, whose merge the lints keep; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2712,7 +2717,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     let lint: LintName = "free-function".parse().expect("a lint's name");
     let mut answers = vec![
         Linted {
-            read: [lint.clone()].into(),
+            looks: [(lint.clone(), BTreeMap::new())].into(),
             finds: vec![Found {
                 lint,
                 file: "a/b.rs".to_owned(),
@@ -2723,24 +2728,10 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                 },
             }],
             by_hand: Vec::new(),
-            waits: false,
-            unbuilt: false,
-            unread: Vec::new(),
         },
-        Linted {
-            waits: true,
-            unbuilt: true,
-            ..Linted::default()
-        },
-        Linted {
-            waits: true,
-            unread: vec!["the disk is full".to_owned()],
-            ..Linted::default()
-        },
-        Linted {
-            unread: vec!["a/c.rs does not read".to_owned()],
-            ..Linted::default()
-        },
+        missed(Gap::NotYet("its build has not come".to_owned())),
+        missed(Gap::Tool("a crate can't be fetched".to_owned())),
+        missed(Gap::Author("it does not read".to_owned())),
     ]
     .into_iter();
     let wait = Wait {
@@ -2773,23 +2764,26 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+    let held = "stays a draft: the lints refuse:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
                 Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the compiler's lints have not looked")
-            && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
+        said.contains("stays a draft: the lints did not read `a/c.rs`")
+            && said.contains("not come; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
-    for passes in ["a build that failed for now", "a file that does not read"] {
-        let said = ready();
-        assert!(
-            !said.contains("stays a draft") && said.contains("no App token"),
-            "{passes}: {said}"
-        );
-    }
+    let said = ready();
+    assert!(
+        !said.contains("stays a draft") && said.contains("no App token"),
+        "{said}"
+    );
+    let said = ready();
+    assert!(
+        said.contains("stays a draft: the lints did not read `a/c.rs`: it does not read"),
+        "{said}"
+    );
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

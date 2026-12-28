@@ -81,7 +81,8 @@ impl AskedPoint {
 
 impl AskedHere {
     /// What a head is asked: each place of `here`, what it was asked before, under the number it has there, then what is new
-    /// of `asked`, and then the finds in `linted` of the lints that had not looked. None where nothing is new.
+    /// of `asked`, and then the finds in `linted` that it was not asked about. A lint that could not read a file may find
+    /// more there at a later look. None where nothing is new.
     pub(crate) fn linted(
         asked: Option<AskedHere>,
         here: Option<&AskedHere>,
@@ -89,11 +90,19 @@ impl AskedHere {
         rules: &LintRules,
     ) -> Option<AskedHere> {
         let looked = |name: &LintName| here.is_some_and(|here| here.lints.contains(name));
-        let asks = |name: &&LintName| {
-            rules.ask() && rules.mode(name.as_str()) != LintMode::Off && !looked(name)
-        };
-        let read = linted.iter().flat_map(|linted| &linted.read);
-        let new: BTreeSet<LintName> = read.filter(asks).cloned().collect();
+        let asks =
+            |name: &&LintName| rules.ask() && rules.mode(name.as_str()) != LintMode::Off;
+        let read = linted.iter().flat_map(|linted| linted.looked());
+        let read: BTreeSet<&LintName> = read.filter(asks).collect();
+        let finds = linted.iter().flat_map(|linted| &linted.finds);
+        let finds = finds.filter(|found| read.contains(&found.lint));
+        let mut finds = AskedPoint::linted(finds);
+        finds.retain(|point| !here.is_some_and(|here| here.asks(point)));
+        let new: BTreeSet<LintName> = read
+            .into_iter()
+            .filter(|name| !looked(name))
+            .cloned()
+            .collect();
         let mut asked = match asked {
             Some(mut asked) => {
                 if let Some(here) = here {
@@ -104,22 +113,20 @@ impl AskedHere {
                 }
                 asked
             }
-            None if new.is_empty() => return None,
+            None if new.is_empty() && finds.is_empty() => return None,
             // The answers that ended at this head ended with its first line; one given since stands.
             None => AskedHere {
                 lost: Vec::new(),
                 ..here?.clone()
             },
         };
-        let finds = linted.iter().flat_map(|linted| &linted.finds);
-        let finds = finds.filter(|found| new.contains(&found.lint));
-        asked.points.extend(AskedPoint::linted(finds));
+        asked.points.extend(finds);
         asked.lints.extend(new);
         Some(asked)
     }
 
     /// Whether `point` is among its places.
-    fn asks(&self, point: &AskedPoint) -> bool {
+    pub(crate) fn asks(&self, point: &AskedPoint) -> bool {
         let same =
             |one: &AskedPoint| one.set == point.set && one.place.id() == point.place.id();
         self.points.iter().any(same)

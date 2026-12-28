@@ -185,7 +185,6 @@ fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
         clone: world.path().to_owned(),
         folder: PathBuf::new(),
         commit: None,
-        branch: None,
         tree: None,
         command: ["cargo", "test"].map(str::to_owned).into(),
         lane,
@@ -417,6 +416,25 @@ fn what_builds_left_stays_while_the_requests_of_their_repository_are_not_known()
     compiler.keep_only(&open.into());
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false]);
+    Ok(())
+}
+
+/// Breaks: remove what the build of an open request copies while it does; keep what one left that was cut, or the copy for a
+/// closed request.
+#[test]
+fn a_copy_under_way_stays() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/7.half", "acme/station/8.half"];
+    let compiler = compiler(world.path(), &left)?;
+    let stands = || left.map(|folder| compiler.folder.join(folder).exists());
+    let open = [("acme/station".parse()?, Some([7].into()))].into();
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true, false]);
+    drop(turn);
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [false, false]);
     Ok(())
 }
 

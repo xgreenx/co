@@ -91,7 +91,7 @@ impl Common<'_> {
                 forks: Arc::default(),
             },
             github: self.github.clone(),
-            pages: vec![Arc::new(told), self.versions.clone()],
+            pages: vec![Arc::new(told)],
         }
     }
 

@@ -175,7 +175,7 @@ pub struct DecisionAdd {
     /// The decision it replaces, P-…, or none.
     #[arg(long, alias = "supersedes")]
     pub replaces: Option<Replaces>,
-    /// What stays the owner's to decide where it holds, such as `each deploy to mainnet`: `co ask --kept-by P-…` then
+    /// What stays the owner's to decide where it holds, such as `each deploy to production`: `co ask --kept-by P-…` then
     /// puts a question about it straight on the owner's list.
     #[arg(long)]
     pub keeps: Option<String>,
@@ -713,6 +713,7 @@ impl Pen<'_> {
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }

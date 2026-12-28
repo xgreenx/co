@@ -29,9 +29,11 @@ use co_core::{
     ConfigError,
     DecisionId,
     Orbit,
+    Positions,
     PullRequestRef,
     Refusal,
     Repo,
+    Switches,
     TaskId,
     Whole as _,
     from_text,
@@ -48,7 +50,6 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use thiserror::Error;
 
 use crate::line::Held;
 
@@ -121,8 +122,6 @@ pub struct PageFile {
     orbits: BTreeMap<Orbit, String>,
     /// The file that keeps this machine's builds quiet while it stands.
     quiet: Option<String>,
-    /// Where the report of the pinned versions is; none for a company without one.
-    versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     site: Option<Site>,
     /// The headers of the proxy before the page, for `co page door`; none where nobody named them.
@@ -133,8 +132,30 @@ pub struct PageFile {
     stumbles: Option<String>,
 }
 
+impl Switches for PageFile {
+    fn switches(&self) -> Positions {
+        let PageFile {
+            site,
+            unnamed: _,
+            wishes: _,
+            platforms: _,
+            creatures: _,
+            sigils: _,
+            orbits: _,
+            quiet: _,
+            proxy: _,
+            speech: _,
+            stumbles: _,
+        } = self;
+        let sign_in = site.as_ref().and_then(|site| site.sign_in.as_ref());
+        let is_on = sign_in.is_some_and(|sign_in| !sign_in.providers.is_empty());
+        vec![("site.sign_in.providers".to_owned(), is_on.into())]
+    }
+}
+
 impl PageFile {
-    fn of(build: &Build) -> Result<PageFile, ConfigError> {
+    /// The file in `build`.
+    pub fn of(build: &Build) -> Result<PageFile, ConfigError> {
         build.read(FILE)
     }
 
@@ -198,63 +219,6 @@ impl PageLook {
             sigils: file.sigils,
             orbits: file.orbits,
         })
-    }
-}
-
-/// Where a repository's own check keeps its report of the versions pinned for the two places its images run at.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct VersionsReport {
-    /// The repository.
-    pub repository: Repo,
-    /// The check's workflow file.
-    pub workflow: String,
-    /// The artifact of its runs that holds the report.
-    pub artifact: String,
-    /// The two places, as the report names them.
-    #[serde(default)]
-    pub places: Places,
-}
-
-/// The two places that a repository pins versions for: the one that a new version reaches first, and the one after it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "[String; 2]")]
-pub struct Places {
-    /// The one that a new version reaches first.
-    pub first: String,
-    /// The one after it.
-    pub second: String,
-}
-
-/// Two names of places that tell no two places apart.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("places names {0:?} and {1:?}, not two places")]
-pub struct NoPlaces(String, String);
-
-impl Default for Places {
-    fn default() -> Places {
-        Places {
-            first: "testnet".to_owned(),
-            second: "mainnet".to_owned(),
-        }
-    }
-}
-
-impl TryFrom<[String; 2]> for Places {
-    type Error = NoPlaces;
-
-    fn try_from([first, second]: [String; 2]) -> Result<Places, NoPlaces> {
-        match first.trim().is_empty() || second.trim().is_empty() || first == second {
-            true => Err(NoPlaces(first, second)),
-            false => Ok(Places { first, second }),
-        }
-    }
-}
-
-impl VersionsReport {
-    /// The report as `page.toml` names it; none where it names none.
-    pub fn of(build: &Build) -> Result<Option<VersionsReport>, ConfigError> {
-        Ok(PageFile::of(build)?.versions)
     }
 }
 

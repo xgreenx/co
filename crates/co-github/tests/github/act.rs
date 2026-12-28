@@ -49,7 +49,7 @@ fn an_act_has_a_kind_a_repository_and_a_page() {
             Act::ApproveRun {
                 run: run(),
                 attempt: 1,
-                environment: "testnet".into(),
+                environment: "staging".into(),
                 head: sha(HEAD),
             },
             Kind::Approve,
@@ -134,7 +134,7 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
         program: true,
         newest: Some(6),
         approvals: vec![RunApproval {
-            environment: "testnet".into(),
+            environment: "staging".into(),
             by: "ada".into(),
             approved: true,
         }],

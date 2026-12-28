@@ -87,7 +87,7 @@ check = "not-critical"
 repos = ["acme/infra"]
 globs = ["overlays/live/shop-*.yaml"]
 role = "release-operator"
-check = "on-testnet"
+check = "on-staging"
 lines = ' *image: registry\.example/acme/shop:[0-9.]+'
 
 # What a refused merge says beside the path.

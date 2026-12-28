@@ -87,6 +87,7 @@ use co_github::{
     Seen,
     Tips,
 };
+use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_review::merge::{
     Attempt,
@@ -1117,7 +1118,7 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {
         let approve = Verdict {
             sha: Some(commit_id(OLD)),
-            checks: vec!["on-testnet".to_owned()],
+            checks: vec!["on-staging".to_owned()],
             ..approve(URL, role, &["developer", "team-lead"])
         };
         desk.write_as(key, approve)?;
@@ -1131,8 +1132,8 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     co.carry = Box::new(MainMerge { on_base: true });
     let approved = co.state(&github(), &URL.parse()?)?.approved;
     assert!(
-        approved.said.holds("team-lead", "on-testnet")
-            && !approved.said.holds("architect", "on-testnet")
+        approved.said.holds("team-lead", "on-staging")
+            && !approved.said.holds("architect", "on-staging")
     );
     Ok(())
 }
@@ -1343,17 +1344,17 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
         ..verdict_of(role, decision)
     };
     for (role, decision, sha, check, merges) in [
-        ("developer", Decision::Approve, HEAD, "on-testnet", false),
-        ("team-lead", Decision::Approve, OLD, "on-testnet", false),
-        ("team-lead", Decision::Changes, HEAD, "on-testnet", false),
-        ("team-lead", Decision::Approve, HEAD, "on testnet", false),
-        ("team-lead", Decision::Approve, HEAD, "on-testnet", true),
+        ("developer", Decision::Approve, HEAD, "on-staging", false),
+        ("team-lead", Decision::Approve, OLD, "on-staging", false),
+        ("team-lead", Decision::Changes, HEAD, "on-staging", false),
+        ("team-lead", Decision::Approve, HEAD, "on staging", false),
+        ("team-lead", Decision::Approve, HEAD, "on-staging", true),
         ("team-lead", Decision::Approve, HEAD, "", false),
     ] {
         desk.write_as(role, said(role, decision, sha, check))?;
         match (refusal(live, 1)?, merges) {
             (None, true) => {}
-            (Some(why), false) => assert!(why.contains("--checks on-testnet"), "{why}"),
+            (Some(why), false) => assert!(why.contains("--checks on-staging"), "{why}"),
             (refused, _) => {
                 return Err(
                     format!("{role} {decision:?} {sha} {check}: {refused:?}").into()
@@ -1655,6 +1656,32 @@ fn a_held_pr_merges_once_it_is_let_go_and_never_while_nobody_tells() -> Outcome 
 
     desk.holds.0.replace(Some(Vec::new()));
     assert!(merge(None)?.is_ok());
+    Ok(())
+}
+
+/// Breaks: leave the lints out of `stops`, or merge while they have not looked.
+#[test]
+fn a_merge_waits_for_what_the_lints_say_of_its_last_commit() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let merge = || {
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: Some(LATER.parse()?),
+        };
+        merge.by("team-lead")
+    };
+    for gap in [
+        Gap::Author("`a.rs` does not compile".to_owned()),
+        Gap::NotYet("its build waits".to_owned()),
+    ] {
+        desk.lints.0.replace(Some(gap.clone()));
+        let refused = merge()?.expect_err("the lints keep it");
+        assert!(refused.contains(gap.why()), "{refused}");
+    }
+    desk.lints.0.replace(None);
+    assert!(merge()?.is_ok());
     Ok(())
 }
 

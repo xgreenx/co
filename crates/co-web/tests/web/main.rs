@@ -168,11 +168,6 @@ use co_shown::{
     Site,
     Speech,
 };
-use co_watch::versions::{
-    Document,
-    Failed,
-    VersionsRoute,
-};
 use co_web::{
     AtDoor,
     CONNECTIONS,
@@ -1439,10 +1434,6 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         next: Some("P-0007".parse().expect("a decision")),
         unread: 3,
     };
-    let versions = Document {
-        report: None,
-        failed: Some(Failed { why: None }),
-    };
     let look = look::Look {
         drawn: PageLook {
             creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
@@ -1453,7 +1444,6 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     };
     let company = Company::default()
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
-        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
         .replies::<look::LookRoute>(&Reply::Answer(look.clone()));
     let page = Page::of(company.clone());
 
@@ -1467,13 +1457,6 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         before: Some("P-0009".parse().expect("a decision")),
     };
     assert_eq!(company.asked::<DecisionsRoute>(), [ask]);
-
-    let answer = page.get("/answers/versions.read");
-    assert_eq!(
-        serde_json::from_str::<Document>(&answer.body).expect("the answer"),
-        versions
-    );
-    assert_eq!(company.asked::<VersionsRoute>(), [()]);
 
     let answer = page.get("/answers/page.look");
     assert_eq!(
@@ -1490,7 +1473,7 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
     let page = Page::of(company.clone());
     for question in [
         "page.merge_titles?task=T-0001",
-        "versions.read?task=T-0001",
+        "page.look?task=T-0001",
         "page.day?secret=1",
         "page.day?since=secret",
         "page.day?since=2026-05-04T09:30:00Z",
@@ -1855,23 +1838,27 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
 #[test]
 fn an_answer_the_page_holds_is_not_sent_again() {
     let laid = Laid::small();
-    let holding = |failed| {
-        let versions = Document {
-            report: None,
-            failed,
+    let holding = |named: &str| {
+        let look = look::Look {
+            drawn: PageLook {
+                creatures: BTreeMap::new(),
+                sigils: BTreeMap::new(),
+                orbits: BTreeMap::new(),
+            },
+            names: BTreeMap::from([("writer".to_owned(), named.to_owned())]),
         };
-        Company::default().replies::<VersionsRoute>(&Reply::Answer(versions))
+        Company::default().replies::<look::LookRoute>(&Reply::Answer(look))
     };
-    let company = holding(None);
+    let company = holding("author");
     let door = company.door.clone();
     let of =
         |company| Page::laid(Way::Inside, Some(laid.read().expect("a page")), company);
     let page = of(company);
-    let first = page.get("/answers/versions.read");
+    let first = page.get("/answers/page.look");
     let tag = &first.headers["ETag"];
     let holds = |page: &Page| {
         page.send(&format!(
-            "GET /answers/versions.read HTTP/1.1\r\n{OWNER}{}If-None-Match: {tag}\r\n\r\n",
+            "GET /answers/page.look HTTP/1.1\r\n{OWNER}{}If-None-Match: {tag}\r\n\r\n",
             cookie()
         ))
     };
@@ -1892,7 +1879,7 @@ fn an_answer_the_page_holds_is_not_sent_again() {
         assert_eq!(same.headers[kept], first.headers[kept], "{kept}");
     }
 
-    let changed = holds(&of(holding(Some(Failed { why: None }))));
+    let changed = holds(&of(holding("editor")));
     assert_eq!(changed.status, "HTTP/1.1 200 OK");
     assert_ne!(&changed.headers["ETag"], tag);
 

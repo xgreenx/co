@@ -12,10 +12,7 @@ use serde::{
     Serialize,
 };
 use std::{
-    io::{
-        self,
-        ErrorKind,
-    },
+    io::ErrorKind,
     sync::Arc,
     time::Duration,
 };
@@ -199,25 +196,6 @@ pub enum GitHubError {
     CutPatch {
         /// Up to five of the files, comma separated.
         files: String,
-    },
-    /// A run's file larger than its reader takes.
-    #[error("{what} holds {bytes} bytes, and at most {most} are read")]
-    TooLarge {
-        /// The artifact.
-        what: String,
-        /// The file's size.
-        bytes: u64,
-        /// The most its reader takes.
-        most: u64,
-    },
-    /// An artifact whose file could not be kept here or read.
-    #[error("{what}: {source}")]
-    Unpacked {
-        /// The artifact.
-        what: String,
-        /// Why.
-        #[source]
-        source: io::Error,
     },
     /// The failure of an earlier read that this one would repeat.
     #[error(transparent)]

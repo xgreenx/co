@@ -331,7 +331,6 @@ impl Machine {
             clone: files.clone,
             folder: files.folder,
             commit: files.commit,
-            branch: files.branch,
             tree: Some(files.tree),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,
@@ -1199,13 +1198,13 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
 }
 
 /// Breaks: take the oldest; one over other files; one of a longer command; one in a folder below;
-/// one of some tests alone; one that nobody let end; or one from before.
+/// one of some tests alone; one that nobody let end; or one from before. Or pass over another command for every test.
 #[test]
 fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let machine = Machine::new();
     let since = |tree: &What, words, since| {
         let tree = tree.tree.as_ref().expect("a tree").as_str();
-        let last = machine.runs.last_of(tree, words, since);
+        let last = machine.runs.last_of(tree, Path::new(""), words, since);
         last.expect("the runs")
     };
     let begun = SystemClock.now().into();
@@ -1233,6 +1232,11 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
         Some((passed, true)),
         "in a folder below"
     );
+    let tree = what.tree.as_ref().expect("a tree").as_str();
+    let last = machine
+        .runs
+        .last_of(tree, Path::new("sub/"), "true --all", begun);
+    assert_eq!(last.expect("the runs"), Some((id, true)));
     let mut some = what.clone();
     some.picked = PickedTests::of(["one".to_owned()].into(), 2);
     let id = machine.add(some);
@@ -1250,6 +1254,13 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     machine.leaves(waits);
     let later = At::from(SystemClock.now() + SignedDuration::from_hours(1));
     assert_eq!(since(&what, "true --all", later), None);
+
+    // Nothing here is a workspace of cargo, so it fails.
+    let every = ends(&["cargo", "test", "--workspace", "--no-fail-fast"]);
+    assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
+    assert_eq!(words(&what, "forge test"), None, "of another kind");
+    ends(&["cargo", "test", "--workspace", "--test", "one"]);
+    assert_eq!(words(&what, "cargo test --workspace"), Some((every, false)));
 
     fs::write(machine.clone().join("new.txt"), "new\n").expect("a file");
     let changed = machine.what(&["true"]);

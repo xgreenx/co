@@ -1,2 +1,4 @@
-programs = []
+# What `co run add` starts, by its first words. Each command stands here that `co change merge` finds for a project's tests; one
+# that a row of `[[gate.merge.tested]]` in approvals.toml names has to stand here too.
+programs = ["cargo test", "forge test", "npm test", "pnpm test", "yarn test", "bun run test"]
 main = 1

@@ -969,10 +969,6 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
-    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
-        self.alone(|github| github.run_file(run, name, most))
-    }
-
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {
         self.read(
             |github| github.annotations(repo, check_run),

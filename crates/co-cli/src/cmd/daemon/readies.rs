@@ -27,7 +27,10 @@ use co_github::{
     Gh,
     GitHub as _,
 };
-use co_lints::LintRules;
+use co_lints::{
+    Gap,
+    LintRules,
+};
 use co_review::{
     answers::Callers,
     company::Company,
@@ -159,13 +162,12 @@ impl Marks for Readies {
         let linted = LintAsk::of(&read).map(|ask| self.lints.serve(ask));
         let linted = linted.transpose().map_err(Refusal::of)?;
         if let Some(linted) = &linted {
-            if linted.is_unlooked(&rules) {
-                return Ok(Stands::Unbuilt);
-            }
-            if let Some(refused) = linted.refused(&rules) {
-                return Ok(Stands::Held(format!(
-                    "each of these is mended first:\n{refused}"
-                )));
+            match linted.stops(&rules) {
+                Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
+                Some(Gap::Author(why) | Gap::Tool(why)) => {
+                    return Ok(Stands::Held(why));
+                }
+                None => {}
             }
         }
         let followed = InCopies {
