@@ -74,7 +74,7 @@ fn busy() -> Page {
 
 impl Page {
     /// Why dev-1 stands still, as `now` has the rest.
-    fn why(&self, now: Now) -> Option<Stands> {
+    pub(crate) fn why(&self, now: Now) -> Option<Stands> {
         let staff = vec![dev(Presence::Idle)];
         let crew = self
             .crews(Now { staff, ..now })
