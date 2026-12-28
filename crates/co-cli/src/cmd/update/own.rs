@@ -458,11 +458,7 @@ impl Way<'_> {
     }
 
     /// Writes `text` to the file `name` of the folder.
-    pub(crate) fn writes(
-        &self,
-        name: &str,
-        text: &dyn fmt::Display,
-    ) -> Result<(), Refusal> {
+    fn writes(&self, name: &str, text: &dyn fmt::Display) -> Result<(), Refusal> {
         let file = self.folder().join(name);
         file.replace_with(text.to_string().as_bytes())
             .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))

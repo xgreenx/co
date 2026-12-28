@@ -1,6 +1,7 @@
 //! The tests that start a fence, run on this Mac for the newest commit of `co`'s main: macOS starts no fence inside another,
 //! so no session runs them. A program of its own runs them, and this duty starts it once the checks of a commit ended.
-//! A team lead hears when the tests that fail are others than before. Nothing waits for them.
+//! A team lead hears when the tests that fail, or that this Mac has no program for, are others than before. Nothing waits for
+//! them.
 
 use std::{
     collections::BTreeSet,
@@ -163,18 +164,20 @@ pub struct FenceTestsTold {
     read: Option<Timestamp>,
     /// The tests that failed as a lead heard last.
     red: BTreeSet<String>,
-    /// The last commit whose tests all passed.
+    /// Those without a program here, as a lead heard last.
+    left: BTreeSet<String>,
+    /// The last commit whose tests all ran and passed.
     passed: Option<Sha>,
     /// How many calls in a row ran no tests.
     missed: u32,
 }
 
 impl FenceTestsTold {
-    /// Takes `end` in, and gives what a lead hears of it: other tests that fail, or that the tests do not run. What they said
-    /// stands in `said`.
+    /// Takes `end` in, and gives what a lead hears of it: other tests that fail or were left out, or that none run. What they
+    /// said stands in `said`.
     fn takes(&mut self, end: End, said: &Path) -> Option<Tell> {
-        let (commit, red) = match end {
-            End::Ran { commit, red, .. } => (commit, red),
+        let (commit, red, left) = match end {
+            End::Ran { commit, red, left } => (commit, red, left),
             End::NotRun { why, .. } => {
                 self.missed = self.missed.saturating_add(1);
                 return (self.missed == TOLD_AT).then(|| {
@@ -188,38 +191,42 @@ impl FenceTestsTold {
         };
         self.missed = 0;
         let before = self.passed.as_ref().map_or_else(
-            || "No commit before it passed here.".to_owned(),
+            || "No commit before it passed them all here.".to_owned(),
             |passed| format!("The last commit that passed them all: {passed}."),
         );
-        if red.is_empty() {
+        let passes = red.is_empty() && left.is_empty();
+        if passes {
             self.passed = Some(commit.clone());
         }
-        if red == self.red {
+        if red == self.red && left == self.left {
             return None;
         }
-        self.red = red;
-        Some(match self.red.is_empty() {
-            true => Tell::notice(
-                TEAM_LEAD,
-                format!(
-                    "The tests that start a fence all pass again on this Mac, at {commit}."
-                ),
-                Wake::Ride,
+        (self.red, self.left) = (red, left);
+        if passes {
+            let told = format!(
+                "The tests that start a fence all pass again on this Mac, at {commit}."
+            );
+            return Some(Tell::notice(TEAM_LEAD, told, Wake::Ride));
+        }
+        let told: String = [
+            ("Tests that start a fence fail on this Mac", &self.red),
+            (
+                "Tests that start a fence did not run, as this Mac has no program for them",
+                &self.left,
             ),
-            false => {
-                let red: String = self
-                    .red
-                    .iter()
-                    .map(|test| format!("\n- `{test}`"))
-                    .collect();
-                let told = format!(
-                    "**Tests that start a fence fail on this Mac, at {commit}:**{red}\n{before} Nothing waits for them. \
-                     What they said: {}",
-                    said.display()
-                );
-                Tell::ask(TEAM_LEAD, told, Wake::Now)
-            }
+        ]
+        .into_iter()
+        .filter(|(_, tests)| !tests.is_empty())
+        .map(|(what, tests)| {
+            let tests: String = tests.iter().map(|test| format!("\n- `{test}`")).collect();
+            format!("**{what}, at {commit}:**{tests}\n\n")
         })
+        .collect();
+        let told = format!(
+            "{told}{before} Nothing waits for them. What they said: {}",
+            said.display()
+        );
+        Some(Tell::ask(TEAM_LEAD, told, Wake::Now))
     }
 }
 

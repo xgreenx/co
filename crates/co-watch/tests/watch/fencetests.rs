@@ -58,10 +58,16 @@ fn commit(digit: char) -> Sha {
 }
 
 fn ran(digit: char, red: &[&str]) -> End {
+    ran_without(digit, red, &[])
+}
+
+/// The same on a machine that has no program for the tests `left`.
+fn ran_without(digit: char, red: &[&str], left: &[&str]) -> End {
+    let named = |tests: &[&str]| tests.iter().map(|test| (*test).to_owned()).collect();
     End::Ran {
         commit: commit(digit),
-        red: red.iter().map(|test| (*test).to_owned()).collect(),
-        left: [].into(),
+        red: named(red),
+        left: named(left),
     }
 }
 
@@ -139,6 +145,30 @@ fn a_lead_hears_when_other_tests_fail_than_before() {
         "{passed:?}"
     );
     assert_eq!(case.after(ran('a', &[])).1, []);
+}
+
+/// Breaks: take a commit for passed whose tests did not all run; say that all pass again; say nothing of those left out, or say
+/// it at each commit; or name them as failed.
+#[test]
+fn a_lead_hears_when_other_tests_are_left_out_than_before() {
+    let mut case = Case::open();
+    case.pass();
+    assert_eq!(case.after(ran('a', &[])).1, []);
+    let mut told = |end| <[Tell; 1]>::try_from(case.after(end).1);
+    let [left] = told(ran_without('b', &[], &["node"])).expect("a word");
+    assert!(!left.notice && left.text.contains("- `node`"), "{left:?}");
+    assert!(left.text.contains("no program for them"), "{left:?}");
+    assert!(!left.text.contains("fail"), "{left:?}");
+    assert_eq!(told(ran_without('c', &[], &["node"])), Err(vec![]));
+    let [red] = told(ran_without('d', &["one"], &["node"])).expect("a word");
+    assert!(red.text.contains("- `one`"), "{red:?}");
+    assert!(red.text.contains("- `node`"), "{red:?}");
+    let [left] = told(ran_without('e', &[], &["node"])).expect("a word");
+    assert!(!left.text.contains("all pass again"), "{left:?}");
+    // None of those since ran them all.
+    assert!(left.text.contains(commit('a').as_str()), "{left:?}");
+    let [passed] = told(ran('f', &[])).expect("a word");
+    assert!(passed.text.contains("all pass again"), "{passed:?}");
 }
 
 /// Breaks: try again at once, and a full disk has one build follow the other; tell of the first, or of each; or take it for
