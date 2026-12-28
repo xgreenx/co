@@ -1205,6 +1205,12 @@ impl Task {
         self.unsettled_links().map(|(pr, _)| pr)
     }
 
+    /// How `pr` stands by what is recorded: open where neither a merge nor a close is.
+    pub fn recorded_state(&self, pr: &impl NamesChange) -> PrState {
+        let end = self.settled.get(pr);
+        end.map_or(PrState::Open, |end| end.body.state)
+    }
+
     /// Each PR it links, or that shows a change of it.
     pub fn linked_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.prs.keys().filter_map(|name| self.shown_by(name))
