@@ -15,6 +15,7 @@ use std::{
 };
 
 use co_facts::{
+    Condition,
     ENDING,
     Facts,
     How,
@@ -111,9 +112,6 @@ const TOLD: [&str; 5] = [
     "std::thread::functions::spawn",
 ];
 
-/// What the name of a feature for tests has in it.
-const FOR_TESTS: [&str; 2] = ["fixture", "test"];
-
 /// The compiler's answers to whom an item uses.
 pub(crate) trait Reads<'tcx> {
     /// Leaves the facts of the crate beside what the compiler makes of it.
@@ -149,8 +147,11 @@ pub(crate) trait Reads<'tcx> {
     /// Whether the compiler's test harness adds `id`: the `main` of a test program, and a constant for each test.
     fn is_of_harness(self, id: LocalDefId) -> bool;
 
-    /// Whether `id` runs though no code names it: a trait asks for it, a macro made it, or a feature for tests holds it.
+    /// Whether `id` runs though no code names it: a trait asks for it, or a macro made it.
     fn is_run_by_others(self, id: LocalDefId) -> bool;
+
+    /// The conditions of `id` and of the modules around it that ask for a feature.
+    fn needs(self, id: LocalDefId) -> Option<Condition>;
 
     /// Whether `id` belongs to the standard library.
     fn is_standard(self, id: DefId) -> bool;
@@ -276,7 +277,9 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             let (file, line, _) = self.lines(name);
             let (first, last) = self.whole(hir);
             let place = (file, line);
-            let handed = self.is_run_by_others(id) || written.handed.contains(&place);
+            let given = written.handed.get(&place);
+            let handed = self.is_run_by_others(id) || given.is_some();
+            let says = given.cloned().unwrap_or_else(|| self.says(id));
             let (file, line) = place;
             let mut uses = uses.remove(&id).unwrap_or_default();
             self.held_by(id, line, &mut uses);
@@ -300,11 +303,9 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 public: self.local_visibility(id).is_public()
                     && !self.is_impl_of_trait(id),
                 text: self.text_in(id.to_def_id()),
-                says: match self.sess.is_test_crate() {
-                    true => self.says(id),
-                    false => Vec::new(),
-                },
+                says,
                 handed,
+                needs: self.needs(id),
                 implements: self
                     .opt_associated_item(id.to_def_id())
                     .and_then(|item| item.trait_item_def_id())
@@ -582,13 +583,19 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             || self
                 .opt_associated_item(id.to_def_id())
                 .is_some_and(|item| item.trait_item_def_id().is_some());
+        is_of_trait || self.def_span(id).from_expansion()
+    }
+
+    fn needs(self, id: LocalDefId) -> Option<Condition> {
         let hir = self.local_def_id_to_hir_id(id);
-        let mut around = iter::once(hir).chain(self.hir_parent_id_iter(hir));
-        is_of_trait
-            || self.def_span(id).from_expansion()
-            || around.any(|id| {
-                find_attr!(self, id, CfgTrace(all) if all.iter().any(|(cfg, _)| cfg.is_for_tests()))
-            })
+        let around = iter::once(hir).chain(self.hir_parent_id_iter(hir));
+        let needs: Vec<Condition> = around
+            .filter_map(|id| find_attr!(self, id, CfgTrace(all) => all))
+            .flatten()
+            .map(|(cfg, _)| cfg.condition())
+            .filter(Asks::asks_for_a_feature)
+            .collect();
+        (!needs.is_empty()).then_some(Condition::All(needs))
     }
 
     fn is_standard(self, id: DefId) -> bool {
@@ -608,26 +615,42 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
     }
 }
 
-/// The condition of a `cfg` attribute.
-trait Condition {
-    /// Whether it asks for a feature that only tests switch on.
-    fn is_for_tests(&self) -> bool;
+/// The condition of a `cfg` attribute, as the compiler reads it.
+trait Conditioned {
+    /// It as a fact.
+    fn condition(&self) -> Condition;
 }
 
-impl Condition for CfgEntry {
-    fn is_for_tests(&self) -> bool {
+impl Conditioned for CfgEntry {
+    fn condition(&self) -> Condition {
+        let each = |parts: &[CfgEntry]| parts.iter().map(Self::condition).collect();
         match self {
-            CfgEntry::All(parts, _) => parts.iter().any(Condition::is_for_tests),
-            CfgEntry::Any(parts, _) => parts.iter().all(Condition::is_for_tests),
-            CfgEntry::NameValue {
-                name,
-                value: Some(value),
-                ..
-            } => {
-                name.as_str() == "feature"
-                    && FOR_TESTS.iter().any(|word| value.as_str().contains(word))
+            CfgEntry::All(parts, _) => Condition::All(each(parts)),
+            CfgEntry::Any(parts, _) => Condition::Any(each(parts)),
+            CfgEntry::NameValue { name, value, .. } => match (name.as_str(), value) {
+                ("feature", Some(value)) => Condition::Feature(value.to_string()),
+                ("test", None) => Condition::Test,
+                _ => Condition::Other,
+            },
+            _ => Condition::Other,
+        }
+    }
+}
+
+/// A condition as a fact.
+trait Asks {
+    /// Whether it names a feature that has to be on.
+    fn asks_for_a_feature(&self) -> bool;
+}
+
+impl Asks for Condition {
+    fn asks_for_a_feature(&self) -> bool {
+        match self {
+            Condition::All(parts) | Condition::Any(parts) => {
+                parts.iter().any(Asks::asks_for_a_feature)
             }
-            _ => false,
+            Condition::Feature(_) => true,
+            Condition::Test | Condition::Other => false,
         }
     }
 }

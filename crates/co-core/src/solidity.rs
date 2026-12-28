@@ -1,5 +1,7 @@
 //! What a file of Solidity is for, by its path.
 
+use crate::TestPath as _;
+
 /// The path of a file in its repository.
 pub trait SolidityPath {
     /// Whether it holds contracts.
@@ -17,15 +19,11 @@ impl SolidityPath for str {
 
     fn is_beside_deployed(&self) -> bool {
         let (folders, name) = self.rsplit_once('/').unwrap_or(("", self));
-        let beside = |folder: &str| {
-            matches!(
-                folder,
-                "e2e" | "mocks" | "script" | "scripts" | "test" | "tests"
-            )
-        };
-        let marks = |part: &str| matches!(part, "s" | "spec" | "t" | "test");
+        let beside = |folder: &str| matches!(folder, "mocks" | "script" | "scripts");
         self.is_solidity()
-            && (folders.split('/').any(beside) || name.split('.').skip(1).any(marks))
+            && (self.is_test()
+                || folders.split('/').any(beside)
+                || name.split('.').skip(1).any(|part| part == "s"))
     }
 
     fn is_deployed(&self) -> bool {

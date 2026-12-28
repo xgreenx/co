@@ -16,11 +16,6 @@ use crate::{
     },
 };
 
-/// The folders of tests.
-const TESTS: [&str; 3] = ["test", "tests", "e2e"];
-/// What stands before the ending in the name of a test, as in `Gate.t.sol` and `calls.test.ts`.
-const TEST: [&str; 3] = ["t", "test", "spec"];
-
 /// An error or a contract that a file declares.
 struct Declared<'t> {
     /// `error` or `contract`.
@@ -58,13 +53,6 @@ impl<'t> Declared<'t> {
 }
 
 impl Tree<'_> {
-    /// Whether the file at `path` is a test or stands beside tests.
-    fn is_test(path: &str) -> bool {
-        let (above, name) = path.rsplit_once('/').unwrap_or(("", path));
-        above.split('/').any(|one| TESTS.contains(&one))
-            || name.split('.').skip(1).any(|part| TEST.contains(&part))
-    }
-
     /// The errors and contracts that the change adds to the project's Solidity and that no test names, each with its
     /// file. One that stood in a changed file before was moved.
     pub(crate) fn untested(&self) -> Vec<(String, Find)> {

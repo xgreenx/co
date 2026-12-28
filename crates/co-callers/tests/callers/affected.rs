@@ -379,21 +379,26 @@ const FROM_GIT: [(&str, &str); 10] = [
 ];
 
 /// In a file, the text that becomes another one; a file that is not there begins with that.
-struct Change<'t>(&'t str, &'t str, &'t str);
+pub(crate) struct Change<'t>(pub(crate) &'t str, pub(crate) &'t str, pub(crate) &'t str);
 
 /// A workspace, and the shelf that holds the index of its commit.
-struct Base {
-    program: Program,
+pub(crate) struct Base {
+    pub(crate) program: Program,
     commit: Sha,
-    index: Index,
+    pub(crate) index: Index,
     shelf: Shelf,
     _state: TempDir,
 }
 
 impl Base {
-    fn of(files: &[(&str, &str)]) -> Outcome<Base> {
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Base> {
         let program = Program::of(files)?;
         let index = program.indexed()?;
+        Base::on(program, index)
+    }
+
+    /// The same with the `index` of the last commit of `program`.
+    pub(crate) fn on(program: Program, index: Index) -> Outcome<Base> {
         let state = tempfile::tempdir()?;
         let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
         shelf.keep(&index, None)?;
@@ -439,7 +444,7 @@ impl Base {
     }
 
     /// What `change` picks. The files stay as they were.
-    fn affected(&self, change: &Change<'_>) -> Outcome<Affected> {
+    pub(crate) fn affected(&self, change: &Change<'_>) -> Outcome<Affected> {
         let Change(file, old, new) = *change;
         let path = self.program.path().join(file);
         let was = fs::read_to_string(&path).ok();
@@ -497,7 +502,7 @@ impl Base {
     }
 
     /// The names of the tests that `change` picks, none for a whole package.
-    fn picked(&self, change: &Change<'_>) -> Outcome<Vec<String>> {
+    pub(crate) fn picked(&self, change: &Change<'_>) -> Outcome<Vec<String>> {
         match self.affected(change)?.picked {
             Picked::Some { tests, whole } if whole.is_empty() => {
                 Ok(tests.into_iter().map(|test| test.name).collect())

@@ -150,6 +150,26 @@ fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
     Ok(())
 }
 
+/// Breaks: tell the script of no test file, or forget those that the project's settings name.
+#[test]
+fn the_script_is_told_which_files_are_tests() -> Outcome {
+    let station = Station::of(&[
+        ("callers.toml", "[tests]\nfiles = [\"checks/**\"]\n"),
+        ("package.json", "{}"),
+        ("checks/page.ts", "1\n"),
+        ("contest/page.ts", "1\n"),
+        ("page.test.ts", "1\n"),
+        ("page.ts", "1\n"),
+        ("src/__tests__/page.ts", "1\n"),
+    ])?;
+    let place = Place::that_writes(TOLD)?;
+    station.scripts(place.path())?;
+    let given = fs::read_to_string(place.path().join("given"))?;
+    let tests = r#""tests":["checks/page.ts","page.test.ts","src/__tests__/page.ts"]"#;
+    assert!(given.contains(tests), "{given}");
+    Ok(())
+}
+
 /// Breaks: take a row that no import fits, and leave its writer to wonder why nothing is found.
 #[test]
 fn a_row_for_a_part_of_a_package_is_refused() -> Outcome {

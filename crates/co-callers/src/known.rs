@@ -7,7 +7,6 @@ use crate::{
         Cut,
         EachText,
     },
-    testcode::TestCode,
 };
 use co_facts::{
     Facts,
@@ -43,18 +42,6 @@ struct About<'c> {
     text: Option<&'c str>,
 }
 
-/// Code that a build holds.
-trait Serves {
-    /// Whether what it holds of `file` serves more than tests: a build without them holds it, outside their folders.
-    fn serves(&self, file: &str) -> bool;
-}
-
-impl Serves for Facts {
-    fn serves(&self, file: &str) -> bool {
-        !self.with_tests && !TestCode::is_beside(file)
-    }
-}
-
 impl<'c> Known<'c> {
     /// What `compiled` tells, whose crates `crates` names.
     pub(crate) fn of(compiled: &'c Compiled, crates: &Crates<'_>) -> Known<'c> {
@@ -63,7 +50,7 @@ impl<'c> Known<'c> {
             for facts in builds {
                 for item in &facts.items {
                     let about = known.items.entry(target.symbol(item)).or_default();
-                    about.serves |= facts.serves(&item.file);
+                    about.serves |= target.serves(facts);
                     about.public |= item.public;
                     about.text = about.text.or(item.text.as_deref());
                 }

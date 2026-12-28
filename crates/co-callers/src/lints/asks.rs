@@ -12,7 +12,6 @@ use crate::{
         last,
     },
     symbol::Symbol,
-    testcode::TestCode,
 };
 use co_facts::{
     Facts,
@@ -158,9 +157,7 @@ impl<'f> Asks<'f> {
             .flat_map(|(number, (target, compiled))| {
                 compiled.iter().flat_map(move |facts| {
                     let functions = facts.items.iter().filter(|item| {
-                        item.kind == Kind::Function
-                            && !facts.with_tests
-                            && !TestCode::is_beside(&item.file)
+                        item.kind == Kind::Function && target.serves(facts)
                     });
                     functions.map(move |item| (number, target, facts, item))
                 })
