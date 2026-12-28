@@ -468,9 +468,9 @@ impl Shelf {
             .map(|_| Why::NoCode))
     }
 
-    /// Lets go of what another program made, once this one's answers in its place, and of the readings that are too old or beyond the room. The newest one of
-    /// main stays, and so does what the requests at `heads` need, and those of `strangers` by their numbers: their own, and
-    /// those that they are compared with.
+    /// Lets go of what another program made, once this one's answers in its place, and of the readings that are too old or
+    /// beyond the room. The newest one of main stays, and so does what the requests at `heads` need, and those of `strangers`
+    /// by their numbers: their own, and those that they are compared with.
     pub fn keep_only(
         &self,
         heads: &BTreeSet<Sha>,
