@@ -978,13 +978,11 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
             .append(&bench.task, &member("developer"), body, None)?;
     }
     again()?;
-    let [mut by_number] = word("team-lead")?;
-    by_number.text = "Finding 1 of C-0001 stays open.".to_owned();
-    approve("peer", &[by_number])?;
+    approve("peer", &lead)?;
     let thread = bench.folder.root().join(&bench.task);
     let thread = fs::read_to_string(thread.join("threads/C-0001.md"))?;
     let last = thread.trim_end().lines().last().ok_or("no thread")?;
-    assert!(last.contains("Finding 1 of C-0001 stays open."), "{last}");
+    assert!(last.contains("leaves it open in M-0007"), "{last}");
     again()?;
     let linked = PrLinked {
         url: pull(URL).into(),
@@ -995,7 +993,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         .append(&bench.task, &member("team-lead"), linked.into(), None)?;
     assert_eq!(
         approve("peer", &lead).refused(),
-        format!("M-0007 is from the author of {URL}, who decides no finding on it")
+        "M-0007 is from the author of C-0001, who decides no finding on it"
     );
     Ok(())
 }
