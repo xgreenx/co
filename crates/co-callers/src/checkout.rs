@@ -49,6 +49,7 @@ impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
     pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
+        self.fit_the_disk()?;
         let failed = |path: &Path| {
             let path = path.to_owned();
             move |source| CheckoutError::Io { path, source }

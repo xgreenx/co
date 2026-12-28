@@ -717,6 +717,20 @@ fn contracts_of_too_much_text_are_not_read() {
     assert_eq!(refused.to_string(), "the contracts take more than 64 MB");
 }
 
+/// Break: hold all that git tells of the libraries.
+#[test]
+fn libraries_of_too_many_names_are_not_read() {
+    let clone = Clone::new();
+    let named = format!("[submodule \"kit\"]\n\tpath = {}\n", "k".repeat(16 << 20));
+    write(clone.folder.path(), ".gitmodules", &named);
+    let refused = clone.read(&clone.commit(&[]));
+    let why = "the names of its libraries take more than 16 MB";
+    assert!(
+        matches!(&refused, Err(NoPart::InCommit(said)) if said == why),
+        "{refused:?}"
+    );
+}
+
 /// Breaks: take the first or the last line that is about an import; or hand solc a target as it is written, by which it
 /// finds no file.
 #[test]

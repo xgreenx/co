@@ -8,6 +8,7 @@ use crate::{
     NoPart,
     Reader,
     Whose,
+    checkout::CheckoutError,
     fence::{
         Fence,
         May,
@@ -191,8 +192,10 @@ impl Reader for TypeScript<'_> {
         let folder = self.folder.canonicalize().map_err(failed(self.folder))?;
         let programs = ScriptPrograms::of(self.place, &folder)?;
         let code = folder.join("code");
-        at.lay(&code, self.whose)
-            .map_err(|error| NoPart::ForNow(error.to_string()))?;
+        at.lay(&code, self.whose).map_err(|error| match error {
+            CheckoutError::Git(refused) => refused.into(),
+            error => NoPart::ForNow(error.to_string()),
+        })?;
         let paths = at.paths()?;
         let told = folder.join("told");
         fs::remove_dir_all(&told)
