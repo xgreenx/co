@@ -196,6 +196,45 @@ fn a_head_without_a_workflow_is_read_again_once_its_wait_ends() {
     }
 }
 
+/// Checks that ended stand for an hour where the repository's events come: the next change is announced. Breaks: read them
+/// every five minutes there too; or let them stand so long while no event came, while one runs, beside a commit status,
+/// or once an event was missed.
+#[test]
+fn checks_that_ended_are_read_again_after_an_hour_where_events_come() {
+    let run = r#""id": "preview-1", "name": "preview", "conclusion": "SUCCESS", "completedAt": "2026-12-02T07:32:00Z""#;
+    let runs = ENDED
+        .replace("StatusContext", "CheckRun")
+        .replace(r#""context": "preview""#, run)
+        .replace("createdAt", "startedAt");
+    let runs = runs.as_str();
+    for (told, heard, missed, reads) in [
+        (runs, true, false, [1, 1, 2]),
+        (runs, false, false, [1, 2, 3]),
+        (runs, true, true, [1, 2, 3]),
+        (RUNNING, true, false, [1, 2, 3]),
+        (ENDED, true, false, [1, 2, 3]),
+    ] {
+        let asked = Asked::of(&[told; 3].map(Answer::ok));
+        let pr = PR.parse().expect("a PR link");
+        if heard {
+            asked.hears(Kind::CheckSuite, false);
+        }
+        for (minutes, reads) in [0, 6, 61].into_iter().zip(reads) {
+            let at = Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes);
+            let read = asked.checks.read(slice::from_ref(&pr), at);
+            read.and_then(Answers::whole).expect("the checks");
+            assert_eq!(
+                asked.reads(),
+                reads,
+                "{heard} {missed}, after {minutes} min"
+            );
+            if missed {
+                asked.checks.missed();
+            }
+        }
+    }
+}
+
 /// Break: fail the read for all, or leave the request that was not read out as one that GitHub does not show.
 #[test]
 fn a_paused_accounts_checks_are_named_as_unread_beside_the_others() {
