@@ -176,7 +176,7 @@ fn contracts_whose_calls_have_no_end_are_not_read() {
             "a call of the contracts goes more than 100 functions deep",
         ),
         (
-            ("src/Wide.sol", include_str!("solidity/src/Wide.sol")),
+            ("src/Wide.sol", include_str!("solidity/wide.txt")),
             "the calls of the contracts pass on more than 2000000 values",
         ),
     ] {
