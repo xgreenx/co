@@ -145,19 +145,18 @@ use crate::{
 
 mod affected;
 pub mod hand;
+mod macos;
 pub mod names;
 pub mod order;
 pub mod start;
 pub(crate) mod stopped;
 
 use hand::HandArgs;
+use macos::AskedFor as _;
 use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
 
-/// Why a run waits for GitHub's macOS machines alone.
-const SANDBOXED: &str =
-    "a test of it starts a sandbox, which macOS refuses inside a member's";
 /// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
 const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 /// How long its Linux machines have for a whole run, before the other machine takes it.
@@ -220,8 +219,8 @@ pub struct AddArgs {
     /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
     #[arg(long, value_name = "WHY", conflicts_with = "mac")]
     server: Option<String>,
-    /// Everybody may read its files while it runs: for a test that starts a sandbox, which GitHub's Mac runs from a public
-    /// branch, on files that GitHub does not show yet.
+    /// Everybody may read its files while it runs: GitHub's machines then run every test of them from a public branch,
+    /// though GitHub does not show them yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
     /// Why every test runs, in one line: else `cargo test --workspace`, `--test <file>` and `-p <crate>` keep to those that
@@ -517,7 +516,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
-    /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
+    /// Whether a test that it picks starts a sandbox, so that the manager runs it.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
         if what.mac.is_some() || what.github == Some(Host::Linux) {
             return Ok(false);
@@ -989,8 +988,7 @@ impl AddArgs {
             tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
         }
         if queue.hosted(&what, lanes)? {
-            what.github = Some(Host::Mac);
-            what.server.get_or_insert_with(|| SANDBOXED.to_owned());
+            return Err(what.asked_for()?);
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;

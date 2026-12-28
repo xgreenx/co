@@ -754,10 +754,10 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     );
 }
 
-/// A test that starts a sandbox is for GitHub's macOS machines alone, though its adder named no machine: words that no
-/// other machine takes are refused, not run here. Break: leave the run without that word, and it is queued for this one.
+/// A test that starts a sandbox runs in no member's session. Breaks: queue it all the same; ask for files that no commit
+/// holds; leave the row or a word of the command out of the ask; or have it ask for what may never run on this machine.
 #[test]
-fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
+fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
@@ -771,22 +771,62 @@ fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
     let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     fs::write(clone.join("tests/door.rs"), test).expect("a file");
     clone.commit_paths(&["tests/door.rs"], "a door");
+    let commit = clone.head();
 
-    let words = ["add", "--", "cargo", "test", "stays_shut", "--", "$name"];
+    let words = [
+        "add",
+        "--task",
+        "T-0001",
+        "--",
+        "cargo",
+        "test",
+        "stays_shut",
+        "--",
+        "$name",
+    ];
     let said = case.refused("ada", &words);
+    let place = clone.canonicalize().expect("the clone");
+    let run = format!(
+        "cd {} && co run add --task T-0001 --mac macos -- cargo test stays_shut -- '$name'\n",
+        place.display()
+    );
+    for part in [
+        "co msg send manager --body-file - <<'ASK'\n",
+        commit.trim(),
+        &run,
+    ] {
+        assert!(said.contains(part), "{part} in {said}");
+    }
+
+    let never = [
+        "add",
+        "--server",
+        "an outsider's code",
+        "--",
+        "cargo",
+        "test",
+        "stays_shut",
+    ];
+    let said = case.refused("ada", &never);
     assert!(
-        said.contains("not queued: the other machine takes plain words alone"),
+        said.contains("it may never run on this machine (an outsider's code)"),
         "{said}"
     );
-    assert!(
-        said.contains("it runs on another machine alone (a test of it starts a sandbox"),
-        "{said}"
+    assert!(!said.contains("co msg send"), "{said}");
+
+    fs::write(clone.join("tests/door.rs"), format!("{test}\n")).expect("a file");
+    let said = case.refused("ada", &words);
+    assert!(said.contains("commit your files first"), "{said}");
+    assert!(!said.contains("co msg send"), "{said}");
+    assert_eq!(
+        case.passes("ada", &["list"]).matches("cargo test").count(),
+        0
     );
 }
 
-/// Break: let GitHub's Linux jobs answer a test that only a Mac of GitHub's runs, where the words pick one of Linux too.
+/// Break: let GitHub's Linux jobs answer a test that macOS alone runs, where the words pick one of Linux too.
 #[test]
-fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
+fn a_test_for_macos_alone_takes_no_answer_of_linux() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
@@ -807,11 +847,9 @@ fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
     let log = "2026-12-17T10:00:00.0000000Z         PASS [   0.004s] (1/1) engine::suite a_lid::stays_shut\n";
     case.tested("success", Some(log));
 
-    // In front for a pin it is refused before GitHub is asked what it shows, so no answer of the network counts here.
     let words = ["add", "--front", "pin", "--", "cargo", "test", "stays_shut"];
     let said = case.refused("ada", &words);
-    let why = "it runs on another machine alone (a test of it starts a sandbox";
-    assert!(said.contains(why), "{said}");
+    assert!(said.contains("a test of it starts a sandbox"), "{said}");
 }
 
 /// Breaks: queue a run of every test as before, though the settings share it out; say nothing where GitHub does not take
