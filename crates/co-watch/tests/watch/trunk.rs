@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
     time::Duration,
 };
 
@@ -372,6 +375,30 @@ fn a_check_named_as_the_daemon_runs_is_read_at_the_next_news() {
     daemon.quiet();
 
     assert!(rows.take(named));
+    let elsewhere = run_ended(&commit(1).to_string())
+        .get()
+        .replace(REPO, "acme/elsewhere");
+    let elsewhere = RawValue::from_string(elsewhere).expect("an event");
+    assert_eq!(daemon.notices.asked(&elsewhere), Reply::Answer(()));
+
+    let red = daemon.next_to(2);
+    assert_eq!(
+        red.keys().collect::<Vec<_>>(),
+        ["local_developer", "local_team-lead"]
+    );
+}
+
+/// The default branch that GitHub does not name at the start is asked for again at the next news, of whatever repository.
+/// Break: take a branch that was not named for one that was read, or take `main` for it.
+#[test]
+fn a_main_branch_that_github_does_not_name_is_read_at_the_next_news() {
+    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Red(&["first"]))], REPAIR);
+    let github = Arc::clone(&branch.ground.github);
+    github.unnamed.store(true, Ordering::Relaxed);
+    let daemon = branch.daemon();
+    daemon.quiet();
+
+    github.unnamed.store(false, Ordering::Relaxed);
     let elsewhere = run_ended(&commit(1).to_string())
         .get()
         .replace(REPO, "acme/elsewhere");

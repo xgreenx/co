@@ -80,7 +80,7 @@ fn the_default_branch_is_named_by_who_holds_the_repository() {
         named(TRUNK, NamedBy::GitHub, "refs/remotes/origin/trunk")
     );
     let silent = FakeGitHub {
-        unnamed: true,
+        unnamed: true.into(),
         ..FakeGitHub::default()
     };
     assert_eq!(shop.found(&[], Some(&silent)), clone);
