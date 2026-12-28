@@ -5,6 +5,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     sync::{
         Arc,
         Mutex,
@@ -12,6 +13,11 @@ use std::{
     },
 };
 
+use co_callers::{
+    Note,
+    Shelf,
+    ShelfError,
+};
 use co_core::{
     PullRequestRef,
     Refusal,
@@ -28,22 +34,68 @@ use co_lints::{
     LintRules,
     Linted,
 };
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::{
     callersindex::UnderReview,
-    lints::LintError,
     turns::Head,
 };
 
 /// What is said before they have looked at a request.
 const NO_LOOK: &str = "the lints have not looked at its last commit yet";
+/// How long after a look that did not read all the next one is where nothing came: what the tool lacked then may be there.
+const AGAIN: SignedDuration = SignedDuration::from_hours(1);
+
+/// What the compiler's builds gave of a head and of the commit where its branch began: from it comes what a second look at
+/// the same head finds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Builds {
+    head: Option<Note>,
+    base: Option<Note>,
+}
+
+impl Builds {
+    /// Those of `head` on `shelf`.
+    pub(crate) fn of(shelf: &Shelf, head: &Sha) -> Result<Builds, ShelfError> {
+        let head = shelf.note(head)?;
+        let base = head.as_ref().and_then(|note| note.base.as_ref());
+        let base = base.map(|base| shelf.note(base)).transpose()?;
+        Ok(Builds {
+            head,
+            base: base.flatten(),
+        })
+    }
+}
+
+/// What the lints said, and what they had for it.
+#[derive(Clone, Debug)]
+pub(crate) struct Said {
+    /// The settings.
+    pub(crate) rules: LintRules,
+    /// The builds.
+    pub(crate) builds: Builds,
+    /// When they looked.
+    pub(crate) at: Timestamp,
+    /// What they said.
+    pub(crate) linted: Linted,
+}
+
+impl Said {
+    /// Whether another look at `now` may say more, with the `builds` there are by then.
+    fn is_open(&self, builds: &Builds, now: Timestamp) -> bool {
+        self.linted.has_gaps() && (self.builds != *builds || self.at + AGAIN <= now)
+    }
+}
 
 /// What they said at the last commit of an open request.
 #[derive(Clone, Debug)]
 struct Look {
     request: UnderReview,
-    /// The settings by which they looked, and what they said; none before their first look.
-    said: Option<(LintRules, Linted)>,
+    /// What they said; none before their first look.
+    said: Option<Said>,
     /// Why the last try to look failed; none once one did not.
     fault: Option<String>,
 }
@@ -85,7 +137,7 @@ impl HeadLooks {
                 .map_or((None, None), |look| (look.said, look.fault));
             let look = Look {
                 request: request.clone(),
-                said: said.filter(|(by, _)| by == rules),
+                said: said.filter(|said| said.rules == *rules),
                 fault,
             };
             (request.pr.clone(), look)
@@ -96,26 +148,27 @@ impl HeadLooks {
         });
     }
 
-    /// Whether they read all of `request` that they were due at.
-    pub(crate) fn is_whole(&self, request: &UnderReview) -> bool {
+    /// Whether they are to look at `request` at `now`, with the `builds` there are of it: they did not yet, or a second look
+    /// may say more.
+    pub(crate) fn is_due(
+        &self,
+        request: &UnderReview,
+        builds: &Builds,
+        now: Timestamp,
+    ) -> bool {
         let looks = self.looks();
         let look = looks.as_ref().and_then(|looks| looks.of.get(&request.pr));
         let said = look.and_then(|look| look.said.as_ref());
-        said.is_some_and(|(_, linted)| !linted.has_gaps())
+        said.is_none_or(|said| said.is_open(builds, now))
     }
 
-    /// Keeps what they `said` of `request` by `rules`; gives whether that lets it merge or keeps it, other than before.
-    pub(crate) fn look(
-        &self,
-        request: &UnderReview,
-        rules: &LintRules,
-        said: Linted,
-    ) -> bool {
+    /// Keeps what they `said` of `request`; gives whether that lets it merge or keeps it, other than before.
+    pub(crate) fn look(&self, request: &UnderReview, said: Said) -> bool {
         let before = self.stops(&request.pr, &request.head);
         if let Some(looks) = self.looks().as_mut() {
             let look = Look {
                 request: request.clone(),
-                said: Some((rules.clone(), said)),
+                said: Some(said),
                 fault: None,
             };
             looks.of.insert(request.pr.clone(), look);
@@ -124,7 +177,7 @@ impl HeadLooks {
     }
 
     /// Keeps why the lints could not look at `pr`, which waits for the next try.
-    pub(crate) fn failed(&self, pr: &PullRequestRef, why: &LintError) {
+    pub(crate) fn failed(&self, pr: &PullRequestRef, why: &impl fmt::Display) {
         if let Some(look) = self.looks().as_mut().and_then(|looks| looks.of.get_mut(pr)) {
             look.fault = Some(why.to_string());
         }
@@ -150,7 +203,7 @@ impl HeadLooks {
             return None;
         }
         match said {
-            Some((rules, linted)) if request.head == *head => linted.stops(rules),
+            Some(said) if request.head == *head => said.linted.stops(&said.rules),
             None if request.head == *head => match fault {
                 Some(fault) => Some(Gap::NotYet(format!(
                     "the lints could not look at its last commit, and try again: {fault}"
