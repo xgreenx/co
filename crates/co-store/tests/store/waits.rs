@@ -26,25 +26,34 @@ fn plan(lines: &[&str]) -> Plan {
     Plan::from((table + &lines.join("\n")).as_str())
 }
 
-/// Why nobody can start the row `id` of `own`, where T-0002's plan is `other`; empty for a row to start.
-fn wait(own: &Plan, other: &Plan, id: &str) -> String {
-    let row = own.of_id(id).next().expect("the row");
-    let needed = row.needed(
-        Some(own),
-        |task| (task.as_str() == "T-0002").then_some(other),
-        &Outside::default(),
-    );
-    row.held(needed)
-        .map(|wait| wait.to_string())
-        .unwrap_or_default()
+/// Asks a plan why its rows wait.
+trait Waits {
+    /// Why nobody can start the row `id`, where T-0002's plan is `other`; empty for a row to start.
+    fn wait_beside(&self, other: &Plan, id: &str) -> String;
+
+    /// Why nobody can start the row `id`, as `outside` tells; empty for a row to start.
+    fn wait_by(&self, outside: &Outside, id: &str) -> String;
 }
 
-/// Why nobody can start the row `id` of `own`, as `outside` tells; empty for a row to start.
-fn wait_outside(own: &Plan, id: &str, outside: &Outside) -> String {
-    let row = own.of_id(id).next().expect("the row");
-    row.held(row.needed(Some(own), |_| None, outside))
-        .map(|wait| wait.to_string())
-        .unwrap_or_default()
+impl Waits for Plan {
+    fn wait_beside(&self, other: &Plan, id: &str) -> String {
+        let row = self.of_id(id).next().expect("the row");
+        let needed = row.needed(
+            Some(self),
+            |task| (task.as_str() == "T-0002").then_some(other),
+            &Outside::default(),
+        );
+        row.held(needed)
+            .map(|wait| wait.to_string())
+            .unwrap_or_default()
+    }
+
+    fn wait_by(&self, outside: &Outside, id: &str) -> String {
+        let row = self.of_id(id).next().expect("the row");
+        row.held(row.needed(Some(self), |_| None, outside))
+            .map(|wait| wait.to_string())
+            .unwrap_or_default()
+    }
 }
 
 /// The questions of T-0001: each id, open where no end is given, else ended with that answer.
@@ -84,41 +93,41 @@ fn a_question_holds_the_row_until_the_answer_it_names() {
         "| Yes | dev-1 | after Q-0013 yes | waiting |",
     ]);
     let untold = Outside::default();
-    assert_eq!(wait_outside(&own, "Any", &untold), "waits for `Q-0012`");
+    assert_eq!(own.wait_by(&untold, "Any"), "waits for `Q-0012`");
     let open = untold.told(&told(&[("Q-0012", None), ("Q-0013", None)]));
-    assert_eq!(wait_outside(&own, "Any", &open), "waits for `Q-0012`");
-    assert_eq!(wait_outside(&own, "Yes", &open), "waits for `Q-0013 yes`");
+    assert_eq!(own.wait_by(&open, "Any"), "waits for `Q-0012`");
+    assert_eq!(own.wait_by(&open, "Yes"), "waits for `Q-0013 yes`");
     let words = |words: &str| Some(Answer::Words(words.to_owned()));
     let answered = Outside::default().told(&told(&[
         ("Q-0012", words("no")),
         ("Q-0013", words("Yes: now")),
     ]));
-    assert_eq!(wait_outside(&own, "Any", &answered), "");
-    assert_eq!(wait_outside(&own, "Yes", &answered), "");
+    assert_eq!(own.wait_by(&answered, "Any"), "");
+    assert_eq!(own.wait_by(&answered, "Yes"), "");
     let otherwise = Outside::default().told(&told(&[
         ("Q-0012", Some(Answer::TakenBack)),
         ("Q-0013", words("yesterday")),
     ]));
     assert_eq!(
-        wait_outside(&own, "Any", &otherwise),
+        own.wait_by(&otherwise, "Any"),
         "waits for `Q-0012` (taken back)"
     );
     assert_eq!(
-        wait_outside(&own, "Yes", &otherwise),
+        own.wait_by(&otherwise, "Yes"),
         "waits for `Q-0013 yes` (answered otherwise)"
     );
     let wordless = Outside::default().told(&told(&[
         ("Q-0012", Some(Answer::Wordless)),
         ("Q-0013", Some(Answer::Wordless)),
     ]));
-    assert_eq!(wait_outside(&own, "Any", &wordless), "");
+    assert_eq!(own.wait_by(&wordless, "Any"), "");
     assert_eq!(
-        wait_outside(&own, "Yes", &wordless),
+        own.wait_by(&wordless, "Yes"),
         "waits for `Q-0013 yes` (answered with no words to judge it by)"
     );
     let unasked = Outside::default().told(&told(&[]));
     assert_eq!(
-        wait_outside(&own, "Any", &unasked),
+        own.wait_by(&unasked, "Any"),
         "waits for `Q-0012` (asked in no open task)"
     );
 }
@@ -136,12 +145,12 @@ fn a_row_waits_until_every_name_of_its_after_cell_is_done() {
         plan(&["| Runs | dev-2 | | done (merged) |"]),
     );
     assert_eq!(
-        wait(&open, &runs, "Last"),
+        open.wait_beside(&runs, "Last"),
         "waits for `Mark`, `T-0002 Runs`"
     );
-    assert_eq!(wait(&done, &runs, "Last"), "waits for `T-0002 Runs`");
-    assert_eq!(wait(&open, &ran, "Last"), "waits for `Mark`");
-    assert_eq!(wait(&done, &ran, "Last"), "");
+    assert_eq!(done.wait_beside(&runs, "Last"), "waits for `T-0002 Runs`");
+    assert_eq!(open.wait_beside(&ran, "Last"), "waits for `Mark`");
+    assert_eq!(done.wait_beside(&ran, "Last"), "");
 }
 
 /// Break: take a row that was given up for one that is done, or pass over a name that no plan has.
@@ -153,11 +162,11 @@ fn a_name_that_never_comes_holds_the_row() {
         "| Typo | dev-1 | Mrak and T-0009 Runs | open |",
     ]);
     assert_eq!(
-        wait(&own, &Plan::default(), "Last"),
+        own.wait_beside(&Plan::default(), "Last"),
         "waits for `Mark` (dropped)"
     );
     assert_eq!(
-        wait(&own, &Plan::default(), "Typo"),
+        own.wait_beside(&Plan::default(), "Typo"),
         "waits for `Mrak` (no such row), `T-0009 Runs` (no such row)"
     );
 }
@@ -174,7 +183,7 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
     )]);
     let said =
         format!("waits for `run 128`, `{release}`, `{request}` (linked in no task)");
-    assert_eq!(wait(&own, &Plan::default(), "Last"), said);
+    assert_eq!(own.wait_beside(&Plan::default(), "Last"), said);
 }
 
 /// Breaks: take a run for a row's name; let the row wait on though a log tells that the run is over; or take another run's
@@ -182,13 +191,15 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
 #[test]
 fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
     let own = plan(&["| Last | dev-1 | run 128 | waiting |"]);
-    assert_eq!(wait(&own, &Plan::default(), "Last"), "waits for `run 128`");
+    assert_eq!(
+        own.wait_beside(&Plan::default(), "Last"),
+        "waits for `run 128`"
+    );
     let over = |run| Task {
         runs_over: [run].into(),
         ..Task::default()
     };
-    let waits =
-        |task: Task| wait_outside(&own, "Last", &Outside::of(own.every(), &[&task]));
+    let waits = |task: Task| own.wait_by(&Outside::of(own.every(), &[&task]), "Last");
     assert_eq!(waits(over(127)), "waits for `run 128`");
     assert_eq!(waits(over(128)), "");
 
@@ -212,7 +223,7 @@ fn a_drafts_page_never_comes() {
     let draft = "https://github.com/o/r/releases/tag/untagged-0a1b2c";
     let own = plan(&[&format!("| Last | dev-1 | {draft} | waiting |")]);
     assert_eq!(
-        wait(&own, &Plan::default(), "Last"),
+        own.wait_beside(&Plan::default(), "Last"),
         format!("waits for `{draft}` (a draft's page)")
     );
 }
@@ -239,11 +250,14 @@ fn a_state_a_person_wrote_holds_the_row_whatever_it_names() {
         "| Mark | dev-1 | | done |",
         "| Later | dev-1 | Mark | parked (a yes) |",
     ]);
-    assert_eq!(wait(&own, &Plan::default(), "Later"), "is parked (a yes)");
+    assert_eq!(
+        own.wait_beside(&Plan::default(), "Later"),
+        "is parked (a yes)"
+    );
     let old = "| task | owner | state |\n|---|---|---|\n| Mark | dev-1 | done |\n\
                | Later | dev-1 | waiting |\n";
     assert_eq!(
-        wait(&Plan::from(old), &Plan::default(), "Later"),
+        Plan::from(old).wait_beside(&Plan::default(), "Later"),
         "is waiting"
     );
 }
