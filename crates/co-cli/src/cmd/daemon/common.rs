@@ -231,7 +231,7 @@ impl<'d> Common<'d> {
         let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) =
-            RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
+            RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(

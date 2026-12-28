@@ -138,7 +138,6 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
-    SET_FILES,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -148,6 +147,7 @@ use co_core::{
     company::{
         PROGRAM_REPOSITORY,
         REPOSITORY,
+        remote,
     },
     daemon::{
         Route,
@@ -165,6 +165,7 @@ use co_fixtures::{
         Repo as _,
         opened,
     },
+    renamed::Renamed,
     settings::settings,
     staff::hired,
     store::GitStore,
@@ -208,11 +209,15 @@ use co_store::{
     store::Store,
 };
 use co_watch::{
+    ends::{
+        Begun,
+        Builds,
+        Whose,
+    },
     train::{
         End,
         LastCall,
     },
-    watched::WatchedRows,
 };
 use co_web::Served;
 use jiff::{
@@ -438,6 +443,8 @@ struct Checkout {
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
     ends: AtomicBool,
+    /// How long the daemon's restart waits for its builds.
+    longest_wait: Duration,
     /// The files each job reads at its start, by its name, each by its path in the checkout; `build/limits.toml` for
     /// one not named.
     reads: Mutex<BTreeMap<String, Vec<PathBuf>>>,
@@ -511,6 +518,7 @@ impl Checkout {
             env,
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
+            longest_wait: Duration::from_secs(60),
             reads: Mutex::new(BTreeMap::new()),
         };
         // Every job runs, as on a machine the company works on.
@@ -540,6 +548,23 @@ impl Checkout {
                 noted.note(Source::Disk, &path, found).expect("the notes");
             }
         }
+    }
+
+    /// The builds of the daemon that serves this checkout.
+    fn indexing(&self) -> Builds {
+        Builds::of(&self._folder.path().join("state"))
+    }
+
+    /// Has the daemon build: until what this gives is dropped, the build of the commit goes on.
+    fn indexes(&self) -> (Begun, String) {
+        let (repo, commit) = ("acme/station", "a".repeat(40));
+        let what = (
+            &repo.parse().expect("a repository"),
+            &commit.parse().expect("a commit"),
+        );
+        let begun = self.indexing().begin(Whose::Ours, what);
+        let begun = begun.expect("the lock").expect("no restart waits");
+        (begun, format!("{repo} at {commit}"))
     }
 
     /// The names of every job's notes in `bin`.
@@ -824,6 +849,8 @@ impl Checkout {
             tell: heard,
             page: self,
             min_free,
+            indexing: Some(self.indexing()),
+            longest_wait: self.longest_wait,
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
@@ -1903,6 +1930,8 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 tell: &heard,
                 page: checkout,
                 min_free: 0,
+                indexing: Some(checkout.indexing()),
+                longest_wait: checkout.longest_wait,
             };
             let mut err = Vec::new();
             let result = update.run(&mut Handed(says), &mut err);
@@ -2320,6 +2349,134 @@ fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
     Ok(())
 }
 
+/// Breaks: restart the daemon while it builds; turn the link before the build ended, and the daemon answers nobody
+/// meanwhile; let another build begin; or let none begin after the restart.
+#[test]
+fn a_new_program_waits_for_the_daemon_s_build() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let first = checkout.current();
+    checkout.commit("two");
+    let (begun, build) = checkout.indexes();
+    let mut env = checkout.env.clone();
+    env.0.insert(OsString::from("LOADED"), OsString::from("1"));
+    let heard = Heard {
+        launches: checkout.launches.clone(),
+        deaf: false,
+        failures: Mutex::default(),
+        took: None,
+        serving: None,
+    };
+    let github = FakeGitHub::new();
+
+    let (waits, meanwhile, result) = thread::scope(|scope| {
+        let (says, said) = mpsc::channel();
+        let (checkout, env, heard, github) = (&checkout, &env, &heard, &github);
+        let updating = scope.spawn(move || {
+            let update = Update {
+                checkout: checkout.root.clone(),
+                builds: checkout._folder.path().join("co-update"),
+                github,
+                env,
+                tell: heard,
+                page: checkout,
+                min_free: 0,
+                indexing: Some(checkout.indexing()),
+                longest_wait: checkout.longest_wait,
+            };
+            update.run(&mut Handed(says), &mut Vec::new())
+        });
+        let mut waits = String::new();
+        while !(waits.contains("the restart of") && waits.ends_with('\n'))
+            && let Ok(piece) = said.recv_timeout(Duration::from_secs(60))
+        {
+            waits += &piece;
+        }
+        let what = (
+            &"acme/yard".parse().expect("a repository"),
+            &"b".repeat(40).parse().expect("a commit"),
+        );
+        let another = checkout.indexing().begin(Whose::Strangers, what);
+        let meanwhile = (
+            checkout.current(),
+            checkout.kicks(),
+            another.expect("the lock").is_some(),
+        );
+        drop(begun);
+        // What it still says has to be taken.
+        said.iter().for_each(drop);
+        (waits, meanwhile, updating.join().expect("the update"))
+    });
+
+    let last = waits.lines().last().expect("a line");
+    assert_eq!(
+        last,
+        format!(
+            "co update: the restart of {} waits for the build of {build}, 1m at most",
+            Job::Daemon
+        )
+    );
+    assert_eq!(meanwhile, (first.clone(), Vec::new(), false));
+    assert_eq!(result, Ok(()));
+    assert_ne!(checkout.current(), first);
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+    drop(checkout.indexes());
+}
+
+/// Break: wait for a build as long as it takes.
+#[test]
+fn a_build_that_takes_too_long_is_cut_off_in_words() {
+    let mut checkout = Checkout::open();
+    checkout.longest_wait = Duration::from_millis(50);
+    let (begun, build) = checkout.indexes();
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+    drop(begun);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    let cut = format!("cuts off the build of {build}: it took too long");
+    assert!(ran.out.contains(&cut), "{}", ran.out);
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+}
+
+/// The daemon reads files of docs/ by paths that go up from the settings, and docs/org.md at each use. Breaks: ask git for
+/// such a path as it is, and every merge restarts the daemon; wait for a build where the daemon goes on; or take
+/// docs/org.md for one it read at its start.
+#[test]
+fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() {
+    let checkout = Checkout::open();
+    checkout.reading(
+        Job::Daemon,
+        &["build/../docs/org.md", "build/../docs/start.md"],
+    );
+    let docs = checkout.root.join("docs");
+    fs::create_dir(&docs).expect("docs");
+    let merge = |file: &str, text: &str| {
+        fs::write(docs.join(file), text).expect("a file");
+        checkout.root.commit_paths(&["docs"], text);
+        checkout.merged();
+    };
+    merge("org.md", "one");
+    merge("start.md", "one");
+    checkout.update(&[("LOADED", "1")]);
+    let kicks = checkout.kicks().len();
+    let (begun, _) = checkout.indexes();
+
+    merge("flow.md", "two");
+    let ran = checkout.update(&[("LOADED", "1")]);
+    drop(begun);
+    assert_eq!(ran.out, "");
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("org.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("start.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks()[kicks..], [Job::Daemon.kickstart()]);
+}
+
 /// Break: take a job that launchd does not have for one that failed to restart.
 #[test]
 fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stands() {
@@ -2403,14 +2560,14 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.push("build/limits.toml");
+    read.extend(["build/expected.toml", "build/limits.toml"]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
     checkout.reading(Job::Daemon, &read);
     checkout.reading(Job::Page, &["build/questions.toml"]);
     checkout.started(EVERY_JOB);
-    for file in &files {
+    for file in read.iter().filter(|file| **file != "build/limits.toml") {
         fs::write(checkout.root.join(file), "new").expect("a setting");
     }
     checkout.root.commit_paths(&["build"], "new");
@@ -2871,6 +3028,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "fresh.toml",
             "harness.toml",
             "lanes.toml",
             "lints.toml",
@@ -2888,22 +3046,10 @@ fn only_the_files_the_services_read_once_restart_them() {
             "slack.toml",
             "tests.toml",
             "times.toml",
-            "triggers.toml"
+            "triggers.toml",
+            "wake.toml"
         ]
     );
-}
-
-/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
-/// `AsItRuns` that it does not take, and its change counts only from the next start, though the update calls it taken.
-#[test]
-fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
-    let taken = Setting::ALL
-        .into_iter()
-        .filter(|setting| setting.when_read() == Read::AsItRuns)
-        .map(Setting::file);
-    let set = SET_FILES.into_iter().chain([WatchedRows::FILE]);
-    let set = set.filter(|file| *file != Setting::Roles.file());
-    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the
@@ -3799,7 +3945,7 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     assert_eq!(ran.told(), [checkout.tree().failed(Step::OffMain)]);
     assert!(
-        ran.err.contains("HEAD is not in origin/main"),
+        ran.err.contains("HEAD is not in refs/remotes/origin/main"),
         "{}",
         ran.err
     );
@@ -3807,6 +3953,25 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// The suite runs this again as a program of such a company, whose checkout has another main of an `origin`. Break: ask
+/// origin's main whether it holds HEAD.
+#[test]
+fn a_company_without_a_remote_serves_what_its_own_main_holds() {
+    if remote() {
+        let alone = Renamed::alone().expect("the company");
+        let test = "a_company_without_a_remote_serves_what_its_own_main_holds";
+        return alone.passes(&[test]).expect("its suite");
+    }
+    let checkout = Checkout::open();
+    fs::write(checkout.root.join("build/rust/lib.rs"), "local").expect("the file");
+    checkout.git(&["commit", "-qam", "local"]);
+
+    let ran = checkout.update(&[]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.serves(), format!("built {}", checkout.tree()));
 }
 
 /// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
@@ -3830,7 +3995,7 @@ fn a_history_git_cannot_read_is_no_head_off_main() {
 
     assert!(
         ran.err
-            .contains("git cannot tell whether HEAD is in origin/main"),
+            .contains("git cannot tell whether HEAD is in refs/remotes/origin/main"),
         "{}",
         ran.err
     );
@@ -4763,6 +4928,8 @@ impl Versions {
                 tell: &heard,
                 page: &self.checkout,
                 min_free: 0,
+                indexing: Some(self.checkout.indexing()),
+                longest_wait: self.checkout.longest_wait,
             },
             requests: self,
             trial: self,
@@ -4858,7 +5025,7 @@ impl Tries for Versions {
 
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
 /// the program before in the same way. Breaks: open the request before the trial; install without the merge; go back to
-/// the version that serves.
+/// the version that serves; or have the way back wait for the builds of the version that misbehaves.
 #[test]
 fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let mut versions = Versions::open(
@@ -4909,7 +5076,10 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 
     versions.go("back").expect("a request");
     assert_eq!(versions.checkout.current(), second);
+    let (begun, _) = versions.checkout.indexes();
     let live = versions.go("back").expect("live");
+    drop(begun);
+    assert!(live.contains("comes back at once"), "{live}");
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[0]))),
         "{live}"
@@ -5363,7 +5533,8 @@ fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
     assert_eq!(versions.requests.lock().whole().len(), 3);
 }
 
-/// A trial of the next version that fails is told by the call after the look. Break: end the look with it.
+/// A trial of the next version that fails is told by the call after the look, which says in whole seconds how long it still
+/// reads the log. Breaks: end the look with it; say the time to the millisecond.
 #[test]
 fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
     let mut versions = Versions::watched("2s", "true");
@@ -5372,6 +5543,10 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
     let live = versions.go("0.3.0").expect("live");
 
     assert!(live.contains("the next version waits: "), "{live}");
+    assert!(
+        !live.contains("ms") && live.contains("its log is read in "),
+        "{live}"
+    );
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
@@ -5384,7 +5559,7 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
 /// Break: look for the next version once alone, as the look begins.
 #[test]
 fn a_version_that_comes_out_during_the_look_is_tried_then() {
-    let mut versions = Versions::watched("6s", "true");
+    let mut versions = Versions::watched("3s", "true");
     versions.by_itself = true;
     versions.merged(1);
     let answers = [&[RELEASED][..], &[WRONG; 4]].concat();
@@ -6198,17 +6373,13 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
     ] {
         let mut versions = Versions::open(&format!(
             "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
-             log = {{ file = \"daemon.log\", after = \"1s\", before = \"1h\", starts = {starts} }}\n"
+             log = {{ file = \"daemon.log\", after = \"100ms\", before = \"1h\", starts = {starts} }}\n"
         ));
         let log = versions.checkout._folder.path().join("daemon.log");
         fs::write(&log, "").expect("the log");
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
-        let live = versions.go("0.3.0").expect("no fault yet");
-        assert!(
-            !live.contains("ms") && live.contains("its log is read in "),
-            "{live}"
-        );
+        versions.go("0.3.0").expect("no fault yet");
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current"))
             .expect("the link");
         let installed =

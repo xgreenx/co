@@ -196,6 +196,7 @@ impl Case {
             base: TRUNK.to_owned(),
             ours: true,
             draft: false,
+            pushed: None,
         }]);
         head
     }
@@ -438,9 +439,43 @@ fn a_changed_file_that_the_compiler_did_not_read_is_named() {
     assert!(case.refused(&linted).is_some(), "it is new");
 }
 
-/// Break: have a change without Rust wait for a build.
+/// Breaks: leave a change of scripts alone unread by the compiler; or keep it a draft until its build, though none of its
+/// lints refuses.
 #[test]
-fn a_change_without_rust_says_nothing() {
+fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
+    let case = Case::new();
+    let index = |commit: &Sha, places: &str| {
+        let scripts = format!(
+            r#""uncalled":[],"scripts":{{"read":["page/open.ts"],"places":[{places}]}}"#
+        );
+        let index =
+            Case::written(commit, &[], "null").replace(r#""uncalled":[]"#, &scripts);
+        Index::read(index.as_bytes()).expect("an index")
+    };
+    let shelf = case.shelf();
+    shelf.keep(&index(&case.base, ""), None).expect("kept");
+    let head = case.push("page/open.ts", "const spare = 1\n");
+    let linted = case.said_by(&case.asks(), &head);
+    assert!(linted.waits && !linted.unbuilt, "{linted:?}");
+    let place = r#"{"file":"page/open.ts","line":1,"lint":"unused-code","of":["spare"],"says":"nobody uses `spare`"}"#;
+    shelf
+        .keep(&index(&head, place), Some(&case.base))
+        .expect("kept");
+    let linted = case.said_by(&case.asks(), &head);
+    assert!(
+        !linted.waits && linted.read.contains("unused-code"),
+        "{linted:?}"
+    );
+    let told = linted.to_string();
+    assert!(
+        told.contains("- page/open.ts:1: nobody uses `spare`"),
+        "{told}"
+    );
+}
+
+/// Break: have a change of a text alone wait for a build.
+#[test]
+fn a_change_without_code_says_nothing() {
     let case = Case::new();
     let linted = case.says(&case.push("README.md", "fn (\n"));
     assert!(
@@ -562,12 +597,13 @@ fn what_is_too_large_is_not_read_and_said() {
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
     let mut case = Case::new();
-    let chain = "if (k === 'a') go(1);\nif (k === 'b') go(2);\nif (k === 'c') go(3);\n";
-    case.base = case.push("site/old.ts", chain);
+    let ink = "const ink = '#123ABC';\n";
+    case.push("site/lamp.ts", &ink.replace("ink", "lamp"));
+    case.base = case.push("site/old.ts", ink);
     fs::remove_file(case.origin().join("site/old.ts")).expect("it was there");
-    let head = case.push("site/rows.ts", chain);
+    let head = case.push("site/rows.ts", ink);
     assert_eq!(case.said_by(&case.asks(), &head).finds, []);
-    let more = case.push("site/more.ts", &chain.replace('k', "kind"));
+    let more = case.push("site/more.ts", &ink.replace("ink", "more"));
     assert_eq!(case.said_by(&case.asks(), &more).finds.len(), 1);
 }
 

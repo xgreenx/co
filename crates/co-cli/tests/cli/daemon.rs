@@ -89,6 +89,7 @@ use co_core::{
     PrSettled,
     PrState,
     Presence,
+    SettingsStamp,
     StaffList,
     StaffRow,
     SystemClock,
@@ -164,6 +165,7 @@ use co_messages::{
             FromBrowser,
             PressRoute,
         },
+        stamps::PATIENCE,
     },
     word::{
         FileRoom,
@@ -200,7 +202,10 @@ use co_usage::{
     },
 };
 use co_watch::prs;
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use rustix::process::{
     Pid as RawPid,
     Signal,
@@ -631,8 +636,15 @@ impl Lab {
     /// The same, where the members run a co that is installed in a main checkout of its own, as `co update` leaves one:
     /// a card's pin is the `origin/main` of that checkout.
     fn installed() -> Result<Lab, Box<dyn Error>> {
+        Lab::installed_with(|_| Ok(()))
+    }
+
+    /// The same with what `change` makes of the settings.
+    fn installed_with(
+        change: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<Lab, Box<dyn Error>> {
         let mut lab = Lab::open();
-        let build = lab.main_with(|_| Ok(()))?;
+        let build = lab.main_with(change)?;
         let bin = build.with_file_name("bin");
         fs::create_dir(&bin)?;
         let program = bin.join(format!("co-{}", "0123456789".repeat(4)));
@@ -906,6 +918,7 @@ impl Asker {
                     room: HookRoom::hook(),
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: None,
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE)
                     .unwrap_or_else(|e| panic!("msg.post: {e}"));
@@ -1890,6 +1903,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 /// thread. A call with nothing new since asks the daemon nothing: with the daemon down it stays silent, where a
 /// conversation with no cursor says the daemon did not answer. Input that is no PostToolUse input, or names no plain
 /// conversation id, adds nothing and says why.
+/// A session whose settings have another stamp than at its last ask asks again.
 /// Break: save no cursor; with the daemon down the repeat call says the daemon did not answer.
 /// Break: print the text unquoted; the planted "Human:" line starts a line of its own.
 #[test]
@@ -1955,6 +1969,17 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
     silent(tool);
     serving.crash();
     silent(tool);
+    let changed = Ran::of(
+        lab.co("local_peer", tool, &["hook", "post"])
+            .env(SettingsStamp::VARIABLE, "0123456789abcdef"),
+    );
+    assert!(
+        changed
+            .err
+            .starts_with("co hook post: the daemon did not say what is new: "),
+        "{}",
+        changed.err
+    );
     let fresh = hook(r#"{"session_id": "9e2d-b4"}"#);
     assert_eq!((fresh.code, fresh.out.as_str()), (Some(0), ""));
     assert!(
@@ -2019,6 +2044,59 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let nothing = Prompt::default().line().unwrap_or_else(|e| panic!("{e}"));
     assert_ne!(wake.out.trim_end(), nothing);
     serving.crash();
+}
+
+/// A session that keeps its settings while the main checkout's change asks the daemon again after ten minutes, though no
+/// message came: else nobody hears that it goes on with older ones. One with the same settings asks nothing.
+/// Breaks: compare no settings; compare them at each call; or ask whatever they are.
+#[test]
+fn a_quiet_session_on_older_settings_asks_again_after_ten_minutes()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::installed()?;
+    let file = lab.home.path().join("main/.claude/settings.json");
+    fs::create_dir_all(file.with_file_name(""))?;
+    let has = |words: &str| -> Result<SettingsStamp, Box<dyn Error>> {
+        let text =
+            format!(r#"{{"env": {{"CO_SETTINGS_STAMP": ""}}, "words": "{words}"}}"#);
+        let stamp = SettingsStamp::of(&text);
+        fs::write(&file, stamp.put(&text).ok_or("a place for the stamp")?)?;
+        Ok(stamp)
+    };
+    let own = has("first")?.to_string();
+    let call = || {
+        let tool = r#"{"session_id": "5f1c-a7", "hook_event_name": "PostToolUse", "tool_name": "Bash"}"#;
+        let mut command = lab.co("local_peer", tool, &["hook", "post"]);
+        Ran::of(command.env(SettingsStamp::VARIABLE, &own)).err
+    };
+    let cursor = Home::at(lab.home.path()).cache("co/post").join("5f1c-a7");
+    let compared = || -> Result<String, Box<dyn Error>> {
+        let text = fs::read_to_string(&cursor)?;
+        let (_, rest) = text.split_once(r#""compared":""#).ok_or("a time")?;
+        Ok(rest.split_once('"').ok_or("its end")?.0.to_owned())
+    };
+    let ages = || -> Result<(), Box<dyn Error>> {
+        let at: Timestamp = compared()?.parse()?;
+        let before = (at - PATIENCE).to_string();
+        let text = fs::read_to_string(&cursor)?;
+        Ok(fs::write(&cursor, text.replace(&compared()?, &before))?)
+    };
+
+    let serving = lab.serving_by_home();
+    assert_eq!(call(), "");
+    serving.crash();
+    ages()?;
+    let aged = compared()?;
+    assert_eq!(call(), "", "the settings are the same");
+    assert_ne!(compared()?, aged, "compared anew");
+    has("second")?;
+    assert_eq!(call(), "", "not yet ten minutes");
+    ages()?;
+    let asks = call();
+    assert!(
+        asks.starts_with("co hook post: the daemon did not say what is new: "),
+        "{asks}"
+    );
+    Ok(())
 }
 
 /// Rules and messages added to one tool result stay together within the 10,000 characters Claude Code keeps of one
@@ -2535,6 +2613,10 @@ fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read()
         Took::These(vec!["limits.toml".to_owned()]),
         "back again"
     );
+    let page = build.join("page.toml");
+    let quiet = format!("quiet = \"/quiet\"\n{}", fs::read_to_string(&page)?);
+    fs::write(&page, quiet)?;
+    assert_eq!(take()?, Took::NeedsStart, "what follows the file is built");
     assert_eq!(serving.child.try_wait()?, None, "the same process");
     serving.crash();
     Ok(())
@@ -2642,6 +2724,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         }]),
         since: None,
     };
@@ -2779,6 +2862,64 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
         assert_eq!(lab.prompted(conversation).clear, None);
         assert_eq!(running()?.as_deref(), Some(LAST), "{conversation}");
     }
+    serving.crash();
+    Ok(())
+}
+
+/// A member at rest is asked for its note while the cache holds its long conversation, and the mod clears that once the
+/// cache does no more.
+/// Breaks: clear it while the cache holds it; ask one with a short conversation; or read the end of a row alone.
+#[test]
+fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
+    let rule =
+        "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
+    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
+    let home = Home::at(lab.home.path());
+    lab.staff(Change::Began(Began {
+        at: "2026-12-18T09:00:00+00:00".parse()?,
+        session: "local_peer".to_owned(),
+        conversation: LAST.to_owned(),
+        empty: false,
+    }))?;
+    let project = home.claude_projects().join("project");
+    fs::create_dir_all(&project)?;
+    let called = |tokens: u64, minutes: i64| {
+        let at = Timestamp::now() - SignedDuration::from_mins(minutes);
+        let line = format!(
+            r#"{{"type": "assistant", "timestamp": "{at}", "message": {{"usage": {{"cache_read_input_tokens": {tokens}}}}}}}"#
+        );
+        fs::write(project.join(format!("{LAST}.jsonl")), format!("{line}\n"))
+    };
+    let stop = || {
+        let input = format!(
+            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
+        );
+        let ran = lab.run_fed(&input, &["hook", "stop"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    called(100_000, 0)?;
+    assert_eq!(stop(), "", "it is short");
+    called(100_001, 0)?;
+    let block: Block = serde_json::from_str(&stop())?;
+    let HandOver(note) = HandOver::of(&home.work(), "dev-2");
+    let named = note.display().to_string();
+    assert!(
+        block.reason.contains("You came to rest") && block.reason.contains(&named),
+        "{}",
+        block.reason
+    );
+    fs::create_dir_all(note.parent().ok_or("the member's folder")?)?;
+    fs::write(&note, "Wait for the review.\n")?;
+    assert_eq!(stop(), "", "its note stands");
+    assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
+    called(100_001, 61)?;
+    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
+    assert!(
+        first.contains("you came to rest in the last one") && first.contains(&named),
+        "{first}"
+    );
     serving.crash();
     Ok(())
 }

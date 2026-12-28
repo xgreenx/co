@@ -47,7 +47,10 @@ use co_core::{
     IfThere as _,
     Refusal,
     System,
-    company::Settings,
+    company::{
+        Settings,
+        main_ref,
+    },
 };
 use co_store::{
     log::LogRow as _,
@@ -398,7 +401,7 @@ impl Place<'_> {
         Ok(())
     }
 
-    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on origin's main as
+    /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on the company's main as
     /// the checkout that holds the program has it: that commit, for a task is pinned to a merged one.
     fn first_commit(&self) -> Result<String, Refusal> {
         let git = |folder: &Path, args: &[&str]| {
@@ -413,7 +416,7 @@ impl Place<'_> {
         git(&store, &["add", "--all"])?;
         git(&store, &["commit", "--quiet", "--message", "staff"])?;
         let checkout = self.program.parent().unwrap_or(&self.program);
-        let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
+        let base = git(checkout, &["rev-parse", main_ref()])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
         let text = self.folder.join("gh.sh");
@@ -506,18 +509,12 @@ impl Place<'_> {
         Ok(())
     }
 
-    /// A message ends its member's wait, and the member reads and answers it.
+    /// A message ends its member's wait, and the member reads and answers it. A wait's first poll looks at the end of its
+    /// time.
     fn wait(&self) -> Result<(), Refusal> {
         self.passes(Who::First, &["msg", "inbox"], "")?;
-        let (waited, asked) = thread::scope(|scope| {
-            let wait = scope.spawn(|| {
-                self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], "")
-            });
-            let asked = self.asked(Who::First);
-            (wait.join(), asked)
-        });
-        let asked = asked?;
-        waited.map_err(|_| Refusal::new("the wait's thread panicked"))??;
+        let asked = self.asked(Who::First)?;
+        self.passes(Who::First, &["msg", "wait", "--timeout", "1s"], "")?;
         self.reads(Who::First, &asked)?;
         self.answers(Who::First, &asked)
     }

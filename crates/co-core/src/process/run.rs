@@ -28,6 +28,7 @@ use std::{
         Stdio,
     },
     sync::{
+        Mutex,
         OnceLock,
         mpsc,
     },
@@ -62,7 +63,10 @@ use super::{
         Say,
     },
 };
-use crate::refusal::Refuses;
+use crate::{
+    Whole as _,
+    refusal::Refuses,
+};
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -393,6 +397,10 @@ type Meter = fn() -> Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 
 static BESIDE: OnceLock<Meter> = OnceLock::new();
 
+/// Held on macOS while a command starts. The standard library makes a pipe there and only then closes it to other programs:
+/// one started in between keeps it open, and the input of the first ends once the second does.
+static STARTS: Mutex<()> = Mutex::new(());
+
 impl System {
     /// Has `hear` told of each command that ends from now on; the first one given stays.
     pub fn tell_ended(hear: fn(u32)) {
@@ -461,7 +469,10 @@ impl System {
             };
             child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
         }
-        child.spawn()
+        let alone = cfg!(target_os = "macos").then(|| STARTS.lock().whole());
+        let started = child.spawn();
+        drop(alone);
+        started
     }
 
     /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed.

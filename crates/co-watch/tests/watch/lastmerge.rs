@@ -315,6 +315,7 @@ impl Case {
             name: name.to_owned(),
             row: row.to_owned(),
             repos: vec!["acme/company".to_owned()],
+            word: None,
             said: TakeSaid::default(),
         });
     }

@@ -1,0 +1,1 @@
+- **The index of callers builds again after a build that was cut:** the locks that git left in its checkout go first.

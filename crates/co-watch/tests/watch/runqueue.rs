@@ -430,6 +430,54 @@ fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
     assert!(matches!(case.pushed(NAMED), Said::Answered(_)));
 }
 
+/// The second try as GitHub names it once it runs: with the values of its matrix, cut to a hundred characters.
+const SECOND_RUNS: &str =
+    "Tests on macOS, second try (Tests on macOS, macos, macos-15, universal-apple-...";
+
+/// Breaks: know a job by its bare name alone, or take the second try for the first, whose name it begins with.
+#[test]
+fn a_try_that_runs_is_known_though_github_adds_its_matrix() {
+    let ended = |second: Option<Conclusion>, machine: bool| {
+        let mut case = Case::new();
+        let jobs = [
+            (FIRST, 1, Some(Conclusion::Cancelled)),
+            (SECOND_RUNS, 1, second),
+        ];
+        case.run(7, RunEvent::Other, &jobs);
+        case.log(8, LOG);
+        let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
+        let [first, second] = &mut jobs.expect("the jobs")[..] else {
+            panic!("two jobs");
+        };
+        (first.machine, second.machine) = (false, machine);
+        case.pushed("cargo test --test suite brakes")
+    };
+    let passed = ended(Some(Conclusion::Success), true);
+    assert!(
+        matches!(&passed, Said::Answered(answer) if answer.passed()),
+        "{passed:?}"
+    );
+    let link = Case::new().link(7);
+    assert_eq!(ended(None, true), Said::Going(link.clone()));
+    assert_eq!(ended(None, false), Said::Going(link));
+}
+
+/// Breaks: end the run as soon as no job of it is under way, though GitHub has not listed the next try yet.
+#[test]
+fn a_run_has_no_result_only_once_github_s_run_has_ended() {
+    let mut case = Case::new();
+    let jobs = [(FIRST, 1, Some(Conclusion::Cancelled))];
+    case.run(7, RunEvent::Other, &jobs);
+    let attempts = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
+    attempts.expect("the jobs")[0].machine = false;
+    assert_eq!(case.pushed(NAMED), Said::Silent(case.link(7)));
+
+    let at = (REPO.to_owned(), case.commit.to_string());
+    let runs = case.github.head_runs_at.get_mut(&at);
+    runs.expect("the run")[0].status = RunStatus::InProgress;
+    assert_eq!(case.pushed(NAMED), Said::Going(case.link(7)));
+}
+
 /// Breaks: read the first part's log alone; answer while a part runs or before it is there; or let a part that ended
 /// without a pass count.
 #[test]

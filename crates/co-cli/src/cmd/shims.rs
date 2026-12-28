@@ -518,7 +518,7 @@ impl RealGh<'_> {
     }
 
     /// Why a member's call that opens a pull request with `text` does not run: it has a place that a lint
-    /// refuses, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
+    /// refuses, or its repository has as many ready as it may have, and it goes into the nearest one. It runs
     /// where that does not read, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {
@@ -565,7 +565,7 @@ impl RealGh<'_> {
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
                     return Ok(Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
                          its way. Send the command again in a minute or two; it goes through once they have looked, or \
                          once the build gives them nothing to look at",
                         own.reference

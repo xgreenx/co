@@ -36,6 +36,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    SettingsStamp,
     company::Settings,
     pattern,
 };
@@ -378,6 +379,9 @@ impl Found {
             self.laid(root, &places, env);
         }
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
+        if let Some(text) = &text {
+            self.stamp(text);
+        }
         let hooks = text.and_then(|text| {
             self.hold(SETTINGS, serde_json::from_str::<Standings>(&text))
         });
@@ -407,6 +411,20 @@ impl Found {
         self.told.extend(
             own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")),
         );
+    }
+
+    /// The stamp in the settings `text` is the one that fits it: by it a session with older settings is known.
+    fn stamp(&mut self, text: &str) {
+        let (name, fits) = (SettingsStamp::VARIABLE, SettingsStamp::of(text));
+        match SettingsStamp::in_text(text) {
+            None => self.told.push(format!(
+                "{SETTINGS}: `env` has no `{name}`, so nobody sees which session runs with older settings"
+            )),
+            Some(stamp) if stamp != fits => self.wrong.push(format!(
+                "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp`, run in this checkout, writes it"
+            )),
+            Some(_) => {}
+        }
     }
 
     /// Every session starts with the window that `build` names; the sizes at which conversations are compacted are told.

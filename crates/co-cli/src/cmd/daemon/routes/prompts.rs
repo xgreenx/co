@@ -67,6 +67,7 @@ impl Common<'_> {
             begun: self.begun.clone(),
             decisions: decisions.clone(),
             starts: self.runs.clone(),
+            stamps: Arc::clone(&self.daemon.stamps),
             clock: self.clock.clone(),
         };
         let standing = Standing {
@@ -78,6 +79,11 @@ impl Common<'_> {
             staff: self.staff.clone(),
             store: Arc::clone(store.reading()),
             present: self.hearing.clone(),
+            rows: Arc::new(self.daemon.looks(
+                &self.room,
+                &self.github,
+                Arc::clone(&self.staff) as _,
+            )),
             clock: self.clock.clone(),
             turn: Mutex::new(()),
         };

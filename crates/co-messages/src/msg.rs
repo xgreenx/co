@@ -23,6 +23,7 @@ pub mod resolve;
 pub mod run_order;
 pub mod self_merge;
 pub mod shown;
+pub mod stamps;
 pub mod stands;
 pub mod taken;
 pub mod traffic;

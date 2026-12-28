@@ -1,4 +1,4 @@
-//! A lock is free once its holder lets it go.
+//! A lock is free once its holders let it go.
 
 use co_sys::FileLock;
 
@@ -20,4 +20,19 @@ fn a_lock_let_go_is_free_whoever_has_a_copy_of_its_file() {
         "let go"
     );
     drop(copy);
+}
+
+/// Breaks: let a share keep another out; give the whole beside a share; or a share beside the whole.
+#[test]
+fn shares_of_a_lock_go_together_and_never_beside_the_whole() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("lock");
+    let share = || FileLock::try_share(&path).expect("it opens");
+    let whole = || FileLock::try_open(&path).expect("it opens");
+    let (one, other) = (share(), share());
+    assert!(one.is_some() && other.is_some());
+    assert!(whole().is_none());
+    drop((one, other));
+    let held = whole();
+    assert!(held.is_some() && share().is_none());
 }

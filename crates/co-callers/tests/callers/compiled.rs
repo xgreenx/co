@@ -594,6 +594,7 @@ impl Program {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
         }
     }
@@ -1109,6 +1110,26 @@ fn a_program_with_other_lints_reads_the_same_commit_anew() -> Outcome {
     Ok(())
 }
 
+/// Break: leave any of the locks that git left in the checkout when the build before was cut.
+#[test]
+fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "pub fn one() -> u8 {\n    1\n}\n"),
+    ])?;
+    program.indexed()?;
+    for lock in ["config.lock", "index.lock", "HEAD.lock"] {
+        fs::write(program.kept.path().join("code/.git").join(lock), "")?;
+        program.write("src/lib.rs", &format!("//! {lock}\n"))?;
+        let commit = program.clone.path().commit_all(lock).parse()?;
+        assert_eq!(*program.index_of(&commit)?.commit(), commit, "{lock}");
+    }
+    Ok(())
+}
+
 /// Break: read facts of any size.
 #[test]
 fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
@@ -1496,7 +1517,7 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     ] {
         fs::remove_file(clone.join(file))?;
     }
-    why("holds no Rust code")
+    why("holds no code that can be read here")
 }
 
 /// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
@@ -1632,6 +1653,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);

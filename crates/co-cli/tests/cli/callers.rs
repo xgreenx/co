@@ -2,9 +2,11 @@
 
 use std::{
     collections::BTreeMap,
+    env,
     error::Error,
     ffi::OsString,
     fs,
+    iter,
     num::TryFromIntError,
     path::PathBuf,
     process::Command,
@@ -32,6 +34,7 @@ use co_core::{
     daemon::StoreId,
 };
 use co_fixtures::{
+    Program as _,
     github::{
         Repo as _,
         opened,
@@ -62,6 +65,12 @@ const GAP: &str = "Many calls are missing: the code was read, not compiled.\n";
 const OWN: &str = " that a member made by hand";
 /// The one file of the clone, before its change.
 const CODE: &str = "fn main() {}\n";
+
+/// The request that a reader names by its link.
+const REQUEST: &str = "https://github.com/acme/station/pull/7";
+/// The function `fresh` in an index of the daemon's.
+const FRESH: &str = r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"first":3,"last":5,"is_type":false,"test":false,
+    "tested":false,"callers":[]}"#;
 
 /// A clone whose origin is `acme/station`, beside a store.
 struct World {
@@ -121,6 +130,31 @@ impl World {
         Done::of(command.output()?)
     }
 
+    /// `co callers <args>` in a folder that is in no clone, with a `gh` that shows [`REQUEST`] from `base` to `head`.
+    fn co_elsewhere(&self, (base, head): (&str, &str), args: &[&str]) -> Outcome<Done> {
+        let elsewhere = self.folder.path().join("elsewhere");
+        let tools = self.folder.path().join("tools");
+        fs::create_dir_all(&elsewhere)?;
+        fs::create_dir_all(&tools)?;
+        tools.join("gh").script(&format!(
+            "#!/bin/sh\ncat <<'END'\n{{\"url\":\"{REQUEST}\",\"headRefOid\":\"{head}\",\"baseRefName\":\"main\",\
+             \"baseRefOid\":\"{base}\",\"author\":{{\"login\":\"somebody\"}},\"changedFiles\":1,\"state\":\"OPEN\",\
+             \"headRefName\":\"change\",\"isDraft\":false}}\nEND\n"
+        ))?;
+        let path = env::var_os("PATH").unwrap_or_default();
+        let paths = iter::once(tools).chain(env::split_paths(&path));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
+        command
+            .arg("callers")
+            .args(args)
+            .env("PATH", env::join_paths(paths)?)
+            .env("CO_STORE", self.folder.path().join("tasks"))
+            .env("HOME", self.folder.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_reader")
+            .current_dir(elsewhere);
+        Done::of(command.output()?)
+    }
+
     /// The daemon's folder.
     fn state(&self) -> Outcome<PathBuf> {
         let id = StoreId::of(&self.folder.path().join("tasks"))?;
@@ -158,16 +192,37 @@ impl World {
 
 /// Break: call it a fault that code in no language of the index has none.
 #[test]
-fn a_repository_without_rust_is_told_so() -> Outcome {
+fn a_repository_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
     shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
     shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
     let told = world.co(&["of"])?;
     assert_eq!(
-        told.stderr, "co: co callers: this repository holds no Rust code\n",
+        told.stderr,
+        "co: co callers: this repository holds no code that can be read here\n",
         "{told}"
     );
+    Ok(())
+}
+
+/// Break: end as at a commit that never gives an index, which the daemon would keep: once the programs are installed, a later
+/// try gives one.
+#[test]
+fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("package.json"), "{}")?;
+    fs::write(clone.join("page.js"), "export const one = 1\n")?;
+    let commit = clone.commit_all("a page");
+    fs::create_dir(world.folder.path().join("build"))?;
+    let made = world.co(&["make", "../build", &commit, "../index.json"])?;
+    assert_eq!(made.code, Some(75), "{made}");
+    assert!(
+        made.stdout.contains("co-typescript/node is not there"),
+        "{made}"
+    );
+    assert!(!world.folder.path().join("index.json").exists());
     Ok(())
 }
 
@@ -281,11 +336,7 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
         matches!(by_base, Some(Answer::NoIndex { .. })),
         "{by_base:?}"
     );
-    world.indexed(
-        &head,
-        r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"first":3,"last":5,"is_type":false,"test":false,
-        "tested":false,"callers":[]}"#,
-    )?;
+    world.indexed(&head, FRESH)?;
     let followed = follow()?;
     let Some(Answer::Reaches(reaches)) = followed else {
         return Err(format!("not followed: {followed:?}").into());
@@ -296,6 +347,93 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
         .map(|one| one.name.as_str())
         .collect();
     assert_eq!(changed, ["fresh"]);
+    Ok(())
+}
+
+/// Breaks: read the link as a commit; look for the request in the folder that the reader stands in; or start
+/// from main, or from the newest commit of the branch that the request goes into, and what others changed counts as its own.
+#[test]
+fn a_request_is_followed_by_its_link_in_any_folder() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/other.rs"), "fn below() {\n    1;\n}\n")?;
+    let below = clone.commit_all("the branch that it goes into");
+    let head = world.freshened()?;
+    clone.run(&["checkout", "-q", "-b", "moved-on", &below]);
+    fs::write(clone.join("src/later.rs"), "fn later() {\n    1;\n}\n")?;
+    let tip = clone.commit_all("merged there since");
+    clone.run(&["checkout", "-q", "main"]);
+    let ends = (tip.as_str(), head.as_str());
+    let refused = world.co_elsewhere(ends, &["of", REQUEST])?;
+    assert_eq!(refused.code, Some(1), "{refused}");
+    let no_copy = "the daemon has no copy of acme/station";
+    assert!(refused.stderr.contains(no_copy), "{refused}");
+
+    let copies = world.state()?.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    clone.run(&[
+        "clone",
+        "-q",
+        "--bare",
+        ".",
+        &copies.join("station.git").to_string_lossy(),
+    ]);
+    let short = &head[..7];
+    let refused = world.co_elsewhere(ends, &["of", REQUEST])?;
+    let not_built = format!("no call paths at {short}: it is not built");
+    assert!(refused.stderr.contains(&not_built), "{refused}");
+
+    let other = r#"{"name":"below","at":{"file":"src/other.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
+        "tested":false,"callers":[]}"#;
+    world.indexed(&head, &format!("{FRESH},{other}"))?;
+    let by = format!("By the index of {short}.\n");
+    let of = world.co_elsewhere(ends, &["of", REQUEST])?;
+    let expected = format!("No entry point known for 1: fresh.\n{by}");
+    assert_eq!(of.stdout, expected, "{of}");
+    let since = world.co_elsewhere(ends, &["of", REQUEST, "--since", &world.base])?;
+    assert!(since.stdout.contains("known for 2: "), "{since}");
+    let traces = world.co_elsewhere(ends, &["traces", REQUEST])?;
+    let expected = format!("fresh, src/main.rs:3: no entry point known\n{by}");
+    assert_eq!(traces.stdout, expected, "{traces}");
+    let uses = world.co_elsewhere(ends, &["uses", REQUEST])?;
+    assert_eq!(uses.code, Some(0), "{uses}");
+    assert!(uses.stdout.contains("src/main.rs"), "{uses}");
+    for others in ["src/other.rs", "src/later.rs"] {
+        assert!(!uses.stdout.contains(others), "{uses}");
+    }
+    Ok(())
+}
+
+/// Break: hand on what git prints.
+#[test]
+fn what_is_missing_is_named_with_the_next_command() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    let ends = (world.base.as_str(), world.base.as_str());
+    for command in ["of", "traces", "uses"] {
+        let commit = world.co(&[command, "nowhere"])?;
+        let folder = world.co_elsewhere(ends, &[command])?;
+        let branch = world.co_elsewhere(ends, &[command, "nowhere"])?;
+        for (refused, needs, next) in [
+            (&commit, "has no commit `nowhere`", "`git fetch origin`"),
+            (&folder, "is in no clone", "/pull/<number>`"),
+            (&branch, "is in no clone", "/pull/<number>`"),
+        ] {
+            assert_eq!(refused.code, Some(1), "{refused}");
+            assert!(refused.stderr.contains(needs), "{refused}");
+            assert!(refused.stderr.contains(next), "{refused}");
+            for words in ["exited", "fatal", "128"] {
+                assert!(!refused.stderr.contains(words), "{refused}");
+            }
+        }
+    }
+    clone.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    let refused = world.co(&["of"])?;
+    assert!(
+        refused.stderr.contains("does not know origin's main"),
+        "{refused}"
+    );
+    assert!(refused.stderr.contains("`--since <commit>`"), "{refused}");
     Ok(())
 }
 
@@ -317,9 +455,6 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
         other.stdout.starts_with("It changes no such function"),
         "{other}"
     );
-    let refused = world.co(&["traces", pr])?;
-    assert_eq!(refused.code, Some(1), "{refused}");
-    assert!(refused.stderr.contains("no traces of"), "{refused}");
 
     // Twelve ways up from `fresh`, each by a caller of its own to the command `go`.
     let step = |n| {

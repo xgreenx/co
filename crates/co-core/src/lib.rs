@@ -33,9 +33,11 @@ mod ids;
 mod json;
 mod launchd;
 mod lenient;
+mod live;
 mod okapi;
 mod orbit;
 mod pattern;
+mod point;
 mod pr_state;
 mod process;
 mod realpath;
@@ -46,6 +48,7 @@ mod row_id;
 mod scope;
 mod scoped;
 mod seen;
+mod settings_stamp;
 mod sha;
 mod staff;
 mod subject;
@@ -132,6 +135,7 @@ pub use event::{
     PieceNamed,
     Pinned,
     PlanSplit,
+    PointAnswered,
     PrHeld,
     PrHelped,
     PrJoined,
@@ -207,8 +211,19 @@ pub use lenient::{
     Lenient,
     Object,
 };
+pub use live::Live;
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use point::{
+    AnsweredPoint,
+    AnsweredPointError,
+    Elsewhere,
+    Instead,
+    PointAnswer,
+    PointAnswerError,
+    PointId,
+    PointIdError,
+};
 pub use pr_state::{
     PrState,
     PrStateError,
@@ -293,7 +308,9 @@ pub use seen::{
     AsSeen,
     WrittenOut,
 };
+pub use settings_stamp::SettingsStamp;
 pub use sha::{
+    LOCAL_MAIN,
     NotASha,
     ORIGIN_MAIN,
     Sha,

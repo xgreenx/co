@@ -69,6 +69,7 @@ impl Case {
             name: name.into(),
             row: "Menu".into(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         self.after(member, taken)

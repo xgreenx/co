@@ -177,6 +177,7 @@ fn wanted(rows: &[&str], alone: Option<&str>, because: Option<&str>) -> Wanted {
             because: because.map(str::to_owned),
             ..TakeSaid::default()
         },
+        ..Wanted::default()
     }
 }
 
@@ -639,6 +640,7 @@ impl Desk {
             merged: 0,
             requests: 1,
             moved: None,
+            waits: false,
         };
         let subtask = Subtask {
             task: self.id().clone(),
@@ -671,6 +673,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
                 mend: mend.map(str::to_owned),
                 ..TakeSaid::default()
             },
+            ..Wanted::default()
         };
         desk.co("dev-a")
             .take(desk.id(), wanted)

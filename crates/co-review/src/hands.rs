@@ -197,6 +197,8 @@ impl Hands {
             // nothing.
             Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
+            // So is the word that puts a member on a row.
+            Body::Taken(taken) if taken.word.is_some() => Hands::Daemon,
             // The daemon alone reads what a change holds.
             Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
             // Written anew with another role, or with none, it takes the named one off without a word.
@@ -284,6 +286,7 @@ impl Hands {
             | Body::PrHelped(_)
             | Body::ShapeAsked(_)
             | Body::ShapeSettled(_)
+            | Body::PointAnswered(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -297,9 +300,8 @@ impl Hands {
         match (folder, kind) {
             ("gripes", "ended") => Hands::Manager,
             ("notes" | "gripes" | "reminders", _) | ("staff", "began") => Hands::Any,
-            ("staff", "held" | "lifted") | ("decisions", "wanted" | "confirmed") => {
-                Hands::Leads
-            }
+            ("staff", "held" | "lifted" | "rest" | "rest-end")
+            | ("decisions", "wanted" | "confirmed" | "agreed") => Hands::Leads,
             // Any other line of a decision holds the owner's words.
             ("staff" | "order" | "decisions", _) => Hands::Manager,
             _ => Hands::Daemon,

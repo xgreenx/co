@@ -59,6 +59,13 @@ fn a_conversation_holds_what_its_last_call_read() {
     ];
     written.session("project", &id, &calls);
     assert_eq!(context().unwrap(), Some(3210));
+    let last = Transcript::of_session(written.projects(), &id)
+        .unwrap()
+        .unwrap()
+        .last_call()
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.at, Some(Line::AT.parse().unwrap()));
 }
 
 /// A line of a transcript, `fields` after its time.

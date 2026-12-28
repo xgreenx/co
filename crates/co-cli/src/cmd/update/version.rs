@@ -53,6 +53,7 @@ use co_store::{
 };
 use co_watch::{
     diskspace::Room,
+    ends::Builds,
     train::{
         End,
         Opened,
@@ -427,6 +428,8 @@ impl CliCommand for VersionArgs {
                 page: &tell,
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
+                indexing: tell.indexing(),
+                longest_wait: Builds::LONGEST,
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
@@ -956,6 +959,13 @@ impl Way<'_> {
             ))
             .at(Stage::Install);
         }
+        // Before the merge, whose hook updates too. The version that serves misbehaves, so none of its builds is waited for.
+        let at_once = self.update.indexing.as_ref().filter(|_| *to == To::Back);
+        let at_once = at_once
+            .map(Builds::at_once)
+            .transpose()
+            .map_err(|e| format!("the lock of the builds: {e}"))
+            .at(Stage::Install)?;
         main.git(&["merge", "--ff-only", "--quiet", head.as_str()])
             .at(Stage::Install)?;
         // The hook of the merge may update too: this waits for that one and finds its work done.
@@ -964,6 +974,7 @@ impl Way<'_> {
         updated
             .map_err(|_| String::from_utf8_lossy(&said).trim().to_owned())
             .at(Stage::Install)?;
+        drop(at_once);
         out.print(format_args!("installed {version}\n"))?;
         self.leave(&self.proofs().own(version).join(CHECKOUT))?;
         self.look(version, to, out)

@@ -40,6 +40,7 @@ use co_core::{
     HookRoom,
     Pid,
     Refusal,
+    SettingsStamp,
     daemon::{
         Daemon,
         Unanswered,
@@ -66,6 +67,7 @@ use co_review::{
         Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     news::NewsRoute,
     next_piece::{
@@ -353,7 +355,7 @@ impl StopHook {
         let mut open =
             ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
         let due = input.due(&daemon);
-        if due.as_ref().is_some_and(Due::noted) {
+        if due.as_ref().is_some_and(Due::clears) {
             // The empty conversation reads them.
             open.retain(|item| !matches!(item, Item::Unread { .. }));
         }
@@ -378,6 +380,7 @@ impl StopHook {
                     room,
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE)
@@ -415,7 +418,8 @@ impl StopHook {
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
-    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn.
+    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn. One at rest is where no piece
+    /// is left for it.
     fn goes_on(
         &self,
         ctx: &Context<'_>,
@@ -428,9 +432,14 @@ impl StopInput {
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
         let piece = match due {
-            Some(due) => (!due.noted()).then(|| due.asks_note()),
-            None if begun => None,
-            None => self.next_piece(ctx, daemon),
+            Some(due) if !matches!(due.over, Over::Rested(_)) => {
+                (!due.noted()).then(|| due.asks_note())
+            }
+            _ if begun => None,
+            // One with a next piece does not rest.
+            due => self
+                .next_piece(ctx, daemon)
+                .or_else(|| due.filter(|due| !due.noted()).map(Due::asks_note)),
         };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))

@@ -198,6 +198,8 @@ pub struct Stood {
     pub requests: usize,
     /// When something of it last changed; none before anything did.
     pub moved: Option<At>,
+    /// Whether it waits for something else first, whatever its own requests need.
+    pub waits: bool,
 }
 
 impl Next {
@@ -361,30 +363,6 @@ impl Next {
         }
     }
 
-    /// Whether it leaves the member of a row with these `requests` something to write. A draft among them does, whatever
-    /// another waits for, until each of the row's `steps` before the merge is done; one of a row without steps does until
-    /// it is ready.
-    pub fn writes(&self, requests: &[RowRequest], steps: Option<&Steps>) -> bool {
-        match self {
-            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => {
-                true
-            }
-            Next::Lift(_) | Next::Come(_) => false,
-            Next::Place
-            | Next::Theirs
-            | Next::Finish
-            | Next::Approve(_)
-            | Next::Check
-            | Next::Merge
-            | Next::Serve
-            | Next::Confirm
-            | Next::Look => {
-                requests.iter().any(|one| one.stands == Requested::Draft)
-                    && steps.is_none_or(|steps| steps.to_write().is_some())
-            }
-        }
-    }
-
     /// The stage of a row that needs this next.
     pub fn stage(&self) -> Stage {
         match self {
@@ -491,6 +469,34 @@ impl Stood {
             merged: merged.count(),
             requests: requests.len(),
             moved,
+            waits: matches!(state, RowState::Waits { .. }),
+        }
+    }
+
+    /// Whether it leaves the member of a row with these `requests` something to write. One that waits doesn't. A draft
+    /// among them does, whatever another waits for, until each of the row's `steps` before the merge is done; one of a row
+    /// without steps does until it is ready.
+    pub fn writes(&self, requests: &[RowRequest], steps: Option<&Steps>) -> bool {
+        if self.waits {
+            return false;
+        }
+        match self.next {
+            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => {
+                true
+            }
+            Next::Lift(_) | Next::Come(_) => false,
+            Next::Place
+            | Next::Theirs
+            | Next::Finish
+            | Next::Approve(_)
+            | Next::Check
+            | Next::Merge
+            | Next::Serve
+            | Next::Confirm
+            | Next::Look => {
+                requests.iter().any(|one| one.stands == Requested::Draft)
+                    && steps.is_none_or(|steps| steps.to_write().is_some())
+            }
         }
     }
 }

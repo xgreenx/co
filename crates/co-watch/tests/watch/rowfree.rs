@@ -246,6 +246,7 @@ impl Case {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         };
         let staff = vec![
             member(PEER, "dry-peer", "developer"),
@@ -271,6 +272,7 @@ impl Case {
             name: name.to_owned(),
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
+            word: None,
             said: TakeSaid::default(),
         });
     }

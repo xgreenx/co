@@ -7,6 +7,10 @@ use std::{
     },
     fs,
     mem,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
@@ -59,6 +63,7 @@ use co_watch::{
         Unmade,
     },
     duty::Duty as _,
+    ends::Builds,
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
@@ -77,8 +82,29 @@ impl Reviewed for Open {
             .collect()
     }
 
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
-        Some(self.0.clone())
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let of_it = self.0.iter().filter(|request| request.pr.repo == *repo);
+        Some(of_it.cloned().collect())
+    }
+}
+
+/// The same once a build began, and until then the first alone.
+struct Comes {
+    open: Open,
+    compiler: Noted,
+}
+
+impl Reviewed for Comes {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        self.open.repositories()
+    }
+
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        let mut open = self.open.under_review(repo)?;
+        if self.compiler.asked().is_empty() {
+            open.retain(|request| *request == self.open.0[0]);
+        }
+        Some(open)
     }
 }
 
@@ -95,12 +121,18 @@ struct Given {
     refused: Option<Sha>,
     /// Whether that may pass.
     may_pass: bool,
+    /// Whether the daemon dies as a build begins.
+    dies: bool,
     /// What stands in each index that it makes.
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
     asked: Vec<(String, String)>,
     /// The folder of each, and who waited for it.
     places: Vec<(Place, Pace)>,
+    /// The daemon's folder, by which a restart looks for builds as each begins.
+    state: Option<PathBuf>,
+    /// What it found.
+    under_way: Vec<String>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
     /// The stranger's request whose build is to stop.
@@ -147,7 +179,16 @@ impl Compiles for Noted {
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
+        if let Some(state) = &given.state {
+            let halted = Builds::of(state).halt().expect("the lock");
+            let under_way = halted.under_way().expect("the builds");
+            given.under_way.extend(under_way);
+        }
         self.1.notify_all();
+        if given.dies {
+            drop(given);
+            panic!("the daemon dies");
+        }
         if let Place::Stranger(number) = at.0
             && given.holds_strangers
         {
@@ -319,6 +360,7 @@ impl Desk {
             base: "trunk".to_owned(),
             ours: true,
             draft: false,
+            pushed: None,
         }
     }
 
@@ -518,7 +560,11 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     desk.settle(&head);
     let kept = || desk.compiler.0.lock().expect("it").kept.clone();
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    let known = mem::replace(&mut duty.reviewed, Arc::new(Unread));
+    // The daemon starts with no repository, and reads the requests of each later.
+    let known = mem::replace(&mut duty.reviewed, Arc::new(Open(Vec::new())));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(kept(), None);
+    duty.reviewed = Arc::new(Unread);
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(kept(), None);
     duty.reviewed = known;
@@ -647,6 +693,30 @@ fn a_commit_without_a_workspace_is_not_compiled() {
     assert_eq!(desk.missing(), None);
 }
 
+/// Breaks: leave a repository without Rust alone; or take scripts beside a `Cargo.toml` without a lock file for nothing.
+#[test]
+fn a_repository_of_scripts_is_read_with_rust_beside_them_or_not() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    fs::remove_file(origin.join("Cargo.lock")).expect("gone");
+    for file in ["package.json", "page.js"] {
+        fs::write(origin.join(file), "").expect("written");
+    }
+    let unlocked = Desk::merged(&origin, 2);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    fs::remove_file(origin.join("Cargo.toml")).expect("gone");
+    let alone = Desk::merged(&origin, 3);
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert_eq!(
+        desk.compiler.asked(),
+        [unlocked, alone].map(|commit| ("o/r".to_owned(), commit.to_string()))
+    );
+}
+
 /// Break: compile what anybody links: its build scripts run here.
 #[test]
 fn the_code_of_a_repository_of_no_project_is_never_compiled() {
@@ -741,7 +811,8 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
 }
 
 /// Breaks: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words; keep what
-/// it gave beside ours; build it again; or leave it without its traces.
+/// it gave beside ours; build it again; leave it without its traces; or build main, which a request of ours may have to wait
+/// for, behind all else.
 #[test]
 fn a_stranger_s_head_is_built_as_other_people_s() {
     let desk = Desk::new();
@@ -761,7 +832,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     assert_eq!(
         places,
         [
-            (Place::Main, Pace::AtLeisure),
+            (Place::Main, Pace::Awaited),
             (Place::Stranger(7), Pace::AtLeisure)
         ]
     );
@@ -898,6 +969,35 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
+/// Breaks: begin a build of ours or of a stranger's that no restart knows of, or beside a restart that waits; or keep for
+/// built what was not.
+#[test]
+fn a_restart_knows_of_each_build_and_holds_back_the_next() {
+    let mut yard = Yard::new();
+    let state = yard.desk.state.path().to_owned();
+    let theirs = yard.request(2, 2);
+    let ours = UnderReview {
+        ours: true,
+        ..yard.request(6, 3)
+    };
+    let open = [theirs, ours];
+    let halted = Builds::of(&state).halt().expect("the lock");
+    yard.duty.reviewed = Arc::new(Open(open.to_vec()));
+    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
+    passed.expect("a pass");
+    yard.settle();
+    assert_eq!(yard.desk.compiler.asked(), []);
+    drop(halted);
+
+    yard.desk.compiler.set(|given| given.state = Some(state));
+    let both = [Place::Request(6), Place::Stranger(2)];
+    assert_eq!(yard.pass(1, &open), both);
+    yard.settle();
+    let under_way = yard.desk.compiler.0.lock().expect("it").under_way.clone();
+    let [theirs, ours] = open.map(|one| format!("o/r at {}", one.head));
+    assert_eq!(under_way, [ours, theirs]);
+}
+
 /// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep
 /// what it gives for that request alone.
 #[test]
@@ -1025,6 +1125,7 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         base: "trunk".to_owned(),
         ours: true,
         draft: false,
+        pushed: None,
     };
     let mut duty = CallersIndex {
         reviewed: Arc::new(Open(vec![request("o/r"), request("p/q")])),
@@ -1036,6 +1137,198 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         desk.compiler.asked(),
         [("p/q".to_owned(), there.to_string())]
     );
+}
+
+/// Two repositories whose main branches have no index, each with one request.
+struct Two {
+    desk: Desk,
+    /// Their main commits.
+    mains: [Sha; 2],
+    /// Request 7 of `a/b`, a stranger's draft, which nobody builds.
+    draft: UnderReview,
+    /// Request 7 of `p/q`, one of ours.
+    ours: UnderReview,
+}
+
+impl Two {
+    fn new() -> Two {
+        let desk = Desk::new();
+        let repos = ["a/b", "p/q"];
+        let [first, second] = repos.map(|repo| desk.main_of(repo));
+        desk.project(&repos);
+        let request = |repo: &str, origin: &Path| UnderReview {
+            pr: format!("https://github.com/{repo}/pull/7")
+                .parse()
+                .expect("a request"),
+            ..desk.request(&Desk::head(origin, 2))
+        };
+        let draft = UnderReview {
+            ours: false,
+            draft: true,
+            ..request("a/b", &first.0)
+        };
+        let ours = request("p/q", &second.0);
+        Two {
+            mains: [first.1, second.1],
+            desk,
+            draft,
+            ours,
+        }
+    }
+
+    /// The repository of each build, and its commit.
+    fn asked(&self) -> Vec<(String, String)> {
+        self.desk.compiler.asked()
+    }
+}
+
+/// Break: build the main branch of the first repository by name before the request of the second.
+#[test]
+fn a_request_goes_before_every_main_branch() {
+    let two = Two::new();
+    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![two.draft.clone(), two.ours.clone()]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let [first, second] = &two.mains;
+    let made = |repo: &str, commit: &Sha| (repo.to_owned(), commit.to_string());
+    assert_eq!(
+        two.asked(),
+        [
+            made("p/q", second),
+            made("p/q", &two.ours.head),
+            made("a/b", first)
+        ]
+    );
+}
+
+/// Break: have those that are due together join the line by their repository's name.
+#[test]
+fn requests_due_together_go_by_their_last_push() {
+    let two = Two::new();
+    let origin = two.desk.state.path().join("origin/a/b.git");
+    let unknown = UnderReview {
+        ours: true,
+        draft: false,
+        ..two.draft.clone()
+    };
+    let head = Desk::head(&origin, 3);
+    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
+    origin.run(&["update-ref", "refs/pull/7/head", unknown.head.as_str()]);
+    let earlier = UnderReview {
+        pr: "https://github.com/a/b/pull/8".parse().expect("a request"),
+        head,
+        pushed: Some(Desk::at(1)),
+        ..unknown.clone()
+    };
+    let newest = UnderReview {
+        pushed: Some(Desk::at(2)),
+        ..two.ours.clone()
+    };
+    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed =
+        Arc::new(Open(vec![unknown.clone(), earlier.clone(), newest.clone()]));
+    duty.pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
+    let heads: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
+    let [of_first, of_second] = two.mains.map(|main| main.to_string());
+    let [unknown, earlier, newest] =
+        [&unknown, &earlier, &newest].map(|one| one.head.to_string());
+    assert_eq!(heads, [of_second, newest, of_first, earlier, unknown]);
+}
+
+/// Breaks, each in turn: have the main branches join the line by name; keep a repository in it that is followed no more.
+#[test]
+fn main_branches_go_by_the_last_push_to_a_request() {
+    let two = Two::new();
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        pushed: Some(Desk::at(1)),
+        ..two.ours.clone()
+    };
+    let pass = |open: Vec<UnderReview>, minutes| {
+        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(open));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    };
+    let repos = || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
+    pass(vec![two.draft.clone(), theirs], 2);
+    assert_eq!(repos(), ["p/q", "a/b"]);
+
+    let origin = two.desk.state.path().join("origin/p/q.git");
+    let trunk = Desk::head(&origin, 5);
+    origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+    pass(vec![two.draft.clone()], 200);
+    assert_eq!(repos(), ["p/q", "a/b"]);
+}
+
+/// Break: look for requests at the start of a pass alone.
+#[test]
+fn a_request_that_comes_during_a_build_goes_before_the_next_main_branch() {
+    let two = Two::new();
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..two.ours.clone()
+    };
+    let comes = UnderReview {
+        ours: true,
+        draft: false,
+        ..two.draft.clone()
+    };
+    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Comes {
+        open: Open(vec![theirs, comes.clone()]),
+        compiler: two.desk.compiler.clone(),
+    });
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let commits: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
+    let [first, second] = &two.mains;
+    let made = [first, &comes.head, second].map(|commit| commit.to_string());
+    assert_eq!(commits, made);
+}
+
+/// Breaks: begin after a restart with the build that it cut; or forget the order while the requests are not known yet.
+#[test]
+fn a_request_whose_build_was_cut_goes_behind_the_others() {
+    let mut yard = Yard::new();
+    let ours = |request| UnderReview {
+        ours: true,
+        ..request
+    };
+    let open = vec![ours(yard.request(1, 2)), ours(yard.request(2, 3))];
+    yard.desk.compiler.set(|given| given.dies = true);
+    let died = panic::catch_unwind(AssertUnwindSafe(|| yard.pass(0, &open)));
+    assert!(died.is_err());
+    yard.desk.compiler.set(|given| given.dies = false);
+    yard.duty = yard.desk.duty(FakeGitHub::new(), &[]);
+    yard.duty.reviewed = Arc::new(Unread);
+    yard.duty
+        .pass(&mut KeepsNothing, Desk::at(1))
+        .expect("a pass");
+    assert_eq!(yard.pass(2, &open), [Place::Request(2), Place::Request(1)]);
+}
+
+/// Break: begin after a restart with the main branch whose build it cut.
+#[test]
+fn a_main_branch_whose_build_was_cut_goes_behind_the_others() {
+    let two = Two::new();
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..two.ours.clone()
+    };
+    let start = || {
+        let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(vec![two.draft.clone(), theirs.clone()]));
+        duty.pass(&mut KeepsNothing, Desk::at(0))
+    };
+    two.desk.compiler.set(|given| given.dies = true);
+    panic::catch_unwind(AssertUnwindSafe(start)).expect_err("it dies");
+    two.desk.compiler.set(|given| given.dies = false);
+    start().expect("a pass");
+    let repos: Vec<_> = two.asked().into_iter().map(|(repo, _)| repo).collect();
+    assert_eq!(repos, ["a/b", "p/q", "a/b"]);
 }
 
 /// Break: ask for the name that GitHub told at the start for ever.

@@ -20,6 +20,7 @@ use co_core::{
     ShapeSettled,
     TaskId,
 };
+use co_github::FileDiff;
 use co_ledger::{
     Projects,
     decisions::{
@@ -56,6 +57,9 @@ const TAKES: &str = "It takes some minutes, longer than a session waits for a co
 /// What an answer without another object proves, below each.
 const NO_PROOF: &str = "\"none\" is no proof that a shape is good: the question found the better one in about half of the cases \
                         that it was tried on.";
+
+/// The most bytes of patches that the architect is given. Of the files past it, it gets the names, and reads them itself.
+const SHOWN: usize = 200_000;
 
 /// What is kept of an answer that holds a credential.
 const WITHHELD: &str = "The answer held a credential, so its words are left out, and so is another main object if it named one.";
@@ -109,8 +113,8 @@ pub enum Looked<'a> {
     Code {
         /// The request.
         pr: &'a PullRequestRef,
-        /// The files it changes.
-        files: &'a [String],
+        /// The files it changes, with their patches.
+        files: &'a [FileDiff],
     },
 }
 
@@ -148,14 +152,16 @@ impl fmt::Display for Told<'_> {
         let ShapeAsked {
             row,
             answer,
+            failed,
             seconds,
             ..
         } = asked;
         let Some(answer) = answer else {
-            return writeln!(
-                f,
-                "No answer about {task}/{row} came in {seconds} s. That says nothing about the shape: ask again."
-            );
+            write!(f, "No answer about {task}/{row} came in {seconds} s")?;
+            if let Some(why) = failed {
+                write!(f, ": {}", why.trim().trim_end_matches('.'))?;
+            }
+            return writeln!(f, ". That says nothing about the shape: ask again.");
         };
         let answer = answer.trim();
         match asked.proposes() {
@@ -271,11 +277,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 &settings.words
             }
             Looked::Code { files, .. } => {
-                let _ = write!(
-                    text,
-                    "\nThe folder holds the whole repository. These files are under review:\n{}\n",
-                    files.join("\n")
+                text.push_str(
+                    "\nThe folder holds the whole repository with the change under review, which is this:\n",
                 );
+                let mut left = SHOWN;
+                for file in files {
+                    let patch = file.patch.as_deref();
+                    let patch = patch.filter(|patch| patch.len() <= left);
+                    left -= patch.map_or(0, str::len);
+                    let _ = write!(text, "\n{} ({})", file.filename, file.status);
+                    let _ = match patch {
+                        Some(patch) => writeln!(text, ":\n{patch}"),
+                        None => writeln!(text, ": its lines are not shown here."),
+                    };
+                }
                 &settings.code
             }
         };
@@ -463,7 +478,12 @@ impl Company<'_> {
             Ok(()) => answer,
             Err(_) => WITHHELD.to_owned(),
         });
-        ShapeAsked { answer, ..asked }
+        let failed = asked.failed.filter(|why| self.clean(why).is_ok());
+        ShapeAsked {
+            answer,
+            failed,
+            ..asked
+        }
     }
 
     /// Notes what came of the question about a row of `task_id`.
@@ -472,8 +492,8 @@ impl Company<'_> {
         task_id: &TaskId,
         asked: ShapeAsked,
     ) -> Result<(), CompanyError> {
-        if let Some(answer) = &asked.answer {
-            self.clean(answer)?;
+        for words in asked.answer.iter().chain(&asked.failed) {
+            self.clean(words)?;
         }
         let store = self.store;
         store.write(|write| {

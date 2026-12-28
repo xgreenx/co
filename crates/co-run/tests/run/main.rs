@@ -1400,11 +1400,11 @@ fn a_run_past_its_part_ends_with_all_it_started() {
 #[test]
 fn a_run_that_says_nothing_for_long_ends_with_all_it_started() {
     let machine = Machine::new();
-    let silence = Path::new("5s");
+    let silence = Path::new("3s");
     let talks = machine.what(&[
         "sh",
         "-c",
-        "for word in 1 2 3 4 5 6 7; do echo $word; sleep 1; done",
+        "for word in 1 2 3 4 5 6 7 8; do echo $word; sleep 0.5; done",
     ]);
     let talks = machine.add_with(talks, &[(SILENCE, silence)]);
     assert_eq!(machine.ended(talks), State::Ended(End::Passed));
@@ -1415,7 +1415,7 @@ fn a_run_that_says_nothing_for_long_ends_with_all_it_started() {
     );
     let hangs =
         machine.add_with(machine.what(&["sh", "-c", &script]), &[(SILENCE, silence)]);
-    let after = SignedDuration::from_secs(5);
+    let after = SignedDuration::from_secs(3);
     assert_eq!(machine.ended(hangs), State::Ended(End::Silent(after)));
     let build =
         File::open(machine.path(&format!("runs/{hangs}.build"))).expect("its lock");

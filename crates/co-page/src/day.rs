@@ -387,6 +387,7 @@ impl Reader {
                     name: _,
                     row,
                     repos: named,
+                    word: _,
                     said: _,
                 } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();
@@ -439,6 +440,7 @@ impl Reader {
             | Body::LookEnded(_)
             | Body::ShapeAsked(_)
             | Body::ShapeSettled(_)
+            | Body::PointAnswered(_)
             | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)

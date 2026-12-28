@@ -98,11 +98,6 @@ impl<'t> Script<'t> {
     pub fn text(&self, node: Node<'_>) -> &'t str {
         self.text.get(node.byte_range()).unwrap_or_default()
     }
-
-    /// What the string `node` holds between its quotes.
-    pub fn quoted(&self, node: Node<'_>) -> &'t str {
-        self.text(node).trim_matches(['"', '\'', '`'])
-    }
 }
 
 /// Where a node stands, and what stands in it.

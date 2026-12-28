@@ -31,7 +31,7 @@ use co_github::{
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
-use super::Here;
+use super::followed::Change;
 use crate::{
     Context,
     cmd::daemon::copies::{
@@ -40,13 +40,13 @@ use crate::{
     },
 };
 
-/// `co callers uses [<head>] [--since <base>] [--name <name>]`
+/// `co callers uses [<head or link>] [--since <base>] [--name <name>]`
 #[derive(Debug, Args)]
 pub struct UsesArgs {
-    /// The change's last commit.
+    /// The change's last commit, or the link of a pull request, which is read in any folder.
     #[arg(default_value = "HEAD")]
-    head: String,
-    /// The commit it starts from, in place of where it left origin's main.
+    of: Change,
+    /// The commit it starts from, in place of where it left origin's main, or the base of the request.
     #[arg(long)]
     since: Option<String>,
     /// Tell this name alone, as it is written, such as `--foo`; once for each of several.
@@ -109,12 +109,11 @@ impl Neighbours {
 
 impl UsesArgs {
     pub fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
-        let here = Here::now()?;
-        let (base, head) = here.ends(&self.head, self.since.as_deref())?;
+        let followed = self.of.followed(self.since.as_deref(), ctx)?;
+        let here = &followed.here;
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
-        let shelf = Shelf::of(&ctx.company.state_dir()?, &here.repo);
         let Found {
             mut used,
             too_many,
@@ -123,9 +122,9 @@ impl UsesArgs {
             unseen,
             unread,
         } = neighbours.uses(
-            &shelf,
+            &followed.daemon,
             &here.clone,
-            (&base, &head),
+            (&followed.base, &followed.head),
             &past.unwrap_or_default(),
         )?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));

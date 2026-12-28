@@ -23,34 +23,39 @@ use crate::cmd::{
 };
 
 impl Starting<'_> {
-    /// Starts [`Checks`], where the settings name one.
+    /// Starts [`Checks`], for those that the settings name.
     pub(crate) fn checks(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             docker_heard,
             ..
         } = self.common;
-        let build = Build::at(daemon.main.join(BUILD));
-        if !daemon.parts.checks.is_empty() {
-            let tests = TestsOf {
-                home: daemon.home.clone(),
-                store: Arc::clone(daemon.store.reading()),
-                labels: Box::new(move || Ok(ShellToml::of(&build)?.container)),
+        let (main, home) = (daemon.main.clone(), daemon.home.clone());
+        let store = Arc::clone(daemon.store.reading());
+        let github = daemon.github();
+        let docker = docker_heard.clone();
+        self.start_live(&daemon.parts.checks, move |checks| {
+            if checks.is_empty() {
+                return None;
+            }
+            let build = Build::at(main.join(BUILD));
+            let own = OwnChecks {
+                tests: TestsOf {
+                    home: home.clone(),
+                    store: Arc::clone(&store),
+                    labels: Box::new(move || Ok(ShellToml::of(&build)?.container)),
+                },
+                costs: Box::new(OwnCosts::of(&home)),
+                github: Arc::clone(&github) as _,
             };
             let checks = Checks::new(
-                daemon.parts.checks.clone(),
-                daemon.main.clone(),
+                checks.clone(),
+                main.clone(),
                 System::default(),
                 Env::current(),
-                OwnChecks {
-                    tests,
-                    costs: Box::new(OwnCosts::of(&daemon.home)),
-                    github: daemon.github(),
-                },
+                own,
             );
-            let checks = checks.hearing(docker_heard.clone());
-            self.start(checks)?;
-        }
-        Ok(())
+            Some(checks.hearing(docker.clone()))
+        })
     }
 }

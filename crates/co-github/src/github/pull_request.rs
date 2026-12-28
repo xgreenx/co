@@ -1094,8 +1094,6 @@ pub struct OpenPull {
     pub files: Vec<String>,
     /// Its commits, the last hundred.
     pub commits: Vec<Sha>,
-    /// When its last commit was made, where every check of it passed.
-    pub passed: Option<At>,
 }
 
 /// An open or merged pull request in one line.

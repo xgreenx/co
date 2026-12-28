@@ -25,6 +25,7 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     RunRef,
+    SettingsStamp,
     WATCHER,
     Whole as _,
     WordId,
@@ -572,6 +573,9 @@ pub struct PostAsk {
     /// The workflow runs the tool call started.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub runs: BTreeSet<RunRef>,
+    /// The stamp of the settings its session runs with; none where they have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStamp>,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,
@@ -806,8 +810,8 @@ impl Route for HeldRoute {
 /// What `msg.held` answers: the notice it posted, as `co msg send` answers a message, and the address it went to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
-    /// The address, as the log keeps it: the one member's session, `every live member`, or `each member whose rows it
-    /// changes`.
+    /// The address, as the log keeps it: the one member's session, or which members it went to in words, such as `every
+    /// live member`.
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,

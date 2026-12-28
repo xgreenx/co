@@ -333,6 +333,7 @@ impl Present {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         })
     }
 }
@@ -646,6 +647,7 @@ impl Company {
                 name: "dev-1".into(),
                 row: row.split(' ').next().unwrap_or_default().into(),
                 repos: Vec::new(),
+                word: None,
                 said: TakeSaid::default(),
             };
             self.log(

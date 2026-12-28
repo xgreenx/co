@@ -6,6 +6,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
@@ -14,9 +15,14 @@ use std::{
 };
 
 use co_core::{
+    AnsweredPoint,
     At,
     InScope,
+    PointAnswer,
+    PointAnswered,
+    PointId,
     PullRequestRef,
+    QuestionId,
     RoleKey,
     ScopeName,
     Sha,
@@ -50,8 +56,10 @@ use crate::{
 
 mod asking;
 mod bonded;
+mod changed;
 mod given;
 mod linted;
+mod pointed;
 mod traces;
 mod uses;
 mod ways;
@@ -61,6 +69,7 @@ pub use asking::{
     AskedTask,
     ByContent,
     Ring,
+    ToldAuthor,
     Weighed,
 };
 pub(crate) use bonded::Unfitting;
@@ -72,6 +81,12 @@ pub use bonded::{
 use bonded::{
     Moved,
     SideAnswered,
+};
+pub use changed::{
+    Answering,
+    AsksOwner,
+    ChangedPoint,
+    StillAsks,
 };
 pub(crate) use given::Entry;
 pub use given::{
@@ -88,6 +103,8 @@ pub use linted::{
     LintCount,
     LintCounts,
 };
+pub use pointed::OwnerPoint;
+pub(crate) use pointed::PointJudge;
 use traces::{
     TraceAnswered,
     Traced,
@@ -136,6 +153,11 @@ impl SetName {
     /// The set asked once for each other side of a bond of the change's rows.
     pub(crate) fn bonds() -> SetName {
         SetName("bonds".to_owned())
+    }
+
+    /// The set asked once for each point of the owner that a row of the change builds.
+    pub(crate) fn points() -> SetName {
+        SetName("points".to_owned())
     }
 
     /// The set asked once for each place that a lint finds: its questions have the lints' names.
@@ -342,6 +364,8 @@ pub enum AskedPlace {
     Way(AskedWay),
     /// The other side of a bond, tried before a line for the same reason.
     Bond(AskedBond),
+    /// A point of the owner that a row of the change builds, tried before a line for the same reason.
+    Point(OwnerPoint),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -398,6 +422,7 @@ impl AskedPlace {
         match self {
             AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
             AskedPlace::Bond(bond) => PlaceId::Line(bond.id().clone()),
+            AskedPlace::Point(point) => PlaceId::Line(point.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -406,7 +431,10 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Way(_) | AskedPlace::Bond(_) | AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_)
+            | AskedPlace::Bond(_)
+            | AskedPlace::Point(_)
+            | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -424,6 +452,7 @@ impl fmt::Display for AskedPlace {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
             AskedPlace::Bond(bond) => bond.fmt(f),
+            AskedPlace::Point(point) => point.fmt(f),
             AskedPlace::Line(AskedLine { id, of, line, says }) => match says {
                 Some(says) => write!(f, "{}:{line} {says}", id.file),
                 None => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
@@ -478,7 +507,7 @@ enum PlaceId {
 
 /// A question about one place, which it stays as long as the place is found.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
-struct Question {
+pub(crate) struct Question {
     set: SetName,
     place: PlaceId,
     question: QuestionName,
@@ -487,13 +516,13 @@ struct Question {
 impl Question {
     /// Whether a reviewer judges its answer.
     fn is_judged(&self) -> bool {
-        [SetName::calls(), SetName::lints()].contains(&self.set)
+        [SetName::calls(), SetName::lints(), SetName::points()].contains(&self.set)
     }
 }
 
 /// An answer to one question.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-struct Answered {
+pub(crate) struct Answered {
     #[serde(flatten)]
     to: Question,
     #[serde(flatten)]
@@ -504,6 +533,12 @@ struct Answered {
     /// The commit of a bond's other side that it was compared with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compared: Option<Sha>,
+    /// What it says of a point of the owner; its grounds hold the same in words for an earlier co.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    point: Option<PointAnswer>,
+    /// The question by which a point that was changed was put to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<QuestionId>,
 }
 
 /// A reviewer's answer to a question of its role.
@@ -714,6 +749,93 @@ impl AnswerLog {
         answers
     }
 
+    /// The points among `asked` whose answers that stand at `sha` say they were changed.
+    fn changed(&self, asked: &AskedHere, sha: &Sha) -> Vec<ChangedPoint> {
+        let stand = self.answers(sha);
+        let points = asked.points.iter().filter_map(|asked| match &asked.place {
+            AskedPlace::Point(point) => Some((asked, point)),
+            _ => None,
+        });
+        points
+            .flat_map(|(asked, point)| {
+                let questions = asked.questions.iter().map(|name| asked.question(name));
+                questions.map(move |question| (question, point))
+            })
+            .filter(|(question, _)| stand.contains_key(question))
+            .filter_map(|(question, point)| {
+                let given = self.0.iter().rev().find_map(|row| match &row.body {
+                    RowBody::Answered { answers } => {
+                        answers.iter().find(|answer| answer.to == question)
+                    }
+                    _ => None,
+                })?;
+                match &given.point {
+                    Some(PointAnswer::Changed(changed)) => Some(ChangedPoint {
+                        point: point.clone(),
+                        changed: changed.clone(),
+                        asked: given.asked,
+                    }),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// The newest answer to each point of the owner, at any head, as the answers of the row `row`.
+    fn points_said(self, row: &str) -> BTreeMap<PointId, PointAnswered> {
+        let given = self.0.into_iter().filter_map(|line| match line.body {
+            RowBody::Answered { answers } => Some(answers),
+            _ => None,
+        });
+        let said = given.flatten().filter_map(|answer| {
+            let (Some(said), PlaceId::Line(place)) = (answer.point, answer.to.place)
+            else {
+                return None;
+            };
+            let point: PointId = place.file.parse().ok()?;
+            let said = PointAnswered {
+                row: row.to_owned(),
+                answered: AnsweredPoint {
+                    point,
+                    answer: said,
+                },
+                asked: answer.asked,
+            };
+            Some((point, said))
+        });
+        said.collect()
+    }
+
+    /// The question by which `proposed`, in an answer to `question` at any head, was put to the owner.
+    fn put_to_owner(&self, question: &Question, proposed: &str) -> Option<QuestionId> {
+        let given = self.0.iter().rev().filter_map(|row| match &row.body {
+            RowBody::Answered { answers } => Some(answers),
+            _ => None,
+        });
+        given.flatten().find_map(|answer| match &answer.point {
+            Some(PointAnswer::Changed(changed))
+                if answer.to == *question && changed.proposed == proposed =>
+            {
+                answer.asked
+            }
+            _ => None,
+        })
+    }
+
+    /// Each question that put an answer to `question`, at any head, to the owner.
+    fn asked_about<'a>(
+        &'a self,
+        question: &'a Question,
+    ) -> impl Iterator<Item = QuestionId> + 'a {
+        let given = self.0.iter().filter_map(|row| match &row.body {
+            RowBody::Answered { answers } => Some(answers),
+            _ => None,
+        });
+        given
+            .flatten()
+            .filter_map(move |answer| answer.asked.filter(|_| answer.to == *question))
+    }
+
     /// What the change was found to ask at `sha`; none where nobody asked there yet.
     fn here(&self, sha: &Sha) -> Option<&AskedHere> {
         self.0.iter().rev().find_map(|row| match &row.body {
@@ -758,6 +880,7 @@ impl AnswerLog {
             followed: asked.followed.clone(),
             lints: asked.lints.clone(),
             moved: self.moved(asked),
+            changed: self.changed(asked, sha),
             marked: self.stricter().is_some(),
         })
     }
@@ -823,7 +946,7 @@ impl AskedPoint {
 
 /// What a change is asked at one head, and how each question stands. A place's number is its order here, from 1.
 #[derive(Clone, Debug)]
-struct AskedHead {
+pub(crate) struct AskedHead {
     points: Vec<(AskedPlace, Vec<(Question, Standing)>)>,
     /// The questions past the limit, whichever of those before them are answered.
     later: Vec<QuestionName>,
@@ -833,6 +956,8 @@ struct AskedHead {
     lints: BTreeSet<LintName>,
     /// The answers about bonds whose other side moved since.
     moved: Vec<Moved>,
+    /// The points of the owner that its author says were changed.
+    changed: Vec<ChangedPoint>,
     /// Whether the author said which functions got stricter.
     marked: bool,
 }
@@ -874,6 +999,12 @@ impl AskedHead {
         }
         let unjudged = within(|standing| matches!(standing, Standing::Answered(_)));
         (!unjudged.is_empty()).then_some(Waiting::Unjudged(unjudged))
+    }
+
+    /// The place `given` names by its number; none where this head has no such one.
+    fn place_of(&self, given: &Given) -> Option<&AskedPlace> {
+        let at = given.place.checked_sub(1)?;
+        self.points.get(at).map(|(place, _)| place)
     }
 
     /// The question `given` names by the number of its place; refused where this head asks no such one.

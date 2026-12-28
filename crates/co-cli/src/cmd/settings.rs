@@ -15,6 +15,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fmt,
+    fs,
     io::{
         self,
         Write as _,
@@ -46,7 +47,9 @@ use co_core::{
     Build,
     Config,
     Refusal,
+    Replace as _,
     SettingsReader,
+    SettingsStamp,
     System,
     company::claude_env,
 };
@@ -121,6 +124,7 @@ use crate::{
             StateCopies,
         },
         hook::{
+            closed::SETTINGS,
             shelltoml::ShellToml,
             triggers::Table,
             unlisted::AsksToml,
@@ -174,6 +178,13 @@ enum Alone {
         #[arg(default_value = ".")]
         folder: PathBuf,
     },
+    /// Write into a checkout's `.claude/settings.json` the stamp by which a session says which settings it runs with; its
+    /// `env` has the place, `"CO_SETTINGS_STAMP": ""`.
+    Stamp {
+        /// The checkout; without it the folder it is run in.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
     Web {
@@ -212,6 +223,26 @@ impl Command for SettingsArgs {
                 true => ExitCode::SUCCESS,
                 false => ExitCode::from(NO),
             });
+        }
+        if let Some(Alone::Stamp { folder }) = self.alone {
+            let file = folder.join(SETTINGS);
+            let refused = |why: &dyn fmt::Display| {
+                Refusal::new(format!("co settings stamp: {}: {why}", file.display()))
+            };
+            let text = fs::read_to_string(&file).map_err(|e| refused(&e))?;
+            let stamp = SettingsStamp::of(&text);
+            let stamped = stamp.put(&text).ok_or_else(|| {
+                refused(&format!(
+                    "its `env` has no place for the stamp: add `\"{}\": \"\"`",
+                    SettingsStamp::VARIABLE
+                ))
+            })?;
+            if stamped != text {
+                file.replace_with(stamped.as_bytes())
+                    .map_err(|e| refused(&e))?;
+            }
+            ctx.out.print(format_args!("{stamp}\n"))?;
+            return Ok(ExitCode::SUCCESS);
         }
         if let Some(Alone::Lay {
             folder,
@@ -339,7 +370,8 @@ impl Command for SettingsArgs {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            Some(Alone::Check { .. } | Alone::Lay { .. }) | None => {}
+            Some(Alone::Check { .. } | Alone::Lay { .. } | Alone::Stamp { .. })
+            | None => {}
         }
         for setting in Setting::ALL {
             setting.read(&build).map_err(|e| {
@@ -495,12 +527,13 @@ pub enum Setting {
     Wake,
 }
 
-/// When a service reads a change of a setting.
+/// When `co daemon` reads a change of a setting. Another service reads each at its start alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Read {
     /// It reads the file at each use.
     AtEachUse,
-    /// `co daemon` takes it with the others of this kind, as one set, once `co update` asks. Another service starts anew.
+    /// It takes it with the others of this kind, as one set, once `co update` asks; it asks for a start where one of them
+    /// changes what the process is built on.
     AsItRuns,
     /// It reads the file at its start alone, so a change takes a new start.
     AtTheStart,
@@ -603,7 +636,7 @@ impl Setting {
         }
     }
 
-    /// When a service reads a change of it.
+    /// When `co daemon` reads a change of it.
     pub fn when_read(self) -> Read {
         match self {
             Setting::Asks
@@ -611,6 +644,7 @@ impl Setting {
             | Setting::Buttons
             | Setting::Consents
             | Setting::Disk
+            | Setting::Fresh
             | Setting::Harness
             | Setting::Lanes
             | Setting::Lints
@@ -628,26 +662,26 @@ impl Setting {
             | Setting::Slack
             | Setting::Tests
             | Setting::Times
-            | Setting::Triggers => Read::AtEachUse,
-            Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => {
-                Read::AsItRuns
-            }
-            Setting::Acts
-            | Setting::Alerts
+            | Setting::Triggers
+            | Setting::Wake => Read::AtEachUse,
+            Setting::Alerts
             | Setting::App
+            | Setting::Approvals
             | Setting::Budget
             | Setting::Checks
             | Setting::Deploys
             | Setting::Docker
-            | Setting::Fresh
             | Setting::Issues
+            | Setting::Limits
             | Setting::Page
             | Setting::Reader
             | Setting::Reviews
             | Setting::Roles
+            | Setting::Routing
+            | Setting::Runs
             | Setting::SecondLook
-            | Setting::Version
-            | Setting::Wake => Read::AtTheStart,
+            | Setting::Version => Read::AsItRuns,
+            Setting::Acts => Read::AtTheStart,
         }
     }
 
