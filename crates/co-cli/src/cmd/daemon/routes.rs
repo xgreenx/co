@@ -202,6 +202,7 @@ impl Common<'_> {
         handlers.push(Arc::new(Misses {
             missing,
             carry: self.carry.clone(),
+            checks: Arc::clone(&self.checks),
         }));
         for group in [
             self.cargo(),

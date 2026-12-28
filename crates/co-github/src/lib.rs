@@ -63,6 +63,7 @@ pub use carry::{
     NoCarry,
     ReadBy,
     Recorder,
+    STANDS,
     SecondLook,
     Step,
     TellsCompares,
