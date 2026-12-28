@@ -18,6 +18,13 @@ const OWN: &str = include_str!("guards/lib/Own.sol");
 const TREES: &str = include_str!("guards/trees.json");
 const DEEP: &str = include_str!("guards/Deep.sol");
 const DEEP_TREES: &str = include_str!("guards/deep.json");
+/// Contracts of which two read the word of their block, and one has a guard.
+const WORD: [(&str, &str); 3] = [
+    ("src/Dice.sol", include_str!("guards/word/Dice.sol")),
+    ("src/Drum.sol", include_str!("guards/word/Drum.sol")),
+    ("src/Till.sol", include_str!("guards/word/Till.sol")),
+];
+const WORD_TREES: &str = include_str!("guards/word/trees.json");
 /// The lint's name.
 const LINT: &str = "untested-guard";
 
@@ -44,7 +51,7 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let library = ("lib/Own.sol", OWN);
     let block = [
         ("Dice.sol", "block.prevrandao"),
-        ("src/lib/Roll.sol", "block.prevrandao"),
+        ("more/lib/Roll.sol", "block.prevrandao"),
         ("test/Dice.t.sol", "vm.prevrandao(5);"),
         ("test/lib/Fork.sol", "vm.rollFork(5);"),
         ("test/Vault.t.sol", "vm.roll(5);"),
@@ -125,7 +132,7 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     );
     assert_eq!(
         project.reads_word,
-        ["chain/Dice.sol", "chain/src/lib/Roll.sol"]
+        ["chain/Dice.sol", "chain/more/lib/Roll.sol"]
     );
     assert_eq!(project.words().len(), named.len());
     assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);
@@ -334,4 +341,78 @@ fn only_a_project_of_contracts_can_have_guards_unread() {
     assert_eq!(added("tests/texts/Vault.sol"), Some(0));
     folder.put("chain/foundry.toml", "").expect("written");
     assert_eq!(added("chain/src/Vault.sol"), None);
+}
+
+/// The project with switches after a change from `base` to `head`, where the compilers 0.8.33 and `other` print the trees of
+/// [`WORD`].
+fn of_the_word(other: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Switched {
+    let clone = Clone::printing(WORD_TREES);
+    clone.answers(other, WORD_TREES, &[]);
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/tills".parse().expect("a repository"));
+    let [base, head] = [base, head].map(|files| {
+        let commit = clone.alone(files);
+        let index = clone.read(&commit).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+        commit
+    });
+    let clone = clone.folder.path();
+    let asked = Asked { clone, base, head };
+    let switched = shelf.switched(&asked, &System::default());
+    let switched = switched.expect("an answer").expect("both sides were read");
+    let [project] = <[Switched; 1]>::try_from(switched).expect("one project");
+    project
+}
+
+/// Breaks, each in turn: write the new name of the word for a compiler that knows the old one alone, or the old one for a
+/// newer compiler; set the word of a chain before the merge as that of a later one; or take a comment or a field of that
+/// name for the word, or miss it in assembly.
+#[test]
+fn the_word_of_the_block_is_what_the_compiler_calls_it() {
+    let random = (
+        "--block-prevrandao",
+        "0x0000000000000000000000000000000000000000000000006775617264000001",
+    );
+    let difficulty = ("--block-difficulty", "7454971902113611777");
+    for (version, chain, name, (option, word)) in [
+        ("0.8.15", "paris", "difficulty", random),
+        ("0.8.15", "london", "difficulty", difficulty),
+        ("0.8.18", "london", "difficulty", difficulty),
+        ("0.8.18", "paris", "prevrandao", random),
+    ] {
+        let settings = format!(
+            "[profile.default]\nsolc = \"{version}\"\nevm_version = \"{chain}\"\n"
+        );
+        let settings = [("foundry.toml", settings.as_str())];
+        let [base, head] =
+            [&WORD[..2], &WORD[..]].map(|files| [&settings, files].concat());
+        let project = of_the_word(version, &base, &head);
+        let text = project.files.values().next().expect("a file");
+        let reads = format!("return block.{name} != 0x");
+        assert!(text.contains(&reads), "{version} {chain}: {text}");
+        assert_eq!((project.option(), &*project.words()[0]), (option, word));
+        let read = project.reads_word.iter();
+        let read: Vec<_> = read.filter_map(|path| path.rsplit('/').next()).collect();
+        assert_eq!(read, ["Dice.sol", "Drum.sol"], "{version} {chain}");
+    }
+}
+
+/// Breaks, each in turn: count a guard once for each compiler that read it; or call the word by the name that the newer one
+/// knows alone.
+#[test]
+fn a_guard_that_two_compilers_read_goes_by_the_older() {
+    let [(dice, _), (drum, _), till] = WORD;
+    let of = |version: &str| {
+        format!("pragma solidity ={version};\nimport {{Till}} from \"./Till.sol\";\n")
+    };
+    let (old, new) = (of("0.8.15"), of("0.8.33"));
+    let settings = ("foundry.toml", "");
+    let base = [settings, (dice, WORD[0].1), (drum, WORD[1].1)];
+    for (one, other) in [(&old, &new), (&new, &old)] {
+        let head = [settings, (dice, one), (drum, other), till];
+        let project = of_the_word("0.8.15", &base, &head);
+        assert_eq!(project.words().len(), 1);
+        let text = project.files.values().next().expect("a file");
+        assert!(text.contains("return block.difficulty != 0x"), "{text}");
+    }
 }

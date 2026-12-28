@@ -8,4 +8,4 @@ solc --standard-json < ask.json > trees.json
 solc --standard-json < ask-deep.json > deep.json
 ```
 
-It runs in this folder. `solc` is forge's own copy: `solc-0.8.33` below `~/.svm` or, on a Mac, `~/Library/Application Support/svm`.
+It runs in this folder. `word/trees.json` is what solc 0.8.15 prints in the folder `word`, from its own `ask.json`. `solc` is forge's own copy: `solc-0.8.33` below `~/.svm` or, on a Mac, `~/Library/Application Support/svm`.

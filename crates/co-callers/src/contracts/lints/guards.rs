@@ -21,7 +21,9 @@ use crate::{
     contracts::{
         code::Limits,
         project::Project,
+        solc::Version,
     },
+    lints::Lints,
     texts::{
         MOST_TEXT,
         Texts,
@@ -50,9 +52,21 @@ use std::{
 /// switches off guard 1. No test sets it by chance.
 const WORD: u128 = 0x6775_6172_6400_0000;
 
+/// The chains whose blocks have a difficulty, as the settings name them.
+const BEFORE_THE_MERGE: [&str; 9] = [
+    "homestead",
+    "tangerineWhistle",
+    "spuriousDragon",
+    "byzantium",
+    "constantinople",
+    "petersburg",
+    "istanbul",
+    "berlin",
+    "london",
+];
 /// The folders right below a project's of what it takes from others.
 const LIBRARIES: [&str; 2] = ["lib", "node_modules"];
-/// By what a contract reads the word of its block.
+/// By what a contract that no compiler read may read the word of its block.
 const READS_WORD: [&str; 3] = ["prevrandao", "block.difficulty", "difficulty()"];
 /// By what a test sets the block: the word itself, or all of it by going to another chain's.
 const SETS_BLOCK: [&str; 5] = [
@@ -81,6 +95,55 @@ pub(crate) struct Guard {
     decides: String,
     /// How it is switched off.
     off: Off,
+    /// What its switch reads.
+    pub(crate) word: Word,
+}
+
+/// What the word of a block is to a project. Where two compilers read a file, the later one here is known to both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Word {
+    /// `block.prevrandao`.
+    Random,
+    /// The same, which a compiler before 0.8.18 calls `block.difficulty`.
+    OldName,
+    /// The difficulty itself: the contracts are for a chain before the merge.
+    Difficulty,
+}
+
+impl Word {
+    /// That of a project whose contracts are for the chain `evm_version` and read by the compiler of `version`.
+    fn of(evm_version: Option<&str>, version: Version) -> Word {
+        match evm_version {
+            Some(chain) if BEFORE_THE_MERGE.contains(&chain) => Word::Difficulty,
+            _ if version.is_before_prevrandao() => Word::OldName,
+            _ => Word::Random,
+        }
+    }
+
+    /// What a contract calls it.
+    fn name(self) -> &'static str {
+        match self {
+            Word::Random => "prevrandao",
+            Word::OldName | Word::Difficulty => "difficulty",
+        }
+    }
+
+    /// The option of forge that sets it.
+    fn option(self) -> &'static str {
+        match self {
+            Word::Random | Word::OldName => "--block-prevrandao",
+            Word::Difficulty => "--block-difficulty",
+        }
+    }
+
+    /// Its value while the guard with the number `switch` is off, as the option takes it; with 0 each stands.
+    fn value(self, switch: usize) -> String {
+        let word = WORD + switch as u128;
+        match self {
+            Word::Random | Word::OldName => format!("{word:#066x}"),
+            Word::Difficulty => word.to_string(),
+        }
+    }
 }
 
 /// How a guard is switched off.
@@ -121,12 +184,10 @@ impl Switched {
                                `else`; a `require` of a bare `true` or `false`; a modifier that writes, acts after `_`, \
                                or is overridden; most modifiers of a library; a check in a function that returns a \
                                storage or calldata pointer";
-    /// The option of forge that sets the word.
-    pub const OPTION: &str = "--block-prevrandao";
-
-    /// Each project of `files` with a switch at each of its `guards`; none for one without a guard.
+    /// Each project of `files` with a switch at each of its `guards`; none for one without a guard. `lints` read the files.
     pub(crate) fn all(
         guards: Vec<Guard>,
+        lints: &Lints,
         files: &Files<'_>,
     ) -> Result<Vec<Switched>, RunError> {
         let edited = guards.iter().flat_map(Guard::edits);
@@ -155,33 +216,45 @@ impl Switched {
             what: "the contracts and their tests",
             most: MOST_TEXT,
         })?;
-        let holding = |folder: &str, tests: bool, words: &[&str]| -> Vec<String> {
-            whole
-                .iter()
-                .filter(|(path, _)| path.starts_with(folder))
-                .filter(|(path, _)| path.is_beside_deployed() == tests)
-                .filter(|(_, text)| words.iter().any(|word| text.contains(word)))
-                .map(|(path, _)| path.clone())
-                .collect()
+        let holds =
+            |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
+        let reads_word = |path: &str, text: &str| {
+            lints
+                .reads_word(path)
+                .unwrap_or_else(|| holds(text, &READS_WORD))
+        };
+        let among = |folder: &str, tests: bool, is: &dyn Fn(&str, &str) -> bool| {
+            let within = whole.iter().filter(|(path, _)| {
+                path.starts_with(folder) && path.is_beside_deployed() == tests
+            });
+            let those = within.filter(|(path, text)| is(path, text));
+            those.map(|(path, _)| path.clone()).collect::<Vec<_>>()
         };
         let projects = projects.into_iter().map(|(folder, guards)| Switched {
             files: Guard::switched(&guards, &texts),
-            reads_word: holding(&folder, false, &READS_WORD),
-            sets_block: holding(&folder, true, &SETS_BLOCK),
+            reads_word: among(&folder, false, &reads_word),
+            sets_block: among(&folder, true, &|_, text| holds(text, &SETS_BLOCK)),
             folder,
             guards,
         });
         Ok(projects.collect())
     }
 
+    /// The option of forge that sets the word.
+    pub fn option(&self) -> &'static str {
+        Guard::word(&self.guards).option()
+    }
+
     /// The word with which each guard stands.
-    pub fn first() -> String {
-        Guard::word(0)
+    pub fn first(&self) -> String {
+        Guard::word(&self.guards).value(0)
     }
 
     /// The word that switches each guard off, in their order.
     pub fn words(&self) -> Vec<String> {
-        (1..=self.guards.len()).map(Guard::word).collect()
+        let word = Guard::word(&self.guards);
+        let switches = 1..=self.guards.len();
+        switches.map(|switch| word.value(switch)).collect()
     }
 
     /// What the lint `lint` says of the guards at the indices for which `missed` holds: no test misses them.
@@ -211,6 +284,7 @@ impl Guard {
     pub(crate) fn all(
         project: &Project,
         units: &BTreeMap<String, Unit>,
+        version: Version,
         limits: &Limits<'_>,
     ) -> Result<Vec<Guard>, NoPart> {
         let mut modifiers = HashMap::new();
@@ -251,6 +325,7 @@ impl Guard {
                 refusing: &refusing,
                 files: &files,
                 project,
+                word: Word::of(project.evm_version.as_deref(), version),
                 limits,
                 within: String::new(),
                 conditions: Vec::new(),
@@ -284,6 +359,13 @@ impl Guard {
         [&self.file, &self.within, &self.words, &self.decides]
     }
 
+    /// Whether `other` is the same guard, which another compiler may have read.
+    pub(crate) fn is_of(&self, other: &Guard) -> bool {
+        self.folder == other.folder
+            && self.off == other.off
+            && self.known() == other.known()
+    }
+
     /// The files that change for its switch.
     fn edits(&self) -> impl Iterator<Item = &str> {
         let twin = match &self.off {
@@ -293,9 +375,10 @@ impl Guard {
         [self.file.as_str()].into_iter().chain(twin)
     }
 
-    /// The word that a block has while the guard with the number `switch` is off; with 0 each stands.
-    fn word(switch: usize) -> String {
-        format!("{:#066x}", WORD + switch as u128)
+    /// What the switches of `guards`, those of one project, read.
+    fn word(guards: &[Guard]) -> Word {
+        let words = guards.iter().map(|guard| guard.word);
+        words.max().unwrap_or(Word::Random)
     }
 
     /// Those of `texts` that change so that each of `guards` gets a switch, by their paths.
@@ -304,6 +387,7 @@ impl Guard {
         let files: BTreeSet<&str> = guards.iter().flat_map(Guard::edits).collect();
         let numbers: HashMap<&str, usize> = files.into_iter().zip(1..).collect();
         let number = |file: &str| numbers.get(file).copied().unwrap_or_default();
+        let name = Guard::word(guards).name();
         // In each file: before which byte what goes.
         let mut edits: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
         for (guard, switch) in guards.iter().zip(1..) {
@@ -343,15 +427,15 @@ impl Guard {
                 done = at;
             }
             switched.push_str(text.get(done..)?);
-            Guard::add_switch(&mut switched, number(file));
+            Guard::add_switch(&mut switched, number(file), name);
             Some((file.to_owned(), switched))
         });
         files.collect()
     }
 
     /// Adds the function that says whether a guard stands. It reads the block and calls nobody, so the answer of the last
-    /// call stays; a pure function may ask it too.
-    fn add_switch(text: &mut String, number: usize) {
+    /// call stays; a pure function may ask it too. `name` is what the compiler calls the word of a block.
+    fn add_switch(text: &mut String, number: usize, name: &str) {
         // Writing into a text never fails.
         let _ = write!(
             text,
@@ -363,7 +447,7 @@ function _guardOn{number}(uint256 switched) pure returns (bool) {{
     return asked(switched);
 }}
 function _guardRead{number}(uint256 switched) view returns (bool) {{
-    return block.prevrandao != {WORD:#x} + switched;
+    return block.{name} != {WORD:#x} + switched;
 }}
 "
         );
@@ -518,6 +602,7 @@ struct Walk<'t, 'g> {
     /// The path of each file, by the number that a place gives.
     files: &'g HashMap<i64, &'t str>,
     project: &'t Project,
+    word: Word,
     limits: &'g Limits<'g>,
     /// The function it is in: `Escrow.deposit`.
     within: String,
@@ -759,6 +844,7 @@ impl<'t> Walk<'t, '_> {
             words: words.to_owned(),
             decides: decides.split_whitespace().collect(),
             off,
+            word: self.word,
         });
         Ok(())
     }

@@ -2,10 +2,11 @@
 //
 // `node typescript.mjs <typescript> <project> <facts>` reads one JSON object on its standard input: `paths`, those of the
 // project's files, and `modules`, what is known of packages: the project's own rows, then ours. It writes one JSON object to the
-// file `facts`: `symbols`, the `files` with the names in each, `finds` and `unread`. It starts nothing of the project and needs
-// none of its packages.
+// file `facts`: `symbols`, the `files` with the names in each, `finds`, `unread` and `broken`. It starts nothing of
+// the project and needs none of its packages.
 
 import { readFileSync, writeFileSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -35,20 +36,9 @@ const ASKS = new Set(['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'se
 /** The paths of the commit; and the packages that are known, the project's own rows before ours. */
 const { paths: given, modules } = JSON.parse(readFileSync(0, 'utf8'))
 const scripts = given.filter((file) => SCRIPT.test(file) && !DECLARES.test(file))
+const paths = new Set(given)
 const whole = (file) => path.join(root, file)
 
-/** The project's own settings say how a name of a file is meant, and no more: `files` and `include` may leave scripts out. */
-const own = (() => {
-  if (!given.includes('tsconfig.json')) return {}
-  const api = new API({ cwd: root })
-  try {
-    return api.parseConfigFile(whole('tsconfig.json')).options ?? {}
-  } catch {
-    return {}
-  } finally {
-    api.close()
-  }
-})()
 /** Each `package.json` that npm would read, by its path. */
 const manifests = new Map(
   given
@@ -86,13 +76,10 @@ for (const [file, { name, exports, main }] of manifests) {
     if (all.size) packaged[path.posix.join(name, part)] = [...all].map(whole)
   }
 }
-const compilerOptions = {
-  target: 99,
-  module: 99,
-  moduleResolution: 100,
-  jsx: 4,
-  ...own,
-  paths: { ...packaged, ...own.paths },
+/** How a name is looked up where no settings say otherwise. */
+const USUAL = { target: 99, module: 99, moduleResolution: 100, jsx: 4 }
+/** What no settings change: `files` and `include` may leave scripts out, and no build is here. */
+const ALWAYS = {
   allowJs: true,
   checkJs: true,
   allowImportingTsExtensions: true,
@@ -104,12 +91,124 @@ const compilerOptions = {
   strict: true,
   types: [],
 }
+const compilerOptions = { ...USUAL, ...ALWAYS, paths: packaged }
 
 const api = new API({ cwd: root })
-const rootFiles = scripts.map(whole)
-const shot = api.createSnapshot({ createPrograms: [{ rootFiles, options: compilerOptions, compilerOptions, currentDirectory: root }] })
-const program = shot.operation.createdPrograms[0]
-const checker = shot.getProject(program.id)?.checker ?? program.checker
+const inside = (at) => path.relative(root, at)
+/** The settings files that do not read whole. */
+const broken = new Set()
+/** The settings that one of the project's own packages gives as `name`. */
+const settingsAt = (name) => {
+  for (const [file, { name: own }] of manifests) {
+    if (typeof own !== 'string' || !`${name}/`.startsWith(`${own}/`)) continue
+    const at = path.posix.join(path.posix.dirname(file), name.slice(own.length) || 'tsconfig.json')
+    return [at, `${at}.json`].find((one) => paths.has(one))
+  }
+}
+/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. None where no string stands
+ * there, as in a template. */
+const packageAt = (text, name) => text && ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
+/** The names of the project's own packages. */
+const ownPackages = new Set([...manifests.values()].map(({ name }) => name))
+const settings = new Map()
+/** What the settings in `file` say: their options, what they lack, the files that they hold, and the settings that they refer to. */
+const settingsOf = (file) => {
+  if (!settings.has(file)) {
+    // Settings that go on from themselves add nothing.
+    settings.set(file, { options: {}, lacks: false, holds: new Set(), refers: [] })
+    settings.set(file, readSettings(file))
+  }
+  return settings.get(file)
+}
+const parsed = (file) => {
+  try {
+    if (api.readConfigFile(whole(file)).error) broken.add(file)
+    return api.parseConfigFile(whole(file))
+  } catch {
+    broken.add(file)
+    return {}
+  }
+}
+const readSettings = (file) => {
+  const { options = {}, errors = [], fileNames, projectReferences, raw } = parsed(file)
+  // They go on from a file of the project that is not there.
+  if (errors.some(({ code }) => code === 5083)) broken.add(file)
+  // The compiler seeks a package where it would be installed, and none is.
+  const above = errors.filter(({ code }) => code === 6053).flatMap(({ fileName }) => (inside(fileName) === file ? [raw.extends].flat().map(settingsAt) : [inside(fileName)]))
+  const from = above.filter(Boolean).map(settingsOf)
+  const refers = (projectReferences ?? []).map((one) => inside(one.path)).map((one) => (one.endsWith('.json') ? one : path.posix.join(one, 'tsconfig.json')))
+  return {
+    options: Object.assign({}, ...from.map((one) => one.options), options),
+    /** Whether they go on from a package that is not here. */
+    lacks: from.length < above.length || from.some((one) => one.lacks),
+    holds: new Set(fileNames),
+    refers: refers.filter((one) => paths.has(one)),
+  }
+}
+/** The settings that hold each script, wherever they stand; read once, for a script that the ones near it leave out. */
+let holders
+const holdersOf = (file) => {
+  if (!holders) {
+    holders = new Map()
+    for (const one of given.filter((path) => /(^|\/)tsconfig[^/]*\.json$/.test(path))) for (const held of settingsOf(one).holds) holders.set(held, [...(holders.get(held) ?? []), one])
+  }
+  return holders.get(whole(file)) ?? []
+}
+/** The settings that say what a name in `file` means, the first that lead somewhere: `undefined` stands for none. */
+const settingsFor = (file) => {
+  let folder = path.posix.dirname(file)
+  while (folder !== '.' && !paths.has(`${folder}/tsconfig.json`)) folder = path.posix.dirname(folder)
+  const outer = path.posix.join(folder, 'tsconfig.json')
+  if (!paths.has(outer)) return [undefined]
+  const { refers } = settingsOf(outer)
+  const holder = [outer, ...refers].find((one) => settingsOf(one).holds.has(whole(file)))
+  if (holder) return [holder]
+  const above = refers.filter((one) => !path.posix.relative(path.posix.dirname(one), file).startsWith('..'))
+  return [...new Set([outer, ...above, ...holdersOf(file)])]
+}
+const resolvers = new Map()
+const resolverOf = (file) => {
+  if (!resolvers.has(file)) {
+    const { baseUrl, pathsBasePath, paths: own = {}, ...options } = file ? settingsOf(file).options : {}
+    const base = baseUrl ?? pathsBasePath
+    const led = Object.entries({ ...(baseUrl && { '*': ['*'] }), ...own }).map(([name, to]) => [name, to.map((one) => path.resolve(base, one))])
+    resolvers.set(file, api.createModuleResolver({ ...USUAL, ...options, ...ALWAYS, paths: { ...packaged, ...Object.fromEntries(led) } }))
+  }
+  return resolvers.get(file)
+}
+const programOf = (files, entries) => {
+  const moduleResolver = api.createModuleResolver(compilerOptions, { moduleResolutions: { fallback: 'resolve', entries } })
+  const shot = api.createSnapshot({ createPrograms: [{ rootFiles: files.map(whole), options: { moduleResolver }, compilerOptions, currentDirectory: root }] })
+  const program = shot.operation.createdPrograms[0]
+  return { program, checker: shot.getProject(program.id)?.checker ?? program.checker }
+}
+/** Where the names lead that the project's files load, each by the settings of its file. The program knows
+ * no settings, so a name that is missing here leads nowhere. */
+const resolutions = () => {
+  const files = given.filter((file) => SCRIPT.test(file))
+  const { program } = programOf(files, [])
+  const asked = new Set()
+  const out = new Map()
+  for (const file of files) {
+    const folder = path.dirname(whole(file))
+    const all = settingsFor(file)
+    for (const { text: moduleName } of program.getSourceFile(whole(file))?.imports ?? []) {
+      const key = JSON.stringify([folder, moduleName])
+      // An own package is the same one everywhere, and often the settings at the top alone name its source.
+      const atTop = paths.has('tsconfig.json') && ownPackages.has(packageAt(moduleName, '')?.module) ? ['tsconfig.json'] : []
+      for (const one of [...all, ...atTop]) {
+        const question = JSON.stringify([one, key])
+        if (out.has(key)) break
+        if (asked.has(question)) continue
+        asked.add(question)
+        const resolvedFileName = resolverOf(one).resolveModuleName(moduleName, folder).resolvedModule?.resolvedFileName
+        if (resolvedFileName) out.set(key, { moduleName, containingDirectory: folder, result: { resolvedFileName } })
+      }
+    }
+  }
+  return [...out.values()]
+}
+const { program, checker } = programOf(scripts, resolutions())
 
 /** The scripts that the compiler gave no tree of. */
 const unread = []
@@ -505,11 +604,8 @@ const needed = new Set(
     ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((field) => (says[field] && typeof says[field] === 'object' ? Object.keys(says[field]) : [])),
   ),
 )
-for (const { name } of manifests.values()) needed.delete(name)
+for (const name of ownPackages) needed.delete(name)
 
-/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. None where no string stands
- * there, as in a template. */
-const packageAt = (text, name) => text && ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
 /** The text of an import that stands as a call: `import('a')` or `require('a')`. */
 const loadedBy = (node) => {
   if (!ast.isCallExpression(node) || !(node.expression.kind === SyntaxKind.ImportKeyword || (ast.isIdentifier(node.expression) && node.expression.text === 'require'))) return undefined
@@ -812,6 +908,27 @@ const isTakenApart = (call) => {
   return ast.isPropertyAccessExpression(above) || ast.isVariableDeclaration(above) || ast.isExpressionStatement(above)
 }
 
+/** Whether `name`, which leads nowhere, may mean a file here: it is no part of Node and no package that the project needs. */
+const isUnknown = (name) => !isBuiltin(name) && !needed.has(packageAt(name, '')?.module)
+const endings = new Map()
+/** The scripts that a name from an unknown end may mean, whatever its first part stands for: `src/ui/button.tsx` for `@/ui/button`. */
+const maybe = (name) => {
+  const rest = name.split(/[?#]/)[0].replace(/^(\.\.?\/)+/, './').split('/').slice(1).join('/')
+  if (!endings.has(rest)) endings.set(rest, rest ? scripts.filter((file) => ENDS.some((end) => `/${file}`.endsWith(`/${rest}${end}`))) : [])
+  return endings.get(rest)
+}
+/** The names that `source` takes from its unknown end, in the statement that loads it and out of the whole that it is given. */
+const takenBy = (source, names) => {
+  let above = source.parent
+  while (above.parent && !ast.isStatement(above)) above = above.parent
+  const near = names.filter((name) => name.pos >= above.pos && name.end <= above.end)
+  const whole = new Set(near.filter((name) => ast.isNamespaceImport(name.parent)).map((name) => name.text))
+  const parts = names.filter(({ parent: by }) => ast.isPropertyAccessExpression(by) && ast.isIdentifier(by.expression) && whole.has(by.expression.text)).map((name) => name.parent.name)
+  return [...near, ...parts].map((name) => name.text)
+}
+
+/** The names that are taken from an end that no script fits. */
+const sought = new Set()
 /** The modules that somebody has whole, whom the compiler does not follow: each of their exports may be used. */
 const handed = () => {
   const out = new Set()
@@ -845,6 +962,12 @@ const handed = () => {
     const symbols = checker.getSymbolAtLocation(sources)
     for (const [at, source] of sources.entries()) {
       const module = symbols[at]
+      if (!module && isUnknown(source.text)) {
+        for (const one of settingsFor(file)) if (one && settingsOf(one).lacks) broken.add(one)
+        const all = maybe(source.text)
+        for (const one of all) out.add(one)
+        if (!all.length) for (const name of takenBy(source, names)) sought.add(name)
+      }
       for (const one of module?.declarations ?? []) loaded.add(one.path.toLowerCase())
       if (module && ast.isCallExpression(source.parent) && !isTakenApart(source.parent)) modules.push(module)
     }
@@ -882,7 +1005,7 @@ const unused = () => {
       if (!symbol?.declarations?.length) continue
       const at = symbol.declarations.map((one) => one.resolve?.()).find((one) => one && ast.getNameOfDeclaration(one) === name)
       if (at) {
-        if (isAsked && isTop(at)) declared.push({ file, tree, name, symbol })
+        if (isAsked && isTop(at)) declared.push({ file, tree, name, symbol, module: modules[nth] })
         continue
       }
       if (isPassed(name)) continue
@@ -894,10 +1017,12 @@ const unused = () => {
     }
   }
   const told = new Set()
-  for (const { file, tree, name, symbol } of declared) {
+  const isGiven = (symbol, module) => (checker.getExportsOfModule(module) ?? []).some((one) => (one.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(one) : one)?.id === symbol.id)
+  for (const { file, tree, name, symbol, module } of declared) {
     // Each form of a function declares the same name.
     if (told.has(symbol.id) || symbol.declarations.some((one) => used.has(key(one)))) continue
     told.add(symbol.id)
+    if (sought.has(name.text) && isGiven(symbol, module)) continue
     finds.push({ file, line: line(tree, name), lint: 'unused-code', of: [name.text], says: `nobody uses \`${name.text}\`` })
   }
 }
@@ -940,11 +1065,11 @@ const isFunction = (node) => node && (ast.isArrowFunction(node) || node.kind ===
 /** Whether `node` is a part of a type that holds a function, which is called as a method is. */
 const isCalled = (node) => (node.kind === SyntaxKind.PropertyDeclaration || node.kind === SyntaxKind.PropertySignature) && (isFunction(node.initializer) || node.type?.kind === SyntaxKind.FunctionType)
 const ends = (node) => (TYPES.has(node.kind) ? '#' : FUNCTIONS.has(node.kind) || isCalled(node) ? '().' : VALUES.has(node.kind) ? '.' : undefined)
-const paths = new Map()
+const scipPaths = new Map()
 /** The name of what `node` declares, as SCIP writes it; none for what stands inside a function. */
 const pathOf = (node) => {
-  if (!paths.has(node)) paths.set(node, madeOf(node))
-  return paths.get(node)
+  if (!scipPaths.has(node)) scipPaths.set(node, madeOf(node))
+  return scipPaths.get(node)
 }
 const madeOf = (node) => {
   if (ast.isSourceFile(node)) return moduleOf(node.fileName)
@@ -1015,6 +1140,6 @@ for (const one of written) {
 }
 requests()
 unused()
-const told = { ...calls(), finds, unread }
+const told = { ...calls(), finds, unread, broken: [...broken].sort() }
 api.close()
 writeFileSync(facts, JSON.stringify(told))
