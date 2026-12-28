@@ -776,7 +776,7 @@ fn a_main_branch_that_the_copy_let_go_is_fetched_again() {
     assert_eq!(told.newest(20, 25), second);
 }
 
-/// GitHub tells of no push to it. Break: read the copy because no event told of one.
+/// GitHub tells of no push to it. Break: take the events of other repositories for its own.
 #[test]
 fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
     let desk = Desk::new();

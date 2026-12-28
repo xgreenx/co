@@ -812,11 +812,8 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     /// The newest commit of the branch `main` of `repo` in its copy, where no push moved the branch since it was fetched; none
-    /// where it is to be fetched, as where the copy let it go. Nobody tells of a push to a repository on this computer.
+    /// where it is to be fetched, as where the copy let it go.
     fn stood(&self, repo: &Repo, main: &str) -> Option<Sha> {
-        if self.here.place(repo).is_some() {
-            return None;
-        }
         let last = self.fetched.get(repo).filter(|last| last.main == main)?;
         self.carry
             .stands(repo, main, last.asked)
