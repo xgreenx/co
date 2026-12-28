@@ -253,11 +253,30 @@ ln -s ../build/company.toml /path/to/company/bin/co-current.toml
 ```
 A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
 
+**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to 0.11.0`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
+
+A company that `co init` of 0.11.0 or an earlier one made does the first step by hand, since that program ends there with an error of git's. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest, move it over `bin/co-current`, and run `bin/co-current settings lay` and `bin/co-current settings lay --hooks`.
+
+**A version of the company's choice:** to have every change of the version reviewed like code, name it in `build/co/Cargo.toml`. `co update` then installs that one alone, once GitHub, by the login of `gh`, says that the checks of its commit passed. The commit and the SHA-256 stand on the release's page.
+```toml
+[package]
+name = "company"
+version = "0.1.0"
+
+[package.metadata.co]
+version = "0.11.0"
+commit = "<the release's commit, 40 characters>"
+sha256.aarch64-apple-darwin = "<its SHA-256>"
+
+[dependencies]
+co-cli = { git = "https://github.com/xgreenx/co", rev = "<the same commit>" }
+```
+
 `co settings check` lists all that is wrong in the settings, the hooks of `.claude/settings.json`, the briefs and the short texts, and asks each line of `build/expected.toml`: there you write what your own settings must answer, with a word on each kind of line in the sample's. It ends with 3 where something is wrong.
 
 `co settings` names the first setting that is wrong. With all of them right it prints the files whose change the daemon takes as it runs once `co update` asks, and those that need its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
+The sample's `.gitignore` keeps the programs, their link, the prompts' exports and the tasks out of git.
 
 ### Role prompts
 

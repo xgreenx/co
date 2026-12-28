@@ -29,6 +29,7 @@ use co_sys::{
 use super::{
     BUILD,
     CURRENT,
+    Origin,
     OwnToolchain,
     Sources,
     Step,
@@ -36,7 +37,10 @@ use super::{
     Tree,
     Update,
     WORKSPACE,
-    fetch::Origins,
+    fetch::{
+        FetchError,
+        Origins,
+    },
     pin::{
         FOLDER,
         Pin,
@@ -54,19 +58,28 @@ impl Update<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<(), Stop> {
+        let refused = |step: Step, e: &FetchError| {
+            let reason = format!("{e}; {CURRENT} still serves");
+            Stop::new(Some(&sources.tree), step, reason)
+        };
+        if let Origin::Own(own) = &sources.origin {
+            let bin = self.checkout.join("bin");
+            let shown =
+                own.lay(&bin, &self.origins(), staged)
+                    .map_err(|e| match e.step() {
+                        // What the managers read of the others names the pin.
+                        Step::Record => refused(Step::Record, &e),
+                        _ => refused(Step::Other, &e),
+                    })?;
+            writeln!(out, "co update: {shown}").ok();
+            return Ok(());
+        }
         let laid = sources
-            .pin
-            .as_ref()
+            .pin()
             .and_then(|pin| pin.lay(&self.origins(), staged));
         if let Some(laid) = laid {
-            laid.map_err(|e| {
-                Stop::new(
-                    Some(&sources.tree),
-                    e.step(),
-                    format!("{e}; {CURRENT} still serves"),
-                )
-            })?;
-            let whose = match sources.pin.as_ref().is_some_and(Pin::is_ours) {
+            laid.map_err(|e| refused(e.step(), &e))?;
+            let whose = match sources.pin().is_some_and(Pin::is_ours) {
                 true => "took the program this machine built",
                 false => "fetched the program GitHub built",
             };
@@ -113,12 +126,12 @@ impl Update<'_> {
     fn build(&self, sources: &Sources, err: &mut dyn Write) -> Result<PathBuf, Stop> {
         let tree = &sources.tree;
         let rust = self.checkout.join(WORKSPACE);
-        let target = match sources.pin {
+        let target = match sources.pin() {
             Some(_) => self.builds.join("target"),
             None => rust.join("target"),
         };
         // Of two commits of one repository cargo takes the crates its target folder already holds for both.
-        if sources.pin.is_some()
+        if sources.pin().is_some()
             && let Err(e) = fs::remove_dir_all(&target).if_there()
         {
             let why = format!(
@@ -149,7 +162,7 @@ impl Update<'_> {
         ] {
             env.0.insert(OsString::from(name), value);
         }
-        let (argv, folder, what) = match &sources.pin {
+        let (argv, folder, what) = match sources.pin() {
             Some(pin) => (
                 Update::install(pin),
                 self.checkout.join(FOLDER),
@@ -168,7 +181,7 @@ impl Update<'_> {
                 failed(format!("cargo does not run ({e}); {CURRENT} still serves"))
             })?;
         err.write_all(&done.stderr).ok();
-        let built = match sources.pin {
+        let built = match sources.pin() {
             Some(_) => Some(self.installed().join("bin").join("co")),
             None => Update::compiled(&done.stdout),
         };
