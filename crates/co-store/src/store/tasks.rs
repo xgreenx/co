@@ -5,10 +5,14 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
     },
     fs,
     io::ErrorKind,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -31,6 +35,7 @@ use co_sys::Used;
 use super::{
     CURRENT,
     HEADS,
+    Kept,
     ROTATE_AT,
     ReadStore,
     Store,
@@ -44,12 +49,22 @@ use crate::{
         Closed,
         Index,
     },
+    log::LogRow as _,
+    order::{
+        Change,
+        OrderError,
+        Orders,
+    },
     plan::Plan,
     roster::{
         FOLDER,
         Roster,
         RosterError,
         Session,
+    },
+    steps::{
+        RowSteps,
+        StepsError,
     },
     task::{
         Carries,
@@ -152,23 +167,28 @@ impl Tasks for ReadStore {
         kept.map_or_else(|| self.load(task_id).map(Arc::new), Ok)
     }
 
-    /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
-    /// at once read it once.
+    /// The plan as the store keeps it, read again once its file changed.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
-        let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
-        let mut kept = self.read_plans.lock().whole();
-        self.see(&format!("{task_id}/{}", TaskFile::Plan))?;
-        // Looked at before the read: a write between the two makes the next ask read again.
-        let stamp =
-            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, plan)) = kept.get(task_id)
-            && *at == stamp
-        {
-            return Ok(Arc::clone(plan));
-        }
-        let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
-        kept.insert(task_id.to_owned(), (stamp, Arc::clone(&plan)));
-        Ok(plan)
+        let path = format!("{task_id}/{}", TaskFile::Plan);
+        self.unchanged(&self.read_plans, task_id, &path, || {
+            Ok(Plan::from(self.text_at(&path)?.as_str()))
+        })
+    }
+
+    /// The steps as the store keeps them, read again once their file changed.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        let path = format!("{task_id}/{}", TaskFile::Steps);
+        self.unchanged(&self.read_steps, task_id, &path, || {
+            RowSteps::read(self, task_id)
+        })
+    }
+
+    /// The orders as the store keeps them, read again once their log changed.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        let path = Change::path();
+        self.unchanged(&self.read_orders, Change::FOLDER, &path, || {
+            Orders::read(self)
+        })
     }
 
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
@@ -236,6 +256,14 @@ impl Tasks for Store {
         self.reading().plan(task_id)
     }
 
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        self.reading().steps(task_id)
+    }
+
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        self.reading().orders()
+    }
+
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
         self.reading().listed(path)
     }
@@ -267,12 +295,27 @@ impl Tasks for Write<'_> {
 
     /// The plan as the store keeps it; read through this write where it changed it.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
-        let path = format!("{task_id}/{}", TaskFile::Plan);
-        match self.changed_paths().any(|changed| changed == path) {
+        match self.changes(&format!("{task_id}/{}", TaskFile::Plan)) {
             true => Ok(Arc::new(Plan::from(
                 self.text(task_id, TaskFile::Plan)?.as_str(),
             ))),
             false => self.store.plan(task_id),
+        }
+    }
+
+    /// The steps as the store keeps them; read through this write where it changed them.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        match self.changes(&format!("{task_id}/{}", TaskFile::Steps)) {
+            true => RowSteps::read(self, task_id).map(Arc::new),
+            false => self.store.steps(task_id),
+        }
+    }
+
+    /// The orders as the store keeps them; read through this write where it changed them.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        match self.changes(&Change::path()) {
+            true => Orders::read(self).map(Arc::new),
+            false => self.store.orders(),
         }
     }
 
@@ -324,6 +367,31 @@ impl Tasks for Write<'_> {
 }
 
 impl ReadStore {
+    /// What `read` makes of the file at `path`, as `kept` holds it under `name`, and read again once that file changed. The
+    /// lock holds through the read, so two that ask at once read it once.
+    fn unchanged<T, E: From<StoreError>>(
+        &self,
+        kept: &Mutex<HashMap<String, Kept<T>>>,
+        name: &str,
+        path: &str,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Arc<T>, E> {
+        let mut kept = kept.lock().whole();
+        self.see(path)?;
+        // Looked at before the read: a write between the two makes the next ask read again.
+        let file = self.root.join(path);
+        let stamp = FileStamp::of(&file)
+            .map_err(|source| StoreError::Io { path: file, source })?;
+        if let Some((at, held)) = kept.get(name)
+            && *at == stamp
+        {
+            return Ok(Arc::clone(held));
+        }
+        let new = Arc::new(read()?);
+        kept.insert(name.to_owned(), (stamp, Arc::clone(&new)));
+        Ok(new)
+    }
+
     /// The index of every task as the store holds it now.
     pub fn index(&self) -> Result<Arc<Index>, StoreError> {
         let mut index = self.index.lock().whole();
@@ -573,6 +641,11 @@ impl Store {
 }
 
 impl Write<'_> {
+    /// Whether it changes the file at `path`.
+    fn changes(&self, path: &str) -> bool {
+        self.changed_paths().any(|changed| changed == path)
+    }
+
     /// Opens the task `created` under the next free id: its hand-written files from the build's templates, `$id`,
     /// `$title`, `$goal` and `$repos` filled in, and its creation as the first event.
     pub fn create(

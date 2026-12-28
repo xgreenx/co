@@ -64,6 +64,7 @@ use co_store::{
     },
     task::Tasks as _,
 };
+use co_sys::Used;
 use jiff::SignedDuration;
 
 use crate::fixture::{
@@ -380,6 +381,33 @@ fn a_row_that_somebody_else_hears_of_is_named_once_their_time_is_over() -> Outco
     assert_eq!(hears(&desk)?, None, "dev-row has time to take F");
     desk.go_to(desk.store().now() + SignedDuration::from_mins(4));
     assert_eq!(hears(&desk)?.as_deref(), Some("F"));
+    Ok(())
+}
+
+/// The end of a turn after which nothing changed reads no file of the tasks. Breaks: load the log of the piece's task; read
+/// the steps or the order of the rows at each ask.
+#[test]
+fn a_piece_is_named_again_without_a_read_of_the_tasks() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let beside = Beside::default();
+    let named = || -> Outcome<(bool, u64)> {
+        let roster = desk.store().reading().roster()?;
+        let member = roster.by_session("local_dev-row").ok_or("no member")?;
+        let looking = Looking {
+            member,
+            ask: Ended,
+            moves: &beside.moves,
+            on_the_way: &beside.on_the_way,
+            now: desk.store().now(),
+        };
+        let co = desk.co("dev-row");
+        let before = Used::so_far().files;
+        let piece = co.next_piece(&looking)?;
+        Ok((piece.is_some(), Used::so_far().files - before))
+    };
+    named()?;
+    assert_eq!(named()?, (true, 0));
     Ok(())
 }
 

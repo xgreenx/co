@@ -332,7 +332,8 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&self.store.load(&free.task)?);
+        let task = self.store.shared(&free.task)?;
+        let decided = self.decided_for_all(&task);
         let rest = board.at_rest(member);
         Ok(Some(NextPiece {
             free,

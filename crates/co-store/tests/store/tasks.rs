@@ -34,6 +34,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::FakeGitHub,
+    orders::Orders as _,
     store::GitStore,
     tasks::{
         AT,
@@ -56,6 +57,10 @@ use co_github::{
     Tips,
 };
 use co_store::{
+    steps::{
+        StepRow,
+        StepsError,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -1238,6 +1243,53 @@ fn a_write_lists_and_reads_the_text_it_added() {
         seen.expect("the write"),
         ((false, String::new()), (true, "{}\n".to_owned()))
     );
+}
+
+/// The steps and the orders are read once for each change of their files, and a write that changes them reads its own.
+///
+/// Breaks: read them at each ask; keep them past a change; or give a write what stood before it.
+#[test]
+fn steps_and_orders_are_read_once_for_each_change() {
+    let folder = TaskFolder::open();
+    let task = folder.create("Page", &session("local_manager")).id;
+    let store = folder.store();
+    let at = AT.parse().expect("a moment");
+    let written = |row: &str| {
+        let list = Vec::from(["draw it".parse().expect("a step")]);
+        StepRow::written(at, "local_a", row, list.try_into().expect("steps"))
+    };
+    let add = |row: &str| {
+        let line = [written(row)];
+        store
+            .write(|write| write.add_task_rows(&task, &line, "steps"))
+            .expect("a write");
+    };
+    let read = || {
+        let before = Used::so_far().files;
+        let steps = store.steps(&task).expect("the steps");
+        let orders = store.orders().expect("the orders");
+        (steps, orders, Used::so_far().files - before)
+    };
+    add("Menu");
+    store.order_rows(&task, &["Menu"]);
+    let (steps, orders, _) = read();
+    let (again, ordered, files) = read();
+    assert_eq!(files, 0);
+    assert!(Arc::ptr_eq(&steps, &again) && Arc::ptr_eq(&orders, &ordered));
+
+    add("Till");
+    store.order_rows(&task, &["Till", "Menu"]);
+    let (steps, orders, files) = read();
+    assert_eq!(files, 2);
+    assert!(steps.of_row("Till").is_some());
+    assert_ne!(format!("{orders:?}"), format!("{ordered:?}"));
+
+    let line = [written("Door")];
+    let seen = store.write(|write| {
+        write.add_task_rows(&task, &line, "steps")?;
+        Ok::<_, StepsError>(write.steps(&task)?.of_row("Door").is_some())
+    });
+    assert!(seen.expect("a write"), "a write reads the steps it added");
 }
 
 /// A write takes each task and plan as the store keeps it, but for those that it changes itself.

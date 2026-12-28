@@ -885,6 +885,26 @@ fn a_row_s_time_is_the_same_a_minute_later() {
     );
 }
 
+/// A board of what members work on next tells of each row what the page does, but for its time. Break: count the time there
+/// too; leave out the steps.
+#[test]
+fn a_board_hears_everything_of_a_row_but_its_time() {
+    let epic = Epic::open();
+    epic.timed(
+        "| task | owner | points | state |\n|---|---|---|---|\n\
+         | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n",
+    );
+    epic.takes("Oven");
+    let reads = epic.reads(github());
+    let mut shown = reads.serve(Ask::default()).expect("the store reads");
+    let timed = |stages: &Stages| stages.rows.values().any(|row| row.time.is_some());
+    assert!(timed(&shown), "{shown:#?}");
+    for row in shown.rows.values_mut() {
+        row.time = None;
+    }
+    assert_eq!(reads.untimed().expect("the store reads"), shown);
+}
+
 /// A row taken again after its last merge uses none of its time while nothing new is open, and tells how long ago it
 /// merged; a request opened after that take starts its time. Breaks: count the wait for a version as used; or let the old
 /// merge end the time of the new request.
