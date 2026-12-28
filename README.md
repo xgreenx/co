@@ -161,6 +161,13 @@ A company is a folder below your home: a git repository of its own, with its set
 
 `co init` makes a manager, a developer and a reviewer of [`sample`](sample), with a text for each. It fills in your name and address as git knows them, puts the program into `bin`, commits, and opens the first task, `T-0001`. The first session that opens another task manages both.
 
+**A member is any program** that you start in a terminal of its own, in the company's folder:
+```sh
+bin/co start developer -- /bin/zsh
+bin/co start reviewer -- /bin/zsh
+```
+Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-2` gives another. What the program runs of `co`, it runs as that member: `bin/co staff card` prints its role, `bin/co msg wait` and `bin/co msg inbox` its messages. The daemon knows it by its process. A member starts no other member. Without `[lock]` in `shell.toml` that holds among members you trust: a program that leaves its session behind looks like one that you started. A Claude Code session becomes a member by [its hooks](#claude-codes-hooks) instead.
+
 A change goes the same way in the company and in each project: `co change open T-0001 --body-file <what it changes and why>` on its branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
 
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.

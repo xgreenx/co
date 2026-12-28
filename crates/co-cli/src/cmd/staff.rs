@@ -100,6 +100,7 @@ use co_store::{
     },
     roster::{
         Began,
+        CLAUDE,
         Change,
         Directory,
         Except,
@@ -510,7 +511,7 @@ impl Company<'_> {
 }
 
 /// The staff log's kind of a hire's line, of a fire's and of a persona's.
-const HIRE: &str = "hire";
+pub(crate) const HIRE: &str = "hire";
 const FIRE: &str = "fire";
 const PERSONA: &str = "persona";
 /// Who may change the staff log on the owner's words, and what a refusal says belongs to them.
@@ -699,6 +700,7 @@ impl HireArgs {
             session,
             name,
             role,
+            harness: CLAUDE,
         };
         if let Some(holder) = directory.loses(&hire) {
             return Err(Refusal::new(format!(

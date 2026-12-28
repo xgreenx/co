@@ -9,6 +9,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     ChangeId,
     ChangeName,
     ChangeOpened,
@@ -101,7 +102,13 @@ pub struct EndedRun {
 /// What a merge asks beside the store and git.
 pub trait AsksBeforeMerge {
     /// The newest run of a command that holds `words`, over exactly the files of `tree`, among those that passed or failed.
-    fn last_run(&self, tree: &str, words: &str) -> Result<Option<EndedRun>, Refusal>;
+    /// None on these files is older than `since`.
+    fn last_run(
+        &self,
+        tree: &str,
+        words: &str,
+        since: At,
+    ) -> Result<Option<EndedRun>, Refusal>;
 
     /// What the check of the company's settings finds once `change` of the company's own repository is in at `head`.
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal>;
@@ -253,6 +260,10 @@ impl Company<'_> {
             .into());
         }
         let tree = clone.tree(opened.head.as_str()).map_err(Refusal::from)?;
+        // The files hold those of the commit that the change began at.
+        let since = clone
+            .committed(opened.base.as_str())
+            .map_err(Refusal::from)?;
         let mut runs = Vec::new();
         for words in table.unnamed_runs(&place.repo, &paths, "") {
             let again = format!(
@@ -260,7 +271,7 @@ impl Company<'_> {
                 task.id,
                 opened.head.short_sha()
             );
-            match local.asks.last_run(&tree, &words)? {
+            match local.asks.last_run(&tree, &words, since)? {
                 Some(EndedRun { id, passed: true }) => runs.push(id),
                 Some(EndedRun { id, passed: false }) => {
                     return Err(stays(format!(

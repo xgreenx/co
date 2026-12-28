@@ -9,6 +9,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     ChangeId,
     ChangeName,
     Env,
@@ -71,9 +72,14 @@ struct Asks<'l> {
 }
 
 impl AsksBeforeMerge for Asks<'_> {
-    fn last_run(&self, tree: &str, words: &str) -> Result<Option<EndedRun>, Refusal> {
+    fn last_run(
+        &self,
+        tree: &str,
+        words: &str,
+        since: At,
+    ) -> Result<Option<EndedRun>, Refusal> {
         let runs = Runs::home(&self.merges.home)?;
-        let last = runs.last_of(tree, words)?;
+        let last = runs.last_of(tree, words, since)?;
         Ok(last.map(|(id, passed)| EndedRun { id, passed }))
     }
 

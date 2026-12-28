@@ -17,6 +17,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Command,
     CommandRunner,
     Done,
@@ -40,6 +41,7 @@ use co_github::{
     Source,
 };
 use co_store::called::called;
+use jiff::Timestamp;
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -69,6 +71,14 @@ const PATHSPEC_SWITCHES: [&str; 4] = [
 /// Why the clone gives no answer.
 #[derive(Debug, Error)]
 pub enum ChangeError {
+    /// Git told no time of a commit.
+    #[error("git tells no time of {commit}: {source}")]
+    Time {
+        /// The commit as named.
+        commit: String,
+        /// Why it reads as none.
+        source: jiff::Error,
+    },
     /// The clone lacks a commit.
     #[error("{} has no commit {commit}: fetch it first", .clone.display())]
     Missing {
@@ -381,6 +391,20 @@ impl Checkout {
         Ok(String::from_utf8_lossy(&done.checked()?.stdout)
             .trim()
             .to_owned())
+    }
+
+    /// When `commit` was made.
+    pub(crate) fn committed(&self, commit: &str) -> Result<At, ChangeError> {
+        let env = Env::current().real().for_repo();
+        let args = ["log", "-1", "--format=%cI", "--end-of-options", commit];
+        let done = self.git(&args, env)?.checked()?;
+        let said = String::from_utf8_lossy(&done.stdout);
+        let made: Timestamp =
+            said.trim().parse().map_err(|source| ChangeError::Time {
+                commit: commit.to_owned(),
+                source,
+            })?;
+        Ok(At::from(made))
     }
 
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.

@@ -783,13 +783,15 @@ impl Runs {
     }
 
     /// The newest run over exactly the files of `tree` whose command holds `words`, among those that passed or failed: its
-    /// number, and whether it passed.
+    /// number, and whether it passed. None older than `since` is read.
     pub fn last_of(
         &self,
         tree: &str,
         words: &str,
+        since: At,
     ) -> Result<Option<(u64, bool)>, RunsError> {
-        Ok(self.newest()?.find_map(|run| {
+        let mut newest = self.newest()?.take_while(|run| run.added >= since);
+        Ok(newest.find_map(|run| {
             let passed = match run.end? {
                 End::Passed => true,
                 End::Failed(_) => false,
