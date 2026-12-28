@@ -987,7 +987,7 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
 
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
 /// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
-/// lists that open requests need, a stranger's among them.
+/// lists that open requests need, a stranger's among them; or fail for a record or a list that is damaged.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -1036,6 +1036,21 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     })?;
     let recorded = picked(&shelf)?.ok_or("no list")?;
     assert_eq!(recorded.since, *first.commit(), "it alone has a record");
+
+    let folder = state.path().join("indexes/a/shop");
+    let record = folder.join(format!("{}.ran-1.gz", first.commit()));
+    let whole = fs::read(&record)?;
+    for bytes in [&whole[..whole.len() / 2], &[]] {
+        fs::write(&record, bytes)?;
+        let without = picked(&shelf)?.ok_or("no list")?;
+        assert_eq!(without.since, base, "a damaged record is none");
+    }
+    let list = folder.join(format!("{base}.tests-2.gz"));
+    assert!(list.is_file(), "{}", list.display());
+    fs::write(&list, [])?;
+    assert_eq!(picked(&shelf)?, None);
+    let farther = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(farther.since, *first.commit(), "a damaged list is let go");
     Ok(())
 }
 

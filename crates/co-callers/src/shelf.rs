@@ -641,7 +641,8 @@ impl Shelf {
             if !bases.path_of_tests(&commit).is_file() {
                 continue;
             }
-            let record = bases.path_of_record(&commit).unpack(Record::read)?;
+            let record = bases.path_of_record(&commit).unpack(Record::read);
+            let record = bases.or_none(record)?;
             if let Some(record) = record.flatten()
                 && let Some(tests) = bases.tests(&commit)?
             {
@@ -802,7 +803,7 @@ impl Shelf {
 
     /// The tests of `commit`; none where they are not kept.
     fn tests(&self, commit: &Sha) -> Result<Option<Tests>, ShelfError> {
-        self.path_of_tests(commit).unpack(Tests::read)
+        self.or_none(self.path_of_tests(commit).unpack(Tests::read))
     }
 
     /// Keeps `record`, what the tests of a commit of main ran.
