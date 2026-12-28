@@ -1855,6 +1855,28 @@ fn a_stranger_s_finds_are_kept_up_to_a_number() {
     assert!(case.stops(&linted).is_some(), "its merge waits");
 }
 
+/// Breaks: keep a line for each package that a stranger's text calls; or say nothing of those left out.
+#[test]
+fn a_stranger_s_packages_are_named_up_to_a_number() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.opened_outside();
+    let packages = "a b c d e f g h i j k l m n o p q r s t u v w x y".split(' ');
+    let calls = packages.map(|says| Found {
+        lint: NOT_KNOWN,
+        says,
+        ..NEXT
+    });
+    case.built(&head, &Vec::from_iter(calls));
+    case.pass(&head);
+    let by_hand = case.says(&head).by_hand;
+    let named = by_hand.iter().filter(|line| line.contains("a loop calls"));
+    assert_eq!(named.count(), 20);
+    let more = "5 more lines like these are not shown".to_owned();
+    assert!(by_hand.contains(&more), "{by_hand:?}");
+}
+
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of
 /// it; or cut the path of what a build finds before anybody sees that it changed.
 #[test]
