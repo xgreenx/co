@@ -464,6 +464,7 @@ impl StartCommand {
             own: ctx.company.members_dir()?.join("cargo"),
         };
         let cargo_home = sessions.laid()?;
+        Self::aside(cargo_home);
         let Env(mut env) = Env::current().without_builds().without_toolchain();
         // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
         // copy from CARGO, which cargo sets for it.
@@ -504,9 +505,6 @@ impl StartCommand {
 
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
     fn now(program: Program, words: &[String]) -> ExitCode {
-        if program == Program::Cargo {
-            StartCommand::aside();
-        }
         let (first, before) = program.start();
         process::Command::new(first)
             .args(program.installed_only())
@@ -515,18 +513,11 @@ impl StartCommand {
             .here_and_now(program.name())
     }
 
-    /// Moves aside each package that cargo left half unpacked, so that cargo unpacks it anew where a file in it holds a
-    /// name the lock closes. It says where each went, and why it moved none; cargo starts either way.
-    fn aside() {
-        let Env(env) = Env::current();
-        let Some(home) = env.get(OsStr::new("HOME")) else {
-            return;
-        };
-        let cargo_home = env
-            .get(OsStr::new("CARGO_HOME"))
-            .map(|named| named.as_os_str());
+    /// Moves aside each package that cargo left half unpacked in `cargo_home`, so that cargo unpacks it anew where a file
+    /// in it holds a name the lock closes. It says where each went, and why it moved none; cargo starts either way.
+    fn aside(cargo_home: &Path) {
         // Standard error may be closed; cargo still starts.
-        match PackageCache::of(cargo_home, Path::new(home)).aside() {
+        match PackageCache::at(cargo_home).aside() {
             Ok(moved) => {
                 for to in moved {
                     writeln!(
