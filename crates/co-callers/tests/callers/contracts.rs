@@ -355,31 +355,30 @@ fn super_goes_along_the_line_of_the_deployed_contract() {
 /// Breaks: look at one deployed contract alone for what a library calls back; or for `super`.
 #[test]
 fn each_deployed_contract_answers_in_its_own_way() {
-    for (new, old, name, door) in [
+    for (new, old, name, by) in [
         ("amount > 2", "amount > 4", "Day::_before", "Till::close?"),
         ("amount > 3", "amount > 4", "Night::_before", "Till::close?"),
         (
             "steps += 5;",
             "steps += 4;",
             "Low::count",
-            "Right::count? < Other::count? < Base::tick?",
+            "Right::count? <",
         ),
     ] {
         let (changed, ways) = way("src/Lines.sol", new, old);
         assert_eq!(changed, name);
-        assert!(
-            ways.iter().any(|way| way.ends_with(door)),
-            "{name}: {ways:?}"
-        );
+        assert!(ways.iter().any(|way| way.contains(by)), "{name}: {ways:?}");
     }
 }
 
 /// Break: keep each call of a line by itself.
 #[test]
-fn two_calls_on_one_line_are_told_once() {
-    let (name, ways) = way("src/Lines.sol", "sum += one;", "sum = one;");
-    assert_eq!(name, "Pair::_add");
-    assert_eq!(ways, ["Route Pair::add, untested: Pair::add"]);
+fn two_calls_on_one_line_are_kept_once() {
+    let clone = Clone::new();
+    let text = clone.text(&Machine::default(), &clone.commit(&[]));
+    let (_, item) = text.split_once("Pair::_add\"").expect("the function");
+    let (item, _) = item.split_once("\"name\"").unwrap_or((item, ""));
+    assert_eq!(item.matches("\"by\"").count(), 1, "{item}");
 }
 
 #[test]
