@@ -114,7 +114,7 @@ fn a_row_of_an_unknown_state_is_given_to_nobody_and_its_forms_are_named() -> Out
         .file("plan.md")
         .replace("secrets.tf | open", "secrets.tf | parked");
     fs::write(desk.path("plan.md"), parked)?;
-    let why = desk.co("dev-9").take(desk.id(), "A").refused()?;
+    let why = desk.co("dev-9").take(desk.id(), "A").refused();
     let forms =
         "the state `parked` is none of `open`, `held (<why>)`, `done` and `dropped`";
     assert!(why.contains(forms), "{why}");

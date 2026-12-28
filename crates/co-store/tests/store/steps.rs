@@ -31,7 +31,6 @@ use co_store::{
         GivenSteps,
         RowSteps,
         StepRow,
-        StepText,
         Steps,
         StepsError,
     },
