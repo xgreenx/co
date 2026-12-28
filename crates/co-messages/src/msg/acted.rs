@@ -1,15 +1,17 @@
-//! An ask that its reader's own writes take: once each request and row it names has one, the ask leaves the reader's
+//! An ask that its reader's own writes take: once each change and row it names has one, the ask leaves the reader's
 //! queue as by `co msg taken`, and its sender reads which writes took it.
 
 use std::{
     collections::BTreeSet,
     fmt,
+    str::FromStr,
     sync::LazyLock,
 };
 
 use co_core::{
     At,
     Body,
+    ChangeName,
     Event,
     PullRequestRef,
     WATCHER,
@@ -47,21 +49,33 @@ use crate::{
 /// A row across all tasks, `T-0001/Menu`, that stands in no path before it.
 static ROW: LazyLock<Regex> = pattern!(r"(?:^|[^\w/.-])(T-\d{4,}/[A-Za-z0-9][\w-]*)");
 
+/// A change by its number, `C-0001`, that stands in no path before it.
+static NUMBER: LazyLock<Regex> = pattern!(r"(?:^|[^\w/.-])(C-\d{4,}[\w-]*)");
+
 /// What an ask names that a member writes on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Named {
-    /// A pull request, by its link.
-    Request(PullRequestRef),
+    /// A change, by its number or by the link of its pull request.
+    Request(ChangeName),
     /// A plan row, by its task and its id.
     Row(Subtask),
 }
 
 impl Named {
-    /// Each request and row `text` names. A file in a task's folder, `T-0001/plan.md`, is no row.
+    /// Each change and row `text` names. A file in a task's folder, `T-0001/plan.md`, is no row.
     pub fn in_text(text: &str) -> BTreeSet<Named> {
-        let requests = PullRequestRef::linked(text).map(Named::Request);
-        let rows = ROW.captures_iter(text).filter_map(|found| {
+        let linked = PullRequestRef::linked(text).map(ChangeName::PullRequest);
+        let numbered = Named::words(&NUMBER, text).map(ChangeName::Number);
+        let changes = linked.chain(numbered).map(Named::Request);
+        changes
+            .chain(Named::words(&ROW, text).map(Named::Row))
+            .collect()
+    }
+
+    /// What `pattern` finds in `text` that reads as a `T` and begins no path.
+    fn words<T: FromStr>(pattern: &Regex, text: &str) -> impl Iterator<Item = T> {
+        pattern.captures_iter(text).filter_map(|found| {
             let found = found.get(1)?;
             let mut after = text[found.end()..].chars();
             let in_path = match after.next() {
@@ -69,17 +83,31 @@ impl Named {
                 Some('.') => after.next().is_some_and(char::is_alphanumeric),
                 _ => false,
             };
-            let row = found.as_str().parse().ok()?;
-            (!in_path).then_some(Named::Row(row))
-        });
-        requests.chain(rows).collect()
+            (!in_path).then(|| found.as_str().parse().ok())?
+        })
+    }
+
+    /// `name` of a change of `task`, and each other name that it has there.
+    fn of_change(task: &Task, name: &ChangeName) -> Vec<Named> {
+        let number = match name {
+            ChangeName::Number(number) => Some(*number),
+            ChangeName::PullRequest(pr) => task.shown.get(pr).copied(),
+        };
+        let shows = task.shown.iter().filter(|(_, of)| Some(**of) == number);
+        let links = shows.map(|(pr, _)| ChangeName::from(pr.clone()));
+        let names: BTreeSet<ChangeName> = [name.clone()]
+            .into_iter()
+            .chain(number.map(ChangeName::Number))
+            .chain(links)
+            .collect();
+        names.into_iter().map(Named::Request).collect()
     }
 }
 
 impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Named::Request(pr) => pr.fmt(f),
+            Named::Request(change) => change.fmt(f),
             Named::Row(row) => row.fmt(f),
         }
     }
@@ -211,36 +239,36 @@ impl Done {
             let row = Row::id_of(row).to_owned();
             Some(Named::Row(Subtask { task, row }))
         };
-        let request = |pr: Option<&PullRequestRef>| pr.cloned().map(Named::Request);
+        let change = |name: &ChangeName| Named::of_change(task, name);
         let mut author = None;
-        let (deed, on): (Deed, Vec<Option<Named>>) = match &event.body {
+        let (deed, on): (Deed, Vec<Named>) = match &event.body {
             Body::Verdict(verdict) => {
-                let pr = verdict.subject.pull_request();
-                author = pr
-                    .and_then(|pr| task.prs.get(pr))
-                    .map(|author| task.member_id(author).to_owned());
-                (Deed::Verdict, vec![request(pr)])
+                let Some(name) = verdict.subject.change() else {
+                    return Vec::new();
+                };
+                let by = task.prs.get(&name);
+                author = by.map(|author| task.member_id(author).to_owned());
+                (Deed::Verdict, change(&name))
             }
-            Body::PrLinked(linked) => {
-                (Deed::Link, vec![request(linked.url.pull_request())])
-            }
+            Body::PrLinked(linked) => (Deed::Link, change(&linked.url)),
             Body::PrRow(linked) => {
                 let rows = [&linked.row].into_iter().chain(&linked.beside);
-                let mut on = vec![request(linked.url.pull_request())];
-                on.extend(rows.map(|name| row(name)));
+                let mut on = change(&linked.url);
+                on.extend(rows.filter_map(|name| row(name)));
                 (Deed::Link, on)
             }
             Body::PrJoined(joined) => {
-                let mut on = vec![request(joined.url.pull_request())];
-                on.extend(joined.rows.iter().map(|name| row(name)));
+                let mut on = change(&joined.url);
+                on.extend(joined.rows.iter().filter_map(|name| row(name)));
                 (Deed::Join, on)
             }
-            Body::Taken(taken) => (Deed::Take, vec![row(&taken.row)]),
-            Body::Finished(finished) => (Deed::End, vec![row(&finished.row)]),
+            Body::Taken(taken) => (Deed::Take, row(&taken.row).into_iter().collect()),
+            Body::Finished(finished) => {
+                (Deed::End, row(&finished.row).into_iter().collect())
+            }
             _ => return Vec::new(),
         };
         on.into_iter()
-            .flatten()
             .map(|on| Done {
                 member: task.member_id(&event.session).to_owned(),
                 at: event.at,

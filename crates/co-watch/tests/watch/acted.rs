@@ -5,6 +5,9 @@ use std::sync::Arc;
 use co_core::{
     At,
     Body,
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     CompanySession,
     Decision,
     Finished,
@@ -13,7 +16,10 @@ use co_core::{
     WATCHER,
 };
 use co_fixtures::tasks::{
+    HEAD,
+    REPO,
     URL,
+    commit_id,
     pull,
     session,
     subject,
@@ -296,6 +302,35 @@ fn an_ask_that_names_two_things_waits_for_both_and_says_which_is_left() {
     );
 }
 
+/// Breaks: keep the name alone that the store wrote; or take the ask of one change by a write on another.
+#[test]
+fn a_verdict_on_a_change_takes_an_ask_by_each_of_its_names() {
+    let mut asks = Asks::new();
+    let number: ChangeId = "C-0001".parse().unwrap();
+    let opened = ChangeOpened {
+        change: number,
+        repo: REPO.parse().unwrap(),
+        branch: "menu".to_owned(),
+        base: commit_id(HEAD),
+        head: commit_id(HEAD),
+    };
+    asks.writes(OTHER, opened);
+    asks.writes(
+        OTHER,
+        ChangeShown {
+            change: number,
+            url: pull(URL),
+        },
+    );
+    let linked = asks.asked(&format!("Look at {URL}."));
+    let numbered = asks.asked("Look at C-0001.");
+    let second = asks.asked("Look at C-0002.");
+    asks.at(LATER);
+    assert_eq!(asks.open(), [linked, numbered, second]);
+    asks.judges(READER, URL);
+    assert_eq!(asks.open(), [second]);
+}
+
 /// Breaks: drop `wants_words` from what waits for words; drop the watcher, whose duties take their own asks back.
 #[test]
 fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
@@ -357,4 +392,8 @@ fn a_file_of_a_task_is_no_row() {
         [""; 0]
     );
     assert_eq!(named(&format!("{URL}, {URL}#issuecomment-1")), [URL]);
+    assert_eq!(
+        named("C-0001, **C-0002.** and threads/C-0003.md, C-0004.md, C-0005-notes"),
+        ["C-0001", "C-0002"]
+    );
 }
