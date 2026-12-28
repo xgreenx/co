@@ -42,10 +42,6 @@ use crate::{
     github::{
         Result,
         actions::Landed,
-        copied::{
-            DIFF,
-            PATCHES,
-        },
         error::GitHubError,
         forks::Forks,
         gh::Gh,
@@ -55,13 +51,12 @@ use crate::{
             Run,
             Tool,
         },
-        pull_request::{
-            Compare,
-            MergeMethod,
-        },
+        pull_request::MergeMethod,
         stamp::Stamp,
     },
 };
+
+mod compared;
 
 /// Where git looks for grafts: no file can stand there. Of one that opens, an empty one too, git prints a hint each time.
 const NO_GRAFTS: &str = "/dev/null/grafts";
@@ -72,8 +67,6 @@ const NOT_SHALLOW: &str = "/dev/null/shallow";
 const DEADLINE: Duration = Duration::from_secs(300);
 /// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
 const LONGEST: u64 = 16 * 1024 * 1024;
-/// How many bytes of files a compare reads at most to tell their lines: whoever writes a change says how large they are.
-const COMPARED: u64 = 128 * 1024 * 1024;
 /// How many commits a list of them holds at most, as many as GitHub lists of a pull request: whoever pushes says how many
 /// there are.
 pub(crate) const MOST_COMMITS: usize = 250;
@@ -609,51 +602,6 @@ impl Mirror<'_> {
         }
     }
 
-    /// How many bytes the files hold that differ between `start` and `head`, on both sides.
-    fn weight(&self, start: &Sha, head: &Sha) -> Result<u64> {
-        let listed = self.git(&[
-            "diff-tree",
-            "-r",
-            "--raw",
-            "--no-renames",
-            "--no-abbrev",
-            start.as_str(),
-            head.as_str(),
-        ])?;
-        // `:<mode> <mode> <blob> <blob> <kind>\t<path>`; a side without the file has a blob of zeros, which is not there.
-        let blobs = listed
-            .lines()
-            .flat_map(|line| line.split(' ').skip(2).take(2));
-        let asks: String = blobs.flat_map(|blob| [blob, "\n"]).collect();
-        if asks.is_empty() {
-            return Ok(0);
-        }
-        self.sizes(&asks)
-    }
-
-    /// How many bytes the objects hold that `asks` names, a line each; one that is not there holds none.
-    fn sizes(&self, asks: &str) -> Result<u64> {
-        let printed = self.objects("--batch-check=%(objectsize)", asks)?;
-        let printed = String::from_utf8_lossy(&printed);
-        // What is not there has a line that is no number.
-        let sizes = printed.lines().filter_map(|size| size.parse::<u64>().ok());
-        Ok(sizes.fold(0, u64::saturating_add))
-    }
-
-    /// What `git cat-file` prints in the way `how` of the objects that `asks` names, a line each.
-    fn objects(&self, how: &str, asks: &str) -> Result<Vec<u8>> {
-        let done = self
-            .git
-            .process
-            .run(&self.command(&["cat-file", how]).input(asks.to_owned()))
-            .and_then(Done::checked);
-        done.map(|done| done.stdout)
-            .map_err(|source| GitHubError::Run {
-                command: format!("git cat-file {how}"),
-                source,
-            })
-    }
-
     /// Whether it holds each of `commits`.
     pub fn has(&self, commits: &[&Sha]) -> Result<bool> {
         if !self.whole()? {
@@ -721,37 +669,6 @@ impl Mirror<'_> {
         count
             .map(Some)
             .map_err(|_| self.odd(base, head, printed.trim()))
-    }
-
-    /// What `head` changes since it left `base`; none where it lacks one of them.
-    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
-        self.differ(base, head, true)
-    }
-
-    /// The same without the lines of any file: naming the files alone reads none of them.
-    pub fn listed(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
-        self.differ(base, head, false)
-    }
-
-    fn differ(&self, base: &Sha, head: &Sha, lines: bool) -> Result<Option<Compare>> {
-        if !self.whole()? {
-            return Ok(None);
-        }
-        let Some(start) = self.shared(base, head)? else {
-            return Ok(None);
-        };
-        let failed = |command: String| move |source| GitHubError::Run { command, source };
-        let odd = |answer: &str| self.odd(base, head, answer);
-        let patched = lines && self.weight(&start, head)? <= COMPARED;
-        let patches: &[&str] = if patched { &PATCHES } else { &[] };
-        let done =
-            self.ran(&[&DIFF[..], patches, &[start.as_str(), head.as_str()]].concat());
-        let done = done
-            .and_then(Done::checked)
-            .map_err(failed(format!("git diff-tree {start} {head}")))?;
-        let compare = Compare::printed(&start, &done.stdout, patched)
-            .ok_or_else(|| odd("git's diff does not read"))?;
-        Ok(Some(compare))
     }
 
     /// Lets go what it holds beside `wanted`.
