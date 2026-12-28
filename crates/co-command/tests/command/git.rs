@@ -206,6 +206,36 @@ fn the_first_variable_by_name_that_differs_is_named_with_its_fix() {
     );
 }
 
+/// Breaks: take the first of `--x` and `--no-x`; read an option by its whole name alone; or take the value of another one for
+/// it.
+#[test]
+fn the_last_of_an_option_and_its_no_counts() -> Result<(), Box<dyn Error>> {
+    let push = |line: &str| {
+        let words = format!("push {line} origin lights");
+        PushWords::of(&GitCall::of(words.split_whitespace().map(OsString::from)))
+            .ok_or("a push")
+    };
+    type Reads = fn(&PushWords) -> bool;
+    let options: [(&str, &str, Reads); 7] = [
+        ("--delete", "--no-delete", PushWords::deletes),
+        ("-d", "--no-del", PushWords::deletes),
+        ("--dry-run", "--no-dry-run", PushWords::is_dry),
+        ("-n", "--no-dry", PushWords::is_dry),
+        ("--all", "--no-branches", PushWords::is_of_every_branch),
+        ("--mirr", "--no-mirror", PushWords::is_of_every_branch),
+        ("-u", "--no-set-upstream", PushWords::sets_upstream),
+    ];
+    for (on, off, reads) in options {
+        assert!(reads(&push(on)?), "{on}");
+        assert!(reads(&push(&format!("{off} {on}"))?), "{off} {on}");
+        assert!(!reads(&push(&format!("{on} {off}"))?), "{on} {off}");
+        assert!(!reads(&push(&format!("-o {on}"))?), "-o {on}");
+    }
+    let unchecked = push("-o unchecked=red --no-push-option")?.unchecked;
+    assert_eq!(unchecked, None);
+    Ok(())
+}
+
 /// Breaks: read `-fu` as one option; take the value of an option for the remote; hand git the reason; or send the refspecs of
 /// before beside the new ones.
 #[test]
@@ -217,6 +247,9 @@ fn a_push_is_read_by_its_words_and_sent_again_by_commit() -> Result<(), Box<dyn 
         "push -fu origin lights",
         "push --force --set-upstream origin lights",
         "push --repo=origin -u -f -- origin lights",
+        "push --recurse-submodules check -u origin lights",
+        "push --recurse check --no-set-upstream --set-up origin lights",
+        "push --repo elsewhere --no-repo -u origin lights",
     ] {
         let words = push(line)?;
         assert_eq!(words.remote, Some("origin".into()), "{line}");
@@ -243,7 +276,7 @@ fn a_push_is_read_by_its_words_and_sent_again_by_commit() -> Result<(), Box<dyn 
     let line = "-C elsewhere -c a.b=c push --force -v origin +lights";
     let (id, there): (Sha, Sha) = ("a".repeat(40).parse()?, "b".repeat(40).parse()?);
     let sent = Sent {
-        forced: true,
+        over: Some("b".repeat(7)),
         from: "refs/heads/lights".to_owned(),
         to: "refs/heads/lights".to_owned(),
         commit: Some(id.clone()),

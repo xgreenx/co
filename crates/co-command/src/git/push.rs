@@ -27,10 +27,44 @@ use super::{
 };
 
 /// The options of `git push` that take the next word as their value.
-const VALUED: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
+const VALUED: [&str; 5] = [
+    "-o",
+    "--push-option",
+    "--receive-pack",
+    "--exec",
+    "--recurse-submodules",
+];
 
-/// The options of `git push` that send branches no word names.
-const EVERY_BRANCH: [&str; 3] = ["--all", "--branches", "--mirror"];
+/// The long options of `git push`: git takes any beginning that fits one alone for it.
+const LONG: [&str; 27] = [
+    "all",
+    "atomic",
+    "branches",
+    "delete",
+    "dry-run",
+    "exec",
+    "follow-tags",
+    "force",
+    "force-if-includes",
+    "force-with-lease",
+    "ipv4",
+    "ipv6",
+    "mirror",
+    "porcelain",
+    "progress",
+    "prune",
+    "push-option",
+    "quiet",
+    "receive-pack",
+    "recurse-submodules",
+    "repo",
+    "set-upstream",
+    "signed",
+    "tags",
+    "thin",
+    "verbose",
+    "verify",
+];
 
 /// The push option, taken out before git sees it, that sends a commit without its checks: `-o unchecked=<why>`.
 const UNCHECKED: &str = "unchecked=";
@@ -38,11 +72,31 @@ const UNCHECKED: &str = "unchecked=";
 /// How long git and the hook that searches the commits have to say what a push would send.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
+/// An option as git reads it, with the next word where that is its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Given {
+    word: OsString,
+    value: Option<OsString>,
+}
+
+impl Given {
+    fn words(&self) -> impl Iterator<Item = OsString> {
+        [&self.word].into_iter().chain(&self.value).cloned()
+    }
+
+    /// Whether it lets a push move a ref to a commit that does not hold the one there.
+    fn forces(&self) -> bool {
+        let text = self.word.to_string_lossy();
+        ["-f", "--force", "--no-force-with-lease", "--no-force"].contains(&&*text)
+            || text.starts_with("--force-with-lease")
+    }
+}
+
 /// What the words of `git push` say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PushWords {
-    /// Its options with their values, but `--repo` and the one that is not for git.
-    pub options: Vec<OsString>,
+    /// Its options but `--repo` and the one that is not for git.
+    pub options: Vec<Given>,
     /// The remote it names.
     pub remote: Option<OsString>,
     /// Its refspecs, as typed.
@@ -61,13 +115,18 @@ impl PushWords {
         let mut words = call.rest().iter().cloned();
         let (mut named, mut all_named, mut repo) = (Vec::new(), false, None);
         while let Some(word) = words.next() {
-            let text = word.to_string_lossy().into_owned();
-            if all_named || !text.starts_with('-') {
+            if all_named || !word.to_string_lossy().starts_with('-') {
                 named.push(word);
-            } else if text == "--" {
+                continue;
+            }
+            let word = PushWords::whole(word);
+            let text = word.to_string_lossy().into_owned();
+            if text == "--" {
                 all_named = true;
             } else if text == "--repo" {
                 repo = words.next();
+            } else if text == "--no-repo" {
+                repo = None;
             } else if let Some(given) = text.strip_prefix("--repo=") {
                 repo = Some(given.into());
             } else {
@@ -82,6 +141,27 @@ impl PushWords {
         push.remote = named.next().or(repo);
         push.refspecs = named.collect();
         Some(push)
+    }
+
+    /// `word` with the whole name of the long option that it begins.
+    fn whole(word: OsString) -> OsString {
+        let text = word.to_string_lossy();
+        let Some(given) = text.strip_prefix("--") else {
+            return word;
+        };
+        let (name, value) = given.split_at(given.find('=').unwrap_or(given.len()));
+        let (no, name) = match name.strip_prefix("no-") {
+            Some(name) => ("no-", name),
+            None => ("", name),
+        };
+        if LONG.contains(&name) {
+            return word;
+        }
+        let mut fits = LONG.iter().filter(|long| long.starts_with(name));
+        match (fits.next(), fits.next()) {
+            (Some(long), None) => format!("--{no}{long}{value}").into(),
+            _ => word,
+        }
     }
 
     /// The options that `word` holds: git takes `-fu` for `-f -u`, and what stands behind an `o` for that one's value.
@@ -122,33 +202,42 @@ impl PushWords {
         {
             Some(why) => self.unchecked = Some(why.trim().to_owned()),
             None => {
-                self.options.push(word);
-                self.options.extend(value);
+                // git forgets those that stand before it.
+                if text == "--no-push-option" {
+                    self.unchecked = None;
+                }
+                self.options.push(Given { word, value });
             }
         }
     }
 
-    /// Whether one of `options` stands among its own.
-    fn has(&self, options: &[&str]) -> bool {
-        let mut own = self.options.iter();
-        own.any(|word| options.iter().any(|option| word == *option))
+    /// Whether the option of these names is on: of `--x` and `--no-x` the last one counts, as git reads them.
+    fn has(&self, names: &[&str]) -> bool {
+        let last = self.options.iter().rev().find_map(|given| {
+            let text = given.word.to_string_lossy();
+            let is_off = || {
+                let name = text.strip_prefix("--no-")?;
+                names
+                    .iter()
+                    .any(|own| own.strip_prefix("--") == Some(name))
+                    .then_some(false)
+            };
+            match names.contains(&&*text) {
+                true => Some(true),
+                false => is_off(),
+            }
+        });
+        last.unwrap_or_default()
     }
 
     /// Whether it sends branches that no word names.
     pub fn is_of_every_branch(&self) -> bool {
-        self.has(&EVERY_BRANCH)
+        self.has(&["--all", "--branches"]) || self.has(&["--mirror"])
     }
 
     /// Whether it deletes what it names.
     pub fn deletes(&self) -> bool {
         self.has(&["-d", "--delete"])
-    }
-
-    /// Whether `word` lets a push move a ref to a commit that does not hold the one there.
-    fn forces(word: &OsString) -> bool {
-        let text = word.to_string_lossy();
-        ["-f", "--force", "--no-force-with-lease", "--no-force"].contains(&&*text)
-            || text.starts_with("--force-with-lease")
     }
 
     /// Whether git sends nothing for it.
@@ -165,7 +254,7 @@ impl PushWords {
     /// commit that the ref there must still hold. It has the other options of this one, and those that `call` gives git
     /// itself but for its folder.
     pub fn of_refs(&self, call: &GitCall, remote: &str, refs: &[Pinned<'_>]) -> GitCall {
-        let options = self.options.iter().filter(|word| !PushWords::forces(word));
+        let options = self.options.iter().filter(|given| !given.forces());
         let leases = refs.iter().filter_map(|pinned| {
             let there = pinned.replaces.as_ref()?;
             Some(format!("--force-with-lease={}:{there}", pinned.sent.to).into())
@@ -174,14 +263,18 @@ impl PushWords {
             .iter()
             .map(|pinned| pinned.sent.refspec(&pinned.from).into());
         let named = [OsString::from("--"), remote.into()];
-        let words = options.cloned().chain(leases).chain(named).chain(refspecs);
+        let words = options
+            .flat_map(Given::words)
+            .chain(leases)
+            .chain(named)
+            .chain(refspecs);
         call.elsewhere("push", words.collect())
     }
 
     /// The words that ask git what it would send, which `--no-quiet` has it print whatever the push says.
     fn asked(&self) -> impl Iterator<Item = OsString> {
         let asks = ["--dry-run", "--porcelain", "--no-quiet", "--"];
-        let options = self.options.iter().cloned();
+        let options = self.options.iter().flat_map(Given::words);
         let named = self.remote.iter().chain(&self.refspecs).cloned();
         options.chain(asks.map(OsString::from)).chain(named)
     }
@@ -193,7 +286,7 @@ impl PushWords {
         }
         let remote = self.remote.iter().cloned();
         let named = [OsString::from("--")].into_iter().chain(remote);
-        let words = self.options.iter().cloned().chain(named);
+        let words = self.options.iter().flat_map(Given::words).chain(named);
         call.with_rest(words.chain(self.refspecs.iter().cloned()).collect())
     }
 }
@@ -201,8 +294,8 @@ impl PushWords {
 /// A ref that a push would set, as `git push --porcelain` tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
-    /// Whether it moves the ref to a commit that does not hold the one there.
-    pub forced: bool,
+    /// The commit there, by the beginning of its id, where the ref moves to one that does not hold it.
+    pub over: Option<String>,
     /// What it sends: a ref, or a commit's id. Empty where it deletes.
     pub from: String,
     /// The ref there, whole.
@@ -226,10 +319,12 @@ impl Sent {
     /// The one that `line` tells of; none of a line that tells of nothing to send.
     fn of(line: &str) -> Option<Sent> {
         let (flag, rest) = line.split_once('\t')?;
-        let (refs, _) = rest.split_once('\t')?;
+        let (refs, summary) = rest.split_once('\t')?;
         let (from, to) = refs.rsplit_once(':')?;
         matches!(flag, " " | "+" | "*" | "-").then(|| Sent {
-            forced: flag == "+",
+            over: (flag == "+")
+                .then(|| summary.split_once("...").map(|(over, _)| over.to_owned()))
+                .flatten(),
             from: from.to_owned(),
             to: to.to_owned(),
             commit: None,

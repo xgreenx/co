@@ -339,6 +339,38 @@ fn a_push_that_is_to_be_quiet_is_checked_too() {
     }
 }
 
+/// Breaks: take the push under way out before the new one can start; or force over what the ref holds once the checks can
+/// start, whatever git compared.
+#[test]
+fn a_forced_push_over_another_commit_than_git_compared_leaves_the_one_under_way() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let older = clone.head();
+    pushes.goes(&["push", "-o", "unchecked=first", "origin", "lights"]);
+    pushes.commits("bulb");
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    clone.run(&["reset", "-q", "--hard", "main"]);
+    pushes.commits("other");
+    let hook = clone.join(".git/hooks/pre-push");
+    for changes in [format!("{LIGHTS} refs/heads/main"), format!("-d {LIGHTS}")] {
+        let there = pushes.there();
+        let script = format!(
+            "#!/bin/sh\ncat > /dev/null\nenv -u GIT_DIR git --git-dir='{}' update-ref {changes}\n",
+            there.display()
+        );
+        hook.script(&script).expect("a hook");
+        let said = pushes.refused(&["push", "--force", "origin", "lights"]);
+        assert!(said.contains("nothing was sent"), "{said}");
+        let state = pushes.runs().one(2).expect("the run").state;
+        assert!(state.open(), "{changes}: {state}");
+        there.run(&["update-ref", LIGHTS, &older]);
+    }
+    fs::write(goes_on, "1\n").expect("it fails");
+    pushes.over(2);
+}
+
 /// Break: have the branch that the clone stands on follow what another one is pushed to.
 #[test]
 fn the_branch_that_is_pushed_follows_and_no_other() {

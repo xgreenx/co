@@ -177,10 +177,9 @@ impl Pushing<'_, '_> {
                     "nothing was sent: `-o unchecked=\"<why>\"` says why it goes without its checks",
                 ));
             }
-            for old in queue.runs.pushing(&checking.target)? {
-                queue.replaced(&old, commit)?;
-            }
+            let under_way = queue.runs.pushing(&checking.target)?;
             queue.unchecked(&checking, &call, why)?;
+            queue.replaced(&under_way, commit)?;
             self.unchecked(why);
             return Ok(Next::Goes(call));
         }
@@ -198,7 +197,8 @@ impl Pushing<'_, '_> {
             self.unchecked(&why);
             return Ok(Next::Goes(call));
         }
-        for old in queue.runs.pushing(&checking.target)? {
+        let under_way = queue.runs.pushing(&checking.target)?;
+        for old in &under_way {
             let same = old.entry.what.commit.as_ref() == Some(commit)
                 && old.entry.target() == Some(&checking.target);
             if same {
@@ -210,7 +210,6 @@ impl Pushing<'_, '_> {
                 ));
                 return Ok(Next::Ends(ExitCode::from(QUEUED)));
             }
-            queue.replaced(&old, commit)?;
         }
         let remote = match &words.remote {
             Some(remote) => remote.to_string_lossy().into_owned(),
@@ -221,7 +220,10 @@ impl Pushing<'_, '_> {
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
         }
-        let id = queue.start(queue.sends(&checking, &push)?)?;
+        // Nothing refuses it from here on, so the one under way goes only for one that starts.
+        let sends = queue.sends(&checking, &push)?;
+        queue.replaced(&under_way, commit)?;
+        let id = queue.start(sends)?;
         self.says(&format!(
             "co: not pushed yet: run {id} checks {}. A message tells you when it is pushed, or what failed. Go on, and keep \
              the clone until then.\n",
@@ -237,9 +239,23 @@ impl Pushing<'_, '_> {
         remote: &str,
         sent: &'s [Sent],
     ) -> Result<Vec<Pinned<'s>>, Refusal> {
-        let forced = sent.iter().filter(|sent| sent.forced);
-        let forced: Vec<&str> = forced.map(|sent| sent.to.as_str()).collect();
-        let there = self.git.there(call, remote, &forced)?;
+        let forced = || {
+            sent.iter()
+                .filter_map(|sent| Some((sent.to.as_str(), sent.over.as_deref()?)))
+        };
+        let names: Vec<&str> = forced().map(|(name, _)| name).collect();
+        let there = self.git.there(call, remote, &names)?;
+        let moved = |(name, over): &(&str, &str)| {
+            !there
+                .get(name)
+                .is_some_and(|id| id.to_string().starts_with(over))
+        };
+        if let Some((name, over)) = forced().find(moved) {
+            return Err(Refusal::new(format!(
+                "nothing was sent: {name} held {over} when git compared the two, and holds another commit since. Fetch it, look \
+                 at what came, and push again"
+            )));
+        }
         let pinned = sent.iter().map(|sent| {
             let commit = sent.commit.as_ref().map(Sha::to_string);
             Pinned {
@@ -393,14 +409,19 @@ impl Queue<'_, '_> {
     }
 
     /// Takes the push `old` out with its checks: `commit` takes its place.
-    fn replaced(&self, old: &Seen, commit: &Sha) -> Result<(), Refusal> {
+    fn replaced(&self, under_way: &[Seen], commit: &Sha) -> Result<(), Refusal> {
+        if under_way.is_empty() {
+            return Ok(());
+        }
         let store = self.company.reader()?;
         let out = Out {
             by: self.company.caller(store)?,
             why: format!("{} is pushed in its place", commit.short_sha()),
             at: SystemClock.now().into(),
         };
-        self.runs.take_out_whole(old.entry.id, &out)?;
+        for old in under_way {
+            self.runs.take_out_whole(old.entry.id, &out)?;
+        }
         Ok(())
     }
 
