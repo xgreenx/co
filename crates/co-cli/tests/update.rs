@@ -24,6 +24,7 @@ use std::{
         BufReader,
         Write,
     },
+    mem,
     net::TcpListener,
     os::unix::{
         fs::{
@@ -54,6 +55,7 @@ use std::{
         },
         mpsc::{
             self,
+            Receiver,
             Sender,
         },
     },
@@ -66,7 +68,11 @@ use clap::{
     Parser,
     error::ErrorKind,
 };
-use co_callers::Compiler;
+use co_callers::{
+    Compiler,
+    FencedError,
+    MakeError,
+};
 use co_cli::{
     Cli,
     Company,
@@ -104,11 +110,18 @@ use co_cli::{
                 Faults,
                 Grown,
             },
+            fetch::Sum,
+            here::Built,
             live::{
                 Live,
                 Offer,
                 Offered,
                 Requests,
+            },
+            own::{
+                Builds,
+                Unbuilt,
+                Wanted,
             },
             proofs::Proofs,
             trial::{
@@ -142,6 +155,7 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
+    RunError,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -186,6 +200,7 @@ use co_github::{
     Landed,
     RunEvent,
     RunStatus,
+    WorkflowRun,
     crowd::Change,
 };
 use co_messages::{
@@ -1389,6 +1404,98 @@ fn a_program_without_the_record_of_its_release_never_runs() {
     assert!(!checkout.builds.with_extension("ran").exists());
 }
 
+impl Checkout {
+    /// Keeps `program` as the one of `rev` whose record says `lines`, among the versions that this machine keeps, and answers
+    /// where it lies.
+    fn keeps(&self, rev: &str, lines: (&str, &str), program: &str) -> PathBuf {
+        let builds = self._folder.path().join("co-update");
+        let own = builds.join("versions").join(rev);
+        fs::create_dir_all(&own).expect("its folder");
+        let (version, built) = lines;
+        let sum = hex::encode(Sha256::digest(program));
+        let sums = [
+            "aarch64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ]
+        .map(|platform| format!("\"{platform}\":\"{sum}\""))
+        .join(",");
+        let record = format!(
+            "{{\"version\":\"{version}\",\"commit\":\"{rev}\"{built},\"sha256\":{{{sums}}}}}"
+        );
+        fs::write(own.join("release.json"), record).expect("its record");
+        let kept = own.join("program");
+        fs::write(&kept, program).expect("the program");
+        kept
+    }
+}
+
+/// How the record of a program that this machine built says so.
+const HERE: &str = ",\"built\":\"here\"";
+
+/// Breaks: ask GitHub for its record, fetch it, or build it anew.
+#[test]
+fn installs_the_program_that_this_machine_built() {
+    let checkout = Checkout::open();
+    let rev = checkout.release(&format!("built = \"here\"\n{}", release_of(RELEASED)));
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    let server = Releases::open(Vec::new());
+    let ran = checkout.fetch_with(&rev, &server, NO_DISK, []);
+
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built by GitHub");
+    assert_eq!(checkout.builds(), 0);
+}
+
+/// Breaks: compare the pin with the record alone, or with the file alone; follow a link; take a program that GitHub built
+/// for one of this machine; or build one where none is kept.
+#[test]
+fn a_program_that_is_not_the_one_this_machine_kept_never_serves() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&format!("built = \"here\"\n{}", release_of(RELEASED)));
+    let stops = |step, said: &str| {
+        let server = Releases::open(Vec::new());
+        let ran = checkout.fetch_with(&rev, &server, 0, []);
+        let failed = checkout.fetched(&rev, RELEASED).failed(step);
+        assert_eq!(ran.told(), [failed], "{}", ran.err);
+        assert!(ran.err.contains(said), "{}", ran.err);
+        assert_eq!(checkout.serves(), serves);
+        assert_eq!(checkout.builds(), 1);
+    };
+    stops(Step::Fetch, "no record");
+    let kept = checkout.keeps(&rev, ("0.2.0", ""), RELEASED);
+    stops(Step::Fetch, "no record");
+    checkout.keeps(&rev, ("0.2.0", HERE), WRONG);
+    fs::write(&kept, RELEASED).expect("the pinned program");
+    stops(Step::Checksum, "has the SHA-256");
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    fs::write(&kept, WRONG).expect("a changed program");
+    stops(Step::Checksum, "has the SHA-256");
+    let beside = kept.with_extension("beside");
+    fs::write(&beside, RELEASED).expect("a program beside it");
+    fs::remove_file(&kept).expect("room for a link");
+    symlink(&beside, &kept).expect("a link");
+    stops(Step::Fetch, "keeps no program");
+}
+
+/// Break: take the program that this machine built of a commit where the pin names GitHub's.
+#[test]
+fn a_kept_program_stands_in_for_no_release_without_its_record() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&release_of(RELEASED));
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    let ran = checkout.fetch_with(&rev, &server, 0, []);
+
+    let failed = checkout.fetched(&rev, RELEASED).failed(Step::Record);
+    assert_eq!(ran.told(), [failed], "{}", ran.err);
+    assert_eq!(checkout.serves(), serves);
+}
+
 /// Break: build here what was not fetched, or say nothing of it.
 #[test]
 fn a_program_that_is_not_there_stops_the_update() {
@@ -2536,7 +2643,11 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.extend(["build/expected.toml", "build/limits.toml"]);
+    read.extend([
+        "build/compiles.toml",
+        "build/expected.toml",
+        "build/limits.toml",
+    ]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
@@ -4638,6 +4749,25 @@ struct Versions {
     told: bool,
     /// Whether the open requests are drafts, as nobody made them ready.
     drafts: bool,
+    /// What GitHub has of the commits after the first, and what comes of their builds here.
+    here: ByMachine,
+}
+
+/// The commits after the first version of which GitHub has no program, and the builds of them on this machine.
+#[derive(Default)]
+struct ByMachine {
+    /// Whether each passed its checks, the oldest commit first.
+    passed: Vec<bool>,
+    /// Whether main moves on to the branch `later` while a build waits for its turn.
+    lands: bool,
+    /// Why the next builds give no program, the last one first.
+    fails: Mutex<Vec<Unbuilt>>,
+    /// The commits that were built.
+    built: Mutex<Vec<String>>,
+    /// Whether a call had a build start that did not begin yet.
+    starts: Mutex<bool>,
+    /// What a build waits for before its turn, once it said that it waits.
+    turn: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl Requests for Versions {
@@ -4770,7 +4900,26 @@ impl Versions {
             again: false,
             told: true,
             drafts: false,
+            here: ByMachine::default(),
         }
+    }
+
+    /// One whose daemon has this machine build, where GitHub has no program of the three commits after the first version,
+    /// each of which `passed` its checks or not.
+    fn without_releases(passed: [bool; 3]) -> Versions {
+        let mut versions = Versions::open(&format!("{BY_DAEMON}here = true\n"));
+        let program = versions.checkout._folder.path().join("program");
+        program.run(&["tag", "-d", "0.3.0", "0.4.0"]);
+        fs::write(program.join("co"), "four").expect("a file");
+        versions.commits[2] = program.commit_all("four");
+        versions.here.passed = passed.into();
+        versions.by_itself = true;
+        versions
+    }
+
+    /// The version that a state of main at the commit in the place `at` has.
+    fn state_of(&self, at: usize) -> String {
+        format!("main-{}", &self.commits[at][..8])
     }
 
     /// GitHub, which says that each of `commits` is on the main of co's repository with its checks passed.
@@ -4864,7 +5013,8 @@ impl Versions {
             .map(|(program, commit)| (program.into(), (own(commit), RELEASES.to_owned())))
             .into();
         let program = self.checkout._folder.path().join("program");
-        let merged = program.run(&["log", "--first-parent", "--format=%H", "main"]);
+        let newest = if self.here.lands { "later" } else { "main" };
+        let merged = program.run(&["log", "--first-parent", "--format=%H", newest]);
         github.merged_in.insert(
             PROGRAM_REPOSITORY.to_owned(),
             merged
@@ -4886,6 +5036,7 @@ impl Versions {
                 tag: tag.to_owned(),
             });
         }
+        self.here.at(&merged, &mut github);
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             if !branch.is_empty() {
                 let link = Origin::link(at + 1);
@@ -4939,7 +5090,18 @@ impl Versions {
     fn writes(
         &self,
         to: &str,
+        said: (Option<&str>, Option<&str>),
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        self.calls(to, said, false, out)
+    }
+
+    /// The same, or what the build of the next version does where `builds`.
+    fn calls(
+        &self,
+        to: &str,
         (seen, done): (Option<&str>, Option<&str>),
+        builds: bool,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (github, env) = self.world();
@@ -4964,18 +5126,25 @@ impl Versions {
             },
             requests: self,
             trial: self,
+            builds: self,
             work,
             up_within: Duration::from_secs(3),
         };
+        if builds {
+            return way.builds_own(out);
+        }
+        // The daemon calls no other.
+        let by_itself = self.by_itself && to == "next";
         let args = VersionArgs {
             to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
             again: self.again,
             row: self.row.clone(),
-            by_itself: self.by_itself,
+            by_itself,
+            builds,
         };
-        if self.by_itself {
+        if by_itself {
             way.reports(&args, out)
         } else {
             way.go(&args, out)
@@ -5017,8 +5186,34 @@ impl Versions {
         )
     }
 
-    /// How far a call of the daemon came.
+    /// How far the daemon came: a build that a call had start goes on to its end, and one that wrote it has another call
+    /// begin.
     fn end(&self) -> End {
+        let end = self.once();
+        match self.built() {
+            true => self.once(),
+            false => end,
+        }
+    }
+
+    /// Does the build that a call had start, if one did, and says whether that has the daemon call again.
+    fn built(&self) -> bool {
+        if !mem::take(&mut *self.here.starts.lock().whole()) {
+            return false;
+        }
+        let ended = self
+            .checkout
+            ._folder
+            .path()
+            .join("co-update/versions/built");
+        fs::remove_file(&ended).if_there().expect("it goes");
+        self.calls("next", (None, None), true, &mut io::stderr())
+            .expect("a build");
+        ended.exists()
+    }
+
+    /// How far one call of the daemon came.
+    fn once(&self) -> End {
         self.go("next").expect("an answer");
         let file = self
             .checkout
@@ -5050,6 +5245,306 @@ impl Tries for Versions {
             false => Ok(Passed::Read(3)),
         }
     }
+}
+
+impl ByMachine {
+    /// Has `github` tell of it, whose main holds the commits `merged`, the newest first.
+    fn at(&self, merged: &str, github: &mut FakeGitHub) {
+        let commits: Vec<_> = merged.lines().rev().skip(1).collect();
+        let runs = commits
+            .iter()
+            .zip(&self.passed)
+            .filter(|(_, passed)| **passed)
+            .map(|(rev, _)| WorkflowRun {
+                id: 7,
+                workflow: "ci.yml".to_owned(),
+                head: sha(rev),
+                head_repo: PROGRAM_REPOSITORY.to_owned(),
+                url: String::new(),
+                started: Timestamp::UNIX_EPOCH.into(),
+                changed: Timestamp::UNIX_EPOCH.into(),
+                conclusion: Some(Conclusion::Success),
+                attempt: 1,
+            });
+        let repo: &str = &PROGRAM_REPOSITORY;
+        let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
+        let known = github.workflow_runs.get_mut().expect("its runs");
+        known.insert(asked, runs.collect());
+    }
+
+    /// The commits that were built since the last look.
+    fn taken(&self) -> Vec<String> {
+        mem::take(&mut *self.built.lock().whole())
+    }
+}
+
+impl Builds for Versions {
+    fn start(&self) -> Result<(), Refusal> {
+        *self.here.starts.lock().whole() = true;
+        Ok(())
+    }
+
+    /// Leaves a file in the folder of the version, and gives the program that GitHub would have built.
+    fn build(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Built, Unbuilt> {
+        let turn = self.here.turn.lock().whole().take();
+        if let Some((waits, comes)) = turn {
+            waits.send(()).expect("who hears that it waits");
+            comes.recv().expect("its turn");
+        }
+        if self.here.lands {
+            let program = self.checkout._folder.path().join("program");
+            program.run(&["update-ref", "refs/heads/main", "later"]);
+        }
+        if let Some(newer) = newer(&wanted.commit)? {
+            *wanted = newer;
+        }
+        let rev = wanted.commit.rev.to_string();
+        let kind = wanted.history.run(&["cat-file", "-t", &rev]);
+        assert_eq!(kind, "commit");
+        fs::create_dir_all(&wanted.folder).expect("a folder");
+        fs::write(wanted.folder.join("left"), "").expect("a file");
+        self.here.built.lock().whole().push(rev);
+        match self.here.fails.lock().whole().pop() {
+            Some(why) => Err(why),
+            None => Ok(Built {
+                program: RELEASED.into(),
+                sum: hex::encode(Sha256::digest(RELEASED))
+                    .parse::<Sum>()
+                    .expect("a SHA-256"),
+                compiler: Compiler::SERVES,
+            }),
+        }
+    }
+}
+
+/// Without a release the newest commit that passed its checks is built here, tried, merged and served as any version is.
+/// Breaks: build the oldest; merge only what has a tag; leave the build's files.
+#[test]
+fn a_version_without_a_release_is_built_here_and_serves() {
+    let mut versions = Versions::without_releases([true; 3]);
+    let end = versions.end();
+    assert!(
+        matches!(&end, End::Opened(opened) if opened.pr == Origin::link(1)),
+        "{end:?}"
+    );
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
+    let version = versions.state_of(2);
+    let branch = format!("co-{version}");
+    assert_eq!(versions.branches(), branch);
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(body.contains("no signed record"), "{body}");
+    let own = versions.checkout._folder.path().join("co-update/versions");
+    let own = own.join(&versions.commits[2]);
+    assert!(own.join("program").exists() && !own.join("build").exists());
+
+    let head = versions.origin.run(&["rev-parse", &branch]);
+    versions.merges(&head).expect("it is sound");
+    versions.approved = true;
+    versions.merged(1);
+    assert_eq!(versions.end(), End::Live);
+    assert_eq!(versions.checkout.serves(), "built by GitHub");
+    assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// One build waits for its turn while main moves on by two commits. Breaks: build what was the newest as the wait began;
+/// drop it for one whose checks did not pass; go on with the newer one before its notes are looked at.
+#[test]
+fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
+    for (passed, built) in [([true, true, true], 2), ([true, false, false], 1)] {
+        let mut versions = Versions::without_releases(passed);
+        let program = versions.checkout._folder.path().join("program");
+        program.run(&["branch", "later", "main"]);
+        program.run(&["update-ref", "refs/heads/main", &versions.commits[1]]);
+        versions.here.lands = true;
+
+        let end = versions.end();
+
+        assert_eq!(versions.here.taken(), [versions.commits[built].clone()]);
+        assert!(matches!(end, End::Opened(_)), "{end:?}");
+    }
+}
+
+/// Breaks: build a commit that did not pass its checks; build where the settings do not say so.
+#[test]
+fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    let settings = versions.checkout.root.join("build/version.toml");
+    let held = fs::read_to_string(&settings).expect("the settings");
+    fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    assert_eq!(versions.end(), End::Newest);
+    fs::write(&settings, held).expect("the settings");
+    versions.here.passed = vec![false; 3];
+    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.here.taken(), [""; 0]);
+
+    versions.here.passed[0] = true;
+    assert!(matches!(versions.end(), End::Opened(_)));
+    assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
+}
+
+/// Breaks: leave a version for a bound that its build passed on a busy machine, or for tools that the machine lacks; or build
+/// again at each call what does not compile.
+#[test]
+fn only_a_fault_of_the_code_leaves_a_version() {
+    let failed = |code| RunError::Failed {
+        program: "cargo".to_owned(),
+        code,
+        stderr: "error".to_owned(),
+    };
+    let faulty = |error: MakeError| matches!(Unbuilt::from(error), Unbuilt::Faulty(_));
+    assert!(faulty(MakeError::Run(failed(Some(101)))));
+    assert!(!faulty(MakeError::Run(failed(None))));
+    let lacks = FencedError::Run(failed(Some(69)));
+    assert!(!faulty(MakeError::Fenced(lacks)));
+}
+
+/// Breaks: build again at each call what does not compile; leave a version for a disk that was full, or have the daemon look
+/// at once, so that one build follows the other; build what another compiler builds as a fault of its own.
+#[test]
+fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
+    let versions = Versions::without_releases([true; 3]);
+    let newest = &versions.commits[2..];
+    let fails = |why| versions.here.fails.lock().whole().push(why);
+
+    fails(Unbuilt::Elsewhere(MakeError::OtherCompiler {
+        named: "2.0.0".to_owned(),
+    }));
+    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.here.taken(), newest);
+    fails(Unbuilt::Later(Refusal::new("the disk is full")));
+    assert_eq!(versions.end(), End::Newest);
+    assert_eq!(versions.here.taken(), newest);
+
+    let long = format!("{}no program", "Compiling one more\n".repeat(100));
+    fails(Unbuilt::Faulty(MakeError::Refused(long)));
+    let end = versions.once();
+    assert!(
+        matches!(&end, End::Missed(why) if why.contains("disk")),
+        "{end:?}"
+    );
+    assert!(versions.built(), "the daemon hears of its end");
+    let end = versions.once();
+    assert!(
+        matches!(&end, End::Stopped(why) if why.contains("this machine does not build it") && why.contains("no program")),
+        "{end:?}"
+    );
+    assert!(
+        matches!(&end, End::Stopped(why) if why.lines().count() < 30),
+        "{end:?}"
+    );
+    assert_eq!(versions.here.taken(), newest);
+    assert!(matches!(versions.end(), End::Stopped(_)));
+    assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// The build of the next version goes on beside the look at the one that serves. Breaks: build in the call that looks, so that
+/// it reads the log late; or have that call hear of no build that ended.
+#[test]
+fn a_version_is_built_beside_the_look_at_the_one_before() {
+    let mut versions = Versions::watched("3s", "true");
+    let settings = versions.checkout.root.join("build/version.toml");
+    let held = fs::read_to_string(&settings).expect("the settings");
+    fs::write(settings, held + "here = true\n").expect("the settings");
+    versions.draft = "0.4.0";
+    versions.here.passed = vec![false, true];
+    versions.by_itself = true;
+    versions.merged(1);
+    let (read, mut write) = io::pipe().expect("a pipe");
+    let mut lines = BufReader::new(read)
+        .lines()
+        .map(|line| line.expect("a line"));
+
+    thread::scope(|scope| {
+        let versions = &versions;
+        let look = scope.spawn(move || {
+            let look = versions.writes("next", (None, None), &mut write);
+            look.map_err(|e| e.to_string())
+        });
+        lines
+            .find(|line| line.contains("this machine builds it"))
+            .expect("a build starts");
+        assert_eq!(versions.here.taken(), [""; 0]);
+        assert!(versions.built(), "the daemon hears of its end");
+        // The call that the daemon starts then finds the look under way.
+        versions.go("next").expect("a knock");
+        look.join().expect("the look").expect("its end");
+    });
+
+    assert_eq!(versions.told(), Some(End::Live));
+    assert_eq!(versions.here.taken(), versions.commits[2..]);
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// Breaks: hold the turn of the versions while a build waits for its own, so that the way back is shut; or begin a second
+/// build beside it.
+#[test]
+fn a_way_back_goes_through_while_a_build_waits_for_its_turn() {
+    let mut versions = Versions::without_releases([true; 3]);
+    versions.approved = true;
+    assert!(matches!(versions.end(), End::Opened(_)));
+    versions.merged(1);
+    assert_eq!(versions.end(), End::Live);
+    versions.here.taken();
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    versions.commits[1] = program.commit_all("five");
+    versions.here.passed.push(true);
+    let (waits, waiting) = mpsc::channel();
+    let (goes, comes) = mpsc::channel();
+    versions.here.turn = Mutex::new(Some((waits, comes)));
+
+    let said = versions.go("next").expect("an answer");
+    assert!(said.contains("this machine builds it"), "{said}");
+    thread::scope(|scope| {
+        // Gone with whatever fails here, so that the build ends too.
+        let goes = goes;
+        let build = scope.spawn(|| versions.built());
+        waiting
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the build waits for its turn");
+        assert_eq!(versions.once(), End::Newest);
+        let second = mem::take(&mut *versions.here.starts.lock().whole());
+        assert!(!second, "one build goes on");
+        versions.go("back").expect("a request");
+        goes.send(()).expect("the build");
+        assert!(build.join().expect("the build"));
+    });
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// Break: build at a member's call, or leave the daemon asleep after one that says to try again.
+#[test]
+fn the_daemon_alone_builds_a_version() {
+    let mut versions = Versions::without_releases([true; 3]);
+    versions.by_itself = false;
+    let said = versions.go("next").expect("an answer");
+    assert!(
+        said.contains("the daemon has this machine build it"),
+        "{said}"
+    );
+    assert_eq!(versions.told(), Some(End::Answered));
+
+    versions.by_itself = true;
+    let fault = MakeError::Refused("no program".to_owned());
+    versions
+        .here
+        .fails
+        .lock()
+        .whole()
+        .push(Unbuilt::Faulty(fault));
+    assert!(matches!(versions.end(), End::Stopped(_)));
+    (versions.by_itself, versions.again) = (false, true);
+    let said = versions.go("next").expect("an answer");
+    assert!(said.contains("the daemon goes on"), "{said}");
+    assert_eq!(versions.told(), Some(End::Answered));
+    assert_eq!(versions.here.taken(), versions.commits[2..]);
+    (versions.by_itself, versions.again) = (true, false);
+    assert!(matches!(versions.end(), End::Opened(_)));
+    assert_eq!(versions.here.taken(), versions.commits[2..]);
 }
 
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
@@ -6088,6 +6583,72 @@ fn a_state_of_main_goes_live_by_its_name() {
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
     );
+}
+
+/// A version that this machine built has no tag at GitHub from its request to its look. Breaks: look for its commit by a tag
+/// alone; say nothing of the missing record in its request; or run what acts on GitHub's release.
+#[test]
+fn a_version_that_this_machine_built_goes_live_without_a_tag() {
+    let mut versions =
+        Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo it acts; exit 1\"]]\n");
+    versions
+        .checkout
+        ._folder
+        .path()
+        .join("program")
+        .run(&["tag", "-d", "0.3.0"]);
+    let rev = versions.commits[1].clone();
+    let state = format!("main-{}", &rev[..8]);
+    versions.checkout.keeps(&rev, (&state, HERE), RELEASED);
+    versions.server = Releases::open(Vec::new());
+
+    let opened = versions.go("next").expect("a request");
+    assert!(opened.contains(&format!("took {state}")), "{opened}");
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(body.contains("GitHub has no signed record of it"), "{body}");
+    versions.approved = true;
+    let live = versions.go("next").expect("live");
+    assert!(live.ends_with(&format!("live: {}\n", own(&rev))), "{live}");
+    assert!(!live.contains("it acts"), "{live}");
+}
+
+/// Breaks: keep each program for good; or remove that of the version before, of a newer one, or of an open request.
+#[test]
+fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    let kept: Vec<_> = ["0.2.0", "0.3.0", "0.4.0"]
+        .iter()
+        .zip(&versions.commits)
+        .map(|(version, rev)| {
+            let program = versions.checkout.keeps(rev, (version, HERE), RELEASED);
+            (program.with_file_name("release.json"), program)
+        })
+        .collect();
+    let stay = || {
+        let stays = kept.iter().map(|(record, program)| {
+            assert_eq!(record.exists(), program.exists());
+            program.exists()
+        });
+        stays.collect::<Vec<_>>()
+    };
+    for to in ["0.3.0", "0.3.0"] {
+        versions.go(to).expect("live in the end");
+    }
+    assert_eq!(stay(), [true, true, true]);
+
+    // The branch of the merged request leads to an open one again.
+    let first = kept[0].1.with_file_name("request.json");
+    let request = serde_json::to_vec(&Origin::link(3)).expect("a request");
+    fs::write(&first, request).expect("its request");
+    versions.go("0.4.0").expect("a request");
+    let open = ("co-0.3.0".to_owned(), String::new());
+    versions.requests.lock().whole().push(open);
+    versions.go("0.4.0").expect("live");
+    assert_eq!(stay(), [true, true, true]);
+    versions.requests.lock().whole()[2].0.clear();
+    versions.go("0.4.0").expect("a look at the one that serves");
+    assert_eq!(stay(), [false, true, true]);
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author

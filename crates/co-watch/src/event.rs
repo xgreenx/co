@@ -46,7 +46,7 @@ pub struct GitHubEvent {
     /// What a pull request's own event did to it; none from a co command, whose event has all of it read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<PrChange>,
-    /// The branch a push moved; none for a tag.
+    /// The branch a push moved, none for a tag; or the one that a workflow's run is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     /// The file of the workflow a run is of, such as `ci.yml`; none for any other event.
