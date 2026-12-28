@@ -467,6 +467,7 @@ dependencies = [
  "co-core",
  "co-disk",
  "co-docker",
+ "co-facts",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -601,6 +602,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

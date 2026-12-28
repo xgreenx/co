@@ -128,7 +128,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
     Ok(OwnCompiler {
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
-        clippy: Carried(&[]),
+        clippy: NO_CLIPPY,
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -435,7 +435,7 @@ impl Cut {
     fn compiler(world: &Path) -> Result<OwnCompiler, Box<dyn Error>> {
         Ok(OwnCompiler {
             program: world.join("co"),
-            clippy: Carried(saying("a clippy")?),
+            clippy: carried("a clippy")?,
             ..compiler(world, &[])?
         })
     }
@@ -538,6 +538,36 @@ fn a_build_outlives_its_daemon_and_the_next_one_takes_what_came_of_it() -> Outco
     Ok(())
 }
 
+/// Break: name the clippy by its bytes, which differ in the next version though its source is the same, and what came of a
+/// build is thrown away.
+#[test]
+fn what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more() -> Outcome {
+    let name = "compiler::what_came_of_a_build_serves_a_version_whose_clippy_was_built_once_more";
+    let Some(cut) = Cut::of(name, Place::Main)? else {
+        return Ok(());
+    };
+    let world = cut.world.path();
+    let compiler = Cut::compiler(world)?;
+    let next = OwnCompiler {
+        clippy: Carried {
+            packed: saying("a clippy, built once more")?,
+            ..compiler.clippy
+        },
+        ..compiler
+    };
+    cut.ends()?;
+    let at = (Place::Main, Pace::Awaited);
+    let commit = "a".repeat(40).parse()?;
+    let made = next.index(&"acme/station".parse()?, at, world, &commit);
+    let pids = cut.pids()?;
+    assert_eq!(pids.len(), 1, "it was started once alone");
+    assert_eq!(
+        made.expect_err("no commit"),
+        Unmade::ByCommit(pids[0].clone())
+    );
+    Ok(())
+}
+
 /// Breaks: take what came of another commit; a failure that may have passed since; an index that another version of this
 /// program wrote; or what a build gave that got other folders of this machine.
 #[test]
@@ -617,7 +647,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
         return Ok(());
     };
     let next = OwnCompiler {
-        clippy: Carried(saying("the next clippy")?),
+        clippy: carried("the next clippy")?,
         ..Cut::compiler(cut.world.path())?
     };
     let at = (Place::Main, Pace::Awaited);
@@ -643,7 +673,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     cut.ends()?;
     build("acme/station")?;
     let last = OwnCompiler {
-        clippy: Carried(saying("the last clippy")?),
+        clippy: carried("the last clippy")?,
         ..Cut::compiler(cut.world.path())?
     };
     let commit = "a".repeat(40).parse()?;
@@ -913,6 +943,23 @@ fn a_build_that_takes_too_long_is_tried_again_for_ours_alone() -> Outcome {
     Ok(())
 }
 
+/// What a program carries that was built without a clippy.
+const NO_CLIPPY: Carried = Carried {
+    packed: &[],
+    code: "none",
+    target: "here",
+    profile: "test",
+};
+
+/// A clippy that says `said`, built from a source of its own.
+fn carried(said: &str) -> Result<Carried, Box<dyn Error>> {
+    Ok(Carried {
+        packed: saying(said)?,
+        code: said.replace(' ', "-").leak(),
+        ..NO_CLIPPY
+    })
+}
+
 /// `said` by a program, packed by gzip.
 fn saying(said: &str) -> Result<&'static [u8], Box<dyn Error>> {
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());
@@ -933,7 +980,7 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
     for said in ["the first", "the first", "the next"] {
         let compiler = OwnCompiler {
             program: program.clone(),
-            clippy: Carried(saying(said)?),
+            clippy: carried(said)?,
             ..compiler(world.path(), &[])?
         };
         let why = compiler
@@ -967,7 +1014,7 @@ fn the_program_before_the_compiler_stays_at_one_path_as_long_as_the_clippy() -> 
         fs::set_permissions(&program, Permissions::from_mode(0o755))?;
         let compiler = OwnCompiler {
             program: program.clone(),
-            clippy: Carried(saying(clippy)?),
+            clippy: carried(clippy)?,
             ..compiler(world.path(), &[])?
         };
         let at = (Place::Main, Pace::Awaited);
@@ -1006,7 +1053,7 @@ fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Ou
     fs::write(&beside, "")?;
     let program = world.path().join("co");
     let plain = Env::default();
-    let carries = Carried(saying("carried")?);
+    let carries = carried("carried")?;
     let named = Env([("CO_CLIPPY".into(), "/no/clippy".into())].into());
     assert_eq!(
         carries.serves(&named, &program, laid.path())?,
@@ -1014,7 +1061,7 @@ fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Ou
     );
     let carried = carries.serves(&plain, &program, laid.path())?;
     assert_eq!(Command::new(carried).output()?.stdout, b"carried\n");
-    assert_eq!(Carried(&[]).serves(&plain, &program, laid.path())?, beside);
+    assert_eq!(NO_CLIPPY.serves(&plain, &program, laid.path())?, beside);
     Ok(())
 }
 
@@ -1210,6 +1257,53 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave the source, the system or the way of building out of the clippy's name; have a second build of it take the
+/// place of the first, which cargo may be starting; or take for it what a daemon left that ended while it wrote.
+#[test]
+fn a_clippy_is_laid_whole_and_once_for_each_that_is_built_otherwise() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let laid = |clippy: Carried| -> Result<(PathBuf, Vec<u8>), Box<dyn Error>> {
+        let at = clippy.serves(&Env::default(), Path::new("co"), world.path())?;
+        let says = Command::new(&at).output()?.stdout;
+        Ok((at, says))
+    };
+    let first = carried("one lint")?;
+    let (at, _) = laid(first)?;
+    fs::remove_file(&at)?;
+    fs::write(at.with_extension("half"), "#!/bin/sh\necho one")?;
+    assert_eq!(laid(first)?, (at.clone(), b"one lint\n".to_vec()));
+    let once_more = Carried {
+        packed: saying("one lint, built once more")?,
+        ..first
+    };
+    assert_eq!(laid(once_more)?, (at.clone(), b"one lint\n".to_vec()));
+    let cut_short = Carried {
+        packed: &first.packed[..first.packed.len() / 2],
+        code: "cut-short",
+        ..first
+    };
+    assert!(laid(cut_short).is_err());
+    let left = fs::read_dir(world.path())?.collect::<io::Result<Vec<_>>>()?;
+    let named = left
+        .iter()
+        .filter(|entry| entry.path().extension().is_none());
+    assert_eq!(named.count(), 0, "no part of it has its name");
+    for other in [
+        carried("two lints")?,
+        Carried {
+            target: "elsewhere",
+            ..first
+        },
+        Carried {
+            profile: "otherwise",
+            ..first
+        },
+    ] {
+        assert_ne!(laid(other)?.0, at, "{other:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: compile again, for another version of this program, what the same clippy read; or keep what a clippy said once
 /// another one serves.
 #[cfg(target_os = "macos")]
@@ -1226,13 +1320,17 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
     fs::write(clone.join("Cargo.lock"), lock)?;
     fs::write(clone.join("src/main.rs"), "fn main() {}\n")?;
     let commit = clone.commit_all("a train").parse()?;
-    // The same clippy packed in two ways: only its digest tells it from the other.
-    let packed = |level| -> io::Result<Carried> {
-        let mut packed = GzEncoder::new(Vec::new(), level);
-        packed.write_all(&fs::read(TESTED)?)?;
-        Ok(Carried(packed.finish()?.leak()))
+    // The same clippy under two names.
+    let mut packed = GzEncoder::new(Vec::new(), Compression::fast());
+    packed.write_all(&fs::read(TESTED)?)?;
+    let one = Carried {
+        packed: packed.finish()?.leak(),
+        ..NO_CLIPPY
     };
-    let (one, two) = (packed(Compression::fast())?, packed(Compression::none())?);
+    let two = Carried {
+        code: "another source",
+        ..one
+    };
     // What each crate left, with the time at which it was compiled.
     let left = |version: &str,
                 clippy|

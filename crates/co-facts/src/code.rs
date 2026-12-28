@@ -25,7 +25,11 @@ impl Code<'_> {
     /// A digest of it, by which the build script goes again once it changes.
     pub fn digest(&self) -> Result<String, Box<dyn Error>> {
         println!("cargo::rerun-if-changed=build.rs");
-        let own = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
+        self.digest_from(Path::new(&env::var("CARGO_MANIFEST_DIR")?))
+    }
+
+    /// A digest of it for the package in the folder `own`.
+    pub fn digest_from(&self, own: &Path) -> Result<String, Box<dyn Error>> {
         let mut files = Vec::new();
         for part in self.0 {
             files.extend(own.join(part).files_below()?);
@@ -38,7 +42,7 @@ impl Code<'_> {
             if let Some(folder) = file.parent().filter(|folder| folder.ends_with("src")) {
                 println!("cargo::rerun-if-changed={}", folder.display());
             }
-            let name = file.strip_prefix(&own)?.to_string_lossy().into_owned();
+            let name = file.strip_prefix(own)?.to_string_lossy().into_owned();
             for part in [name.as_bytes(), &fs::read(&file)?] {
                 digest.write_usize(part.len());
                 digest.write(part);
