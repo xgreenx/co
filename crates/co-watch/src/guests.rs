@@ -128,11 +128,17 @@ impl Guests {
 /// How many finds of one lint are kept of a request from outside, and how many lines on what is done by hand: whoever writes
 /// the request chooses how many there are, and one is enough to keep its merge.
 const KEPT: usize = 20;
+/// How many files that one lint did not read are kept by their names. A team lead lets each pass by its name, so an honest
+/// large request that does not build in the fence has to fit.
+const UNREAD: usize = 1000;
+/// What is said of the files past them, which nobody lets pass.
+const MANY: &str = "so many of its files were not read that these are not named: its author makes the request smaller";
 
 /// An answer whose texts somebody outside the company may have written.
 pub(crate) trait FromOutside {
     /// It with each of them cut: the files, what is found in them, and why one was not read. Nobody lets a file pass that is
-    /// not shown by its whole path. Of what each lint finds the first [`KEPT`] stay, and how many more there are is said.
+    /// not shown by its whole path. Of what each lint finds the first [`KEPT`] stay, and of the files that it did not read the
+    /// first [`UNREAD`]: how many more there are is said.
     fn cut(self) -> Self;
 }
 
@@ -193,6 +199,16 @@ impl FromOutside for Linted {
                 if !matches!(cut.get(&file), Some(Gap::Author(_) | Gap::NotYet(_))) {
                     cut.insert(file, gap);
                 }
+            }
+            let first = cut.keys().nth(UNREAD).cloned();
+            if let Some(rest) = first.map(|first| cut.split_off(&first)) {
+                let name = format!("{} more files", rest.len());
+                let waits = rest.values().all(|gap| matches!(gap, Gap::NotYet(_)));
+                let gap = match waits {
+                    true => Gap::NotYet(MANY.to_owned()),
+                    false => Gap::Author(MANY.to_owned()),
+                };
+                cut.insert(name, gap);
             }
             *gaps = cut;
         }

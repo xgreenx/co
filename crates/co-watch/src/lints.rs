@@ -31,6 +31,7 @@ use co_callers::{
     NOT_KNOWN,
     Shelf,
     ShelfError,
+    is_script,
 };
 use co_core::{
     Build,
@@ -159,7 +160,8 @@ impl fmt::Display for NotKnown<'_> {
         write!(
             f,
             "{file}:{line}: a loop calls {says} for each item, and it is not known whether that asks a network or a \
-             database; a `[[package]]` row in callers.toml says so"
+             database; a `[[{}]]` row in callers.toml says so",
+            if is_script(file) { "module" } else { "package" }
         )
     }
 }
@@ -357,8 +359,10 @@ impl Linter {
                     return Ok(linted);
                 }
                 linted.outside = true;
+                // The line of ours goes on last, past the cut of those whose number somebody else chooses.
+                let mut linted = linted.cut();
                 linted.leave_guards(&rules, &touched, NO_TESTS);
-                Ok(linted.cut())
+                Ok(linted)
             })?
     }
 
@@ -433,8 +437,9 @@ impl Linter {
             linted.miss_text(rules, path, &Gap::Tool(NOT_PARSED.to_owned()));
         }
         Linter::by_compiler((shelf, rules, built), asked, touched, &mut linted);
+        let mut linted = linted.cut();
         linted.leave_guards(rules, touched, NO_GUARDS);
-        linted.cut()
+        linted
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the

@@ -263,13 +263,15 @@ impl Page {
         for end in ended {
             let seen = end.seen.clone().or_else(|| task.look_tells(&end.row));
             let seen = seen.as_deref().unwrap_or("changes no program");
+            let look = task.ended_look(Row::id_of(&end.row));
             page += &format!("  {}: {seen}\n", end.row);
             for part in &end.parts {
                 let stands = part
                     .row
                     .as_ref()
                     .map_or("done".to_owned(), |row| format!("in {row}"));
-                page += &format!("    {stands}: {}\n", Row::cut(&part.says));
+                let live = look.map_or(String::new(), |look| look.of_part(&part.says));
+                page += &format!("    {stands}: {}{live}\n", Row::cut(&part.says));
             }
         }
         let own = task.id.as_str();

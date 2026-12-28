@@ -493,6 +493,17 @@ impl Case {
         shelf.keep(&index, Some(&self.base)).expect("kept");
     }
 
+    /// Keeps that loops of `head` call 25 packages that nobody knows.
+    fn calls_strangers(&self, head: &Sha) {
+        let packages = "a b c d e f g h i j k l m n o p q r s t u v w x y".split(' ');
+        let calls = packages.map(|says| Found {
+            lint: NOT_KNOWN,
+            says,
+            ..NEXT
+        });
+        self.built(head, &Vec::from_iter(calls));
+    }
+
     /// Settings by which the lint of free functions refuses, and no other runs.
     fn refuses(&self) -> Build {
         let build = self.root().join("refuses");
@@ -768,7 +779,8 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     assert_eq!(case.refused(&linted), None);
 }
 
-/// Breaks: keep the package to itself; name it at each place; or name it where the lint is off.
+/// Breaks: keep the package to itself; name it at each place; name the row of a crate for a script; or
+/// name it where the lint is off.
 #[test]
 fn a_package_that_nobody_knows_is_looked_at_by_hand() {
     let case = Case::new();
@@ -787,6 +799,18 @@ fn a_package_that_nobody_knows_is_looked_at_by_hand() {
         NEXT.file
     );
     assert_eq!(told, Some(line));
+    let page = Found {
+        file: "page/board.ts",
+        ..calls(1)
+    };
+    let scripted = case.push(page.file, "export const board = 1;\n");
+    case.built(&scripted, &[page]);
+    let told = case.said_by(&case.asks(), &scripted).by_hand();
+    let told = told.expect("a line");
+    assert!(
+        told.contains("a `[[module]]` row in callers.toml"),
+        "{told}"
+    );
     let mut off = case.asks();
     let build = case.root().join("off");
     fs::create_dir_all(&build).expect("a folder");
@@ -1854,19 +1878,57 @@ fn a_stranger_s_packages_are_named_up_to_a_number() {
     case.build = case.asks().build;
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     case.opened_outside();
-    let packages = "a b c d e f g h i j k l m n o p q r s t u v w x y".split(' ');
-    let calls = packages.map(|says| Found {
-        lint: NOT_KNOWN,
-        says,
-        ..NEXT
-    });
-    case.built(&head, &Vec::from_iter(calls));
+    case.calls_strangers(&head);
     case.pass(&head);
     let by_hand = case.says(&head).by_hand;
     let named = by_hand.iter().filter(|line| line.contains("a loop calls"));
     assert_eq!(named.count(), 20);
     let more = "5 more lines like these are not shown".to_owned();
     assert!(by_hand.contains(&more), "{by_hand:?}");
+}
+
+/// Break: leave out, with the lines whose number a stranger chooses, the one of ours that nobody tried the guards.
+#[test]
+fn a_stranger_s_packages_hide_no_line_of_ours() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    case.write("onchain/here.sol", "contract Here {}\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.opened_outside();
+    case.calls_strangers(&head);
+    case.pass(&head);
+    let by_hand = case.says(&head).by_hand;
+    let ours = by_hand
+        .iter()
+        .any(|line| line.contains("the guards of the contracts: not checked"));
+    assert!(ours, "{by_hand:?}");
+}
+
+/// Breaks: keep each file of a stranger's request that no lint read, whose number they choose; or let a request go, by a pass
+/// for each file that is named, that has more of them.
+#[test]
+fn a_stranger_s_unread_files_are_kept_up_to_a_number() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
+    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+    for n in 0..1100 {
+        case.write(&format!("many/f{n}.ts"), "(");
+    }
+    let head = case.push("a.ts", "(");
+    case.opened_outside();
+    case.fences = false;
+    case.pass(&head);
+    let linted = case.says(&head);
+    let most = linted.looks.values().map(|gaps| gaps.len()).max();
+    assert_eq!(most, Some(1001));
+    let unread = linted.looks.values().flat_map(|gaps| gaps.keys());
+    assert!(unread.into_iter().any(|name| name == "101 more files"));
+    let rules = LintRules::of(&case.build).expect("the settings");
+    let named = linted.unread_by_tool(&rules);
+    let pr = URL.parse().expect("a pull request");
+    let stop = case.looks.stops(&pr, &head, &named);
+    assert!(stop.is_some(), "no pass lets the rest go");
 }
 
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of

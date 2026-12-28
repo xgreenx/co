@@ -14,7 +14,10 @@ use co_core::{
     TaskId,
     daemon::Route,
 };
-use co_messages::messages::record::MessageId;
+use co_messages::messages::{
+    mailroom::OpenAsk,
+    record::MessageId,
+};
 use co_store::{
     Label,
     roster::{
@@ -32,11 +35,13 @@ use serde::{
 };
 
 use crate::{
+    allowance::InWork,
     company::{
         Company,
         CompanyError,
     },
     free::FreeRow,
+    last_row::Board,
 };
 
 /// So long nothing already said to a member is said again: what held its row may be another thing by then.
@@ -163,24 +168,144 @@ impl fmt::Display for AtRest {
     }
 }
 
+/// `turn.moves`: what moves the caller's rows on beside its own work, as a take counts them.
+pub struct MovesRoute;
+
+impl Route for MovesRoute {
+    const NAME: &'static str = "turn.moves";
+    type Ask = ();
+    type Answer = Moves;
+    const WRITES: bool = false;
+}
+
 /// What moves a member's rows on beside its own work, so none of them is its to start.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
-    /// The tasks for which a run of its own waits or goes on, or a question it asked is open.
-    pub tasks: BTreeSet<TaskId>,
-    /// Whether a run of its own names no task, so it may be for any of its rows.
-    pub any: bool,
-    /// When it sent the last ask that somebody owes it an answer to.
-    pub asked: Option<At>,
+    /// What its runs that wait or go on, and the open questions it asked, are for: a task, and one row of it where they
+    /// name one.
+    pub work: BTreeSet<(TaskId, Option<String>)>,
+    /// Its asks that somebody owes it an answer to.
+    pub asks: BTreeSet<OpenAsk>,
+}
+
+/// What moves one row on beside its member's own work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Moved {
+    /// The answer to this ask, which is about the row.
+    Answer(MessageId),
+    /// A run or a question for it.
+    Work,
+    /// Perhaps the answer to this ask, which tells no row. It excuses the row from a reminder, and lets its member take no
+    /// other.
+    PerhapsAnswer(MessageId),
+    /// Perhaps a run or a question for its task, which names none of the rows that the member holds there. It excuses the
+    /// row as far as such an ask does.
+    PerhapsWork,
+}
+
+impl Moved {
+    /// Whether it is known to be for the row, so that its member may take another one.
+    fn is_known(self) -> bool {
+        match self {
+            Moved::Answer(_) | Moved::Work => true,
+            Moved::PerhapsAnswer(_) | Moved::PerhapsWork => false,
+        }
+    }
+}
+
+impl fmt::Display for Moved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Moved::Answer(id) | Moved::PerhapsAnswer(id) => {
+                write!(f, "the answer to {id}")
+            }
+            Moved::Work | Moved::PerhapsWork => {
+                f.write_str("a run or a question of yours")
+            }
+        }
+    }
 }
 
 impl Moves {
-    /// Whether it moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member
-    /// an answer to an ask since then does.
-    pub(crate) fn on(&self, one: &FreeRow, taken: Option<At>) -> bool {
-        let answers =
-            taken.is_some_and(|taken| self.asked.is_some_and(|asked| taken <= asked));
-        self.any || answers || self.tasks.iter().any(|task| task.as_str() == one.task)
+    /// What moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member an
+    /// answer to an ask since then does. What names its task alone is for the rows that the member holds there, `held` of
+    /// them, and is known to be for it where it is the only one; where it holds none, perhaps for each that is meant for it.
+    fn on(&self, one: &FreeRow, taken: Option<At>, held: usize) -> Option<Moved> {
+        let row = one.row.id();
+        let is = |task: &TaskId, of: &str| task.as_str() == one.task && of == row;
+        let since = |ask: &&OpenAsk| taken.is_some_and(|taken| taken <= ask.at);
+        let about = |ask: &&OpenAsk| {
+            let about = ask.about.as_ref();
+            about.is_some_and(|about| is(&about.task, &about.row))
+        };
+        let asks = || self.asks.iter().filter(since);
+        let works = |(task, of): &(TaskId, Option<String>)| match of {
+            Some(of) => is(task, of),
+            None => taken.is_some() && held == 1 && is(task, row),
+        };
+        let perhaps = |(task, of): &(TaskId, Option<String>)| {
+            (taken.is_some() || held == 0) && of.is_none() && is(task, row)
+        };
+        if let Some(ask) = asks().find(about) {
+            return Some(Moved::Answer(ask.id));
+        }
+        if self.work.iter().any(works) {
+            return Some(Moved::Work);
+        }
+        if let Some(ask) = asks().find(|ask| ask.about.is_none()) {
+            return Some(Moved::PerhapsAnswer(ask.id));
+        }
+        let unnamed = self.work.iter().any(perhaps);
+        unnamed.then_some(Moved::PerhapsWork)
+    }
+}
+
+impl Board<'_> {
+    /// What of `moves` goes on with `one` beside the work of its `member`; none where the member does itself.
+    pub(crate) fn moved(
+        &self,
+        one: &FreeRow,
+        member: &Member,
+        moves: &Moves,
+    ) -> Option<Moved> {
+        let take = self.take(one).filter(|take| take.name == member.name);
+        let held = self.held(member).into_iter();
+        let there = held.filter(|row| row.task.as_str() == one.task).count();
+        moves.on(one, take.map(|take| take.at), there)
+    }
+
+    /// What `member` has in work, without the rows that `moves` goes on with.
+    pub(crate) fn in_hand(&self, member: &Member, moves: &Moves) -> InWork {
+        let mut work = self.now(member).in_work();
+        work.rows.retain(|one| {
+            let moved = self.moved(one, member, moves);
+            !moved.is_some_and(Moved::is_known)
+        });
+        work
+    }
+
+    /// What `member`, refused a row for `work`, reads of what may be about one of those and tells no row; empty without any.
+    pub(crate) fn unnamed(
+        &self,
+        work: &InWork,
+        member: &Member,
+        moves: &Moves,
+    ) -> String {
+        let mut each = work.rows.iter().filter_map(|one| {
+            let (task, row) = (&one.task, one.row.id());
+            match self.moved(one, member, moves)? {
+                Moved::PerhapsAnswer(id) => Some(format!(
+                    " {id} waits for an answer and tells no row: if {task} {row} waits for it, send it again with \
+                     `--row {task}/{row}`."
+                )),
+                Moved::PerhapsWork => Some(format!(
+                    " A run or a question of yours for {task} names no row: one that names {row} lets you take another \
+                     meanwhile."
+                )),
+                Moved::Answer(_) | Moved::Work => None,
+            }
+        });
+        each.next().unwrap_or_default()
     }
 }
 
@@ -210,8 +335,9 @@ impl Company<'_> {
             if board.has_open_request(begun) {
                 return false;
             }
-            let take = board.take(begun).filter(|take| take.name == member.name);
-            take.is_some_and(|take| !moves.on(begun, Some(take.at)))
+            let take = board.take(begun);
+            take.is_some_and(|take| take.name == member.name)
+                && board.moved(begun, member, moves).is_none()
         });
         Ok(rows)
     }

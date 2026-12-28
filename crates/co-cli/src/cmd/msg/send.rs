@@ -57,8 +57,10 @@ use co_messages::{
         Resolved,
     },
 };
+use co_review::asked_row::AskedRow;
 use co_store::{
     called::called,
+    order::Subtask,
     task::Turn,
 };
 use jiff::Timestamp;
@@ -148,6 +150,10 @@ pub struct Send {
     /// what it names. With `--re`, the answer asks one back, such as new work.
     #[arg(long, conflicts_with_all = ["notice", "merge"])]
     pub ask: bool,
+    /// The row of yours that waits for the answer, so that `co take` gives you another one meanwhile. Without it, it is the
+    /// one that the text names, else the one of a request linked there, else the only one you hold.
+    #[arg(long, value_name = "task/row", conflicts_with = "notice")]
+    pub row: Option<Subtask>,
     /// With `--re`, to `owner`: a file that goes with the answer, 50 MB at most, up to 10 of them. They see a picture,
     /// open a PDF or a text, and save any other. It is taken from your own work folder; a text is refused where the
     /// page may not show what it says, and nobody reads the others: look at each yourself.
@@ -201,6 +207,12 @@ impl Send {
 
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let held = !self.notice && (self.ask || self.re.is_none());
+        if self.row.is_some() && !held {
+            return Err(Refusal::new(
+                "--row tells which row waits for an answer, and this answer asks for none: add --ask",
+            ));
+        }
         let text = self.body_file.read()?;
         let files = self.stored(mail)?;
         let (mut merge, checks) = self.merge_ask(mail.github)?.unzip();
@@ -248,14 +260,17 @@ impl Send {
             .is_none()
             .then(|| Unasked::of(&self.to, &text))
             .flatten();
-        let held = !self.notice && (self.ask || self.re.is_none());
         let unheld = !held && self.to != OWNER_WORD && asks(&text);
         let nameless = self.asks_anew()
             && !self.ask
             && self.to != OWNER_WORD
             && Named::in_text(&text).is_empty();
+        let mut waits = AskedRow::NoneHeld;
         let (sent, told) = match self.re {
             Some(item) => {
+                if held {
+                    waits = self.waits(mail, &text)?;
+                }
                 let answer = Resolve::Re {
                     item,
                     to: self.to.clone(),
@@ -263,6 +278,7 @@ impl Send {
                     notice: self.notice,
                     ask: self.ask,
                     files: files.iter().cloned().map(Picked::from).collect(),
+                    about: waits.told().cloned(),
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 let told = match &resolved {
@@ -281,12 +297,16 @@ impl Send {
                     }
                     None => text,
                 };
+                if held {
+                    waits = self.waits(mail, &text)?;
+                }
                 let outgoing = Outgoing {
                     kind: self.kind(),
                     address: self.to.clone(),
                     text,
                     no_deadline: self.no_deadline,
                     merge,
+                    about: waits.told().cloned(),
                 };
                 let told = if aimless {
                     Some(Told::Aimless)
@@ -311,6 +331,7 @@ impl Send {
         if let Some(told) = told {
             mail.out.print(told)?;
         }
+        mail.out.print(waits)?;
         if let Some(unasked) = unasked {
             mail.out.print(unasked)?;
         }
@@ -328,6 +349,18 @@ impl Send {
                 .print(Vacant::read(&pr, head.as_ref(), mail.places))?;
         }
         Ok(ExitCode::SUCCESS)
+    }
+
+    /// Which row of the sender's waits for the answer to `text`. One that is not known keeps no ask from its reader, but
+    /// for one that `--row` names.
+    fn waits(&self, mail: &Mail<'_>, text: &str) -> Result<AskedRow, Refusal> {
+        match (mail.rows)(self.row.clone(), text) {
+            Err(error) if self.row.is_none() => {
+                tracing::warn!(%error, "co msg send: which row waits for the answer is not known");
+                Ok(AskedRow::NoneHeld)
+            }
+            row => row,
+        }
     }
 
     /// The files `--file` names, stored for the answer.

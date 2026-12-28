@@ -121,7 +121,12 @@ impl Shim<'_> {
         };
         // gh takes a link's repository whatever `-R` says.
         if named.contains("://") {
-            let linked = PullRequestRef::linked(named).next();
+            // gh reads the link that the word begins with.
+            let linked = PullRequestRef::linked(named).next().filter(|pr| {
+                let link = pr.to_string();
+                let begins = named.get(..link.len());
+                begins.is_some_and(|begins| begins.eq_ignore_ascii_case(&link))
+            });
             return Ok(Some(linked.map_or(Approving::Untold, Approving::Of)));
         }
         let repo = flags

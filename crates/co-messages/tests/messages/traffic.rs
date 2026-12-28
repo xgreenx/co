@@ -257,6 +257,7 @@ impl Desk {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         };
         change(&mut sent);
         self.log(|_| vec![Record::Sent(sent)]);

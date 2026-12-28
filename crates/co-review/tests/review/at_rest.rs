@@ -15,6 +15,7 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
+use co_messages::messages::mailroom::OpenAsk;
 use co_review::{
     at_rest::{
         AtRest,
@@ -50,7 +51,7 @@ impl Desk {
             .by_session(&format!("local_{name}"))
             .ok_or("no member")?;
         let moves = Moves {
-            tasks: moved.clone(),
+            work: moved.iter().map(|task| (task.clone(), None)).collect(),
             ..Moves::default()
         };
         Ok(self.co(name).standing_still(member, &roster, &moves)?)
@@ -111,7 +112,11 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     let second = Duration::from_secs(1);
     for (asked, rows) in [(take - second, 1), (take + second, 0)] {
         let moves = Moves {
-            asked: Some(asked),
+            asks: BTreeSet::from([OpenAsk {
+                id: "M-0007".parse()?,
+                at: asked,
+                about: None,
+            }]),
             ..Moves::default()
         };
         let still = desk.co("dev-row").standing_still(member, &roster, &moves)?;

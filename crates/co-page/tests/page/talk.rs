@@ -392,6 +392,7 @@ impl Said {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         }
     }
 

@@ -191,6 +191,8 @@ use co_messages::{
 use co_review::{
     at_rest::{
         GivenRest,
+        Moves,
+        MovesRoute,
         RestRoute,
     },
     at_work::SENT_BACK,
@@ -385,6 +387,7 @@ impl Post {
             kind: Kind::Notice,
             no_deadline: false,
             merge: None,
+            about: None,
         });
         self.1.lock().expect("the queue").resolved.push(resolve);
         Resolved::Sent(sent)
@@ -623,6 +626,7 @@ impl Case {
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
+                (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
                 (NewsRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").news),
                 (AskRoute::NAME, Some(Written::Question(question)), _) if question.what == "Which docs?" => {
@@ -1136,6 +1140,11 @@ impl Desk {
     /// The staffed task.
     pub(crate) fn task(&self) -> &str {
         &self.case.task
+    }
+
+    /// `key` hired as a developer.
+    pub(crate) fn hired(&self, key: &str) {
+        self.case.hire(key, "developer");
     }
 
     /// The path of a file `name` that holds `text`.

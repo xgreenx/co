@@ -261,6 +261,7 @@ impl Desk {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         }));
     }
 
