@@ -619,7 +619,8 @@ impl Found {
             .flat_map(|package| using(&used_by_tests, package))
             .collect();
         above.extend(by_tests);
-        let ways = Ways::of(links);
+        let added = self.added.iter().flatten().flatten();
+        let ways = Ways::of(links, self.changed.iter().chain(added).copied());
         let ran = record.map(|record| record.among(links));
         let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;

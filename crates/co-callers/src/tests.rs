@@ -30,6 +30,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    mem,
 };
 
 /// The variable by which code finds the files of its package.
@@ -352,12 +353,16 @@ pub(crate) struct Ways<'l> {
     stand: HashMap<u32, Vec<u32>>,
     /// What stands for the items of other repositories' traits, by a type that each needs: they call it, as a `drop`.
     outside: HashMap<u32, Vec<u32>>,
+    /// Whether each piece may lead to one that is looked for: a way takes no other.
+    leads: Vec<bool>,
 }
 
 /// The way of one test.
 struct Way<'s> {
     /// The functions that it ran, and what the record knows of the others; none where nothing recorded it.
     ran: Option<(&'s HashSet<u32>, &'s Ran<'s>)>,
+    /// Whether each piece may lead to one that is looked for.
+    leads: &'s [bool],
     /// The mark of the test.
     mark: u32,
     /// The last test that met each piece.
@@ -369,8 +374,11 @@ struct Way<'s> {
 }
 
 impl Way<'_> {
-    /// Meets `number`, unless it did, or its record says that the test does not run it.
+    /// Meets `number`, unless it did, it leads nowhere, or its record says that the test does not run it.
     fn meet(&mut self, number: u32) {
+        if self.leads.get(number as usize) != Some(&true) {
+            return;
+        }
         if let Some((own, ran)) = self.ran
             && ran.knows(number)
             && !own.contains(&number)
@@ -399,7 +407,8 @@ impl Way<'_> {
 }
 
 impl<'l> Ways<'l> {
-    pub(crate) fn of(links: &'l Links) -> Ways<'l> {
+    /// Those that lead to one of the pieces `to`.
+    pub(crate) fn of(links: &'l Links, to: impl Iterator<Item = u32>) -> Ways<'l> {
         let uses = links.pieces.iter().map(|piece| {
             let all = piece.uses.iter().chain(&piece.by_trait);
             all.copied().collect()
@@ -409,6 +418,7 @@ impl<'l> Ways<'l> {
             uses: uses.collect(),
             stand: HashMap::new(),
             outside: HashMap::new(),
+            leads: vec![false; links.pieces.len()],
         };
         for (number, piece) in links.numbered() {
             match &piece.stands_for {
@@ -423,13 +433,48 @@ impl<'l> Ways<'l> {
                 None => {}
             }
         }
+        ways.lead(to);
         ways
     }
 
-    /// Marks in `seen` with the mark that it gives all that `test` may run. What stands for a trait's item counts where the
-    /// test calls the item by the trait and also reaches the types that it needs. `seen` holds the mark of the last test that
-    /// met each piece. By what a record says that the test ran, that is all it runs of the functions which any test ran:
-    /// from them on it follows what no record tells of, a constant, a type or a trait.
+    /// Marks what may lead to one of `to`: what uses it, and for what stands for a trait's item also who calls that item and
+    /// each type that it needs.
+    fn lead(&mut self, to: impl Iterator<Item = u32>) {
+        let mut users: Vec<Vec<u32>> = vec![Vec::new(); self.links.pieces.len()];
+        let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+        for ((number, piece), uses) in self.links.numbered().zip(&self.uses) {
+            for used in uses {
+                if let Some(users) = users.get_mut(*used as usize) {
+                    users.push(number);
+                }
+            }
+            for item in &piece.by_trait {
+                callers.entry(*item).or_default().push(number);
+            }
+        }
+        let mut open: Vec<u32> = to.collect();
+        while let Some(number) = open.pop() {
+            let Some(leads) = self.leads.get_mut(number as usize) else {
+                continue;
+            };
+            if mem::replace(leads, true) {
+                continue;
+            }
+            open.extend(users.get(number as usize).into_iter().flatten());
+            let piece = self.links.piece(number);
+            if let Some(stands_for) = piece.and_then(|piece| piece.stands_for.as_ref()) {
+                open.extend(&stands_for.needs);
+                let item = stands_for.of.as_ref();
+                let calls = item.and_then(|item| callers.get(item));
+                open.extend(calls.into_iter().flatten());
+            }
+        }
+    }
+
+    /// Marks in `seen` with the mark that it gives all that `test` may run and that leads to what is looked for. What stands
+    /// for a trait's item counts where the test calls the item by the trait and also reaches the types that it needs. `seen`
+    /// holds the mark of the last test that met each piece. By what a record says that the test ran, that is all it runs of
+    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait.
     pub(crate) fn walk(
         &self,
         test: u32,
@@ -438,6 +483,7 @@ impl<'l> Ways<'l> {
     ) -> u32 {
         let mut way = Way {
             ran,
+            leads: &self.leads,
             // No piece is met yet by a test of the number 0.
             mark: test + 1,
             seen,
