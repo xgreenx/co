@@ -1,6 +1,4 @@
 # Answers of an HTTP server, byte for byte.
 crates/co-github/tests/github/fixtures/*.http -text -whitespace
 # Syntax trees that a compiler printed: read by size, not by line.
-crates/co-lints/tests/lints/contracts/trees.json linguist-generated
-crates/co-lints/tests/lints/guards/trees.json linguist-generated
-crates/co-callers/tests/callers/contracts/trees.json linguist-generated
+trees.json linguist-generated
