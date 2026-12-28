@@ -2868,7 +2868,8 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
 
 /// A member at rest is asked for its note while the cache holds its long conversation, and the mod clears that once the
 /// cache does no more.
-/// Breaks: clear it while the cache holds it; ask one with a short conversation; or read the end of a row alone.
+/// Breaks: clear it while the cache holds it, or while the member owes an answer; ask one with a short conversation; or
+/// read the end of a row alone.
 #[test]
 fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error>> {
     let rule =
@@ -2915,6 +2916,24 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     assert_eq!(stop(), "", "its note stands");
     assert_eq!(lab.prompted(LAST).clear, None, "the cache holds it");
     called(100_001, 61)?;
+    let file = lab.home.path().join("words.md");
+    fs::write(&file, "Which bolts?\n")?;
+    let file = file.to_str().ok_or("a path in UTF-8")?;
+    let asked = ["msg", "send", "dev-2", "--body-file", file];
+    let asked = lab.run_as("local_dev", &asked).sent();
+    assert_eq!(lab.run(&["msg", "read", &asked]).code, Some(0));
+    assert_eq!(lab.prompted(LAST).clear, None, "it owes an answer");
+    let answer = [
+        "msg",
+        "send",
+        "dev-1",
+        "--re",
+        &asked,
+        "--notice",
+        "--body-file",
+        file,
+    ];
+    lab.run(&answer).sent();
     let first = lab.prompted(LAST).clear.ok_or("it clears")?;
     assert!(
         first.contains("you came to rest in the last one") && first.contains(&named),
