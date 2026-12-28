@@ -98,7 +98,7 @@ impl Company<'_> {
         store.write(|write| {
             let points = self.stepped_row(write, row)?.points;
             let lines = self.step_lines(write, row, points, given)?;
-            let before = RowSteps::written(&*write, row.task.as_str())?;
+            let before = write.steps(row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
             let steps = self.add_steps(write, row, &lines)?;
             Ok(Stepped {
@@ -221,7 +221,7 @@ impl Company<'_> {
                 Ok(vec![StepRow::written(at, session, &row.row, list.clone())])
             }
             GivenSteps::From(from) => {
-                let held = RowSteps::written(write, from.task.as_str())?;
+                let held = write.steps(from.task.as_str())?;
                 let steps = held.of_row(&from.row).ok_or_else(|| {
                     Refusal::new(format!(
                         "{from} has no steps that {row} could take over"
@@ -353,7 +353,7 @@ impl Company<'_> {
         if lines.is_empty() {
             return Ok(Vec::new());
         }
-        let before = RowSteps::written(write, task.as_str())?;
+        let before = write.steps(task.as_str())?;
         let after = before.with(lines);
         Ok(before.lost_in(&after))
     }

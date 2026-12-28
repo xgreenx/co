@@ -153,7 +153,13 @@ use co_watch::{
         LintAsk,
         LintRoute,
     },
+    turns::{
+        self,
+        TurnRoute,
+        Wait,
+    },
 };
+use jiff::SignedDuration;
 use serde::{
     Deserialize,
     Serialize,
@@ -1113,12 +1119,15 @@ fn a_help_prints_as_it_stands_and_names_its_time() {
     assert_eq!(case.task().helps.len(), 1);
 }
 
-/// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
+/// `diff` runs through the same `pr` arm: the PR's change read from its clone. Breaks: print nothing for `diff`; read no
+/// marks of the base.
 #[test]
 fn a_diff_prints_the_prs_change_from_its_clone() {
     let case = Case::new();
     let checkout = Checkout::on(BRANCH);
+    checkout.commit(".gitattributes", "made.json linguist-generated\n");
     let base = checkout.commit("a.txt", "one\n");
+    checkout.commit("made.json", "[1]\n");
     let head = checkout.commit("a.txt", "two\n");
     case.gh(&head, &base);
     let clone = checkout.path().display().to_string();
@@ -1128,10 +1137,13 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
         case.home.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let read =
-        format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
+    let read = format!(
+        "base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\nmade.json\n\
+         generated, by .gitattributes of the default branch; their text is left out:\nmade.json, 4 bytes\n\n"
+    );
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+    assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
 /// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
@@ -2452,6 +2464,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
 #[serde(untagged)]
 enum ReadyAsk {
     Lint(LintAsk),
+    Turn(turns::Head),
     Crowd(Box<CrowdAsk>),
 }
 
@@ -2474,6 +2487,15 @@ fn a_draft_that_is_not_built_is_put_in_line() {
                 ..Linted::default()
             })
         }
+        ReadyAsk::Turn(of) => {
+            assert_eq!(of.pr.to_string(), URL);
+            Answer::of(&Some(Wait {
+                begun: false,
+                before: 0,
+                takes: Some(SignedDuration::ZERO),
+                own: None,
+            }))
+        }
         ReadyAsk::Crowd(ask) => {
             assert!(ask.unbuilt);
             assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
@@ -2487,13 +2509,14 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     let call = ["gh-app", "gh", "pr", "ready", URL];
     let said = case.co("developer", &call, &joining.checkout.path()).err;
     assert!(
-        said.contains("have not looked at its last commit yet")
-            && said.contains("It waits in line"),
+        said.contains(
+            "have not looked at its last commit yet; its build is next. It waits in line"
+        ),
         "{said}"
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
 /// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
 #[test]
@@ -2538,9 +2561,24 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         },
     ]
     .into_iter();
-    stand_in.serve(move |asked: Request<LintAsk>| {
-        assert_eq!(asked.route, LintRoute::NAME);
-        assert_eq!(asked.ask.head.as_str(), head);
+    let wait = Wait {
+        begun: false,
+        before: 2,
+        takes: Some(SignedDuration::from_secs(8 * 60)),
+        own: None,
+    };
+    stand_in.serve(move |asked: Request<Box<RawValue>>| {
+        let ask = asked.ask.get();
+        if asked.route == TurnRoute::NAME {
+            let of: turns::Head = serde_json::from_str(ask).expect("a head");
+            assert_eq!((of.pr.to_string().as_str(), of.sha.as_str()), (URL, &*head));
+            return Answer::of(&Some(&wait));
+        }
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
+        let change: LintAsk = serde_json::from_str(ask).expect("a change");
+        assert_eq!(change.head.as_str(), head);
         answers
             .next()
             .map_or_else(|| Answer::refused("no word"), |answer| Answer::of(&answer))
@@ -2553,12 +2591,14 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+                Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the compiler's lints have not looked"),
+        said.contains("stays a draft: the compiler's lints have not looked")
+            && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
     for passes in ["a build that failed for now", "a file that does not read"] {

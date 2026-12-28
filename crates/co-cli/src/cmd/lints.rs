@@ -37,13 +37,20 @@ use co_lints::{
     Switched,
 };
 use co_review::diff::Whole;
-use co_watch::lints::{
-    Contracts,
-    Given,
-    HeadBuild,
-    LintAsk,
-    LintRoute,
-    Linter,
+use co_watch::{
+    lints::{
+        Contracts,
+        Given,
+        HeadBuild,
+        LintAsk,
+        LintRoute,
+        Linter,
+    },
+    turns::{
+        Head,
+        TurnRoute,
+        Wait,
+    },
 };
 
 mod guards;
@@ -115,6 +122,16 @@ impl Company<'_> {
     /// What they say of `change`, which nobody outside the company wrote.
     pub(crate) fn linted_at(&self, change: &LintAsk) -> Result<Linted, Refusal> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
+    }
+
+    /// How long the author of `pr` waits for the index of its head, which the daemon builds before what nobody waits for from
+    /// now on; none where it waits for no build.
+    pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
+        let head = Head {
+            pr: pr.reference.clone(),
+            sha: pr.head_sha.clone(),
+        };
+        Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)
     }
 
     /// What each lint does here.

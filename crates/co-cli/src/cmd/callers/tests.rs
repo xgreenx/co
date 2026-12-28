@@ -34,7 +34,7 @@ impl TestsArgs {
                 return Ok(Told(&affected).to_string());
             }
         }
-        Err(followed.no_index()?)
+        Err(followed.no_index(&format!("co callers tests {}", self.of))?)
     }
 }
 

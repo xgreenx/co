@@ -487,6 +487,54 @@ impl<G: Send + Sync> Serves for StageReads<G> {
     type Error = Refusal;
 
     fn serve(&self, ask: Ask) -> Result<Stages, Refusal> {
+        self.told(&ask, true)
+    }
+}
+
+impl<G> StageReads<G> {
+    /// How far each open row is, without its time: whoever asks what a member works on next reads none, and counting it
+    /// costs more than all the rest.
+    pub fn untimed(&self) -> Result<Stages, Refusal> {
+        self.told(&Ask { task: None }, false)
+    }
+
+    /// The time of each of `rows` and what it used of it by now: none where the table of times does not read, which `told`
+    /// then says.
+    fn used(
+        &self,
+        rows: &[OpenRow<'_>],
+        tasks: &[Arc<Task>],
+        waits: &Waits,
+        told: &mut Told,
+    ) -> Result<Vec<Option<TimeUsed>>, Refusal> {
+        let times = Times::of(&self.build).unwrap_or_else(|error| {
+            told.fails(&error);
+            None
+        });
+        let now = self.clock.now();
+        let takes = rows
+            .iter()
+            .filter_map(|one| one.task.row_takes.get(one.row.id()));
+        let first = takes.map(|take| Timestamp::from(take.at)).min();
+        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
+        let places = self.line.all_waits(now);
+        let used = self.staff.read(|_, roster| {
+            let rests = Rests {
+                roster,
+                helped: &helped,
+                runs: &self.runs,
+                places: &places,
+            };
+            let used = |one: &OpenRow| {
+                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
+            };
+            rows.iter().map(used).collect()
+        })?;
+        Ok(used)
+    }
+
+    /// How far the rows that `ask` names are, each with its time where `timed`.
+    fn told(&self, ask: &Ask, timed: bool) -> Result<Stages, Refusal> {
         let kept = self.standings.told();
         let (tasks, hold) = self
             .staff
@@ -536,29 +584,10 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         self.open(&open, &kept, &waiting, &mut told)?;
         self.merged(&merged, &mut told);
 
-        let times = Times::of(&self.build).unwrap_or_else(|error| {
-            told.fails(&error);
-            None
-        });
-        let now = self.clock.now();
-        let takes = rows
-            .iter()
-            .filter_map(|one| one.task.row_takes.get(one.row.id()));
-        let first = takes.map(|take| Timestamp::from(take.at)).min();
-        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
-        let places = self.line.all_waits(now);
-        let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
-            let rests = Rests {
-                roster,
-                helped: &helped,
-                runs: &self.runs,
-                places: &places,
-            };
-            let used = |one: &OpenRow| {
-                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
-            };
-            rows.iter().map(used).collect()
-        })?;
+        let used = match timed {
+            true => self.used(&rows, &tasks, &waits, &mut told)?,
+            false => vec![None; rows.len()],
+        };
 
         let designs_first = self.settings.now().limits.designs_first;
         let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());

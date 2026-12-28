@@ -1,0 +1,1 @@
+- **A pull request is read before its merge, and not once more after it.** `co take` without a row lists the free rows alone, and so does the word at the end of a row. `co look` still names what waits to be seen live.

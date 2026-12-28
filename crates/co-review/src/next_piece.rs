@@ -276,7 +276,8 @@ impl Company<'_> {
         {
             return Ok(None);
         }
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let (roster, limits) =
+            (self.staff()?, self.build.limits_by(&self.config.routing)?);
         if roster.rest_of(&member.name).is_some() {
             return Ok(None);
         }
@@ -332,7 +333,8 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&self.store.load(&free.task)?);
+        let task = self.store.shared(&free.task)?;
+        let decided = self.decided_for_all(&task);
         let rest = board.at_rest(member);
         Ok(Some(NextPiece {
             free,

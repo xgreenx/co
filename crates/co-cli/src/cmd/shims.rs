@@ -606,9 +606,16 @@ impl RealGh<'_> {
                     )));
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    // From this ask on, its build goes before those that nobody asked for.
+                    let wait = match self.company.turn(&own) {
+                        Ok(Some(wait)) => wait.to_string(),
+                        Ok(None) => "its build has just ended, or the daemon has not read this commit yet".to_owned(),
+                        Err(why) => {
+                            format!("how long its build takes is not known: {why}")
+                        }
+                    };
                     unbuilt = Some(format!(
-                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
-                         its way",
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet; {wait}",
                         own.reference
                     ));
                 }

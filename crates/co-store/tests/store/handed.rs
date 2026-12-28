@@ -18,8 +18,10 @@ use co_core::{
     Created,
 };
 use co_fixtures::{
+    orders::Orders as _,
     store::GitStore,
     tasks::{
+        AT,
         TaskFolder,
         blocker,
         session,
@@ -27,6 +29,8 @@ use co_fixtures::{
 };
 use co_store::{
     log::LogRow,
+    order::Change,
+    steps::StepRow,
     store::{
         Hand,
         Handed,
@@ -41,13 +45,13 @@ use co_store::{
         LoadError,
         NoCarry,
         TaskFile,
-        Tasks as _,
+        Tasks,
     },
 };
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// Reads of the task named and counts what it read.
-type Read = fn(&Write<'_>, &str) -> usize;
+type Read = fn(&dyn Tasks, &str) -> usize;
 /// What another writer does just before a write arrives.
 type Meanwhile = Box<dyn FnOnce(&Store) + Send>;
 
@@ -155,12 +159,13 @@ fn a_write_that_is_handed_over_lands_in_one_commit_of_the_applier() -> Outcome {
     Ok(())
 }
 
-/// Breaks: note no file that the store's index or its kept plan answers for; or look at the files before the lock.
+/// Breaks: note no file that the store's index, its kept plan, steps or orders answer for; or look at the files before the
+/// lock.
 #[test]
 fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
     let folder = Arc::new(TaskFolder::open());
     let task = folder.create("a task", &session("local_a")).id;
-    let reads: [(&str, Read); 4] = [
+    let reads: [(&str, Read); 6] = [
         ("load", |write, task| {
             write.load(task).map_or(0, |task| task.events.len())
         }),
@@ -173,6 +178,14 @@ fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
         }),
         ("plan", |write, task| {
             write.plan(task).map_or(0, |plan| plan.rows().len())
+        }),
+        ("steps", |write, task| {
+            let steps = write.steps(task).expect("the steps");
+            usize::from(steps.of_row("Menu").is_some())
+        }),
+        ("orders", |write, _| {
+            let orders = write.orders().expect("the orders");
+            usize::from(format!("{orders:?}").contains("Menu"))
         }),
     ];
     for (number, (name, read)) in reads.into_iter().enumerate() {
@@ -192,29 +205,41 @@ fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
                     };
                     store.write(write).expect("another plan");
                 }
+                "steps" => {
+                    let list = Vec::from(["draw it".parse().expect("a step")]);
+                    let list = list.try_into().expect("steps");
+                    let at = AT.parse().expect("a moment");
+                    let line = [StepRow::written(at, "local_b", "Menu", list)];
+                    store
+                        .write(|write| write.add_task_rows(&moved, &line, "steps"))
+                        .expect("other steps");
+                }
+                "orders" => store.order_rows(&moved, &["Menu"]),
                 _ => store
                     .block(&other, &moved, &format!("b-{number}"))
                     .expect("another event"),
             }) as Meanwhile],
         );
         let store = Store::folder(folder.root()).handing(applier.clone());
+        // A store that runs on keeps what it read: the write goes by that.
+        read(&store, &task);
         let mut seen = Vec::new();
         store.write(|write| {
             seen.push(read(write, &task));
             write.add_rows(&[Line { text: "decided" }], "said")
         })?;
-        let file = if name == "plan" {
-            "plan.md"
-        } else {
-            "events.jsonl"
-        };
-        let stale = Hand::Moved(format!("{task}/{file}"));
+        let stale = Hand::Moved(match name {
+            "plan" => format!("{task}/plan.md"),
+            "steps" => format!("{task}/steps.jsonl"),
+            "orders" => Change::path(),
+            _ => format!("{task}/events.jsonl"),
+        });
         assert_eq!(applier.made(), [stale, Hand::Kept], "{name}");
         assert_eq!(seen.len(), 2, "{name}");
         assert!(name == "plan" || seen[1] == seen[0] + 1, "{name}: {seen:?}");
     }
     let lines = folder.store().read_log("gripes")?;
-    assert_eq!(lines.lines().count(), 4, "each decision landed once");
+    assert_eq!(lines.lines().count(), 6, "each decision landed once");
     Ok(())
 }
 

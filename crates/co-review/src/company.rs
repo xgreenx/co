@@ -1041,7 +1041,10 @@ impl Company<'_> {
             self.clean(&point.answer.to_string())?;
         }
         let roster = self.staff()?;
-        let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
+        let (member, limits) = (
+            self.standing(&roster)?,
+            self.build.limits_by(&self.config.routing)?,
+        );
         let stages = self.stages.stages();
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;

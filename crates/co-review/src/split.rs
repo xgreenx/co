@@ -608,7 +608,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             &board,
             task,
             roster.members(),
-            &self.build.limits()?,
+            &self.build.limits_by(&self.config.routing)?,
         ))
     }
 

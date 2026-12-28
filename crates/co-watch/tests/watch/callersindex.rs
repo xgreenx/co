@@ -38,6 +38,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    daemon::Serves as _,
 };
 use co_fixtures::github::{
     FakeGitHub,
@@ -66,6 +67,11 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
+    turns::{
+        Head,
+        OrderlyEnd,
+        TurnServed,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -122,6 +128,8 @@ struct Given {
     may_pass: bool,
     /// Whether the daemon dies as a build begins.
     dies: bool,
+    /// The commit whose build it dies at.
+    dies_at: Option<Sha>,
     /// What stands in each index that it makes.
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
@@ -175,7 +183,7 @@ impl Compiles for Noted {
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
         self.1.notify_all();
-        if given.dies {
+        if given.dies || given.dies_at.as_ref() == Some(commit) {
             drop(given);
             panic!("the daemon dies");
         }
@@ -1184,38 +1192,331 @@ fn a_request_goes_before_every_main_branch() {
     );
 }
 
-/// Break: have those that are due together join the line by their repository's name.
+/// Requests of ours at `p/q`, each at a head of its own, and one at `a/b`.
+struct Queue {
+    two: Two,
+    /// How many heads were made.
+    made: u32,
+}
+
+impl Queue {
+    fn new() -> Queue {
+        Queue {
+            two: Two::new(),
+            made: 2,
+        }
+    }
+
+    /// The draft `number` of `repo`, pushed at a minute.
+    fn draft(&mut self, repo: &str, number: u64, pushed: Option<u64>) -> UnderReview {
+        self.made += 1;
+        let origin = self
+            .two
+            .desk
+            .state
+            .path()
+            .join(format!("origin/{repo}.git"));
+        let head = Desk::head(&origin, self.made);
+        let at = format!("refs/pull/{number}/head");
+        origin.run(&["update-ref", &at, head.as_str()]);
+        UnderReview {
+            pr: format!("https://github.com/{repo}/pull/{number}")
+                .parse()
+                .expect("a request"),
+            draft: true,
+            pushed: pushed.map(Desk::at),
+            ..self.two.desk.request(&head)
+        }
+    }
+
+    /// What answers the author of one of `open`.
+    fn served(&self, open: &[UnderReview]) -> TurnServed {
+        TurnServed {
+            state: self.two.desk.state.path().to_owned(),
+            build: Build::at(self.two.desk.state.path().join("build")),
+            reviewed: Arc::new(Open(open.to_vec())),
+            writes: Mutex::default(),
+        }
+    }
+
+    /// The numbers of the requests of `open`, in the order their heads are built in a pass.
+    fn pass(&self, open: &[UnderReview]) -> Vec<u64> {
+        let before = self.two.asked().len();
+        let mut duty = self.two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(open.to_vec()));
+        duty.pass(&mut KeepsNothing, Desk::at(100)).expect("a pass");
+        let asked = self.two.asked().split_off(before);
+        let number = |commit: &String| {
+            let mut of = open.iter().filter(|one| one.head.as_str() == commit);
+            of.next().map(|one| one.pr.number)
+        };
+        asked
+            .iter()
+            .filter_map(|(_, commit)| number(commit))
+            .collect()
+    }
+}
+
+/// Breaks, each in turn: build a draft that rests before a finished request; the finished ones or the drafts by their oldest
+/// push; or keep the order that an older version left.
 #[test]
-fn requests_due_together_go_by_their_last_push() {
-    let two = Two::new();
-    let origin = two.desk.state.path().join("origin/a/b.git");
-    let unknown = UnderReview {
-        ours: true,
+fn a_finished_request_is_built_first_and_a_draft_that_rests_last() {
+    let mut queue = Queue::new();
+    let rests = queue.draft("a/b", 1, None);
+    let older = queue.draft("p/q", 2, Some(1));
+    let newer = queue.draft("a/b", 3, Some(9));
+    let ready = |draft| UnderReview {
         draft: false,
-        ..two.draft.clone()
+        ..draft
     };
-    let head = Desk::head(&origin, 3);
-    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
-    origin.run(&["update-ref", "refs/pull/7/head", unknown.head.as_str()]);
-    let earlier = UnderReview {
-        pr: "https://github.com/a/b/pull/8".parse().expect("a request"),
-        head,
-        pushed: Some(Desk::at(1)),
-        ..unknown.clone()
+    let first = ready(queue.draft("p/q", 4, Some(2)));
+    let second = ready(queue.draft("a/b", 5, Some(3)));
+    let open = [rests, older, newer, second, first];
+    let links: Vec<_> = open.iter().map(|one| one.pr.to_string()).collect();
+    let kept = format!(r#"{{"requests": {links:?}, "mains": []}}"#);
+    let state = queue.two.desk.state.path();
+    fs::write(state.join("index-turns.json"), kept).expect("written");
+    assert_eq!(queue.pass(&open), [5, 4, 3, 2, 1]);
+}
+
+/// Breaks, each in turn: build the draft whose author was refused as any other; take a later refusal for the first one; or
+/// keep the place for a head that was pushed since.
+#[test]
+fn drafts_whose_authors_were_refused_go_by_the_first_refusal() {
+    let mut queue = Queue::new();
+    let newest = queue.draft("p/q", 1, Some(90));
+    let refused = queue.draft("p/q", 2, Some(1));
+    let later = queue.draft("a/b", 3, Some(2));
+    let moved = queue.draft("p/q", 4, Some(3));
+    let open = [newest, later.clone(), refused.clone(), moved.clone()];
+    let served = queue.served(&open);
+    let before = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.expect("it waits").before
     };
-    let newest = UnderReview {
-        pushed: Some(Desk::at(2)),
-        ..two.ours.clone()
+    assert_eq!((before(&refused), before(&later)), (0, 1));
+    assert_eq!(before(&refused), 0, "it asked first");
+    assert_eq!(before(&moved), 2);
+    let moved = queue.draft("p/q", 4, Some(4));
+    let [newest, later, refused, _] = open;
+    assert_eq!(queue.pass(&[moved, newest, later, refused]), [2, 3, 1, 4]);
+}
+
+/// Two authors push and ask at once, and the daemon reads the heads only then. Break: let an ask go whose head is not the one
+/// that the daemon read last.
+#[test]
+fn an_ask_at_a_head_that_is_not_read_yet_keeps_its_place() {
+    let mut queue = Queue::new();
+    let old = queue.draft("p/q", 1, Some(1));
+    let second = queue.draft("p/q", 2, Some(2));
+    let rests = queue.draft("p/q", 3, Some(90));
+    let served = queue.served(&[old, second.clone(), rests.clone()]);
+    let first = queue.draft("p/q", 1, Some(3));
+    let early = served.serve(Head::of(&first)).expect("an answer");
+    assert_eq!(early, None, "it is not read yet");
+    served.serve(Head::of(&second)).expect("an answer");
+    assert_eq!(queue.pass(&[rests, second, first]), [1, 2, 3]);
+}
+
+/// Break: keep the ask of a request that is open no more.
+#[test]
+fn an_ask_goes_with_its_request() {
+    let mut queue = Queue::new();
+    let closes = queue.draft("p/q", 1, Some(1));
+    let stays = queue.draft("p/q", 2, Some(2));
+    let last = queue.draft("a/b", 3, Some(3));
+    let open = [closes.clone(), stays.clone(), last.clone()];
+    let served = queue.served(&open);
+    for request in [&closes, &stays] {
+        served.serve(Head::of(request)).expect("an answer");
+    }
+    let served = queue.served(&[stays.clone(), last.clone()]);
+    served.serve(Head::of(&last)).expect("an answer");
+    let kept = queue.two.desk.state.path().join("index-asks.json");
+    let kept = fs::read_to_string(kept).expect("the asks");
+    let [closed, stays, last] =
+        [closes, stays, last].map(|one| kept.contains(&one.pr.to_string()));
+    assert_eq!((closed, stays, last), (false, true, true), "{kept}");
+}
+
+/// All indexes are made anew, as a new version does. Breaks: build the finished requests, whose readers alone may ask, before
+/// the draft whose author was refused just now; or take a finished one for asked, since its author was refused once.
+#[test]
+fn a_refused_author_waits_for_no_finished_request() {
+    let mut queue = Queue::new();
+    let drafts = [1, 2, 3].map(|number| queue.draft("a/b", number, Some(number)));
+    let once = queue.served(&drafts);
+    once.serve(Head::of(&drafts[1])).expect("an answer");
+    let refused = queue.draft("p/q", 4, Some(90));
+    let finished = drafts.map(|draft| UnderReview {
+        draft: false,
+        ..draft
+    });
+    let open: Vec<_> = finished.into_iter().chain([refused.clone()]).collect();
+    let wait = queue.served(&open).serve(Head::of(&refused));
+    let wait = wait.expect("an answer").expect("it waits");
+    assert_eq!(wait.to_string(), "its build is next");
+    assert_eq!(queue.pass(&open), [4, 3, 2, 1]);
+}
+
+/// The daemon ends between the build of a request's base and that of its head. Breaks: have a restart cost the request its
+/// turn; or have the head that a crash cut keep it.
+#[test]
+fn a_restart_between_base_and_head_leaves_the_request_its_turn() {
+    for (orderly, order) in [(true, [1, 2]), (false, [2, 1])] {
+        let mut queue = Queue::new();
+        let first = queue.draft("p/q", 1, Some(9));
+        let second = queue.draft("a/b", 2, Some(5));
+        let open = [first.clone(), second];
+        let desk = &queue.two.desk;
+        desk.compiler
+            .set(|given| given.dies_at = Some(first.head.clone()));
+        let died = panic::catch_unwind(AssertUnwindSafe(|| queue.pass(&open)));
+        assert!(died.is_err());
+        let base = queue.two.mains[1].to_string();
+        let commits: Vec<_> = queue.two.asked().into_iter().map(|(_, one)| one).collect();
+        assert_eq!(commits, [base, first.head.to_string()]);
+        desk.compiler.set(|given| given.dies_at = None);
+        if orderly {
+            OrderlyEnd::below(desk.state.path()).mark().expect("left");
+        }
+        assert_eq!(queue.pass(&open), order, "orderly: {orderly}");
+    }
+}
+
+/// What an author reads: the builds before theirs, the one that goes on among them, and the time by the last of each
+/// repository. Breaks: leave out the one that goes on; count it twice; or tell a time where one is not known.
+#[test]
+fn a_refused_author_reads_how_many_builds_stand_before_theirs() {
+    let mut queue = Queue::new();
+    let goes_on = queue.draft("p/q", 1, Some(1));
+    let ahead = queue.draft("a/b", 2, Some(3));
+    let asks = queue.draft("p/q", 3, Some(2));
+    let served = queue.served(&[goes_on.clone(), ahead.clone(), asks.clone()]);
+    let keep = |under_way: &str, took: &str| {
+        let kept =
+            format!(r#"{{"mains": [], "under_way": {under_way}, "took": {took}}}"#);
+        let file = queue.two.desk.state.path().join("index-turns.json");
+        fs::write(file, kept).expect("written");
     };
-    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed =
-        Arc::new(Open(vec![unknown.clone(), earlier.clone(), newest.clone()]));
-    duty.pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
-    let heads: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
-    let [of_first, of_second] = two.mains.map(|main| main.to_string());
-    let [unknown, earlier, newest] =
-        [&unknown, &earlier, &newest].map(|one| one.head.to_string());
-    assert_eq!(heads, [of_second, newest, of_first, earlier, unknown]);
+    let says = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.map(|wait| wait.to_string())
+    };
+    let head = serde_json::to_string(&Head::of(&goes_on)).expect("text");
+    let of_request = format!(r#"{{"repo": "p/q", "head": {head}}}"#);
+    let took = r#"{"p/q": "PT4M10S", "a/b": "PT1M"}"#;
+    keep(&of_request, took);
+    assert_eq!(
+        says(&ahead).as_deref(),
+        Some(
+            "1 build stands before its own and takes about 5 minutes; its own takes about a minute"
+        )
+    );
+    assert_eq!(
+        says(&asks).as_deref(),
+        Some(
+            "2 builds stand before its own and take about 6 minutes; its own takes about 5 minutes"
+        )
+    );
+    assert_eq!(
+        says(&goes_on).as_deref(),
+        Some("its build goes on now; its own takes about 5 minutes")
+    );
+    keep(r#"{"repo": "a/b", "head": null}"#, r#"{"p/q": "PT4M"}"#);
+    assert_eq!(
+        says(&ahead).as_deref(),
+        Some("1 build stands before its own, for a time that is not known yet")
+    );
+    let gone = Head {
+        sha: Desk::commit("c"),
+        ..Head::of(&asks)
+    };
+    assert_eq!(served.serve(gone).expect("an answer"), None);
+}
+
+/// Breaks: keep no time of a build; or keep that of one that gave no index.
+#[test]
+fn the_time_of_a_turn_that_gave_an_index_is_kept() {
+    let mut queue = Queue::new();
+    let builds = queue.draft("p/q", 1, Some(1));
+    let fails = queue.draft("a/b", 2, Some(2));
+    queue.two.desk.compiler.set(|given| {
+        given.refuses = Some("it does not compile".to_owned());
+        given.refused = Some(fails.head.clone());
+    });
+    let next = queue.draft("p/q", 3, Some(3));
+    let beside = queue.draft("a/b", 4, Some(4));
+    queue.pass(&[builds, fails]);
+    let served = queue.served(&[next.clone(), beside.clone()]);
+    let own = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.expect("it waits").own.is_some()
+    };
+    assert_eq!((own(&next), own(&beside)), (true, false));
+}
+
+/// A build goes on where the daemon ends, and the next one takes what came of it. Breaks: take the time until then for that
+/// of a build; forget at a pass before the requests are known that one goes on; or keep no time ever after.
+#[test]
+fn a_build_that_a_daemon_before_began_tells_no_time() {
+    for orderly in [true, false] {
+        let mut queue = Queue::new();
+        let first = queue.draft("p/q", 1, Some(1));
+        let second = queue.draft("p/q", 2, Some(2));
+        let asks = queue.draft("p/q", 3, Some(3));
+        let served = queue.served(slice::from_ref(&asks));
+        let own = || {
+            let wait = served.serve(Head::of(&asks)).expect("an answer");
+            wait.expect("it waits").own
+        };
+        let desk = &queue.two.desk;
+        desk.compiler
+            .set(|given| given.dies_at = Some(first.head.clone()));
+        let died =
+            panic::catch_unwind(AssertUnwindSafe(|| queue.pass(slice::from_ref(&first))));
+        assert!(died.is_err());
+        desk.compiler.set(|given| given.dies_at = None);
+        if orderly {
+            OrderlyEnd::below(desk.state.path()).mark().expect("left");
+        }
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Unread);
+        duty.pass(&mut KeepsNothing, Desk::at(50)).expect("a pass");
+        assert_eq!(queue.pass(slice::from_ref(&first)), [1]);
+        assert_eq!(own(), None, "orderly: {orderly}");
+        assert_eq!(queue.pass(slice::from_ref(&second)), [2]);
+        assert!(own().is_some(), "orderly: {orderly}");
+    }
+}
+
+/// Break: wait for ever for the turn of a head that is closed or pushed over, whose build went on as the daemon ended: its
+/// repository then tells no time any more.
+#[test]
+fn a_build_of_a_head_that_is_gone_keeps_no_time_back() {
+    for pushed_again in [false, true] {
+        let mut queue = Queue::new();
+        let first = queue.draft("p/q", 1, Some(1));
+        let next = match pushed_again {
+            true => queue.draft("p/q", 1, Some(2)),
+            false => queue.draft("p/q", 2, Some(2)),
+        };
+        let asks = queue.draft("p/q", 3, Some(3));
+        let desk = &queue.two.desk;
+        desk.compiler
+            .set(|given| given.dies_at = Some(first.head.clone()));
+        let died =
+            panic::catch_unwind(AssertUnwindSafe(|| queue.pass(slice::from_ref(&first))));
+        assert!(died.is_err());
+        desk.compiler.set(|given| given.dies_at = None);
+        assert_eq!(queue.pass(slice::from_ref(&next)), [next.pr.number]);
+        let wait = queue
+            .served(slice::from_ref(&asks))
+            .serve(Head::of(&asks))
+            .expect("an answer");
+        let own = wait.expect("it waits").own;
+        assert!(own.is_some(), "pushed again: {pushed_again}");
+    }
 }
 
 /// Breaks, each in turn: have the main branches join the line by name; keep a repository in it that is followed no more.

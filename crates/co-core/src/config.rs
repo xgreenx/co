@@ -486,8 +486,13 @@ impl Build {
 
     /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
+        self.limits_by(&Routing::load(self)?)
+    }
+
+    /// The same, by a `routing` that was read already.
+    pub fn limits_by(&self, routing: &Routing) -> Result<StaffLimits, ConfigError> {
         Ok(StaffLimits {
-            designs_first: Routing::load(self)?.designs().is_some(),
+            designs_first: routing.designs().is_some(),
             ..self.read(LIMITS)?
         })
     }
