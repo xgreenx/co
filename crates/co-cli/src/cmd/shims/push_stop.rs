@@ -7,7 +7,7 @@
 
 use std::{
     env,
-    ffi::OsStr,
+    ffi::OsString,
     io::{
         self,
         Write as _,
@@ -18,7 +18,10 @@ use std::{
     },
 };
 
-use co_command::git::GitCall;
+use co_command::git::{
+    GitCall,
+    PushWords,
+};
 use co_core::{
     PullRequestRef,
     Refusal,
@@ -41,12 +44,6 @@ use crate::{
     Company,
     cmd::run::stopped::Stopped,
 };
-
-/// The options of `git push` that take the next word as their value.
-const VALUED_PUSH: [&str; 4] = ["-o", "--push-option", "--receive-pack", "--exec"];
-
-/// The options of `git push` that send branches no word names.
-const EVERY_BRANCH: [&str; 3] = ["--all", "--branches", "--mirror"];
 
 /// A push as git's words say it: the folder it runs in, the remote it names, and the branches it sends, each by its
 /// name, or none for the folder's own branch.
@@ -71,40 +68,17 @@ enum Words {
 impl Words {
     /// What `call` is, run in `cwd`.
     fn of(call: &GitCall, cwd: &Path) -> Words {
-        if call.command() != Some(OsStr::new("push")) {
+        let Some(words) = PushWords::of(call) else {
+            return Words::Other;
+        };
+        if words.deletes() {
             return Words::Other;
         }
-        let folder = call.folder(cwd);
-        let words: Vec<String> = call
-            .rest()
-            .iter()
-            .map(|word| word.to_string_lossy().into_owned())
-            .collect();
-        let mut words = words.iter();
-        let (mut named, mut all_named) = (Vec::new(), false);
-        let mut remote = None;
-        while let Some(word) = words.next() {
-            match word.as_str() {
-                "--" => all_named = true,
-                "-d" | "--delete" if !all_named => return Words::Other,
-                every if !all_named && EVERY_BRANCH.contains(&every) => {
-                    return Words::Unplaced("it sends branches that no word names");
-                }
-                "--repo" if !all_named => remote = words.next().cloned(),
-                valued if !all_named && VALUED_PUSH.contains(&valued) => {
-                    words.next();
-                }
-                option if !all_named && option.starts_with('-') => {
-                    if let Some(given) = option.strip_prefix("--repo=") {
-                        remote = Some(given.to_owned());
-                    }
-                }
-                positional => named.push(positional.to_owned()),
-            }
+        if words.is_of_every_branch() {
+            return Words::Unplaced("it sends branches that no word names");
         }
-        let mut named = named.into_iter();
-        remote = named.next().or(remote);
-        let refspecs: Vec<String> = named.collect();
+        let text = |word: &OsString| word.to_string_lossy().into_owned();
+        let refspecs: Vec<String> = words.refspecs.iter().map(text).collect();
         let branches = match refspecs.is_empty() {
             true => vec![None],
             false => refspecs
@@ -115,8 +89,8 @@ impl Words {
         match branches.is_empty() {
             true => Words::Other,
             false => Words::Push(Push {
-                folder,
-                remote,
+                folder: call.folder(cwd),
+                remote: words.remote.as_ref().map(text),
                 branches,
             }),
         }

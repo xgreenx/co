@@ -70,8 +70,10 @@ use co_core::{
 };
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
+use co_review::asked_row::AskedRow;
 use co_roles::knowledge::Checkout;
 use co_store::{
+    order::Subtask,
     roster::{
         Roster,
         Session,
@@ -161,6 +163,9 @@ impl Command for MsgArgs {
                     let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
+                let rows = |said: Option<Subtask>, text: &str| {
+                    Ok(company.reviewing()?.asked_row(said, text)?)
+                };
                 let daemon = desk.daemon()?;
                 let from = MergeFolder {
                     folder: Checkout::on_disk("."),
@@ -176,6 +181,7 @@ impl Command for MsgArgs {
                     merges: &merges,
                     from: &from,
                     places: &places,
+                    rows: &rows,
                     outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
@@ -352,6 +358,9 @@ pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 pub type EmptyPlaces<'a> =
     dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
+/// Reads which row of the sender's an ask is about: the one it names, else what the text tells.
+pub type AskedRows<'a> = dyn Fn(Option<Subtask>, &str) -> Result<AskedRow, Refusal> + 'a;
+
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
     /// The co daemon.
@@ -364,6 +373,8 @@ pub struct Mail<'a> {
     pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.
     pub places: &'a EmptyPlaces<'a>,
+    /// Reads which row of the sender's an ask is about.
+    pub rows: &'a AskedRows<'a>,
     /// Opens what a member's files go out from.
     pub outbox: &'a dyn Fn() -> Result<Outbox, Refusal>,
     /// The member's home: its co command and its wait's record.

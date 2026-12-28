@@ -76,8 +76,8 @@ const PACKED: &str = "CO_CLIPPY_PACKED";
 /// Why no program came of it.
 #[derive(Debug, thiserror::Error)]
 pub enum MakeError {
-    /// The commit names another compiler than the one that this program has the parts of.
-    #[error("it is built by Rust {named}, and this program has Rust {} alone", Compiler::SERVES.version())]
+    /// The commit names another compiler than those that this program has the parts of, or than the one that was given.
+    #[error("it is built by Rust {named}, which this program does not bring")]
     OtherCompiler {
         /// The one that it names.
         named: String,
@@ -142,6 +142,8 @@ pub struct Making<'m> {
     pub commit: &'m Sha,
     /// The build's own folder. What it holds goes first.
     pub folder: &'m Path,
+    /// The compiler that the commit names.
+    pub compiler: Compiler,
     /// The compiler's folder, by its path without links.
     pub toolchain: &'m Path,
     /// How much it may take.
@@ -162,15 +164,14 @@ struct Channel {
 }
 
 impl Compiler {
-    /// Refused unless `named`, the `rust-toolchain.toml` of a commit, names this one.
-    pub fn builds(self, named: &str) -> Result<(), MakeError> {
-        let Chosen { toolchain } = toml::from_str(named)?;
-        match toolchain.channel == self.version() {
-            true => Ok(()),
-            false => Err(MakeError::OtherCompiler {
-                named: toolchain.channel,
-            }),
-        }
+    /// The one that `chosen`, the `rust-toolchain.toml` of a commit, names.
+    pub fn named_in(chosen: &str) -> Result<Compiler, MakeError> {
+        let Chosen { toolchain } = toml::from_str(chosen)?;
+        let named = toolchain.channel;
+        Compiler::KNOWN
+            .into_iter()
+            .find(|known| known.version() == named)
+            .ok_or(MakeError::OtherCompiler { named })
     }
 }
 
@@ -179,12 +180,12 @@ impl Making<'_> {
     pub fn clippy(&self) -> Result<Vec<u8>, MakeError> {
         let began = Instant::now();
         let folder = self.emptied()?;
-        let workspace = format!("clippy/{}", Compiler::SERVES.version());
+        let workspace = format!("clippy/{}", self.compiler.version());
         let fenced = self.fenced(&folder, &workspace, began, None)?;
         let at = folder.join("code").join(&workspace);
         let script = folder.join("code/clippy/fetch.sh");
         let script = script.to_string_lossy();
-        let words = ["/bin/sh", &script, Compiler::SERVES.version()];
+        let words = ["/bin/sh", &script, self.compiler.version()];
         let source = Command::new(words.map(str::to_owned), BUILD)
             .cwd(&at)
             .env(fenced.env().own_git());
@@ -250,7 +251,11 @@ impl Making<'_> {
         files.lay(&code, Whose::Others(self.bounds))?;
         let named = code.join("rust-toolchain.toml");
         let named = fs::read_to_string(&named).map_err(io_at(&named))?;
-        Compiler::SERVES.builds(&named)?;
+        let named = Compiler::named_in(&named)?;
+        if named != self.compiler {
+            let named = named.version().to_owned();
+            return Err(MakeError::OtherCompiler { named });
+        }
         let git = self.runner.apple_git(folder).map_err(FencedError::from)?;
         let mut starts =
             vec![Started::at(git.parent().unwrap_or(&git).to_owned(), None)?];
@@ -289,7 +294,7 @@ impl Making<'_> {
             code: &code,
             workspace,
             built: folder.join("target"),
-            compiler: Compiler::SERVES,
+            compiler: self.compiler,
             toolchain: Some(self.toolchain),
             wraps: None,
             others: false,
@@ -370,7 +375,7 @@ impl Making<'_> {
         }
         let by_clippy =
             says(&[&program, &rustc.to_string_lossy(), "-vV"], Some(&clippy))?;
-        let release = format!("release: {}", Compiler::SERVES.version());
+        let release = format!("release: {}", self.compiler.version());
         if !by_clippy.lines().any(|line| line == release) {
             return refused("the clippy it carries does not start", &by_clippy);
         }

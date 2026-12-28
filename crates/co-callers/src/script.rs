@@ -20,7 +20,7 @@ static IMPORT: LazyLock<Regex> = pattern!(
 );
 
 /// Whether `file` holds JavaScript or TypeScript.
-pub(crate) fn is_script(file: &str) -> bool {
+pub fn is_script(file: &str) -> bool {
     let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
     matches!(
         ending,

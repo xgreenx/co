@@ -2,6 +2,7 @@
 //! lock on a page while they start one.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs,
     path::{
@@ -188,6 +189,19 @@ impl Acting for CompanyDoers {
 
     fn reserve(&self, pr: &PullRequestRef) -> Result<FileLock, ActError> {
         self.doers().reserve(pr)
+    }
+
+    fn approve(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), ActError> {
+        self.doers().approve(pr, head)
+    }
+
+    fn retract(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        approvals: &BTreeSet<u64>,
+    ) -> Result<bool, ActError> {
+        self.doers().retract(pr, head, approvals)
     }
 
     fn withdraw(&self, act: &Act) -> Result<(), ActError> {

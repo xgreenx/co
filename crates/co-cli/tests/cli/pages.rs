@@ -277,6 +277,8 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
         let ended = LookEnded {
             row: row.to_owned(),
             found,
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         };
         for body in [Body::from(opened), Body::from(ended)] {
             let written = folder.append(&task, &session("local_other"), body, None);

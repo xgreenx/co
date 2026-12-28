@@ -446,8 +446,8 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
 }
 
 /// Each form of an approval is read, with the pull request that gh would approve. Breaks: read the flags as words alone, so
-/// that `-ab` or a text named `-R` hides one; take a `-R` that is a text for the repository; leave out a form of `gh api`; or
-/// take a comment for an approval.
+/// that `-ab` or a text named `-R` hides one; take a `-R` that is a text for the repository; take a link that the word does
+/// not begin with; leave out a form of `gh api`; or take a comment for an approval.
 #[test]
 fn a_call_that_approves_tells_which_pull_request() {
     let judge = Judge::new();
@@ -484,6 +484,7 @@ fn a_call_that_approves_tells_which_pull_request() {
         "-R acme/shop pr review 9 --approve=true",
         "pr review https://github.com/acme/shop/pull/9 -a -R acme/other",
         "pr review https://github.com/acme/shop/pull/9/files -a",
+        "pr review https://github.com/Acme/shop/pull/9 -a",
         "ok 9 -R acme/shop",
         "api repos/Acme/shop/pulls/9/reviews -f event=APPROVE",
         "api repos/acme/shop/pulls/9/reviews -f body=x -F event=@event",
@@ -511,6 +512,12 @@ fn a_call_that_approves_tells_which_pull_request() {
     let by_variable = "query=mutation($e: PullRequestReviewEvent!) { submitPullRequestReview(input: {event: $e}) { clientMutationId } }";
     for given in [
         &["pr", "review", "--approve"][..],
+        &[
+            "pr",
+            "review",
+            "http://github.com/acme/other/pull/8/https://github.com/acme/shop/pull/9",
+            "-a",
+        ],
         &["pr", "review", "a-branch", "-a"],
         &[
             "api",

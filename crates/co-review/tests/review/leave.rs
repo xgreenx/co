@@ -37,6 +37,7 @@ use co_fixtures::{
     },
 };
 use co_review::{
+    at_rest::Moves,
     company::{
         CompanyError,
         Took,
@@ -277,7 +278,9 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
     )]);
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-9");
-    let free = co.free_rows(co.standing(&roster)?)?.to_string();
+    let free = co
+        .free_rows(co.standing(&roster)?, &Moves::default())?
+        .to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
     let busy = || -> Outcome<bool> { Ok(desk.busy()?.contains("local_dev-9")) };
     assert!(!busy()?, "dev-9 holds no row");
@@ -337,7 +340,9 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     desk.hire("dev-11", "developer", "claude")?;
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-11");
-    let free = co.free_rows(co.standing(&roster)?)?.to_string();
+    let free = co
+        .free_rows(co.standing(&roster)?, &Moves::default())?
+        .to_string();
     assert!(
         free.contains(&format!("`co take {} A`", desk.task)),
         "{free}"

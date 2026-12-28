@@ -75,6 +75,30 @@ const V1_100_1: [Archive; 5] = [
     },
 ];
 
+/// The same of [`Compiler::V1_101_0`], of https://static.rust-lang.org/dist/channel-rust-1.101.0.toml.
+const V1_101_0: [Archive; 5] = [
+    Archive {
+        url: "https://static.rust-lang.org/dist/2026-12-24/rustc-1.101.0-aarch64-apple-darwin.tar.xz",
+        sha256: "363255fc6383e76914f449499d3262fffa7cedbd1f3141f43a042656372ed1f4",
+    },
+    Archive {
+        url: "https://static.rust-lang.org/dist/2026-12-24/cargo-1.101.0-aarch64-apple-darwin.tar.xz",
+        sha256: "b0605e3bfa84d23e6566f91c8b7451b75f45ea20bb43ebb86c646c48ddfc6d37",
+    },
+    Archive {
+        url: "https://static.rust-lang.org/dist/2026-12-24/rust-std-1.101.0-aarch64-apple-darwin.tar.xz",
+        sha256: "7122678529507c84881fe191fa2be6d28014b9cbf73723853d161680bffe2b0d",
+    },
+    Archive {
+        url: "https://static.rust-lang.org/dist/2026-12-24/rustc-dev-1.101.0-aarch64-apple-darwin.tar.xz",
+        sha256: "cc302b0e7e72d17c40c621b25aa2dafd634db6f08fe28a73260bb9597c6be6b4",
+    },
+    Archive {
+        url: "https://static.rust-lang.org/dist/2026-12-24/llvm-tools-1.101.0-aarch64-apple-darwin.tar.xz",
+        sha256: "eefa29c768842aa2f5276cd81eab1d6406f92e500a31b3f8016be0c092f6ef7e",
+    },
+];
+
 /// Why the compiler is not there.
 #[derive(Debug, Error)]
 pub enum ToolchainError {
@@ -99,7 +123,9 @@ pub enum ToolchainError {
 pub struct OwnToolchains {
     /// That folder.
     pub folder: PathBuf,
-    /// The parts of the compiler that serves.
+    /// The one of them that is laid.
+    pub compiler: Compiler,
+    /// Its parts.
     pub archives: &'static [Archive],
 }
 
@@ -113,22 +139,32 @@ pub struct OwnToolchain {
 }
 
 impl OwnToolchains {
-    /// Those in the update's folder `builds`; none on a system for which this program names no archives: there the machine's
+    /// Those in the update's folder `builds`, of which the one that serves is laid; none on a system for which this program names no archives: there the machine's
     /// own compiler serves.
     pub fn of(builds: &Path) -> Option<OwnToolchains> {
         cfg!(all(target_os = "macos", target_arch = "aarch64")).then(|| OwnToolchains {
             folder: builds.join("toolchains"),
+            compiler: Compiler::SERVES,
             archives: Archive::parts(Compiler::SERVES),
         })
     }
 
-    /// The compiler that serves, fetched and unpacked by `runner` where it is not there yet. It gets its name once it is
+    /// The same folder, in which `compiler` is laid.
+    pub fn with(&self, compiler: Compiler) -> OwnToolchains {
+        OwnToolchains {
+            folder: self.folder.clone(),
+            compiler,
+            archives: Archive::parts(compiler),
+        }
+    }
+
+    /// The compiler, fetched and unpacked by `runner` where it is not there yet. It gets its name once it is
     /// whole, and one caller at a time lays it.
     pub fn laid(
         &self,
         runner: &dyn CommandRunner,
     ) -> Result<OwnToolchain, ToolchainError> {
-        let version = Compiler::SERVES.version();
+        let version = self.compiler.version();
         let laid = self.folder.join(version);
         fs::create_dir_all(&self.folder).map_err(io_at(&self.folder))?;
         let lock = self.folder.join("lock");
@@ -156,6 +192,7 @@ impl Archive {
     const fn parts(compiler: Compiler) -> &'static [Archive] {
         match compiler {
             Compiler::V1_100_1 => &V1_100_1,
+            Compiler::V1_101_0 => &V1_101_0,
         }
     }
 

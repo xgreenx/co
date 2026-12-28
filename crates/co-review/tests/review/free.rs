@@ -15,7 +15,10 @@ use co_fixtures::{
     pr,
     tasks::pull,
 };
-use co_review::company::Took;
+use co_review::{
+    at_rest::Moves,
+    company::Took,
+};
 use co_store::roster::{
     Change,
     Roster,
@@ -53,7 +56,7 @@ impl Desk {
         let roster = Roster::of(self.store())?;
         let co = self.co(key);
         let member = co.standing(&roster)?;
-        Ok(co.free_rows(member)?.to_string())
+        Ok(co.free_rows(member, &Moves::default())?.to_string())
     }
 }
 

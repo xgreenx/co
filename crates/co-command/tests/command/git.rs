@@ -12,11 +12,17 @@ use std::{
 
 use co_command::git::{
     Difference,
+    GitCall,
     GitSettings,
+    Pinned,
     PublicClones,
+    PushWords,
+    Sent,
+    SignIn,
 };
 use co_core::{
     Env,
+    Sha,
     company::CHECKOUT,
 };
 
@@ -199,4 +205,129 @@ fn the_first_variable_by_name_that_differs_is_named_with_its_fix() {
         differs.to_string(),
         "GIT_CONFIG_KEY_5: set .claude/settings.json's env entry to \"protocol.ssh.allow\""
     );
+}
+
+/// Breaks: take the first of `--x` and `--no-x`; read an option by its whole name alone; or take the value of another one for
+/// it.
+#[test]
+fn the_last_of_an_option_and_its_no_counts() -> Result<(), Box<dyn Error>> {
+    let push = |line: &str| {
+        let words = format!("push {line} origin lights");
+        PushWords::of(&GitCall::of(words.split_whitespace().map(OsString::from)))
+            .ok_or("a push")
+    };
+    type Reads = fn(&PushWords) -> bool;
+    let options: [(&str, &str, Reads); 7] = [
+        ("--delete", "--no-delete", PushWords::deletes),
+        ("-d", "--no-del", PushWords::deletes),
+        ("--dry-run", "--no-dry-run", PushWords::is_dry),
+        ("-n", "--no-dry", PushWords::is_dry),
+        ("--all", "--no-branches", PushWords::is_of_every_branch),
+        ("--mirr", "--no-mirror", PushWords::is_of_every_branch),
+        ("-u", "--no-set-upstream", PushWords::sets_upstream),
+    ];
+    for (on, off, reads) in options {
+        assert!(reads(&push(on)?), "{on}");
+        assert!(reads(&push(&format!("{off} {on}"))?), "{off} {on}");
+        assert!(!reads(&push(&format!("{on} {off}"))?), "{on} {off}");
+        assert!(!reads(&push(&format!("-o {on}"))?), "-o {on}");
+    }
+    let unchecked = push("-o unchecked=red --no-push-option")?.unchecked;
+    assert_eq!(unchecked, None);
+    Ok(())
+}
+
+/// Breaks: take the shim's own setting for a sign-in, or let another one pass; read the option of a value; or take the name
+/// that ssh asks for, or an `@` in a path, for a password.
+#[test]
+fn the_words_of_a_call_that_may_be_a_sign_in_are_found_by_their_place() {
+    let found =
+        |line: &str| GitCall::of(line.split_whitespace().map(OsString::from)).sign_in();
+    for line in [
+        "-c http.extraHeader=word push",
+        "-C there -c core.hooksPath=hooks -c a.b=c push origin",
+        "--config-env http.extraHeader=WORD push",
+        "--config-env=http.extraHeader=WORD push",
+    ] {
+        assert_eq!(found(line), Some(SignIn::Setting), "{line}");
+    }
+    for (scheme, name) in [("https", "ada"), ("https", "ada:"), ("ssh", "ada:")] {
+        for before in ["push ", "push --repo="] {
+            let line = format!("{before}{scheme}://{name}@example.com/a/b lights");
+            assert_eq!(found(&line), Some(SignIn::Address), "{line}");
+        }
+    }
+    for line in [
+        "-C -c push origin lights",
+        "-c core.hooksPath=hooks push origin lights",
+        "push ssh://git@example.com/a/b lights",
+        "push https://example.com/a@b/c lights",
+        "push git@example.com:a/b lights",
+    ] {
+        assert_eq!(found(line), None, "{line}");
+    }
+}
+
+/// Breaks: read `-fu` as one option; take the value of an option for the remote; hand git the reason; or send the refspecs of
+/// before beside the new ones.
+#[test]
+fn a_push_is_read_by_its_words_and_sent_again_by_commit() -> Result<(), Box<dyn Error>> {
+    let call = |line: &str| GitCall::of(line.split_whitespace().map(OsString::from));
+    let push = |line: &str| PushWords::of(&call(line)).ok_or("a push");
+    assert_eq!(PushWords::of(&call("commit -m push")), None);
+    for line in [
+        "push -fu origin lights",
+        "push --force --set-upstream origin lights",
+        "push --repo=origin -u -f -- origin lights",
+        "push --recurse-submodules check -u origin lights",
+        "push --recurse check --no-set-upstream --set-up origin lights",
+        "push --repo elsewhere --no-repo -u origin lights",
+    ] {
+        let words = push(line)?;
+        assert_eq!(words.remote, Some("origin".into()), "{line}");
+        assert_eq!(words.refspecs, ["lights"], "{line}");
+        assert!(words.sets_upstream() && !words.is_dry(), "{line}");
+    }
+    for line in [
+        "push -o unchecked=red -o ci.skip origin",
+        "push --push-option unchecked=red -oci.skip origin",
+        "push -ounchecked=red --push-option=ci.skip origin",
+    ] {
+        let words = push(line)?;
+        assert_eq!(words.unchecked.as_deref(), Some("red"), "{line}");
+        let sent = words.for_git(call(line));
+        let sent = sent.words().map(|word| word.to_string_lossy().into_owned());
+        let sent: Vec<String> = sent.collect();
+        assert!(
+            !sent.iter().any(|word| word.contains("unchecked")),
+            "{sent:?}"
+        );
+        assert!(sent.iter().any(|word| word.contains("ci.skip")), "{sent:?}");
+        assert_eq!(words.remote, Some("origin".into()), "{line}");
+    }
+    let line = "-C elsewhere -c a.b=c push --force -v origin +lights";
+    let (id, there): (Sha, Sha) = ("a".repeat(40).parse()?, "b".repeat(40).parse()?);
+    let sent = Sent {
+        over: Some("b".repeat(7)),
+        from: "refs/heads/lights".to_owned(),
+        to: "refs/heads/lights".to_owned(),
+        commit: Some(id.clone()),
+    };
+    let refs = [Pinned {
+        sent: &sent,
+        from: id.to_string(),
+        replaces: Some(there.clone()),
+    }];
+    let again = push(line)?.of_refs(&call(line), "origin", &refs);
+    let again: Vec<String> = again
+        .words()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    let lease = format!("--force-with-lease=refs/heads/lights:{there}");
+    let refspec = format!("{id}:refs/heads/lights");
+    let words = [
+        "-c", "a.b=c", "push", "-v", &lease, "--", "origin", &refspec,
+    ];
+    assert_eq!(again, words);
+    Ok(())
 }

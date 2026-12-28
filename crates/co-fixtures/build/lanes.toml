@@ -1,5 +1,5 @@
 # What `co run` may start.
-programs = ["cargo test", "cargo check"]
+programs = ["cargo test", "cargo check", "cargo clippy"]
 # How many long runs go side by side. More than one only with `copy = true` for a repository, or with a script that gives
 # each `CO_RUN_PLACE`, 1 for the first, a folder and a build output of its own.
 main = 1
@@ -46,5 +46,11 @@ reasons = ["macos"]
 # A whole run of a command that `covers` names stays out of the queue until GitHub answered it.
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }
-# A run that is added beside each one that begins with the words of `with`, on the same files.
-# beside = [{ with = "cargo clippy", run = "cargo test --test layers" }]
+# What a `git push` has its commit pass before it sends it, where `away` or `[leaves]` takes the runs of the repository: the
+# commands of one step side by side, then those of the next. Without the line `Cargo.toml` asks for Clippy and the tests, and
+# `foundry.toml` for `forge test`.
+# push = [["cargo clippy --all-targets"], ["cargo test"]]
+# Where that push runs Clippy, the manager alone starts it by hand. With this line a member starts by hand only tests by
+# their names: the tests of a whole file, crate or repository are refused, and any command that the push has word for word.
+# The manager starts any, and so does a run with a reason that goes `alone`; tests with `--mac` start too.
+# by_hand = "named"

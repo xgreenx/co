@@ -2,7 +2,10 @@
 
 use crate::{
     Kind,
-    lints::Package,
+    lints::{
+        Module,
+        Package,
+    },
 };
 use serde::Deserialize;
 
@@ -14,6 +17,8 @@ pub(crate) struct Rules {
     pub(crate) entry: Vec<Rule>,
     /// Its own words on which packages ask a network, a database or a program.
     pub(crate) package: Vec<Package>,
+    /// The same of the packages of npm.
+    pub(crate) module: Vec<Module>,
 }
 
 impl Default for Rules {
@@ -25,6 +30,7 @@ impl Default for Rules {
                 by: By::Command(String::new()),
             }],
             package: Vec::new(),
+            module: Vec::new(),
         }
     }
 }
