@@ -22,6 +22,7 @@ use crate::{
 use co_core::{
     Command,
     CommandRunner,
+    Done,
     Env,
     GitDir,
     NotASha,
@@ -158,12 +159,8 @@ impl Files {
         let git =
             GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
-        let asks = |folder: &Path, args: &[&str]| {
-            let env = Env::current().real().for_repo();
-            SteadyGit::default().run(&Command::git(args, DEADLINE).cwd(folder).env(env))
-        };
         let named = format!("{commit}^{{commit}}");
-        let held = asks(&clone, &["rev-parse", "--quiet", "--verify", &named])?;
+        let held = Files::asked(&clone, &["rev-parse", "--quiet", "--verify", &named])?;
         if held.code == Some(1) {
             return Err(TreeError::NoCommit {
                 clone,
@@ -172,8 +169,8 @@ impl Files {
         }
         held.checked()?;
         let tree = format!("{commit}^{{tree}}");
-        let tree = asks(&clone, &["rev-parse", "--verify", &tree])?.checked()?;
-        let within = asks(folder, &["rev-parse", "--show-prefix"])?.checked()?;
+        let tree = Files::asked(&clone, &["rev-parse", "--verify", &tree])?.checked()?;
+        let within = Files::asked(folder, &["rev-parse", "--show-prefix"])?.checked()?;
         let within = String::from_utf8_lossy(&within.stdout).into_owned();
         Ok(Files {
             folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
@@ -222,8 +219,14 @@ impl Files {
     /// Whether the files of `tree` are those of `commit`, both in `clone`.
     fn are_of(clone: &Path, commit: &Sha, tree: &Sha) -> Result<bool, TreeError> {
         let of = format!("{commit}^{{tree}}");
-        let of = Files::git(clone, None, &["rev-parse", "--verify", &of])?;
-        Ok(of.trim() == tree.as_str())
+        let of = Files::asked(clone, &["rev-parse", "--verify", &of])?.checked()?;
+        Ok(String::from_utf8_lossy(&of.stdout).trim() == tree.as_str())
+    }
+
+    /// What git answers in `folder` for a read of the clone's objects alone.
+    fn asked(folder: &Path, args: &[&str]) -> Result<Done, RunError> {
+        let env = Env::current().real().for_repo();
+        SteadyGit::default().run(&Command::git(args, DEADLINE).cwd(folder).env(env))
     }
 
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
