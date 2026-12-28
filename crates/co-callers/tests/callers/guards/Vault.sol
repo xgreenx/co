@@ -34,6 +34,8 @@ contract Vault is Own {
         if (by > until) _late(by);
         if (by == 1) _may(by);
         if (by == 2) _again(by);
+        if (by == 3) _either(by);
+        if (by == 4) _both(by);
         until = by;
     }
 
@@ -50,6 +52,14 @@ contract Vault is Own {
     }
 
     function _again(uint256 by) private pure { _again(by); }
+
+    function _either(uint256 by) private pure {
+        if (by > 6) { revert Late(by); } else { by--; }
+    }
+
+    function _both(uint256 by) private pure {
+        if (by > 7) { _late(by); } else { _zero(); }
+    }
 }
 
 struct Kept { uint256 sum; }

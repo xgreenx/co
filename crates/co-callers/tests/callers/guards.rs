@@ -69,8 +69,12 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "31 Vault.early: _late(until)",
             "33 Vault.close: early",
             "34 Vault.close: _late(by)",
-            "41 Vault._late: revert Late(by)",
-            "62 half: revert()",
+            "38 Vault.close: _both(by)",
+            "43 Vault._late: revert Late(by)",
+            "57 Vault._either: revert Late(by)",
+            "61 Vault._both: _late(by)",
+            "61 Vault._both: _zero()",
+            "72 half: revert()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");

@@ -135,6 +135,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let (tree, laid) =
         InTurn::trees(&System::default(), clone, &asked.head, &switched.files)
             .expect("the trees");
+    let guards = switched.words().len();
     let turn = InTurn {
         tree: laid,
         option: Switched::OPTION.to_owned(),
@@ -194,9 +195,15 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             "{said}"
         );
     }
-    let tried = "\nin turn: 9\n1 missed\n2 noticed\n3 missed\n4 noticed\n5 noticed\n\
-                 6 noticed\n7 noticed\n8 unsure\n";
-    let said = ends(Some(End::Passed), tried);
+    let tried: String = (1..=guards)
+        .map(|guard| match guard {
+            1 | 3 => format!("{guard} missed\n"),
+            8 => format!("{guard} unsure\n"),
+            _ => format!("{guard} noticed\n"),
+        })
+        .collect();
+    let tried = format!("\nin turn: {}\n{tried}", guards + 1);
+    let said = ends(Some(End::Passed), &tried);
     for words in [
         "Which test do you add, or why can the guard go?",
         "chain/src/Vault.sol:13",
