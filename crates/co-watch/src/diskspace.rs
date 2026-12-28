@@ -207,7 +207,7 @@ impl<D: Disk> Duty for DiskSpace<D> {
         };
         told.mark = Some(mark);
         let mut text = format!(
-            "{ABOUT_THE_DISK}{} free, under {}.** Nothing is deleted.",
+            "{ABOUT_THE_DISK}{} free, under {}.**",
             Bytes(free),
             Bytes(self.room.of(mark))
         );

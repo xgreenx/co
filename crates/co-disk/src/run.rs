@@ -76,6 +76,7 @@ impl Run<'_> {
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
             free: self.disk.home.free_space()?,
+            by_itself: self.disk.unpressed.is_some(),
         })?;
         self.finish()?;
         let things = chosen

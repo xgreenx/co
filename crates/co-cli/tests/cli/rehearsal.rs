@@ -413,7 +413,8 @@ fn used(counts: &str) -> Used {
     }
 }
 
-/// Breaks: have a duty read each task's plan once more in its first turn; or one of [`APART`] read the tasks.
+/// Breaks: have a duty read each task's plan once more in its first turn; or one of [`APART`] read the tasks; or
+/// have a rehearsal free the disk, which is that of the daemon beside it.
 #[test]
 fn a_start_reads_no_plan_more_often_than_its_line_says() {
     if let (Some(build), Some(home), Some(tasks)) =
@@ -451,4 +452,5 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
             "{duty} asks {most} times over {MANY} tasks"
         );
     }
+    assert!(!many.contains_key("disk-clean"), "it frees no disk");
 }

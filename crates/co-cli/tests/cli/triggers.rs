@@ -13,6 +13,7 @@ use co_cli::cmd::hook::triggers::{
     TableError,
 };
 use co_core::Build;
+use regex::Regex;
 
 /// The table of a build whose `triggers.toml` holds `text`.
 pub(crate) fn read(text: &str) -> Result<Table, TableError> {
@@ -154,6 +155,59 @@ fn an_output_pattern_fires_on_the_result_s_text() {
         .result("a", "https://github.com/o/r/pull/876 merged at 5f0c1d2.");
     let rule = table(r#"{ output = "pull/\\d+ merged at" }"#);
     assert_eq!(transcript.fires(&rule, 0..usize::MAX), vec![fire(0, 1)]);
+}
+
+/// Breaks: take a word that a match can do without for one it holds, as that of one way of several, of a part that may be
+/// missing or of one in any letters; or look for the words of the first part alone.
+#[test]
+fn a_pattern_fires_at_each_text_that_its_expression_matches() {
+    let expressions = [
+        "merged",
+        "(?i)merged",
+        "merged|closed",
+        "merged|\\d+",
+        "(?:re)?open",
+        "(?:re)*open",
+        "(?:re)+open",
+        "(?:re){0,2}open",
+        "(re|un)open(ed)?",
+        "pull/\\d+ (?:merged|closed) at",
+        "^merged",
+        "(?m)^merged$",
+        "[a-c]losed",
+        "clos(?:ed|es)",
+        "gr(?:ü|ö)n",
+        "a?",
+        "",
+    ];
+    let texts = [
+        "merged",
+        "MERGED",
+        "it is merged",
+        "closed",
+        "it closes",
+        "open",
+        "reopened",
+        "unopen",
+        "pull/7 closed at",
+        "pull/7 opened at",
+        "grün",
+        "GRÖN",
+        "7",
+        "nothing",
+    ];
+    for expression in expressions {
+        let written = expression.replace('\\', r"\\");
+        let rule = table(&format!("{{ output = \"{written}\" }}"));
+        let built = Regex::new(expression).expect("an expression");
+        for text in texts {
+            let transcript = Transcript::default()
+                .call("a", "Bash", r#"{"command":"ls"}"#)
+                .result("a", text);
+            let fires = !transcript.fires(&rule, 0..usize::MAX).is_empty();
+            assert_eq!(fires, built.is_match(text), "{expression:?} {text:?}");
+        }
+    }
 }
 
 /// Break: read a failed call as one that passed; its `Exit code` line stands before the text.
