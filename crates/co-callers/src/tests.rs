@@ -237,7 +237,8 @@ impl<'l> Paths<'l> {
         let has = |word: &str| lines.iter().any(|line| line.contains(word));
         let finds_home = has(HOME);
         let mut read = BTreeSet::new();
-        if has(WORKSPACE) {
+        let mut outside_texts = lines.iter().flat_map(|line| line.split('"').step_by(2));
+        if outside_texts.any(|code| code.contains(WORKSPACE)) {
             read.extend(self.links.packages.keys().map(|folder| Reads {
                 path: folder.clone(),
                 code: true,

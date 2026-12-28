@@ -190,11 +190,17 @@ impl World {
         self.kept(&format!(r#"{{"commit":"{commit}","items":[{items}]}}"#))
     }
 
-    /// Keeps an index of `commit` whose `tests` are named each with the digest of what it runs.
-    fn tested(&self, commit: &str, tests: &str) -> Outcome {
+    /// Keeps an index of `commit` with two tests: one of `main`, one of nothing.
+    fn tested(&self, commit: &str) -> Outcome {
         self.kept(&format!(
-            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","tests":{{{tests}}},
-                "packages":{{}},"for_all":{{}},"left_out":[["src/mac.rs","it_wakes"]],"lacks":[]}}}}"#
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","left_out":[["src/mac.rs","it_wakes"]],
+                "lacks":[],"links":{{"packages":{{"":"station"}},"pieces":[
+                {{"package":"station","name":"station main().","file":"src/main.rs","first":1,"last":1,"test":null,
+                  "for_tests":false,"uses":[],"by_trait":[],"stands_for":null,"reads":[]}},
+                {{"package":"station","name":"station it_runs().","file":"tests/main.rs","first":1,"last":4,
+                  "test":"station::main","for_tests":true,"uses":[0],"by_trait":[],"stands_for":null,"reads":[]}},
+                {{"package":"station","name":"station it_brakes().","file":"tests/main.rs","first":6,"last":9,
+                  "test":"station::main","for_tests":true,"uses":[],"by_trait":[],"stands_for":null,"reads":[]}}]}}}}}}"#
         ))
     }
 
@@ -204,54 +210,55 @@ impl World {
     }
 }
 
-/// Breaks: say no word of a commit without an index; print the tests alone, and not the commit that they are held
+/// Breaks: say no word of a clone whose main has no list; print the tests alone, and not the commit that they are held
 /// against or why all are named; or say nothing of a test that was not compiled.
 #[test]
 fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     let world = World::new()?;
-    let head = world.freshened()?;
-    let (short, base) = (&head[..7], &world.base[..7]);
+    let base = &world.base[..7];
     let none = world.co(&["tests"])?;
     assert_eq!(none.code, Some(1), "{none}");
-    let why = format!("no call paths at {short}: it is not built");
+    let why = format!("no commit of main at or before {base} has a list of its tests");
     assert!(none.stderr.contains(&why), "{none}");
 
-    world.tested(
-        &head,
-        r#""station::main it_brakes":"01","station::main it_runs":"02""#,
-    )?;
+    world.tested(&world.base)?;
     let left_out = "Not known, since it is not compiled where the index was made: it_wakes, src/mac.rs.\n";
-    let all = world.co(&["tests"])?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
+    let head = clone.commit_all("a number");
+    let some = world.co(&["tests"])?;
     let expected = format!(
-        "All 2 tests, {short} against {base}: no commit before it has a list of its tests to hold it against.\n{left_out}"
-    );
-    assert_eq!(all.stdout, expected, "{all}");
-
-    world.tested(
-        &world.base,
-        r#""station::main it_brakes":"01","station::main it_runs":"03""#,
-    )?;
-    let some = world.co(&["tests", &head])?;
-    let expected = format!(
-        "1 of 2 tests, {short} against {base}.\nstation::main it_runs\n{left_out}"
+        "1 of 2 tests, {} against {base}.\nstation::main it_runs\n{left_out}",
+        &head[..7]
     );
     assert_eq!(some.stdout, expected, "{some}");
+
+    fs::write(clone.join("rust-toolchain"), "stable\n")?;
+    let head = clone.commit_all("a toolchain");
+    let all = world.co(&["tests", &head])?;
+    let expected = format!(
+        "All 2 tests, {} against {base}: `rust-toolchain` differs, by which everything is built or run.\n{left_out}",
+        &head[..7]
+    );
+    assert_eq!(all.stdout, expected, "{all}");
     Ok(())
 }
 
-/// Break: call it a fault that code in no language of the index has none.
+/// Break: call it a fault that code in no language of the index has none, or a change that touches no code.
 #[test]
-fn a_repository_without_code_to_read_is_told_so() -> Outcome {
+fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
     shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
-    shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
-    let told = world.co(&["of"])?;
-    assert_eq!(
-        told.stderr,
-        "co: co callers: this repository holds no code that can be read here\n",
-        "{told}"
-    );
+    for (nothing, said) in [
+        (Why::NoCode, "this repository holds no code"),
+        (Why::Untouched, "the change touches no code"),
+    ] {
+        shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(nothing))?;
+        let told = world.co(&["of"])?;
+        let said = format!("co: co callers: {said} that can be read here\n");
+        assert_eq!(told.stderr, said, "{told}");
+    }
     Ok(())
 }
 
@@ -326,8 +333,15 @@ fn a_change_is_answered_once_its_head_has_an_index() -> Outcome {
         NoIndex::Never(why),
     )?;
     let broken = world.co_as("local_other", &["of"])?;
-    let why = format!("no call paths at {short}: it does not compile");
-    assert!(broken.stderr.contains(&why), "{broken}");
+    let why = format!("no call paths at {short}: it does not compile\n");
+    assert!(broken.stderr.ends_with(&why), "{broken}");
+    world.indexed(&world.base, "")?;
+    let broken = world.co_as("local_other", &["of"])?;
+    let why = format!(
+        "no call paths at {short}: it does not compile; the last commit before it that has them is {}\n",
+        &world.base[..7]
+    );
+    assert!(broken.stderr.ends_with(&why), "{broken}");
     Ok(())
 }
 

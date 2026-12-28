@@ -9,6 +9,7 @@ use std::{
 use clap::Args;
 use co_callers::ORIGIN_HEAD;
 use co_core::{
+    AnsweredPoint,
     ChangeName,
     GitDir,
     LOCAL_MAIN,
@@ -30,7 +31,10 @@ use co_review::{
     opened::Branch,
     pr_row::OpenRow,
 };
-use co_store::task::Turn;
+use co_store::task::{
+    Tasks as _,
+    Turn,
+};
 
 use super::Post;
 use crate::{
@@ -59,6 +63,10 @@ pub struct OpenArgs {
     /// row there without it. It takes the row for you.
     #[arg(long)]
     row: Vec<String>,
+    /// How you build a point of the owner that a row names which this takes for you, once for each, as `co take` asks:
+    /// `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
+    #[arg(long = "point", value_name = "point=answer")]
+    points: Vec<AnsweredPoint>,
     /// What the change is and why, for its reviewers; - reads standard input.
     #[arg(long)]
     body_file: BodyFile,
@@ -78,7 +86,12 @@ impl Command for OpenArgs {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let OpenArgs { id, row, body_file } = self;
+        let OpenArgs {
+            id,
+            row,
+            points,
+            body_file,
+        } = self;
         let place = &ctx.company;
         let text = body_file.read()?;
         let here = env::current_dir()
@@ -89,6 +102,11 @@ impl Command for OpenArgs {
             .iter()
             .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
+        let known = co.store.load(id.as_str())?;
+        let standing = known
+            .opened_on(&branch.repo, &branch.name)
+            .map(|opened| ChangeName::from(opened.change));
+        let rows = co.rows_answered(&id, standing.as_ref(), rows, &points)?;
         let opened = co.open_change(&id, &branch, &text)?;
         let name = ChangeName::from(opened.change);
         let mut post = Post {

@@ -8,7 +8,13 @@ use crate::{
     Index,
     STOP,
     Why,
-    contracts::Contracts,
+    build::RULES,
+    contracts::{
+        Contracts,
+        is_contract,
+    },
+    loaded,
+    script::is_script,
     typescript::TypeScript,
     workspaces::{
         NoWorkspace,
@@ -144,6 +150,28 @@ impl<'r> Readers<'r> {
             Ok(_) | Err(NoWorkspace::Run(_)) => None,
             Err(NoWorkspace::NoRust) => Some(Why::NoCode),
         }
+    }
+
+    /// Whether one of the files that differ between the commits `from` and `to` of the repository at `clone` is read here as
+    /// text: code, or what tells where code is started. The settings of a build and the versions of what it takes are none.
+    pub fn any_reads(
+        clone: &Path,
+        (from, to): (&Sha, &Sha),
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, RunError> {
+        let to = Files {
+            clone,
+            commit: to,
+            runner,
+        };
+        let reads = |path: &String| {
+            path.ends_with(".rs")
+                || path == RULES
+                || is_script(path)
+                || is_contract(path)
+                || loaded::tells(path)
+        };
+        Ok(to.differing(from)?.iter().any(reads))
     }
 
     /// The index of `commit` with the part of each language that it holds. A part that the commit does not give, or that no

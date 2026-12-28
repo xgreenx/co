@@ -123,13 +123,35 @@ impl Files<'_> {
 
     /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
     pub fn paths(&self) -> Result<Vec<String>, RunError> {
-        let listed = self.listed("--name-only")?;
-        let paths = listed
+        Ok(Files::split(&self.listed("--name-only")?))
+    }
+
+    /// The path of each that differs from the commit `from`, those that only one of the two has among them.
+    pub(crate) fn differing(&self, from: &Sha) -> Result<Vec<String>, RunError> {
+        let (from, to) = (from.as_str(), self.commit.as_str());
+        let words = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            from,
+            to,
+        ];
+        let command = Command::git(words, GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo())
+            .at_most("the paths of the change", MOST_PATHS);
+        Ok(Files::split(&self.runner.run(&command)?.checked()?.stdout))
+    }
+
+    /// The paths that git `listed`.
+    fn split(listed: &[u8]) -> Vec<String> {
+        listed
             .split(|byte| *byte == 0)
-            .filter(|path| !path.is_empty());
-        Ok(paths
+            .filter(|path| !path.is_empty())
             .map(|path| String::from_utf8_lossy(path).into_owned())
-            .collect())
+            .collect()
     }
 
     /// The id of what each file holds, by its path.

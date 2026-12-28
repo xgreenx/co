@@ -7,6 +7,8 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    AnsweredPoint,
+    NamesChange as _,
     PullRequestRef,
     PushCounts,
     Refusal,
@@ -83,6 +85,10 @@ pub struct LinkArgs {
     /// needs no row of yours. Work beyond the repair takes a row of its own.
     #[arg(long, value_name = "MERGED", conflicts_with = "row")]
     mends: Option<PullRequestRef>,
+    /// How you build a point of the owner that a row names which the link takes for you, once for each, as `co take` asks:
+    /// `P-0001.2=as asked`, `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
+    #[arg(long = "point", value_name = "point=answer", conflicts_with = "mends")]
+    points: Vec<AnsweredPoint>,
     /// How to see one row work once it is live, in one line: the command to run, or where to look. The reviewers read it
     /// with the change, and whoever looks at the end goes by it. The row is the one that --row names, or the only one of
     /// the PR; on a PR that is linked, whoever took the row says it, and nothing else of the link changes.
@@ -159,6 +165,7 @@ impl Command for LinkArgs {
             branch,
             row,
             mends,
+            points,
             look,
             shows,
             answers,
@@ -200,6 +207,10 @@ impl Command for LinkArgs {
             .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
         let mended = mends.map(|merged| co.mended(&id, &merged)).transpose()?;
+        let rows = match mended {
+            Some(_) => rows,
+            None => co.rows_answered(&id, Some(&url.name()), rows, &points)?,
+        };
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again && !co.awaits_link(&id, &url.repo)? {
             post.out
