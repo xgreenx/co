@@ -640,11 +640,15 @@ impl SeatTakes {
                 seats: seats.join("; "),
             });
         };
-        self.sends.ask(member, &text, Wake::Ride)?;
+        let ask = self.sends.ask(member, &text, Wake::Ride)?;
+        // The next pass of the duty reads the time off the ask too.
+        let asked = |mailroom: &Mailroom| Some(mailroom.inbox(member).ask(ask)?.at);
+        let since = self.sends.room.read(asked);
+        let since = since.unwrap_or_else(|| self.sends.clock.now().into());
         self.board.oldest(member, named, |seat| {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
-            seat.since = self.sends.clock.now().into();
+            seat.since = since;
             seat.text = text.clone();
         });
         drop(turn);

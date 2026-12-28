@@ -96,8 +96,6 @@ pub struct Ask {
     pub change: ChangeName,
     /// Who reads it.
     pub reader: MemberName,
-    /// Since when they have the seat.
-    pub since: At,
 }
 
 /// What the page shows of a review.
@@ -106,7 +104,7 @@ pub struct Ask {
 pub enum Review {
     /// The chat.
     Chat(Chat),
-    /// Nobody of that name has the seat since then: the verdict is in, or the seat went on.
+    /// Nobody of that name has the seat: the verdict is in, or the seat went on.
     Over,
     /// The reader has work beside it that the page never shows, or a session that cannot be read.
     NotShown,
@@ -115,9 +113,11 @@ pub enum Review {
 /// A reviewer's chat, the oldest line first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chat {
+    /// Since when they have the seat.
+    pub since: At,
     /// Its newest lines, at most [`ReviewRoute::MOST`].
     pub lines: Vec<ChatLine>,
-    /// Whether there are earlier ones.
+    /// Whether there are earlier ones: more than an answer holds, or some before the session last began with nothing said.
     pub more: bool,
     /// How many lines of the session could not be read.
     pub broken: usize,
@@ -246,6 +246,13 @@ impl RawWhat {
     }
 }
 
+/// What a member did since it has the seat.
+struct Session {
+    steps: Steps,
+    /// Whether the session began an empty conversation since then, so that `steps` lacks what came before.
+    is_emptied: bool,
+}
+
 /// What a member was asked.
 struct Mail {
     /// The messages to it, the oldest first.
@@ -260,9 +267,7 @@ impl Ask {
     }
 
     fn names(&self, seat: &TakenSeat) -> bool {
-        seat.change == self.change
-            && seat.since == self.since
-            && seat.name.as_deref() == Some(self.reader.as_str())
+        seat.change == self.change && seat.name.as_deref() == Some(self.reader.as_str())
     }
 }
 
@@ -319,15 +324,16 @@ impl Reviews {
 
     /// The steps of `member` since `since`, those that an answer shows and what they stand under; none where its session
     /// cannot be read.
-    fn steps(&self, member: &str, since: At) -> Result<Option<Steps>, Refusal> {
-        let conversation = self.staff.read(|_, roster| {
+    fn session(&self, member: &str, since: At) -> Result<Option<Session>, Refusal> {
+        let running = self.staff.read(|_, roster| {
             let running = roster.running.get(member)?;
-            running.conversation.parse::<SessionId>().ok()
+            let conversation = running.conversation.parse::<SessionId>().ok()?;
+            Some((conversation, running.since > since))
         })?;
-        let Some(conversation) = conversation else {
+        let Some((conversation, is_emptied)) = running else {
             return Ok(None);
         };
-        Transcript::of_session(&self.projects, &conversation)
+        let steps = Transcript::of_session(&self.projects, &conversation)
             .and_then(|found| match found {
                 Some(transcript) => transcript.steps(since.into(), ReviewRoute::MOST),
                 None => Ok(None),
@@ -335,7 +341,8 @@ impl Reviews {
             .map_err(|error| {
                 let kind = error.kind();
                 Refusal::new(format!("the reviewer's session does not read: {kind}"))
-            })
+            })?;
+        Ok(steps.map(|steps| Session { steps, is_emptied }))
     }
 
     /// The messages to `member` since `since` and for [`HELD`] before.
@@ -406,12 +413,12 @@ impl Beside<'_> {
     }
 
     /// Whether `sent` was in the member's hands since `since`: it came later, or no answer and no verdict on a request that
-    /// it names ended it before. Later any word of the watcher's counts; a colleague's notice or answer asks for nothing.
+    /// it names ended it before. A notice asks for nothing, an offer of the watcher's too, nor does an answer.
     fn held_ask(&self, sent: &Sent, mail: &Mail, since: Timestamp) -> bool {
         let is_ask = !sent.notice && (!sent.answer || sent.asks_back);
         let at = Timestamp::from(sent.at);
         if at >= since {
-            return is_ask || sent.sender == WATCHER;
+            return is_ask;
         }
         is_ask
             && !mail.answered.contains(&sent.id)
@@ -589,7 +596,7 @@ impl Serves for Reviews {
             return Ok(Review::Over);
         };
         let since = Timestamp::from(seat.since);
-        let steps = self.steps(&member, seat.since)?;
+        let session = self.session(&member, seat.since)?;
         let mail = self.mail(&member, since)?;
 
         let reader = Reader::of(&self.staff, &*self.screens)?;
@@ -598,9 +605,17 @@ impl Serves for Reviews {
             .staff
             .read(|index, _| (Places::of(index, projects), index.shared()))?;
         let seats = self.seats.taken()?;
-        let still = seats.iter().any(|now| ask.names(now) && now.to == seat.to);
-        if !still || self.member(&seat.to)?.as_ref() != Some(&member) {
+        let still = seats.iter().find(|now| ask.names(now) && now.to == seat.to);
+        let Some(still) = still else {
             return Ok(Review::Over);
+        };
+        if self.member(&seat.to)?.as_ref() != Some(&member) {
+            return Ok(Review::Over);
+        }
+        if still.since != seat.since {
+            return Err(Refusal::new(
+                "the reviewer took the seat anew meanwhile; ask again",
+            ));
         }
         let beside = Beside {
             reader: &reader,
@@ -614,11 +629,14 @@ impl Serves for Reviews {
             return Ok(Review::NotShown);
         }
         let task = tasks.iter().find(|task| task.id == seat.task);
-        let (Some(steps), Some(task)) = (steps, task) else {
+        let (Some(session), Some(task)) = (session, task) else {
             return Ok(Review::NotShown);
         };
 
-        let Steps { steps, broken } = steps;
+        let Session {
+            steps: Steps { steps, broken },
+            is_emptied,
+        } = session;
         let mut lines = seat.lines(&mail, steps);
         let over = lines.len().saturating_sub(ReviewRoute::MOST);
         let shown = lines.split_off(over);
@@ -635,8 +653,9 @@ impl Serves for Reviews {
                 .unwrap_or_default(),
         };
         Ok(Review::Chat(Chat {
+            since: seat.since,
             lines: shown.into_iter().map(|line| judge.line(line)).collect(),
-            more: over > 0,
+            more: over > 0 || is_emptied,
             broken,
         }))
     }

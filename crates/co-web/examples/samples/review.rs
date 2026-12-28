@@ -122,7 +122,6 @@ pub(crate) fn sample() -> Outcome<Review> {
     let ask = Ask {
         change: seat.change.clone(),
         reader: "rev-1".parse()?,
-        since: seat.since,
     };
     let route = Reviews {
         seats: Arc::new(One(seat)),

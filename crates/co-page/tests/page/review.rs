@@ -125,8 +125,13 @@ impl Desk {
 
     /// The session of `member` runs the conversation.
     fn runs(&self, member: &str) {
+        self.begins(member, 1);
+    }
+
+    /// It began the conversation, empty, at `second`.
+    fn begins(&self, member: &str, second: u32) {
         let began = Change::Began(Began {
-            at: at(1),
+            at: at(second),
             session: member.into(),
             conversation: CONVERSATION.into(),
             empty: true,
@@ -271,7 +276,6 @@ fn ask() -> Ask {
     Ask {
         change: OPEN.parse().expect("a link"),
         reader: "rev-1".parse().expect("a name"),
-        since: at(TAKEN),
     }
 }
 
@@ -361,9 +365,24 @@ fn only_the_newest_lines_are_shown() {
     assert_eq!(chat.lines[1].what, desk.said("Line 1."));
 }
 
-/// Break: answer by the request alone, whoever has its seat and since when.
+/// Break: tell of the newest lines alone that there are earlier ones.
 #[test]
-fn a_seat_of_another_reader_or_another_time_is_over() {
+fn a_session_that_began_anew_under_the_seat_has_earlier_lines() {
+    let desk = Desk::open();
+    desk.says(TAKEN + 3, "I read it again.");
+    assert!(!desk.chat().more);
+    desk.begins(REV, TAKEN + 2);
+    let chat = desk.chat();
+    assert!(chat.more);
+    assert_eq!(
+        chat.lines.last().map(|line| &line.what),
+        Some(&desk.said("I read it again."))
+    );
+}
+
+/// Break: answer by the request alone, whoever has its seat.
+#[test]
+fn a_seat_of_another_reader_or_request_is_over() {
     let mut desk = Desk::open();
     desk.says(TAKEN + 1, "I read it.");
     let other = |change: fn(&mut TakenSeat)| {
@@ -374,7 +393,6 @@ fn a_seat_of_another_reader_or_another_time_is_over() {
     for seats in [
         Some(Vec::new()),
         other(|seat| seat.name = Some("rev-2".into())),
-        other(|seat| seat.since = at(TAKEN + 1)),
         other(|seat| seat.change = HIDDEN.parse().expect("a link")),
     ] {
         desk.seats(vec![seats]);
@@ -382,6 +400,32 @@ fn a_seat_of_another_reader_or_another_time_is_over() {
     }
     desk.seats(vec![None]);
     desk.reviews.serve(ask()).expect_err("no seat is known yet");
+}
+
+/// Breaks: tell another time than the seat's own; or show the lines since a time that the seat has no more.
+#[test]
+fn the_chat_begins_when_the_seat_was_taken() {
+    let mut desk = Desk::open();
+    desk.says(TAKEN + 1, "I read it.");
+    desk.says(TAKEN + 9, "It holds.");
+    let later = TakenSeat {
+        since: at(TAKEN + 5),
+        ..seat()
+    };
+    desk.seats(vec![Some(vec![later.clone()])]);
+    let chat = desk.chat();
+    assert_eq!(chat.since, at(TAKEN + 5));
+    let said: Vec<_> = chat
+        .lines
+        .into_iter()
+        .skip(1)
+        .map(|line| line.what)
+        .collect();
+    assert_eq!(said, [desk.said("It holds.")]);
+
+    desk.seats(vec![Some(vec![seat()]), Some(vec![later])]);
+    let refused = desk.reviews.serve(ask()).expect_err("the time moved");
+    assert!(refused.to_string().contains("ask again"), "{refused}");
 }
 
 /// Break: look at the seats only before the session is read.
@@ -401,24 +445,25 @@ fn a_seat_or_hidden_work_that_changes_during_the_read_counts() {
     assert_eq!(desk.answer(), Review::NotShown);
 }
 
-/// Breaks: forget a call or a colleague's ask that the reader may still have had with the seat; count one of long before, or a
-/// notice.
+/// Breaks: forget a call or a colleague's ask that the reader may still have had with the seat; or count a notice, the
+/// watcher's offer too.
 #[test]
 fn a_call_for_hidden_work_hides_the_chat() {
     let call = format!("Please review {HIDDEN}.");
-    for (second, by, shown) in [
+    for (second, by, notice) in [
         (1, WATCHER, false),
         (1, "dev-1", false),
         (TAKEN + 1, WATCHER, false),
         (TAKEN + 1, "dev-1", false),
-        (TAKEN + 1, "dev-2", true),
+        (TAKEN + 1, WATCHER, true),
+        (TAKEN + 1, "dev-1", true),
     ] {
         let desk = Desk::open();
-        desk.sends(second, by, &call, |sent| sent.notice = by == "dev-2");
+        desk.sends(second, by, &call, |sent| sent.notice = notice);
         let answer = desk.answer();
         assert_eq!(
             matches!(answer, Review::Chat(_)),
-            shown,
+            notice,
             "{by} at {second}: {answer:?}"
         );
     }
