@@ -24,6 +24,7 @@ use co_fixtures::tasks::{
     pull,
 };
 use co_review::{
+    answers::StillAsks,
     before_code::RowPoints,
     wanted::Wanted,
 };
@@ -87,6 +88,16 @@ impl Case {
                     | Later: it shows later [no build] | dry-peer | b.rs | Marks | 3 | open |\n\
                     | Alone: it stands alone [no build] | free (developer) | c.rs | | 3 | open |\n";
         fs::write(self.desk.path("plan.md"), plan)?;
+        Ok(())
+    }
+
+    /// The rows that `dev-a` took are free again.
+    fn lets_go(&self) -> Outcome {
+        let path = self.desk.path("plan.md");
+        let plan = fs::read_to_string(&path)?;
+        let free = plan.replace("dev-a (took; was free (developer))", "free (developer)");
+        assert_ne!(free, plan);
+        fs::write(path, free)?;
         Ok(())
     }
 
@@ -314,8 +325,12 @@ fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
     let other = "P-0001.1=changed: a sum; why: a count says too little";
     let anew = |text: &str| -> Outcome<Vec<String>> {
         let mut co = case.desk.co("dev-a");
-        let (_, open) = co.answer_points(case.desk.id(), &["Oven"], &[text.parse()?])?;
-        Ok(open.iter().map(ToString::to_string).collect())
+        let said = co.answer_points(case.desk.id(), &["Oven"], &[text.parse()?])?;
+        Ok(said
+            .left
+            .iter()
+            .map(|StillAsks(asked)| asked.to_string())
+            .collect())
     };
     assert_eq!(anew(other)?, ["Q-0102"], "he is still asked about a count");
     assert!(case.put("Oven")?.starts_with("Q-0103 "));
@@ -323,6 +338,77 @@ fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
     let yes = Answer::Words("yes".to_owned());
     case.desk.questions.1.replace(vec![(id, yes)]);
     assert!(anew("P-0001.1=as asked")?.is_empty(), "he answered it");
+    Ok(())
+}
+
+/// Breaks: let the row go on after his no, by another point's answer too; leave out his words; take the proposal he refused
+/// once more; count a question taken back as a no; or ask again once he said yes or the point is built as he asked.
+#[test]
+fn a_point_is_open_again_once_the_owner_did_not_say_yes() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let (count, sum) = (
+        "P-0001.1=changed: a count; why: a list is long",
+        "P-0001.1=changed: a sum; why: a count says too little",
+    );
+    let points = |given: &[&str]| -> Outcome<String> {
+        let given: Vec<_> = given
+            .iter()
+            .map(|point| point.parse())
+            .collect::<Result<_, _>>()?;
+        let mut co = case.desk.co("dev-a");
+        let said = co.answer_points(case.desk.id(), &["Oven"], &given);
+        Ok(said.map_or_else(|why| why.to_string(), |said| said.to_string()))
+    };
+    let answers = |id: &str, answer: Answer| -> Outcome {
+        let asked = &case.desk.questions;
+        let ended = Stands::Ended(LATER.parse()?);
+        asked.0.replace(Some(vec![question(id, ended)?]));
+        asked.1.replace(vec![(id.parse()?, answer)]);
+        Ok(())
+    };
+    let built = "P-0002.1=as asked";
+    let again = || -> Outcome<String> {
+        case.lets_go()?;
+        case.takes("Oven", &[])
+    };
+    assert_eq!(case.takes("Oven", &[count, built])?, "");
+    assert!(case.put("Oven")?.starts_with("Q-0101 "));
+    assert_eq!(points(&[built])?, "", "he has not answered");
+    answers("Q-0101", Answer::TakenBack)?;
+    assert_eq!(points(&[built])?, "", "it is asked anew");
+
+    answers("Q-0101", Answer::Words("No, show the list".to_owned()))?;
+    let no = "The owner did not say yes to Q-0101: \"No, show the list\"";
+    let other = points(&[built])?;
+    assert!(other.starts_with("Not answered yet: P-0001.1 "), "{other}");
+    assert!(other.contains(no), "{other}");
+    let same = points(&[count])?;
+    let open = again()?;
+    assert!(open.starts_with("nothing is taken yet."), "{open}");
+    assert!(open.contains("- P-0001.1 ") && open.contains(no), "{open}");
+    assert!(!open.contains("- P-0002.1 "), "{open}");
+    for refused in [same, case.takes("Oven", &[count])?] {
+        assert!(
+            refused.starts_with("P-0001.1 is proposed as before."),
+            "{refused}"
+        );
+        assert!(refused.contains(no), "{refused}");
+    }
+
+    assert_eq!(case.takes("Oven", &[sum])?, "", "another proposal");
+    assert!(case.put("Oven")?.starts_with("Q-0102 "));
+    answers("Q-0102", Answer::Wordless)?;
+    let wordless = points(&[built])?;
+    assert!(
+        wordless.ends_with("did not say yes to Q-0102\n"),
+        "{wordless}"
+    );
+    answers("Q-0102", Answer::Words("Yes, a sum".to_owned()))?;
+    assert_eq!(points(&[built])?, "", "he said yes");
+    assert_eq!(again()?, "", "he said yes");
+    answers("Q-0102", Answer::Words("no".to_owned()))?;
+    assert_eq!(points(&["P-0001.1=as asked"])?, "");
+    assert_eq!(again()?, "", "it is built as he asked");
     Ok(())
 }
 
@@ -373,10 +459,7 @@ fn the_answers_of_a_take_stand_under_its_row() -> Outcome {
     assert_eq!(case.kept("Oven")?, [changed, left]);
     assert!(case.kept("Later")?.is_empty());
 
-    let plan = fs::read_to_string(case.desk.path("plan.md"))?;
-    let free = plan.replace("dev-a (took; was free (developer))", "free (developer)");
-    assert_ne!(free, plan);
-    fs::write(case.desk.path("plan.md"), free)?;
+    case.lets_go()?;
     assert_eq!(case.takes("Oven", &[])?, "", "each point stands answered");
     let task = case.desk.store().load(&case.desk.task)?;
     let first = task
