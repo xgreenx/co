@@ -74,7 +74,7 @@ pub struct Turn {
     /// tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Vec<Arc<str>>>,
-    /// Its requests' tokens once it closed.
+    /// The tokens of its requests that no later record changes: all of them once it closed.
     #[serde(default, skip_serializing_if = "Tokens::is_zero")]
     pub tokens: Tokens,
     /// What a turn still open keeps: its requests by id, and its inbox reads whose output has not come.
@@ -82,11 +82,15 @@ pub struct Turn {
     open: Open,
 }
 
+/// How many of an open turn's last requests a later record may repeat: a log writes one request's records side by side.
+const REQUESTS: usize = 4;
+
 /// The part of the last turn of a log that later records may change.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Open {
-    /// Each request's tokens by its id, in the order first read: one request is written as one record per content
-    /// block, each carrying the request's usage, and the last counts. A request no other record repeats has no id.
+    /// The last requests' tokens, each by its id, in the order first read: one request is written as one record per
+    /// content block, each carrying the request's usage, and the last counts. A request no other record repeats has no
+    /// id. Those before the last [`REQUESTS`] are summed in the turn's own tokens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     requests: Vec<(Option<String>, Tokens)>,
     /// Inbox reads whose output has not been read yet.
@@ -138,13 +142,26 @@ impl Turn {
             .find(|(known, _)| known.as_ref() == Some(&id))
         {
             Some((_, kept)) => *kept = tokens,
-            None => self.open.requests.push((Some(id), tokens)),
+            None => self.push(Some(id), tokens),
+        }
+    }
+
+    fn push(&mut self, id: Option<String>, tokens: Tokens) {
+        self.open.requests.push((id, tokens));
+        self.settle();
+    }
+
+    /// Sums the requests that no later record repeats any more.
+    fn settle(&mut self) {
+        let settled = self.open.requests.len().saturating_sub(REQUESTS);
+        for (_, request) in self.open.requests.drain(..settled) {
+            self.tokens.add(&request, 1.0);
         }
     }
 
     /// One billed request no other record repeats.
     pub fn bill(&mut self, tokens: Tokens) {
-        self.open.requests.push((None, tokens));
+        self.push(None, tokens);
     }
 
     /// A tool call, by its id when the log gave one: what it names, an agent it launched, an inbox read whose output
@@ -202,7 +219,7 @@ impl Turn {
         self.asked.get_or_insert_with(Vec::new).merge(found);
     }
 
-    /// Its requests summed: those it closed with, then those still open in the order first read.
+    /// Its requests summed, in the order first read.
     pub fn total(&self) -> Tokens {
         let mut total = self.tokens.clone();
         for (_, request) in &self.open.requests {
@@ -211,8 +228,9 @@ impl Turn {
         total
     }
 
-    /// Gives back the room its lists hold past their ends.
+    /// Gives back the room its lists hold past their ends, and that of requests an earlier build kept.
     pub(crate) fn trim(&mut self) {
+        self.settle();
         self.used.shrink_to_fit();
         self.open.requests.shrink_to_fit();
     }
