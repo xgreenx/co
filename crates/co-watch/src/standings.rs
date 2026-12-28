@@ -100,6 +100,10 @@ use crate::{
     prs::Hears,
 };
 
+mod listed;
+
+use listed::Listed;
+
 /// How long what GitHub told stands without an event where not each change is announced: a sample that repairs a notice it
 /// did not deliver. Where each is, [`KeptCarry::follows`] tells how long.
 pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -126,6 +130,8 @@ pub struct Told {
     tasks: Vec<Arc<Task>>,
     /// What the last looks read of each open one, by its id.
     folds: BTreeMap<String, Fold>,
+    /// What GitHub lists of each repository, for the requests that no task links.
+    listed: Listed,
 }
 
 /// What was read of an open task. It stands until the task, a request of it or the branch of its merge moves.
@@ -514,15 +520,23 @@ impl Told {
         self.behind.get(pr).copied().unwrap_or(self.at)
     }
 
-    /// Each repository of which it knows a request.
+    /// Each repository of which it knows a request; none before GitHub listed those that no task links.
     pub(crate) fn repositories(&self) -> BTreeSet<Repo> {
-        self.requests.keys().map(|pr| pr.repo.clone()).collect()
+        if !self.listed.is_known() {
+            return BTreeSet::new();
+        }
+        let linked = self.requests.keys().map(|pr| &pr.repo);
+        let listed = self.listed.all().map(|(repo, _)| repo);
+        linked.chain(listed).cloned().collect()
     }
 
-    /// Each open request of `repo`; none while one of them is not read yet. One from a fork is never ours, whoever opened it:
-    /// its owner may push to it.
+    /// Each open request of `repo`, linked by a task or not; none while one of the linked is not read yet, or before GitHub
+    /// listed the others. One from a fork is never ours, whoever opened it: its owner may push to it. Neither is one that no
+    /// task links.
     pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
-        self.at?;
+        if self.at.is_none() || !self.listed.is_known() {
+            return None;
+        }
         let requests = self
             .requests
             .iter()
@@ -540,7 +554,9 @@ impl Told {
                 .and_then(|kept| kept.told.pushed)
                 .map(Timestamp::from),
         });
-        Some(told.collect())
+        let listed = self.listed.of(repo).iter();
+        let unlinked = listed.filter(|one| !self.requests.contains_key(&one.pr));
+        Some(told.chain(unlinked.cloned()).collect())
     }
 
     /// The head of each open request that an open task links, a draft's too.
@@ -637,6 +653,7 @@ impl Told {
         moved: &MovedRepos,
     ) -> Result<Told, StoreError> {
         let now = outside.now;
+        let heard = moved;
         let mut moved = moved.clone();
         moved.add(&last.owed);
         let mut look = Look {
@@ -652,6 +669,8 @@ impl Told {
         let listing = outside.store.tasks()?;
         let mut refs = Told::open(&listing);
         refs.extend(outside.named.iter().cloned());
+        let mut listed = last.listed.clone();
+        listed.moves(heard, &refs, last.requests.keys());
         let mut kept_checks = look.checks(&refs, &listing);
         let checks: ByPr<Ci> = kept_checks
             .iter()
@@ -694,6 +713,7 @@ impl Told {
             behind: unread.prs().map(behind).collect(),
             tasks: listing.tasks,
             folds,
+            listed,
         })
     }
 }
@@ -1134,8 +1154,10 @@ impl OpenRequests {
                     let (began, seen) = (Instant::now(), self.changes());
                     let look = AssertUnwindSafe(|| {
                         Worker::here().does(|| {
-                            self.look(&looks, &files)
-                                .map(|()| self.list(&looks, &files, seen))
+                            self.look(&looks, &files)?;
+                            self.list_open(&looks);
+                            self.list(&looks, &files, seen);
+                            Ok::<_, StoreError>(())
                         })
                     });
                     match panic::catch_unwind(look) {
@@ -1241,6 +1263,22 @@ impl OpenRequests {
         }
         if read {
             self.tell(told);
+        }
+    }
+
+    /// Has GitHub list the open requests of each repository that the merge settings name, where one may have come or gone.
+    pub fn list_open(&self, looks: &RequestSources) {
+        let mut told = Told::clone(&self.told());
+        let set = looks.settings.now();
+        let repos = set.config.approvals.merge.repos().cloned().collect();
+        let follows = |repo: &Repo, age| looks.carry.follows(repo, age);
+        if told
+            .listed
+            .ask(&*looks.github, repos, follows, looks.store.now())
+        {
+            self.tell(told);
+        } else {
+            *self.told.lock().whole() = Arc::new(told);
         }
     }
 

@@ -36,6 +36,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     Ruling,
     Sha,
     StaffLimits,
@@ -53,6 +54,7 @@ use co_fixtures::{
         Asked,
         Batch,
         FakeGitHub,
+        TRUNK,
         app,
         ci_at,
     },
@@ -93,6 +95,7 @@ use co_github::{
     MergeMethods,
     MergeState,
     MergeStatus,
+    OpenPull,
     Outcome,
     RollupState,
     Tips,
@@ -2586,6 +2589,118 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     assert!(!look());
 }
 
+/// Breaks: tell of the linked ones alone as if they were all; take one that no task links for ours; tell a linked one twice; ask for the requests of a
+/// repository that the settings do not name; ask at each look; hear of no change; let go what GitHub told once it does not
+/// answer; or ask at each look for what it does not show.
+#[test]
+fn an_open_request_that_no_task_links_is_told_as_not_known_to_be_ours() {
+    let site: Repo = "acme/site".parse().expect("a repository");
+    let unlinked = pull("https://github.com/acme/site/pull/7");
+    let mut desk = Desk::open();
+    let text = |file: &str| desk.folder.build().text(file).expect("a table");
+    let row = "[gate.merge.merger]\n";
+    let named = format!("{row}\"{}\" = \"company\"\n", pull(URL).repo);
+    let approvals = text("approvals.toml").replace(row, &named);
+    let merges = desk
+        .config
+        .with_merge_gate(&approvals, &text("routing.toml"));
+    desk.config = merges.expect("the tables");
+    let cache = TempDir::new().expect("a folder");
+    let standings = OpenRequests::of(room(cache.path()));
+    let open_at = |pr: &PullRequestRef, head: &str| OpenPull {
+        pr: pr.clone(),
+        title: String::new(),
+        body: String::new(),
+        draft: head == HEAD,
+        opened: Stopped.now().into(),
+        branch: "patch".to_owned(),
+        base: TRUNK.to_owned(),
+        fork: true,
+        lines: 1,
+        files: Vec::new(),
+        commits: vec![commit_id(MERGED), commit_id(head)],
+    };
+    // A look at GitHub, which shows the request at `head` or not the repository; how many lists it was asked for.
+    let asked = |head: Option<&str>| {
+        let mut github = github(ci(HEAD, RollupState::Success, &[]));
+        let here = [ASIDE, URL].map(|url| open_at(&pull(url), HEAD));
+        github
+            .open_in
+            .insert(pull(URL).repo.to_string(), here.into());
+        match head {
+            Some(head) => {
+                let open = vec![open_at(&unlinked, head)];
+                github.open_in.insert(site.to_string(), open);
+            }
+            None => {
+                github.hidden.insert(site.clone());
+            }
+        }
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(
+                github.clone(),
+                Known::new(cache.path()),
+                Carry::monotonic(),
+            )),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let first = standings.repositories().is_empty();
+        standings
+            .look(&looks, &KeptFiles::default())
+            .expect("a look");
+        if first {
+            assert_eq!(standings.repositories(), BTreeSet::new());
+            assert_eq!(standings.under_review(&pull(URL).repo), None);
+        }
+        standings.list_open(&looks);
+        let calls = github.take_calls();
+        calls.get("open_pulls").map_or(0, |called| called.calls)
+    };
+    let is_told = |head: &str| {
+        let told = UnderReview {
+            pr: unlinked.clone(),
+            head: commit_id(head),
+            base: TRUNK.to_owned(),
+            ours: false,
+            draft: head == HEAD,
+            pushed: None,
+        };
+        assert_eq!(standings.under_review(&site), Some(vec![told]));
+    };
+
+    let named = desk.config.approvals.merge.repos().count();
+    assert_eq!(asked(Some(HEAD)), named, "each that the settings name");
+    is_told(HEAD);
+    let here = pull(URL).repo;
+    let told = standings.under_review(&here).expect("they are known");
+    let told: Vec<(&PullRequestRef, bool)> =
+        told.iter().map(|one| (&one.pr, one.ours)).collect();
+    let (linked, beside) = (pull(URL), pull(ASIDE));
+    assert_eq!(told, [(&linked, true), (&beside, false)], "each once");
+    assert_eq!(standings.repositories(), [site.clone(), here].into());
+
+    assert_eq!(asked(Some(MERGED)), 0, "nothing moved");
+    is_told(HEAD);
+    let pushed = GitHubEvent {
+        repo: site.clone(),
+        number: Some(unlinked.number),
+        change: Some(PrChange::Pushed),
+        ..event(Kind::PullRequest)
+    };
+    standings.hear(&pushed);
+    assert_eq!(asked(None), 1, "that repository alone");
+    is_told(HEAD);
+    assert_eq!(asked(Some(MERGED)), 0, "it just did not answer");
+    standings.hear(&pushed);
+    assert_eq!(asked(Some(MERGED)), 1);
+    is_told(MERGED);
+}
+
 /// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
 /// turn: list them at each look; tell the ones of an older head; list a draft's.
 #[test]
@@ -2684,6 +2799,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         standings
             .look(&looks, &KeptFiles::default())
             .expect("a look");
+        standings.list_open(&looks);
         standings.under_review(&pull(URL).repo)
     };
     assert_eq!(standings.under_review(&pull(URL).repo), None);

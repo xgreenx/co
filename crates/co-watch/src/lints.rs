@@ -123,10 +123,9 @@ const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's after those that are ready";
+const LAST: &str = "the compiler's lints have not looked yet: a head from outside, or of a request that no open task links, is built once nothing of ours waits, and a draft's after those that are ready";
 /// What is said of them where a head waits for a build that no pass makes.
-const NOBODY: &str =
-    "no open task links the request, so its head has no build that they wait for";
+const NOBODY: &str = "no open task links the request, and it is not among those that GitHub lists as open where `[gate.merge.merger]` of approvals.toml names the repository, so its head has no build that they wait for";
 /// What is said of the guards of the contracts that a request changes which is not known to be ours.
 const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours, which one that was linked just now is not yet";
 /// What is said of a request while nobody read which are open in its repository.

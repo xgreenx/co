@@ -149,6 +149,11 @@ impl<T> ByRepo<T> {
         self.rows.get(repo).unwrap_or(&self.every)
     }
 
+    /// Each repo with a row of its own.
+    fn repos(&self) -> impl Iterator<Item = &Repo> {
+        self.rows.keys()
+    }
+
     /// Each setting it holds.
     pub(crate) fn sets(&self) -> impl Iterator<Item = &T> {
         self.rows.values().chain([&self.every])
@@ -313,6 +318,11 @@ impl MergeTable {
     /// Whose account opens the repo's PRs: the owner's where a squash would make the App the author on main.
     pub fn opener_of(&self, repo: &Repo) -> Account {
         *self.opener.of(repo)
+    }
+
+    /// Each repo whose merger a row of its own names.
+    pub fn repos(&self) -> impl Iterator<Item = &Repo> {
+        self.merger.repos()
     }
 
     /// Who merges the repo's PRs.

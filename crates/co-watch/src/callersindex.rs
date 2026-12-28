@@ -116,8 +116,8 @@ pub struct UnderReview {
     pub head: Sha,
     /// The branch it goes into.
     pub base: String,
-    /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
-    /// too.
+    /// Whether the company is known to have opened it, from a branch of the repository's own: a stranger who may write opens
+    /// one from there too. Of one that no open task links nobody knows it.
     pub ours: bool,
     /// Whether it is a draft.
     pub draft: bool,
