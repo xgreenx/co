@@ -8,7 +8,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::HashMap;
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
 mod cases;
 mod code;
@@ -49,6 +52,14 @@ pub struct Facts {
     pub finds: Vec<Find>,
     /// The types of its program that serde writes and reads.
     pub stored: Vec<Stored>,
+    /// What the types that serde writes or reads hold.
+    pub carriers: Vec<Carrier>,
+    /// The types that its program gives to serde.
+    pub passed: Vec<Passed>,
+    /// Its constants that are a number or a text.
+    pub constants: Vec<Constant>,
+    /// The older texts that its tests name.
+    pub readers: Vec<Reader>,
     /// The code of its files in pieces, those that follow one another in one list.
     pub runs: Vec<Run>,
     /// Where a person or another program starts its functions.
@@ -169,6 +180,51 @@ pub struct Find {
     pub key: String,
     /// One sentence that says what was found.
     pub says: String,
+}
+
+/// A type that serde writes or reads, with what lies in it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Carrier {
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// The paths of the types that its fields name, those inside a list or an option too.
+    pub holds: BTreeSet<String>,
+}
+
+/// A type that a program gives to serde by itself, and not as a part of another one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Passed {
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// The path of the trait whose `impl` names it as a type of its own; none where a call does.
+    pub by: Option<String>,
+}
+
+/// A constant that is a number or a text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Constant {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// Its value.
+    pub value: String,
+    /// Whether the build gives it, by `env!`.
+    pub built: bool,
+}
+
+/// A test that names a file of [`Reader::FOLDER`]. One that is ignored is none.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Reader {
+    /// The test's path from its crate's name on.
+    pub test: String,
+    /// The path of the file, as the test writes it.
+    pub names: String,
+}
+
+impl Reader {
+    /// The folder, below a package's `tests`, of the texts that an older version wrote.
+    pub const FOLDER: &str = "stored/";
 }
 
 /// A type that serde writes and reads.

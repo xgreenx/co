@@ -1,0 +1,25 @@
+# Which values that serde writes no other version of this program reads: `stored-form` does not ask about them. A line counts
+# for a change once it stands in the commit that the change begins at.
+
+# What goes over a socket. A daemon refuses a command of another build.
+[[socket]]
+trait = "co_core::daemon::Route"
+
+# What stands in a file whose name another form changes, with all that only it holds: the type, and the constant in the
+# name. A number or a text has to change with the form. A digest that a build script makes counts for the files it reads.
+[[named]]
+type = "co_callers::index::Index"
+by = "co_callers::index::FORM"
+
+[[named]]
+type = "co_callers::tests::Tests"
+by = "co_callers::shelf::TESTS"
+
+# A record of another number, and facts of another digest, are read as none.
+[[named]]
+type = "co_callers::ran::Record"
+by = "co_callers::ran::RECORD"
+
+[[named]]
+type = "co_facts::Facts"
+by = "co_facts::CODE"

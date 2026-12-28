@@ -26,7 +26,9 @@ use crate::{
     links::Links,
     lints::{
         Elsewhere,
+        Kept,
         Lints,
+        MARKS,
     },
     loaded::{
         self,
@@ -117,6 +119,9 @@ pub enum BuildError {
     /// The entry points do not read.
     #[error("`{RULES}` does not read: {0}")]
     Rules(#[from] TomlError),
+    /// What no other version reads does not read.
+    #[error("`{MARKS}` does not read: {0}")]
+    Marks(TomlError),
     /// They are not held at once.
     #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
     TooMuch,
@@ -305,6 +310,16 @@ impl Index {
                 .map(|(item, _)| (item.file.clone(), item.name.clone()))
                 .collect();
             index.tests = Some(tests);
+        }
+        let kept = match Kept::of(compiled, &files, index.tests.as_ref()) {
+            Err(BuildError::Marks(_)) if compiled.others => {
+                index.gaps.push(format!("Its {MARKS} does not read."));
+                Kept::default()
+            }
+            kept => kept?,
+        };
+        if let Some(lints) = &mut index.lints {
+            lints.kept = Some(kept);
         }
         Ok(match compiled.others {
             true => index.cut(),

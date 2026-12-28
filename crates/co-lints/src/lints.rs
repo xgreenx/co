@@ -212,7 +212,7 @@ impl Lint {
         },
         Lint {
             name: "stored-form",
-            question: "Does this read what the version before wrote, and that version what this one writes?",
+            question: "Does this read what the version before wrote?",
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,

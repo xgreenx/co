@@ -21,13 +21,13 @@ use std::{
 };
 
 /// A crate of another repository, by the traits and the derives of the real one.
-const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
+pub(crate) const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
 
 pub trait Serialize {}
 pub trait Deserialize {}
 ";
 
-const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
+pub(crate) const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
 
 fn derived(of: &str, item: TokenStream) -> TokenStream {
     let mut words = item.into_iter().filter_map(|word| match word {
@@ -711,7 +711,7 @@ pub fn warm() {
 fn hold() {}
 ";
 
-const MANIFEST: &str =
+pub(crate) const MANIFEST: &str =
     "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
 /// The indexes before the change and after it.
@@ -816,32 +816,36 @@ fn a_new_function_that_belongs_on_a_type_is_named() {
     );
 }
 
-/// Breaks: ask about a new kind, about a field that may be missing or is not missed, about a new one that may be missing
-/// where the version before takes what it does not know, about a type that is written alone or as another type, about a
-/// field that is stored under its old name, about what may stand in a flat field or the name of that field, or about a kind
-/// that is told by its form alone. Or miss a name that the old version reads no more, by whatever attribute, or a new field
-/// beside a flat one that stays.
+/// Breaks: ask about a new kind, about a field that may be missing or is not missed, about what only the version before can't
+/// read, about a type that is written alone or as another type, about a field that is stored under its old name, about what
+/// may stand in a flat field or the name of that field, or about a kind that is told by its form alone. Or miss a name that
+/// is read no more, or a new field beside a flat one that stays.
 #[test]
 fn a_change_of_a_stored_form_is_named_by_its_type() {
+    let brought = brings("stored-form");
+    let breaks: Vec<&str> = brought
+        .iter()
+        .filter_map(|says| says.split(": ").next())
+        .collect();
     assert_eq!(
-        brings("stored-form"),
+        breaks,
         [
             "`Fewer` reads the kind `Old` no more",
-            "`Renamed` writes what stood as `Long` under a name that the version before does not read",
-            "`Loses` lost `must`, which one of the two versions fails on",
             "`Moves` reads what stood as `old` no more",
-            "`Reads` writes what stood as `old`, `turned` under a name that the version before does not read",
-            "`Follows` writes what stood as `old` under a name that the version before does not read",
-            "`Needs` needs `may`, which stored data may lack",
-            "`Cased` needs `HAD`, which stored data may lack, and lost `had`, which one of the two versions fails on",
-            "`Stored` needs `must`, which stored data may lack",
-            "`Strict` got `may`, which the version before refuses",
-            "`Shut` lost `gone`, which one of the two versions fails on",
-            "`Spelled` needs `userId`, which stored data may lack, and lost `user_id`, which one of the two versions fails on",
+            "`Needs` needs `may`, which a stored one may lack",
+            "`Cased` needs `HAD`, which a stored one may lack, and reads what stood as `had` no more",
+            "`Stored` needs `must`, which a stored one may lack",
+            "`Shut` refuses `gone`, which a stored one may have",
+            "`Spelled` needs `userId`, which a stored one may lack, and reads what stood as `user_id` no more",
             "`Tagged` tells its kinds apart in another way",
             "`Fielded` reads what stood as `One.two_words` no more",
-            "`Beside` needs `must`, which stored data may lack",
+            "`Beside` needs `must`, which a stored one may lack",
         ]
+    );
+    assert_eq!(
+        brought[2],
+        "`Needs` needs `may`, which a stored one may lack: give `may` `#[serde(default)]`, or lay a `Needs` of the version \
+         before in `tests/stored/shop.Needs.json`, and let a test read it by the program's own reader and say what comes out"
     );
 }
 
