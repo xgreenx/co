@@ -57,6 +57,7 @@ use crate::github::{
     held::in_parts,
     pull_request::{
         Activity,
+        BranchChecks,
         Ci,
         Compare,
         FileDiff,
@@ -305,6 +306,10 @@ pub enum Read {
     RepoDefaultBranch {
         repo: Repo,
     },
+    BranchChecks {
+        repo: Repo,
+        branch: RefName,
+    },
     Guarded {
         repo: Repo,
         branch: RefName,
@@ -339,6 +344,7 @@ impl Read {
             | Read::Copied { repo, .. }
             | Read::CopiedTexts { repo, .. }
             | Read::RepoDefaultBranch { repo }
+            | Read::BranchChecks { repo, .. }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
             | Read::OpenPulls { repo }
@@ -400,6 +406,9 @@ impl Read {
             Read::PrText { pr } => Told::whole(&github.pr_text(pr)?),
             Read::RepoDefaultBranch { repo } => {
                 Told::whole(&github.repo_default_branch(repo)?)
+            }
+            Read::BranchChecks { repo, branch } => {
+                Told::whole(&github.branch_checks(repo, branch.as_str())?)
             }
             Read::Guarded { repo, branch } => {
                 Told::whole(&github.guarded(repo, branch.as_str())?)
@@ -884,6 +893,18 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.read(
             |github| github.repo_default_branch(repo),
             || Ok(Read::RepoDefaultBranch { repo: repo.clone() }),
+        )
+    }
+
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
+        self.read(
+            |github| github.branch_checks(repo, branch),
+            || {
+                Ok(Read::BranchChecks {
+                    repo: repo.clone(),
+                    branch: branch.try_into()?,
+                })
+            },
         )
     }
 

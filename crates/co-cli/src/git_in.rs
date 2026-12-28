@@ -13,13 +13,14 @@ use co_core::{
     Done,
     Env,
     GitDir,
-    ORIGIN_MAIN,
     Refusal,
     Repo,
     RunError,
     Sha,
     System,
     company::{
+        ORIGIN_MAIN,
+        main_fetched,
         main_ref,
         remote,
     },
@@ -70,14 +71,9 @@ impl<'a> GitIn<'a> {
             return self.commit(main_ref());
         }
         let address = self.address()?;
-        let fetch = [
-            "fetch",
-            "--quiet",
-            &address,
-            "+refs/heads/main:refs/remotes/origin/main",
-        ];
+        let fetch = ["fetch", "--quiet", &address, &main_fetched()];
         self.folder.fetches_main(|| self.git(&fetch).map(drop))?;
-        self.commit(ORIGIN_MAIN)
+        self.commit(&ORIGIN_MAIN)
     }
 
     /// The commit that `rev` names in the folder.

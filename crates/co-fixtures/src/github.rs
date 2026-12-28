@@ -48,6 +48,7 @@ use co_github::{
     Answers,
     Base,
     Before,
+    BranchChecks,
     ByPr,
     COMPARE_FILES,
     Ci,
@@ -196,6 +197,8 @@ pub struct FakeGitHub {
     pub unnamed: AtomicBool,
     /// The branches a ruleset or a protection guards.
     pub guarded: BTreeSet<String>,
+    /// How the checks of each branch last ended, by its repository and its name.
+    pub branch_checks: BTreeMap<[String; 2], BranchChecks>,
     /// Each PR's changed paths by its link.
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
@@ -1422,6 +1425,14 @@ impl GitHub for FakeGitHub {
             true => Err(FakeGitHub::none("the default branch".to_owned())),
             false => Ok(TRUNK.into()),
         }
+    }
+
+    fn branch_checks(&self, repo: &RepoName, branch: &str) -> Result<BranchChecks> {
+        self.called("branch_checks", 1);
+        let last = self
+            .branch_checks
+            .get(&[repo.to_string(), branch.to_owned()]);
+        Ok(last.cloned().unwrap_or_default())
     }
 
     fn guarded(&self, _repo: &RepoName, branch: &str) -> Result<bool> {

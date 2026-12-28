@@ -25,7 +25,7 @@ const KINDS: &[&[u8]] = &[
     br#""queued_command""#,
 ];
 /// How much older than asked for a line has to be before the read stops: a transcript is not quite in the order of time.
-const APART: SignedDuration = SignedDuration::from_hours(1);
+pub(crate) const APART: SignedDuration = SignedDuration::from_hours(1);
 
 /// Who said it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

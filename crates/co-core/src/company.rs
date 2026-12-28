@@ -37,12 +37,10 @@ pub use self::{
     session::NoVariable,
 };
 use crate::{
+    DefaultBranch,
     IfThere as _,
+    NamedBy,
     Repo,
-    sha::{
-        LOCAL_MAIN,
-        ORIGIN_MAIN,
-    },
     text::Hex as _,
 };
 
@@ -67,6 +65,14 @@ pub(crate) fn running() -> io::Result<PathBuf> {
 /// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else
 /// `this.computer/` and the name of the main checkout's folder, which nobody can hold there.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
+/// What a company's main branch is called where its settings name none: `co init` calls it so.
+pub const USUAL_MAIN: &str = "main";
+/// The main branch of that repository.
+pub static MAIN: Setting = Setting(|settings| &settings.main);
+/// The same in a checkout of it, and at origin itself, by its full name.
+pub static LOCAL_MAIN: Setting = Setting(|settings| &settings.local_main);
+/// The same of origin as last fetched, by its full name: git reads `origin/<its name>` as a tag or a local branch first.
+pub static ORIGIN_MAIN: Setting = Setting(|settings| &settings.origin_main);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
 /// The repositories strangers read, as `owner/name`: that of co's own code, but for the company's own, and those the
@@ -236,9 +242,14 @@ pub fn remote() -> bool {
 /// The company's main branch in the main checkout, by its full name: origin's as last fetched, else the checkout's own.
 pub fn main_ref() -> &'static str {
     match remote() {
-        true => ORIGIN_MAIN,
-        false => LOCAL_MAIN,
+        true => &ORIGIN_MAIN,
+        false => &LOCAL_MAIN,
     }
+}
+
+/// What a fetch of the company's main branch from its address is told to write.
+pub fn main_fetched() -> String {
+    format!("+{LOCAL_MAIN}:{ORIGIN_MAIN}")
 }
 
 impl Repo {
@@ -246,10 +257,9 @@ impl Repo {
     /// this computer; none for any other.
     pub fn settled_branch(&self) -> Option<&'static str> {
         let place = places().iter().find(|place| place.repo == *self);
-        let own = || LOCAL_MAIN.trim_start_matches("refs/heads/");
         place
             .map(|place| place.main.as_str())
-            .or_else(|| (self.as_str() == REPOSITORY).then(own))
+            .or_else(|| (self.as_str() == REPOSITORY).then_some(&*MAIN))
     }
 }
 
@@ -282,6 +292,12 @@ pub struct Settings {
     pub remote: bool,
     /// The company's own repository, as `owner/name` in small letters.
     pub repository: String,
+    /// The main branch of `repository`.
+    pub main: String,
+    /// Whether a line names it; without one it is [`USUAL_MAIN`].
+    pub names_main: bool,
+    local_main: String,
+    origin_main: String,
     /// The repositories that stand on this computer alone.
     pub places: Vec<Place>,
     /// The repository of co's own code, as `owner/name`.
@@ -388,11 +404,21 @@ impl From<Document> for Settings {
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
         let own = file.company.repository;
+        let names_main = file.company.main.is_some();
+        let main = file
+            .company
+            .main
+            .map_or_else(|| USUAL_MAIN.to_owned(), |main| main.0);
+        let full = |by| {
+            let name = main.clone();
+            DefaultBranch { name, by }.in_clone()
+        };
+        let (local_main, origin_main) = (full(NamedBy::Settings), full(NamedBy::GitHub));
         let alone = own.is_none().then(|| repository.parse().ok()).flatten();
         let alone = alone.map(|repo| Place {
             repo,
             checkout: file.folders.checkout.0.clone(),
-            main: LOCAL_MAIN.trim_start_matches("refs/heads/").to_owned(),
+            main: main.clone(),
         });
         if !own.as_ref().is_some_and(known) && !public.iter().any(known) {
             public.push(Text(program.0.clone()));
@@ -404,6 +430,10 @@ impl From<Document> for Settings {
             sample: file.sample,
             remote: own.is_some(),
             repository,
+            main,
+            names_main,
+            local_main,
+            origin_main,
             places: alone.into_iter().chain(file.repository.0).collect(),
             program_repository: program.0.to_ascii_lowercase(),
             public_repositories: texts(public),
@@ -599,6 +629,9 @@ struct Company {
     /// None in a company without a repository on GitHub.
     #[serde(default)]
     repository: Option<Text>,
+    /// Its main branch, [`USUAL_MAIN`] where it is left out.
+    #[serde(default)]
+    main: Option<Text>,
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
