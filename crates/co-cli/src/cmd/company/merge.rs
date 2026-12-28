@@ -2,6 +2,7 @@
 
 use std::{
     cell::RefCell,
+    fmt,
     process::ExitCode,
     sync::Arc,
 };
@@ -68,6 +69,7 @@ use co_watch::{
     turns::{
         Head,
         MergeTurnRoute,
+        Wait,
     },
 };
 use thiserror::Error;
@@ -144,6 +146,45 @@ enum MergeLineError {
     /// It is no message's id.
     #[error(transparent)]
     Id(IdError),
+}
+
+/// When the build comes that a refused merge of `pr` waits for, as the daemon tells it.
+struct BuildTurn<'a> {
+    pr: &'a PullRequestRef,
+    /// None where it waits for no build.
+    wait: Result<Option<Wait>, Refusal>,
+}
+
+impl<'a> BuildTurn<'a> {
+    /// Asks the daemon of `place` to build `sha` of `pr` first.
+    fn asked(
+        place: &crate::Company<'_>,
+        pr: &'a PullRequestRef,
+        sha: &Sha,
+    ) -> BuildTurn<'a> {
+        let head = Head {
+            pr: pr.clone(),
+            sha: sha.clone(),
+        };
+        let wait = place
+            .daemon()
+            .and_then(|daemon| Ok(ask::<MergeTurnRoute>(daemon, &head, ANSWER)?));
+        BuildTurn { pr, wait }
+    }
+}
+
+impl fmt::Display for BuildTurn<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let BuildTurn { pr, wait } = self;
+        match wait {
+            Ok(Some(wait)) => writeln!(f, "{pr}: {wait}"),
+            Ok(None) => writeln!(
+                f,
+                "{pr}: its build has just ended, or the daemon has not read this commit yet"
+            ),
+            Err(why) => writeln!(f, "{pr}: its build comes in its usual turn: {why}"),
+        }
+    }
 }
 
 impl Command for MergeArgs {
@@ -432,22 +473,7 @@ impl MergeArgs {
                 Err(why) => {
                     refused.push(why);
                     if unread {
-                        let head = Head {
-                            pr: pr.clone(),
-                            sha: sha.clone(),
-                        };
-                        let wait = place.daemon().and_then(|daemon| {
-                            Ok(ask::<MergeTurnRoute>(daemon, &head, ANSWER)?)
-                        });
-                        out.print(match wait {
-                            Ok(Some(wait)) => format!("{pr}: {wait}\n"),
-                            Ok(None) => format!(
-                                "{pr}: its build has just ended, or the daemon has not read this commit yet\n"
-                            ),
-                            Err(why) => {
-                                format!("{pr}: its build comes in its usual turn: {why}\n")
-                            }
-                        })?;
+                        out.print(BuildTurn::asked(place, pr, sha))?;
                     }
                     continue;
                 }
