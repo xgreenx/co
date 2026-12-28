@@ -415,7 +415,7 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
     let named = "names who started the run";
     let action = "runs:\n  using: composite\n  steps:\n    - run: test \"${{ github.triggering_actor }}\" = ada\n      shell: sh\n";
     let hands_on = "runs:\n  using: node20\n  main: gate.js\n  env:\n    CTX: ${{ toJSON(github) }}\n";
-    let cases: [(&[(&str, &str)], &str); 9] = [
+    let cases: [(&[(&str, &str)], &str); 10] = [
         (&[(".github/workflows/ci.yml", starter)], named),
         (&[CI, ("scripts/gate.sh", &script)], named),
         (&[CI, ("scripts/gate.ps1", &windows)], named),
@@ -439,6 +439,10 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
         (
             &[(".github/workflows/ci.yml", "jobs: [\n")],
             "can't be read: .github/workflows/ci.yml",
+        ),
+        (
+            &[CI, (".github/workflows/gate.yml", "on: push\0\n")],
+            "gate.yml is no text",
         ),
     ];
     for (files, said) in cases {
