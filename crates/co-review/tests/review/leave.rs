@@ -491,7 +491,8 @@ fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
 
 /// A clone with a change or a commit no remote has is no place to let a row go from, nor one on no branch of origin at its
 /// commit, nor a folder in no clone; a pushed one names its branch as origin names it. Breaks: skip the status, the log
-/// against the remotes, the branch, or whether origin's branch is at the commit, and the let-go goes on.
+/// against the remotes, the branch, or whether origin's branch is at the commit, and the let-go goes on; or take the default
+/// branch, or one of a clone that does not know it, for the work.
 #[test]
 fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     let folder = tempfile::tempdir()?;
@@ -523,6 +524,11 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     git(
         &clone,
         &["remote", "add", "kept", &remote.to_string_lossy()],
+    );
+    let origins = ["symbolic-ref", "refs/remotes/origin/HEAD"];
+    git(
+        &clone,
+        &[&origins[..], &["refs/remotes/origin/main"]].concat(),
     );
     git(&clone, &["checkout", "-q", "-b", "reader"]);
     fs::write(clone.join("reader.rs"), "fn read() {}\n")?;
@@ -612,6 +618,26 @@ fn a_let_go_names_the_pushed_branch_and_refuses_unpushed_work() -> Outcome {
     );
     git(&clone, &["push", "-q", "kept", "reader"]);
     assert_eq!(not_origins(&clone)?, refused, "origin's branch is behind");
+    // A new branch that follows the default one, whatever that is called.
+    git(&clone, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/trunk"],
+    );
+    git(&clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    assert_eq!(
+        not_origins(&clone)?,
+        Err("this clone of o/r does not know the default branch of its origin: `git remote set-head origin -a` asks for it".to_owned())
+    );
+    git(
+        &clone,
+        &[&origins[..], &["refs/remotes/origin/trunk"]].concat(),
+    );
+    assert_eq!(
+        not_origins(&clone)?,
+        refused,
+        "the default branch is no work"
+    );
     git(
         &clone,
         &["update-ref", "refs/remotes/origin/reader", "HEAD"],

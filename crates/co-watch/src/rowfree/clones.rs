@@ -14,11 +14,13 @@ use std::{
 
 use co_core::{
     CommandRunner,
+    GitDir,
     OthersClone,
     PushRef,
     Refusal,
     Repo,
 };
+use co_github::NotFound;
 use jiff::Timestamp;
 
 /// How long git has for each question about a clone.
@@ -50,8 +52,8 @@ pub(crate) struct Place {
     head: String,
     /// Its branch; none where it stands on a commit alone.
     branch: Option<String>,
-    /// The branch of origin that holds the same commit.
-    pub(crate) pushed: Option<PushRef>,
+    /// The branch of origin that holds the same commit; not told where the clone does not know origin's default branch.
+    pub(crate) pushed: Result<Option<PushRef>, NotFound>,
 }
 
 impl fmt::Display for Place {
@@ -60,8 +62,10 @@ impl fmt::Display for Place {
             Some(branch) => write!(f, "branch `{branch}` at {}", self.head)?,
             None => write!(f, "commit {}", self.head)?,
         }
-        if self.pushed.is_none() {
-            f.write_str(", which origin does not have")?;
+        match &self.pushed {
+            Ok(Some(_)) => {}
+            Ok(None) => f.write_str(", which origin does not have")?,
+            Err(why) => write!(f, " ({why})")?,
         }
         if self.changed > 0 {
             write!(f, ", with {} changed and not committed", self.changed)?;
@@ -214,11 +218,16 @@ impl<'r> Clones<'r> {
     pub(crate) fn place(&self, clone: &Worked) -> Result<Place, Refusal> {
         let path = &clone.path;
         let branch = self.git(path, &["symbolic-ref", "--short", "-q", "HEAD"])?;
+        let repo = clone.repo.clone();
+        let pushed = match GitDir::of(path).and_then(|clone| clone.origin_main()) {
+            Some(main) => Ok(PushRef::pushed(repo, &main, |args| self.git(path, args))?),
+            None => Err(NotFound::NoMain(repo)),
+        };
         Ok(Place {
             path: path.clone(),
             changed: clone.changed,
             head: self.told(path, &["rev-parse", "--short", "HEAD"])?,
-            pushed: PushRef::pushed(clone.repo.clone(), |args| self.git(path, args))?,
+            pushed,
             branch,
         })
     }

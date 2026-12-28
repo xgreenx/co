@@ -459,6 +459,13 @@ pub trait Repo {
     /// `git <args>` here, past the company's shims, as author and committer `t`; its output, a failure as GitHub's.
     fn git(&self, args: &[&str]) -> Result<String>;
 
+    /// The clone here holds origin's default branch, called `branch`, at `commit`, as after `git clone`.
+    fn holds_origins(&self, branch: &str, commit: &str) {
+        let named = format!("refs/remotes/origin/{branch}");
+        self.run(&["update-ref", &named, commit]);
+        self.run(&["symbolic-ref", "refs/remotes/origin/HEAD", &named]);
+    }
+
     /// `git <args>` here for a suite's setup: its output trimmed; a failure fails the suite.
     fn run(&self, args: &[&str]) -> String {
         self.git(args)

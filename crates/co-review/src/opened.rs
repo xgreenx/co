@@ -9,7 +9,6 @@ use co_core::{
     GateName,
     Message,
     NamesChange,
-    PushRef,
     Refusal,
     Repo,
     Sha,
@@ -17,6 +16,7 @@ use co_core::{
 };
 use co_store::{
     roster::Left,
+    store::ReadStore,
     task::{
         Listing,
         Task,
@@ -40,6 +40,8 @@ pub struct Branch {
     pub repo: Repo,
     /// Its name.
     pub name: String,
+    /// The default branch of the repository.
+    pub main: String,
     /// The commit that it left the main branch at.
     pub base: Sha,
     /// Its newest commit.
@@ -49,6 +51,13 @@ pub struct Branch {
 }
 
 impl Branch {
+    /// Why no change stands on the default branch, called `name`.
+    fn is_the_main(name: &str) -> Refusal {
+        Refusal::new(format!(
+            "branch {name} is where changes go, and is none itself: put the work on a branch of its own."
+        ))
+    }
+
     /// It as the change `number`.
     fn opened(&self, number: ChangeId) -> ChangeOpened {
         ChangeOpened {
@@ -94,15 +103,14 @@ impl Opener<'_> {
         numbers.max().map_or(ChangeId::after(0), |last| last.next())
     }
 
-    /// Refused for the main branch, for a branch that is a change of another task or member, and for any number but its own,
-    /// which for a new change is the next one.
+    /// Refused for the default branch that the settings name for its repository, for the store's own, for a branch that is a
+    /// change of another task or member, and for any number but its own, which for a new change is the next one.
     pub(crate) fn may_open(&self, opened: &ChangeOpened) -> Result<(), Refusal> {
         let branch = &opened.branch;
-        if PushRef::is_trunk(branch) {
-            return Err(Refusal::new(format!(
-                "branch {branch} is where changes go, and is none itself: put the work on a branch of its own."
-            )));
+        if opened.repo.settled_branch() == Some(branch) {
+            return Err(Branch::is_the_main(branch));
         }
+        ReadStore::is_not_on(&opened.repo, branch)?;
         let number = match self.tasks.opened_on(&opened.repo, branch) {
             Some((holder, standing)) => {
                 let name = ChangeName::from(standing.change);
@@ -204,6 +212,9 @@ impl Company<'_> {
             let named = format!("branch {}", branch.name);
             self.takes(&task, &branch.repo, &named)?;
             self.designs_alone(&task, &branch.repo, &branch.files)?;
+            if branch.name == branch.main {
+                return Err(Branch::is_the_main(&branch.name).into());
+            }
             if branch.files.is_empty() {
                 return Err(Refusal::new(format!(
                     "{named} changes no file from {}: commit the work first.",

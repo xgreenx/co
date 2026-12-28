@@ -287,6 +287,14 @@ impl ForWhom {
             ForWhom::Every(Every::All) => true,
         }
     }
+
+    /// The names and roles that it lists; none where it is on for every member.
+    pub fn listed(&self) -> &[String] {
+        match self {
+            ForWhom::Members(names) => names,
+            ForWhom::Every(Every::All) => &[],
+        }
+    }
 }
 
 impl Routing {

@@ -38,8 +38,8 @@ use crate::{
     git_in::GitIn,
 };
 
-/// The branch that a design goes into.
-const BASE: &str = "refs/remotes/origin/main";
+/// Where the folder of a design keeps the branch that it goes into.
+const BASE: &str = "refs/co/base";
 
 /// Open the design of a row (team lead, manager): a draft request with the row's goal alone in it, in the repository
 /// whose path rule in routing.toml names `designs/**`. `co` calls one free member of each role on it, an architect and a
@@ -142,6 +142,8 @@ impl Opener<'_> {
             )));
         }
         let branch = design.branch();
+        let main = self.github.repo_default_branch(repo)?;
+        let main = format!("+refs/heads/{main}:{BASE}");
         let here = GitIn::of(self.folder, self.env);
         here.git(&["init", "--quiet"])?;
         here.git(&["remote", "add", "origin", &self.address])?;
@@ -162,7 +164,7 @@ impl Opener<'_> {
                 "--filter=blob:none",
                 "origin",
                 &format!("+refs/heads/{branch}:refs/heads/{branch}"),
-                &format!("+refs/heads/main:{BASE}"),
+                &main,
             ])?;
             if !self.is_goal_alone(&here, &branch)? {
                 return Err(Refusal::new(format!(
@@ -177,7 +179,7 @@ impl Opener<'_> {
                 "--depth=1",
                 "--filter=blob:none",
                 "origin",
-                &format!("+refs/heads/main:{BASE}"),
+                &main,
             ])?;
             self.push(&here, &branch)?;
         }

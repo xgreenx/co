@@ -16,6 +16,7 @@ use co_core::{
     CommandRunner,
     Done,
     GitDir,
+    NamedBy,
     RunError,
 };
 use co_fixtures::{
@@ -125,6 +126,24 @@ fn a_ref_no_file_holds_as_a_commit_is_left_to_git() -> Outcome {
     let git = GitDir::of(&main).ok_or("git files that answer")?;
     assert_eq!(git.commit("refs/remotes/origin/HEAD"), None);
     assert_eq!(git.commit("refs/remotes/origin/gone"), None);
+    Ok(())
+}
+
+/// The default branch of origin is the one that the clone was told of, by its whole name, in a linked work tree too; a clone
+/// that was told of none names none. Break: take `main` for it, or the last part of its name.
+#[test]
+fn a_clone_names_the_default_branch_that_origin_told_it() -> Outcome {
+    let clone = Clone::open()?;
+    let git = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
+    assert_eq!(git.origin_main(), None);
+    let line = "refs/remotes/origin/line/2";
+    clone.main().run(&["update-ref", line, "HEAD"]);
+    clone
+        .main()
+        .run(&["symbolic-ref", "refs/remotes/origin/HEAD", line]);
+    let told = git.origin_main().ok_or("a default branch")?;
+    assert_eq!((told.name.as_str(), told.by), ("line/2", NamedBy::Clone));
+    assert_eq!(told.in_clone(), line);
     Ok(())
 }
 
