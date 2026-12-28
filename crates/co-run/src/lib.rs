@@ -75,6 +75,7 @@ pub use entry::{
     Adder,
     End,
     Entry,
+    OURS,
     Out,
     Shut,
     State,
@@ -103,6 +104,7 @@ pub use lanes::{
     NamedTests,
     Places,
     ProgramRun,
+    Renewal,
 };
 pub use lent::{
     LentError,

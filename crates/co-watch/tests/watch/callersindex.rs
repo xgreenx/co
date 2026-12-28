@@ -7,6 +7,7 @@ use std::{
     },
     fs,
     mem,
+    ops::Range,
     panic::{
         self,
         AssertUnwindSafe,
@@ -25,6 +26,8 @@ use std::{
 };
 
 use co_callers::{
+    Answer,
+    Asked,
     Count,
     Index,
     MainBranch,
@@ -38,6 +41,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    System,
     daemon::Serves as _,
 };
 use co_fixtures::github::{
@@ -525,6 +529,77 @@ fn the_newest_main_is_compiled_once() {
     assert_eq!(desk.compiler.asked(), all);
     assert!(desk.shelf().holds(&first).expect("a look"));
     assert!(desk.shelf().holds(&last).expect("a look"));
+}
+
+/// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
+/// asks by it with an error for good.
+#[test]
+fn a_damaged_index_is_made_anew() {
+    // So large that its first line still reads from the half.
+    let items: Vec<_> = (0..9000_u64)
+        .map(|n| {
+            let name = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            format!(
+                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"is_type":false,"test":false,"entry":null,"tested":false,"callers":[]}}"#
+            )
+        })
+        .collect();
+    let altered = |index: &mut Vec<u8>, place: Range<usize>| {
+        index[place].iter_mut().for_each(|byte| *byte ^= 0xff);
+    };
+    for part in [
+        "empty",
+        "its first half",
+        "another beginning",
+        "another first line",
+        "another middle",
+        "zeros",
+    ] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        desk.compiler.set(|given| given.items = items.join(","));
+        let head = Desk::commit("b");
+        desk.settle(&head);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 1);
+
+        let folder = desk.state.path().join("indexes/o/r");
+        let file = fs::read_dir(folder)
+            .expect("the folder")
+            .map(|file| file.expect("a file").path())
+            .find(|file| file.to_string_lossy().contains(main.as_str()))
+            .expect("an index");
+        let mut index = fs::read(&file).expect("read");
+        let half = index.len() / 2;
+        match part {
+            "empty" => index.clear(),
+            "its first half" => index.truncate(half),
+            "another beginning" => altered(&mut index, 0..4),
+            "another first line" => altered(&mut index, 40..60),
+            "another middle" => altered(&mut index, half..half + 40),
+            _ => index.fill(0),
+        }
+        fs::write(&file, index).expect("written");
+        let shelf = desk.shelf();
+        let asked = Asked {
+            clone: &origin,
+            base: main.clone(),
+            head: main,
+        };
+        let answer = || {
+            shelf
+                .reaches(&asked, &System::default())
+                .expect("an answer")
+        };
+        assert!(matches!(answer(), Answer::NoIndex { .. }), "{part}");
+        duty.pass(&mut KeepsNothing, Desk::at(60)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 2, "{part}: it is read again");
+        assert!(matches!(answer(), Answer::Reaches(_)), "{part}");
+        duty.pass(&mut KeepsNothing, Desk::at(120)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 2, "{part}: once");
+    }
 }
 
 /// Breaks: compile beside the queue's runs at once; or never while some go on.

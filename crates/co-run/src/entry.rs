@@ -3,11 +3,15 @@
 use std::{
     fmt,
     ops,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
     At,
+    CommandRunner,
     ProcessStart,
     Repo,
     RoleKey,
@@ -24,7 +28,11 @@ use serde::{
 };
 
 use crate::{
-    away::Host,
+    away::{
+        Git,
+        Host,
+        Stays,
+    },
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
@@ -33,6 +41,9 @@ use crate::{
 
 /// The version of the file.
 pub(crate) const VERSION: u32 = 1;
+
+/// Who asks for the runs that `co` adds by itself. No session has this name.
+pub const OURS: &str = "co";
 
 /// What a run's file says of its adder beside the name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +115,39 @@ pub struct What {
 }
 
 impl What {
+    /// `command`, which `co` itself asks for, on the files of `commit` of `repo`, which the repository at `clone` holds. Only
+    /// the other machine runs it, for the reason `server`.
+    pub fn ours(
+        (repo, clone, commit): (&Repo, &Path, &Sha),
+        command: Vec<String>,
+        server: &str,
+        runner: &dyn CommandRunner,
+    ) -> Result<What, Stays> {
+        Ok(What {
+            owner: OURS.to_owned(),
+            adder: Adder::default(),
+            task: None,
+            row: None,
+            repo: Some(repo.clone()),
+            clone: clone.to_owned(),
+            folder: PathBuf::new(),
+            commit: Some(commit.clone()),
+            branch: None,
+            tree: Some(Git { clone, runner }.tree_of(commit)?),
+            command,
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: Some(server.to_owned()),
+            public: false,
+            github: None,
+            part: None,
+            in_turn: None,
+            picked: None,
+        })
+    }
+
     /// The words that a machine starts, with the tests that it keeps to.
     pub(crate) fn words(&self) -> Vec<String> {
         let picked = self.picked.iter().flat_map(PickedTests::words);
