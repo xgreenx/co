@@ -5,6 +5,8 @@ use std::fs;
 use co_core::{
     At,
     Body,
+    ChangeOpened,
+    ChangeShown,
     Event,
     InScope,
     LookOpened,
@@ -26,6 +28,8 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     AT,
+    HEAD,
+    REPO,
     URL,
     assigned,
     blocker,
@@ -739,5 +743,72 @@ fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
         let taken = case.writes(key, name)?;
         assert_eq!(taken.is_ok(), may, "{key}, {name}: {taken:?}");
     }
+    Ok(())
+}
+
+/// The daemon takes the record of a change by the rules of the command, whoever wrote the line. Breaks: take one of either
+/// kind unread; or drop any one of the checks.
+#[test]
+fn a_change_is_opened_and_shown_by_its_author_alone() -> Outcome {
+    let case = Case::open()?;
+    let opened = |number: &str, branch: &str| -> Outcome<ChangeOpened> {
+        Ok(ChangeOpened {
+            change: number.parse()?,
+            repo: REPO.parse()?,
+            branch: branch.to_owned(),
+            base: commit_id("b"),
+            head: commit_id(HEAD),
+        })
+    };
+    let hands =
+        |key: &str, body: Body| case.adds(key, &case.log(), &case.event(key, body)?);
+    let why = |taken: Result<(), NotHanded>| match taken {
+        Err(NotHanded::Change { why }) => why,
+        other => format!("{other:?}"),
+    };
+    hands("developer", opened("C-0001", "brakes")?.into())??;
+    assert_eq!(
+        why(hands("developer", opened("C-0002", "brakes")?.into())?),
+        "branch brakes is C-0001, and not C-0002."
+    );
+    assert!(why(hands("developer", opened("C-0001", "main")?.into())?).contains("main"));
+    case.desk
+        .write_as("developer", opened("C-0001", "brakes")?)?;
+    let author = case.directory.name_of(&"local_developer".parse()?);
+    assert_eq!(
+        why(hands("peer", opened("C-0001", "brakes")?.into())?),
+        format!(
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again."
+        )
+    );
+
+    let shows = |number: &str, url: &str| -> Outcome<Body> {
+        Ok(ChangeShown {
+            change: number.parse()?,
+            url: pull(url),
+        }
+        .into())
+    };
+    let link = format!("https://github.com/{REPO}/pull/4");
+    hands("developer", shows("C-0001", &link)?)??;
+    assert_eq!(
+        why(hands("peer", shows("C-0001", &link)?)?),
+        format!("{author} opened C-0001: its author alone links its pull request.")
+    );
+    let away = "https://github.com/o/r/pull/4";
+    assert_eq!(
+        why(hands("developer", shows("C-0001", away)?)?),
+        format!("{away} is not in {REPO}, the repository of C-0001.")
+    );
+    assert_eq!(
+        why(hands("developer", shows("C-0002", &link)?)?),
+        format!("C-0002 is no open change of {}.", case.desk.task)
+    );
+    case.desk.write_as("developer", shows("C-0001", &link)?)?;
+    let second = format!("https://github.com/{REPO}/pull/5");
+    assert_eq!(
+        why(hands("developer", shows("C-0001", &second)?)?),
+        format!("{link} shows C-0001: a change has one pull request.")
+    );
     Ok(())
 }

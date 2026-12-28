@@ -16,6 +16,7 @@ use co_core::{
     Event,
     MANAGER,
     PrUntagged,
+    Refusal,
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
@@ -63,6 +64,7 @@ use crate::{
         AnswerRow,
         OWN_FILES,
     },
+    opened::Opener,
     plan::HandFile,
     step::AUTO,
 };
@@ -144,6 +146,12 @@ pub enum NotHanded {
         task: String,
         /// Who hands it in.
         member: String,
+    },
+    /// A record of a change that the member may not open or link so.
+    #[error("{why}")]
+    Change {
+        /// Why.
+        why: String,
     },
     /// A line that does not read.
     #[error("a line of {path} does not read: {why}")]
@@ -244,8 +252,6 @@ impl Hands {
             Body::KeptBack(_) => Hands::Keepers,
             Body::Dispatched(_)
             | Body::DispatchStarted(_)
-            | Body::ChangeOpened(_)
-            | Body::ChangeShown(_)
             | Body::Ran(_)
             | Body::Merged(_)
             | Body::Standing(_)
@@ -262,8 +268,11 @@ impl Hands {
             | Body::RowCancelled(_)
             | Body::LookOpened(_)
             | Body::LookGiven(_) => Hands::Daemon,
+            // Of the first two only what `Opener` lets pass is taken, which is asked beside this table.
+            Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
             // co writes the second with a step that it takes by itself.
-            Body::Learned(_)
+            | Body::Learned(_)
             | Body::LearnedOwed(_)
             | Body::PrLinked(_)
             | Body::PrRow(_)
@@ -415,6 +424,12 @@ impl Giver<'_> {
             Body::PrUntagged(untagged) if untagged.reason.is_some() => {
                 self.may_untag(task, path, untagged)?;
             }
+            Body::ChangeOpened(opened) => {
+                self.may_change(task, path, |opener| opener.may_open(opened))?;
+            }
+            Body::ChangeShown(shown) => {
+                self.may_change(task, path, |opener| opener.may_show(shown))?;
+            }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
@@ -425,6 +440,27 @@ impl Giver<'_> {
             _ => {}
         }
         self.holds(Hands::of(&event.body), path, event.body.kind())
+    }
+
+    /// Refused where `allows` refuses this member the record of a change of `task`.
+    fn may_change(
+        &self,
+        task: &str,
+        path: &str,
+        allows: impl FnOnce(&Opener<'_>) -> Result<(), Refusal>,
+    ) -> Result<(), NotHanded> {
+        let unread = |error: &dyn fmt::Display| NotHanded::unread(path, error);
+        let task = self.store.shared(task).map_err(|error| unread(&error))?;
+        let tasks = self.store.tasks().map_err(|error| unread(&error))?;
+        let opener = Opener {
+            tasks: &tasks,
+            task: &task,
+            member: task.member_id(self.asking.member.as_str()),
+            left: &|session| self.directory.left(session),
+        };
+        allows(&opener).map_err(|why| NotHanded::Change {
+            why: why.to_string(),
+        })
     }
 
     /// Refused where the row `named` of `task` is neither this member's nor its to look at, and it leads nobody.

@@ -353,7 +353,7 @@ impl Row {
         name: &str,
         repos: &[String],
     ) -> Option<PassedOver> {
-        let seat = || limits.over(name, Work::Seat(&self.review_of()?));
+        let seat = || limits.over(name, Work::Seat(&self.review_of()?.repo));
         limits.over(name, Work::Row(repos)).or_else(seat)
     }
 

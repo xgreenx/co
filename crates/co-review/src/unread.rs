@@ -160,7 +160,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         merged.retain(|pr, one| {
             one.since.iter().all(|(id, name)| one.known_to(id, name))
                 && !one.known_to(&member.session, &member.name)
-                && limits.over(&member.name, Work::Seat(pr)).is_none()
+                && limits.over(&member.name, Work::Seat(&pr.repo)).is_none()
         });
         let mut unread: Vec<(&PullRequestRef, Merged<'_>)> = merged.into_iter().collect();
         unread.sort_by_key(|(_, one)| (Reverse(one.weight()), one.at));

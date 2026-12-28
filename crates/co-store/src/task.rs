@@ -2,6 +2,7 @@
 
 mod ahead;
 mod back;
+mod by_change;
 mod clock;
 mod file;
 mod judge;
@@ -97,6 +98,7 @@ use crate::roster::{
 
 pub use ahead::Ahead;
 pub use back::BackFiles;
+pub use by_change::ByChange;
 pub use clock::{
     Beside,
     Clock,
@@ -454,25 +456,25 @@ pub struct Task {
     /// The number of each pull request that shows a numbered change.
     pub shown: BTreeMap<PullRequestRef, ChangeId>,
     /// Each linked PR and each numbered change, with the member that linked or opened it.
-    pub prs: IndexMap<ChangeName, String>,
+    pub prs: ByChange<String>,
     /// The members that wrote a part of a linked PR and let another go on with it.
-    pub wrote: IndexMap<ChangeName, BTreeSet<String>>,
+    pub wrote: ByChange<BTreeSet<String>>,
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
-    pub outside: IndexMap<ChangeName, String>,
+    pub outside: ByChange<String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
-    pub pr_rows: IndexMap<ChangeName, Vec<String>>,
+    pub pr_rows: ByChange<Vec<String>>,
     /// The plan rows that each linked design is of, by their ids. None of a row's work is in it, so it is none of the
     /// requests of [`Task::prs_of`] and [`Task::work_in`], also once no role of it is called any more.
-    pub designs: IndexMap<ChangeName, Vec<String>>,
+    pub designs: ByChange<Vec<String>>,
     /// The merged design that each row came from which one split off a larger row, by the row's id.
     pub designed: IndexMap<String, RowsDesigned>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
-    pub last_rows: IndexMap<ChangeName, Vec<String>>,
+    pub last_rows: ByChange<Vec<String>>,
     /// Each PR that a change of its rows went into, with when and by whom each row's did.
-    pub joins: IndexMap<ChangeName, IndexMap<String, Mark>>,
+    pub joins: ByChange<IndexMap<String, Mark>>,
     /// The merged PR that each linked PR mends.
-    pub mends: IndexMap<ChangeName, ChangeName>,
+    pub mends: ByChange<ChangeName>,
     /// The push whose verdicts at one commit count on each linked PR.
     pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
@@ -481,18 +483,18 @@ pub struct Task {
     pub helps: Vec<Recorded<PrHelped>>,
     /// Each PR it links or joined that GitHub reported merged or closed and not reopened since, with the event that
     /// recorded it.
-    pub settled: IndexMap<ChangeName, Recorded<PrSettled>>,
+    pub settled: ByChange<Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
     pub published: BTreeSet<ReleaseRef>,
     /// Each run of the machine's queue its plan names that is over, by its number.
     pub runs_over: BTreeSet<u64>,
     /// Each linked PR's importances it is tagged with, in order: their review groups join its paths'.
-    pub tags: IndexMap<ChangeName, Vec<String>>,
+    pub tags: ByChange<Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
-    pub tagged: IndexMap<ChangeName, IndexMap<String, Vec<Group>>>,
+    pub tagged: ByChange<IndexMap<String, Vec<Group>>>,
     /// What is told of a linked PR's tag beside its importance, by importance.
-    pub tag_notes: IndexMap<ChangeName, IndexMap<String, TagNote>>,
+    pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -703,8 +705,8 @@ impl Task {
                 self.changes.insert(opened.change, (**opened).clone());
             }
             Body::ChangeShown(shown) => {
-                self.shown.insert(shown.url.clone(), shown.change);
-                self.links_repo(Some(&shown.url));
+                let (link, number) = (shown.url.clone(), shown.change);
+                self.shows(&link, number);
             }
             Body::PrLinked(linked) => {
                 let author = self.member_id(&session).to_owned();
@@ -785,7 +787,8 @@ impl Task {
                             })
                     })
                     .collect();
-                let thread = self.threads.entry((&counts.url).into()).or_default();
+                let on = self.first_name(&(&counts.url).into()).into_owned();
+                let thread = self.threads.entry(on).or_default();
                 // The last verdict of a member counts, and a second link of the PR brings them again.
                 thread.extend(given);
                 thread.sort_unstable();
@@ -966,13 +969,11 @@ impl Task {
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
-            match self.threads.get_mut(&*subject) {
-                Some(thread) => thread.push(self.events.len()),
-                None => {
-                    self.threads
-                        .insert(subject.into_owned(), vec![self.events.len()]);
-                }
-            }
+            let first = self.first_name(&subject).into_owned();
+            self.threads
+                .entry(first)
+                .or_default()
+                .push(self.events.len());
         }
         let member = self.member_id(&event.session).to_owned();
         self.hears_of_look(&event, &member);
@@ -998,6 +999,35 @@ impl Task {
     fn links_repo(&mut self, pr: Option<&PullRequestRef>) {
         if let Some(pr) = pr.filter(|pr| !self.pr_repos.contains(&pr.repo)) {
             self.pr_repos.insert(pr.repo.clone());
+        }
+    }
+
+    /// `link` shows the change `number` from now on: what was recorded of the link before is the change's.
+    fn shows(&mut self, link: &PullRequestRef, number: ChangeId) {
+        self.links_repo(Some(link));
+        self.shown.insert(link.clone(), number);
+        if let Some(before) = self.threads.remove(&Subject::from(link)) {
+            let thread = self.threads.entry(Subject::Change(number)).or_default();
+            thread.extend(before);
+            thread.sort_unstable();
+        }
+        let change = ChangeName::from(number);
+        let before = self.work_in(link).to_vec();
+        self.names_rows(&link.name(), None);
+        self.prs.shows(link, number);
+        self.wrote.shows(link, number);
+        self.outside.shows(link, number);
+        self.pr_rows.shows(link, number);
+        self.designs.shows(link, number);
+        self.last_rows.shows(link, number);
+        self.joins.shows(link, number);
+        self.mends.shows(link, number);
+        self.settled.shows(link, number);
+        self.tags.shows(link, number);
+        self.tagged.shows(link, number);
+        self.tag_notes.shows(link, number);
+        if !before.is_empty() && self.rows_of(&change).is_empty() {
+            self.names_rows(&change, Some(before));
         }
     }
 
@@ -1146,30 +1176,41 @@ impl Task {
         self.unsettled_links().map(|(pr, _)| pr)
     }
 
-    /// Each PR it links.
+    /// Each PR it links, or that shows a change of it.
     pub fn linked_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
-        self.prs.keys().filter_map(ChangeName::pull_request)
+        self.prs.keys().filter_map(|name| self.shown_by(name))
+    }
+
+    /// The PR that `change` is or that shows it.
+    fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
+        match change {
+            ChangeName::PullRequest(pr) => Some(pr),
+            ChangeName::Number(number) => {
+                let mut shown = self.shown.iter();
+                shown.find(|(_, one)| *one == number).map(|(pr, _)| pr)
+            }
+        }
     }
 
     /// Those of [`Task::unsettled`] that GitHub shows.
     pub fn unsettled_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
-        self.unsettled().filter_map(ChangeName::pull_request)
+        self.unsettled().filter_map(|name| self.shown_by(name))
     }
 
     /// Those of [`Task::unsettled_links`] that GitHub shows.
     pub fn unsettled_pr_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
         let links = self.unsettled_links();
-        links.filter_map(|(name, by)| Some((name.pull_request()?, by)))
+        links.filter_map(|(name, by)| Some((self.shown_by(name)?, by)))
     }
 
     /// Those of [`Task::joined`] that GitHub shows.
     pub fn joined_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
-        self.joined().filter_map(ChangeName::pull_request)
+        self.joined().filter_map(|name| self.shown_by(name))
     }
 
     /// Those of [`Task::awaited`] that GitHub shows.
     pub fn awaited_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
-        self.awaited().filter_map(ChangeName::pull_request)
+        self.awaited().filter_map(|name| self.shown_by(name))
     }
 
     /// Each PR of another task that a change of its rows went into. Its author, its thread and its reviews are that
@@ -1229,13 +1270,14 @@ impl Task {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
     }
 
-    /// When `pr` was last linked to it.
+    /// When `pr` was last linked to it, or a change last opened.
     pub fn linked_at(&self, pr: &impl NamesChange) -> Option<At> {
-        let thread = self.threads.get(&pr.subject())?;
+        let subject = pr.subject();
+        let thread = self.threads.get(self.first_name(&subject).as_ref())?;
         let mut thread = thread.iter().rev().filter_map(|&at| self.events.get(at));
-        let linked = thread.find(
-            |event| matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url)),
-        )?;
+        let linked = thread.find(|event| {
+            matches!(event.body, Body::PrLinked(_) | Body::ChangeOpened(_))
+        })?;
         Some(linked.at)
     }
 
@@ -1257,14 +1299,17 @@ impl Task {
     ) -> BTreeMap<&str, Vec<(&ChangeName, At)>> {
         let mut merged: BTreeMap<&str, Vec<(&ChangeName, At)>> = BTreeMap::new();
         let mut open = BTreeSet::new();
+        let coming =
+            coming.map(|(pr, at)| (self.first_name(&pr.subject()).into_owned(), at));
         for (pr, row) in self
             .pr_rows
             .iter()
             .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row.as_str())))
         {
             let coming = coming
-                .filter(|(coming, _)| *coming == pr)
-                .map(|(_, at)| (PrState::Merged, at));
+                .as_ref()
+                .filter(|(coming, _)| *coming == pr.subject())
+                .map(|(_, at)| (PrState::Merged, *at));
             match coming.or_else(|| {
                 self.settled
                     .get(pr)
@@ -1291,7 +1336,10 @@ impl Task {
         &'t self,
         pr: &'t impl NamesChange,
     ) -> impl Iterator<Item = &'t Recorded<PrHelped>> {
-        self.helps.iter().filter(move |help| pr.is(&help.body.url))
+        let first = self.first_name(&pr.subject()).into_owned();
+        self.helps
+            .iter()
+            .filter(move |help| *self.first_name(&help.body.url.subject()) == first)
     }
 
     /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.
@@ -1739,16 +1787,44 @@ impl Task {
         })
     }
 
-    /// Whether the task links or opened `subject` or holds a verdict on it, by either name of a change.
-    pub fn holds(&self, subject: &Subject) -> bool {
-        let named = self.first_name(subject);
-        let subject = named.as_ref();
-        let linked = match subject {
+    /// The pull request that `subject` is or that shows it, where the task links it.
+    pub fn link_of(&self, subject: &Subject) -> Option<PullRequestRef> {
+        let name = self.first_name(subject).change()?;
+        let held = self.prs.contains_key(&name);
+        self.shown_by(&name).filter(|_| held).cloned()
+    }
+
+    /// The repository of `change`; none for a number that the task did not give.
+    pub fn repo_of(&self, change: &impl NamesChange) -> Option<Repo> {
+        match change.name() {
+            ChangeName::Number(number) => {
+                self.changes.get(&number).map(|opened| opened.repo.clone())
+            }
+            ChangeName::PullRequest(pr) => Some(pr.repo),
+        }
+    }
+
+    /// The change of the branch `branch` of `repo` that the task holds open; none where it has none.
+    pub fn opened_on(&self, repo: &Repo, branch: &str) -> Option<&ChangeOpened> {
+        self.changes.values().find(|opened| {
+            opened.repo == *repo
+                && opened.branch == branch
+                && !self.settled.contains_key(&ChangeName::from(opened.change))
+        })
+    }
+
+    /// Whether `subject` is a change that the task links or opened.
+    pub fn is_held_change(&self, subject: &Subject) -> bool {
+        match self.first_name(subject).as_ref() {
             Subject::Change(number) => self.changes.contains_key(number),
             Subject::PullRequest(pr) => self.prs.contains_key(pr),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => false,
-        };
-        linked
+        }
+    }
+
+    /// Whether the task links or opened `subject` or holds a verdict on it, by either name of a change.
+    pub fn holds(&self, subject: &Subject) -> bool {
+        self.is_held_change(subject)
             || self
                 .thread(subject)
                 .iter()

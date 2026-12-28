@@ -16,9 +16,11 @@ use clap::Args;
 use co_core::{
     At,
     Body,
+    ChangeName,
     Decision,
     GitDir,
     MANAGER,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     RoleKey,
@@ -242,6 +244,16 @@ impl VerdictArgs {
         Some(AtHand::of(Checkout::at(named), source, &pr.repo, &commits))
     }
 
+    /// The clone that a change without a pull request is read in: the one named, else the current directory.
+    fn here(&self) -> Result<Checkout, Refusal> {
+        let here = match &self.clone {
+            Some(clone) => clone.clone(),
+            None => env::current_dir()
+                .map_err(|e| Refusal::new(format!("no working folder: {e}")))?,
+        };
+        Ok(Checkout::at(here))
+    }
+
     /// What the reviewer of `pr` has to read before its verdict counts, as `first` names it.
     fn unread(
         &self,
@@ -462,16 +474,17 @@ impl VerdictArgs {
         })
     }
 
-    /// Since when this session has the review of `pr`. A daemon that does not tell holds no verdict up.
-    fn taken(&self, place: &crate::Company<'_>, pr: &PullRequestRef) -> Option<At> {
+    /// Since when this session has the review of the change judged. A daemon that does not tell holds no verdict up.
+    fn taken(&self, place: &crate::Company<'_>) -> Option<At> {
+        let change = self.subject.change()?;
         if self.on_behalf.is_some() {
             return None;
         }
         let told = place
             .daemon()
-            .and_then(|daemon| Ok(ask::<ReadingRoute>(daemon, pr, ANSWER)?));
+            .and_then(|daemon| Ok(ask::<ReadingRoute>(daemon, &change, ANSWER)?));
         told.unwrap_or_else(|error| {
-            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: since when it was read is not known");
+            tracing::warn!(%error, %change, "co_cli::cmd::company::verdict: since when it was read is not known");
             None
         })
     }
@@ -516,13 +529,21 @@ impl VerdictArgs {
             None => None,
         };
         let text = self.body_file.as_ref().map(BodyFile::read).transpose()?;
-        let pr = match &self.subject {
-            Subject::PullRequest(pr) => Some(pr),
-            Subject::Change(_)
+        let held = match &self.subject {
+            Subject::Change(_) => Some(store.load(self.id.as_str())?),
+            Subject::PullRequest(_)
             | Subject::Release(_)
             | Subject::Push(_)
             | Subject::Route => None,
         };
+        let shown = match &held {
+            Some(task) => task.link_of(&self.subject),
+            None => self.subject.pull_request().cloned(),
+        };
+        let pr = shown.as_ref();
+        let opened = held
+            .as_ref()
+            .and_then(|task| Some((task, task.unshown(&self.subject)?)));
         let bare = self.decision.is_none() && typed.is_none() && text.is_none();
         if let Some(pr) = pr
             && bare
@@ -566,6 +587,12 @@ impl VerdictArgs {
                 };
                 Live::read(&reads, pr, Some(sha))
             }
+            (None, Some(sha)) => match opened {
+                Some((task, opened)) => {
+                    Some(Live::opened(task, opened, sha, &self.here()?))
+                }
+                None => None,
+            },
             _ => None,
         };
         if let Some(pr) = pr
@@ -600,7 +627,8 @@ impl VerdictArgs {
             None => None,
         };
         let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
-        let clone = clone.as_ref().map(AtHand::checkout);
+        let here = opened.map(|_| self.here()).transpose()?;
+        let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
@@ -616,7 +644,7 @@ impl VerdictArgs {
             words: &words,
             judged: &[],
             clone: clone.map(Checkout::path),
-            taken: pr.and_then(|pr| self.taken(place, pr)),
+            taken: self.taken(place),
         };
         let approves = typed.as_ref().map(Findings::decision).or(self.decision)
             == Some(Decision::Approve);
@@ -663,35 +691,38 @@ impl VerdictArgs {
             .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         let member = task.member_id(recorded.session);
+        let change = task.first_name(&self.subject).change();
         // First, so that nobody who reads that it is recorded and no further misses them.
-        if let Some(pr) = pr {
-            out.print(Others::on(&task, pr, member, &recorded.body.role))?;
+        if let Some(change) = &change {
+            out.print(Others::on(&task, change, member, &recorded.body.role))?;
         }
         out.print(Recorded(recorded.body))?;
         out.print(&weighed.said)?;
-        let Some(pr) = pr else {
+        let Some(change) = &change else {
             return Ok(());
         };
-        if let Err(error) = self.early(place, pr, EarlyDoes::Done) {
+        if let Some(pr) = pr
+            && let Err(error) = self.early(place, pr, EarlyDoes::Done)
+        {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
         }
-        let times = task.verdict_times(pr, member, &recorded.body.role);
+        let times = task.verdict_times(change, member, &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
                     "left open by {}\n",
-                    word.said(&task, task.judge(pr), pr, *found)
+                    word.said(&task, task.judge(change), change, *found)
                 ))?;
             }
         }
-        if !task.prs.contains_key(pr) {
+        if !task.is_held_change(&self.subject) {
             return Ok(());
         }
         let roster = Roster::of(store)?;
         let written = Written {
             task: &task,
-            pr,
-            thread: store.root().join(&task.id).join(Task::thread_path(pr)),
+            change,
+            thread: store.root().join(&task.id).join(Task::thread_path(change)),
             roster: &roster,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
@@ -700,7 +731,7 @@ impl VerdictArgs {
         let at_head = live
             .as_ref()
             .is_some_and(|live| self.sha.as_ref() == Some(&live.head));
-        if at_head {
+        if at_head && let Some(pr) = pr {
             let asked = Asked { task: &task, pr };
             Post::landed(
                 post.answer(&asked, task.member_id(recorded.session), recorded.body),
@@ -711,7 +742,7 @@ impl VerdictArgs {
         for lifted in recorded.body.lifts.keys() {
             let by = task.reviewer(member, recorded.body);
             let text = format!(
-                "{by}'s review of {pr} judged each finding of your changes there and ends it: read nothing again."
+                "{by}'s review of {change} judged each finding of your changes there and ends it: read nothing again."
             );
             Post::landed(
                 post.tell(lifted, text, Kind::Notice),
@@ -719,24 +750,24 @@ impl VerdictArgs {
             );
         }
         if let Some(critical) = critical {
-            let lead = task.lead(&roster.fired).unwrap_or(task.judge(pr));
+            let lead = task.lead(&roster.fired).unwrap_or(task.judge(change));
             Post::landed(
                 post.tell(lead, critical, Kind::Prompt),
-                format!("the word to the team lead why {pr} is critical"),
+                format!("the word to the team lead why {change} is critical"),
             );
         }
         let round = written.round(co.carry.as_mut(), &mut post);
-        Post::landed(round, format!("telling whose move {pr} is"));
+        Post::landed(round, format!("telling whose move {change} is"));
         Ok(())
     }
 }
 
-/// A task's PR just after a write on it: whom the round sends its findings back to, the team lead the write completed
+/// A task's change just after a write on it: whom the round sends its findings back to, the team lead the write completed
 /// the approvals for, and whom the writer wakes.
 struct Written<'t> {
     task: &'t Task,
-    pr: &'t PullRequestRef,
-    /// The PR's thread in the task's folder.
+    change: &'t ChangeName,
+    /// Its thread in the task's folder.
     thread: PathBuf,
     roster: &'t Roster,
 }
@@ -778,11 +809,15 @@ impl Written<'_> {
             },
             None => {
                 if last.is_some_and(|given| given.body.decision == Decision::Approve) {
+                    let told = match self.change {
+                        ChangeName::PullRequest(pr) => post.approved(pr),
+                        ChangeName::Number(_) => self.ready(carry, post),
+                    };
                     Post::landed(
-                        post.approved(self.pr),
+                        told,
                         format!(
                             "the word to the author of {} once every review is in",
-                            self.pr
+                            self.change
                         ),
                     );
                 }
@@ -792,6 +827,23 @@ impl Written<'_> {
         self.notify(carry, &told, post.out)
     }
 
+    /// Tells the author of a change that no pull request shows of the approve that was its last.
+    fn ready(
+        &self,
+        carry: &mut dyn Carries<Error = CarryError>,
+        post: &mut Post<'_, '_>,
+    ) -> Result<(), Refusal> {
+        let (task, change) = (self.task, self.change);
+        let author = task.developer(change, &self.roster.fired);
+        match author {
+            Some(author) if task.turns(carry).complete(change)? => {
+                let text = format!("{}: every review of {change} is in.", task.id);
+                post.tell(author, text, Kind::Notice)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
@@ -799,7 +851,7 @@ impl Written<'_> {
             return Ok(());
         };
         let writer = self.task.member_id(verdict.session);
-        let developer = self.task.developer(self.pr, &self.roster.fired);
+        let developer = self.task.developer(self.change, &self.roster.fired);
         if let Some(to) = developer
             .filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
@@ -820,7 +872,7 @@ impl Written<'_> {
         &self,
         carry: &mut dyn Carries<Error = CarryError>,
     ) -> Result<Option<(String, String)>, Refusal> {
-        let (task, pr) = (self.task, self.pr);
+        let (task, pr) = (self.task, self.change);
         if task.settled.contains_key(pr) {
             return Ok(None);
         }
@@ -846,11 +898,11 @@ impl Written<'_> {
         {
             return Ok(None);
         }
-        let entries = task.thread(&pr.into());
-        let sha = Task::head(&entries);
+        let entries = task.thread(&pr.subject());
+        let sha = task.head_of(&pr.subject(), &entries);
         let mut turns = task.turns(carry);
         let lead = turns.reviews(pr, sha)?.get(task.judge(pr)).copied();
-        let ballots = turns.ballots(&pr.into(), sha, None)?;
+        let ballots = turns.ballots(&pr.subject(), sha, None)?;
         let mut objecting = turns.objectors(pr, sha, None)?;
         if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
             objecting = turns.fresh(pr, sha, lead, &objecting)?;
@@ -919,7 +971,7 @@ impl Written<'_> {
         told: &[String],
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let (task, pr) = (self.task, self.pr);
+        let (task, pr) = (self.task, self.change);
         let Some(turn) = task.turns(carry).turn(pr)? else {
             return Ok(());
         };

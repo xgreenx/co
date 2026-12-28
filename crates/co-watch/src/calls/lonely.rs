@@ -10,6 +10,7 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     MANAGER,
     PullRequestRef,
     Sha,
@@ -32,6 +33,7 @@ use super::{
     AGAIN,
     Call,
     Calls,
+    Open,
     OpenSeat,
     Round,
 };
@@ -87,7 +89,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         &mut self,
         round: &Round<'_>,
         call: &mut Call,
-        (seat, checked): (&OpenSeat, &BTreeSet<PullRequestRef>),
+        (seat, checked): (&OpenSeat, &BTreeSet<ChangeName>),
         now: Timestamp,
     ) -> Option<Tell> {
         let lonely = call.lonely.as_mut()?;
@@ -96,7 +98,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             self.wake(due);
             return None;
         }
-        if !checked.contains(&round.open.pr) {
+        if !checked.contains(&round.open.change) {
             // No event of a check wakes the duty.
             self.wake(now + AGAIN);
             return None;
@@ -108,26 +110,32 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Some(Tell::owed(lead, text, Wake::Now))
     }
 
-    /// Those of `prs` whose checks passed at the commit that the duty knows, or that have none to pass.
+    /// Those of `changes` whose checks passed at the commit that the duty knows, or that have none to pass, as one that no
+    /// request shows.
     pub(crate) fn checked(
         &self,
-        prs: &[PullRequestRef],
+        changes: &[&ChangeName],
         now: Timestamp,
-    ) -> BTreeSet<PullRequestRef> {
+    ) -> BTreeSet<ChangeName> {
+        let links = changes.iter().filter_map(|one| one.pull_request());
+        let prs: Vec<PullRequestRef> = links.cloned().collect();
+        let unshown = changes.iter().filter(|one| one.pull_request().is_none());
+        let mut checked: BTreeSet<ChangeName> =
+            unshown.map(|one| (*one).clone()).collect();
         if prs.is_empty() {
-            return BTreeSet::new();
+            return checked;
         }
-        let (told, unread) = match self.checks.read(prs, now) {
+        let (told, unread) = match self.checks.read(&prs, now) {
             Ok(read) => read.apart(),
             Err(error) => {
                 tracing::warn!(%error, "co_watch::calls: how the checks stand is not known");
-                return BTreeSet::new();
+                return checked;
             }
         };
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::calls: how these checks stand is not known");
         }
-        let passed = |(pr, ci): &(PullRequestRef, Ci)| {
+        let passed = |(pr, ci): &(ChangeName, Ci)| {
             let live = self.looked.live.get(pr);
             live.is_some_and(|live| live.sha == ci.head)
                 && match ci.required_checks() {
@@ -136,14 +144,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     _ => false,
                 }
         };
-        told.into_iter().filter(passed).map(|(pr, _)| pr).collect()
+        let told = told.into_iter().map(|(pr, ci)| (ChangeName::from(pr), ci));
+        checked.extend(told.filter(passed).map(|(pr, _)| pr));
+        checked
     }
 }
 
 impl Round<'_> {
     /// What its lead is asked about `seat`, for which `called` were called.
     fn lonely(&self, seat: &OpenSeat, called: &BTreeSet<String>) -> String {
-        let pr = &self.open.pr;
+        let Open { change, here, .. } = self.open;
+        let checks = match here {
+            Some(_) => "",
+            None => "its checks passed, ",
+        };
         let positions = Turn::positions(slice::from_ref(&seat.group));
         let names = |sessions: &mut dyn Iterator<Item = &String>| {
             let names: Vec<&str> = sessions
@@ -155,7 +169,7 @@ impl Round<'_> {
             }
         };
         format!(
-            "{pr} lacks one review alone, as {positions}, at `{}`: its checks passed, every other review is in, and nobody \
+            "{change} lacks one review alone, as {positions}, at `{}`: {checks}every other review is in, and nobody \
              has taken it for {} minutes since the last call. {}\n- **Called:** {}.\n- **Takes such reviews now:** {}.\nAsk one \
              of them by name, or say who else reads it. A take, a verdict or a new commit ends this ask.",
             self.sha.short_sha(),

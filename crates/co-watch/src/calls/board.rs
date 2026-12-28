@@ -24,7 +24,10 @@ use std::{
 
 use co_core::{
     At,
+    ChangeId,
+    ChangeName,
     Group,
+    NamesChange,
     PullRequestRef,
     Refusal,
     Refuses,
@@ -139,10 +142,12 @@ impl OpenSeat {
     }
 }
 
-/// An open request that is ready for its reviews.
+/// An open request or change that is ready for its reviews.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Followed {
-    /// The session of the member that linked it.
+    /// The number of the change that a request shows; none for a request that shows none.
+    pub number: Option<ChangeId>,
+    /// The session of the member that linked or opened it.
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
@@ -153,7 +158,8 @@ pub struct Followed {
 /// The requests whose reviewers the duty calls, as its last pass left them.
 #[derive(Clone, Debug, Default)]
 pub struct CallBoard {
-    followed: Arc<Mutex<BTreeMap<PullRequestRef, Followed>>>,
+    /// Each by its link, or by its number where no request shows it.
+    followed: Arc<Mutex<BTreeMap<ChangeName, Followed>>>,
     /// The session of the member that linked each draft.
     drafts: Arc<Mutex<BTreeMap<PullRequestRef, String>>>,
     /// Held by a pass of the duty and by a take, so that a seat goes to one member.
@@ -164,7 +170,7 @@ impl CallBoard {
     /// Shows `followed` and `drafts` in place of what the pass before left.
     pub fn show(
         &self,
-        followed: BTreeMap<PullRequestRef, Followed>,
+        followed: BTreeMap<ChangeName, Followed>,
         drafts: BTreeMap<PullRequestRef, String>,
     ) {
         *self.followed.lock().whole() = followed;
@@ -186,9 +192,21 @@ impl CallBoard {
         seat.group.into_iter().next()
     }
 
-    /// The open seats of `pr`; none where the duty calls nobody for it.
-    pub fn seats(&self, pr: &PullRequestRef) -> Option<Followed> {
-        self.followed.lock().whole().get(pr).cloned()
+    /// The open seats of `change`; none where the duty calls nobody for it.
+    pub fn seats(&self, change: &impl NamesChange) -> Option<Followed> {
+        let name = self.listed(change.name());
+        self.followed.lock().whole().get(&name).cloned()
+    }
+
+    /// The name that `change` stands under here: its link where a request shows it.
+    fn listed(&self, change: ChangeName) -> ChangeName {
+        let ChangeName::Number(number) = change else {
+            return change;
+        };
+        let followed = self.followed.lock().whole();
+        let mut shown = followed.iter();
+        let link = shown.find(|(_, one)| one.number == Some(number));
+        link.map_or(change, |(link, _)| link.clone())
     }
 
     /// Keeps every take waiting until the guard goes.
@@ -196,14 +214,16 @@ impl CallBoard {
         self.turn.lock().whole()
     }
 
-    /// Who heard since the last pass, or at it, that the seat of `group` on `pr` is open, and when the last of them did.
+    /// Who heard since the last pass, or at it, that the seat of `group` on `change` is open, and when the last of them did.
     pub(crate) fn heard(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         group: &Group,
     ) -> (BTreeSet<String>, Option<At>) {
         let followed = self.followed.lock().whole();
-        let seats = followed.get(pr).map(|followed| followed.seats.as_slice());
+        let seats = followed
+            .get(change)
+            .map(|followed| followed.seats.as_slice());
         let seat = seats
             .unwrap_or_default()
             .iter()
@@ -212,11 +232,11 @@ impl CallBoard {
             .unwrap_or_default()
     }
 
-    /// What the ask of who reads for the seat of `group` on `pr` says; none while nobody does.
-    pub(crate) fn ask(&self, pr: &PullRequestRef, group: &Group) -> Option<String> {
+    /// What the ask of who reads for the seat of `group` on `change` says; none while nobody does.
+    pub(crate) fn ask(&self, change: &ChangeName, group: &Group) -> Option<String> {
         let followed = self.followed.lock().whole();
         let mut seats = followed
-            .get(pr)
+            .get(change)
             .into_iter()
             .flat_map(|followed| &followed.seats);
         let seat = seats.find(|seat| seat.group == *group && seat.to.is_some());
@@ -230,11 +250,11 @@ impl CallBoard {
         seats.map(|seat| seat.text.clone()).collect()
     }
 
-    /// Whether `member` reads for the seat of `group` on `pr` and asked for more time.
-    pub(crate) fn keeps(&self, pr: &PullRequestRef, group: &Group, member: &str) -> bool {
+    /// Whether `member` reads for the seat of `group` on `change` and asked for more time.
+    pub(crate) fn keeps(&self, change: &ChangeName, group: &Group, member: &str) -> bool {
         let followed = self.followed.lock().whole();
         let mut seats = followed
-            .get(pr)
+            .get(change)
             .into_iter()
             .flat_map(|followed| &followed.seats);
         seats.any(|seat| {
@@ -242,10 +262,10 @@ impl CallBoard {
         })
     }
 
-    /// Keeps the seat of `pr` that `member` reads for longer, once; none where `member` reads for none.
-    fn longer(&self, pr: &PullRequestRef, member: &str) -> Option<bool> {
+    /// Keeps the seat of `change` that `member` reads for longer, once; none where `member` reads for none.
+    fn longer(&self, change: &ChangeName, member: &str) -> Option<bool> {
         let mut followed = self.followed.lock().whole();
-        let mut seats = followed.get_mut(pr)?.seats.iter_mut();
+        let mut seats = followed.get_mut(change)?.seats.iter_mut();
         let seat = seats.find(|seat| seat.to.as_deref() == Some(member))?;
         Some(seat.alone || !mem::replace(&mut seat.longer, true))
     }
@@ -255,8 +275,8 @@ impl CallBoard {
     fn oldest<T>(
         &self,
         member: &str,
-        fits: impl Fn(&PullRequestRef, &OpenSeat) -> bool,
-        change: impl FnOnce(&PullRequestRef, &mut OpenSeat) -> T,
+        fits: impl Fn(&ChangeName, &OpenSeat) -> bool,
+        change: impl FnOnce(&mut OpenSeat) -> T,
     ) -> Option<T> {
         let mut followed = self.followed.lock().whole();
         let seats = followed.iter_mut().flat_map(|(pr, followed)| {
@@ -270,19 +290,19 @@ impl CallBoard {
                 .filter(move |seat| !holds && seat.free_for(member));
             seats.map(move |seat| (pr, seat))
         });
-        let (pr, seat) = seats
+        let (_, seat) = seats
             .filter(|(pr, seat)| fits(pr, seat))
             .min_by_key(|(_, seat)| seat.since)?;
-        Some(change(pr, seat))
+        Some(change(seat))
     }
 }
 
-/// `calls.read`: the open seats of a request whose reviewers are called; none of any other request.
+/// `calls.read`: the open seats of a change whose reviewers are called; none of any other.
 pub struct CallsRoute;
 
 impl Route for CallsRoute {
     const NAME: &'static str = "calls.read";
-    type Ask = PullRequestRef;
+    type Ask = ChangeName;
     type Answer = Vec<OpenSeat>;
     const WRITES: bool = false;
 }
@@ -291,9 +311,9 @@ impl Serves for CallBoard {
     type Route = CallsRoute;
     type Error = Infallible;
 
-    fn serve(&self, pr: PullRequestRef) -> Result<Vec<OpenSeat>, Infallible> {
+    fn serve(&self, change: ChangeName) -> Result<Vec<OpenSeat>, Infallible> {
         Ok(self
-            .seats(&pr)
+            .seats(&change)
             .map(|followed| followed.seats)
             .unwrap_or_default())
     }
@@ -412,7 +432,7 @@ pub struct TakeRoute;
 
 impl Route for TakeRoute {
     const NAME: &'static str = "calls.take";
-    type Ask = Option<PullRequestRef>;
+    type Ask = Option<ChangeName>;
     type Answer = String;
 }
 
@@ -421,7 +441,7 @@ pub struct ReadingRoute;
 
 impl Route for ReadingRoute {
     const NAME: &'static str = "calls.reading";
-    type Ask = PullRequestRef;
+    type Ask = ChangeName;
     type Answer = Option<At>;
     const WRITES: bool = false;
 }
@@ -446,12 +466,12 @@ pub enum NotTaken {
     #[error(
         "{0} waits for no review: it is a draft, held, over, or all its reviews are in"
     )]
-    NoSeat(PullRequestRef),
+    NoSeat(ChangeName),
     /// Somebody else has it, or it is not the caller's to take.
-    #[error("{pr} has no open seat for you: {seats}")]
+    #[error("{change} has no open seat for you: {seats}")]
     NotYours {
-        /// The request.
-        pr: PullRequestRef,
+        /// The request or change.
+        change: ChangeName,
         /// How each seat stands.
         seats: String,
     },
@@ -459,7 +479,7 @@ pub enum NotTaken {
     #[error(
         "you asked for more time on {0} once: give your verdict, or its role takes the seat"
     )]
-    Longer(PullRequestRef),
+    Longer(ChangeName),
     /// The ask did not log.
     #[error(transparent)]
     Ask(#[from] NoticeError),
@@ -484,37 +504,40 @@ impl SeatTakes {
         &self,
         member: &str,
         name: &str,
-        pr: Option<&PullRequestRef>,
+        change: Option<ChangeName>,
     ) -> Result<String, NotTaken> {
         let turn = self.board.turn();
-        if let Some(pr) = pr {
-            match self.board.longer(pr, member) {
-                Some(true) => return Ok(format!("{pr} stays yours.")),
-                Some(false) => return Err(NotTaken::Longer(pr.clone())),
+        let change = change.map(|change| self.board.listed(change));
+        if let Some(change) = &change {
+            match self.board.longer(change, member) {
+                Some(true) => return Ok(format!("{change} stays yours.")),
+                Some(false) => return Err(NotTaken::Longer(change.clone())),
                 None => {}
             }
         }
-        let named = |one: &PullRequestRef, _: &OpenSeat| pr.is_none_or(|pr| pr == one);
-        let text = self.board.oldest(member, named, |_, seat| {
+        let named = |one: &ChangeName, _: &OpenSeat| {
+            change.as_ref().is_none_or(|change| change == one)
+        };
+        let text = self.board.oldest(member, named, |seat| {
             seat.words.ask(seat.last.as_deref() == Some(member))
         });
         let Some(text) = text else {
-            let Some(pr) = pr else {
+            let Some(change) = change else {
                 return Err(NotTaken::Nothing);
             };
             let open = |followed: &Followed| !followed.seats.is_empty();
-            let Some(followed) = self.board.seats(pr).filter(open) else {
-                return Err(NotTaken::NoSeat(pr.clone()));
+            let Some(followed) = self.board.seats(&change).filter(open) else {
+                return Err(NotTaken::NoSeat(change));
             };
             let seats: Vec<String> =
                 followed.seats.iter().map(ToString::to_string).collect();
             return Err(NotTaken::NotYours {
-                pr: pr.clone(),
+                change,
                 seats: seats.join("; "),
             });
         };
         self.sends.ask(member, &text, Wake::Ride)?;
-        self.board.oldest(member, named, |_, seat| {
+        self.board.oldest(member, named, |seat| {
             seat.to = Some(member.to_owned());
             seat.name = Some(name.to_owned());
             seat.since = self.sends.clock.now().into();
@@ -529,15 +552,15 @@ impl Answer<TakeRoute> for SeatTakes {
     fn answer(
         &self,
         asking: &Asking,
-        pr: Option<PullRequestRef>,
+        change: Option<ChangeName>,
     ) -> Result<String, Refusal> {
-        Ok(self.take(asking.member.as_str(), asking.name.as_str(), pr.as_ref())?)
+        Ok(self.take(asking.member.as_str(), asking.name.as_str(), change)?)
     }
 }
 
 impl Answer<ReadingRoute> for SeatTakes {
-    fn answer(&self, asking: &Asking, pr: PullRequestRef) -> Result<Option<At>, Refusal> {
-        let seats = self.board.seats(&pr).unwrap_or_default().seats;
+    fn answer(&self, asking: &Asking, change: ChangeName) -> Result<Option<At>, Refusal> {
+        let seats = self.board.seats(&change).unwrap_or_default().seats;
         let own = |seat: &&OpenSeat| seat.to.as_deref() == Some(asking.member.as_str());
         Ok(seats.iter().find(own).map(|seat| seat.since))
     }
@@ -548,10 +571,10 @@ impl Answer<HearRoute> for SeatTakes {
         let member = asking.member.as_str();
         let turn = self.board.turn();
         let now = self.sends.clock.now();
-        let new = |_: &PullRequestRef, seat: &OpenSeat| {
+        let new = |_: &ChangeName, seat: &OpenSeat| {
             !seat.heard.contains(member) && seat.next_hears(now)
         };
-        let offer = self.board.oldest(member, new, |_, seat| {
+        let offer = self.board.oldest(member, new, |seat| {
             seat.heard.insert(member.to_owned());
             seat.asked = Some(now.into());
             seat.words.offer.clone()

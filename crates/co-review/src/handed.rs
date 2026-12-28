@@ -13,6 +13,7 @@ use std::{
 
 use co_core::{
     Decision,
+    NamesChange,
     PullRequestRef,
     RoleKey,
     ShortSha as _,
@@ -92,7 +93,7 @@ impl<'t> Others<'t> {
     /// Those of `pr` beside `member`, who gave a verdict in `role`; none for its author, whose they are to mend.
     pub fn on(
         task: &'t Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         member: &str,
         role: &RoleKey,
     ) -> Others<'t> {
@@ -100,7 +101,7 @@ impl<'t> Others<'t> {
         if task.self_reviewer(pr) == Some(member) {
             return Others { asking };
         }
-        for entry in task.thread(&pr.into()) {
+        for entry in task.thread(&pr.subject()) {
             if let Some(verdict) = entry.verdict() {
                 asking.retain(|(who, last)| {
                     last.role != verdict.role || !verdict.lifts.contains_key(*who)
@@ -175,7 +176,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let approver = Approver {
             config: self.config,
             task: &task,
-            pr: &pr.reference,
+            pr: &pr.reference.name(),
+            repo: &pr.reference.repo,
             member: &member,
             role: &role,
             files: &paths,

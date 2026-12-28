@@ -2445,7 +2445,7 @@ fn each_open_request_says_what_it_needs() {
             changes,
             ..Followed::default()
         };
-        (open(n, "").pr, followed)
+        (open(n, "").pr.into(), followed)
     });
     board.show(followed.into(), BTreeMap::new());
     crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);

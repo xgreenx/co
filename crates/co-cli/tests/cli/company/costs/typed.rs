@@ -169,6 +169,9 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
+    typed("developer", "change open $TASK --body-file -")
+        .given("The brakes hold on a wet road.")
+        .may(&[NAMED, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
@@ -335,6 +338,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks("developer", "change take", &["calls.take"]),
     asks(
         "developer",
         "pr propose $PR --none busy",
