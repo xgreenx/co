@@ -1,6 +1,7 @@
 //! Contracts: who calls what, from the tree that solc printed of `contracts/`.
 
 use crate::{
+    NOWHERE,
     Told as _,
     code::write,
 };
@@ -218,14 +219,25 @@ impl Clone {
         machine: &dyn CommandRunner,
         commit: &Sha,
     ) -> Result<Index, NoPart> {
-        let nowhere = Path::new("/nowhere");
+        self.read_with(Path::new(NOWHERE), whose, machine, commit)
+    }
+
+    /// The index of `commit`, whose scripts the programs in `typescript` read.
+    pub(crate) fn read_with(
+        &self,
+        typescript: &Path,
+        whose: Whose,
+        machine: &dyn CommandRunner,
+        commit: &Sha,
+    ) -> Result<Index, NoPart> {
+        let nowhere = Path::new(NOWHERE);
         let build = Build {
             clone: self.folder.path(),
             folder: self.kept.path(),
             program: nowhere,
             clippy: nowhere,
             compiler: Compiler::SERVES,
-            typescript: nowhere,
+            typescript,
             whose,
             opened: Opened::default(),
         };

@@ -97,3 +97,64 @@ contract Moorings {
         return false;
     }
 }
+
+/// The cases are members of an enum: two in one branch, one that stands left, and in another order the second time.
+contract Berths {
+    enum Kind {
+        Quay,
+        Buoy,
+        Crane,
+        Raft
+    }
+
+    function fee(Kind kind) external pure returns (uint256) {
+        if (kind == Kind.Quay) return 51;
+        if (Kind.Buoy == kind) return 52;
+        if (kind == Kind.Crane || kind == Kind.Raft) return 53;
+        return 0;
+    }
+
+    function depth(Kind kind) external pure returns (uint256) {
+        if (kind == Kind.Raft) return 61;
+        if (kind == Kind.Crane) return 62;
+        if (kind == Kind.Buoy) return 63;
+        if (kind == Kind.Quay) return 64;
+        return 0;
+    }
+
+    /// Its last branch asks about two values, so that no more than two are asked about one.
+    function moves(Kind kind, Kind next) external pure returns (uint256) {
+        if (kind == Kind.Quay) return 71;
+        if (kind == Kind.Buoy) return 72;
+        if (kind == Kind.Crane || next == Kind.Raft) return 73;
+        return 0;
+    }
+}
+
+/// The cases are numbers that are written out.
+contract Tides {
+    function height(uint256 hour) external pure returns (uint256) {
+        if (hour == 6) return 81;
+        if (hour == 12) return 82;
+        if (hour == 18) return 83;
+        return 0;
+    }
+
+    function speed(uint256 at) external pure returns (uint256) {
+        if (at == 6) return 91;
+        if (at == 12) return 92;
+        if (at == 18) return 93;
+        return 0;
+    }
+
+    /// The same branches twice in one function, and in no other.
+    function turns(uint256 day) external pure returns (uint256 sum) {
+        if (day == 1) sum = 101;
+        if (day == 2) sum = 102;
+        if (day == 3) sum = 103;
+        sum *= 2;
+        if (day == 1) sum += 111;
+        if (day == 2) sum += 112;
+        if (day == 3) sum += 113;
+    }
+}

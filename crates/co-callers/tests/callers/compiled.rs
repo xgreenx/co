@@ -1795,6 +1795,35 @@ fn each_outermost_package_and_each_with_a_lock_file_is_a_workspace() -> Outcome 
     Ok(())
 }
 
+/// Break: compile the packages of one depth in the order of their names, so that the first one, which has to compile, may be
+/// one without its versions.
+#[test]
+fn of_packages_as_deep_the_one_with_a_lock_file_comes_first() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"two\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ])?;
+    let clone = program.clone.path();
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::remove_file(clone.join(file))?;
+    }
+    for (name, code) in [
+        ("one", "missing!();\n"),
+        ("two", "pub fn told_by_two() {}\n"),
+    ] {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        program.write(&format!("{name}/Cargo.toml"), &manifest)?;
+        program.write(&format!("{name}/src/lib.rs"), code)?;
+    }
+    program.lock_in("two")?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("told_by_two"), "{index}");
+    Ok(())
+}
+
 /// Break: start cargo where there is no `Cargo.toml`.
 #[test]
 fn code_without_a_workspace_is_told_so() -> Outcome {

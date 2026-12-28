@@ -1,7 +1,18 @@
 //! What the lints of contracts say of small ones, each beside a twin that is right as it stands, from the tree that solc
 //! printed of `solidity/`.
 
-use crate::contracts::Clone;
+use crate::{
+    compiled::Outcome,
+    contracts::Clone,
+    scriptlints::Place,
+};
+use co_callers::{
+    Asked,
+    Index,
+    Shelf,
+    Whose,
+};
+use co_core::System;
 use std::collections::BTreeSet;
 
 const TREES: &str = include_str!("solidity/trees.json");
@@ -35,8 +46,9 @@ fn brought_beside(there: &[(&str, &str)], (path, text): (&str, &str)) -> Vec<Str
         .collect()
 }
 
-/// Breaks: name branches that stand once, or two in a row; or miss the same ones side by side and behind an `else`, or in
-/// another order.
+/// Breaks: name branches that stand once, twice in one function alone, or two in a row, one that asks about two values
+/// left out; or miss the same ones side by side and behind an `else`, or in another order; those joined by `||`; or a case
+/// that stands left, is a member of an enum or is written out.
 #[test]
 fn branches_that_two_functions_repeat_are_named_in_both() {
     let finds = brought((
@@ -50,6 +62,10 @@ fn branches_that_two_functions_repeat_are_named_in_both() {
             "repeated-branches Harbour::berth:3 | if (kind == BARGE) {",
             "repeated-branches Moorings::add:3 | if (kind == BUOY) {",
             "repeated-branches Moorings::has:3 | if (kind == BUOY) return buoys[at];",
+            "repeated-branches Berths::fee:3 | if (kind == Kind.Quay) return 51;",
+            "repeated-branches Berths::depth:4 | if (kind == Kind.Raft) return 61;",
+            "repeated-branches Tides::height:3 | if (hour == 6) return 81;",
+            "repeated-branches Tides::speed:3 | if (at == 6) return 91;",
         ]
     );
 }
@@ -231,6 +247,42 @@ fn what_a_file_held_that_was_not_read_before_is_not_new() {
         told(&[flags], "chain/src/Unused.sol") > 0,
         "the change adds it"
     );
+}
+
+/// Breaks: lose the places or the guards of contracts where the part of another language comes first; or judge no contract
+/// where the side before has none.
+#[test]
+fn the_first_contracts_beside_scripts_are_judged() -> Outcome {
+    let clone = Clone::printing(TREES);
+    let kept = tempfile::tempdir()?;
+    let shelf = Shelf::of(kept.path(), &"acme/vaults".parse()?);
+    let facts = r#"{"symbols": [], "files": [], "finds": [], "unread": []}"#;
+    let place = Place::that_writes(facts)?;
+    let scripts = [("package.json", "{}"), ("page.js", "export {}\n")];
+    let read = |files: &[(&str, &str)]| -> Outcome<Index> {
+        let commit = clone.holding(files);
+        let machine = System::default();
+        let index = clone.read_with(place.path(), Whose::Ours, &machine, &commit)?;
+        shelf.keep(&index, None)?;
+        Ok(index)
+    };
+    let base = read(&scripts)?;
+    let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
+    let head = read(&[&scripts[..], &[unused]].concat())?;
+    let finds = head.brings(&base, &BTreeSet::from(["chain/src/Unused.sol"]));
+    let finds = finds.ok_or("the lints did not look")?;
+    assert!(
+        finds.iter().any(|one| one.lint == "unused-code"),
+        "{finds:?}"
+    );
+    let asked = Asked {
+        clone: clone.folder.path(),
+        base: base.commit().clone(),
+        head: head.commit().clone(),
+    };
+    let switched = shelf.switched(&asked, &System::default())?;
+    assert_eq!(switched.ok_or("a side was not read")?.len(), 1);
+    Ok(())
 }
 
 /// Breaks: follow calls to any depth, or any number of values on their way through them; or count no call that stands in
