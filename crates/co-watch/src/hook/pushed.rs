@@ -45,7 +45,7 @@ impl<'p> Pushed<'p> {
     }
 
     /// The same for the PR `url` of `task` at `head`; with none, whoever gave it a verdict at any head. One beside the
-    /// seats asks for no other.
+    /// seats asks for no other, nor does one whose place another of the role took.
     pub(crate) fn reviewers_of(
         task: &'p Task,
         url: &PullRequestRef,
@@ -71,10 +71,20 @@ impl<'p> Pushed<'p> {
             }
         }
         let author = task.self_reviewer(url);
+        let thread = task.thread(&subject);
+        let last = thread
+            .iter()
+            .filter(|entry| entry.counted().is_some() && entry.successor().is_none());
+        let speak: BTreeSet<&str> = last
+            .map(|entry| task.member_id(&entry.event.session))
+            .collect();
         given
             .into_iter()
             .filter(|(member, answered)| {
-                !answered && Some(*member) != author && !gone.has(member)
+                speak.contains(member)
+                    && !answered
+                    && Some(*member) != author
+                    && !gone.has(member)
             })
             .map(|(member, _)| member)
             .collect()

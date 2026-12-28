@@ -3,6 +3,7 @@
 //!
 //! The review names each such member in `lifts`, with when the `changes` it read was given, and judges every finding of
 //! theirs, as `prior` judges the reviewer's own. A newer `changes` that came while it read stands.
+//! It takes the place of theirs, so without that it is not recorded ([`crate::round`]).
 //! Only a `changes` of an earlier commit ends so: at its own commit nothing is mended yet, and its findings would lead the
 //! look of whoever has not judged that commit. The review is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
@@ -43,8 +44,6 @@ pub(crate) struct Lifter<'a> {
     /// The member's name, as a plan has it.
     pub(crate) name: &'a str,
     pub(crate) role: &'a RoleKey,
-    /// The commit that the review judges.
-    pub(crate) head: &'a Sha,
     /// The files the request changes.
     pub(crate) files: &'a [String],
     /// Whether it is given beside the seats, where it counts for nothing.
@@ -145,11 +144,6 @@ impl<'a> Lifter<'a> {
             )));
         };
         let ended = others.swap_remove(at);
-        if !Lifter::before(&ended, self.head) {
-            return Err(Refusal::new(format!(
-                "{by} asks for changes at this very commit, where nothing is mended yet: a review of a later one ends that"
-            )));
-        }
         if ended.at != lift.given() {
             return Err(Refusal::new(format!(
                 "the changes of {by} that stands was given at {}, and your review judges the one of {}: read what it \

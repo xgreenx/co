@@ -1982,9 +1982,9 @@ fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
     Ok(())
 }
 
-/// Break: hold the merge for a changes that another's review ended.
+/// Break: hold the merge for the changes of one whose place another of the role took.
 #[test]
-fn a_changes_that_another_lifted_stops_no_merge() -> Outcome {
+fn a_changes_of_a_replaced_reader_stops_no_merge() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
     let github = github();
     let request = MergeRequest {
@@ -2004,12 +2004,8 @@ fn a_changes_that_another_lifted_stops_no_merge() -> Outcome {
         sha: Some(commit_id(HEAD)),
         ..verdict_of("developer", decision)
     };
-    desk.write_as("developer", at_head(Decision::Changes))?;
-    let lifting = Verdict {
-        lifts: [("local_developer".to_owned(), LATER.parse()?)].into(),
-        ..at_head(Decision::Approve)
-    };
-    desk.write_as("architect", lifting)?;
+    desk.write_as("peer", at_head(Decision::Changes))?;
+    desk.write_as("architect", at_head(Decision::Approve))?;
     let second = attempts.next().ok_or("the second")?.merged;
     let refused = second.err().map(|why| why.to_string()).unwrap_or_default();
     assert!(!refused.contains("asked for changes"), "{refused}");

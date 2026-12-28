@@ -188,7 +188,12 @@ impl Reasons {
             .filter(|run| run.ended.is_none())
         {
             let Some(owner) = &run.owner else { continue };
-            if run.what.as_ref().is_some_and(|what| what.holds) {
+            // Nobody waits for the end of a hold or of a hint.
+            if run
+                .what
+                .as_ref()
+                .is_some_and(|what| what.holds || what.hint)
+            {
                 continue;
             }
             let wait = run.what.as_ref().map(|what| Wait {

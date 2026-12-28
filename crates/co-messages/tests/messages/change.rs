@@ -14,7 +14,6 @@ use std::{
 use co_core::{
     At,
     Body,
-    Event,
     MemberName,
     Moved,
     Orbit,
@@ -394,8 +393,8 @@ impl LeftBy for Task {
     }
 
     fn last_event(&self) -> (&str, &Body) {
-        let Event { session, body, .. } = self.events.last().expect("an event");
-        (session, body)
+        let event = self.events.last().expect("an event");
+        (&event.session, &event.body)
     }
 }
 

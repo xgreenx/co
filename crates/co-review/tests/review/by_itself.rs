@@ -1194,8 +1194,13 @@ fn a_merge_by_itself_waits_for_the_lints_and_tells_only_what_somebody_mends() ->
 
     let lints = &request.desk.lints.0;
     lints.replace(Some(Gap::NotYet("its build waits".to_owned())));
-    assert_eq!(request.found()?.standing(), Standing::Untold);
+    assert_eq!(request.found()?.standing(), Standing::Unread);
     assert!(last().is_err());
+    let mut runs = Complete::open()?;
+    runs.runs_its_checks()?;
+    let unread = Gap::NotYet("its build waits".to_owned());
+    runs.desk.lints.0.replace(Some(unread));
+    assert_eq!(runs.found()?.standing(), Standing::Untold, "its checks too");
     let mut draft = Complete::open()?;
     draft.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
     let not_yet = Gap::NotYet("they look at no draft".to_owned());

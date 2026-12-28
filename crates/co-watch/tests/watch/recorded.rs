@@ -33,6 +33,7 @@ use co_run::{
     Adder,
     End,
     Entry,
+    InTurn,
     Lane,
     Place,
     Runs,
@@ -57,7 +58,10 @@ use jiff::{
 };
 use tempfile::TempDir;
 
-use crate::places::Leaves as _;
+use crate::{
+    places::Leaves as _,
+    runends::hint,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -213,6 +217,11 @@ impl World {
 
     /// A member's run of `command` on the other machine.
     fn member_s(&self, command: &[&str]) -> Outcome<u64> {
+        self.adds(command, None)
+    }
+
+    /// The same, which gets the words of `in_turn`.
+    fn adds(&self, command: &[&str], in_turn: Option<InTurn>) -> Outcome<u64> {
         let what = What {
             owner: "ada".to_owned(),
             adder: Adder::default(),
@@ -231,7 +240,7 @@ impl World {
             server: None,
             public: false,
             part: None,
-            in_turn: None,
+            in_turn,
             picked: None,
             github: None,
         };
@@ -328,6 +337,25 @@ fn a_recording_goes_while_nobody_waits() -> Outcome {
     ));
     world.queue.begins(next)?;
     assert_ne!(world.pass(0)?, None, "it begins anew");
+    Ok(())
+}
+
+/// Breaks: count a run that nobody waits for among those that wait, where a recording may start, or where one gives way.
+#[test]
+fn a_recording_gives_no_way_to_a_run_that_nobody_waits_for() -> Outcome {
+    let mut world = World::new()?;
+    let first = world.merges("one")?;
+    let (run, _) = world.pass(0)?.ok_or("no recording")?;
+    world.queue.ends(run, &first.output(), End::Passed)?;
+    world.merges("two")?;
+    world.merges("three")?;
+    let theirs = world.member_s(&["cargo", "test"])?;
+    world.queue.begins(theirs)?;
+    world.adds(&["forge", "test"], Some(hint()))?;
+    let going = world.pass(1)?;
+    let (run, _) = going.clone().ok_or("no recording")?;
+    world.queue.begins(run)?;
+    assert_eq!(world.pass(0)?, going, "every place is taken");
     Ok(())
 }
 

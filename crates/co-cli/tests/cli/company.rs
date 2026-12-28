@@ -235,6 +235,7 @@ use co_watch::{
         NamedFiles,
     },
     calls::{
+        CallsRoute,
         HearRoute,
         ReadingRoute,
     },
@@ -262,7 +263,10 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
 use crate::{
@@ -325,6 +329,8 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// Who has the security auditor's seat of each request; none while the caller has it.
+    reads: Option<String>,
     /// The files that a take asked about, and who changes their functions.
     begun: Option<NamedFiles>,
     also: AlsoChanged,
@@ -521,6 +527,14 @@ impl Drop for Session {
     }
 }
 
+/// A seat of a request as the daemon tells of it.
+#[derive(Serialize)]
+struct Seat {
+    group: [&'static str; 1],
+    name: Option<String>,
+    since: &'static str,
+}
+
 /// Since when each caller has a review, as the daemon tells it.
 const READ_SINCE: &str = "2026-12-17T10:00:00+00:00";
 /// What `co finish` takes for the proof of a row.
@@ -594,7 +608,18 @@ impl Case {
                     linted.miss(lint, "a/b.rs", Gap::Tool(why));
                     Answer::of(&linted)
                 }
-                (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
+                (ReadingRoute::NAME, ..) => {
+                    let queue = taken.1.lock().expect("the queue");
+                    Answer::of(&queue.reads.is_none().then_some(READ_SINCE))
+                }
+                (CallsRoute::NAME, ..) => {
+                    let name = taken.1.lock().expect("the queue").reads.clone();
+                    Answer::of(&[Seat {
+                        group: ["security-auditor"],
+                        name,
+                        since: READ_SINCE,
+                    }])
+                }
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),

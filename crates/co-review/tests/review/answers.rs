@@ -627,6 +627,7 @@ impl Case {
             judged: &[],
             clone: None,
             taken: None,
+            reading: &[],
         };
         let looks = || {
             self.looks.update(|looks| looks + 1);

@@ -21,6 +21,7 @@ mod disk_space;
 mod follow_main;
 mod github_calls;
 mod gripes;
+mod guard_runs;
 mod idle_lints;
 mod last_merge;
 mod lead_last;
@@ -203,6 +204,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["guard-runs"],
+        start: |starting| starting.guard_runs(),
     },
     Timed {
         names: &["idle-lints"],

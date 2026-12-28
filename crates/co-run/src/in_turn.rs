@@ -38,6 +38,12 @@ pub struct InTurn {
     pub first: String,
     /// The others.
     pub words: Vec<String>,
+    /// What each of them stands for, as its owner reads it; empty from a version that did not name it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// The files of the tests that set the option's value themselves, by their paths in the repository.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<String>,
 }
 
 /// Whether the tests noticed a word.

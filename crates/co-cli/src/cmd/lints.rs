@@ -47,6 +47,7 @@ use co_watch::{
         LintAsk,
         LintRoute,
         Linter,
+        Whose,
     },
     turns::{
         Head,
@@ -55,7 +56,7 @@ use co_watch::{
     },
 };
 
-mod guards;
+pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
@@ -97,6 +98,7 @@ impl Company<'_> {
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
         let contracts = Contracts {
             folder: &folder,
+            whose: Whose::ByClone,
             shelf: &shelf,
             runner: &System::default(),
         };
@@ -123,6 +125,7 @@ impl Company<'_> {
             changed,
             switched,
             clone,
+            waits: _,
         } = given;
         if let Some(why) = unread {
             let why = format!("the guards of the contracts: {why}");
