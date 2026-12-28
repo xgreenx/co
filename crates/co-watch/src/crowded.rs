@@ -73,6 +73,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 use crate::{
     calls::{
@@ -245,6 +249,7 @@ impl CrowdAsk {
     fn change(&self) -> Change<'_> {
         Change {
             own: None,
+            branch: self.branch(),
             files: &self.files,
             text: &self.text,
         }
@@ -474,7 +479,11 @@ impl<'l> Look<'l> {
     /// Whether `pieces` go into `one`, beside what that has.
     fn fits(&self, one: &OpenPull, pieces: &[Piece]) -> Result<(), Misfit> {
         let own = self.pieces.get(&one.pr).into_iter().flatten();
-        Piece::together(own.chain(pieces), self.most_points)
+        let all = own.chain(pieces);
+        match one.draft {
+            true => Piece::in_a_draft(all),
+            false => Piece::together(all, self.most_points),
+        }
     }
 
     /// The same where `tested` tells how far the checks are.
@@ -563,6 +572,9 @@ impl<'l> Look<'l> {
     /// What a join into `one` holds up.
     fn holds_up(&self, one: &OpenPull) -> HoldsUp {
         let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
+        if one.draft {
+            return HoldsUp::Nothing;
+        }
         let judges = self.judges(one);
         if !judges.is_empty() || self.board.seats(&one.pr).is_some_and(reads) {
             HoldsUp::Readers(judges.len())
@@ -618,12 +630,34 @@ impl<'l> Look<'l> {
         let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
         let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
         let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
-        let into = change.nearest(&takes)?;
-        Some(Nearest {
+        Some(self.joined(change, change.nearest(&takes)?))
+    }
+
+    /// The draft that `change`, which is `pieces`, goes into: the one that shares the most files with it, else any one, the same
+    /// for `key` at each ask. One that `waits` in line for its place comes after the others, since a push takes it out of the
+    /// line. None where no draft takes it in.
+    fn any_draft(
+        &self,
+        (change, pieces): (&Change<'_>, &[Piece]),
+        key: &str,
+        waits: impl Fn(&OpenPull) -> bool,
+    ) -> Option<Nearest<'l>> {
+        let takes = self.drafts.iter().copied();
+        let takes = takes.filter(|one| self.fits(one, pieces).is_ok());
+        let into = takes.max_by_key(|one| {
+            let lot = Sha256::digest(format!("{key} {}", one.pr));
+            (change.shares(one).len(), !waits(one), lot)
+        })?;
+        Some(self.joined(change, into))
+    }
+
+    /// `into` as the one that `change` is to be joined with.
+    fn joined(&self, change: &Change<'_>, into: &'l OpenPull) -> Nearest<'l> {
+        Nearest {
             shared: Shared(change.shares(into)),
             author: self.author(&into.pr).map(|(_, name)| name),
             into,
-        })
+        }
     }
 }
 
@@ -685,15 +719,17 @@ impl<G: GitHub> RowPlans<'_, G> {
         counted.collect()
     }
 
-    /// The open request `one` as a part of one request, with the points that it has in line and the word that it goes in by
-    /// itself.
+    /// The open request `one` as a part of one request, with the points that it has in line and the word that it takes no other
+    /// in.
     fn request(&self, one: &OpenPull) -> Piece {
         let (change, line) = (one.change(), &self.crowd.line);
         let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
-        change
-            .piece(rows, Some(one.lines))
-            .keeping(in_line.as_ref())
+        let piece = Piece {
+            alone: !one.takes_in(),
+            ..change.piece(rows, Some(one.lines))
+        };
+        piece.keeping(in_line.as_ref())
     }
 
     /// Whether the `row` of `task` waits for one of `others`, each a task with its row. A plan that does not read counts as
@@ -734,7 +770,7 @@ impl<G: GitHub> Plans for RowPlans<'_, G> {
 /// What a join into a request holds up, the least first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum HoldsUp {
-    /// Nobody reads it, and it is small.
+    /// Nobody reads it, and it is small or a draft.
     Nothing,
     /// Nobody reads it, and it is large.
     Large,
@@ -822,7 +858,9 @@ impl<G: GitHub> Crowd<G> {
         let open = self.changes(repo, now)?;
         self.let_go(repo, &open, now)?;
         let Some(into) = open.iter().find(|one| one.pr == ask.into) else {
-            return Ok(None);
+            let all = self.pulls.at(repo, now)?;
+            let design = all.iter().any(|one| one.pr == ask.into);
+            return Ok(design.then(|| format!("{} is a design", ask.into)));
         };
         if into.change().took_in(&ask.branch) {
             return Ok(None);
@@ -849,9 +887,9 @@ impl<G: GitHub> Crowd<G> {
                 rows,
                 lines: ask.lines,
                 workflow: Piece::has_workflow(&ask.files),
-                // Its author joins it, whatever its text says; a team lead's word and a repair stand in line.
+                // Its author joins it, whatever its text says; a team lead's word, a version and a repair stand in line.
                 alone: in_line.as_ref().map_or_else(
-                    || own.is_some_and(|own| own.change().mends().is_some()),
+                    || own.is_some_and(|own| own.change().closed()),
                     |one| one.alone,
                 ),
             };
