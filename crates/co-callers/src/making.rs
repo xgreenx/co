@@ -245,7 +245,7 @@ impl Making<'_> {
         let named = code.join("rust-toolchain.toml");
         let named = fs::read_to_string(&named).map_err(io_at(&named))?;
         Compiler::SERVES.builds(&named)?;
-        let git = self.runner.apple_git(folder)?;
+        let git = self.runner.apple_git(folder).map_err(FencedError::from)?;
         let mut starts =
             vec![Started::at(git.parent().unwrap_or(&git).to_owned(), None)?];
         // The checkout reads its commit from the clone, and the program's build script asks for it.

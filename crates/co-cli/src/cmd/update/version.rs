@@ -171,6 +171,10 @@ pub struct VersionArgs {
     /// came is written down for it.
     #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "again", "row"])]
     pub by_itself: bool,
+    /// With `next --by-itself`, as that call starts it: builds the next version on this machine, beside whatever way is under
+    /// way.
+    #[arg(long, hide = true, requires = "by_itself")]
+    pub builds: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -232,8 +236,6 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
-    /// This machine builds it.
-    Build,
     Trial,
     Request,
     Merge,
@@ -248,7 +250,6 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
-            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
             Stage::Merge => "merge",
@@ -259,21 +260,13 @@ impl fmt::Display for Stage {
 }
 
 impl Stage {
-    /// Whether a version that fails here is left: nothing but another version, or an answer, changes how it ends.
-    pub(crate) fn leaves(self) -> bool {
-        matches!(self, Stage::Build | Stage::Trial)
-    }
-
     /// Whether a later call may pass what stopped here, as a question to GitHub that had no answer.
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer
-            | Stage::Pin
-            | Stage::Build
-            | Stage::Trial
-            | Stage::Install
-            | Stage::Look => false,
+            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
+                false
+            }
         }
     }
 }
@@ -371,14 +364,10 @@ impl Switches for Trials {
             passed: _,
             log: _,
         } = self;
-        let here = next.as_ref().is_some_and(|next| next.here);
-        [
-            ("next", next.is_some()),
-            ("next.here", here),
-            ("follow", *follow),
-        ]
-        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
-        .into()
+        // `here` says how `next` gets a program, and is no feature of its own.
+        [("next", next.is_some()), ("follow", *follow)]
+            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+            .into()
     }
 }
 
@@ -470,6 +459,8 @@ impl CliCommand for VersionArgs {
             queue: &queue,
             toolchains: toolchains.clone(),
             env,
+            main: &main,
+            versions: Proofs::folder_in(&work.join(BUILDS)),
         };
         let way = Way {
             update: Update {
@@ -489,7 +480,9 @@ impl CliCommand for VersionArgs {
             work: &work,
             up_within: UP_WITHIN,
         };
-        if self.by_itself {
+        if self.builds {
+            way.builds_own(ctx.out)?;
+        } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
             way.go(&self, ctx.out)?;

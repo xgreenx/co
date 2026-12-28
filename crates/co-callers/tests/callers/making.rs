@@ -11,10 +11,15 @@ use std::{
 use co_callers::{
     Bounds,
     Compiler,
+    FencedError,
     MakeError,
     Making,
 };
 use co_core::{
+    Command as Asked,
+    CommandRunner,
+    Done,
+    RunError,
     Sha,
     System,
 };
@@ -183,6 +188,14 @@ impl Version {
 
     /// The clippy and the program, each built in its folder.
     fn made(&self) -> Outcome<Result<[Vec<u8>; 2], MakeError>> {
+        self.made_by(&System::default())
+    }
+
+    /// The same, where `runner` starts the programs.
+    fn made_by(
+        &self,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<Result<[Vec<u8>; 2], MakeError>> {
         let told = Command::new("rustc")
             .args(["--print", "sysroot"])
             .output()?;
@@ -190,14 +203,13 @@ impl Version {
             PathBuf::from(String::from_utf8(told.stdout)?.trim()).canonicalize()?;
         let [clippy, program] =
             ["clippy", "program"].map(|name| self.kept.path().join(name));
-        let runner = System::default();
         let making = |folder| Making {
             clone: self.clone.path(),
             commit: &self.commit,
             folder,
             toolchain: &toolchain,
             bounds: Bounds::default(),
-            runner: &runner,
+            runner,
         };
         let packed = match making(&clippy).clippy() {
             Ok(packed) => packed,
@@ -248,5 +260,33 @@ fn a_commit_of_another_compiler_is_refused_before_anything_is_built() -> Outcome
         "{refused:?}"
     );
     assert!(!version.kept.path().join("clippy/target").exists());
+    Ok(())
+}
+
+/// A Mac on which nobody accepted the licence of Apple's tools.
+struct NoLicence;
+
+impl CommandRunner for NoLicence {
+    fn run(&self, command: &Asked) -> Result<Done, RunError> {
+        match command.argv()[0].ends_with("xcrun") {
+            true => Err(RunError::Failed {
+                program: "xcrun".to_owned(),
+                code: Some(69),
+                stderr: "You have not agreed to the Xcode license".to_owned(),
+            }),
+            false => System::default().run(command),
+        }
+    }
+}
+
+/// Break: tell what this machine lacks as a fault of the commit's code.
+#[test]
+fn a_machine_without_the_tools_of_apple_is_no_fault_of_the_code() -> Outcome {
+    let version = Version::of(TRIES_NOTHING, BEFORE_NOTHING, Compiler::SERVES.version())?;
+    let refused = version.made_by(&NoLicence)?.map(drop);
+    assert!(
+        matches!(refused, Err(MakeError::Fenced(FencedError::Run(_)))),
+        "{refused:?}"
+    );
     Ok(())
 }

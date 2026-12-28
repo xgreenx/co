@@ -222,7 +222,7 @@ impl Way<'_> {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
         let own = matches!(comes, Comes::Own(_));
-        let mut next = match comes {
+        let next = match comes {
             Comes::Out(next) | Comes::Own(next) => next,
             Comes::Nothing => {
                 let named = &stands.named;
@@ -246,25 +246,20 @@ impl Way<'_> {
             return Ok(End::Answered);
         }
         drop(lock);
-        let went = match own {
-            true => self.builds_own(&mut next, out),
-            false => Ok(None),
-        };
-        if let Ok(Some(end)) = went {
-            return Ok(end);
+        if own {
+            return self.has_built(&next, out);
         }
-        let went =
-            went.and_then(|_| self.to(To::Version(next.version), stands, args, out));
+        let went = self.to(To::Version(next.version), stands, args, out);
         let lock = self.locks(KNOWN_LOCK)?;
         let mut known = self.known()?;
         let tried = went
             .as_ref()
-            .map_or_else(|halt| halt.stage.is_some_and(Stage::leaves), |_| true);
+            .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
         if tried && known.tried() {
             self.keep_known(&known)?;
         }
         let went = went.map_err(|halt| match halt.stage {
-            Some(stage) if stage.leaves() => {
+            Some(Stage::Trial) => {
                 known.leave(&next.commit.rev, halt.why.to_string());
                 match self.keep_known(&known) {
                     Ok(()) => Halt {
@@ -281,6 +276,29 @@ impl Way<'_> {
         });
         drop(lock);
         went
+    }
+
+    /// The version that comes next, where this machine builds it.
+    pub(crate) fn next_own(&self) -> Result<Option<Out>, Refusal> {
+        let stands = self.stands()?;
+        let lock = self.locks(KNOWN_LOCK)?;
+        let comes = self.newest(&stands.named, &mut self.known()?)?;
+        drop(lock);
+        Ok(match comes {
+            Comes::Own(next) => Some(next),
+            Comes::Out(_) | Comes::Nothing => None,
+        })
+    }
+
+    /// Leaves the version of `rev`, whose build failed as `why` says.
+    pub(crate) fn leaves_own(&self, rev: &Sha, why: String) -> Result<(), Refusal> {
+        let lock = self.locks(KNOWN_LOCK)?;
+        let mut known = self.known()?;
+        known.tried();
+        known.leave(rev, why);
+        self.keep_known(&known)?;
+        drop(lock);
+        Ok(())
     }
 
     /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
@@ -305,6 +323,7 @@ impl Way<'_> {
             again: false,
             row: args.row.clone(),
             by_itself: args.by_itself,
+            builds: false,
         };
         self.on(stands, &args, out)
     }
@@ -488,6 +507,7 @@ impl Way<'_> {
             row: None,
             // It merges nothing.
             by_itself: true,
+            builds: false,
         };
         let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.

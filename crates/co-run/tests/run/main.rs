@@ -534,11 +534,11 @@ fn two_of_a_clone_never_overlap_and_hold_no_other_clone_s_back() {
     );
 }
 
-/// Breaks: begin before the turn; let the next run begin beside the work; end it with nothing said.
+/// Breaks: begin before the turn; wait in another lane than the runs of this machine; let the next run begin beside the work; end it with nothing said.
 #[test]
 fn work_of_this_process_takes_a_turn_as_a_run_does() {
     let machine = Machine::new();
-    machine.add(machine.talking("first"));
+    let first = machine.add(machine.talking("first"));
     machine.started("first");
     let commit = "a".repeat(40).parse().expect("a commit");
     let repo = "acme/tool".parse().expect("a repository");
@@ -547,6 +547,14 @@ fn work_of_this_process_takes_a_turn_as_a_run_does() {
     let place = machine.runs.add(what, SystemClock.now().into());
     let place = place.expect("a place");
     let own = place.id();
+    let standing =
+        machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, &mut Over::default());
+    assert_eq!(
+        standing.expect("a look"),
+        Standing::Behind(vec![(first, Lane::Main)])
+    );
     let (mut turn, mut log) = place.taken(&machine.runs).expect("its turn");
     let behind = machine.add(machine.apart("behind"));
     assert_eq!(machine.state(own), State::Waiting);

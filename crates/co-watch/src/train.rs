@@ -201,6 +201,8 @@ pub struct Train<D> {
     drives: D,
     /// Where the program writes its end.
     last_call: PathBuf,
+    /// Where a build of a version writes that a call has something to go on with.
+    built: PathBuf,
     /// What rings when it may go on.
     rung: BellNews,
     /// Whether this daemon started it yet.
@@ -208,9 +210,13 @@ pub struct Train<D> {
 }
 
 impl<D: Drives> Train<D> {
-    /// The duty over the calls that write to `last_call`, which it lays where no call has ended yet: the duty hears of
-    /// a file alone that is there as it starts.
-    pub fn of(drives: D, last_call: PathBuf, rung: BellNews) -> io::Result<Train<D>> {
+    /// The duty over the calls that write to `last_call` and the builds that write to `built`. It lays both where nothing has
+    /// ended yet: the duty hears of a file alone that is there as it starts.
+    pub fn of(
+        drives: D,
+        (last_call, built): (PathBuf, PathBuf),
+        rung: BellNews,
+    ) -> io::Result<Train<D>> {
         if !last_call.try_exists()? {
             if let Some(folder) = last_call.parent() {
                 fs::create_dir_all(folder)?;
@@ -221,9 +227,13 @@ impl<D: Drives> Train<D> {
             };
             none.keep(&last_call)?;
         }
+        if !built.try_exists()? {
+            built.replace_with(b"")?;
+        }
         Ok(Train {
             drives,
             last_call,
+            built,
             rung,
             started: false,
         })
@@ -244,7 +254,7 @@ impl<D: Drives> Duty for Train<D> {
     type Error = TrainError;
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.last_call.clone()]
+        vec![self.last_call.clone(), self.built.clone()]
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {

@@ -55,14 +55,12 @@ use std::{
         },
         mpsc::{
             self,
+            Receiver,
             Sender,
         },
     },
     thread,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use clap::{
@@ -72,6 +70,7 @@ use clap::{
 };
 use co_callers::{
     Compiler,
+    FencedError,
     MakeError,
 };
 use co_cli::{
@@ -156,6 +155,7 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
+    RunError,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -4764,6 +4764,10 @@ struct ByMachine {
     fails: Mutex<Vec<Unbuilt>>,
     /// The commits that were built.
     built: Mutex<Vec<String>>,
+    /// Whether a call had a build start that did not begin yet.
+    starts: Mutex<bool>,
+    /// What a build waits for before its turn, once it said that it waits.
+    turn: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl Requests for Versions {
@@ -5086,7 +5090,18 @@ impl Versions {
     fn writes(
         &self,
         to: &str,
+        said: (Option<&str>, Option<&str>),
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        self.calls(to, said, false, out)
+    }
+
+    /// The same, or what the build of the next version does where `builds`.
+    fn calls(
+        &self,
+        to: &str,
         (seen, done): (Option<&str>, Option<&str>),
+        builds: bool,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let (github, env) = self.world();
@@ -5115,15 +5130,21 @@ impl Versions {
             work,
             up_within: Duration::from_secs(3),
         };
+        if builds {
+            return way.builds_own(out);
+        }
+        // The daemon calls no other.
+        let by_itself = self.by_itself && to == "next";
         let args = VersionArgs {
             to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
             again: self.again,
             row: self.row.clone(),
-            by_itself: self.by_itself,
+            by_itself,
+            builds,
         };
-        if self.by_itself {
+        if by_itself {
             way.reports(&args, out)
         } else {
             way.go(&args, out)
@@ -5165,8 +5186,34 @@ impl Versions {
         )
     }
 
-    /// How far a call of the daemon came.
+    /// How far the daemon came: a build that a call had start goes on to its end, and one that wrote it has another call
+    /// begin.
     fn end(&self) -> End {
+        let end = self.once();
+        match self.built() {
+            true => self.once(),
+            false => end,
+        }
+    }
+
+    /// Does the build that a call had start, if one did, and says whether that has the daemon call again.
+    fn built(&self) -> bool {
+        if !mem::take(&mut *self.here.starts.lock().whole()) {
+            return false;
+        }
+        let ended = self
+            .checkout
+            ._folder
+            .path()
+            .join("co-update/versions/built");
+        fs::remove_file(&ended).if_there().expect("it goes");
+        self.calls("next", (None, None), true, &mut io::stderr())
+            .expect("a build");
+        ended.exists()
+    }
+
+    /// How far one call of the daemon came.
+    fn once(&self) -> End {
         self.go("next").expect("an answer");
         let file = self
             .checkout
@@ -5232,12 +5279,22 @@ impl ByMachine {
 }
 
 impl Builds for Versions {
+    fn start(&self) -> Result<(), Refusal> {
+        *self.here.starts.lock().whole() = true;
+        Ok(())
+    }
+
     /// Leaves a file in the folder of the version, and gives the program that GitHub would have built.
     fn build(
         &self,
         wanted: &mut Wanted,
         newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
     ) -> Result<Built, Unbuilt> {
+        let turn = self.here.turn.lock().whole().take();
+        if let Some((waits, comes)) = turn {
+            waits.send(()).expect("who hears that it waits");
+            comes.recv().expect("its turn");
+        }
         if self.here.lands {
             let program = self.checkout._folder.path().join("program");
             program.run(&["update-ref", "refs/heads/main", "later"]);
@@ -5304,14 +5361,9 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
         program.run(&["update-ref", "refs/heads/main", &versions.commits[1]]);
         versions.here.lands = true;
 
-        let mut end = versions.end();
+        let end = versions.end();
 
         assert_eq!(versions.here.taken(), [versions.commits[built].clone()]);
-        if built == 2 {
-            assert_eq!(end, End::Answered);
-            end = versions.end();
-            assert_eq!(versions.here.taken(), [""; 0]);
-        }
         assert!(matches!(end, End::Opened(_)), "{end:?}");
     }
 }
@@ -5334,8 +5386,24 @@ fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
 }
 
-/// Breaks: build again at each call what does not compile; leave a version for a disk that was full; build what another
-/// compiler builds as a fault of its own.
+/// Breaks: leave a version for a bound that its build passed on a busy machine, or for tools that the machine lacks; or build
+/// again at each call what does not compile.
+#[test]
+fn only_a_fault_of_the_code_leaves_a_version() {
+    let failed = |code| RunError::Failed {
+        program: "cargo".to_owned(),
+        code,
+        stderr: "error".to_owned(),
+    };
+    let faulty = |error: MakeError| matches!(Unbuilt::from(error), Unbuilt::Faulty(_));
+    assert!(faulty(MakeError::Run(failed(Some(101)))));
+    assert!(!faulty(MakeError::Run(failed(None))));
+    let lacks = FencedError::Run(failed(Some(69)));
+    assert!(!faulty(MakeError::Fenced(lacks)));
+}
+
+/// Breaks: build again at each call what does not compile; leave a version for a disk that was full, or have the daemon look
+/// at once, so that one build follows the other; build what another compiler builds as a fault of its own.
 #[test]
 fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     let versions = Versions::without_releases([true; 3]);
@@ -5348,18 +5416,20 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), newest);
     fails(Unbuilt::Later(Refusal::new("the disk is full")));
-    let end = versions.end();
-    assert!(
-        matches!(&end, End::Missed(why) if why.contains("disk")),
-        "{end:?}"
-    );
+    assert_eq!(versions.end(), End::Newest);
     assert_eq!(versions.here.taken(), newest);
 
     let long = format!("{}no program", "Compiling one more\n".repeat(100));
     fails(Unbuilt::Faulty(MakeError::Refused(long)));
-    let end = versions.end();
+    let end = versions.once();
     assert!(
-        matches!(&end, End::Stopped(why) if why.contains("the step `build`") && why.contains("no program")),
+        matches!(&end, End::Missed(why) if why.contains("disk")),
+        "{end:?}"
+    );
+    assert!(versions.built(), "the daemon hears of its end");
+    let end = versions.once();
+    assert!(
+        matches!(&end, End::Stopped(why) if why.contains("this machine does not build it") && why.contains("no program")),
         "{end:?}"
     );
     assert!(
@@ -5371,21 +5441,78 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), [""; 0]);
 }
 
-/// Break: look for the next version alone where GitHub has its program.
+/// The build of the next version goes on beside the look at the one that serves. Breaks: build in the call that looks, so that
+/// it reads the log late; or have that call hear of no build that ended.
 #[test]
-fn a_version_is_built_during_the_look_at_the_one_before() {
+fn a_version_is_built_beside_the_look_at_the_one_before() {
     let mut versions = Versions::watched("3s", "true");
     let settings = versions.checkout.root.join("build/version.toml");
     let held = fs::read_to_string(&settings).expect("the settings");
     fs::write(settings, held + "here = true\n").expect("the settings");
     versions.draft = "0.4.0";
     versions.here.passed = vec![false, true];
-    let began = Instant::now();
+    versions.by_itself = true;
+    versions.merged(1);
+    let (read, mut write) = io::pipe().expect("a pipe");
+    let mut lines = BufReader::new(read)
+        .lines()
+        .map(|line| line.expect("a line"));
 
-    versions.go("0.3.0").expect("live");
+    thread::scope(|scope| {
+        let versions = &versions;
+        let look = scope.spawn(move || {
+            let look = versions.writes("next", (None, None), &mut write);
+            look.map_err(|e| e.to_string())
+        });
+        lines
+            .find(|line| line.contains("this machine builds it"))
+            .expect("a build starts");
+        assert_eq!(versions.here.taken(), [""; 0]);
+        assert!(versions.built(), "the daemon hears of its end");
+        // The call that the daemon starts then finds the look under way.
+        versions.go("next").expect("a knock");
+        look.join().expect("the look").expect("its end");
+    });
 
-    assert!(began.elapsed() >= Duration::from_secs(3));
+    assert_eq!(versions.told(), Some(End::Live));
     assert_eq!(versions.here.taken(), versions.commits[2..]);
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// Breaks: hold the turn of the versions while a build waits for its own, so that the way back is shut; or begin a second
+/// build beside it.
+#[test]
+fn a_way_back_goes_through_while_a_build_waits_for_its_turn() {
+    let mut versions = Versions::without_releases([true; 3]);
+    versions.approved = true;
+    assert!(matches!(versions.end(), End::Opened(_)));
+    versions.merged(1);
+    assert_eq!(versions.end(), End::Live);
+    versions.here.taken();
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    versions.commits[1] = program.commit_all("five");
+    versions.here.passed.push(true);
+    let (waits, waiting) = mpsc::channel();
+    let (goes, comes) = mpsc::channel();
+    versions.here.turn = Mutex::new(Some((waits, comes)));
+
+    let said = versions.go("next").expect("an answer");
+    assert!(said.contains("this machine builds it"), "{said}");
+    thread::scope(|scope| {
+        // Gone with whatever fails here, so that the build ends too.
+        let goes = goes;
+        let build = scope.spawn(|| versions.built());
+        waiting
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the build waits for its turn");
+        assert_eq!(versions.once(), End::Newest);
+        let second = mem::take(&mut *versions.here.starts.lock().whole());
+        assert!(!second, "one build goes on");
+        versions.go("back").expect("a request");
+        goes.send(()).expect("the build");
+        assert!(build.join().expect("the build"));
+    });
     assert_eq!(versions.requests.lock().whole().len(), 2);
 }
 
