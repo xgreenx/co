@@ -165,6 +165,7 @@ impl Station {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy,
             compiler: Compiler::SERVES,
+            toolchain: None,
             typescript,
             whose: Whose::Ours,
             opened: Opened::default(),

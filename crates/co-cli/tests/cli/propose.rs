@@ -608,7 +608,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
     let pushes = "The manager pushes a workflow file; the App can't.";
     let member = Member {
         told: ToldLines::from_iter([
-            line("docs/rules.md:7", "Mainnet waits for Ada.", &[]),
+            line("docs/rules.md:7", "Production waits for Ada.", &[]),
             line(
                 "MANAGER.md:4",
                 "You push each workflow file the App can't.",

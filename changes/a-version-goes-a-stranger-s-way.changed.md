@@ -1,0 +1,1 @@
+- **A version is published only once its program went a stranger's way on GitHub's Mac:** from an empty folder to a reviewed change on the main branch, without a network and without `gh`. The log of the build names each step and how long it took. A state of `main` that fails there is published all the same, and its run ends red.

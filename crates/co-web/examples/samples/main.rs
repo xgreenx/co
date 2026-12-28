@@ -18,7 +18,6 @@ mod stream;
 mod table;
 mod talk;
 mod traffic;
-mod versions;
 mod waits;
 mod wishes;
 
@@ -172,7 +171,6 @@ use co_store::{
         Store,
     },
 };
-use co_watch::versions::VersionsRoute;
 use co_web::sample::samples;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -226,7 +224,6 @@ fn main() -> Outcome<ExitCode> {
         (TalkRoute::NAME, json(&talk::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
-        (VersionsRoute::NAME, json(&versions::sample()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),

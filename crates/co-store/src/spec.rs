@@ -37,8 +37,10 @@ const NAME: &str = "name";
 const STATE: &str = "state";
 /// The state of a feature that stood before any row named it.
 const STOOD: &str = "done";
-/// The cells of a row's `feature` column that name none.
-const NONE: [&str; 5] = ["", "-", "–", "—", "none"];
+/// The cells of a row's `feature` column that say nothing.
+const SILENT: [&str; 4] = ["", "-", "–", "—"];
+/// The cell of a row that serves no feature.
+pub const SERVES_NONE: &str = "none";
 
 /// A feature a row serves, as its cell names it: `Talk` of its own task, `T-0002/Talk` of another.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -54,7 +56,7 @@ impl FeatureName {
     /// Those `cell` lists: `Talk, T-0002/Files`.
     pub fn listed(cell: &str) -> Vec<FeatureName> {
         let cell = cell.trim();
-        if NONE.contains(&cell.to_lowercase().as_str()) {
+        if FeatureName::is_silent(cell) || cell.eq_ignore_ascii_case(SERVES_NONE) {
             return Vec::new();
         }
         let names = cell
@@ -64,6 +66,11 @@ impl FeatureName {
             .filter(|name| !name.is_empty())
             .map(FeatureName::from)
             .collect()
+    }
+
+    /// Whether `cell` leaves open which features its row serves: it neither names one nor says [`SERVES_NONE`].
+    pub(crate) fn is_silent(cell: &str) -> bool {
+        SILENT.contains(&cell.trim())
     }
 
     /// The task whose feature it is, where a row of the task `own` names it.

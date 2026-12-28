@@ -194,6 +194,8 @@ pub struct Row {
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
+    /// Whether it leaves open which features it serves: its cell says nothing, or its table has no such column.
+    pub names_no_feature: bool,
     /// What it is in plain words; none in a table without those columns.
     pub plain: Option<Plain>,
 }
@@ -792,6 +794,8 @@ impl Plan {
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))
                         .unwrap_or_default(),
+                    names_no_feature: get(FEATURE)
+                        .is_none_or(|cell| FeatureName::is_silent(&cell)),
                     plain: Plain::of(get),
                 });
             }

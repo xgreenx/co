@@ -123,7 +123,10 @@ use co_store::{
         Roster,
         Session,
     },
-    spec::Spec,
+    spec::{
+        SERVES_NONE,
+        Spec,
+    },
     store::Store,
     task::{
         Task,
@@ -851,10 +854,12 @@ impl Post<'_, '_> {
             .text(id.as_str(), TaskFile::Spec)?
             .parse()
             .unwrap_or_default();
-        if !featureless.is_empty() && !spec.features().is_empty() {
+        if !featureless.is_empty()
+            && (!spec.features().is_empty() || co.asks_before_code()?)
+        {
             let text = format!(
-                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
-                 for none. What the owner asked for reaches a pull request by the feature of its row alone.",
+                "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or \
+                 `{SERVES_NONE}` where it builds nothing of the owner's. What the owner asked for reaches a pull request by the feature of its row alone.",
                 featureless.join(", ")
             );
             self.out.print(format_args!("{text}\n"))?;

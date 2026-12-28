@@ -98,6 +98,7 @@ use co_store::{
         RosterError,
         Session,
     },
+    spec,
     stamp::UtcDay as _,
     steps::StepsError,
     store::{
@@ -520,6 +521,8 @@ impl From<Refusal> for AskFirst {
 pub(crate) struct AskedQuestions {
     ids: Vec<TaskId>,
     questions: TaskQuestions,
+    /// Whether the settings ask anything before the code.
+    asks_before_code: bool,
     before_code: Option<(Built, Option<BeforeCode>)>,
 }
 
@@ -530,7 +533,7 @@ impl AskedQuestions {
         &self,
         built: Built,
     ) -> Result<Option<&BeforeCode>, AskFirst> {
-        if built.is_empty() {
+        if built.is_empty() || !self.asks_before_code {
             return Ok(None);
         }
         match &self.before_code {
@@ -567,7 +570,10 @@ impl Company<'_> {
         ) -> Result<T, AskFirst>,
     ) -> Result<T, CompanyError> {
         let store = self.store;
-        let mut asked = AskedQuestions::default();
+        let mut asked = AskedQuestions {
+            asks_before_code: self.asks_before_code()?,
+            ..AskedQuestions::default()
+        };
         loop {
             match store.write(|write| decide(self, write, &asked)) {
                 Ok(done) => return Ok(done),
@@ -1249,7 +1255,7 @@ impl Company<'_> {
                             && plan.named(&[row.id()]).len() == 1
                             && Company::awaits_answer(waits, &task, row).is_none()
                             && board.goes_on(&task, row)
-                            && board.listed(&task, row)
+                            && board.meets_needs(&task, row)
                             && !on_offer.contains(&(task.id.clone(), row.id().to_owned()))
                             && !rows().any(|one| one.line == row.line)
                     });
@@ -1462,7 +1468,9 @@ impl Company<'_> {
             let owner = format!("free ({DEVELOPER})");
             let row = |held: &str| -> Result<String, CompanyError> {
                 let cells = [("owner", owner.as_str()), ("state", "open")];
-                Ok(Plan::from(held).with_new_row(&label, &cells, &[("points", "1")]))
+                // Nobody could name its feature either.
+                let more = [("points", "1"), (spec::COLUMNS[1], spec::SERVES_NONE)];
+                Ok(Plan::from(held).with_new_row(&label, &cells, &more))
             };
             let plan = HandFile::Plan;
             write.replace(&task.id, plan.file(), row, plan.name())?;

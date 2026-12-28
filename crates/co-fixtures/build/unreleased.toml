@@ -1,9 +1,10 @@
-# What is built and not on. Each `[[feature]]` names its switch: the file, the key, and in `off` what stands there as long as
-# the feature is off, or no `off` where nothing does. It says what the feature does, why it is not on, what it needs and who
+# What is built and not on. Each `[[feature]]` names its switch: the file, and the key with the tables before it and a dot
+# between them. How the switch stands, `co` reads from that file. It says what the feature does, why it is not on, what it needs and who
 # turns it on. One on trial has `trial`, with its last day and its lead, whom the daemon asks once past that day; it may go
 # without a switch.
-# `co unreleased` lists them, with what is merged and waits for a version. `co settings check` refuses an entry whose switch is
-# on, and a switch that is off without an entry.
+# `co unreleased` lists them, with what is merged and waits for a version. `co settings check` refuses an entry without a trial
+# whose switch is on, one whose key is no switch of its file, and a switch that is off without an entry. An entry for a file
+# that a company does not have may stay.
 
 [[feature]]
 name = "questions about calls"
@@ -11,7 +12,7 @@ does = "asks the author and a reviewer of a change that calls another service wh
 why = "the questions are a sample's: a company writes its own first"
 needs = "questions of the company's own, then `told`, and `held` once their answers help"
 by = "team-lead"
-switch = { file = "outside.toml", key = "mode", off = "off" }
+switch = { file = "outside.toml", key = "mode" }
 
 [[feature]]
 name = "why a plan is split so"
@@ -19,7 +20,7 @@ does = "asks whoever opens or splits rows of a plan why no other split is faster
 why = "a company whose rows are small loses more by the question than it gains"
 needs = "plans of several rows that wait for each other"
 by = "team-lead"
-switch = { file = "routing.toml", key = "asks_split", off = false }
+switch = { file = "routing.toml", key = "asks_split" }
 
 [[feature]]
 name = "steps of a row"
@@ -27,7 +28,7 @@ does = "refuses a new row of a plan without the steps in which it is built"
 why = "the rows of a new company have no steps yet"
 needs = "steps in the open rows"
 by = "team-lead"
-switch = { file = "routing.toml", key = "asks_steps", off = false }
+switch = { file = "routing.toml", key = "asks_steps" }
 
 [[feature]]
 name = "the next piece of work"
@@ -35,7 +36,7 @@ does = "tells a member, as a turn ends, which piece of work is next"
 why = "the members of a new company have no rows yet"
 needs = "a plan with free rows, then the names of the members, or `all`"
 by = "team-lead"
-switch = { file = "routing.toml", key = "next_piece", off = [] }
+switch = { file = "routing.toml", key = "next_piece" }
 
 [[feature]]
 name = "questions of the lints"
@@ -43,7 +44,7 @@ does = "asks the author of a change about each place that a lint finds"
 why = "a new company first sees what its lints find in its code"
 needs = "a mode for each lint that should ask or refuse"
 by = "team-lead"
-switch = { file = "lints.toml", key = "asked", off = false }
+switch = { file = "lints.toml", key = "asked" }
 
 [[feature]]
 name = "closed places"
@@ -51,7 +52,7 @@ does = "refuses a command that names a path which `.claude/settings.json` closes
 why = "nobody has tried yet which commands of the company's own work it refuses"
 needs = "the closed paths, each with what to do instead"
 by = "manager"
-switch = { file = "shell.toml", key = "closed", off = false }
+switch = { file = "shell.toml", key = "closed" }
 
 [[feature]]
 name = "checks that crash"
@@ -59,7 +60,7 @@ does = "refuses a command whose check crashes"
 why = "a fault in a check would stop every command of the company"
 needs = "weeks in which no check crashed"
 by = "manager"
-switch = { file = "shell.toml", key = "refuse_crashed", off = false }
+switch = { file = "shell.toml", key = "refuse_crashed" }
 
 [[feature]]
 name = "room made by itself"
@@ -75,4 +76,148 @@ does = "refuses a write into Claude's own memory folders, so a note goes through
 why = "a new company's notes still stand in those folders"
 needs = "the old notes proposed, then `true`"
 by = "manager"
-switch = { file = "memory.toml", key = "only_way", off = false }
+switch = { file = "memory.toml", key = "only_way" }
+
+[[feature]]
+name = "news for the owner"
+does = "names to a member, as a turn ends, each task it runs with news that the owner has not been told"
+why = "the owner of a new company follows its few tasks without being told"
+needs = "members who run tasks for the owner, then their names, or `all`"
+by = "team-lead"
+switch = { file = "routing.toml", key = "news" }
+
+[[feature]]
+name = "rows of a busy member"
+does = "opens a row that names a member who has not begun it to the others of its role"
+why = "a new company has one member for each role"
+needs = "two members of a role, then the moment from which it holds"
+by = "team-lead"
+switch = { file = "routing.toml", key = "named_rows_free" }
+
+[[feature]]
+name = "calls for reviewers"
+does = "calls the reviewers of each pull request that is linked"
+why = "the members of a new company are told of a review by its author"
+needs = "a member for each role that reviews, then the moment from which it holds"
+by = "team-lead"
+switch = { file = "routing.toml", key = "reviewers_called" }
+
+[[feature]]
+name = "merges without a hand"
+does = "merges a pull request once every review is in"
+why = "nobody has seen yet that the reviews of a new company hold"
+needs = "weeks of merges by hand that none had to take back"
+by = "manager"
+switch = { file = "approvals.toml", key = "gate.merge.self" }
+
+[[feature]]
+name = "locked shell"
+does = "starts a member's commands under a lock of macOS, which keeps them out of the files and folders that `[lock]` names"
+why = "nobody has tried yet which commands of the company's own work it stops"
+needs = "a day of that work with it on"
+by = "manager"
+switch = { file = "shell.toml", key = "lock.on" }
+
+[[feature]]
+name = "versions by themselves"
+does = "brings each new version of `co` live without a member"
+why = "the company tries its first versions by hand"
+needs = "commands in `trial` and `look` that find a bad version, then the row it links"
+by = "manager"
+switch = { file = "version.toml", key = "next" }
+
+[[feature]]
+name = "the checkout follows main"
+does = "moves the main checkout to main at each merge there"
+why = "somebody still works in the main checkout by hand"
+needs = "nobody at work there"
+by = "manager"
+switch = { file = "version.toml", key = "follow" }
+
+[[feature]]
+name = "sign-in with another account"
+does = "lets an account of another service vouch for a person who signs in to the page"
+why = "a passkey is enough for one person"
+needs = "the page registered with that service"
+by = "manager"
+switch = { file = "page.toml", key = "site.sign_in.providers" }
+
+[[feature]]
+name = "an empty conversation after a rest"
+does = "begins an empty conversation for a member at rest whose long one the cache holds no more"
+why = "a new company does not know yet what its long conversations cost"
+needs = "`co usage` over some weeks, then the tokens above which it pays"
+by = "manager"
+switch = { file = "fresh.toml", key = "rest" }
+
+[[feature]]
+name = "the last question of a review"
+does = "ends every review with one question, whatever the role"
+why = "a new company has not seen yet what its reviews leave out"
+needs = "a question that every reviewer can answer"
+by = "team-lead"
+switch = { file = "questions.toml", key = "closing" }
+
+[[feature]]
+name = "ways without a test"
+does = "asks the author about each way from an entry point down to the change that no test goes through"
+why = "it needs the index of who calls what, which a new company has not built"
+needs = "an index that `co callers` reads, then a question"
+by = "team-lead"
+switch = { file = "questions.toml", key = "ways" }
+
+[[feature]]
+name = "traces of a change"
+does = "asks a reviewer about each trace from an entry point to a function that the change touches"
+why = "it needs the index of who calls what, which a new company has not built"
+needs = "an index that `co callers` reads, then a question"
+by = "team-lead"
+switch = { file = "questions.toml", key = "traces" }
+
+[[feature]]
+name = "work that fits together"
+does = "asks an author whether the change fits each row that a plan joins with its own"
+why = "the plans of a new company join no rows yet"
+needs = "rows with the column `shares`, then a question"
+by = "team-lead"
+switch = { file = "questions.toml", key = "bonds" }
+
+[[feature]]
+name = "the owner's points at a request"
+does = "asks the author whether each point of the owner is built as he asked"
+why = "the rows of a new company name no features yet"
+needs = "rows that name their features, then a question"
+by = "team-lead"
+switch = { file = "questions.toml", key = "points" }
+
+[[feature]]
+name = "the owner's points before the code"
+does = "asks whoever takes a row whether each point of the owner will be built as he asked"
+why = "the rows of a new company name no features yet"
+needs = "rows that name their features, then a question"
+by = "team-lead"
+switch = { file = "questions.toml", key = "points.before" }
+
+[[feature]]
+name = "names used elsewhere"
+does = "tells the author and each reviewer which names a change takes away that a script, a workflow or a text still uses"
+why = "a new company has not said yet which files tell what was"
+needs = "the files where an old name may stand, then how many names are told"
+by = "team-lead"
+switch = { file = "questions.toml", key = "uses" }
+
+[[feature]]
+name = "room for programs"
+does = "removes the programs that ended runs built, before a run, once the disk has too little free"
+why = "nobody has seen yet how much the builds of a new company leave"
+needs = "the number of GB under which they go"
+by = "manager"
+switch = { file = "lanes.toml", key = "programs_need_gb" }
+
+[[feature]]
+name = "silent runs"
+does = "ends a run that has printed nothing for too long"
+why = "nobody knows yet how long the runs of a new company are silent"
+needs = "a time longer than any good run is silent"
+by = "manager"
+switch = { file = "lanes.toml", key = "silent" }

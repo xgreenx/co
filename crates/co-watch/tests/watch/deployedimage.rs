@@ -52,7 +52,7 @@ to = "manager"
 
 [check.deployed_image]
 called = "The oven's screen"
-pods = { context = "testnet", namespace = "kitchen", deployment = "oven" }
+pods = { context = "staging", namespace = "kitchen", deployment = "oven" }
 ecr = { repository = "oven", profile = "reads", region = "eu-central-1" }
 build = { repo = "ada/oven", workflow = ".github/workflows/oven.yml", base = "oven/Dockerfile", program = "Google Chrome" }
 within = { next_base = "192h", merge = "72h", roll = "24h" }
@@ -139,7 +139,7 @@ fn closed(pr: Opened) -> Opened {
 
 /// The cluster and the registry, and the repository that the image is built in.
 #[derive(Clone)]
-struct Testnet {
+struct Staging {
     /// The digest each pod runs.
     pods: Vec<&'static str>,
     /// The registry's images; none when `aws` does not answer.
@@ -150,25 +150,25 @@ struct Testnet {
     builds: BTreeMap<&'static str, String>,
 }
 
-impl CommandRunner for Testnet {
+impl CommandRunner for Staging {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let words: Vec<&str> = command.argv().iter().map(String::as_str).collect();
         let said = match words[..] {
             [
                 "kubectl",
                 "--context",
-                "testnet",
+                "staging",
                 "-n",
                 "kitchen",
                 "get",
                 "replicasets",
                 "-o",
                 "json",
-            ] => Some(Testnet::replica_sets()),
+            ] => Some(Staging::replica_sets()),
             [
                 "kubectl",
                 "--context",
-                "testnet",
+                "staging",
                 "-n",
                 "kitchen",
                 "get",
@@ -177,7 +177,7 @@ impl CommandRunner for Testnet {
                 "json",
             ] => Some(self.pod_list()),
             ["aws", "ecr", "describe-images", ..] => {
-                self.images.as_deref().map(Testnet::image_list)
+                self.images.as_deref().map(Staging::image_list)
             }
             _ => panic!("another call: {words:?}"),
         };
@@ -191,10 +191,10 @@ impl CommandRunner for Testnet {
     }
 }
 
-impl Testnet {
+impl Staging {
     /// The newest image is served, and it holds the version of the base merged two days ago.
-    fn sound() -> Testnet {
-        Testnet {
+    fn sound() -> Staging {
+        Staging {
             pods: vec![NEW, NEW],
             images: Some(vec![
                 Pushed::new(OLD, OLDER, ago(days(30))),
@@ -208,21 +208,21 @@ impl Testnet {
     }
 
     /// With `prs` as Dependabot's.
-    fn prs(self, prs: impl IntoIterator<Item = Opened>) -> Testnet {
-        Testnet {
+    fn prs(self, prs: impl IntoIterator<Item = Opened>) -> Staging {
+        Staging {
             prs: Some(prs.into_iter().collect()),
             ..self
         }
     }
 
     /// With the build at `commit` printing `log`.
-    fn built(mut self, commit: &'static str, log: &str) -> Testnet {
+    fn built(mut self, commit: &'static str, log: &str) -> Staging {
         self.builds.insert(commit, log.to_owned());
         self
     }
 
     /// With the build at `commit` printing a newer version.
-    fn newer(self, commit: &'static str) -> Testnet {
+    fn newer(self, commit: &'static str) -> Staging {
         self.built(commit, &format!("Google Chrome {NEWER}\n"))
     }
 
@@ -371,11 +371,11 @@ fn waits(number: u8) -> String {
 /// Break: give each older image a day of its own, and an image nobody serves is hidden by the next push.
 #[test]
 fn the_newest_image_has_a_day_to_reach_the_pods() {
-    Testnet::sound().holds();
-    let unserved = |images: Vec<Pushed>| Testnet {
+    Staging::sound().holds();
+    let unserved = |images: Vec<Pushed>| Staging {
         pods: vec![OLD],
         images: Some(images),
-        ..Testnet::sound()
+        ..Staging::sound()
     };
     let old = Pushed::new(OLD, OLDER, ago(days(9)));
     unserved(vec![old.clone(), Pushed::new(NEW, SERVED, ago(23))]).holds();
@@ -397,11 +397,11 @@ fn the_newest_image_has_a_day_to_reach_the_pods() {
 /// Break: take an image the registry lacks for the newest one.
 #[test]
 fn an_image_the_registry_does_not_hold_is_told() {
-    let testnet = Testnet {
+    let staging = Staging {
         images: Some(vec![Pushed::new(OLD, OLDER, ago(1))]),
-        ..Testnet::sound()
+        ..Staging::sound()
     };
-    testnet.tells(&[
+    staging.tells(&[
         &format!("image: the pods run {NEW}, which the registry does not hold"),
         &format!("Google Chrome: does not read: {NEW} has 0 tags in the registry"),
     ]);
@@ -411,18 +411,18 @@ fn an_image_the_registry_does_not_hold_is_told() {
 #[test]
 fn the_next_base_pr_has_8_days_to_come() {
     let last = |hours| merged(open(1, BASE, hours), days(2));
-    Testnet::sound().prs([last(days(8) - 1)]).holds();
+    Staging::sound().prs([last(days(8) - 1)]).holds();
     let late = last(days(8));
     let line = format!(
         "base: Dependabot opened the last, https://github.com/ada/oven/pull/1, at {}",
         late.opened.strftime("%Y-%m-%d %H:%MZ")
     );
-    Testnet::sound().prs([late]).tells(&[&line]);
+    Staging::sound().prs([late]).tells(&[&line]);
     let of_another_file = Opened {
         paths: vec!["package.json".to_owned()],
         ..open(1, BASE, 1)
     };
-    Testnet::sound()
+    Staging::sound()
         .prs([of_another_file])
         .tells(&["base: Dependabot opened none"]);
 }
@@ -436,12 +436,12 @@ fn what_only_older_pull_requests_would_say_does_not_read() {
     };
     let why = "does not read: none of Dependabot's newest 20 says it, and older ones are not read";
     let lines = [format!("base: {why}"), format!("Google Chrome: {why}")];
-    Testnet::sound()
+    Staging::sound()
         .prs((1..=Opened::MOST).map(other))
         .tells(&lines.each_ref().map(String::as_str));
 
     let with =
-        |base: Opened| Testnet::sound().prs((2..=Opened::MOST).map(other).chain([base]));
+        |base: Opened| Staging::sound().prs((2..=Opened::MOST).map(other).chain([base]));
     with(open(1, BASE, 1)).tells(&[&lines[1]]);
     with(open(1, BASE, days(4))).holds();
 }
@@ -454,12 +454,12 @@ fn a_base_prs_chrome_has_3_days_and_a_merged_ones_a_day() {
         (base(71), base(72)),
         (merged(base(days(7)), 23), merged(base(days(7)), 24)),
     ] {
-        Testnet::sound().prs([in_time]).newer(BASE).holds();
-        Testnet::sound().prs([due]).newer(BASE).tells(&[&waits(1)]);
+        Staging::sound().prs([in_time]).newer(BASE).holds();
+        Staging::sound().prs([due]).newer(BASE).tells(&[&waits(1)]);
     }
     for brought in ["158.0.8127.4", "99.0.9000.99"] {
         let log = format!("Google Chrome {brought}\n");
-        Testnet::sound()
+        Staging::sound()
             .prs([base(days(4))])
             .built(BASE, &log)
             .holds();
@@ -470,19 +470,19 @@ fn a_base_prs_chrome_has_3_days_and_a_merged_ones_a_day() {
 #[test]
 fn the_newest_due_base_pr_with_a_chrome_decides() {
     let next = |hours| open(2, NEXT_BASE, hours);
-    let replaced = Testnet::sound().prs([next(1), closed(open(1, BASE, 73))]);
+    let replaced = Staging::sound().prs([next(1), closed(open(1, BASE, 73))]);
     replaced.newer(BASE).newer(NEXT_BASE).tells(&[&waits(1)]);
 
     let before = merged(open(1, BASE, days(9)), days(8));
     let without_image = || {
-        Testnet::sound()
+        Staging::sound()
             .prs([closed(next(days(7))), before.clone()])
             .built(NEXT_BASE, "red\n")
     };
     without_image().holds();
     without_image().newer(BASE).tells(&[&waits(1)]);
 
-    let both = || Testnet::sound().prs([open(1, BASE, days(9)), next(days(4))]);
+    let both = || Staging::sound().prs([open(1, BASE, days(9)), next(days(4))]);
     both().built(BASE, "red\n").holds();
     both().newer(NEXT_BASE).tells(&[&waits(2)]);
 }
@@ -493,8 +493,8 @@ fn the_newest_due_base_pr_with_a_chrome_decides() {
 fn what_does_not_answer_is_told_and_the_other_values_are_still_read() {
     const EXPIRED: &str = "aws exited Some(255): no session for <removed> at <removed>";
     const GONE: &str = "`no pull requests of app/dependabot in ada/oven` failed: gh: Not Found (HTTP 404)";
-    let due = || Testnet::sound().prs([open(1, BASE, days(4))]);
-    Testnet {
+    let due = || Staging::sound().prs([open(1, BASE, days(4))]);
+    Staging {
         images: None,
         ..due()
     }
@@ -502,7 +502,7 @@ fn what_does_not_answer_is_told_and_the_other_values_are_still_read() {
         &format!("image: does not read: {EXPIRED}"),
         &format!("Google Chrome: does not read: {EXPIRED}"),
     ]);
-    Testnet { prs: None, ..due() }.tells(&[
+    Staging { prs: None, ..due() }.tells(&[
         &format!("base: does not read: {GONE}"),
         &format!("Google Chrome: does not read: {GONE}"),
     ]);
@@ -511,12 +511,12 @@ fn what_does_not_answer_is_told_and_the_other_values_are_still_read() {
 /// Break: take the first of two images, tags or versions, and the check says a value holds that it does not know.
 #[test]
 fn a_part_that_is_not_one_is_told() {
-    let due = || Testnet::sound().prs([open(1, BASE, days(4))]);
+    let due = || Staging::sound().prs([open(1, BASE, days(4))]);
     for (pods, why) in [
         (vec![NEW, OLD], "the pods run 2 images"),
         (vec![], "oven has no pod"),
     ] {
-        Testnet { pods, ..due() }.tells(&[
+        Staging { pods, ..due() }.tells(&[
             &format!("image: does not read: {why}"),
             &format!("Google Chrome: does not read: {why}"),
         ]);
@@ -528,9 +528,9 @@ fn a_part_that_is_not_one_is_told() {
     };
     let mut no_run = due();
     no_run.builds.remove(BASE);
-    for (testnet, why) in [
+    for (staging, why) in [
         (
-            Testnet {
+            Staging {
                 images: Some(vec![two_tags]),
                 ..due()
             },
@@ -556,6 +556,6 @@ fn a_part_that_is_not_one_is_told() {
             format!("the build at {BASE} prints 2 versions of Google Chrome"),
         ),
     ] {
-        testnet.tells(&[&format!("Google Chrome: does not read: {why}")]);
+        staging.tells(&[&format!("Google Chrome: does not read: {why}")]);
     }
 }

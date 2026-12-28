@@ -38,7 +38,6 @@ use co_page::{
     },
     talk::TalkRoute,
 };
-use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
 use serde::{
     Serialize,
@@ -127,7 +126,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 12] = [
+pub(crate) const QUESTIONS: [Question; 11] = [
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
@@ -150,10 +149,6 @@ pub(crate) const QUESTIONS: [Question; 12] = [
     Question::of::<DeploysRoute>(
         Holds::Nothing,
         include_str!("../answers/page.deploys.json"),
-    ),
-    Question::whole::<VersionsRoute>(
-        Holds::Nothing,
-        include_str!("../answers/versions.read.json"),
     ),
     Question::whole::<LookRoute>(
         Holds::Nothing,

@@ -33,6 +33,7 @@ use co_store::{
     LastPlanned,
     Plan,
     Row,
+    spec::SERVES_NONE,
     store::{
         ReadStore,
         Write,
@@ -54,7 +55,7 @@ use crate::{
 /// The heading of the plan's table of these rows.
 pub const HEADING: &str = "## Notes a program could take the place of";
 /// The table's columns.
-const COLUMNS: [&str; 4] = ["task", "owner", "files it owns", "state"];
+const COLUMNS: [&str; 5] = ["task", "owner", "files it owns", "feature", "state"];
 /// What the taker does first.
 const FIRST: &str = "First look whether it is worth a program: count it over 7 days of sessions. One that refuses something \
                      goes live only with the owner's word on that count. The notes serve until \
@@ -193,7 +194,13 @@ impl<'a> SmallTask<'a> {
                 plan.with_row(
                     HEADING,
                     &COLUMNS,
-                    &[&label, "free (developer)", &PROGRAM_REPOSITORY, "open"],
+                    &[
+                        &label,
+                        "free (developer)",
+                        &PROGRAM_REPOSITORY,
+                        SERVES_NONE,
+                        "open",
+                    ],
                 )
             }
         }
