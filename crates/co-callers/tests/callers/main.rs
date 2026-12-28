@@ -26,6 +26,7 @@ mod solidity;
 mod suites;
 mod uses;
 mod versions;
+mod words;
 
 use co_callers::{
     Answer,

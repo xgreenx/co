@@ -64,6 +64,7 @@ mod tool_use;
 mod url_path;
 mod way;
 mod whole;
+mod wording;
 mod written;
 
 pub use ancestry::{
@@ -396,4 +397,5 @@ pub use way::{
     Way,
 };
 pub use whole::Whole;
+pub use wording::Wording;
 pub use written::named;

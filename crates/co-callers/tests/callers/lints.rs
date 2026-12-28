@@ -711,7 +711,7 @@ pub fn warm() {
 fn hold() {}
 ";
 
-const MANIFEST: &str =
+pub(crate) const MANIFEST: &str =
     "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
 /// The indexes before the change and after it.
