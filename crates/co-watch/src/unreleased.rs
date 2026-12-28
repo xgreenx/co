@@ -15,6 +15,11 @@ use co_core::{
     TEAM_LEAD,
 };
 use co_github::github::pull_request::Compare;
+use co_lints::{
+    LintMode,
+    LintRules,
+    LintsError,
+};
 use co_messages::messages::record::Wake;
 use co_store::{
     roster::RosterError,
@@ -45,8 +50,9 @@ use crate::{
     },
 };
 
-/// The file of the lints.
+/// The file of the lints, and its key that says whether anybody is asked.
 const LINTS: &str = "lints.toml";
+const ASKED: &str = "asked";
 /// The key of a table that says what the table's feature does, and its word for nothing.
 const MODE: &str = "mode";
 const OFF: &str = "off";
@@ -144,7 +150,7 @@ impl Unreleased {
 
     /// The features that the settings in `build` keep off, those on trial apart: a feature whose switch is on serves, whatever
     /// its entry says.
-    pub fn split(&self, build: &Build) -> Result<[Vec<&Feature>; 2], ConfigError> {
+    pub fn split(&self, build: &Build) -> Result<[Vec<&Feature>; 2], LintsError> {
         let mut split = [Vec::new(), Vec::new()];
         let [off, tried] = &mut split;
         for feature in &self.features {
@@ -163,7 +169,7 @@ impl Unreleased {
         &self,
         build: &Build,
         off: &[Switch],
-    ) -> Result<Vec<String>, ConfigError> {
+    ) -> Result<Vec<String>, LintsError> {
         let mut faults = Vec::new();
         for feature in &self.features {
             let name = &feature.name;
@@ -192,7 +198,7 @@ impl Unreleased {
 
 impl Feature {
     /// Whether it does not serve yet.
-    fn waits(&self, build: &Build) -> Result<bool, ConfigError> {
+    fn waits(&self, build: &Build) -> Result<bool, LintsError> {
         self.switch
             .as_ref()
             .map_or(Ok(true), |switch| switch.is_off(build))
@@ -209,9 +215,12 @@ impl Switch {
         }
     }
 
-    /// Each `mode` that is `off` in the build file `file`.
-    pub fn modes(build: &Build, file: &str) -> Result<Vec<Switch>, ConfigError> {
-        let table = build.read_if_there::<Table>(file)?.unwrap_or_default();
+    /// Each `mode` that is `off` in the build file `file`; of the lints also each that starts so, and `asked` where nobody
+    /// is.
+    pub fn modes(build: &Build, file: &str) -> Result<Vec<Switch>, LintsError> {
+        let Some(table) = build.read_if_there::<Table>(file)? else {
+            return Ok(Vec::new());
+        };
         let mut off = Vec::new();
         let mut open = vec![(String::new(), &table)];
         while let Some((above, table)) = open.pop() {
@@ -225,6 +234,20 @@ impl Switch {
                 }
             }
         }
+        if file == LINTS {
+            match LintRules::of(build)?.off() {
+                None => off.push(Switch::of(file, ASKED, table.get(ASKED))),
+                Some(lints) => {
+                    let lints = lints.into_iter();
+                    let lints = lints.map(|lint| format!("lint.{}.{MODE}", lint.name));
+                    let unsaid: Vec<Switch> = lints
+                        .filter(|key| off.iter().all(|said| said.key != *key))
+                        .map(|key| Switch::of(file, &key, None))
+                        .collect();
+                    off.extend(unsaid);
+                }
+            }
+        }
         Ok(off)
     }
 
@@ -233,24 +256,30 @@ impl Switch {
     }
 
     /// Whether the settings in `build` keep it off now.
-    fn is_off(&self, build: &Build) -> Result<bool, ConfigError> {
-        let said = build.read_if_there::<Table>(&self.file)?;
-        let serves = said.is_some() && self.serves_unsaid();
-        let table = said.unwrap_or_default();
+    fn is_off(&self, build: &Build) -> Result<bool, LintsError> {
+        let table = build
+            .read_if_there::<Table>(&self.file)?
+            .unwrap_or_default();
         let mut parts = self.key.split('.');
         let first = parts.next().and_then(|part| table.get(part));
         let stands = first.and_then(|first| {
             parts.try_fold(first, |above, part| above.as_table()?.get(part))
         });
+        // What the file of the lints leaves out, they do by themselves.
+        if stands.is_none() && self.file == LINTS {
+            let rules = LintRules::of(build)?;
+            let lint = self.key.strip_prefix("lint.");
+            return Ok(match lint.and_then(|key| key.strip_suffix(".mode")) {
+                Some(name) => rules.mode(name) == LintMode::Off,
+                None => rules.off().is_none(),
+            });
+        }
         // A trial that was switched off is off, whatever its entry has there. A `mode` above every table that the file leaves
-        // out is off; a lint without its `mode` does what it starts with.
+        // out is off.
         let is_mode = self.key.rsplit('.').next() == Some(MODE);
         let off = |value: &Value| value.as_str() == Some(OFF);
         if is_mode && stands.map_or(self.key == MODE, off) {
             return Ok(true);
-        }
-        if stands.is_none() && serves {
-            return Ok(false);
         }
         // A guard that is `false` and one that the file leaves out are the same.
         let says = |value: &&Value| Switch::turns_on(value);
@@ -261,11 +290,6 @@ impl Switch {
     pub fn turns_on(value: &Value) -> bool {
         value.as_bool() != Some(false)
             && value.as_array().is_none_or(|named| !named.is_empty())
-    }
-
-    /// Whether the feature serves where the file leaves its switch out: the lints then ask.
-    pub fn serves_unsaid(&self) -> bool {
-        self.file == LINTS && self.key == "asked"
     }
 }
 
@@ -395,6 +419,9 @@ pub enum TrialsError {
     /// The roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The settings of the lints do not read.
+    #[error(transparent)]
+    Lints(#[from] LintsError),
 }
 
 impl Duty for Trials {

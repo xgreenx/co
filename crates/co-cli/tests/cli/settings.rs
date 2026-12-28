@@ -2819,12 +2819,13 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ]
     );
     fs::write(&shell, "closed = false\n")?;
-    // The lints ask where the file says nothing of it.
+    // The lints ask where the file says nothing of it, and one of them starts as off.
     fs::write(&lints, "")?;
     assert_eq!(
         faults()?,
         [
-            "build/unreleased.toml: asked is on, by `asked` of lints.toml: take its entry out"
+            "build/unreleased.toml: asked is on, by `asked` of lints.toml: take its entry out",
+            "build/unreleased.toml: `lint.program-start.mode` of lints.toml is off, and no entry says why, what it needs and who turns it on"
         ]
     );
     fs::write(&lints, "asked = false\n")?;
@@ -3215,5 +3216,26 @@ fn a_repository_without_rust_gets_nothing() -> Outcome {
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("git knows no Cargo.toml"), "{said}");
     assert!(!shop.workflow().exists());
+    Ok(())
+}
+
+/// Break: call a lint on that is off since it starts so, and ask for its entry to be taken out.
+#[test]
+fn the_entry_of_a_lint_that_starts_as_off_stands() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    fs::write(build.join("lints.toml"), "")?;
+    fs::write(
+        build.join("unreleased.toml"),
+        "[[feature]]\nname = \"starts\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+         switch = { file = \"lints.toml\", key = \"lint.program-start.mode\", off = \"off\" }\n",
+    )?;
+    let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+    let wrong = found.wrong();
+    assert!(
+        !wrong.iter().any(|fault| fault.contains("starts is on")),
+        "{wrong:?}"
+    );
     Ok(())
 }

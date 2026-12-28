@@ -57,10 +57,10 @@ does = "tells of a crash"
 why = "it runs beside the old one"
 needs = "a week without a wrong word"
 by = "ann"
-switch = { file = "lints.toml", key = "lint.crash.mode", off = "told" }
+switch = { file = "lints.toml", key = "lint.ask-in-loop.mode", off = "told" }
 trial = { until = "2026-12-20", lead = "ann" }
 "#;
-const LINTS: &str = "[lint.unused-code]\nmode = \"off\"\n[lint.crash]\nmode = \"told\"\n";
+const LINTS: &str = "[lint.unused-code]\nmode = \"off\"\n[lint.ask-in-loop]\nmode = \"told\"\n[lint.program-start]\nmode = \"refuse\"\n";
 
 impl Desk {
     /// The settings of a company, `files` beside [`ENTRIES`].
@@ -316,7 +316,7 @@ fn a_trial_past_its_end_asks_its_lead_once() {
         panic!("one ask: {asks:?}")
     };
     assert_eq!((ask.address.as_str(), ask.notice), ("ann", false));
-    assert!(ask.text.contains("`lint.crash.mode` of lints.toml"));
+    assert!(ask.text.contains("`lint.ask-in-loop.mode` of lints.toml"));
     assert!(
         ask.text
             .starts_with("**The trial of crashes is over since 2026-12-20: "),
@@ -341,7 +341,7 @@ fn a_trial_past_its_end_asks_its_lead_once() {
 
     let without: String = ENTRIES
         .lines()
-        .filter(|line| !line.contains("lint.crash.mode"))
+        .filter(|line| !line.contains("lint.ask-in-loop.mode"))
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(&file, without).unwrap();

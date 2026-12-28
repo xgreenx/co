@@ -712,12 +712,10 @@ impl Setting {
         )
     }
 
-    /// The keys at the top of the file that switch a guard. Each is off where the file leaves it out, but for one that
-    /// [serves unsaid](Switch::serves_unsaid).
+    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
     fn switches(self) -> &'static [&'static str] {
         match self {
             Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
-            Setting::Lints => &["asked"],
             Setting::Shell => &["closed", "refuse_crashed"],
             _ => &[],
         }
@@ -734,7 +732,6 @@ impl Setting {
         let switches = self.switches().iter().copied();
         Ok(switches
             .filter(|switch| !said.contains_key(*switch))
-            .filter(|switch| !Switch::of(self.file(), switch, None).serves_unsaid())
             .collect())
     }
 
@@ -754,12 +751,8 @@ impl Setting {
         let stands = stands.map(|switch| (*switch, said.get(*switch)));
         off.extend(
             stands
-                .map(|(key, stands)| (Switch::of(file, key, stands), stands))
-                .filter(|(switch, stands)| {
-                    let on = stands.map(Switch::turns_on);
-                    !on.unwrap_or_else(|| switch.serves_unsaid())
-                })
-                .map(|(switch, _)| switch),
+                .filter(|(_, stands)| !stands.is_some_and(Switch::turns_on))
+                .map(|(switch, stands)| Switch::of(file, switch, stands)),
         );
         Ok(off)
     }
