@@ -432,6 +432,17 @@ fn github_is_asked_only_of_a_ready_request_of_ours_that_the_compiler_read() {
     assert_eq!(case.pass(case.github()).len(), 1);
 }
 
+/// Break: end the pass, and with it the runs of every other repository; or drop the request for good.
+#[test]
+fn a_repository_whose_default_branch_is_not_told_waits_alone() {
+    let mut case = Case::new();
+    let mut github = case.github();
+    github.unnamed = true.into();
+    assert_eq!(case.pass(github).len(), 0);
+    assert_eq!(case.told, GuardRunsTold::default());
+    assert_eq!(case.pass(case.github()).len(), 1);
+}
+
 /// Break: drop a request for good while the compiler reads its base.
 #[test]
 fn a_base_without_its_index_waits() {

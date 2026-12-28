@@ -141,6 +141,16 @@ impl<G: GitHub> GuardRuns<G> {
                 .all(|commit| commit.by.as_ref().is_some_and(is_ours))
     }
 
+    /// The default branch of `repo`; none where GitHub does not tell it.
+    fn trunk(&self, repo: &Repo) -> Option<String> {
+        let trunk = self.github.repo_default_branch(repo);
+        trunk
+            .inspect_err(
+                |error| tracing::warn!(%repo, %error, "guard-runs: its default branch was not read"),
+            )
+            .ok()
+    }
+
     /// Those of `due` that go into the default branch, by a member of the staff.
     fn ready(&self, due: &[PullRequestRef]) -> Result<Vec<Ready>, PassError> {
         let (heads, _) = Answers::past_limit(self.github.heads(due), due)?.apart();
@@ -154,7 +164,7 @@ impl<G: GitHub> GuardRuns<G> {
         let (tips, _) = Answers::past_limit(self.github.tips(&ours), &ours)?.apart();
         let authors = self.staff.authors()?;
         let names = self.staff.members()?.directory;
-        let mut trunks: BTreeMap<Repo, String> = BTreeMap::new();
+        let mut trunks: BTreeMap<Repo, Option<String>> = BTreeMap::new();
         let mut ready = Vec::new();
         for pr in ours {
             let (Some(head), Some(tips)) = (heads.get(&pr), tips.get(&pr)) else {
@@ -165,11 +175,10 @@ impl<G: GitHub> GuardRuns<G> {
             let (Some(author), true) = (author, tips.head == head.sha) else {
                 continue;
             };
-            if !trunks.contains_key(&pr.repo) {
-                let trunk = self.github.repo_default_branch(&pr.repo)?;
-                trunks.insert(pr.repo.clone(), trunk);
-            }
-            if trunks.get(&pr.repo) != Some(&tips.base.branch)
+            let trunk = trunks
+                .entry(pr.repo.clone())
+                .or_insert_with(|| self.trunk(&pr.repo));
+            if trunk.as_ref() != Some(&tips.base.branch)
                 || !self.is_all_ours(&pr, &head.sha)
             {
                 continue;

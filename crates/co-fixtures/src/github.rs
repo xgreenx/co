@@ -19,6 +19,7 @@ use std::{
         Condvar,
         Mutex,
         atomic::{
+            AtomicBool,
             AtomicUsize,
             Ordering,
         },
@@ -191,6 +192,8 @@ pub struct FakeGitHub {
     /// Whether the look at a merge's start, with the login that merges, shows no block where
     /// [`FakeGitHub::merge_state`] tells one.
     pub unblocked: bool,
+    /// Whether GitHub does not answer which branch is the default one.
+    pub unnamed: AtomicBool,
     /// The branches a ruleset or a protection guards.
     pub guarded: BTreeSet<String>,
     /// Each PR's changed paths by its link.
@@ -1412,7 +1415,10 @@ impl GitHub for FakeGitHub {
 
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {
         self.called("repo_default_branch", 1);
-        Ok(TRUNK.into())
+        match self.unnamed.load(Ordering::Relaxed) {
+            true => Err(FakeGitHub::none("the default branch".to_owned())),
+            false => Ok(TRUNK.into()),
+        }
     }
 
     fn guarded(&self, _repo: &RepoName, branch: &str) -> Result<bool> {
