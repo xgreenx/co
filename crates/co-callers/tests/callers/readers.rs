@@ -249,7 +249,7 @@ fn without_the_compiler_of_scripts_the_rest_is_read_and_a_line_says_so() -> Outc
     let scripts = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
     let refused = scripts.scripts(crate::NOWHERE.as_ref());
     assert!(
-        matches!(refused, Err(NoPart::NotInstalled(_))),
+        matches!(refused, Err(NoPart::NotInstalled { .. })),
         "{refused:?}"
     );
     Ok(())

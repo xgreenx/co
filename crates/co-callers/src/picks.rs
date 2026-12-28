@@ -347,6 +347,19 @@ impl<'c> Change<'c> {
         self.pieces.get(file).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the nearest package around `file` is one whose code was read.
+    fn is_read(&self, file: &str) -> bool {
+        let mut folders = Path::new(file).ancestors().skip(1);
+        let nearest = folders.find(|folder| {
+            let manifest = folder.join(MANIFEST);
+            manifest
+                .to_str()
+                .is_some_and(|manifest| self.ids.0.contains_key(manifest))
+        });
+        let home = self.links.home_of(file).map(|(home, _)| Path::new(home));
+        home.is_some() && home == nearest
+    }
+
     /// Whether `file` is code of an example that no test is compiled with: a run of the tests starts none by itself.
     fn is_example(&self, file: &str) -> bool {
         let Some((home, _)) = self.links.home_of(file) else {
@@ -372,7 +385,8 @@ impl<'c> Change<'c> {
 
     /// Takes in a file for those who read it, whatever it is.
     fn take_file(&mut self, file: &str) {
-        let mut is_known = file.ends_with(".rs") && !self.is_example(file)
+        let is_code = file.ends_with(".rs") && self.is_read(file);
+        let mut is_known = is_code && !self.is_example(file)
             || Manifests::files(self.links).contains(file);
         for (number, piece) in self.links.numbered() {
             if piece.reads.iter().any(|reads| reads.covers(file)) {

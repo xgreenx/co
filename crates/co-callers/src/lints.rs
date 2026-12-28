@@ -6,15 +6,18 @@ mod places;
 mod stored;
 mod uncalled;
 
-pub(crate) use self::places::{
-    Place,
-    Places,
-};
 use self::{
     asks::Asks,
     copies::Copied,
     stored::Changes as _,
     uncalled::Uncalled,
+};
+pub(crate) use self::{
+    places::{
+        Place,
+        Places,
+    },
+    uncalled::Elsewhere,
 };
 use crate::{
     compiled::Compiled,
@@ -88,12 +91,12 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so.
+    /// program where `served` says so. What code that was not read names is `named`.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
-        items: &[Item],
-        served: &[bool],
+        (items, served): (&[Item], &[bool]),
+        named: &Elsewhere,
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
@@ -128,7 +131,7 @@ impl Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
-            uncalled: Uncalled::among(items, served, &handed),
+            uncalled: Uncalled::among((items, served), &handed, named),
             built: compiled
                 .scripts
                 .iter()

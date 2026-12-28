@@ -697,7 +697,8 @@ fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
     Ok(())
 }
 
-/// Break: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run.
+/// Breaks: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run; or say
+/// nothing of a change of its code, though a test may start what is built of it.
 #[test]
 fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
     let apart = [
@@ -719,6 +720,8 @@ fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
         matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
         "{found:?}"
     );
+    let found = base.affected(&Change(apart[2].0, "", "pub fn new() {}\n"))?;
+    assert_eq!(found.unread, [apart[2].0]);
     Ok(())
 }
 

@@ -19,10 +19,12 @@ use crate::{
         Guard,
     },
     index::MAKER,
+    missing::Missing,
     ran::{
         RECORD,
         Record,
     },
+    reader::Taken as _,
     script::holds_code,
     tests::Tests,
 };
@@ -178,6 +180,12 @@ pub enum Reading {
         /// When it is made again, where something that may pass kept a part out of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<Timestamp>,
+        /// Where a program would stand that reads more of it. It is made again once one does.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        absent: BTreeSet<PathBuf>,
+        /// What is missing from it, a sentence each, where it is made again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lacks: Vec<String>,
     },
     /// None.
     None(NoIndex),
@@ -196,12 +204,11 @@ impl Note {
     /// Whether the commit is to be read again at `now`.
     pub fn is_due(&self, now: Timestamp) -> bool {
         match &self.reading {
-            Reading::None(NoIndex::NotNow { again, .. })
-            | Reading::Index {
-                again: Some(again), ..
-            } => *again <= now,
-            Reading::None(NoIndex::Never(_)) | Reading::Index { again: None, .. } => {
-                false
+            Reading::None(NoIndex::NotNow { again, .. }) => *again <= now,
+            Reading::None(NoIndex::Never(_)) => false,
+            Reading::Index { again, absent, .. } => {
+                again.is_some_and(|again| again <= now)
+                    || absent.iter().any(|place| place.is_taken())
             }
         }
     }
@@ -492,6 +499,8 @@ impl Shelf {
         let reading = Reading::Index {
             unread: index.unread.clone(),
             again,
+            absent: index.absent.clone(),
+            lacks: index.lacks_now(),
         };
         let Some(tests) = &index.tests else {
             return self.write(index.commit(), base, reading, index.written());
@@ -835,6 +844,7 @@ impl Shelf {
         let Some(Reading::Index {
             unread: before,
             again: None,
+            ..
         }) = base
         else {
             return Ok(None);
@@ -843,10 +853,19 @@ impl Shelf {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
             Reading::Index { unread, .. } => {
-                let new: Vec<String> = unread
+                let was_missing = |part: &str| {
+                    let part = Missing::of(part);
+                    before.keys().any(|one| Missing::of(one).holds(part))
+                };
+                let mut by_reason = BTreeMap::<String, Vec<String>>::new();
+                for (part, why) in unread {
+                    if !was_missing(&part) {
+                        by_reason.entry(why).or_default().push(part);
+                    }
+                }
+                let new: Vec<String> = by_reason
                     .into_iter()
-                    .filter(|(part, _)| !before.contains_key(part))
-                    .map(|(part, why)| format!("- {part}: {why}"))
+                    .flat_map(|(why, parts)| Missing::told(&parts, &why))
                     .collect();
                 (!new.is_empty()).then(|| new.join("\n"))
             }
@@ -1113,13 +1132,16 @@ impl TraceShelf {
     }
 
     /// Whether those of `head` are to be made from its index, of which `note` tells: none are kept, or only those by an index
-    /// that lacked a part, and this one is whole.
+    /// that lacked something else than this one does.
     pub fn is_due(&self, head: &Sha, note: &Note) -> Result<bool, ShelfError> {
-        Ok(match &note.reading {
-            Reading::None(_) => false,
-            Reading::Index { again: None, .. } => !self.path(head).is_there()?,
-            Reading::Index { again: Some(_), .. } => !self.holds(head)?,
-        })
+        let Reading::Index { lacks, .. } = &note.reading else {
+            return Ok(false);
+        };
+        if self.path(head).is_there()? {
+            return Ok(false);
+        }
+        let part = self.path_of_part(head).unpack(Traces::read)?;
+        Ok(part.is_none_or(|part| part.lacked != *lacks))
     }
 
     /// Those of `head`; none where they are not kept.

@@ -2402,3 +2402,35 @@ fn a_merged_head_of_texts_is_compiled_for_the_branch_that_goes_on_from_it() {
         );
     }
 }
+
+/// Breaks: leave the traces as an index with a gap gave them, though the next one lacks something else; or make them again
+/// for one that lacks the same.
+#[test]
+fn an_index_that_reads_more_has_its_traces_made_again() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let keep = |gap: &str| {
+        let text =
+            format!(r#"{{"commit":"{head}","items":[],"gaps":["{gap}"],"later":true}}"#);
+        let index = Index::read(text.as_bytes()).expect("an index");
+        let again = Some(Desk::at(1000));
+        desk.shelf().keep_until(&index, None, again).expect("kept");
+    };
+    let gaps = || {
+        let traces = desk.traces().read(&head).expect("a look");
+        traces.expect("traces").gaps
+    };
+    let is_due = || {
+        let note = desk.shelf().note(&head).expect("a look").expect("a note");
+        desk.traces().is_due(&head, &note).expect("an answer")
+    };
+    desk.compiler.set(|given| given.lacks = true);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert!(!is_due());
+    keep("No library.");
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(gaps(), ["No library."]);
+    keep("No library.");
+    assert!(!is_due());
+}

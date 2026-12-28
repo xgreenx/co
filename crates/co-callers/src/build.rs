@@ -24,7 +24,10 @@ use crate::{
     known::Known,
     lines::is_public,
     links::Links,
-    lints::Lints,
+    lints::{
+        Elsewhere,
+        Lints,
+    },
     loaded::{
         self,
         Loaded,
@@ -232,7 +235,9 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(compiled, &crates, &index.items, &served));
+        let named = Elsewhere::of(compiled, &files)?;
+        let lints = Lints::of(compiled, &crates, (&index.items, &served), &named);
+        index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());
         let facts = compiled.facts.values().flatten();
@@ -299,6 +304,7 @@ impl Index {
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            absent: BTreeSet::new(),
             later: false,
             outside: None,
             lints: None,

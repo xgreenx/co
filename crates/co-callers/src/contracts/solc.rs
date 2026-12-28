@@ -135,10 +135,15 @@ impl Version {
 pub(crate) struct Installed(pub(crate) BTreeMap<Version, Solc>);
 
 impl Installed {
+    /// The folders below `home` that hold them.
+    pub(crate) fn folders(home: &Path) -> [PathBuf; 3] {
+        KEPT.map(|folder| home.join(folder))
+    }
+
     /// Those below the folder `home`. A link is none: it could lead to any program.
     pub(crate) fn below(home: &Path) -> io::Result<Installed> {
         let mut found = BTreeMap::new();
-        for folder in KEPT.map(|folder| home.join(folder)) {
+        for folder in Installed::folders(home) {
             let Some(entries) = fs::read_dir(folder).if_there()? else {
                 continue;
             };
@@ -149,7 +154,7 @@ impl Installed {
                 else {
                     continue;
                 };
-                let program = entry.path().join(format!("solc-{version}"));
+                let program = entry.path().join(Solc::file(version));
                 let is_file = fs::symlink_metadata(&program)
                     .if_there()?
                     .is_some_and(|program| program.is_file());
@@ -288,6 +293,17 @@ impl<T> Answered<T> {
 }
 
 impl Solc {
+    /// The name of its file.
+    fn file(version: Version) -> String {
+        format!("solc-{version}")
+    }
+
+    /// Where that of `version` may stand below the folder `home`.
+    pub(crate) fn places(home: &Path, version: Version) -> [PathBuf; 3] {
+        let kept = format!("{version}/{}", Solc::file(version));
+        Installed::folders(home).map(|folder| folder.join(&kept))
+    }
+
     /// The trees of `sources`. An old compiler that does not know the chain's rules reads them by its own.
     pub(crate) fn trees(
         &self,
