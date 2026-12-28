@@ -1026,6 +1026,32 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     assert!(status.contains("- **Waiting on**: author since"));
 }
 
+/// A change with a number stands once in the status: its author, whose turn it is and its verdicts, whichever name each was
+/// given by. Breaks: look for the turn of what was linked alone; or for the verdicts by the name that they were given.
+#[test]
+fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    folder.numbers(&task.id, "local_developer");
+    let title = "### C-0001 (author dry-developer)";
+    let status = || folder.file(&task.id, TaskFile::Status.name());
+    let unread = status();
+    let (_, unread) = unread.split_once(title).expect("the change");
+    assert!(
+        unread.contains("- **Waiting on**: author since"),
+        "{unread}"
+    );
+
+    let approve = verdict("developer", Decision::Approve);
+    folder
+        .append(&task.id, &session("local_developer"), approve, None)
+        .expect("a write");
+    let status = status();
+    let (_, read) = status.split_once(title).expect("the change");
+    assert!(read.contains("| developer | approve |"), "{status}");
+    assert!(!status.contains(&format!("### {URL}")), "{status}");
+}
+
 #[test]
 fn the_status_shows_the_route_the_members_and_the_verdicts() {
     let folder = TaskFolder::open();
