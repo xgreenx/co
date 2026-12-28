@@ -233,36 +233,15 @@ impl<'f> Asks<'f> {
         let mut finds = Vec::new();
         let mut unknown: BTreeMap<(&str, String), Find> = BTreeMap::new();
         for (number, _, facts, item) in self.functions() {
-            let function = facts.path(item.path).map_or("", last);
-            for calls in &item.loops {
-                let first = |wanted: Asking| {
-                    let ways = calls.iter().filter_map(|used| {
-                        Some((used.line, self.way((number, facts), used, wanted)?))
-                    });
-                    ways.min()
-                };
-                if let Some((line, way)) = first(Asking::Asks) {
-                    let name = way.names.first().map_or("", String::as_str);
-                    finds.push(Find {
-                        file: item.file.clone(),
-                        line,
-                        lint: IN_LOOP.to_owned(),
-                        key: format!("{function}::{name}"),
-                        says: format!(
-                            "a loop in `{function}` calls `{name}` once for each item{}",
-                            way.through()
-                        ),
-                    });
-                } else if let Some((line, way)) = first(Asking::NotKnown) {
-                    let package = crate_of(&way.end).to_owned();
-                    let find = Find {
-                        file: item.file.clone(),
-                        line,
-                        lint: NOT_KNOWN.to_owned(),
-                        key: package.clone(),
-                        says: format!("`{}` of `{package}`", last(&way.end)),
-                    };
+            let loops = item.loops.iter();
+            for find in
+                loops.filter_map(|calls| self.judged((number, facts), item, calls))
+            {
+                if find.lint == NOT_KNOWN {
+                    let package = find.key.clone();
                     unknown.entry((&item.file, package)).or_insert(find);
+                } else {
+                    finds.push(find);
                 }
             }
         }
@@ -271,5 +250,35 @@ impl<'f> Asks<'f> {
         finds.dedup();
         finds.extend(unknown.into_values());
         finds
+    }
+
+    /// What a loop of `item` with these `calls` asks once for each of its items, or may ask; nothing where it asks nobody.
+    fn judged(&self, at: (usize, &'f Facts), item: &Item, calls: &[Use]) -> Option<Find> {
+        let first = |wanted: Asking| {
+            let ways = calls
+                .iter()
+                .filter_map(|used| Some((used.line, self.way(at, used, wanted)?)));
+            ways.min()
+        };
+        let find = |line, lint: &str, key, says| Find {
+            file: item.file.clone(),
+            line,
+            lint: lint.to_owned(),
+            key,
+            says,
+        };
+        if let Some((line, way)) = first(Asking::Asks) {
+            let function = at.1.path(item.path).map_or("", last);
+            let name = way.names.first().map_or("", String::as_str);
+            let says = format!(
+                "a loop in `{function}` calls `{name}` once for each item{}",
+                way.through()
+            );
+            return Some(find(line, IN_LOOP, format!("{function}::{name}"), says));
+        }
+        let (line, way) = first(Asking::NotKnown)?;
+        let package = crate_of(&way.end).to_owned();
+        let says = format!("`{}` of `{package}`", last(&way.end));
+        Some(find(line, NOT_KNOWN, package, says))
     }
 }
