@@ -1587,10 +1587,18 @@ jobs = ["Tests on macOS"]
 /// A bench with tests that start a sandbox: a module for macOS alone, and one test beside others.
 pub(crate) fn sandboxes() -> Outcome<Bench> {
     let bench = Bench::with(&format!("{SETTINGS}{HOSTED}"))?;
-    let starts = "#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+    let starts = "mod node;\n\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     bench.commit(&[
         ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),
         ("tests/command/sandbox.rs", starts),
+        (
+            "tests/command/sandbox/node.rs",
+            "#[test]\nfn a_script_is_read() {}\n",
+        ),
+        (
+            "tests/lid/my_sandbox.rs",
+            &format!("{MAC}#[test]\nfn a_lid_stands_open() {{}}\n"),
+        ),
         (
             "tests/cli.rs",
             &format!(
@@ -1612,9 +1620,9 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
     Ok(bench)
 }
 
-/// A test that starts a sandbox is known by a word of its file, one new to the settings too.
-/// Breaks: leave the words out of the choice; count a test that every system runs; count a whole
-/// suite.
+/// A test that starts a sandbox is known by its module `sandbox`, else by a word of its file, one new to the settings too.
+/// Breaks: leave the words or the module out of the choice; go by a part of the module's name; count a test that every
+/// system runs; count a whole suite.
 #[test]
 fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     let bench = sandboxes()?;
@@ -1625,6 +1633,8 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
         &["cargo", "test", "--test", "command", "sandbox"][..],
         &["cargo", "test", "--test", "command", "a_door_stays_shut"],
         &["cargo", "test", "--workspace", "sandbox::a_door"],
+        &["cargo", "test", "--test", "command", "a_script_is_read"],
+        &["cargo", "test", "--test", "command", "sandbox::node"],
         &["cargo", "test", "--test", "cli", "boxed"],
         &["cargo", "test", "--test", "trial", "shut_in"],
     ] {
@@ -1639,11 +1649,13 @@ fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     ] {
         assert!(!hosted(words)?, "{words:?}");
     }
-    // One of another file stays on this machine, as before.
-    bench.stays(
-        "picks tests for macOS",
-        &bench.run(&["cargo", "test", "--test", "power", "lid"])?,
-    )?;
+    // One of another file stays on this machine, also where its module is named alike.
+    for [suite, name] in [["power", "lid"], ["lid", "stands_open"]] {
+        bench.stays(
+            "picks tests for macOS",
+            &bench.run(&["cargo", "test", "--test", suite, name])?,
+        )?;
+    }
     Ok(())
 }
 

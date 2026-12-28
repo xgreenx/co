@@ -58,7 +58,8 @@ const WORKFLOWS: &str = ".github/";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hosted {
-    /// The words by which a file shows that its tests start a sandbox. Only its tests for macOS alone count.
+    /// The words by which a file shows that its tests start a sandbox, where it lies in no module [`co_core::SANDBOX_TESTS`]. Only its
+    /// tests for macOS alone count.
     starts: BTreeSet<String>,
     /// Where its runs go.
     pub(crate) branch: RunBranch,
@@ -145,7 +146,8 @@ impl Hosted {
         let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
         let picks = own.iter().zip(texts).any(|((file, _), text)| {
             let text = String::from_utf8_lossy(&text);
-            self.holds(&text) && code.runs_in(file, &text, &tests)
+            (MacCode::is_of_sandbox(file) || self.holds(&text))
+                && code.runs_in(file, &text, &tests)
         });
         Ok(picks.then_some(tests))
     }

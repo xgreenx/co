@@ -49,6 +49,7 @@ mod refusal;
 pub mod replace;
 mod role;
 mod row_id;
+mod sandbox_tests;
 mod scope;
 mod scoped;
 mod seen;
@@ -327,6 +328,7 @@ pub use row_id::{
     RowIdError,
     WordId,
 };
+pub use sandbox_tests::SANDBOX_TESTS;
 pub use scope::{
     InScope,
     ScopeName,
