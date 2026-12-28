@@ -100,7 +100,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
     let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
-                  local_developer --body-file -`\n";
+                  local_developer --ask --body-file -`\n";
     let told = recorded(&out, "changes").unwrap_or_default();
     assert!(told.starts_with(untold), "{out}");
     let task = desk

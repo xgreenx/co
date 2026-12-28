@@ -306,7 +306,7 @@ A small change, from its branch to `main`. `gh` has to be signed in. In `approva
    ```sh
    /path/to/company/bin/co pr link T-0001 <link>
    /path/to/company/bin/co verdict T-0001 <link> approve --sha <the head>
-   echo "Please review <link>." | /path/to/company/bin/co msg send rev-1 --body-file -
+   echo "Please review <link>." | /path/to/company/bin/co msg send rev-1 --ask --body-file -
    ```
    Without a pull request, `co change open T-0001 --body-file <what it changes and why>` on that branch gives the change a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001`, and give their verdicts by the number: `co verdict T-0001 C-0001`. A pull request opened later becomes the same change by `co pr link`: the verdicts at its commit count on, and it merges as below.
 2. **The reviewer** reads the change in a clone of its own that holds the head, and writes its review to a file:
@@ -410,7 +410,7 @@ Is your `bin/co` a script that starts `bin/co-current`, the program of `co updat
 ```sh
 bin/co staff hire <its session id> developer --name dev-1
 bin/co assign T-0001 developer <its session id> --name dev-1
-echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
+echo "Say in one line that you are here." | bin/co msg send dev-1 --ask --body-file -
 ```
 It gets both messages at its next prompt, and its card at each start. Its answer comes with your first session's next prompt, or with `bin/co msg inbox` there.
 

@@ -3600,7 +3600,7 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
     let why = others.judge.refused(None, &["a.rs"], "");
-    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --body-file -`: a yes, or why not, comes within \
+    let first = "ask dry-team-lead first, by `co msg send dry-team-lead --ask --body-file -`: a yes, or why not, comes within \
                  minutes. Then `co pr join";
     assert!(
         why.as_ref().is_some_and(|why| why.contains(first)),
@@ -3681,7 +3681,8 @@ fn each_open_request_says_what_it_needs() {
     crowding.judge = Judge::over(&crowding.desk, crowding.github.clone(), board);
     crowding.looks();
 
-    let offer = "`co msg send dry-team-lead --body-file -`, and push it on the yes.";
+    let offer =
+        "`co msg send dry-team-lead --ask --body-file -`, and push it on the yes.";
     let into = "It takes your change in, and changes";
     let one = |n: u64, says: &str| format!("{}, dry-team-lead's, {says}", link(n));
     assert_eq!(

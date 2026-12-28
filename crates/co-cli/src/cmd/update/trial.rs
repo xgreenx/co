@@ -645,7 +645,7 @@ impl Place<'_> {
 
     /// The manager's message to `who`: its id.
     fn asked(&self, who: Who) -> Result<String, Refusal> {
-        let send = ["msg", "send", who.name(), "--body-file", "-"];
+        let send = ["msg", "send", who.name(), "--ask", "--body-file", "-"];
         let told = self.passes(Who::Manager, &send, "Answer this.\n")?;
         let id = told.lines().find_map(|line| line.strip_prefix("sent "));
         id.and_then(|rest| rest.split_whitespace().next())

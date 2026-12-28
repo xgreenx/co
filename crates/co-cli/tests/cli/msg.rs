@@ -2601,7 +2601,7 @@ fn a_meeting_s_message_says_to_answer_in_the_meeting() {
         ran.out,
         format!(
             "M-74001 from arch-1 to dev-2 (dev-2) at 2026-12-17T16:26:38+00:00\nthe agenda\n\
-             reply to its sender: {} msg send arch-1 --body-file -\n",
+             reply to its sender: {} msg send arch-1 --notice --body-file -\n",
             co.display()
         )
     );

@@ -733,7 +733,14 @@ impl Copy {
             }
             daemon.runs(again)?;
         }
-        let send = ["msg", "send", &developer.session, "--body-file", "-"];
+        let send = [
+            "msg",
+            "send",
+            &developer.session,
+            "--ask",
+            "--body-file",
+            "-",
+        ];
         let done = self.call(
             &lead.session,
             &send,

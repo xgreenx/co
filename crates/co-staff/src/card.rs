@@ -100,7 +100,7 @@ impl<'m> Card<'m> {
             true => (
                 Part::CONTRACTOR,
                 format!(
-                    "run what each ask names, and report with `{co} msg send {manager} --body-file <file>`; the \
+                    "run what each ask names, and report with `{co} msg send {manager} --ask --body-file <file>`; the \
                      {manager} is the only member you message",
                     manager = called(MANAGER)
                 ),
