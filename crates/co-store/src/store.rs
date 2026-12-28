@@ -765,6 +765,9 @@ impl ReadStore {
         if !remote() || !self.git || !self.present()? {
             return Ok(None);
         }
+        if self.is_published() {
+            return Ok(None);
+        }
         let mut args = vec!["log", "--format=%cI"];
         args.extend(UNSEEN);
         let times = self.run(&args, None)?;
@@ -780,6 +783,13 @@ impl ReadStore {
             count: times.len(),
             since,
         }))
+    }
+
+    /// Whether the files of both refs name one commit. A ref that no file tells of leaves it to git.
+    fn is_published(&self) -> bool {
+        let refs = GitDir::of(&self.root)
+            .and_then(|git| git.commit(HEADS).zip(git.commit(SEEN)));
+        refs.is_some_and(|(own, seen)| own == seen)
     }
 
     /// git in the store's work tree with `env` alone, however it ended, holding no store lock: the publisher's.
