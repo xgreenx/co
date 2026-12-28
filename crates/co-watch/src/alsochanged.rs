@@ -14,7 +14,6 @@ use co_callers::{
     TraceShelf,
 };
 use co_core::{
-    AskedMethod,
     MergeTable,
     PullRequestRef,
     Repo,
@@ -180,8 +179,8 @@ impl AlsoChanged {
         AlsoChanged(self.0.into_iter().filter_map(authored).collect())
     }
 
-    /// The same, where a branch begins on top of none but those whose repository is one of `ahead` and does not merge by
-    /// rebase, as `merge` tells: commits that land anew conflict with those that the branch holds.
+    /// The same, where a branch begins on top of none but those whose repository is one of `ahead` and stacks, as `merge`
+    /// tells.
     pub fn suggested(
         mut self,
         ahead: &BTreeSet<Repo>,
@@ -189,7 +188,7 @@ impl AlsoChanged {
     ) -> AlsoChanged {
         for one in &mut self.0 {
             let repo = &one.request.repo;
-            if !ahead.contains(repo) || merge.method_of(repo) == AskedMethod::Rebase {
+            if !ahead.contains(repo) || !merge.stacks(repo) {
                 one.below = None;
             }
         }

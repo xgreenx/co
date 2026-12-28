@@ -140,8 +140,9 @@ pub(crate) struct Ahead<'r> {
     pub(crate) pr: &'r PullRequestRef,
     pub(crate) task: &'r str,
     pub(crate) base: &'r str,
-    /// The branch of the first ready one, where its author may solve it on top of that: a draft, where a request lands as one
-    /// commit. One that is ready too has reviews, which a push would ask for again.
+    /// Whether it is a draft, and so merges after those that are ready.
+    pub(crate) draft: bool,
+    /// The branch of the first ready one, where its author may solve it on top of that: a draft, where branches stack. One that is ready too has reviews, which a push would ask for again.
     pub(crate) on_top: Option<&'r str>,
     /// Each ready one with who goes on with it, by name.
     pub(crate) meets: Vec<(&'r PullRequestRef, &'r str, &'r Met)>,
@@ -153,12 +154,13 @@ impl fmt::Display for Ahead<'_> {
             pr,
             task,
             base,
+            draft,
             on_top,
             meets,
         } = self;
         write!(
             f,
-            "{task}: {pr} will conflict with what is ready to merge before it:"
+            "{task}: {pr} conflicts with each of these, which are ready to merge:"
         )?;
         for (ready, author, met) in meets {
             write!(f, "\n- {ready}, {author}'s: {}", met.files.join(", "))?;
@@ -171,14 +173,16 @@ impl fmt::Display for Ahead<'_> {
                 f,
                 "\nSolve it now, on top of {ready}: `git fetch origin {branch} && git merge FETCH_HEAD`. Push, then put your \
                  request onto it: `gh pr edit {pr} --base {branch}`. It then shows your own lines alone, and merges after that \
-                 one. Once that has merged, you hear how to take `{base}` in without the same conflict. Or leave these lines \
-                 until then, and take `{base}` in once."
+                 one. Once that has merged, `{base}` goes in without the same conflict: where it needs a command, you hear \
+                 it. Or leave these lines until then, and take `{base}` in once."
             )
-        } else {
+        } else if *draft {
             write!(
                 f,
                 "\nLeave these lines until it has merged, and take `{base}` in once then."
             )
+        } else {
+            write!(f, "\nWhichever merges second takes `{base}` in once, then.")
         }
     }
 }

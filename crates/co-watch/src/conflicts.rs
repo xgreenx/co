@@ -22,7 +22,6 @@ use std::{
 };
 
 use co_core::{
-    AskedMethod,
     MANAGER,
     PrState,
     PullRequestRef,
@@ -726,13 +725,13 @@ impl<G: GitHub> Conflicts<G> {
                 continue;
             }
             let approvals = &self.staff.settings.now().config.approvals;
-            let is_on_top = request.draft
-                && approvals.merge.method_of(&pr.repo) == AskedMethod::Squash;
+            let is_on_top = request.draft && approvals.merge.stacks(&pr.repo);
             let first = meets.first().filter(|_| is_on_top);
             let text = Ahead {
                 pr,
                 task: &own.task,
                 base: &request.base,
+                draft: request.draft,
                 on_top: first
                     .and_then(|(ready, ..)| told.0.get(*ready)?.branch.as_deref()),
                 meets,

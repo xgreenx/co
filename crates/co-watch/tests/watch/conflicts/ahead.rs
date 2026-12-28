@@ -50,6 +50,9 @@ fn telling(row: &str, method: &str) -> impl FnOnce(&Path) -> SettingsSet {
 const ALONE: &str =
     "Leave these lines until it has merged, and take `main` in once then.";
 
+/// The advice to the author of one that is ready too.
+const SECOND: &str = "Whichever merges second takes `main` in once, then.";
+
 impl Desk {
     /// A company that tells of conflicts ahead and squashes, whose request 9 is a draft.
     fn ahead() -> Desk {
@@ -108,10 +111,10 @@ impl Desk {
 fn ahead() -> Tell {
     let ready = pull(10);
     let text = format!(
-        "T-0001: {URL} will conflict with what is ready to merge before it:\n- {ready}, {}'s: {FILE}\nSolve it now, on top \
+        "T-0001: {URL} conflicts with each of these, which are ready to merge:\n- {ready}, {}'s: {FILE}\nSolve it now, on top \
          of {ready}: `git fetch origin branch-10 && git merge FETCH_HEAD`. Push, then put your request onto it: `gh pr edit \
-         {URL} --base branch-10`. It then shows your own lines alone, and merges after that one. Once that has merged, you hear \
-         how to take `main` in without the same conflict. Or leave these lines until then, and take `main` in once.",
+         {URL} --base branch-10`. It then shows your own lines alone, and merges after that one. Once that has merged, \
+         `main` goes in without the same conflict: where it needs a command, you hear it. Or leave these lines until then, and take `main` in once.",
         OTHER.1
     );
     Tell::notice(AUTHOR, text, Wake::Ride)
@@ -131,20 +134,24 @@ fn a_draft_s_author_hears_once_of_the_ready_request_it_will_conflict_with() {
     assert_eq!(desk.files(), None, "it merges into main still");
 }
 
-/// Break: tell where the settings do not say so, or advise a branch on top of the ready one where its commits land anew.
+/// Break: tell where the settings do not say so, or advise a branch on top of the ready one where its commits land anew, or none where
+/// they land as they are.
 #[test]
 fn the_settings_of_a_repository_say_whether_and_what_its_authors_hear() {
+    let ahead = ahead();
+    let on_top = ahead.text.lines().last();
     for (row, method, heard) in [
         ("", "squash", None),
         ("conflicts_ahead = false", "squash", None),
         ("conflicts_ahead = true", "rebase", Some(ALONE)),
+        ("conflicts_ahead = true", "merge", on_top),
     ] {
         let mut desk = Desk::of(telling(row, method));
         desk.drafts(true);
         desk.readies(OTHER.0, "the ready one\ntwo\n");
         let told = desk.look();
         let last = told.first().and_then(|tell| tell.text.lines().last());
-        assert_eq!(last, heard, "{row}");
+        assert_eq!(last, heard, "{row}, {method}");
     }
 }
 
@@ -189,7 +196,7 @@ fn two_that_conflict_with_main_hear_of_main_alone() {
     let told = desk.look();
     assert_eq!(told.len(), 2);
     for tell in told {
-        assert!(!tell.text.contains("will conflict"), "{}", tell.text);
+        assert!(!tell.text.contains("conflicts with each"), "{}", tell.text);
     }
 }
 
@@ -203,7 +210,7 @@ fn of_two_ready_ones_that_of_the_higher_number_hears() {
     assert_eq!(to, [OTHER.0]);
     assert!(told[0].text.contains(&format!("- {URL}, ")));
     let last = told[0].text.lines().last();
-    assert_eq!(last, Some(ALONE), "it could merge first");
+    assert_eq!(last, Some(SECOND), "it could merge first");
 }
 
 /// Break: ask work of an author whose request a block holds, or never tell of it.

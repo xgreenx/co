@@ -430,6 +430,25 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     }
 }
 
+/// Breaks: let a branch stand on another where commits land anew, or where its author can't move its base.
+#[test]
+fn a_branch_stands_on_another_where_its_commits_stay_and_its_author_moves_it() {
+    let repo: Repo = "acme/site".parse().expect("a repo");
+    for (method, retargeter, stacks) in [
+        ("squash", "app", true),
+        ("merge", "app", true),
+        ("rebase", "app", false),
+        ("squash", "owner", false),
+    ] {
+        let text = format!(
+            "opener = {{ \"*\" = \"app\" }}\nmerger = {{ \"*\" = \"company\" }}\nmethod = {{ \"*\" = \"{method}\" }}\nretargeter = {{ \
+             \"*\" = \"{retargeter}\" }}\n"
+        );
+        let table: MergeTable = toml::from_str(&text).expect("a table");
+        assert_eq!(table.stacks(&repo), stacks, "{method}, {retargeter}");
+    }
+}
+
 /// The merge and the escalation tables name the owner as `owner`; the owner's own name is refused there.
 #[test]
 fn tables_that_name_the_owner_read_as_owner() {
