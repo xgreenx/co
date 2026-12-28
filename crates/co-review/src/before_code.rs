@@ -35,6 +35,7 @@ use co_store::{
         Answer,
         TaskQuestions,
     },
+    spec::SERVES_NONE,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
@@ -51,6 +52,10 @@ use crate::{
         StillAsks,
         YES,
     },
+    beside::{
+        Area,
+        Near,
+    },
     company::{
         Company,
         CompanyError,
@@ -63,6 +68,9 @@ use crate::{
 const DRAFT_SAYS: &str = "It answers each on a line of its own, which does not count towards its length: `P-0001.1=as asked`, \
                           `P-0001.1=changed: <what>; why: <why>`, or `P-0001.1=in <row>: <why>` where another row builds it.";
 
+/// How many features of the rows near a silent one are named.
+const NAMED: usize = 5;
+
 /// What the question to whoever takes rows of a task is read from.
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct Built {
@@ -70,6 +78,8 @@ pub(crate) struct Built {
     task: String,
     /// The features that the rows name, each with its task.
     features: BTreeSet<String>,
+    /// The ids of the rows that leave open which features they serve.
+    silent: BTreeSet<String>,
     /// The merged design that each of the rows came from, by the row's id.
     designed: BTreeMap<String, RowsDesigned>,
     /// The questions to the owner behind the answers that stand for the rows.
@@ -88,6 +98,9 @@ impl Built {
             built
                 .features
                 .extend(features.map(|feature| feature.qualified(&task.id)));
+            if row.names_no_feature {
+                built.silent.insert(row.id().to_owned());
+            }
             if let Some(design) = task.designed.get(row.id()) {
                 built.designed.insert(row.id().to_owned(), design.clone());
             }
@@ -97,9 +110,9 @@ impl Built {
         built
     }
 
-    /// Whether the rows name no feature, so no point is asked about.
+    /// Whether each row says that it serves no feature, so nothing is asked.
     pub(crate) fn is_empty(&self) -> bool {
-        self.features.is_empty()
+        self.features.is_empty() && self.silent.is_empty()
     }
 }
 
@@ -337,8 +350,17 @@ impl OpenPoint {
 }
 
 impl Company<'_> {
+    /// Whether whoever takes a row is asked about the points of the owner that it builds.
+    pub fn asks_before_code(&self) -> Result<bool, CompanyError> {
+        let (questions, _) = Questions::of_approve(self.build)?;
+        Ok(questions
+            .as_ref()
+            .and_then(Questions::before_code)
+            .is_some())
+    }
+
     /// What a take of the rows of `built` asks before their code; none where the settings ask nothing or no row names a
-    /// point.
+    /// point. Refused for a row that leaves open which features it serves: nobody knows which points it builds.
     pub(crate) fn before_code(
         &self,
         built: &Built,
@@ -347,6 +369,9 @@ impl Company<'_> {
         let Some(text) = questions.as_ref().and_then(Questions::before_code) else {
             return Ok(None);
         };
+        if !built.silent.is_empty() {
+            return Err(self.silent(built)?.into());
+        }
         let points = RowPoints::of_features(self.store.as_ref(), &built.features)?;
         if points.0.is_empty() {
             return Ok(None);
@@ -372,6 +397,43 @@ impl Company<'_> {
             designed,
             refused,
         }))
+    }
+
+    /// Why nobody takes the silent rows of `built` yet: who names their features, and those of the rows near them.
+    fn silent(&self, built: &Built) -> Result<Refusal, CompanyError> {
+        let store = self.store.as_ref();
+        let (task, plan) = (store.load(&built.task)?, store.plan(&built.task)?);
+        let gone = self.gone()?;
+        let lead = task.lead(&gone).map_or("the team lead", |lead| {
+            task.names.get(lead).map_or(lead, String::as_str)
+        });
+        let rows = plan.rows();
+        let areas: Vec<Area> = rows
+            .iter()
+            .filter(|row| built.silent.contains(row.id()))
+            .map(|row| Area::of(row, &task.repos))
+            .collect();
+        let near = rows.iter().filter(|row| {
+            let area = Area::of(row, &task.repos);
+            areas.iter().any(|one| one.near(&area) == Near::File)
+        });
+        let near: BTreeSet<String> = near
+            .flat_map(|row| row.features.iter().map(ToString::to_string))
+            .collect();
+        let may_be = match near.is_empty() {
+            true => String::new(),
+            false => format!(
+                " Rows of the same files name {}.",
+                near.into_iter().take(NAMED).collect::<Vec<_>>().join(", ")
+            ),
+        };
+        let silent: Vec<&str> = built.silent.iter().map(String::as_str).collect();
+        Ok(Refusal::new(format!(
+            "{} of {} names no feature, so nobody knows what the owner asked of it. Ask {lead} to write into its cell \
+             `feature` the one that it builds, or `{SERVES_NONE}` where it builds nothing of the owner's.{may_be}",
+            silent.join(", "),
+            built.task
+        )))
     }
 }
 
