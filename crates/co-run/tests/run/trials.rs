@@ -134,17 +134,23 @@ impl Bench {
     }
 }
 
-/// The lines of the table for the trials of `what` by `log`, and whether a test fell for each.
-fn told(what: &What, log: &str) -> Outcome<(Vec<String>, bool)> {
-    let tried = what.picked.as_ref().and_then(|picked| picked.tried(log));
-    let tried = tried.ok_or("no trials")?;
-    let lines = tried
-        .to_string()
-        .lines()
-        .skip(2)
-        .map(str::to_owned)
-        .collect();
-    Ok((lines, tried.hold()))
+trait Tells {
+    /// The lines of the table for its trials by `log`, and whether a test fell for each.
+    fn told(&self, log: &str) -> Outcome<(Vec<String>, bool)>;
+}
+
+impl Tells for What {
+    fn told(&self, log: &str) -> Outcome<(Vec<String>, bool)> {
+        let tried = self.picked.as_ref().and_then(|picked| picked.tried(log));
+        let tried = tried.ok_or("no trials")?;
+        let lines = tried
+            .to_string()
+            .lines()
+            .skip(2)
+            .map(str::to_owned)
+            .collect();
+        Ok((lines, tried.hold()))
+    }
 }
 
 /// Breaks: leave a file of one trial for the next; read what a test prints as an answer; call a build that failed, a test
@@ -175,7 +181,7 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
     ])?;
     let (code, log, saw) = bench.did(&what, "0")?;
     assert_eq!(code, 0, "{log}");
-    let (lines, hold) = told(&what, &log)?;
+    let (lines, hold) = what.told(&log)?;
     assert_eq!(
         lines,
         [
@@ -207,7 +213,7 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
     ])?;
     let (code, log, _) = bench.did(&what, "1400")?;
     assert_eq!(code, 0, "{log}");
-    let (lines, hold) = told(&what, &log)?;
+    let (lines, hold) = what.told(&log)?;
     assert_eq!(
         lines,
         ["| one | no answer |", "| two | no answer |"],
@@ -283,7 +289,7 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
     let (code, log, saw) = red.did(&untried, "0")?;
     assert_eq!((code, saw.lines().count()), (100, 1), "{log}");
     assert!(
-        !told(&untried, &log)?.1 && !log.contains("\ntrials: 1"),
+        !untried.told(&log)?.1 && !log.contains("\ntrials: 1"),
         "{log}"
     );
 
