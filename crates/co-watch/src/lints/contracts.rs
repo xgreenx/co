@@ -44,6 +44,9 @@ const GIT: Duration = Duration::from_secs(60);
 const CONTRACT: &str = ".sol";
 /// What is said while a side of the change waits for its index.
 const ON_ITS_WAY: &str = "no test ran without them yet: the change waits for its build, which takes a minute or two; run `co pr link` again after it";
+/// What is said where a side was read without an index.
+const UNREAD: &str =
+    "the compiler did not read the contracts on both sides of the change";
 /// Whom git names as the committer of what GitHub merged.
 const GITHUB: &str = "noreply@github.com";
 
@@ -58,7 +61,7 @@ pub struct Given {
     pub switched: Vec<Switched>,
     /// The top folder of the clone.
     pub clone: PathBuf,
-    /// Whether a side of the change has no index yet, and may get one.
+    /// Whether a later look may tell more: a side of the change may still get its index, or a read failed.
     pub waits: bool,
 }
 
@@ -71,6 +74,14 @@ impl Given {
             switched: Vec::new(),
             clone: clone.to_owned(),
             waits: false,
+        }
+    }
+
+    /// Nothing yet, for the reason `why`, which may pass.
+    fn waiting(clone: &Path, changed: Vec<String>, why: impl fmt::Display) -> Given {
+        Given {
+            waits: true,
+            ..Given::unread(clone, changed, why)
         }
     }
 }
@@ -125,7 +136,7 @@ impl Contracts<'_> {
             Ok(None) => return Err(NoClone),
             Err(why) => Err(why),
         };
-        Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, Vec::new(), why))))
+        Ok(given.unwrap_or_else(|why| Some(Given::waiting(&clone, Vec::new(), why))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
@@ -160,11 +171,6 @@ impl Contracts<'_> {
             base: start.clone(),
             head: change.head.clone(),
         };
-        // A side that nobody read yet, with no reason why it can't be.
-        let waits = |commit: &Sha| {
-            let is_kept = self.shelf.holds(commit)?;
-            Ok::<bool, ShelfError>(!is_kept && self.shelf.why(commit)?.is_none())
-        };
         Ok(Some(match self.shelf.switched(&asked, self.runner) {
             Ok(Some(switched)) => Given {
                 unread: None,
@@ -173,24 +179,31 @@ impl Contracts<'_> {
                 clone: clone.to_owned(),
                 waits: false,
             },
-            Ok(None) => {
-                let is_on_its_way =
-                    waits(&asked.head).and_then(|head| Ok(head || waits(&asked.base)?));
-                match is_on_its_way {
-                    Ok(true) => Given {
-                        waits: true,
-                        ..Given::unread(clone, changed, ON_ITS_WAY)
-                    },
-                    Ok(false) => Given::unread(
-                        clone,
-                        changed,
-                        "the compiler did not read the contracts on both sides of the change",
-                    ),
-                    Err(why) => Given::unread(clone, changed, why),
-                }
+            Ok(None) => match self.missing(&asked) {
+                Ok((true, why)) => Given::waiting(clone, changed, why),
+                Ok((false, why)) => Given::unread(clone, changed, why),
+                Err(why) => Given::waiting(clone, changed, why),
+            },
+            // The commits hold too much for good.
+            Err(why @ ShelfError::Git(RunError::TooMuch { .. })) => {
+                Given::unread(clone, changed, why)
             }
-            Err(why) => Given::unread(clone, changed, why),
+            Err(why) => Given::waiting(clone, changed, why),
         }))
+    }
+
+    /// Whether an index that a side of `asked` lacks may still come, and what is said of it.
+    fn missing(&self, asked: &Asked<'_>) -> Result<(bool, &'static str), ShelfError> {
+        let head = self.shelf.waits(&asked.head)?;
+        let base = self.shelf.base_waits(&asked.base)?;
+        // Of a side that nobody read yet, no reason is kept.
+        let is_on_its_way = (head && self.shelf.why(&asked.head)?.is_none())
+            || (base && self.shelf.why(&asked.base)?.is_none());
+        let why = match is_on_its_way {
+            true => ON_ITS_WAY,
+            false => UNREAD,
+        };
+        Ok((head || base, why))
     }
 
     /// Why somebody outside the company may have written a part of `change`, or of what it goes into; none where the

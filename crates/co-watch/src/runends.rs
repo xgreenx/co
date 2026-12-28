@@ -493,9 +493,10 @@ impl Duty for RunEnds {
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, seen.entry.started?))))
             .collect();
         // A hold of the queue ends when its owner says so: nobody waits for its end.
-        let awaited = open
-            .iter()
-            .filter(|seen| !seen.entry.what.command.is_empty());
+        let awaited = open.iter().filter(|seen| {
+            let what = &seen.entry.what;
+            !what.command.is_empty() && what.is_awaited()
+        });
         let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
         let awaiting: BTreeSet<&String> =
             awaited.iter().map(|(owner, _)| *owner).collect();

@@ -619,9 +619,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                     request.head
                 );
                 let author = authors.get(&request.pr);
-                tells.extend(
-                    author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
-                );
+                tells
+                    .extend(author.map(|author| {
+                        Tell::ask(author.session.clone(), text, Wake::Now)
+                    }));
                 told.0.insert(link, request.head.clone());
             }
             let said = Said {

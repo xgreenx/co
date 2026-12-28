@@ -2,14 +2,20 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
     sync::Arc,
 };
 
 use co_callers::{
     Index,
+    NoIndex,
     Shelf,
+    Why,
 };
 use co_cli::cmd::daemon::guardruns::{
     GuardRuns,
@@ -36,6 +42,7 @@ use co_fixtures::{
         REPO,
         TaskFolder,
         URL,
+        session,
     },
 };
 use co_github::{
@@ -85,6 +92,9 @@ use co_watch::{
 use jiff::Timestamp;
 use tempfile::TempDir;
 
+/// The guard on the second line of the contract.
+const GUARD: &str = r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4}}"#;
+
 /// Makes GitHub tell something else of a request.
 type Changes = fn(&mut Head);
 
@@ -128,6 +138,8 @@ struct Case {
     head: Sha,
     /// Whether the daemon has the request for one of ours, and for a draft.
     known: (bool, bool),
+    /// The branch that the daemon has the request go into.
+    into: String,
     /// Whether the requests of its repository are known.
     is_read: bool,
     told: GuardRunsTold,
@@ -153,6 +165,7 @@ impl Case {
             base: nobody.clone(),
             head: nobody,
             known: (true, false),
+            into: TRUNK.to_owned(),
             is_read: true,
             told: GuardRunsTold::default(),
         };
@@ -189,10 +202,7 @@ impl Case {
     /// The same as the request's head, whose index is there, with the guard on its second line.
     fn push(&mut self, text: &str) {
         self.head = self.commit(text);
-        self.keeps(
-            &self.head,
-            r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4}}"#,
-        );
+        self.keeps(&self.head, GUARD);
     }
 
     fn shelf(&self) -> Shelf {
@@ -249,6 +259,15 @@ impl Case {
         github
     }
 
+    /// A line of the staff's log.
+    fn staff(&self, change: Change) {
+        let line = change.line().expect("a line");
+        self.tasks
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
+            .expect("a write");
+    }
+
     /// GitHub that fails whoever asks it.
     fn silent(&self) -> FakeGitHub {
         let mut github = self.github();
@@ -280,7 +299,7 @@ impl Case {
                 UnderReview {
                     pr: URL.parse().expect("a request"),
                     head: self.head.clone(),
-                    base: TRUNK.to_owned(),
+                    base: self.into.clone(),
                     ours: self.known.0,
                     draft: self.known.1,
                     pushed: None,
@@ -309,6 +328,7 @@ fn the_guards_of_a_ready_request_are_tried_once() {
     };
     assert_eq!(run.what.owner, "dry-developer");
     assert_eq!(run.what.commit.as_ref(), Some(&case.head));
+    assert!(run.what.task.is_some(), "the owner's stop goes by it");
     assert!(run.what.server.is_some(), "this machine never takes it");
     let turn = run.what.in_turn.as_ref().expect("the guards");
     assert_eq!(turn.names, ["End.sol:2 End.end: revert()"]);
@@ -342,9 +362,6 @@ fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     let mut github = case.github();
     github.head_states.clear();
     assert_eq!(case.pass(github).len(), 0, "no answer");
-    let mut github = case.github();
-    github.prs.get_mut(URL).expect("the request").base = "beside".to_owned();
-    assert_eq!(case.pass(github).len(), 0, "into another branch");
     let before = case.head.clone();
     case.push("one\ntwo\nthree\nfour\n");
     let mut github = case.github();
@@ -364,12 +381,13 @@ fn a_commit_that_github_does_not_name_ours_keeps_the_guards_untried() {
     let ours = Some(APP_LOGIN);
     let head = case.head.clone();
     let before = Case::written(&case.base, &[ours]);
-    for touched in [
-        Some(Case::written(&head, &[Some("grace"), ours])),
-        Some(Case::written(&head, &[ours, None])),
-        Some(before),
-        None,
+    for (touched, is_over) in [
+        (Some(Case::written(&head, &[Some("grace"), ours])), true),
+        (Some(Case::written(&head, &[ours, None])), true),
+        (Some(before), false),
+        (None, false),
     ] {
+        case.told = GuardRunsTold::default();
         let mut github = case.github();
         github.touched.clear();
         let said = format!("{touched:?}");
@@ -377,49 +395,75 @@ fn a_commit_that_github_does_not_name_ours_keeps_the_guards_untried() {
             .touched
             .extend(touched.map(|touched| (URL.to_owned(), touched)));
         assert_eq!(case.pass(github).len(), 0, "{said}");
+        match is_over {
+            true => assert_eq!(case.pass(case.silent()).len(), 0, "{said}"),
+            false => assert_eq!(case.told, GuardRunsTold::default(), "{said}"),
+        }
     }
-    assert_eq!(case.told, GuardRunsTold::default());
     assert_eq!(case.pass(case.github()).len(), 1);
 }
 
-/// Breaks: start a run in the name of nobody on the staff; start one while the owner's stop holds its author's work; or
+/// Breaks: try a request that goes into another branch; ask GitHub of it at each pass; or drop it for good, though it goes into
+/// the default branch later.
+#[test]
+fn a_request_is_looked_at_again_once_it_goes_into_the_default_branch() {
+    let mut case = Case::new();
+    let mut github = case.github();
+    github.prs.get_mut(URL).expect("the request").base = "beside".to_owned();
+    case.into = "beside".to_owned();
+    assert_eq!(case.pass(github).len(), 0);
+    assert_eq!(case.pass(case.silent()).len(), 0, "the same branch");
+    case.into = TRUNK.to_owned();
+    assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Breaks: start a run in the name of nobody on the staff, or ask GitHub of its request at each pass; start one while the owner's stop holds its author's work; or
 /// forget the request that waited for the lift.
 #[test]
 fn a_run_needs_a_member_whose_work_goes_on() {
     let mut nobody_s = Case::in_tasks(TaskFolder::open());
-    assert_eq!(nobody_s.pass(nobody_s.github()).len(), 0);
+    assert_eq!(nobody_s.pass(nobody_s.silent()).len(), 0);
 
     let mut case = Case::new();
-    let staff = |case: &Case, change: Change| {
-        let line = change.line().expect("a line");
-        case.tasks
-            .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
-            .expect("a write");
-    };
     let at = At::from(Timestamp::now());
     let entry = "0a1b2c3d-0000-4000-8000-000000000003".to_owned();
-    staff(
-        &case,
-        Change::Held {
-            at,
-            entry: entry.clone(),
-            words: "stop all work but this".to_owned(),
-            except: ["T-9999".to_owned()].into(),
-        },
-    );
+    case.staff(Change::Held {
+        at,
+        entry: entry.clone(),
+        words: "stop all work but this".to_owned(),
+        except: ["T-9999".to_owned()].into(),
+    });
     assert_eq!(case.pass(case.github()).len(), 0);
     assert_eq!(case.told, GuardRunsTold::default());
-    staff(
-        &case,
-        Change::Lifted {
-            at: At::from(Timestamp::now()),
-            entry,
-            words: "go on".to_owned(),
-            stops: None,
-        },
-    );
+    case.staff(Change::Lifted {
+        at: At::from(Timestamp::now()),
+        entry,
+        words: "go on".to_owned(),
+        stops: None,
+    });
     assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Break: judge the run by its author's other rows, not by the task that links the request.
+#[test]
+fn a_stop_of_the_request_s_task_holds_though_its_author_has_a_row_that_goes_on() {
+    let tasks = TaskFolder::open();
+    let of = tasks.staffed().id;
+    let beside = "T-0007";
+    tasks.create_up_to(beside, "Another", &session("local_manager"));
+    for task in [of.as_str(), beside] {
+        let row = "| task | owner | state |\n|---|---|---|\n| Fee: its part | dry-developer | open |\n";
+        fs::write(tasks.root().join(task).join("plan.md"), row).expect("a plan");
+    }
+    let mut case = Case::in_tasks(tasks);
+    case.staff(Change::Held {
+        at: At::from(Timestamp::now()),
+        entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
+        words: "stop all work but this".to_owned(),
+        except: [beside.to_owned()].into(),
+    });
+    assert_eq!(case.pass(case.github()).len(), 0, "{of} is stopped");
+    assert_eq!(case.told, GuardRunsTold::default());
 }
 
 /// Breaks: ask GitHub of a request that waits for the compiler, is a stranger's or a draft; or drop one of them for good.
@@ -461,16 +505,55 @@ fn a_repository_that_is_not_read_yet_holds_no_other_back_and_keeps_what_was_trie
     assert_eq!(case.told, told);
 }
 
-/// Break: drop a request for good while the compiler reads its base.
+/// Breaks: drop a request for good while its base may still be read: nobody did yet, the compiler crashed, or the base is the
+/// head of another request that touches no contract; or since a file of the shelf does not read.
 #[test]
-fn a_base_without_its_index_waits() {
+fn a_base_whose_index_may_still_come_waits() {
     let mut case = Case::new();
     fs::remove_dir_all(case.path("state")).expect("no index");
     case.push("one\ntwo\nthree\n\n");
+    let not_now = NoIndex::NotNow {
+        why: "the compiler crashed".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let base = case.base.clone();
+    for why in [None, Some(not_now), Some(NoIndex::Never(Why::Untouched))] {
+        let said = format!("{why:?}");
+        if let Some(why) = why {
+            case.shelf().keep_none(&base, None, why).expect("kept");
+        }
+        assert_eq!(case.pass(case.github()).len(), 0, "{said}");
+        assert_eq!(case.told, GuardRunsTold::default(), "{said}");
+    }
+    case.keeps(&base, "");
+    let kept = case.path("state").join("indexes").join(REPO);
+    let kept = fs::read_dir(kept).expect("the indexes");
+    let kept = kept.map(|file| file.expect("a file").path());
+    let is_base = |path: &PathBuf| path.to_string_lossy().contains(base.as_str());
+    let kept: Vec<PathBuf> = kept.filter(is_base).collect();
+    let [file] = kept.as_slice() else {
+        panic!("one file: {kept:?}")
+    };
+    let mode = |mode| fs::set_permissions(file, Permissions::from_mode(mode));
+    mode(0o000).expect("a file that nobody reads");
     assert_eq!(case.pass(case.github()).len(), 0);
     assert_eq!(case.told, GuardRunsTold::default());
-    case.keeps(&case.base.clone(), "");
+    mode(0o600).expect("the mode");
     assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Break: ask GitHub at each pass of a head whose base the compiler can never read.
+#[test]
+fn a_base_that_never_gets_an_index_leaves_nothing_to_try() {
+    let mut case = Case::new();
+    fs::remove_dir_all(case.path("state")).expect("no index");
+    case.push("one\ntwo\nthree\n\n");
+    let never = NoIndex::Never(Why::Hindered("no `End`".to_owned()));
+    case.shelf()
+        .keep_none(&case.base, None, never)
+        .expect("kept");
+    assert_eq!(case.pass(case.github()).len(), 0);
+    assert_eq!(case.pass(case.silent()).len(), 0, "the same head");
 }
 
 /// Break: have the tests of a repository run on the daemon's machine, since the other one takes none of its runs.
@@ -479,4 +562,41 @@ fn a_repository_whose_runs_stay_here_has_no_guard_tried() {
     let mut case = Case::new();
     case.sends("acme/beside");
     assert_eq!(case.pass(case.github()).len(), 0);
+}
+
+/// Break: drop a request for good over a reason that passes, as a compiler that crashed.
+#[test]
+fn a_head_that_the_compiler_reads_at_a_later_try_waits() {
+    let mut case = Case::new();
+    let not_now = NoIndex::NotNow {
+        why: "the compiler crashed".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let kept = case.shelf().keep_none(&case.head, None, not_now);
+    kept.expect("kept");
+    assert_eq!(case.pass(case.github()).len(), 0);
+    case.keeps(&case.head, GUARD);
+    assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Break: drop a request for good since its first ready head adds no guard.
+#[test]
+fn a_guard_that_comes_with_a_later_push_is_tried() {
+    let mut case = Case::new();
+    case.head = case.commit("one\nthree\n\n");
+    case.keeps(&case.head.clone(), "");
+    assert_eq!(case.pass(case.github()).len(), 0);
+    assert_eq!(case.pass(case.silent()).len(), 0, "the same head");
+    case.push("one\ntwo\nthree\nfour\n");
+    assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Breaks: try the guards of a contract that reads the word of the block, which a switch changes; or drop its request for good.
+#[test]
+fn a_contract_that_reads_the_word_of_the_block_has_no_guard_tried() {
+    let mut case = Case::new();
+    case.push("one\ntwo\nblock.prevrandao\n");
+    assert_eq!(case.pass(case.github()).len(), 0);
+    case.push("one\ntwo\nthree\nfour\n");
+    assert_eq!(case.pass(case.github()).len(), 1);
 }

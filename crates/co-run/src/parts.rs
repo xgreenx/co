@@ -80,31 +80,31 @@ impl Parts {
 
     /// Those of `waiting` in the order of their turns on another machine, whose places are apart from each other: a free one
     /// goes to a run with a reason to go in front, then to the member with the fewest runs `going` there, then by number. One
-    /// that gets its words in turn goes behind all others: nobody waits for it.
+    /// that nobody waits for goes behind all others and counts for no member.
     pub fn fair<'e>(
         &self,
         going: impl IntoIterator<Item = &'e Entry>,
         waiting: impl IntoIterator<Item = &'e Entry>,
     ) -> Vec<&'e Entry> {
         let mut has: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in going {
+        for entry in going.into_iter().filter(|run| run.what.is_awaited()) {
             *has.entry(&entry.what.owner).or_default() += 1;
         }
         let mut turns: Vec<_> = waiting
             .into_iter()
             .map(|entry| {
                 let (behind, id) = self.place(entry);
-                ((behind, entry.what.in_turn.is_some(), id), entry)
+                ((behind, !entry.what.is_awaited(), id), entry)
             })
             .collect();
         turns.sort_unstable_by_key(|(place, _)| *place);
         // Each of a member's runs counts for its next one, as if it went already.
         let mut turns: Vec<_> = turns
             .into_iter()
-            .map(|((behind, in_turn, id), entry)| {
+            .map(|((behind, is_hint, id), entry)| {
                 let has = has.entry(&entry.what.owner).or_default();
                 *has += 1;
-                ((behind, in_turn, *has, id), entry)
+                ((behind, is_hint, *has, id), entry)
             })
             .collect();
         turns.sort_unstable_by_key(|(turn, _)| *turn);

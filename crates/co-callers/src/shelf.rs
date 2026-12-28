@@ -392,6 +392,20 @@ impl Shelf {
         Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
     }
 
+    /// Whether the index of `commit` may still come: nobody read it yet, or what stood in the way may pass.
+    pub fn waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        Ok(match self.note(commit)? {
+            Some(note) => note.is_tried_again(),
+            None => self.why(commit)?.is_none(),
+        })
+    }
+
+    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
+    pub fn base_waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        let is_untouched = self.note(commit)?.is_some_and(|note| note.is_untouched());
+        Ok(is_untouched || self.waits(commit)?)
+    }
+
     /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
     pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
         Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))

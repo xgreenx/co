@@ -79,6 +79,7 @@ use co_run::{
     Lanes,
     Out,
     Over,
+    Parts,
     PickedTests,
     Place,
     Places,
@@ -1063,7 +1064,7 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
 }
 
 /// Breaks: let a run that nobody waits for go before one added later; or count it for its member, whose own run then waits
-/// behind another member's.
+/// behind another member's, while it waits or once it goes; or name it among the runs that its member goes on after.
 #[test]
 fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
     let machine = Machine::new();
@@ -1086,6 +1087,8 @@ fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
         sets: Vec::new(),
     };
     let hint = add("Ada", Some(turn));
+    let queued = machine.runs.queued("Ada", &mut Over::default());
+    assert_eq!(queued.expect("the runs"), BTreeSet::new());
     let [ada, ben] = ["Ada", "Ben"].map(|owner| add(owner, None));
     let standing = |place: &Place, places| {
         let places = NonZeroUsize::new(places).expect("not zero");
@@ -1096,6 +1099,9 @@ fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
     assert!(matches!(standing(&ada, 1), Standing::First(_)));
     let ahead = [ada.id(), ben.id()].map(|id| (id, Lane::Away));
     assert_eq!(standing(&hint, 2), Standing::Behind(ahead.into()));
+    let turns = Parts::of(&[]).fair([hint.entry()], [ben.entry(), ada.entry()]);
+    let turns: Vec<u64> = turns.into_iter().map(|entry| entry.id).collect();
+    assert_eq!(turns, [ada.id(), ben.id()]);
 }
 
 /// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
