@@ -1,0 +1,179 @@
+//! What a test ran is recorded, whatever became of the programs that it started.
+#![cfg(target_os = "linux")]
+
+use co_callers::{
+    RanFunction,
+    Test,
+};
+use co_core::Sha;
+use co_recorder::{
+    Counts,
+    CountsError,
+    Folder,
+    List,
+    RecordError,
+};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs,
+    path::Path,
+    process::Command,
+};
+use tempfile::TempDir;
+
+/// A test program: its test starts programs that end in each way.
+const SHOP: &str = r#"use std::{env, io::{BufRead, BufReader}, os::unix::process::CommandExt, process::{Command, Stdio}};
+fn by_nobody() { println!("nobody"); }
+fn by_the_test() { println!("test"); }
+fn by_the_killed() { println!("ready"); }
+fn before_it_turned() { println!("before"); }
+fn after_it_turned() { println!("after"); }
+fn main() {
+    let shop = || Command::new("/proc/self/exe");
+    match env::args().nth(1).as_deref() {
+        Some("killed") => { by_the_killed(); loop { std::thread::park(); } }
+        Some("turns") => { before_it_turned(); panic!("{}", shop().arg("turned").exec()); }
+        Some("turned") => after_it_turned(),
+        Some("nobody") => by_nobody(),
+        _ => {
+            by_the_test();
+            let mut killed = shop().arg("killed").env_clear().stdout(Stdio::piped()).spawn().unwrap();
+            BufReader::new(killed.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+            killed.kill().unwrap();
+            killed.wait().unwrap();
+            assert!(shop().arg("turns").status().unwrap().success());
+        }
+    }
+}
+"#;
+
+/// A repository with one counted test program.
+struct Shop {
+    root: TempDir,
+    folder: Folder,
+}
+
+impl Shop {
+    fn built() -> Shop {
+        let root = TempDir::new().unwrap();
+        let folder = Folder(root.path().join("ran"));
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let name = root.path().join("name.o");
+        let compiled = Command::new("cc")
+            .arg("-c")
+            .arg(format!("-DFOLDER=\"{}\"", folder.0.display()))
+            .arg("-o")
+            .args([&name, &here.join("name.c")])
+            .status();
+        assert!(compiled.unwrap().success());
+        fs::write(root.path().join("shop.rs"), SHOP).unwrap();
+        let compiled = Command::new(here.join("rustc.sh"))
+            .args(["rustc", "--crate-name", "shop", "shop.rs"])
+            .env("RAN_NAME", &name)
+            .current_dir(root.path())
+            .status();
+        assert!(compiled.unwrap().success());
+        Shop { root, folder }
+    }
+
+    fn program(&self) -> OsString {
+        self.root.path().join("shop").into()
+    }
+
+    /// Its list, in which stand tests of these names, and one that runs only when it is asked for.
+    fn list(&self, names: &[&str]) -> List {
+        let mut cases: Vec<String> = names
+            .iter()
+            .map(|name| format!(r#""{name}": {{"ignored": false}}"#))
+            .collect();
+        cases.push(r#""slow": {"ignored": true}"#.to_owned());
+        let text = format!(
+            r#"{{"rust-build-meta": {{"target-directory": "{root}", "non-test-binaries": {{}}}},
+                "rust-suites": {{"shop::shop": {{"binary-path": "{root}/shop", "testcases": {{{cases}}}}}}}}}"#,
+            root = self.root.path().display(),
+            cases = cases.join(",")
+        );
+        serde_json::from_str(&text).unwrap()
+    }
+
+    fn record(&self, names: &[&str]) -> Result<co_callers::Record, RecordError> {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let commit: Sha = commit.parse().unwrap();
+        let root = self.root.path().to_str().unwrap();
+        self.folder.record(&self.list(names), commit, root)
+    }
+}
+
+fn test(name: &str) -> Test {
+    Test {
+        program: "shop::shop".to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+#[test]
+fn a_test_is_recorded_with_what_its_programs_ran() {
+    let shop = Shop::built();
+    let ended = shop.folder.run(&test("sells"), &[shop.program()]).unwrap();
+    assert!(ended.success());
+
+    let record = shop.record(&["sells"]).unwrap();
+    let ran: BTreeSet<&RanFunction> = record.tests[&test("sells")]
+        .iter()
+        .map(|number| &record.functions[*number as usize])
+        .collect();
+    let lines: Vec<&str> = SHOP.lines().collect();
+    let ran_line = |line: &usize| {
+        let at = u32::try_from(line + 1).unwrap();
+        ran.iter()
+            .any(|one| (one.file.as_str(), one.first, one.last) == ("shop.rs", at, at))
+    };
+    let ran: Vec<&str> = (0..lines.len())
+        .filter(ran_line)
+        .map(|line| lines[line].split(['(', ' ']).nth(1).unwrap())
+        .filter(|name| name.contains("by_") || name.contains("turned"))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "by_the_test",
+            "by_the_killed",
+            "before_it_turned",
+            "after_it_turned"
+        ]
+    );
+    assert_eq!(record.skipped, [test("slow")].into());
+}
+
+#[test]
+fn a_test_without_a_record_leaves_none_for_all() {
+    let shop = Shop::built();
+    shop.folder.run(&test("sells"), &[shop.program()]).unwrap();
+    let refused = shop.record(&["sells", "buys"]).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "1 tests have no record, such as shop::shop buys"
+    );
+}
+
+#[test]
+fn a_test_that_fails_ends_as_its_program_does() {
+    let shop = Shop::built();
+    let ended = shop.folder.run(&test("fails"), &["false".into()]).unwrap();
+    assert_eq!(ended.code(), Some(1));
+}
+
+#[test]
+fn counts_of_another_form_are_refused() {
+    assert_eq!(Counts(&[0; 200]).ran(), Ok(BTreeSet::new()));
+    let head: Vec<u8> = [0xff_6c_70_72_6f_66_72_81_u64, 12]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .chain([0; 200])
+        .collect();
+    assert_eq!(
+        Counts(&head).ran(),
+        Err(CountsError::Form(0xff_6c_70_72_6f_66_72_81, 12))
+    );
+}

@@ -36,6 +36,7 @@ mod loose;
 mod names;
 mod opened;
 mod page;
+mod ran;
 mod reaches;
 mod reader;
 mod rules;
@@ -83,6 +84,11 @@ pub use opened::{
     NoFolder,
     Opened,
     Started,
+};
+pub use ran::{
+    RECORD,
+    RanFunction,
+    Record,
 };
 pub use reaches::{
     Answer,
