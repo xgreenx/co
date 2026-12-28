@@ -409,6 +409,15 @@ impl Case {
         }
     }
 
+    /// Lays the index `text` of a commit of ada/engine where the queue reads it.
+    pub(crate) fn keeps(&self, text: &str) {
+        let store = StoreId::of(self.folder.root()).expect("a store");
+        let state = Home::at(self.home.path()).state_dir(&store);
+        let index = Index::read(text.as_bytes()).expect("an index");
+        let repo = "ada/engine".parse().expect("a repository");
+        Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+    }
+
     /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
     fn checked(&self, conclusion: &str) {
         self.path("clone").run(&[
@@ -1972,7 +1981,7 @@ fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     let listed = settings.replacen(
         programs,
@@ -2422,7 +2431,7 @@ fn a_stand_in_queues_what_the_settings_add() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     fs::write(
         &lanes,
@@ -2443,7 +2452,7 @@ fn hand_starts_a_named_script_past_the_stand_ins() {
     let (company, case) = Case::scripted("");
     let lanes = company.at("build/lanes.toml");
     let settings = fs::read_to_string(&lanes).expect("the settings");
-    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    let programs = "programs = [\"cargo test\", \"cargo check\", \"cargo clippy\"]";
     assert!(settings.contains(programs), "{settings}");
     let named = format!("{programs}\nby_hand = [\"vendor.sh\"]");
     fs::write(&lanes, settings.replacen(programs, &named, 1)).expect("the settings");
@@ -2543,7 +2552,7 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 }
 
 /// The index of a commit whose `one` and `two` each have a test.
-const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
+pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
@@ -2597,12 +2606,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     assert!(said.contains(&none), "{said}");
     case.ended(1);
 
-    let store = StoreId::of(case.folder.root()).expect("a store");
-    let state = Home::at(case.home.path()).state_dir(&store);
-    let index = TWO_TESTS.replace("COMMIT", &main);
-    let index = Index::read(index.as_bytes()).expect("an index");
-    let repo = "ada/engine".parse().expect("a repository");
-    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+    case.keeps(&TWO_TESTS.replace("COMMIT", &main));
     let said = case.passes("ada", &every);
     assert!(said.contains("1 of 2 tests run, those that"), "{said}");
     assert!(said.contains("not known of 1 more, "), "{said}");
@@ -2696,11 +2700,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let own = TWO_TESTS
         .replace("COMMIT", &commit)
         .replace(of_two, &of_two.replace("::engine", "::wheel"));
-    let keeps = |own: &str| {
-        let own = Index::read(own.as_bytes()).expect("an index");
-        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
-    };
-    keeps(&own);
+    case.keeps(&own);
     let said = case.passes("ada", &of("wheel", &["--trial"]));
     assert!(
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
@@ -2719,7 +2719,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
-    keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    case.keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");

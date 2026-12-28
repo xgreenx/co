@@ -103,6 +103,9 @@ pub struct PushWords {
     pub refspecs: Vec<OsString>,
     /// Why it goes without its checks.
     pub unchecked: Option<String>,
+    /// Whether its last option lacks the value that git asks for: git refuses it as typed, and would take a word put behind
+    /// it for the value.
+    pub lacks_value: bool,
 }
 
 impl PushWords {
@@ -125,6 +128,7 @@ impl PushWords {
                 all_named = true;
             } else if text == "--repo" {
                 repo = words.next();
+                push.lacks_value |= repo.is_none();
             } else if text == "--no-repo" {
                 repo = None;
             } else if let Some(given) = text.strip_prefix("--repo=") {
@@ -133,6 +137,7 @@ impl PushWords {
                 for option in PushWords::apart(word) {
                     let valued = VALUED.iter().any(|valued| option == *valued);
                     let value = valued.then(|| words.next()).flatten();
+                    push.lacks_value |= valued && value.is_none();
                     push.option(option, value);
                 }
             }

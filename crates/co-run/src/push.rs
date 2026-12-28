@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    fmt,
     time::{
         Duration,
         Instant,
@@ -56,6 +57,24 @@ impl Target {
     fn meets(&self, other: &Target) -> bool {
         self.remote == other.remote && !self.refs.is_disjoint(&other.refs)
     }
+
+    /// What it sets and `other` does not; none where `other` sets it all.
+    pub fn beyond(&self, other: &Target) -> Option<Target> {
+        let refs: BTreeSet<String> = self.refs.difference(&other.refs).cloned().collect();
+        let remote = self.remote.clone();
+        (!refs.is_empty()).then_some(Target { remote, refs })
+    }
+}
+
+/// Its refs, a branch by its name alone.
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (place, name) in self.refs.iter().enumerate() {
+            f.write_str(if place == 0 { "" } else { ", " })?;
+            f.write_str(name.strip_prefix("refs/heads/").unwrap_or(name))?;
+        }
+        Ok(())
+    }
 }
 
 /// What lets a commit go to its remote.
@@ -64,6 +83,8 @@ impl Target {
 pub enum Cleared {
     /// Each check passed.
     Passed,
+    /// None of the checks had anything to run on it.
+    Nothing,
     /// Nothing checked it, for this reason.
     Unchecked(String),
 }
@@ -110,8 +131,10 @@ impl Runs {
         commit: &Sha,
         since: At,
     ) -> Result<Option<(Entry, Cleared)>, RunsError> {
-        let mut newest = self.newest()?.take_while(|entry| entry.added >= since);
-        Ok(newest.find_map(|entry| {
+        // One that goes on counts whatever clock its commit was made by.
+        let open = self.unsettled()?.into_iter().rev().map(|seen| seen.entry);
+        let newest = self.newest()?.take_while(|entry| entry.added >= since);
+        Ok(open.chain(newest).find_map(|entry| {
             let own = entry.what.repo.as_ref() == Some(repo)
                 && entry.what.commit.as_ref() == Some(commit);
             let cleared = entry.cleared.clone().filter(|_| own)?;
@@ -138,6 +161,10 @@ impl Runs {
         };
         Ok(Some(match cleared {
             Cleared::Unchecked(why) => format!("it was pushed unchecked: {why}\n"),
+            Cleared::Nothing => format!(
+                "no check had anything to run on this commit before its push, in run {}\n",
+                push.id
+            ),
             Cleared::Passed => {
                 let checks = self.checks_of(push.id)?;
                 let checks: Vec<String> = checks
@@ -171,7 +198,23 @@ impl Runs {
 
     /// Takes run `id` out, with each check that it waits for where it is a push. False when something they started goes on.
     pub fn take_out_whole(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
-        let mut gone = self.take_out(id, out, GRACE)?;
+        let gone = self.take_out(id, out, GRACE)?;
+        Ok(self.take_checks_out(id, out)? && gone)
+    }
+
+    /// Takes run `id` out with its checks, as [`Runs::take_out_whole`] does. False where it was over before.
+    pub fn take_out_open(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
+        let was_open = match self.take_out(id, out, GRACE) {
+            Err(RunsError::Over { .. }) => false,
+            taken => taken.map(|_| true)?,
+        };
+        self.take_checks_out(id, out)?;
+        Ok(was_open)
+    }
+
+    /// Takes each check out that run `id` waits for. False when something they started goes on.
+    fn take_checks_out(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
+        let mut gone = true;
         for check in self.checking(id)? {
             gone &= match self.take_out(check.entry.id, out, GRACE) {
                 // It ended meanwhile.

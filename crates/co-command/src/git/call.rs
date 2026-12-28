@@ -11,6 +11,8 @@ use std::{
     },
 };
 
+use thiserror::Error;
+
 /// git's own options that take the next word as their value.
 const VALUED: [&str; 8] = [
     "-C",
@@ -124,6 +126,26 @@ const OWN: [&str; 47] = [
 /// The commands that push without a hook.
 const PUSHERS: [&str; 3] = ["http-push", "send-pack", "subtree"];
 
+/// git's own options that give a setting for one call.
+const SETTINGS: [&str; 2] = ["-c", "--config-env"];
+/// The setting that the shim itself gives a push.
+const HOOKS: &str = "core.hooksPath=";
+
+/// The words of a call that may hold a sign-in, told by their place alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum SignIn {
+    /// A setting of git's for this call alone.
+    #[error(
+        "`-c` gives git a setting for this call alone, which may be a sign-in: write it with `git config` in the clone"
+    )]
+    Setting,
+    /// An address with a sign-in before its host.
+    #[error(
+        "an address in it holds a sign-in: name the remote, or the address without one"
+    )]
+    Address,
+}
+
 /// The words git gets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitCall {
@@ -145,6 +167,16 @@ pub(crate) enum Kind {
     Pusher,
     /// Any other: git's own, an alias, or a mistyped one, which git may correct.
     Other,
+}
+
+/// Whether `word` holds an address with a sign-in: a password, or over HTTP any name, since a token stands there alone.
+fn signs_in(word: &str) -> bool {
+    let Some((before, after)) = word.split_once("://") else {
+        return false;
+    };
+    let host = after.split(['/', '?', '#']).next().unwrap_or_default();
+    host.rsplit_once('@')
+        .is_some_and(|(name, _)| name.contains(':') || before.contains("http"))
 }
 
 impl GitCall {
@@ -221,9 +253,28 @@ impl GitCall {
         &self.rest
     }
 
+    /// What in its words may be a sign-in, which no file and no list may hold.
+    pub fn sign_in(&self) -> Option<SignIn> {
+        let mut own = self.own.iter();
+        while let Some(option) = own.next() {
+            let valued = VALUED.iter().any(|valued| option == *valued);
+            let value = valued.then(|| own.next()).flatten();
+            let gives = SETTINGS.iter().any(|setting| option == *setting)
+                || option.as_encoded_bytes().starts_with(b"--config-env=");
+            let is_hooks = value.is_some_and(|value| {
+                value.as_encoded_bytes().starts_with(HOOKS.as_bytes())
+            });
+            if gives && !is_hooks {
+                return Some(SignIn::Setting);
+            }
+        }
+        let mut words = self.rest.iter().map(|word| word.to_string_lossy());
+        words.any(|word| signs_in(&word)).then_some(SignIn::Address)
+    }
+
     /// The call with `hooks` as the folder of its hooks, behind git's other options, where it wins over each of them.
     pub(crate) fn with_hooks(mut self, hooks: &Path) -> GitCall {
-        let mut setting = OsString::from("core.hooksPath=");
+        let mut setting = OsString::from(HOOKS);
         setting.push(hooks);
         self.own.extend(["-c".into(), setting]);
         self

@@ -248,6 +248,16 @@ const PUSH: [(&str, &[&str]); 2] = [
     ("foundry.toml", &["forge test"]),
 ];
 
+/// The commands of [`PUSH`] for the manifests at the top of `clone`.
+fn asked_by_manifest(clone: &Path) -> impl Iterator<Item = Vec<String>> {
+    let there = |(manifest, _): &&(&str, _)| clone.join(manifest).is_file();
+    let commands = PUSH
+        .iter()
+        .filter(there)
+        .flat_map(|(_, commands)| *commands);
+    commands.map(|command| Program::from((*command).to_owned()).0)
+}
+
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -867,12 +877,22 @@ impl Lanes {
             };
             return steps.iter().map(words).collect();
         }
-        let there = |(manifest, _): &&(&str, _)| clone.join(manifest).is_file();
-        let steps = PUSH.iter().filter(there).flat_map(|(_, steps)| *steps);
-        steps
-            .map(|step| Program::from((*step).to_owned()).0)
+        asked_by_manifest(clone)
             .filter(|command| self.starts(command))
             .map(|command| vec![command])
+            .collect()
+    }
+
+    /// The commands that the manifest of the clone at `clone` asks for before a push and that `programs` does not name.
+    pub fn push_leaves(&self, clone: &Path, repo: Option<&Repo>) -> Vec<String> {
+        if repo
+            .is_some_and(|repo| self.repo.get(repo).is_some_and(|row| row.push.is_some()))
+        {
+            return Vec::new();
+        }
+        asked_by_manifest(clone)
+            .filter(|command| !self.starts(command))
+            .map(|command| command.join(" "))
             .collect()
     }
 

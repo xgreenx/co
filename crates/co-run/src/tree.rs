@@ -188,8 +188,8 @@ impl Files {
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
-    /// When its commit was made; before every moment where it has none.
-    pub fn committed_at(&self) -> Result<At, TreeError> {
+    /// When its commit was made; before every moment where it has none, or where that lies after `now`.
+    pub fn committed_at(&self, now: Timestamp) -> Result<At, TreeError> {
         let Some(commit) = &self.commit else {
             return Ok(Timestamp::MIN.into());
         };
@@ -197,6 +197,7 @@ impl Files {
         let shown = Files::git(&self.clone, None, &shown)?;
         let second = shown.trim().parse().ok();
         let made = second.and_then(|second| Timestamp::from_second(second).ok());
+        let made = made.filter(|made| *made <= now);
         Ok(made.unwrap_or(Timestamp::MIN).into())
     }
 

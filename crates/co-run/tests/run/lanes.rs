@@ -216,6 +216,23 @@ fn a_push_is_checked_as_the_settings_say_or_else_as_its_manifest_asks() {
     assert_eq!(push(None), tests);
 }
 
+/// Breaks: name a check that the queue starts; or name one where the settings say what checks a push.
+#[test]
+fn a_check_that_the_manifest_asks_for_and_the_queue_does_not_start_is_named() {
+    let lanes = lanes();
+    let clone = TempDir::new().expect("a folder");
+    let leaves = |repo: &str| {
+        let repo = repo.parse().expect("a repository");
+        lanes.push_leaves(clone.path(), Some(&repo))
+    };
+    assert_eq!(leaves("ada/other"), [""; 0]);
+    fs::write(clone.path().join("Cargo.toml"), "").expect("a manifest");
+    let clippy = ["cargo clippy --workspace --all-targets"];
+    assert_eq!(leaves("ada/other"), clippy);
+    assert_eq!(lanes.push_leaves(clone.path(), None), clippy);
+    assert_eq!(leaves("ada/engine"), [""; 0]);
+}
+
 #[test]
 fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     let lanes = lanes();

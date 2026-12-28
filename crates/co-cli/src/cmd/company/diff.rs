@@ -13,12 +13,14 @@ use clap::Args;
 use co_callers::Shelf;
 use co_core::{
     ChangeName,
+    Clock as _,
     NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
     Subject,
     SubjectError,
+    SystemClock,
 };
 use co_github::{
     GitHub,
@@ -185,7 +187,7 @@ impl DiffArgs {
             Some(format!("what this change is for did not read: {why}\n"))
         });
         let checked = Files::at(clone.path(), change.head.clone())
-            .and_then(|files| files.committed_at())
+            .and_then(|files| files.committed_at(SystemClock.now()))
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
         let handed = match (handed, checked) {

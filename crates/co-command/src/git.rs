@@ -25,7 +25,10 @@ use co_store::publish::{
     CONFIG_VALUE,
 };
 
-pub use call::GitCall;
+pub use call::{
+    GitCall,
+    SignIn,
+};
 pub use push::{
     Pinned,
     PushWords,

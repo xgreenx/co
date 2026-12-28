@@ -18,6 +18,7 @@ use co_command::git::{
     PublicClones,
     PushWords,
     Sent,
+    SignIn,
 };
 use co_core::{
     Env,
@@ -234,6 +235,37 @@ fn the_last_of_an_option_and_its_no_counts() -> Result<(), Box<dyn Error>> {
     let unchecked = push("-o unchecked=red --no-push-option")?.unchecked;
     assert_eq!(unchecked, None);
     Ok(())
+}
+
+/// Breaks: take the shim's own setting for a sign-in, or let another one pass; read the option of a value; or take the name
+/// that ssh asks for, or an `@` in a path, for a password.
+#[test]
+fn the_words_of_a_call_that_may_be_a_sign_in_are_found_by_their_place() {
+    let found =
+        |line: &str| GitCall::of(line.split_whitespace().map(OsString::from)).sign_in();
+    for line in [
+        "-c http.extraHeader=word push",
+        "-C there -c core.hooksPath=hooks -c a.b=c push origin",
+        "--config-env http.extraHeader=WORD push",
+        "--config-env=http.extraHeader=WORD push",
+    ] {
+        assert_eq!(found(line), Some(SignIn::Setting), "{line}");
+    }
+    for (scheme, name) in [("https", "ada"), ("https", "ada:"), ("ssh", "ada:")] {
+        for before in ["push ", "push --repo="] {
+            let line = format!("{before}{scheme}://{name}@example.com/a/b lights");
+            assert_eq!(found(&line), Some(SignIn::Address), "{line}");
+        }
+    }
+    for line in [
+        "-C -c push origin lights",
+        "-c core.hooksPath=hooks push origin lights",
+        "push ssh://git@example.com/a/b lights",
+        "push https://example.com/a@b/c lights",
+        "push git@example.com:a/b lights",
+    ] {
+        assert_eq!(found(line), None, "{line}");
+    }
 }
 
 /// Breaks: read `-fu` as one option; take the value of an option for the remote; hand git the reason; or send the refspecs of

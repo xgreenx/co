@@ -118,6 +118,9 @@ impl Pushing<'_, '_> {
         let Some(words) = PushWords::of(&call) else {
             return Ok(Next::Goes(call));
         };
+        if words.lacks_value {
+            return Ok(Next::Goes(call));
+        }
         let call = words.for_git(call);
         let folder = call.folder(self.cwd);
         let (Some(clone), Some(lanes)) =
@@ -126,7 +129,16 @@ impl Pushing<'_, '_> {
             return Ok(Next::Goes(call));
         };
         let steps = lanes.push(clone.checkout(), clone.origin().as_ref());
-        if steps.is_empty() || words.is_dry() || words.deletes() {
+        if words.is_dry() || words.deletes() {
+            return Ok(Next::Goes(call));
+        }
+        for left in lanes.push_leaves(clone.checkout(), clone.origin().as_ref()) {
+            self.says(&format!(
+                "co: `{left}` checks no push here: `programs` of `build/lanes.toml` does not name it. `push` in the \
+                 repository's row says what does.\n"
+            ));
+        }
+        if steps.is_empty() {
             return Ok(Next::Goes(call));
         }
         let (remote, sent) = match self.git.would(&call, &words, self.cwd)? {
@@ -179,7 +191,7 @@ impl Pushing<'_, '_> {
             }
             let under_way = queue.runs.pushing(&checking.target)?;
             queue.unchecked(&checking, &call, why)?;
-            queue.replaced(&under_way, commit)?;
+            self.unsent(&queue.replaced(&under_way, &checking)?);
             self.unchecked(why);
             return Ok(Next::Goes(call));
         }
@@ -217,12 +229,12 @@ impl Pushing<'_, '_> {
         };
         let refs = self.pinned(&call, &remote, &sent)?;
         let push = words.of_refs(&call, &remote, &refs);
+        let sends = queue.sends(&checking, &push)?;
         if words.sets_upstream() {
             self.git.follow(&call, &remote, &sent)?;
         }
         // Nothing refuses it from here on, so the one under way goes only for one that starts.
-        let sends = queue.sends(&checking, &push)?;
-        queue.replaced(&under_way, commit)?;
+        self.unsent(&queue.replaced(&under_way, &checking)?);
         let id = queue.start(sends)?;
         self.says(&format!(
             "co: not pushed yet: run {id} checks {}. A message tells you when it is pushed, or what failed. Go on, and keep \
@@ -267,6 +279,15 @@ impl Pushing<'_, '_> {
         Ok(pinned.collect())
     }
 
+    /// Tells what each push of `replaced` would have sent beside the refs of the new one.
+    fn unsent(&self, replaced: &[(u64, Target)]) {
+        for (id, unsent) in replaced {
+            self.says(&format!(
+                "co: this push takes the place of run {id}, so nothing sends {unsent} any more. Push it again.\n"
+            ));
+        }
+    }
+
     fn unchecked(&self, why: &str) {
         self.says(&format!("co: this push is not checked: {why}\n"));
     }
@@ -293,7 +314,9 @@ impl Queue<'_, '_> {
         if !is_check || !files.is_committed()? {
             return Ok(None);
         }
-        let cleared = self.runs.cleared(repo, commit, files.committed_at()?)?;
+        let cleared =
+            self.runs
+                .cleared(repo, commit, files.committed_at(SystemClock.now())?)?;
         let Some((push, Cleared::Passed)) = cleared else {
             return Ok(None);
         };
@@ -337,10 +360,10 @@ impl Queue<'_, '_> {
 
     /// Whether the commit went through its checks, or the run that calls this for its push let it go without them.
     fn is_cleared(&self, checking: &Checking<'_>) -> Result<bool, Refusal> {
-        let since = checking.files.committed_at()?;
+        let since = checking.files.committed_at(SystemClock.now())?;
         let cleared = self.runs.cleared(checking.repo, checking.commit, since)?;
         Ok(match cleared {
-            Some((_, Cleared::Passed)) => true,
+            Some((_, Cleared::Passed | Cleared::Nothing)) => true,
             Some((entry, Cleared::Unchecked(_))) => entry.ended.is_none(),
             None => false,
         })
@@ -369,8 +392,14 @@ impl Queue<'_, '_> {
         })
     }
 
-    /// The run that has the commit of `checking` checked and then makes `push`.
+    /// The run that has the commit of `checking` checked and then makes `push`, whose words its file and the lists hold.
     fn sends(&self, checking: &Checking<'_>, push: &GitCall) -> Result<What, Refusal> {
+        if let Some(sign_in) = push.sign_in() {
+            return Err(Refusal::new(format!(
+                "nothing was sent: the queue writes the words of a push down, and {sign_in}. A sign-in belongs into git's \
+                 credential helper"
+            )));
+        }
         let words = push.words().map(|word| {
             word.to_str().map(str::to_owned).ok_or_else(|| {
                 Refusal::new(format!(
@@ -408,21 +437,36 @@ impl Queue<'_, '_> {
         Ok(())
     }
 
-    /// Takes the push `old` out with its checks: `commit` takes its place.
-    fn replaced(&self, under_way: &[Seen], commit: &Sha) -> Result<(), Refusal> {
+    /// Takes each push of `under_way` out with its checks: the one of `checking` takes its place. Those that would have
+    /// sent another ref too, with what nothing sends now.
+    fn replaced(
+        &self,
+        under_way: &[Seen],
+        checking: &Checking<'_>,
+    ) -> Result<Vec<(u64, Target)>, Refusal> {
+        let mut replaced = Vec::new();
         if under_way.is_empty() {
-            return Ok(());
+            return Ok(replaced);
         }
         let store = self.company.reader()?;
-        let out = Out {
+        let mut out = Out {
             by: self.company.caller(store)?,
-            why: format!("{} is pushed in its place", commit.short_sha()),
+            why: String::new(),
             at: SystemClock.now().into(),
         };
         for old in under_way {
-            self.runs.take_out_whole(old.entry.id, &out)?;
+            let id = old.entry.id;
+            let target = old.entry.target();
+            let unsent = target.and_then(|target| target.beyond(&checking.target));
+            out.why = format!("{} is pushed in its place", checking.commit.short_sha());
+            if let Some(unsent) = &unsent {
+                let _ = write!(out.why, ", and nothing sends {unsent} any more");
+            }
+            if self.runs.take_out_open(id, &out)? {
+                replaced.extend(unsent.map(|unsent| (id, unsent)));
+            }
         }
-        Ok(())
+        Ok(replaced)
     }
 
     /// Does the push of `entry`, whose place this process has: its checks, then the push.
@@ -490,11 +534,7 @@ enum Checks {
 impl fmt::Display for PushRun<'_, '_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let commit = self.what.commit.as_ref().map_or("", |sha| sha.short_sha());
-        let refs = self.to.refs.iter();
-        let refs: Vec<&str> = refs
-            .map(|name| name.strip_prefix("refs/heads/").unwrap_or(name))
-            .collect();
-        write!(f, "{commit} to {}", refs.join(", "))?;
+        write!(f, "{commit} to {}", self.to)?;
         match &self.what.repo {
             Some(repo) => write!(f, " of {repo}"),
             None => Ok(()),
@@ -514,6 +554,7 @@ impl PushRun<'_, '_, '_> {
             files,
             heads: HeadAsk::default(),
         };
+        let mut cleared = Cleared::Nothing;
         for step in steps {
             let (mut runs, mut failed) = (Vec::new(), String::new());
             for command in step {
@@ -527,7 +568,11 @@ impl PushRun<'_, '_, '_> {
                     )
                 };
                 match check.add(self.queue, self.lanes, &ground) {
-                    Ok((_, Added::Queued(run, _))) => runs.push(run),
+                    Ok((_, Added::Queued(run, _))) => {
+                        cleared = Cleared::Passed;
+                        runs.push(run);
+                    }
+                    // GitHub's jobs answer no check of a push.
                     Ok((_, Added::Nothing(_) | Added::Answered(_))) => {}
                     Err(why) => {
                         let _ = writeln!(failed, "- `{words}` did not start: {why}");
@@ -549,7 +594,7 @@ impl PushRun<'_, '_, '_> {
                 return Ok(Checks::Failed(failed));
             }
         }
-        Ok(Checks::Cleared(Cleared::Passed))
+        Ok(Checks::Cleared(cleared))
     }
 
     /// `runs` once each is over; none where the other machine takes none of them for [`SILENT`], and they are out then.
@@ -579,7 +624,7 @@ impl PushRun<'_, '_, '_> {
                     at: SystemClock.now().into(),
                 };
                 for seen in seen.iter().filter(|seen| seen.state.open()) {
-                    queue.take_out_whole(seen.entry.id, &out)?;
+                    queue.take_out_open(seen.entry.id, &out)?;
                 }
                 return Ok(None);
             }
@@ -619,12 +664,17 @@ impl PushRun<'_, '_, '_> {
     }
 
     fn pushed(&self, cleared: &Cleared) -> String {
-        let how = match cleared {
+        let mut how = match cleared {
             Cleared::Passed => "each check passed".to_owned(),
+            Cleared::Nothing => "no check had anything to run on it".to_owned(),
             Cleared::Unchecked(why) => {
                 format!("unchecked, since {why}: the checks on GitHub tell what fails")
             }
         };
+        let (clone, repo) = (&self.what.clone, self.what.repo.as_ref());
+        for left in self.lanes.push_leaves(clone, repo) {
+            let _ = write!(how, "; `{left}` did not run, since `programs` lacks it");
+        }
         format!(
             "**Pushed: {self}**, {how}. Next, for a branch without a pull request: `gh pr create`, then `co pr link`."
         )
