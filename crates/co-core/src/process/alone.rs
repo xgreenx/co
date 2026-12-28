@@ -5,6 +5,8 @@ use std::{
     process::{
         Child,
         Command,
+        Output,
+        Stdio,
     },
     sync::Mutex,
 };
@@ -19,6 +21,9 @@ static STARTS: Mutex<()> = Mutex::new(());
 pub trait StartsAlone {
     /// Starts it as `spawn` does. Whoever starts one past this may hand it a pipe of another, or its own to another.
     fn start_alone(&mut self) -> io::Result<Child>;
+
+    /// Starts it so without an input, and waits for its end and all it says.
+    fn output_alone(&mut self) -> io::Result<Output>;
 }
 
 impl StartsAlone for Command {
@@ -27,5 +32,13 @@ impl StartsAlone for Command {
         let started = self.spawn();
         drop(alone);
         started
+    }
+
+    fn output_alone(&mut self) -> io::Result<Output> {
+        self.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .start_alone()?
+            .wait_with_output()
     }
 }

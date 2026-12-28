@@ -18,11 +18,7 @@ use std::{
         unix::process::ExitStatusExt,
     },
     path::Path,
-    process::{
-        Child,
-        Command as Spawn,
-        Stdio,
-    },
+    process::Command as Spawn,
     sync::mpsc,
     thread,
     time::{
@@ -180,11 +176,7 @@ const OPEN: [&str; 2] = ["/bin/ls", "/dev/fd"];
 fn a_program_that_is_started_by_itself_holds_nothing_of_a_command() {
     let open = || {
         let mut list = Spawn::new(OPEN[0]);
-        let list = list
-            .arg(OPEN[1])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-        let done = list.start_alone().and_then(Child::wait_with_output);
+        let done = list.arg(OPEN[1]).output_alone();
         String::from_utf8(done.expect("it lists them").stdout).expect("numbers")
     };
     let alone = open();

@@ -28,6 +28,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refuses,
+    StartsAlone as _,
     daemon::Route,
 };
 use serde::{
@@ -241,7 +242,7 @@ impl KeptPrograms {
             .env_clear()
             .envs(Env::current().without_toolchain().0)
             .env("RUSTUP_AUTO_INSTALL", "0")
-            .output()
+            .output_alone()
             .doing("start", rustup)?;
         if !said.status.success() {
             let why = String::from_utf8_lossy(&said.stderr).trim().to_owned();
@@ -444,7 +445,7 @@ impl SessionsCargo {
                 .args(CLONE)
                 .args(&parts)
                 .arg(&registry)
-                .output()
+                .output_alone()
                 .doing("start", Path::new("cp"))?;
             if !cloned.status.success() {
                 fs::remove_dir_all(&fresh).doing("remove", &fresh)?;

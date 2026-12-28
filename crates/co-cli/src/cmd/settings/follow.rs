@@ -6,11 +6,7 @@ use std::{
     io,
     os::unix::process::CommandExt as _,
     path::PathBuf,
-    process::{
-        Child,
-        Command as Process,
-        Stdio,
-    },
+    process::Command as Process,
     sync::Arc,
 };
 
@@ -162,13 +158,9 @@ impl<C> MainCheckout<C> {
             .current_dir(&self.folder)
             .env_clear()
             .envs(&env.0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             // The hook leaves an update behind that may start the daemon anew: in a group of its own it outlives that.
             .process_group(0)
-            .start_alone()
-            .and_then(Child::wait_with_output)
+            .output_alone()
             .map_err(|e| Refusal::new(format!("git merge: {e}")))?;
         if moved.status.success() {
             tracing::info!(%main, "the main checkout follows main");
