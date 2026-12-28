@@ -83,6 +83,8 @@ struct Change<'c> {
 /// What a change does.
 #[derive(Default)]
 struct Found {
+    /// Why every test runs, where the change as a whole says so.
+    all: Option<String>,
     /// The pieces that it changes or takes away.
     changed: BTreeSet<u32>,
     /// The tests that it takes away.
@@ -579,7 +581,9 @@ impl<'c> Change<'c> {
                 self.links.pieces.iter().any(|piece| piece.last() == last)
             };
             if turned && was.iter().any(|one| one.public && !is_ours(one)) {
-                self.whole(file, &format!("`{name}` in `{file}` comes from elsewhere"));
+                // Who uses it reaches a piece of others, and none of this package.
+                let why = format!("`{name}` in `{file}` comes from elsewhere");
+                self.found.all.get_or_insert(why);
             }
         }
     }
@@ -641,6 +645,9 @@ impl Segments for str {
 
 impl Found {
     fn picked(self, links: &Links, record: Option<&Record>) -> Picked {
+        if let Some(why) = self.all {
+            return Picked::All(why);
+        }
         let [used, used_by_tests] = links.used_packages();
         let using = |of: &BTreeMap<&str, BTreeSet<&str>>, package: &str| -> Vec<String> {
             let using = of.iter().filter(|(_, used)| used.contains(package));
