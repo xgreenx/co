@@ -804,7 +804,7 @@ impl VerdictArgs {
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!(
-                    "left open by {}\n",
+                    "called no fault by {}\n",
                     word.said(&task, task.judge(change), change, *found)
                 ))?;
             }
