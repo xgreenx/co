@@ -18,6 +18,7 @@ use co_github::{
     Carry,
     Ci,
     Gh,
+    GitHub as _,
     Hooks,
     KeptCarry,
     Known,
@@ -27,8 +28,14 @@ use co_messages::messages::room::{
     Room,
 };
 use co_watch::{
-    event::GitHubEvent,
-    headchecks::HeadChecks,
+    event::{
+        GitHubEvent,
+        PrChange,
+    },
+    headchecks::{
+        HeadChecks,
+        LiveChecks,
+    },
     hook::{
         Kind,
         Misses,
@@ -321,6 +328,68 @@ fn checks_are_read_every_five_minutes_once_an_event_was_missed() {
     assert_eq!([7, 13].map(|at| asked.reads_at(at)), [2, 3]);
     asked.hears(Kind::CheckSuite, false);
     assert_eq!([14, 20].map(|at| asked.reads_at(at)), [4, 4]);
+}
+
+/// A request that ends, or is a draft no more, at the head that is kept has nothing read again, and is known as no draft. Its
+/// push, another title or base, and an end at another head have it read.
+/// Breaks: read it again at its end or its ready mark; believe one whose head changed while it was closed; keep a request
+/// as a draft that is none; or let an edit pass.
+#[test]
+fn a_request_that_ends_or_is_ready_has_no_checks_read_again() {
+    let runs = runs_that_ended().replace(r#""isDraft": false"#, r#""isDraft": true"#);
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    let other = "f".repeat(40);
+    for (change, head, reads, draft) in [
+        (PrChange::Ready, HEAD, 1, false),
+        (PrChange::State, HEAD, 1, true),
+        (PrChange::Aside, HEAD, 1, true),
+        (PrChange::Edited, HEAD, 2, true),
+        (PrChange::Pushed, HEAD, 2, true),
+        (PrChange::State, &other, 2, true),
+        (PrChange::Ready, &other, 2, true),
+    ] {
+        let asked = Asked::of(&[runs.as_str(); 2].map(Answer::ok));
+        assert_eq!(asked.reads_at(0), 1);
+        asked.checks.hear(&GitHubEvent {
+            change: Some(change),
+            ..GitHubEvent::merged(&pr, &head.parse().expect("a sha"))
+        });
+        assert_eq!(asked.reads_at(1), reads, "{change:?} at {head}");
+        let (_, ci, _) = &asked.checks.told(Timestamp::UNIX_EPOCH)[0];
+        assert_eq!(ci.draft, draft, "{change:?} at {head}");
+    }
+}
+
+/// Every client of GitHub that a program opens has the checks of a head read once for all of them, and again once an event
+/// moved them. One of a repository whose events do not come here reads it at each ask.
+/// Breaks: ask GitHub in each client all the same; or let an answer stand there that no event would move.
+#[test]
+fn every_client_of_a_program_shares_one_read_of_a_heads_checks() {
+    let runs = runs_that_ended();
+    let pr: PullRequestRef = PR.parse().expect("a PR link");
+    for (heard, reads) in [(true, [2, 3, 4]), (false, [2, 4, 6])] {
+        let asked = Asked::of(&[runs.as_str(); 6].map(Answer::ok));
+        let live = LiveChecks::default();
+        let clients =
+            [(); 2].map(|()| asked.script.gh().checked_by(Arc::new(live.clone())));
+        let both = || {
+            for client in &clients {
+                let read = client.checks(slice::from_ref(&pr));
+                assert!(read.and_then(Answers::whole).expect("the checks")[&pr].ended());
+            }
+            asked.reads()
+        };
+        let before = both();
+        live.follow(Arc::clone(&asked.checks));
+        if heard {
+            asked.hears(Kind::CheckSuite, false);
+        }
+        let kept = both();
+        if heard {
+            asked.hears(Kind::CheckSuite, false);
+        }
+        assert_eq!([before, kept, both()], reads, "its events come: {heard}");
+    }
 }
 
 /// Break: fail the read for all, or leave the request that was not read out as one that GitHub does not show.

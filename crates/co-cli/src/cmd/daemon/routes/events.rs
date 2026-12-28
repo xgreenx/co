@@ -210,7 +210,7 @@ impl Common<'_> {
             publish_logs: Logs::of(home, id),
             told: Arc::default(),
         };
-        // The carry first: those after it read a PR's base as they hear of it.
+        // The carry first, then the PRs, which move the checks that are kept: those after them read both as they hear of it.
         let mut hears: Vec<Arc<dyn Hears>> = vec![
             self.carry.clone(),
             prs.clone(),

@@ -160,6 +160,7 @@ pub use github::{
         COMPARE_FILES,
         Gh,
         PR_FILES,
+        TellsChecks,
     },
     login::Login,
     login_file::LoginFile,

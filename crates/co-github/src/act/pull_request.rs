@@ -478,7 +478,7 @@ impl OnGitHub for OnPull<'_> {
             return Ok(None);
         }
         let read = github
-            .checks(slice::from_ref(self.pr))?
+            .checks_now(slice::from_ref(self.pr))?
             .whole()?
             .remove(self.pr);
         let Some(ci) = read else {

@@ -21,6 +21,7 @@ use std::{
     },
     path::PathBuf,
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 
@@ -48,15 +49,20 @@ use co_github::{
     Act,
     ActError,
     Acting,
+    Answers,
     AppSignIn,
     AskAgain,
     Before,
+    Ci,
     Doers,
     Gh,
+    GitHub as _,
+    GitHubError,
     HeldBack,
     MergeMethod,
     Programs,
     Seen,
+    TellsChecks,
     WaitsOn,
 };
 use jiff::Timestamp;
@@ -244,6 +250,15 @@ fn checks(head: &str, state: Option<&str>, required: &[&str]) -> Answer {
     ))
 }
 
+/// Keeps that the checks passed.
+struct KeptPassed(ScriptedGh);
+
+impl TellsChecks for KeptPassed {
+    fn checks(&self, prs: &[PullRequestRef]) -> Option<Result<Answers<Ci>, GitHubError>> {
+        Some(self.0.gh().checks(prs))
+    }
+}
+
 /// [`checks`] where the one that the base branch requires passed.
 fn passed() -> Answer {
     checks(HEAD, Some("SUCCESS"), &["ci"])
@@ -394,7 +409,7 @@ fn a_squash_whose_text_cant_be_read_isnt_sent() {
 
 /// GitHub calls each of these mergeable, as it does for an account that the rule doesn't bind. Breaks, each in turn: ask
 /// GitHub's word alone, and it merges past the check; hold the owner's press to it too; or refuse where nothing is
-/// required.
+/// required; or believe what is kept of the checks, which GitHub may have moved since.
 #[test]
 fn a_merge_that_nobody_pressed_needs_each_required_check() {
     let (act, owner) = (merge(), doer("owner"));
@@ -424,7 +439,8 @@ fn a_merge_that_nobody_pressed_needs_each_required_check() {
     ] {
         let merged = pull(HEAD, "main", Some(OWNER_LOGIN));
         let script = ScriptedGh::new(&[open(), answer, open(), Answer::ok("{}"), merged]);
-        let company = Company::new(script.gh());
+        let kept = Arc::new(KeptPassed(ScriptedGh::new(&[passed()])));
+        let company = Company::new(script.gh().checked_by(kept));
         let seen = company.doers().start(&act, &owner, &before(OWNER_LOGIN));
         assert_eq!(matches!(seen, Seen::Done { .. }), goes, "{why}: {seen:?}");
         assert_eq!(script.writes(), usize::from(goes), "{why}");
