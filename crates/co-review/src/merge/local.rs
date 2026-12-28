@@ -304,34 +304,7 @@ impl Company<'_> {
             }
         }
         let paths: Vec<&str> = stand.files.iter().map(String::as_str).collect();
-        if let Some(why) = self.unreviewed(task, opened, &stand.files, role)? {
-            let unread = match stand.held {
-                true => format!(" {} holds it already, unread.", place.main),
-                false => String::new(),
-            };
-            return Err(stays(format!("{why}{unread}")).into());
-        }
-        let said = task
-            .turns(&mut NoCarry)
-            .said(name, Some(&opened.head), listing.iter())
-            .map_err(Refusal::of)?;
-        let changed: Vec<Changed<'_>> = paths
-            .iter()
-            .map(|path| Changed {
-                path,
-                previous: None,
-                lines: None,
-            })
-            .collect();
         let table = &approvals.merge;
-        let ruling =
-            table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
-        if let Ruling::Owner(why) = said.over(ruling) {
-            return Err(stays(format!(
-                "{OWNER} decides on it (build/approvals.toml): {why}."
-            ))
-            .into());
-        }
         let tree = clone.tree(opened.head.as_str()).map_err(Refusal::from)?;
         // The files hold those of the commit that the change began at.
         let since = clone
@@ -388,6 +361,33 @@ impl Company<'_> {
         if let Some(stop) = self.stop_of_lints(name, &opened.head)? {
             return Err(Refusal::new(stop.why).into());
         }
+        if let Some(why) = self.unreviewed(task, opened, &stand.files, role)? {
+            let unread = match stand.held {
+                true => format!(" {} holds it already, unread.", place.main),
+                false => String::new(),
+            };
+            return Err(stays(format!("{why}{unread}")).into());
+        }
+        let said = task
+            .turns(&mut NoCarry)
+            .said(name, Some(&opened.head), listing.iter())
+            .map_err(Refusal::of)?;
+        let changed: Vec<Changed<'_>> = paths
+            .iter()
+            .map(|path| Changed {
+                path,
+                previous: None,
+                lines: None,
+            })
+            .collect();
+        let ruling =
+            table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));
+        if let Ruling::Owner(why) = said.over(ruling) {
+            return Err(stays(format!(
+                "{OWNER} decides on it (build/approvals.toml): {why}."
+            ))
+            .into());
+        }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         let ahead = tip.filter(|tip| tip != opened.head.as_str());
         Ok(Cleared {
@@ -421,9 +421,10 @@ impl Company<'_> {
     ) -> Result<Option<String>, CompanyError> {
         let (name, head) = (&ChangeName::from(opened.change), &opened.head);
         let at = head.short_sha();
+        let yes = self.asks_a_yes(name, head)?;
         let needs = |groups: &[Group]| {
             format!(
-                "it needs the approve of {} at {at}.",
+                "it needs the approve of {} at {at}.{yes}",
                 Turn::positions(groups)
             )
         };

@@ -496,6 +496,7 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     };
     desk.write_as("manager", assigned)?;
     desk.hire("rel", "release-operator", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let url = format!("https://github.com/{RELEASED}/pull/82");
     let files = ["deploy/api.yaml", "Cargo.lock"];
     let release = Pr::on(&url, "release", &files)?;
@@ -522,6 +523,7 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
 fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("architect", "architect", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let refusal = desk
         .co("architect")
         .link(
@@ -564,6 +566,7 @@ fn the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path() -> 
 fn a_second_staffed_holder_of_the_position_lets_the_link_through() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("developer", "developer", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let link = Pr::on(OTHER, "feature", &["docs/flow.md"])?;
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     assert!(
@@ -637,6 +640,7 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
 -> Outcome {
     let desk = Desk::open()?;
     desk.hire("architect", "architect", "claude")?;
+    desk.hire("team-lead", "team-lead", "claude")?;
     let link = Pr::on(OTHER, "feature", &["src/usage.rs"])?;
     desk.co("architect").link(&desk.task, &link)?;
     let other = Pr::of(OTHER)?;

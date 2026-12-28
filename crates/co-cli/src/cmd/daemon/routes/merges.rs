@@ -26,6 +26,7 @@ use super::Handlers;
 use crate::cmd::daemon::{
     common::Common,
     localmerge::LocalMerges,
+    owners_yes::OwnersYeses,
 };
 
 impl Common<'_> {
@@ -48,6 +49,14 @@ impl Common<'_> {
         };
         vec![
             Arc::new(Served::<LocalMergeRoute, _>::of(local, identify.clone())),
+            Arc::new(OwnersYeses {
+                looks: self.daemon.looks(
+                    &self.room,
+                    &self.github,
+                    Arc::clone(&self.staff) as _,
+                ),
+                callers: self.callers.clone(),
+            }),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(
                 sending.clone(),
                 identify.clone(),

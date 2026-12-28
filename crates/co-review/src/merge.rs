@@ -1234,11 +1234,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             // Read again at the merge, where the store's reviews are not at hand.
             let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
             let lacks = state.approved.lacks_beside(pin);
-            stops.extend(
-                lacks.map(|lacks| {
-                    Stop::new(StopKind::Review, format!("{pr} has {lacks}."))
-                }),
-            );
+            if let Some(lacks) = lacks {
+                let yes = self.asks_a_yes(&pr.clone().into(), sha)?;
+                let why = format!("{pr} has {lacks}.{yes}");
+                stops.push(Stop::new(StopKind::Review, why));
+            }
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));

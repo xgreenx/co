@@ -64,6 +64,7 @@ pub mod cmd {
     pub mod usage;
     pub mod watch;
     pub mod word;
+    pub mod yes;
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
@@ -178,6 +179,7 @@ use cmd::{
     usage::UsageArgs,
     watch::WatchArgs,
     word::WordCommand,
+    yes::YesArgs,
 };
 use co_core::{
     Build,
@@ -735,6 +737,9 @@ pub enum Area {
     /// member; the same name can be started again once it ended.
     #[command(name = "start")]
     Member(StartArgs),
+    /// Approve a change where one member is the whole staff, as you, the owner: in a terminal of your own, for the one
+    /// commit you name. With several members they review each other's changes.
+    Yes(YesArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
     /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
     /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
@@ -851,6 +856,7 @@ impl Command for Area {
             Area::Names(args) => args.queue(),
             Area::Timeout(args) => args.queue(),
             Area::Member(args) => args.queue(),
+            Area::Yes(args) => args.queue(),
             Area::Claude(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
@@ -919,6 +925,7 @@ impl Command for Area {
             Area::Names(args) => checked.hand(ctx, args),
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Member(args) => checked.hand(ctx, args),
+            Area::Yes(args) => checked.hand(ctx, args),
             Area::Claude(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),

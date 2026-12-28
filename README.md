@@ -176,9 +176,11 @@ A company is a folder below your home: a git repository of its own, with its set
 bin/co start developer -- /bin/zsh
 bin/co start reviewer -- /bin/zsh
 ```
-Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-2` gives another. What the program runs of `co`, it runs as that member: `bin/co staff card` prints its role, `bin/co msg wait` and `bin/co msg inbox` its messages. The daemon knows it by its process. A member starts no other member. Without `[lock]` in `shell.toml` that holds among members you trust: a program that leaves its session behind looks like one that you started. A Claude Code session becomes a member by [its hooks](#claude-codes-hooks) instead.
+Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-2` gives another. What the program runs of `co`, it runs as that member: `bin/co staff card` prints its role, `bin/co msg wait` and `bin/co msg inbox` its messages. The daemon knows it by its process. A member starts no other member, and gives no `co yes`. Without `[lock]` in `shell.toml` that holds among members you trust: a program that leaves its session behind looks like one that you started. A Claude Code session becomes a member by [its hooks](#claude-codes-hooks) instead.
 
 A change goes the same way in the company and in each project. The developer takes the first task's row with `co take T-0001 First`. Then `co change open T-0001 --body-file <what it changes and why>` on the change's branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
+
+<a id="one-member"></a>**One member works alone** where you start no other. Then you approve its change yourself: once the tests passed, `co change merge C-0001` names the command, which you type in a terminal of your own, `bin/co yes C-0001 --sha <commit>`. It stands for every review of that commit. The next commit needs its own yes, or the review of a second member, once you started one.
 
 **A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`.
 
@@ -399,7 +401,7 @@ A persona is a few sentences on which angle a member takes first. `bin/co staff 
 
 Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
 
-**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
+**A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer where others work beside it. With one member in all, [you say yes](#one-member) in place of the review. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
 ```sh
 bin/co staff hire <its session id> reviewer --name rev-1
 ```

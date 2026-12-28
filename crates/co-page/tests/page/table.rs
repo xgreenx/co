@@ -582,8 +582,8 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
 }
 
 /// Breaks: leave a review with its first reader; tell a verdict that the store has only once the reviewers' caller looked;
-/// show the author's own, or the standing one as an earlier one; call a reader that the page can't name nobody; or call a
-/// review free that nobody told of.
+/// show the author's own, or the standing one as an earlier one; call a reader that the page can't name nobody; call a
+/// review free that nobody told of; or leave the owner's approve out.
 #[test]
 fn a_request_shows_who_reads_it_and_what_was_answered_before() {
     let desk = Desk::open(BEGAN);
@@ -663,4 +663,21 @@ fn a_request_shows_who_reads_it_and_what_was_answered_before() {
         };
         assert_eq!(desk.reviews(&pr, called), Some(vec![shown]), "{told:?}");
     }
+
+    let yes = Verdict {
+        role: "owner".into(),
+        ..verdict(&pr)
+    };
+    page.log("T-0001", 30, "owner", yes.into());
+    let called = NeededReview {
+        group: vec!["developer".to_owned()],
+        stands: ReviewStands::NobodyCan,
+    };
+    let called = Called([(pr.parse().expect("a request"), vec![called])].into());
+    let shown = desk.reviews(&pr, called).expect("a review");
+    assert_eq!(
+        shown[0].before.len(),
+        2,
+        "the owner's stands beside dev-2's"
+    );
 }
