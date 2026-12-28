@@ -3,7 +3,6 @@
 //! package goes aside first, under the same lock, and cargo unpacks it anew.
 
 use std::{
-    ffi::OsStr,
     fs,
     io,
     path::{
@@ -30,10 +29,9 @@ const WHOLE: &str = ".cargo-ok";
 pub struct PackageCache(PathBuf);
 
 impl PackageCache {
-    /// The home that `CARGO_HOME` names, else `.cargo` in `home`.
-    pub fn of(cargo_home: Option<&OsStr>, home: &Path) -> PackageCache {
-        let named = cargo_home.filter(|named| !named.is_empty());
-        PackageCache(named.map_or_else(|| home.join(".cargo"), PathBuf::from))
+    /// The cargo home at `home`.
+    pub fn at(home: &Path) -> PackageCache {
+        PackageCache(home.to_owned())
     }
 
     /// Moves aside each package below the sources that has no `.cargo-ok`, while it holds cargo's lock on its cache, so

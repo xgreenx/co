@@ -1989,6 +1989,43 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
     assert_eq!(Path::new(got.trim_end()), own);
 }
 
+/// A package that cargo left half unpacked in the sessions' CARGO_HOME goes aside before the copy starts, and a whole one
+/// stays. Breaks: start the copy first, or look into the CARGO_HOME of the session that called.
+#[test]
+fn a_half_unpacked_package_of_the_sessions_cargo_home_goes_aside_before_cargo_starts() {
+    let case = Case::new();
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+    let sources = own.join("registry/src/index.crates.io-0123456789abcdef");
+    for (package, file) in [("whole-1.0.0", ".cargo-ok"), ("half-1.2.2", ".env")] {
+        fs::create_dir_all(sources.join(package)).expect("a package");
+        fs::write(sources.join(package).join(file), "").expect("its file");
+    }
+    let ran = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "tree"])
+        .env("CARGO_HOME", case.path(".cargo"))
+        .output()
+        .expect("co runs");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(case.journal(), "cargo tree\n");
+    assert!(sources.join("whole-1.0.0/.cargo-ok").exists());
+    assert!(!sources.join("half-1.2.2").exists());
+    let aside = own.join("registry/aside/index.crates.io-0123456789abcdef");
+    let moved: Vec<_> = fs::read_dir(&aside)
+        .expect("the packages aside")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    assert!(
+        matches!(moved.as_slice(), [one] if one.join(".env").exists()),
+        "{moved:?}"
+    );
+}
+
 /// A stand-in's command that is neither light nor the queue's is refused, as `co cargo` refuses it, and the refusal
 /// names the way on. Breaks: start a stand-in's `cargo install` or `cargo package` at once, or refuse them without a way.
 #[test]

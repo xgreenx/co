@@ -3,7 +3,6 @@
 use std::{
     error::Error,
     fs,
-    path::Path,
 };
 
 use co_command::lock::packages::PackageCache;
@@ -32,7 +31,7 @@ fn home() -> Result<TempDir, Box<dyn Error>> {
 #[test]
 fn a_half_unpacked_package_goes_aside_and_a_whole_one_stays() -> Outcome {
     let home = home()?;
-    let cache = PackageCache::of(Some(home.path().as_os_str()), Path::new("/nowhere"));
+    let cache = PackageCache::at(home.path());
 
     let moved = cache.aside()?;
 
@@ -57,7 +56,7 @@ fn a_half_unpacked_package_goes_aside_and_a_whole_one_stays() -> Outcome {
 #[test]
 fn a_package_that_another_cargo_unpacks_stays() -> Outcome {
     let home = home()?;
-    let cache = PackageCache::of(Some(home.path().as_os_str()), Path::new("/nowhere"));
+    let cache = PackageCache::at(home.path());
     let _unpacking = FileLock::open(&home.path().join(".package-cache"))?;
 
     let moved = cache.aside()?;
@@ -71,9 +70,10 @@ fn a_package_that_another_cargo_unpacks_stays() -> Outcome {
 #[test]
 fn without_cargo_s_sources_nothing_is_made() -> Outcome {
     let home = tempfile::tempdir()?;
-    let cache = PackageCache::of(None, home.path());
+    let cargo = home.path().join(".cargo");
+    let cache = PackageCache::at(&cargo);
 
     assert!(cache.aside()?.is_empty());
-    assert!(!home.path().join(".cargo").exists());
+    assert!(!cargo.exists());
     Ok(())
 }
