@@ -24,10 +24,6 @@ use co_store::{
     task::Task,
 };
 use jiff::Timestamp;
-use serde::{
-    Deserialize,
-    Serialize,
-};
 
 use crate::{
     company::{
@@ -44,34 +40,14 @@ use crate::{
     },
 };
 
-/// `rows.free`: what the caller can take now, from the plans the daemon keeps.
+/// `rows.free`: the [`FreeRows`] of the caller as the lines it reads, from the plans the daemon keeps.
 pub struct FreeRoute;
 
 impl Route for FreeRoute {
     const NAME: &'static str = "rows.free";
     type Ask = ();
-    type Answer = Offered;
+    type Answer = String;
     const WRITES: bool = false;
-}
-
-/// What a member can take now, as the lines it reads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Offered {
-    /// Its [`FreeRows`].
-    pub free: String,
-    /// The merged pull requests it can read; empty where there are none.
-    pub unread: String,
-}
-
-impl fmt::Display for Offered {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Offered { free, unread } = self;
-        writeln!(f, "{free}")?;
-        match unread.as_str() {
-            "" => Ok(()),
-            unread => writeln!(f, "{unread}"),
-        }
-    }
 }
 
 /// A row of an open task that a member can start.
@@ -185,14 +161,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         now: Timestamp,
     ) -> Option<&'r Roster> {
         self.config.routing.frees_named_rows(now).then_some(staff)
-    }
-
-    /// What `member` can take now.
-    pub fn can_take(&self, member: &Member) -> Result<Offered, CompanyError> {
-        Ok(Offered {
-            free: self.free_rows(member)?.to_string(),
-            unread: self.unread_merges(member)?.to_string(),
-        })
     }
 
     /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another

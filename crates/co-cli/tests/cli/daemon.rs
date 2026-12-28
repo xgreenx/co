@@ -85,9 +85,6 @@ use co_core::{
     Home,
     HookRoom,
     Pid,
-    PrLinked,
-    PrSettled,
-    PrState,
     Presence,
     SettingsStamp,
     StaffList,
@@ -2464,10 +2461,10 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
 
 /// `co take` without words through a real daemon, which reads the plan as `co plan` committed it. Breaks: no `rows.free`
 /// handler; answer for the daemon's own session, and nobody is a standing member; list by the task alone, and the manager
-/// reads the developer's row; print the free rows alone, and nobody hears of a merged pull request to read.
+/// reads the developer's row.
 #[test]
-fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_requests_to_read()
--> Result<(), Box<dyn Error>> {
+fn a_take_without_a_row_lists_the_rows_the_member_can_take() -> Result<(), Box<dyn Error>>
+{
     let lab = Lab::open();
     let (store, build) = (lab.store.store(), Build::compiled());
     let routing = Config::load(&build)?.routing;
@@ -2491,22 +2488,6 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
             )
         })?
         .id;
-    let linked = PrLinked {
-        url: pull(URL).into(),
-        author: String::new(),
-    };
-    let merged = PrSettled {
-        url: pull(URL).into(),
-        state: PrState::Merged,
-    };
-    for body in [Body::from(linked), Body::from(merged)] {
-        let writes = Writer {
-            session: &author,
-            routing: &routing,
-            carry: &mut NoCarry,
-        };
-        store.append(&task, |_| Ok::<_, LoadError>(body.clone()), writes, None)?;
-    }
     let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
                 | Oven. bake it | free (developer) | docs/flow.md | any | open | 1 |\n";
     fs::write(lab.store.root().join(&task).join("plan.md"), plan)?;
@@ -2521,21 +2502,16 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
     let developer = lab.run(&["take"]);
     let manager = lab.run_as("local_boss", &["take"]);
     serving.crash();
-    let read = format!(
-        "\n- `co pr diff {URL}`, then `co verdict {task} {URL} --findings <file> --sha "
-    );
     let free = format!(
-        "Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it\nOr read one"
+        "Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it\n"
     );
-    for (ran, free) in [
+    for (ran, says) in [
         (developer, free.as_str()),
-        (manager, "No row is free for you now.\nOr read one"),
+        (manager, "No row is free for you now.\n"),
     ] {
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        assert!(
-            ran.out.starts_with(free) && ran.out.contains(&read),
-            "{}",
-            ran.out
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (Some(0), says, "")
         );
     }
     Ok(())
