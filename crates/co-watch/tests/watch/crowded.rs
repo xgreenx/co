@@ -1952,6 +1952,45 @@ fn a_join_asks_what_the_line_asks() {
     assert!(workflow.is_some_and(|why| why.contains("a workflow")));
 }
 
+/// Break: count a change that the request took in a second time, as one that is still to come by the line.
+#[test]
+fn the_second_of_two_joins_goes_in_after_the_first() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "door", &["d.rs"]),
+        changes("peer", "sign", &["e.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), drafts(9, "c.rs")]);
+    crowding.told();
+    let one = Some("change-9");
+    assert_eq!(
+        crowding.groups(),
+        [into("change-9", one), into("door", one), into("sign", one)]
+    );
+    let took = OpenPull {
+        body: "Why it is.\n\n**Joined**\n\n- It opens, from the branch `door`\n"
+            .to_owned(),
+        commits: ["c", "a"]
+            .map(|letter| letter.repeat(40).parse().expect("a commit"))
+            .into(),
+        files: vec!["c.rs".to_owned(), "d.rs".to_owned()],
+        ..drafts(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), took]);
+    let ask = FitsAsk {
+        into: pull(URL),
+        branch: "sign".to_owned(),
+        own: None,
+        files: vec!["e.rs".to_owned()],
+        lines: Some(1),
+        rows: Vec::new(),
+        because: None,
+    };
+    let answer =
+        Answer::<FitsRoute>::answer(&crowding.judge.0, &asking("local_peer"), ask);
+    assert_eq!(answer.expect("an answer"), None);
+}
+
 /// Breaks: count a request that its author made a draft again as open; let it take the next place before its author asks; or
 /// forget it at a push.
 #[test]

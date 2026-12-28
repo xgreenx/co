@@ -256,6 +256,9 @@ impl CrowdAsk {
 
 /// `pr.fits`: why a branch does not go into an open request beside what that has, by what goes together in one; none where it
 /// does.
+///
+/// Its answer first takes out of the line what needs no place any more. A second ask finds nothing left to take out, so one
+/// that was cut is asked again.
 pub struct FitsRoute;
 
 impl Route for FitsRoute {
@@ -820,8 +823,9 @@ impl<G: GitHub> Crowd<G> {
     /// Why the branch of `ask` does not go into its request beside what that has and is to take in by the line. One that
     /// stands there already goes on.
     fn fits(&self, asking: &Asking, ask: &FitsAsk) -> Result<Option<String>, PassError> {
-        let repo = &ask.into.repo;
-        let open = self.changes(repo, self.clock.now())?;
+        let (repo, now) = (&ask.into.repo, self.clock.now());
+        let open = self.changes(repo, now)?;
+        self.let_go(repo, &open, now)?;
         let Some(into) = open.iter().find(|one| one.pr == ask.into) else {
             return Ok(None);
         };
