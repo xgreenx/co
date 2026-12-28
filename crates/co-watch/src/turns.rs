@@ -1,5 +1,5 @@
-//! Whose index is built next: a finished request first, since somebody waits for it. The builds that began and the last
-//! times stand on disk, so that they outlive the daemon.
+//! Whose index is built next: a draft first whose author was refused for want of it, since they wait. The builds
+//! that began and the last times stand on disk, so that they outlive the daemon.
 
 use std::{
     cmp::Reverse,
@@ -135,9 +135,34 @@ pub(crate) struct Lines {
     /// The build that goes on.
     #[serde(default)]
     pub(crate) under_way: Option<UnderWay>,
+    /// The build that went on as the last daemon ended, until its turn comes again: it goes on without a daemon.
+    #[serde(default)]
+    pub(crate) outlived: Option<UnderWay>,
     /// How long the last turn of a request that gave an index took in each repository.
     #[serde(default)]
     pub(crate) took: BTreeMap<Repo, SignedDuration>,
+}
+
+impl Lines {
+    /// Lets go what they keep of heads that are not among `waiting`.
+    pub(crate) fn keep_only(&mut self, waiting: &[Head]) {
+        self.cut.keep_only(waiting);
+        self.outlived.take_if(|build| {
+            let head = build.head.as_ref();
+            head.is_some_and(|head| !waiting.contains(head))
+        });
+    }
+
+    /// Whether the turn of `head`, which begins, tells how long a build takes: it does not where its own went on from a daemon
+    /// before, or where another of its repository did and is waited for.
+    pub(crate) fn tells_time(&mut self, head: &Head) -> bool {
+        let of_repo = |build: &UnderWay| build.repo == head.pr.repo;
+        let tells = !self.outlived.as_ref().is_some_and(of_repo);
+        self.outlived.take_if(|build| {
+            of_repo(build) && build.head.as_ref().is_none_or(|own| own == head)
+        });
+        tells
+    }
 }
 
 /// The lines, and the file that keeps them.
@@ -157,9 +182,11 @@ impl Turns {
             })?;
         let mut lines = file.state().clone();
         let orderly = OrderlyEnd::below(state).taken();
-        let cut = lines.under_way.take().and_then(|build| build.head);
-        if let Some(head) = cut.filter(|_| !orderly) {
-            lines.cut.begins(&head);
+        if let Some(build) = lines.under_way.take() {
+            if let Some(head) = build.head.as_ref().filter(|_| !orderly) {
+                lines.cut.begins(head);
+            }
+            lines.outlived = Some(build);
         }
         Ok(Turns { lines, file })
     }
@@ -217,13 +244,16 @@ impl Asks {
         })
     }
 
-    /// Since when somebody waits for `request` to be read; none for a draft that nobody asked for.
-    fn since(&self, request: &UnderReview) -> Option<Timestamp> {
+    /// When `request` is built. One that is ready passed the lints, so that its author was refused once counts no more.
+    fn turn(&self, request: &UnderReview) -> Turn {
+        let pushed = Reverse(request.pushed);
+        if !request.draft {
+            return Turn::Ready(pushed);
+        }
         let asked = self.0.get(&request.pr);
         match asked.filter(|asked| asked.head == request.head) {
-            Some(asked) => Some(asked.at),
-            // One whose last push nobody knows of goes behind the others.
-            None => (!request.draft).then(|| request.pushed.unwrap_or(Timestamp::MAX)),
+            Some(asked) => Turn::Refused(asked.at),
+            None => Turn::Rests(pushed),
         }
     }
 }
@@ -231,9 +261,11 @@ impl Asks {
 /// When a head is built: the least is next.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Turn {
-    /// Somebody waits for it since then.
-    Awaited(Timestamp),
-    /// Nobody does, and it was pushed then.
+    /// A draft whose author waits for it, refused first then.
+    Refused(Timestamp),
+    /// A finished request, last pushed then: a question of its reader may wait for it.
+    Ready(Reverse<Option<Timestamp>>),
+    /// A draft that nobody asked for, last pushed then.
     Rests(Reverse<Option<Timestamp>>),
 }
 
@@ -288,11 +320,7 @@ impl Waiting<'_> {
         due.requests.sort_by_cached_key(|request| {
             let head = Head::of(request);
             let cut = lines.cut.waiting().iter().position(|one| *one == head);
-            let turn = match asks.state().since(request) {
-                Some(since) => Turn::Awaited(since),
-                None => Turn::Rests(Reverse(request.pushed)),
-            };
-            (cut, turn)
+            (cut, asks.state().turn(request))
         });
         Ok(due)
     }
