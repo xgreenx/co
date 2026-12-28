@@ -704,13 +704,12 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         &checkout.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
         "{}: dry-developer owns 1 open row and has 2 open pull requests; no other row waits for them. Free rows that \
          fit: none.",
         case.task
     );
-    assert_eq!(case.inbox("team-lead"), [took, last]);
+    assert_eq!(case.inbox("team-lead"), [last]);
     assert_eq!(
         (case.inbox("developer"), case.inbox("manager")),
         (vec![], vec![])

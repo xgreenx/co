@@ -456,8 +456,8 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Tells the task's team leads but `taker`, else its managers, as `co`'s staff names them, that `taker` took
-    /// `row`, and the member it named, where that is another.
+    /// Tells the member that `row` named, where that is another, that `taker` took it, by the staff's name. The task's
+    /// lead reads it in `co next`.
     fn taken(
         &mut self,
         co: &Company<'_>,
@@ -466,6 +466,13 @@ impl Post<'_, '_> {
     ) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
         let staff = co.store.roster()?;
+        let was = row.taken_from().and_then(|name| staff.member(name));
+        let Some(named) = was
+            .map(|member| member.session.as_str())
+            .filter(|member| *member != taker)
+        else {
+            return Ok(());
+        };
         let label = staff
             .by_session(taker)
             .map(|member| member.name.as_str())
@@ -476,18 +483,12 @@ impl Post<'_, '_> {
             .with()
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
-        let text = format!("{}: {label} took row {}{with}.", task.id, row.id());
-        let above = task.above(&staff, taker);
-        for member in &above {
-            self.tell(member, text.clone(), Kind::Notice)?;
-        }
-        let was = row.taken_from().and_then(|name| staff.member(name));
-        let named = was.map(|member| member.session.as_str());
-        if let Some(member) =
-            named.filter(|member| *member != taker && !above.contains(member))
-        {
-            self.tell(member, format!("{text} It named you."), Kind::Notice)?;
-        }
+        let text = format!(
+            "{}: {label} took row {}{with}. It named you.",
+            task.id,
+            row.id()
+        );
+        self.tell(named, text, Kind::Notice)?;
         Ok(())
     }
 

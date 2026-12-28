@@ -12,7 +12,9 @@ use std::{
 };
 
 use co_core::{
+    At,
     Beginning as _,
+    Body,
     DecisionId,
     MANAGER,
     Minute,
@@ -64,6 +66,7 @@ use co_messages::{
 };
 use co_store::{
     Row,
+    order::Subtask,
     raised::TaskQuestions,
     roster::{
         Roster,
@@ -438,9 +441,57 @@ pub struct Next {
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
+    /// The rows that others took in the last while on the tasks it leads, or manages where nobody leads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<RowTaken>,
     /// The owner's hold line while one stands; none while work goes on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
+}
+
+/// A row that a member took in the last while, for whoever leads its task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowTaken {
+    /// The row.
+    pub row: Subtask,
+    /// Who took it, by name.
+    pub by: String,
+}
+
+impl RowTaken {
+    /// How long a take is shown.
+    const SHOWN: Duration = Duration::from_secs(60 * 60);
+
+    /// Those of `task` that `member`, one of `roster` above their takers, is shown at `now`.
+    fn of(task: &Task, member: &str, roster: &Roster, now: At) -> Vec<RowTaken> {
+        let since = now - RowTaken::SHOWN;
+        let events = task.events.iter().rev();
+        let taken = events
+            .take_while(|event| event.at >= since)
+            .filter_map(|event| match &event.body {
+                Body::Taken(taken) => Some(&**taken),
+                _ => None,
+            })
+            .filter(|taken| task.above(roster, &taken.member).contains(&member));
+        let mut taken: Vec<RowTaken> = taken
+            .filter_map(|taken| {
+                let task = task.id.parse().ok()?;
+                let row = Row::id_of(&taken.row).to_owned();
+                Some(RowTaken {
+                    row: Subtask { task, row },
+                    by: taken.name.clone(),
+                })
+            })
+            .collect();
+        taken.reverse();
+        taken
+    }
+}
+
+impl fmt::Display for RowTaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} by {}", self.row, self.by)
+    }
 }
 
 /// How far what GitHub told of the open requests is behind.
@@ -711,6 +762,12 @@ impl Next {
             }));
             next.conflicts
                 .extend(reads.conflicting(task, member, &around.roster));
+            next.rows.extend(RowTaken::of(
+                task,
+                member,
+                &around.roster,
+                reads.store.now().into(),
+            ));
             if task.lead(staffing.gone) == Some(member) {
                 next.unbuilt.extend(around.unbuilt(task, &tasks)?);
                 next.unsaid.extend(reads.unsaid(task));
@@ -885,6 +942,10 @@ impl fmt::Display for Next {
         }
         if !self.taken.is_empty() {
             writeln!(f, "taken: {}", ByMember(&self.taken))?;
+        }
+        if !self.rows.is_empty() {
+            let rows: Vec<String> = self.rows.iter().map(RowTaken::to_string).collect();
+            writeln!(f, "rows taken: {}", rows.join(", "))?;
         }
         // Last, for a long list must not push the rest out of sight.
         for undecided in &self.undecided {

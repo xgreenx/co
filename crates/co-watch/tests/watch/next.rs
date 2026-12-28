@@ -36,6 +36,8 @@ use co_core::{
     Ruling,
     Sha,
     StaffLimits,
+    TakeSaid,
+    Taken as RowTake,
     TaskId,
     Verdict,
     company::OWNER,
@@ -166,6 +168,7 @@ use co_watch::{
         NextRoute,
         Nexts,
         Reads,
+        RowTaken,
         Unbuilt,
         Unconfirmed,
         Undecided,
@@ -593,6 +596,10 @@ fn every() -> Next {
             taken("M-0010", "dev-4"),
             taken("M-0011", "dev-9"),
         ],
+        rows: vec![
+            row_taken("T-0001/Talk", "dev-9"),
+            row_taken("T-0001/Files", "dev-4"),
+        ],
         conflicts: Vec::new(),
         conflicts_unread: false,
         behind: Some(Behind::Minutes(7)),
@@ -607,6 +614,14 @@ fn taken(id: &str, by: &str) -> TakenBy {
         by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
         acts: Vec::new(),
+    }
+}
+
+/// The take of `row` by `by`.
+fn row_taken(row: &str, by: &str) -> RowTaken {
+    RowTaken {
+        row: row.parse().expect("a row"),
+        by: by.to_owned(),
     }
 }
 
@@ -649,6 +664,7 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
          taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
+         rows taken: T-0001/Talk by dev-9, T-0001/Files by dev-4\n\
          undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\"\n\
          undecided: T-0071: .tasks/T-0071/intake.md:9: \"The menu opens at once, the pictures load after it, and \
          nobody waits for the list of files before…\"\n\
@@ -700,6 +716,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
+        rows: Vec::new(),
         behind: None,
         ..every()
     };
@@ -821,6 +838,40 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(lead.unconfirmed, [unconfirmed]);
     assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
     assert_eq!(other.unconfirmed, []);
+}
+
+/// Breaks: show a take to everybody on the task; show the lead its own, and the manager none; or show each take there ever
+/// was.
+#[test]
+fn a_lead_sees_the_rows_taken_in_the_last_hour() {
+    let desk = Desk::open();
+    let take = |key: &str, row: &str| {
+        let taken = RowTake {
+            role: key.to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        desk.write(key, taken);
+    };
+    take("developer", "Talk");
+    take("team-lead", "Files");
+    let rows = |key: &str| {
+        let next = desk.next(key, None, &mut NoCarry);
+        next.expect("the moves").rows
+    };
+    let row = |row: &str| format!("{}/{row}", desk.task);
+    assert_eq!(
+        rows("team-lead"),
+        [row_taken(&row("Talk"), "dry-developer")]
+    );
+    assert_eq!(rows("manager"), [row_taken(&row("Files"), "dry-team-lead")]);
+    assert_eq!(rows("developer"), []);
+    desk.folder.clock().pass(Duration::from_secs(60 * 60 + 1));
+    assert_eq!(rows("team-lead"), []);
 }
 
 /// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
