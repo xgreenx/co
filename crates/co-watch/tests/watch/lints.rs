@@ -9,6 +9,7 @@ use std::{
     fs,
     mem,
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -935,7 +936,7 @@ fn what_a_request_below_adds_is_asked_about_there_alone() {
         (vec![other(7, &beyond, true)], true),
         (vec![other(7, &head, true)], true),
     ] {
-        let open = [&[own.clone()], beside.as_slice()].concat();
+        let open = [slice::from_ref(&own), beside.as_slice()].concat();
         *case.open.0.lock().expect("the requests") = Some(open);
         let finds = case.says(&head).finds;
         assert_eq!(!finds.is_empty(), asks, "{beside:?}: {finds:?}");
