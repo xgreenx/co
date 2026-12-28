@@ -2,6 +2,7 @@
 
 mod acted;
 mod alerts;
+mod app_approvals;
 mod approved;
 mod authorless;
 mod callers_index;
@@ -197,6 +198,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["leadless"],
         start: |starting| starting.leadless(),
+    },
+    Timed {
+        names: &["app-approvals"],
+        start: |starting| starting.app_approvals(),
     },
     Timed {
         names: &["left-approvals"],

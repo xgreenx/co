@@ -63,6 +63,7 @@ use co_usage::{
     Tally,
 };
 use co_watch::{
+    appapprovals::ApprovalNews,
     callersindex::{
         IndexHeard,
         IndexNews,
@@ -219,6 +220,8 @@ pub struct Common<'d> {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What hears of a push to a pull request and of a person's review.
+    pub approvals: ApprovalNews,
     /// What keeps each request from merging by itself, as it was judged last.
     pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
@@ -420,6 +423,7 @@ impl<'d> Common<'d> {
             main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
+            approvals: ApprovalNews::of(Arc::clone(&room)),
             merge_looks: daemon.merge_looks(&room, &staff),
             calls,
             board,

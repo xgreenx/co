@@ -59,6 +59,7 @@ use co_core::{
     Refusal,
     System,
     SystemClock,
+    TaskId,
     company::Settings,
 };
 use co_fixtures::{
@@ -702,20 +703,29 @@ fn only_the_runs_asked_for_are_read() {
     assert_eq!([only(0), only(third + 1)], [vec![third], vec![]]);
 }
 
-/// Break: keep no run in `Runs::queued` that is over, and each look reads every run there was.
+/// Breaks: keep no run in `Runs::queued` that is over, and each look reads every run there was; leave out the row that a run
+/// is for; or tell of a run that names no task.
 #[test]
 fn a_look_for_a_member_s_runs_reads_one_that_is_over_once() {
     let machine = Machine::new();
     let ended = machine.add(machine.what(&["true"]));
     machine.ended(ended);
-    let going = machine.add(machine.talking("going"));
+    let task: TaskId = "T-0001".parse().expect("a task");
+    let going = machine.add(What {
+        task: Some(task.clone()),
+        row: Some("Menu".to_owned()),
+        ..machine.talking("going")
+    });
     machine.started("going");
+    // It waits behind that one, for no task.
+    machine.add(machine.what(&["true"]));
+    let menu = BTreeSet::from([(task, Some("Menu".to_owned()))]);
     let mut over = Over::default();
     let mut queued = |owner| machine.runs.queued(owner, &mut over).expect("the runs");
-    assert_eq!(queued("Ada"), BTreeSet::from([None]));
+    assert_eq!(queued("Ada"), menu);
     fs::write(machine.path(&format!("runs/{ended}.json")), "no run").expect("a file");
     let ((), warned) = Warnings::during(|| {
-        assert_eq!(queued("Ada"), BTreeSet::from([None]));
+        assert_eq!(queued("Ada"), menu);
         assert_eq!(queued("Bea"), BTreeSet::new());
         machine.go("going");
         machine.ended(going);
