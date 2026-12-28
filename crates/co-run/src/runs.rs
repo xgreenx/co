@@ -86,6 +86,7 @@ use crate::{
         What,
     },
     lanes::Lane,
+    mends,
     parts::Parts,
     programs::KIND,
     turn::{
@@ -646,7 +647,16 @@ impl Runs {
         }
         self.drop_programs(id)?;
         // Its own file goes last: it is what the folder lists a run by.
-        for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
+        for kind in [
+            "log",
+            mends::KIND,
+            "waits",
+            "build",
+            "out",
+            "next",
+            "lock",
+            "json",
+        ] {
             let path = self.file(id, kind);
             fs::remove_file(&path)
                 .if_there()

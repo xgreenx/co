@@ -15,6 +15,7 @@ use co_fixtures::Program as _;
 use co_run::{
     Job,
     Machine,
+    Offers,
     Parcel,
     Reach,
     Stays,
@@ -88,7 +89,7 @@ impl Bench {
             &self.job,
             |_| Ok(Parcel::Tar(b"the files".to_vec())),
             &self.waits(),
-            &mut log,
+            (&mut Offers::default(), &mut log),
         );
         Ok((ended, String::from_utf8(log)?))
     }

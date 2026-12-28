@@ -654,6 +654,15 @@ impl PushRun<'_, '_, '_> {
         if places.len() > PLACES {
             let _ = writeln!(said, "  - and {} more", places.len() - PLACES);
         }
+        match self.queue.runs.mends(id) {
+            Ok(Some(mends)) => {
+                let _ = writeln!(said, "  - {}", mends.offer(id));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(id, %error, "co run: what the compiler offers to rewrite does not read")
+            }
+        }
         said
     }
 

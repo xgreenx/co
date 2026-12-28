@@ -146,7 +146,7 @@ impl CommandRunner for Says {
 /// A clone, and the GitHub that shows its first commit.
 pub(crate) struct Bench {
     folder: TempDir,
-    clone: PathBuf,
+    pub(crate) clone: PathBuf,
     lanes: Lanes,
 }
 

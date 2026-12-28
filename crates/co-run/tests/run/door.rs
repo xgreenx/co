@@ -23,6 +23,7 @@ use co_run::{
     JOB,
     Job,
     Machine,
+    Offers,
     Parcel,
     Reach,
     Relayed,
@@ -240,7 +241,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         &job,
         |_| Ok(Parcel::Tar(Vec::new())),
         &waits,
-        &mut Vec::new(),
+        (&mut Offers::default(), &mut Vec::new()),
     );
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
     Ok(())

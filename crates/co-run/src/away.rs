@@ -43,6 +43,7 @@ mod hosted;
 mod machine;
 mod macos;
 mod nextest;
+mod offers;
 mod packages;
 mod seen;
 mod sends;
@@ -68,6 +69,8 @@ pub use machine::{
 };
 use macos::MacCode;
 use nextest::Nextest;
+pub(crate) use offers::FILE;
+pub use offers::Offers;
 use packages::Package;
 pub use seen::Look;
 use seen::{
@@ -458,6 +461,8 @@ impl Away<'_> {
                 let mut command = command;
                 command.truncate(command.len() - what.command.len());
                 let own = Nextest::instead(&git, &goes, what)?;
+                let mut own = own;
+                Offers::asked_of(&mut own);
                 command.extend(own);
                 (goes, command)
             }

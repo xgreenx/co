@@ -68,6 +68,59 @@ fn ends(code: i32) -> String {
     format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
 }
 
+/// What a Clippy run of [`TOOL`] printed, `cargo clippy --all-targets --message-format=json --keep-going -- -D warnings`: an
+/// import nobody uses, a function with too many arguments and a needless `format!`, each for the crate and for its tests.
+const CLIPPY: &str = include_str!("clippy.jsonl");
+/// The file it is about.
+const TOOL: &str = r#"use std::collections::HashMap;
+
+pub fn adds(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u8 {
+    a + b + c + d + e + f + g + h
+}
+
+pub fn says(name: &str) -> String {
+    let said = format!("{}", name.to_owned());
+    said.clone()
+}
+"#;
+/// The same with what Clippy calls safe.
+const MENDED: &str = r#"
+pub fn adds(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u8 {
+    a + b + c + d + e + f + g + h
+}
+
+pub fn says(name: &str) -> String {
+    let said = name.to_owned().to_string();
+    said.clone()
+}
+"#;
+
+/// A failed Clippy run that printed `told`, in `folder` of the clone; the order that the machine got.
+fn clippy(
+    queue: &Queue,
+    bench: &Bench,
+    folder: &str,
+    told: &str,
+) -> Outcome<(u64, String)> {
+    let printed = bench.folder().join("printed");
+    fs::write(&printed, told)?;
+    let call = format!(
+        "{}\n{STARTED}\ncat '{}'\n{}",
+        bench.hears("none"),
+        printed.display(),
+        ends(101)
+    );
+    let what = What {
+        folder: folder.into(),
+        ..bench.run(&["cargo", "clippy", "--workspace", "--", "-D", "warnings"])?
+    };
+    let id = queue.sent_by(bench, what, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
+    let sent = fs::read(bench.folder().join("sent"))?;
+    let sent = String::from_utf8_lossy(&sent).into_owned();
+    Ok((id, sent.lines().next().unwrap_or_default().to_owned()))
+}
+
 /// A run whose call is a script.
 trait SentBy {
     /// Adds `what`, sent by a call that is this shell script.
@@ -613,4 +666,104 @@ impl Bench {
             &["for-each-ref", "--format=%(refname)", "refs/heads"],
         )
     }
+}
+
+/// Breaks: leave Clippy's words as data in the log; take a rewrite that it does not call safe, or each twice; stop at a file
+/// that changed where one would go; write over what the owner changed since; or put anything into the index or a commit.
+#[test]
+fn what_clippy_calls_safe_goes_into_the_files_as_they_stand() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[("src/lib.rs", TOOL), ("src/other.rs", TOOL)])?;
+    let told = CLIPPY.to_owned() + &CLIPPY.replace("src/lib.rs", "src/other.rs");
+    let (id, order) = clippy(&queue, &bench, "", &told)?;
+    assert!(
+        order.contains(
+            r#""cargo","clippy","--message-format=json","--keep-going","--workspace""#
+        ),
+        "{order}"
+    );
+    let log = queue.output(id);
+    assert!(
+        log.contains(
+            "error: unused import: `std::collections::HashMap`\n --> src/lib.rs"
+        ) && log.contains("error: this function has too many arguments")
+            && log.contains("error: could not compile `tool`")
+            && !log.contains("{\"reason\""),
+        "{log}"
+    );
+    let offer = format!(
+        "`co run mend {id}` makes the rewrites that the compiler calls safe, in src/lib.rs, src/other.rs;"
+    );
+    assert!(log.contains(&offer), "{log}");
+
+    let head = bench.head()?;
+    bench.put("src/lib.rs", format!("{TOOL}\npub fn later() {{}}\n"))?;
+    let elsewhere =
+        TOOL.replace("format!(\"{}\", name.to_owned())", "name.to_uppercase()");
+    bench.put("src/other.rs", &elsewhere)?;
+    let mends = queue.runs.mends(id)?.ok_or("a patch")?;
+    let mended = mends
+        .apply(&bench.clone, &System::default())
+        .map_err(|why| why.to_string())?;
+    assert_eq!(mended.files, ["src/lib.rs"]);
+    assert_eq!(mended.left, ["src/other.rs"]);
+    assert_eq!(
+        fs::read_to_string(bench.clone.join("src/lib.rs"))?,
+        format!("{MENDED}\npub fn later() {{}}\n")
+    );
+    assert_eq!(
+        fs::read_to_string(bench.clone.join("src/other.rs"))?,
+        elsewhere
+    );
+    assert_eq!(bench.head()?, head);
+    assert_eq!(bench.git(&["diff", "--cached", "--name-only"])?, "");
+    Ok(())
+}
+
+/// Break: look for the file from the clone's top alone, though the compiler names it from its workspace's.
+#[test]
+fn the_files_of_a_workspace_below_the_top_are_found() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[("rust/src/lib.rs", TOOL), ("rust/tool/Cargo.toml", "")])?;
+    for folder in ["rust", "rust/tool"] {
+        let (id, _) = clippy(&queue, &bench, folder, CLIPPY)?;
+        let mends = queue.runs.mends(id)?.ok_or("a patch")?;
+        let mended = mends
+            .apply(&bench.clone, &System::default())
+            .map_err(|why| why.to_string())?;
+        assert_eq!(mended.files, ["rust/src/lib.rs"]);
+        assert_eq!(
+            fs::read_to_string(bench.clone.join("rust/src/lib.rs"))?,
+            MENDED
+        );
+        bench.put("rust/src/lib.rs", TOOL)?;
+    }
+    Ok(())
+}
+
+/// Breaks: offer the command where nothing is safe to rewrite; or take a file that the commit does not hold, that lies
+/// beyond the clone, or that is no Rust.
+#[test]
+fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    bench.commit(&[("src/lib.rs", TOOL), ("run.sh", TOOL)])?;
+    fs::write(bench.folder().join("beyond.rs"), TOOL)?;
+    let judged: String = CLIPPY
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("MachineApplicable"))
+        .collect();
+    let beyond = bench.folder().join("beyond.rs").display().to_string();
+    let elsewhere = ["src/none.rs", "run.sh", "../beyond.rs", &beyond];
+    let elsewhere = elsewhere.map(|path| CLIPPY.replace("src/lib.rs", path));
+    for told in [judged].into_iter().chain(elsewhere) {
+        let (id, _) = clippy(&queue, &bench, "", &told)?;
+        assert!(queue.output(id).contains("too many arguments"));
+        assert!(
+            !queue.output(id).contains("co run mend"),
+            "{}",
+            queue.output(id)
+        );
+        assert_eq!(queue.runs.mends(id)?, None);
+    }
+    Ok(())
 }

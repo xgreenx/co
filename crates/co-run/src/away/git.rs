@@ -273,6 +273,12 @@ impl Git<'_> {
         Ok(ids.map(str::to_owned).collect())
     }
 
+    /// Puts `patch` into the clone's files, or into none of them. False where one no longer fits.
+    pub(crate) fn applies(&self, patch: &str) -> Result<bool, Stays> {
+        let done = self.run(&["apply", "--whitespace=nowarn"], patch, None)?;
+        Ok(done.succeeded())
+    }
+
     /// The files of `tree`, or of a commit's, by their paths, each with its id.
     pub(crate) fn files(&self, tree: &Sha) -> Result<BTreeMap<String, String>, Stays> {
         let entries = self.read(&["ls-tree", "-r", "-z", tree.as_str()])?;
