@@ -124,6 +124,8 @@ impl Desk {
             REPO.to_owned(),
             vec![Landed {
                 commit: "a".repeat(40).parse().expect("a commit"),
+                tree: "a".repeat(40).parse().expect("a tree"),
+                parent: None,
                 pr: Some(URL.parse().expect("a link")),
             }],
         )]);

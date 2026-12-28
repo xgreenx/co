@@ -60,7 +60,7 @@ use co_fixtures::{
 };
 use co_messages::{
     answer::{
-        Answer as _,
+        Answer as Answers,
         Identify as _,
     },
     envelope::{
@@ -284,7 +284,11 @@ impl Case {
                 (PieceRoute::NAME, _) => Answer::of(&None::<GivenPiece>),
                 (MovesRoute::NAME, _) => {
                     let asking = Seat(Some("local_dev-1")).asking(&CALLER);
-                    let own = moves.answer(&asking.expect("a member"), ());
+                    let own = Answers::<MovesRoute>::answer(
+                        &moves,
+                        &asking.expect("a member"),
+                        (),
+                    );
                     Answer::of(&own.expect("what goes on beside its work"))
                 }
                 _ => Answer::of(&Vec::<Item>::new()),

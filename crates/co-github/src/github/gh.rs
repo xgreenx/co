@@ -981,6 +981,8 @@ impl GitHub for Gh {
                     }
                 }),
                 commit: commit.oid,
+                tree: commit.tree.oid,
+                parent: commit.parents.nodes.into_iter().next().map(|one| one.oid),
             })
             .collect())
     }

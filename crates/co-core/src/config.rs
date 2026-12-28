@@ -73,6 +73,8 @@ pub use acts::{
     NoDoer,
     NoProgramFile,
     ProgramFile,
+    ProgramSetup,
+    SearchFolder,
 };
 use approvals::ApprovalsFile;
 pub use approvals::{
@@ -101,6 +103,7 @@ pub use merge::{
     MergeTable,
     PinnedLine,
     Ruling,
+    TestedRun,
     UnknownWord,
 };
 pub use newer::{

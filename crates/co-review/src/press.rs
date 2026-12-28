@@ -329,7 +329,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead
-                | StopKind::Checks => notes.push(why),
+                | StopKind::Checks
+                | StopKind::Beside => notes.push(why),
             }
         }
         if state.standing.merge.status == MergeStatus::Unknown {

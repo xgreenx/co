@@ -358,7 +358,7 @@ fn a_branch_that_cannot_be_a_change_is_refused() -> Outcome {
     assert_eq!(
         desk.opens_change("peer", &good).refused(),
         format!(
-            "branch brakes is C-0001, which {author} opened: its author alone opens it again."
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
         )
     );
     Ok(())
@@ -503,6 +503,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
         let lints = ["free-function".to_owned()].into();
         let passed = LintsPassed {
             url: pr.clone().into(),
+            sha: None,
             files: UnreadFiles([(file.to_owned(), lints)].into()),
             because: "no such crate".to_owned(),
         };
@@ -515,7 +516,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
     lets_pass("b.rs")?;
-    let passed = desk.co("developer").lints_passed(&pr)?;
+    let passed = desk.co("developer").lints_passed(&pr, &HEAD.parse()?)?;
     assert_eq!(passed.0.into_keys().collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     Ok(())
 }

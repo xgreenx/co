@@ -32,7 +32,7 @@ const LEFT_OUT: &str = "left out ";
 pub struct InTurn {
     /// The tree that takes the place of the commit's.
     pub tree: Sha,
-    /// The option whose value they are: `--block-prevrandao`.
+    /// The option whose value they are, such as `--block-prevrandao`.
     pub option: String,
     /// The value that changes nothing.
     pub first: String,

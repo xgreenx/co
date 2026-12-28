@@ -24,6 +24,7 @@ use crate::fixture::{
     Company,
     Counts,
     Line,
+    MODEL,
     Tool,
     co,
     job,
@@ -364,6 +365,40 @@ fn reads_another_build_kept_are_read_again() {
     restarted.first_pass();
     assert_eq!(restarted.opened(), tally.opened());
     assert_eq!(restarted.answer(&co(), Timestamp::UNIX_EPOCH), before);
+}
+
+/// Breaks: go on at the prices of the start; read every log again at the same prices; answer a new table from the reads or
+/// the answer of the one before.
+#[test]
+fn another_price_has_every_log_counted_again_while_the_tally_runs() {
+    let company = company();
+    let tally = company.tally();
+    tally.first_pass();
+    let before = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let read = tally.opened();
+    tally.first_pass();
+    assert_eq!(tally.opened(), read, "the same prices");
+
+    // Four times the list price of each kind of token.
+    company.reprice(&format!(
+        "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.\"{MODEL}\"]\npage = \"own\"\n\
+         card = {{ input = 16.0, write_5m = 20.0, write_1h = 32.0, read = 0.8, output = 80.0 }}\n"
+    ));
+    tally.first_pass();
+    let after = tally.served(&co(), Timestamp::UNIX_EPOCH);
+    let spent = |document: &Document| document.days.values().sum::<f64>();
+    assert!(spent(&before) > 0.0);
+    assert!(
+        (spent(&after) - 4.0 * spent(&before)).abs() < 1e-3,
+        "{} after {}",
+        spent(&after),
+        spent(&before)
+    );
+    assert_eq!(after.inputs(), before.inputs());
+
+    let restarted = company.tally();
+    restarted.first_pass();
+    assert_eq!(restarted.opened(), 0, "kept at the new prices");
 }
 
 #[test]

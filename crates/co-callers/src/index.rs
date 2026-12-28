@@ -33,7 +33,7 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 3;
+pub(crate) const FORM: u32 = 4;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
 /// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
@@ -151,12 +151,19 @@ const MOST_ABSENT: usize = 60;
 
 /// The most letters of a name that others wrote.
 const LONGEST: usize = 240;
+/// The most of what is said of a place of theirs.
+const SAYS: usize = 1000;
 
 /// A text that others wrote.
-pub(crate) trait Cut {
+pub trait Cut {
     /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
     fn cut(&mut self) {
         self.cut_to(LONGEST);
+    }
+
+    /// The same of a sentence, which may have more of them.
+    fn cut_says(&mut self) {
+        self.cut_to(SAYS);
     }
 
     /// The same of a text that may have `most` of them.

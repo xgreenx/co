@@ -47,6 +47,7 @@ fn the_sample_starts_each_command_that_a_merge_asks_for() {
     });
     let asked: BTreeSet<String> = asked
         .expect("the commands")
+        .own
         .into_iter()
         .map(|own| own.command)
         .collect();

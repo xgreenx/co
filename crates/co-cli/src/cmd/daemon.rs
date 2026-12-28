@@ -33,6 +33,8 @@ pub mod news;
 pub mod now;
 mod open_files;
 pub mod own_runs;
+mod own_terminal;
+mod owners_yes;
 pub mod parts;
 pub mod pieces;
 pub mod present;
@@ -61,6 +63,7 @@ use std::{
     fmt,
     fs,
     io,
+    iter,
     os::unix::net::UnixListener,
     panic::{
         self,
@@ -104,6 +107,7 @@ use co_core::{
     CommandRunner,
     Env,
     Home,
+    Live,
     PrState,
     PullRequestRef,
     Refusal,
@@ -185,7 +189,10 @@ use co_store::{
     task::Task,
 };
 use co_sys::ThisThread;
-use co_usage::Tally;
+use co_usage::{
+    Prices,
+    Tally,
+};
 use co_watch::{
     dockerkeep::{
         self,
@@ -451,6 +458,8 @@ pub struct Started {
     reads: PathBuf,
     /// The tokens each task used, whose first pass reads every member's logs once it serves.
     tally: Arc<Tally>,
+    /// What the tally counts tokens at: another table has it read every log again.
+    prices: Live<Prices>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
     /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
@@ -478,6 +487,7 @@ impl Started {
             hearing,
             reads,
             tally,
+            prices,
             missed,
             tended,
         } = self;
@@ -534,6 +544,11 @@ impl Started {
                 }
             })
             .map_err(|e| Refusal::new(format!("co daemon: the log's thread: {e}")))?;
+        let (reprice, repriced) = mpsc::channel();
+        prices.on_change(move || {
+            // Once the usage thread ended, nobody counts.
+            let _ = reprice.send(());
+        });
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
@@ -541,8 +556,11 @@ impl Started {
                 if let Err(e) = ThisThread::background() {
                     tracing::warn!("co daemon: the usage tally reads at the daemon's own priority: {e}");
                 }
-                if panic::catch_unwind(AssertUnwindSafe(|| tally.first_pass())).is_err() {
-                    tracing::error!("co daemon: the usage tally's first pass panicked; answers count what it read");
+                // The prices may change before it listens, and the pass takes those of its time.
+                for () in iter::once(()).chain(repriced) {
+                    if panic::catch_unwind(AssertUnwindSafe(|| tally.first_pass())).is_err() {
+                        tracing::error!("co daemon: a pass of the usage tally panicked; answers count what it read");
+                    }
                 }
             })
             .map_err(|e| Refusal::new(format!("co daemon: the usage tally's thread: {e}")))?;
@@ -743,6 +761,8 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
+        let guests = FreeFunctionsArgs::guests(state.join("guests"))
+            .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let forks = Arc::<Forks>::default();
         let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
@@ -778,6 +798,7 @@ impl Daemon {
             linter: Linter {
                 copies,
                 reader,
+                guests: Arc::new(guests),
                 state: home.state_dir(&id),
                 build: build.clone(),
             },
@@ -868,6 +889,7 @@ impl Daemon {
             hearing: common.hearing,
             reads: self.reads(),
             tally: common.tally,
+            prices: self.parts.prices.clone(),
             missed: self.missed(Signals { arrived, missed }),
             tended,
         })
@@ -1083,6 +1105,7 @@ impl Daemon {
             program: self.home.claude(),
             env: Env::current(),
             folder: PathBuf::from("/"),
+            prices: self.parts.prices.clone(),
         };
         Ok(Some(Reports {
             watched: self.parts.issues.clone(),

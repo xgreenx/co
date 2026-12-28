@@ -99,6 +99,8 @@ impl Changed {
         let mut github = FakeGitHub::new();
         let landed = [8, 7].map(|n| Landed {
             commit: Changed::commit(n),
+            tree: Changed::commit(n),
+            parent: None,
             pr: Some(Changed::request(n).parse().expect("a request")),
         });
         github

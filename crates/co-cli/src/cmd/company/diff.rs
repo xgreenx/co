@@ -10,7 +10,6 @@ use std::{
 };
 
 use clap::Args;
-use co_callers::Shelf;
 use co_core::{
     ChangeName,
     Clock as _,
@@ -25,8 +24,8 @@ use co_core::{
 use co_github::{
     GitHub,
     Source,
+    github::pull_request::PullRequest,
 };
-use co_lints::LintRules;
 use co_messages::queue::QueueCheck;
 use co_review::{
     answers::{
@@ -61,7 +60,7 @@ use crate::{
         callers::InClone,
         daemon::copies::StateCopies,
         doers::FetchesAs as _,
-        lints::LintsHere as _,
+        lints::ToPost as _,
         msg::Print,
     },
 };
@@ -109,6 +108,8 @@ impl Command for DiffArgs {
         let pr = match self.found(&co)? {
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
+                let commits = [&change.base, &change.head];
+                let clone = place.holding(clone, &change.repo, &commits)?;
                 ctx.out
                     .print(self.read(&co, &change, &clone, &runs)?.said())?;
                 return Ok(ExitCode::SUCCESS);
@@ -123,7 +124,15 @@ impl Command for DiffArgs {
             (&co, &pr),
             acting,
             (&github, &source, followed),
-            (&cwd, &place.state_dir()?, &runs),
+            (
+                &cwd,
+                &place.state_dir()?,
+                |pull: &PullRequest| {
+                    let rules = place.lint_rules()?;
+                    Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
+                },
+                &runs,
+            ),
         )?)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -139,7 +148,6 @@ enum Found {
 
 /// A change as it was read, with what its reader is told beside it.
 struct Told {
-    whole: Whole,
     text: String,
     /// What it is for, or why that did not read; none for its author, and for who has no role in its task.
     handed: Option<String>,
@@ -188,7 +196,7 @@ impl DiffArgs {
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
-        let checked = Files::at(clone.path(), &change.head)
+        let checked = Files::at(clone.path(), Some(change.repo.clone()), &change.head)
             .and_then(|files| files.committed_at(SystemClock.now()))
             .map_err(Refusal::of)
             .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
@@ -199,11 +207,7 @@ impl DiffArgs {
             )),
             (handed, _) => handed,
         };
-        Ok(Told {
-            whole,
-            text,
-            handed,
-        })
+        Ok(Told { text, handed })
     }
 
     /// A PR link or a change's number; a push is sent to the command that prints its change.
@@ -219,14 +223,20 @@ impl DiffArgs {
 
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where that
     /// lacks one, from `source`, beside the daemon's copy in `state` where the folder is no clone of its repository. Behind
-    /// it stand the questions its reader answers with a verdict, recorded in what `acting` gives, or why they were not put:
-    /// the change is read all the same.
+    /// that of a request from outside stands what `linted` tells of it, since its author is not asked. At the end stand the
+    /// questions its reader answers with a verdict, recorded in what `acting` gives, or why they were not put: the change is
+    /// read all the same.
     pub fn diff<'c>(
         self,
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        (cwd, state, runs): (&Path, &Path, &Runs),
+        (cwd, state, linted, runs): (
+            &Path,
+            &Path,
+            impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
+            &Runs,
+        ),
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
@@ -243,17 +253,12 @@ impl DiffArgs {
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let mut told =
             self.read(co, &Change::try_from(&pull)?, clone.checkout(), runs)?;
-        // The daemon parses no stranger's text, so what the lints find in a request from outside the company is read here.
-        if pull.outside() {
-            told.text.push_str(&match LintRules::of(co.build) {
-                Ok(rules) => {
-                    let shelf =
-                        Shelf::of(state, &pr.repo).telling(pr.number, &pull.head_sha)?;
-                    told.whole.linted_here(
-                        (&pr.repo, clone.checkout().path()),
-                        &shelf,
-                        &rules,
-                    )
+        if !pull.author.opened_by_us() {
+            told.text.push_str(&match linted(&pull) {
+                Ok(Some(says)) => says,
+                Ok(None) => {
+                    "the lints did not read this request: its base is not known\n"
+                        .to_owned()
                 }
                 Err(why) => format!("the lints did not read this request: {why}\n"),
             });
