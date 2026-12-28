@@ -762,6 +762,38 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take code that the compiler left out where the index was made for code that no test runs.
+#[test]
+fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
+    let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
+                     #[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
+    let library = format!("{KIT}\n{elsewhere}");
+    let mut files = FILES;
+    for (file, text) in &mut files {
+        if *file == KIT_LIB {
+            *text = &library;
+        }
+    }
+    let base = Base::of(&files)?;
+    let found =
+        base.affected(&Change(KIT_LIB, "    1\n}\n\n#[cfg", "    2\n}\n\n#[cfg"))?;
+    let Picked::Some { tests, whole } = &found.picked else {
+        return Err(format!("{found:?}").into());
+    };
+    assert_eq!((tests.len(), whole.len()), (22, 1), "{found:?}");
+    assert!(
+        whole.iter().all(|why| why.contains("`elsewhere`")),
+        "{whole:?}"
+    );
+    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
+    let named = |one: &Test| one.name == "it_runs_elsewhere";
+    assert!(
+        matches!(&itself.picked, Picked::Some { tests, .. } if tests.iter().any(named)),
+        "{itself:?}"
+    );
+    Ok(())
+}
+
 /// Breaks: leave out what new code changes for the code that stood there; or count what no test can meet yet.
 #[test]
 fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {

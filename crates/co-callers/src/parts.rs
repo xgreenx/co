@@ -118,7 +118,7 @@ pub(crate) enum Now {
     Gone,
     /// It stands there.
     There,
-    /// It is a test, and was none.
+    /// It is a test.
     Test,
 }
 
@@ -264,7 +264,7 @@ impl Parts {
                 was: was.iter().map(|part| part.lines.clone()).collect(),
                 now: match is.is_empty() {
                     true => Now::Gone,
-                    false if is_test(is) && !is_test(was) => Now::Test,
+                    false if is_test(is) => Now::Test,
                     false => Now::There,
                 },
             })

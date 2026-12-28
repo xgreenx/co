@@ -97,17 +97,15 @@ struct Found {
 
 impl Tests {
     /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by
-    /// `record`, what each of them ran there, where there is one; none without a list of the code.
+    /// `record`, what each of them ran there, where there is one.
     pub(crate) fn picked(
         &self,
         clone: &Path,
         tree: &Sha,
         record: Option<&Record>,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Affected>, RunError> {
-        let Some(links) = &self.links else {
-            return Ok(None);
-        };
+    ) -> Result<Affected, RunError> {
+        let links = &self.links;
         let [files, now] = [&self.commit, tree].map(|commit| Files {
             clone,
             commit,
@@ -146,7 +144,7 @@ impl Tests {
         };
         if let Some(why) = why {
             affected.picked = Picked::All(why);
-            return Ok(Some(affected));
+            return Ok(affected);
         }
         let mut change = Change {
             links,
@@ -163,7 +161,7 @@ impl Tests {
         change.take(&differing);
         affected.all = affected.all + change.found.new.len() - change.found.gone.len();
         affected.picked = change.found.picked(links, record);
-        Ok(Some(affected))
+        Ok(affected)
     }
 }
 
@@ -451,21 +449,23 @@ impl<'c> Change<'c> {
         new: &BTreeMap<&str, BTreeSet<&str>>,
     ) {
         let key = part.key;
-        if part.now == Now::Test {
-            let test = self.test(file, key);
-            self.found.new.extend(test);
-        }
         let on: BTreeSet<u32> = part
             .was
             .iter()
             .flat_map(|lines| self.on(file, lines))
             .collect();
-        if part.now == Now::Gone {
-            let tests = on.iter().filter(|number| {
-                let piece = self.links.piece(**number);
-                piece.is_some_and(|piece| piece.test.is_some())
-            });
-            self.found.gone.extend(tests);
+        let mut tests = on.iter().filter(|number| {
+            let piece = self.links.piece(**number);
+            piece.is_some_and(|piece| piece.test.is_some())
+        });
+        match part.now {
+            Now::Gone => self.found.gone.extend(tests),
+            // It is new, or the compiler left it out where the index was made.
+            Now::Test if tests.next().is_none() => {
+                let test = self.test(file, key);
+                self.found.new.extend(test);
+            }
+            Now::Test | Now::There => {}
         }
         let is_known = !on.is_empty();
         self.found.changed.extend(on);
@@ -487,12 +487,20 @@ impl<'c> Change<'c> {
                     ),
                 );
             }
-            Kind::Item if part.was.is_empty() => {
+            // Such as code for another system: a machine that compiles it may run it in any test.
+            _ if !part.was.is_empty() => {
+                self.whole(
+                    file,
+                    &format!(
+                        "`{}` in `{file}` differs, which is not compiled where the index is made",
+                        key.name
+                    ),
+                );
+            }
+            Kind::Item => {
                 let writing = self.writing(file, &key.name);
                 self.found.changed.extend(writing);
             }
-            // The compiler left it out where the index was made.
-            Kind::Item => {}
             Kind::Own(types) => self.take_own(file, key, types),
             Kind::Stands { of, types } => {
                 // Code that stood there calls nothing by a trait that is new, and has no value of a new type.
