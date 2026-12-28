@@ -1,4 +1,5 @@
-//! What an update installs: the program GitHub built of the pinned commit, or one cargo builds here.
+//! What an update installs: the program GitHub built of the pinned commit, the one this machine built of it and tried, or
+//! one cargo builds here.
 
 use std::{
     ffi::OsString,
@@ -35,15 +36,17 @@ use super::{
     Tree,
     Update,
     WORKSPACE,
+    fetch::Origins,
     pin::{
         FOLDER,
         Pin,
     },
+    proofs::Versions,
 };
 
 impl Update<'_> {
-    /// Lays the program of `sources` at `staged`: the one GitHub built where the pin names a release, which is never
-    /// built here in its place, and else one built here.
+    /// Lays the program of `sources` at `staged`: the one that the pin names by its checksum, which is never built
+    /// anew in its place, and else one built here.
     pub(crate) fn make(
         &self,
         sources: &Sources,
@@ -54,7 +57,7 @@ impl Update<'_> {
         let laid = sources
             .pin
             .as_ref()
-            .and_then(|pin| pin.lay(self.github, self.env, staged));
+            .and_then(|pin| pin.lay(&self.origins(), staged));
         if let Some(laid) = laid {
             laid.map_err(|e| {
                 Stop::new(
@@ -63,7 +66,11 @@ impl Update<'_> {
                     format!("{e}; {CURRENT} still serves"),
                 )
             })?;
-            writeln!(out, "co update: fetched the program GitHub built").ok();
+            let whose = match sources.pin.as_ref().is_some_and(Pin::is_ours) {
+                true => "took the program this machine built",
+                false => "fetched the program GitHub built",
+            };
+            writeln!(out, "co update: {whose}").ok();
             return Ok(());
         }
         self.floor(&sources.tree, err)?;
@@ -170,6 +177,15 @@ impl Update<'_> {
             _ => Err(failed(format!(
                 "the build of {what} at {tree} failed; {CURRENT} still serves"
             ))),
+        }
+    }
+
+    /// Where the program of a pin may come from.
+    pub(crate) fn origins(&self) -> Origins<'_> {
+        Origins {
+            github: self.github,
+            env: self.env,
+            versions: Versions::of(&self.builds),
         }
     }
 

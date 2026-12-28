@@ -9,6 +9,7 @@ use crate::{
         Fence,
         May,
     },
+    fenced::AppleGit as _,
     submodules::Submodule,
     texts::{
         MOST_PATHS,
@@ -272,15 +273,12 @@ impl<'s> Store<'s> {
         Ok(self.runner.run(&held)?.succeeded())
     }
 
-    /// The git of Apple's tools: the one in `/usr/bin` looks for it at each start, and refuses to in a fence.
+    /// The git of Apple's tools.
     fn git(&self) -> Result<&Path, RunError> {
         if let Some(git) = self.git.get() {
             return Ok(git);
         }
-        let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
-        let asked = Command::new(asked, GIT).cwd(&self.folder);
-        let told = self.runner.run(&asked)?.checked()?.stdout;
-        let git = PathBuf::from(String::from_utf8_lossy(&told).trim());
+        let git = self.runner.apple_git(&self.folder)?;
         Ok(self.git.get_or_init(|| git))
     }
 
@@ -306,10 +304,11 @@ impl<'s> Store<'s> {
             &address.to_string(),
             &commit.to_string(),
         ];
-        let words = Command::STEADY
+        // Xcode may bring a git from before 2.41, which refuses this one; a fetch lays no files, so it needs no attributes.
+        let steady = Command::STEADY
             .iter()
-            .chain(&fetch)
-            .map(|word| (*word).to_owned());
+            .filter(|word| !word.starts_with("--attr-source"));
+        let words = steady.chain(&fetch).map(|word| (*word).to_owned());
         let own = |env: Env| {
             let mut env = env.own_git();
             env.0.insert("GIT_ALLOW_PROTOCOL".into(), "https".into());

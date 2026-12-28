@@ -22,6 +22,7 @@ use crate::github::{
         Fragment,
         Nodes,
         PR_BATCH,
+        merge_state::BranchRef,
     },
     login::Login,
     pull_request::{
@@ -49,11 +50,20 @@ pub(crate) struct ChecksRaw {
     head_ref_name: String,
     base_ref_name: String,
     #[serde(default)]
+    base_repository: Option<Based>,
+    #[serde(default)]
     base_ref: Option<RuledRef>,
     is_cross_repository: bool,
     author: Option<Author>,
     is_draft: bool,
     head: Nodes<CheckedNode>,
+}
+
+/// The repository of a base branch, by its default branch; none on an empty one.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Based {
+    default_branch_ref: Option<BranchRef>,
 }
 
 /// A base branch by the rules on it; none on one that was deleted.
@@ -176,6 +186,13 @@ impl CheckedCommit {
 }
 
 impl ChecksRaw {
+    /// Whether the base is the default branch of its repository.
+    pub(crate) fn based_on_default(&self) -> bool {
+        let based = self.base_repository.as_ref();
+        let default = based.and_then(|based| based.default_branch_ref.as_ref());
+        default.is_some_and(|default| default.name == self.base_ref_name)
+    }
+
     /// Whether GitHub tells of each suite of its head: one it leaves empty may be a workflow that goes on.
     pub(crate) fn tells_all(&self) -> bool {
         let suites = self

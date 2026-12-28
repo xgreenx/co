@@ -25,6 +25,7 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::ScriptPrograms;
 use co_core::{
     Build,
     Clock as _,
@@ -90,6 +91,10 @@ use super::{
         Offered,
         Requests,
     },
+    own::{
+        Builds,
+        InQueue,
+    },
     pin::{
         FOLDER,
         LOCKED,
@@ -100,6 +105,7 @@ use super::{
         CHECKOUT,
         Proofs,
         Tried,
+        Versions,
     },
     trial::{
         Trial,
@@ -113,6 +119,7 @@ use crate::{
     Context,
     cmd::{
         msg::Print as _,
+        run::Queue,
         toolchain::OwnToolchains,
     },
     git_in::GitIn,
@@ -165,6 +172,14 @@ pub struct VersionArgs {
     /// came is written down for it.
     #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "again", "row"])]
     pub by_itself: bool,
+    /// With `next --by-itself`, as that call starts it: builds the next version on this machine, beside whatever way is under
+    /// way.
+    #[arg(long, hide = true, requires = "by_itself")]
+    pub builds: bool,
+    /// With `next --by-itself`, as the daemon calls it: runs the tests that start a fence, of the newest commit whose checks
+    /// passed, and brings no version.
+    #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
+    pub fence_tests: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -226,6 +241,8 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
+    /// This machine gives no program of it.
+    Build,
     Trial,
     Request,
     Merge,
@@ -240,6 +257,7 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
+            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
             Stage::Merge => "merge",
@@ -254,9 +272,12 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
-                false
-            }
+            Stage::Answer
+            | Stage::Pin
+            | Stage::Build
+            | Stage::Trial
+            | Stage::Install
+            | Stage::Look => false,
         }
     }
 }
@@ -324,6 +345,9 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
+    /// Whether this machine builds the newest commit whose checks passed, where GitHub has no program of it.
+    #[serde(default)]
+    pub here: bool,
 }
 
 /// The log that a look reads.
@@ -351,6 +375,7 @@ impl Switches for Trials {
             passed: _,
             log: _,
         } = self;
+        // `here` says how `next` gets a program, and is no feature of its own.
         [("next", next.is_some()), ("follow", *follow)]
             .map(|(key, is_on)| (key.to_owned(), is_on.into()))
             .into()
@@ -406,6 +431,8 @@ pub struct Way<'a> {
     pub requests: &'a dyn Requests,
     /// Who tries its program.
     pub trial: &'a dyn Tries,
+    /// Who builds a program that GitHub does not have.
+    pub builds: &'a dyn Builds,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
@@ -436,12 +463,23 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
+        let place = home.path().to_owned();
         let trial = Trial::at(home, &main);
+        let toolchains = OwnToolchains::of(&work.join(BUILDS));
+        let queue = Queue::of(&ctx.company)?;
+        let builds = InQueue {
+            queue: &queue,
+            toolchains: toolchains.clone(),
+            env,
+            main: &main,
+            versions: Proofs::folder_in(&work.join(BUILDS)),
+            scripts: ScriptPrograms::place(&place),
+        };
         let way = Way {
             update: Update {
                 checkout: main.clone(),
                 builds: work.join(BUILDS),
-                toolchains: OwnToolchains::of(&work.join(BUILDS)),
+                toolchains,
                 github: &github,
                 env,
                 tell: &tell,
@@ -451,10 +489,15 @@ impl CliCommand for VersionArgs {
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
+            builds: &builds,
             work: &work,
             up_within: UP_WITHIN,
         };
-        if self.by_itself {
+        if self.builds {
+            way.builds_own(ctx.out)?;
+        } else if self.fence_tests {
+            way.tests_fence(ctx.out)?;
+        } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
             way.go(&self, ctx.out)?;
@@ -546,7 +589,8 @@ impl Way<'_> {
         // Once main is back at a version, the one before main's last move is the one it left.
         let went_back = *to == To::Back && self.went_back(named).at(Stage::Checks)?;
         if !went_back {
-            let next = Next::of(to, &main, (head, named)).at(Stage::Checks)?;
+            let next = Next::of(to, &main, self.proofs().versions(), (head, named))
+                .at(Stage::Checks)?;
             if next.commit != *named {
                 if args.seen.is_some() {
                     return Err(format!(
@@ -578,8 +622,13 @@ impl Way<'_> {
 
     /// Whether the settings have the daemon bring the versions.
     pub(crate) fn by_daemon(&self) -> Result<bool, Refusal> {
+        Ok(self.daemon()?.is_some())
+    }
+
+    /// How the daemon brings the versions; none where a member does.
+    pub(crate) fn daemon(&self) -> Result<Option<ByDaemon>, Refusal> {
         let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
-        Ok(trials.next.is_some())
+        Ok(trials.next)
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
@@ -779,17 +828,36 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
+        let ours = self.ours(&next.commit).at(Stage::Fetch)?;
         match &next.made {
             Made::Release(version) => {
-                let release = Release::unpinned(
-                    version.clone(),
-                    &next.commit,
-                    self.update.github,
-                    self.update.env,
-                    &laid,
-                );
-                let release = release.at(Stage::Fetch)?;
-                out.print(format_args!("fetched {version} with its signed record\n"))?;
+                let release = match &ours {
+                    Some(ours) => {
+                        let origins = self.update.origins();
+                        ours.lay(&next.commit, &origins, &laid).at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "took {version}, which this machine built\n"
+                        ))?;
+                        ours.clone()
+                    }
+                    None => {
+                        let release = Release::unpinned(
+                            version.clone(),
+                            &next.commit,
+                            self.update.github,
+                            self.update.env,
+                            &laid,
+                        );
+                        let release = release.at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "fetched {version} with its signed record\n"
+                        ))?;
+                        self.proofs()
+                            .released(&next.commit, &release)
+                            .at(Stage::Fetch)?;
+                        release
+                    }
+                };
                 let manifest = checkout.join(PIN);
                 let text = fs::read_to_string(&manifest).at(Stage::Pin)?;
                 let text = release.pinned_in(&text, &next.named).at(Stage::Pin)?;
@@ -824,7 +892,7 @@ impl Way<'_> {
                 } else {
                     let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
                     let pin = Pin::of(&text).at(Stage::Pin)?;
-                    pin.and_then(|pin| pin.lay(self.update.github, self.update.env, &laid))
+                    pin.and_then(|pin| pin.lay(&self.update.origins(), &laid))
                         .ok_or_else(|| {
                             format!(
                                 "bin holds {} no longer and its pin names no release: open a request that puts the pin \
@@ -906,7 +974,7 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, &laid, took);
+        let body = next.body(&trials, &laid, took, ours.is_some());
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -926,6 +994,12 @@ impl Way<'_> {
             passed: trials.commands(),
             laid,
         })
+    }
+
+    /// The version of `commit` that this machine built; none where it built none.
+    pub(crate) fn ours(&self, commit: &Commit) -> Result<Option<Release>, Refusal> {
+        let kept = self.proofs().versions().release(&commit.rev)?;
+        Ok(kept.filter(Release::is_ours))
     }
 
     /// Has `program` lay its own texts in `checkout`: the files that it wrote.
@@ -1056,7 +1130,9 @@ impl Way<'_> {
                 return Err(why).at(Stage::Look);
             }
         }
-        if let To::Version(number) = to {
+        // They act on GitHub's release, and one that this machine built has none.
+        let ours = self.ours(version).at(Stage::Look)?;
+        if let (To::Version(number), None) = (to, ours) {
             for command in &trials.passed {
                 if let Err(why) =
                     self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
@@ -1079,6 +1155,9 @@ impl Way<'_> {
             at: Timestamp::now(),
         };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
+        if let Err(why) = self.drops_built(version) {
+            out.print(format_args!("each program built here stays: {why}\n"))?;
+        }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
     }
@@ -1173,7 +1252,7 @@ impl Log {
 
 /// What the request of a version is made from.
 enum Made {
-    /// GitHub's release.
+    /// The version's program, GitHub's or the one that this machine built.
     Release(Version),
     /// The merge that moved the pin away from it.
     Merge(Sha),
@@ -1192,10 +1271,12 @@ pub(crate) struct Next {
 }
 
 impl Next {
-    /// That of `to`, where origin's main stands at `head`.
+    /// That of `to`, where origin's main stands at `head`: the commit of a version is the one that `versions` keep, else the
+    /// one of its tag.
     pub(crate) fn of(
         to: &To,
         main: &GitIn<'_>,
+        versions: &Versions,
         (head, named): (&Sha, &Commit),
     ) -> Result<Next, Refusal> {
         match to {
@@ -1205,6 +1286,17 @@ impl Next {
                     repo,
                     rev: head.clone(),
                 };
+                let next = |commit| Next {
+                    on: head.clone(),
+                    named: named.clone(),
+                    commit,
+                    made: Made::Release(version.clone()),
+                    branch: format!("{BRANCH}{version}"),
+                };
+                if let Some(rev) = versions.commit(version)? {
+                    commit.rev = rev;
+                    return Ok(next(commit));
+                }
                 let tag = format!("refs/tags/{version}");
                 let told = main.git(&[
                     "ls-remote",
@@ -1223,13 +1315,7 @@ impl Next {
                 commit.rev = rev
                     .parse()
                     .map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
-                Ok(Next {
-                    on: head.clone(),
-                    named: named.clone(),
-                    commit,
-                    made: Made::Release(version.clone()),
-                    branch: format!("{BRANCH}{version}"),
-                })
+                Ok(next(commit))
             }
             To::Next => Err(Refusal::new("`next` is no version")),
             To::Back => {
@@ -1273,8 +1359,15 @@ impl Next {
         }
     }
 
-    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial ran.
-    fn body(&self, trials: &Trials, laid: &[String], took: Option<Duration>) -> String {
+    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial
+    /// ran, and `ours` whether this machine built it.
+    fn body(
+        &self,
+        trials: &Trials,
+        laid: &[String],
+        took: Option<Duration>,
+        ours: bool,
+    ) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1298,6 +1391,12 @@ impl Next {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
         });
+        let unsigned = match (&self.made, ours) {
+            (Made::Release(_), true) => {
+                "- What built the program: this company's own machine did, and GitHub has no signed record of it.\n"
+            }
+            _ => "",
+        };
         let passed: String = trials
             .trial
             .iter()
@@ -1306,7 +1405,7 @@ impl Next {
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

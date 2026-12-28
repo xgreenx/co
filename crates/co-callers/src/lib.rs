@@ -31,6 +31,7 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
+mod making;
 mod manifests;
 mod names;
 mod opened;
@@ -47,6 +48,7 @@ mod script;
 mod sent;
 mod shelf;
 mod submodules;
+mod suites;
 mod symbol;
 mod testcode;
 mod tests;
@@ -57,9 +59,6 @@ mod typescript;
 mod uses;
 mod walk;
 mod workspaces;
-
-/// The branch that origin calls its main one, as the clone was told.
-pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 
 pub use build::BuildError;
 pub use co_facts::Find;
@@ -80,6 +79,10 @@ pub use fenced::FencedError;
 pub use index::{
     Index,
     MAKER,
+};
+pub use making::{
+    MakeError,
+    Making,
 };
 pub use names::NameKind;
 pub use opened::{
@@ -137,6 +140,15 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
+};
+pub use suites::{
+    Laid,
+    Outside,
+    Program,
+    Results,
+    Suite,
+    SuiteError,
+    Suites,
 };
 pub use tests::{
     Affected,

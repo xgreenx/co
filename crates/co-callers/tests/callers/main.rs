@@ -7,8 +7,6 @@ mod code;
 mod compiled;
 mod contracts;
 mod doors;
-#[cfg(target_os = "macos")]
-mod fence;
 mod form;
 mod guards;
 mod holes;
@@ -19,9 +17,12 @@ mod opens;
 mod own_tests;
 mod page;
 mod readers;
+#[cfg(target_os = "macos")]
+mod sandbox;
 mod scriptlints;
 mod sent;
 mod solidity;
+mod suites;
 mod uses;
 
 use co_callers::{

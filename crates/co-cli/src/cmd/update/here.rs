@@ -1,0 +1,127 @@
+//! The program of a version built on this machine: in fences of the system, by a compiler of the daemon's own. Nothing that
+//! the build wrote is used but the bytes answered here.
+
+use std::{
+    path::Path,
+    time::Duration,
+};
+
+use co_callers::{
+    Bounds,
+    Compiler,
+    MakeError,
+    Making,
+    Outside,
+    Results,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    Refusal,
+    Sha,
+};
+
+use super::fetch::Sum;
+use crate::cmd::daemon::compiler::Carried;
+
+/// How long git may take to compare two commits.
+const GIT: Duration = Duration::from_secs(60);
+/// What the clippy that a program carries is built from.
+const CLIPPY: [&str; 2] = ["clippy", "crates/co-facts"];
+
+/// What builds a version here.
+#[derive(Clone, Copy)]
+pub struct Here<'h> {
+    /// The clone that holds the commits of main.
+    pub history: &'h Path,
+    /// The version's folder. Both builds go on below it, each in a folder of its own, and write nowhere else.
+    pub folder: &'h Path,
+    /// The compiler's folder, by its path without links.
+    pub toolchain: &'h Path,
+    /// The clippy that the program that runs carries.
+    pub carried: Carried,
+    /// The commit that the program that runs was built from, by its short name.
+    pub serves: Option<&'h str>,
+    /// What starts programs.
+    pub runner: &'h dyn CommandRunner,
+}
+
+/// A program that was built here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Built {
+    /// Its bytes, read once.
+    pub program: Vec<u8>,
+    /// Their SHA-256.
+    pub sum: Sum,
+    /// What compiled it.
+    pub compiler: Compiler,
+}
+
+impl Here<'_> {
+    /// Builds the program of `commit`, which carries the clippy that serves where the commit changes nothing of it.
+    pub fn build(&self, commit: &Sha) -> Result<Built, MakeError> {
+        let packed = self.clippy(commit)?;
+        let program = self
+            .making(commit, &self.folder.join("program"))
+            .program(&packed)?;
+        Ok(Built {
+            sum: Sum::of(&program),
+            program,
+            compiler: Compiler::SERVES,
+        })
+    }
+
+    /// Runs the tests of `commit` that start a fence: their programs are built in one and started outside of it, with the
+    /// clippy that the commit's program would carry. `scripts` is the folder of `node` and TypeScript.
+    pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
+        let packed = self.clippy(commit)?;
+        let folder = self.folder.join("tests");
+        let making = self.making(commit, &folder);
+        let laid = making.lay(making.suites(&packed)?)?;
+        let results = laid.run(Outside {
+            compiler: &self.toolchain.join("bin"),
+            scripts,
+            runner: self.runner,
+        });
+        Ok(results?)
+    }
+
+    /// The clippy that a program of `commit` carries, packed: the one that serves where the commit changes nothing of it.
+    fn clippy(&self, commit: &Sha) -> Result<Vec<u8>, MakeError> {
+        match self.keeps_clippy(commit)? {
+            true => Ok(self.carried.packed.to_vec()),
+            false => self.making(commit, &self.folder.join("clippy")).clippy(),
+        }
+    }
+
+    fn making<'m>(&'m self, commit: &'m Sha, folder: &'m Path) -> Making<'m> {
+        Making {
+            clone: self.history,
+            commit,
+            folder,
+            toolchain: self.toolchain,
+            bounds: Bounds::default(),
+            runner: self.runner,
+        }
+    }
+
+    /// Whether the clippy that serves is built from what `commit` holds. A commit that git does not know differs.
+    fn keeps_clippy(&self, commit: &Sha) -> Result<bool, MakeError> {
+        let Some(serves) = self.serves.filter(|_| !self.carried.packed.is_empty()) else {
+            return Ok(false);
+        };
+        let words = [
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            serves,
+            commit.as_str(),
+            "--",
+        ];
+        let compared = Command::git(words.into_iter().chain(CLIPPY), GIT)
+            .cwd(self.history)
+            .env(Env::current().real().for_repo().own_git());
+        Ok(self.runner.run(&compared)?.succeeded())
+    }
+}

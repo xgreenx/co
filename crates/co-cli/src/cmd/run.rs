@@ -458,6 +458,57 @@ impl<'c, 'e> Queue<'c, 'e> {
         place.hand_to(command.args(["run", TURN]).arg(entry))
     }
 
+    /// Does `work` in this process once the turn of `what` has come. The run's output says why it failed.
+    pub(crate) fn in_turn<T, E: fmt::Display + From<Refusal>>(
+        &self,
+        what: What,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let (turn, mut log) = self.turn(what)?;
+        let done = work();
+        if let Err(why) = &done
+            && let Err(error) = writeln!(log, "{why}")
+        {
+            tracing::warn!(%error, "co run: a line of the log is not written");
+        }
+        let ended = turn.worked(done.is_ok(), &SystemClock);
+        ended.map_err(Refusal::from)?;
+        done
+    }
+
+    /// The turn of `what` for this process, once it has come. Refused where somebody took it out before.
+    fn turn(&self, what: What) -> Result<(Turn, fs::File), Refusal> {
+        let places = Lanes::of(self.company.build())?.places();
+        let stop = StaffHold {
+            store: Arc::clone(self.company.reader()?),
+            what: what.clone(),
+            said: Cell::new(false),
+        };
+        let place = self.runs.add(what, SystemClock.now().into())?;
+        let id = place.id();
+        let (mut turn, log) = place.taken(&self.runs)?;
+        match turn.wait(places, &stop, &Changes, &SystemClock)? {
+            true => Ok((turn, log)),
+            false => Err(Refusal::new(format!("run {id} was taken out of the queue"))),
+        }
+    }
+
+    /// Refused where the disk has no room for what a run builds, once programs of ended runs made some.
+    pub(crate) fn room(&self) -> Result<(), Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        let Some(least) = lanes.programs_need_gb() else {
+            return Ok(());
+        };
+        let short = || self.runs.short_of(least);
+        self.runs.spare_programs(SystemClock.now().into(), short)?;
+        match self.runs.short_of(least)? {
+            true => Err(Refusal::new(format!(
+                "the disk has less than the {least} GB free that a build needs"
+            ))),
+            false => Ok(()),
+        }
+    }
+
     /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
         if what.mac.is_some() || what.github == Some(Host::Linux) {

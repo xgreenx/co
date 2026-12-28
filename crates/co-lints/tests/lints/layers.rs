@@ -14,7 +14,10 @@ use cargo_metadata::{
 };
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     path::{
@@ -34,6 +37,75 @@ const APART: [&str; 4] = [
     "co-core: daemon_client",
     // A child another test starts holds a copy of the publisher's lock until it execs.
     "co-store: publish",
+];
+
+/// How a line names the branch `main` by hand.
+const MAIN: [&str; 5] = [
+    "\"main\"",
+    "origin/main",
+    "heads/main",
+    "ORIGIN_MAIN",
+    "LOCAL_MAIN",
+];
+
+/// The files that may, below `crates/`, by what they name so. The default branch of any other repository is what
+/// `co_github::FoundRepo` finds.
+const NAMES_MAIN: [(&str, &[&str]); 5] = [
+    (
+        "the branch of the company's own repository",
+        &[
+            "co-cli/src/cmd/settings/follow.rs",
+            "co-cli/src/cmd/settings/head.rs",
+            "co-cli/src/cmd/slack/merged.rs",
+            "co-cli/src/cmd/slack/shelf.rs",
+            "co-cli/src/cmd/update.rs",
+            "co-cli/src/cmd/update/proofs.rs",
+            "co-cli/src/git_in.rs",
+            "co-cli/src/main_head.rs",
+            "co-core/src/company.rs",
+            "co-core/src/lib.rs",
+            "co-core/src/sha.rs",
+            "co-github/src/github/checkout.rs",
+        ],
+    ),
+    (
+        "the branch that `co` itself is built from",
+        &[
+            "co-cli/src/cmd/daemon/train.rs",
+            "co-cli/src/cmd/unreleased.rs",
+            "co-cli/src/cmd/update/duties.rs",
+            "co-cli/src/cmd/update/live.rs",
+            "co-cli/src/cmd/update/next.rs",
+            "co-cli/src/cmd/update/version.rs",
+            "co-cli/src/provenance.rs",
+            "co-github/src/github/commit.rs",
+            "co-watch/src/fencetests.rs",
+            "co-watch/src/followmain.rs",
+            "co-watch/src/program.rs",
+            "co-watch/src/train.rs",
+        ],
+    ),
+    (
+        "Rust's own `main`",
+        &[
+            "co-callers/src/build.rs",
+            "co-callers/src/lints/uncalled.rs",
+            "co-callers/src/picks.rs",
+            "co-run/src/away/macos.rs",
+        ],
+    ),
+    (
+        "a folder or a repository that `co` makes",
+        &["co-cli/src/cmd/daemon/compiler.rs", "co-run/src/copies.rs"],
+    ),
+    (
+        "a repository that a test makes",
+        &[
+            "co-fixtures/src/github.rs",
+            "co-fixtures/src/knowledge.rs",
+            "co-fixtures/src/renamed.rs",
+        ],
+    ),
 ];
 
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
@@ -409,6 +481,20 @@ impl Workspace {
         Ok(found)
     }
 
+    /// Each file of a crate's source that names the branch `main` by hand, but in a comment.
+    fn main_by_hand(&self) -> Result<BTreeSet<String>, Box<dyn Error>> {
+        let mut found = BTreeSet::new();
+        for package in self.0.workspace_packages() {
+            let lines = self.lines_where(package, |line| {
+                !line.trim_start().starts_with("//")
+                    && MAIN.iter().any(|named| line.contains(named))
+            })?;
+            let files = lines.iter().filter_map(|line| line.rsplit_once(':'));
+            found.extend(files.map(|(file, _)| file.to_owned()));
+        }
+        Ok(found)
+    }
+
     /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
     fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
@@ -591,6 +677,19 @@ fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn E
     )?;
     let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
     assert_eq!(workspace.unrun_tests()?, ["a/src/parts/mod.rs:1"]);
+    Ok(())
+}
+
+/// Break: write `origin/main` in a file that reads a repository of anybody, or leave one in the list that names it no more.
+#[test]
+fn no_repository_s_default_branch_is_taken_for_main() -> Result<(), Box<dyn Error>> {
+    let files = NAMES_MAIN.iter().flat_map(|(_, files)| *files);
+    let named: BTreeSet<String> = files.map(|file| format!("crates/{file}")).collect();
+    assert_eq!(
+        Workspace::read()?.main_by_hand()?,
+        named,
+        "ask `co_github::FoundRepo` or `GitDir::origin_main` which branch is the default one",
+    );
     Ok(())
 }
 

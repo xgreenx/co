@@ -1,0 +1,470 @@
+//! A version of which GitHub has no program: when this machine builds one, and its build in the company's queue.
+
+use std::{
+    env,
+    fmt,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Write,
+    },
+    os::unix::process::CommandExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command as Process,
+        Stdio,
+    },
+};
+
+use co_callers::{
+    Compiler,
+    MakeError,
+    Results,
+};
+use co_core::{
+    Env,
+    IfThere as _,
+    Refusal,
+    Refuses,
+    Replace as _,
+    Repo,
+    RunError,
+    Sha,
+    StartsAlone as _,
+    System,
+};
+use co_github::Commit;
+use co_run::What;
+use co_sys::FileLock;
+use co_watch::train::End;
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use super::{
+    fetch::Version,
+    here::{
+        Built,
+        Here,
+    },
+    next::Out,
+    proofs::Proofs,
+    version::{
+        At as _,
+        Halt,
+        Stage,
+        Tail,
+        Way,
+    },
+};
+use crate::{
+    cmd::{
+        daemon::compiler::Carried,
+        msg::Print as _,
+        run::Queue,
+        toolchain::OwnToolchains,
+    },
+    git_in::GitIn,
+};
+
+/// The folder of the builds in that of the version.
+const FOLDER: &str = "build";
+/// The words by which the queue names a build.
+const WORDS: [&str; 5] = ["co", "version", "next", "--by-itself", "--builds"];
+/// Those by which it names a run of the tests that start a fence.
+const TESTS: [&str; 5] = ["co", "version", "next", "--by-itself", "--fence-tests"];
+/// What a build holds until its end, in the folder of the versions, and what it says, beside it.
+const LOCK: &str = "build.lock";
+const LOG: &str = "build.log";
+/// The builds that were put off since a version serves and since the last program or fault of the code: a [`PutOff`].
+const MISSED: &str = "build-missed";
+/// As many builds put off in a row are told, as with the calls of the daemon that miss a step.
+const TOLD_AT: u32 = 2;
+/// When a build ended last, which the daemon follows.
+const BUILT: &str = "built";
+/// The file in which a commit names its compiler.
+const COMPILER: &str = "rust-toolchain.toml";
+
+/// The builds in a row that gave no program, with nothing that says that the code was at fault.
+#[derive(Serialize, Deserialize)]
+struct PutOff {
+    /// The version that main named meanwhile: another one ends the standstill, whoever built it.
+    named: Sha,
+    times: u32,
+    /// What ended the last one, or the one that is told: other words would be told anew.
+    why: String,
+}
+
+/// A version that this machine builds.
+pub struct Wanted {
+    /// Its commit.
+    pub commit: Commit,
+    /// The repository that holds the commit.
+    pub history: PathBuf,
+    /// The folder below which it is built.
+    pub folder: PathBuf,
+}
+
+/// A process of this program that outlives the one that starts it.
+pub(crate) struct Beside<'b> {
+    /// The main checkout, in which it starts.
+    pub(crate) main: &'b Path,
+    /// The file that takes what it says.
+    pub(crate) log: &'b Path,
+}
+
+impl Beside<'_> {
+    /// Starts it with `words`, in a group of its own: whoever takes it out of the queue ends that group, and an update that
+    /// it brings starts the daemon anew.
+    pub(crate) fn start(&self, words: &[&str]) -> io::Result<Child> {
+        if let Some(folder) = self.log.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let says = File::create(self.log)?;
+        Process::new(env::current_exe()?)
+            .args(words)
+            .current_dir(self.main)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(says.try_clone()?)
+            .stderr(says)
+            .start_alone()
+    }
+}
+
+/// Builds the program of a version on this machine.
+pub trait Builds {
+    /// Has [`Way::builds_own`] go on in a process of its own, which outlives this one.
+    fn start(&self) -> Result<(), Refusal>;
+
+    /// The program of `wanted`. Once the build's turn has come, `newer` gives the version that takes its place, if one did
+    /// since, and `wanted` is that one then.
+    fn build(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Built, Unbuilt>;
+
+    /// What came of the tests of `wanted` that start a fence. `newer` as with [`Builds::build`].
+    fn tests(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Results, Unbuilt>;
+}
+
+/// Why no program came of a version.
+#[derive(Debug, thiserror::Error)]
+pub enum Unbuilt {
+    /// Another compiler builds it than the one that this program brings: GitHub's program of it is waited for.
+    #[error("this machine does not build it: {0}")]
+    Elsewhere(MakeError),
+    /// Nothing says that its code is at fault: a later call builds it.
+    #[error("{0}")]
+    Later(Refusal),
+    /// It does not compile, or its program is not what it has to be.
+    #[error("{0}")]
+    Faulty(MakeError),
+}
+
+impl Refuses for Unbuilt {}
+
+impl From<MakeError> for Unbuilt {
+    fn from(error: MakeError) -> Unbuilt {
+        match error {
+            MakeError::OtherCompiler { .. } => Unbuilt::Elsewhere(error),
+            MakeError::NoCompiler(_)
+            | MakeError::NoProgram(_)
+            | MakeError::NoSuite
+            | MakeError::Refused(_)
+            | MakeError::Run(RunError::Failed { code: Some(_), .. }) => {
+                Unbuilt::Faulty(error)
+            }
+            // Without an exit code the fence ended it at a bound, or a signal did: a busy machine is enough for that.
+            MakeError::Run(_)
+            | MakeError::Unfetched(_)
+            | MakeError::Fenced(_)
+            | MakeError::Checkout(_)
+            | MakeError::Folder(_)
+            | MakeError::Io { .. } => Unbuilt::Later(error.into()),
+        }
+    }
+}
+
+impl From<Refusal> for Unbuilt {
+    fn from(why: Refusal) -> Unbuilt {
+        Unbuilt::Later(why)
+    }
+}
+
+/// What builds a version in its turn in the company's queue, by a compiler of the update's own.
+pub(crate) struct InQueue<'q, 'c, 'e> {
+    pub(crate) queue: &'q Queue<'c, 'e>,
+    pub(crate) toolchains: Option<OwnToolchains>,
+    pub(crate) env: &'q Env,
+    /// The main checkout, in which the process of a build starts.
+    pub(crate) main: &'q Path,
+    /// The folder of the versions.
+    pub(crate) versions: PathBuf,
+    /// The folder of the programs that read scripts.
+    pub(crate) scripts: PathBuf,
+}
+
+impl InQueue<'_, '_, '_> {
+    /// Refused where this program's compiler is another than the one that `wanted` names.
+    fn compiles(&self, wanted: &Wanted) -> Result<(), Unbuilt> {
+        let named = format!("{}:{COMPILER}", wanted.commit.rev);
+        let named = GitIn::of(&wanted.history, self.env).git(&["show", &named])?;
+        Ok(Compiler::SERVES.builds(&named)?)
+    }
+
+    /// Has `work` done at the commit of `wanted` once the turn has come, or at that of what `newer` gives then. The queue
+    /// names it by `words`.
+    fn at<T>(
+        &self,
+        words: &[&str],
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+        work: impl FnOnce(&Here<'_>, &Sha) -> Result<T, Unbuilt>,
+    ) -> Result<T, Unbuilt> {
+        let toolchains = self.toolchains.as_ref().ok_or_else(|| {
+            Refusal::new("this program names no compiler of its own for this system")
+        })?;
+        // Before the turn: a commit that waits for GitHub's program is met again at each call.
+        self.compiles(wanted)?;
+        let what = What::by_itself(
+            (&wanted.commit.repo, &wanted.history, &wanted.commit.rev),
+            words.iter().map(|word| (*word).to_owned()).collect(),
+        );
+        self.queue.in_turn(what, || {
+            if let Some(newer) = newer(&wanted.commit)? {
+                *wanted = newer;
+                self.compiles(wanted)?;
+            }
+            self.queue.room()?;
+            let runner = System::default();
+            let compiler = toolchains.laid(&runner).map_err(Refusal::of)?;
+            let here = Here {
+                history: &wanted.history,
+                folder: &wanted.folder,
+                toolchain: compiler.root(),
+                carried: Carried::OURS,
+                serves: Some(env!("CO_COMMIT")).filter(|commit| !commit.is_empty()),
+                runner: &runner,
+            };
+            work(&here, &wanted.commit.rev)
+        })
+    }
+}
+
+impl Builds for InQueue<'_, '_, '_> {
+    fn start(&self) -> Result<(), Refusal> {
+        let log = self.versions.join(LOG);
+        let beside = Beside {
+            main: self.main,
+            log: &log,
+        };
+        match beside.start(&WORDS[1..]) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(Refusal::new(format!("{}: {e}", log.display()))),
+        }
+    }
+
+    fn build(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Built, Unbuilt> {
+        self.at(&WORDS, wanted, newer, |here, commit| {
+            here.build(commit).map_err(|error| match error.into() {
+                // A compiler that finds no room fails as one that finds a fault does.
+                Unbuilt::Faulty(error) => match self.queue.room() {
+                    Ok(()) => Unbuilt::Faulty(error),
+                    Err(full) => Unbuilt::Later(full),
+                },
+                other => other,
+            })
+        })
+    }
+
+    fn tests(
+        &self,
+        wanted: &mut Wanted,
+        newer: &dyn Fn(&Commit) -> Result<Option<Wanted>, Refusal>,
+    ) -> Result<Results, Unbuilt> {
+        self.at(&TESTS, wanted, newer, |here, commit| {
+            Ok(here.tests(commit, &self.scripts)?)
+        })
+    }
+}
+
+impl Way<'_> {
+    /// What each build writes at its end, in the update's folder `builds`.
+    pub(crate) fn built_file(builds: &Path) -> PathBuf {
+        Proofs::folder_in(builds).join(BUILT)
+    }
+
+    /// The newest of `later`, the commits of `repo`'s main after a version, newest first, that this machine builds: its
+    /// checks passed. None where the settings have it build none.
+    pub(crate) fn own(
+        &self,
+        repo: &Repo,
+        later: Vec<Sha>,
+    ) -> Result<Option<Sha>, Refusal> {
+        if later.is_empty() || !self.daemon()?.is_some_and(|next| next.here) {
+            return Ok(None);
+        }
+        let passed = Commit::passed_on_main(repo, self.update.github);
+        let passed = passed.map_err(Refusal::of)?;
+        Ok(later.into_iter().find(|rev| passed.contains(rev)))
+    }
+
+    pub(crate) fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
+        commit.prove(self.update.github).map_err(Refusal::of)?;
+        Ok(Wanted {
+            history: self.history(&commit)?,
+            folder: self.proofs().own(&commit).join(FOLDER),
+            commit,
+        })
+    }
+
+    /// The newest version after `than` that this machine builds.
+    pub(crate) fn passed_since(&self, than: &Commit) -> Result<Option<Wanted>, Refusal> {
+        let Some(tip) = self.tip(than)? else {
+            return Ok(None);
+        };
+        let github = self.update.github;
+        let later = github.merged(&than.repo, &tip, Some(&than.rev));
+        let later = later.map_err(Refusal::of)?;
+        let later = later.into_iter().map(|landed| landed.commit).collect();
+        let newest = self.own(&than.repo, later)?.map(|rev| Commit {
+            repo: than.repo.clone(),
+            rev,
+        });
+        newest.map(|commit| self.wanted(commit)).transpose()
+    }
+
+    /// Has this machine build `next` beside this call, which holds the turn of the versions, and says so. Once
+    /// [`TOLD_AT`] builds in a row were put off, each call stops with the same words until a build ends well, though another
+    /// one begins: the daemon tells them once.
+    pub(crate) fn has_built(
+        &self,
+        (named, next): (&Commit, &Out),
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
+        let lock = FileLock::try_open(&self.folder().join(LOCK)).at(Stage::Fetch)?;
+        if lock.is_some() {
+            drop(lock);
+            self.builds.start().at(Stage::Fetch)?;
+        }
+        out.print(format_args!(
+            "GitHub has no program of {}: this machine builds it\n",
+            next.version
+        ))?;
+        let PutOff { times, why, .. } = self.put_off(named).at(Stage::Fetch)?;
+        if times < TOLD_AT {
+            return Ok(End::Newest);
+        }
+        let told = format!(
+            "{TOLD_AT} builds in a row gave no program, and another goes on: {why}"
+        );
+        Err(told).at(Stage::Build)
+    }
+
+    /// The builds that were put off since main names `named` and since the last one that ended well.
+    fn put_off(&self, named: &Commit) -> Result<PutOff, Refusal> {
+        let none = PutOff {
+            named: named.rev.clone(),
+            times: 0,
+            why: String::new(),
+        };
+        let file = self.folder().join(MISSED);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        let Some(text) = fs::read(&file).if_there().map_err(unread)? else {
+            return Ok(none);
+        };
+        let kept: PutOff = serde_json::from_slice(&text).map_err(|e| unread(e.into()))?;
+        Ok(if kept.named == none.named { kept } else { none })
+    }
+
+    /// Counts a build that ended with `why`.
+    fn puts_off(&self, named: &Commit, why: &Refusal) -> Result<(), Refusal> {
+        let mut put_off = self.put_off(named)?;
+        if put_off.times < TOLD_AT {
+            put_off.why = Tail(&why.to_string()).to_string();
+        }
+        put_off.times = put_off.times.saturating_add(1);
+        let text = serde_json::to_string(&put_off).map_err(Refusal::of)?;
+        self.writes(MISSED, &text)
+    }
+
+    /// Builds the version that comes next and keeps its program, unless another build goes on. A program that is there, or
+    /// a fault of the code, has the daemon look at once; what was put off waits for its next look, else a full disk would have
+    /// one build follow the other.
+    pub fn builds_own(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        let lock = self.folder().join(LOCK);
+        let unlocked = |e| Refusal::new(format!("{}: {e}", lock.display()));
+        let Some(_lock) = FileLock::try_open(&lock).map_err(unlocked)? else {
+            return Ok(());
+        };
+        let Some((named, mut next)) = self.next_own()? else {
+            return Ok(());
+        };
+        match self.built(&mut next) {
+            Ok(()) => out.print(format_args!("built {}\n", next.version))?,
+            Err(why) => {
+                out.print(format_args!("{}: {why}\n", next.version))?;
+                match why {
+                    Unbuilt::Elsewhere(_) => return Ok(()),
+                    // The run's output in the queue holds all of it.
+                    Unbuilt::Later(why) => return self.puts_off(&named, &why),
+                    Unbuilt::Faulty(why) => {
+                        let why = Tail(&why.to_string()).to_string();
+                        let why = format!("this machine does not build it: {why}");
+                        self.leaves_own(&next.commit.rev, why)?;
+                    }
+                }
+            }
+        }
+        let missed = self.folder().join(MISSED);
+        fs::remove_file(&missed)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", missed.display())))?;
+        self.writes(BUILT, &Timestamp::now())
+    }
+
+    /// Builds the program of `next` and keeps it, or that of a newer one, which `next` is then.
+    fn built(&self, next: &mut Out) -> Result<(), Unbuilt> {
+        let mut wanted = self.wanted(next.commit.clone())?;
+        let newer = |than: &Commit| self.passed_since(than);
+        let built = self.builds.build(&mut wanted, &newer);
+        let Wanted { commit, folder, .. } = wanted;
+        if let Err(error) = fs::remove_dir_all(&folder).if_there() {
+            tracing::warn!(folder = %folder.display(), %error, "co version: the files of a build stay");
+        }
+        next.version = Version::of_main(&commit.rev);
+        next.commit = commit;
+        let proofs = self.proofs();
+        Ok(proofs.versions().keep_built(&next.commit.rev, built?)?)
+    }
+
+    /// Writes `text` to the file `name` of the folder.
+    pub(crate) fn writes(
+        &self,
+        name: &str,
+        text: &dyn fmt::Display,
+    ) -> Result<(), Refusal> {
+        let file = self.folder().join(name);
+        file.replace_with(text.to_string().as_bytes())
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
+    }
+}

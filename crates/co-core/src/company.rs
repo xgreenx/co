@@ -241,6 +241,18 @@ pub fn main_ref() -> &'static str {
     }
 }
 
+impl Repo {
+    /// The name of the default branch as the settings have it: of the company's own repository, and of each that stands on
+    /// this computer; none for any other.
+    pub fn settled_branch(&self) -> Option<&'static str> {
+        let place = places().iter().find(|place| place.repo == *self);
+        let own = || LOCAL_MAIN.trim_start_matches("refs/heads/");
+        place
+            .map(|place| place.main.as_str())
+            .or_else(|| (self.as_str() == REPOSITORY).then(own))
+    }
+}
+
 /// The repositories whose reviewed changes co merges itself: the company's own where the settings name none on GitHub, and
 /// each `[[repository]]`.
 pub fn places() -> &'static [Place] {
@@ -268,11 +280,12 @@ pub struct Settings {
     sample: bool,
     /// Whether `repository` is one on GitHub.
     pub remote: bool,
-    /// The company's own repository, as `owner/name`.
+    /// The company's own repository, as `owner/name` in small letters.
     pub repository: String,
     /// The repositories that stand on this computer alone.
     pub places: Vec<Place>,
-    program_repository: String,
+    /// The repository of co's own code, as `owner/name`.
+    pub program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
     owner: String,
@@ -369,7 +382,8 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.as_ref().map(|app| app.login.0.clone());
-        let repository = file.name();
+        // GitHub takes a name in any letters, and a [`Repo`] holds it in small ones.
+        let repository = file.name().to_ascii_lowercase();
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
@@ -391,7 +405,7 @@ impl From<Document> for Settings {
             remote: own.is_some(),
             repository,
             places: alone.into_iter().chain(file.repository.0).collect(),
-            program_repository: program.0,
+            program_repository: program.0.to_ascii_lowercase(),
             public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),

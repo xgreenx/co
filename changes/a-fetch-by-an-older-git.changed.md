@@ -1,0 +1,1 @@
+- **On a Mac whose Xcode has a git before 2.41, submodules and libraries of contracts are fetched again.** `co callers` said that the network was missing.
