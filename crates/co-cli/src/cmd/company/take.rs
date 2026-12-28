@@ -350,7 +350,7 @@ impl BeforeCode<'_> {
                 .and_then(|id| id.parse::<QuestionId>().ok());
             let answer = id.and_then(|id| self.asked?.answer(&id));
             match (answer, self.asked) {
-                (Some(Answer::Words(words)), _) => {
+                (Some(Answer::Chosen { words, .. } | Answer::Words(words)), _) => {
                     writeln!(f, "  {waits}, answered: {words}")?
                 }
                 (Some(Answer::Wordless), _) => {

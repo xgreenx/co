@@ -40,6 +40,7 @@ use co_fixtures::{
 use co_ledger::{
     Signature,
     gripes::{
+        Counts,
         End,
         Gripe,
         Gripes,
@@ -963,12 +964,17 @@ impl Desk {
 
     /// `text` named by `by` as a gripe of its own.
     fn griped(&self, by: &str, text: &str) -> Outcome {
+        self.griped_as(by, text, None)
+    }
+
+    fn griped_as(&self, by: &str, text: &str, counts: Option<Counts>) -> Outcome {
         let naming = Naming {
             at: self.store().now().into(),
             by: by.into(),
             row: None,
             text: text.into(),
             minutes: None,
+            counts,
         };
         let gripes = Gripes::of(self.store())?;
         let named = gripes.name(Which::New, naming, &self.config().approvals, |_| {
@@ -1110,6 +1116,29 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
     end("C")?;
     let held = desk.gripes()?;
     assert_eq!((held.len(), held[0].minutes()), (1, Minutes(20)));
+    Ok(())
+}
+
+/// Breaks: know the gripe of the waits by its text alone; or no longer know one that a line without its kind began.
+#[test]
+fn the_gripe_of_the_waits_is_known_by_its_kind() -> Outcome {
+    let ends = |text: &str, counts: Option<Counts>| -> Outcome<Vec<usize>> {
+        let desk = desk(&["| A. one | dev-row | | open |"])?;
+        desk.co("dev-row").take(desk.id(), also("A"))?;
+        desk.griped_as("co", text, counts)?;
+        let done = Done {
+            results: &[Proof::Link("https://example.org/run/7".into())],
+            seen: Some(&LOOK.parse().expect("a look")),
+            parts: &["1=done".parse().expect("a part")],
+            runs: Some(&Red(0)),
+            ..Done::default()
+        };
+        desk.ends("dev-row", "A", How::Done(done))?;
+        Ok(desk.gripes()?.iter().map(|one| one.named.len()).collect())
+    };
+    assert_eq!(ends("the runs stood in line", Some(Counts::Queue))?, [2]);
+    assert_eq!(ends("waits in the queue of runs", None)?, [2]);
+    assert_eq!(ends("the runs stood in line", None)?, [1, 1]);
     Ok(())
 }
 

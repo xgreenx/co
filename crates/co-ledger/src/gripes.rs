@@ -94,6 +94,14 @@ impl fmt::Display for Minutes {
     }
 }
 
+/// What `co` counts on a gripe of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Counts {
+    /// The time that runs waited in their queue.
+    Queue,
+}
+
 /// One time a member named a gripe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Naming {
@@ -109,6 +117,9 @@ pub struct Naming {
     /// The time it cost them, where they know it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<Minutes>,
+    /// What `co` counts there; none where a member names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Counts>,
 }
 
 /// What a gripe ends by.

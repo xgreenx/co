@@ -34,7 +34,7 @@ use co_github::{
     GitHub,
     Landed,
     PullRequest,
-    crowd::ALONE,
+    crowd::Apart,
 };
 use co_store::{
     order::Subtask,
@@ -126,7 +126,8 @@ pub(crate) const GOES_LIVE: &str = "what goes live is merged by itself.";
 impl Offer<'_> {
     /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
     pub fn text(&self) -> String {
-        format!("{}\n\n{ALONE} {}\n", self.body.trim_end(), self.alone)
+        let alone = Apart::Alone(self.alone.to_owned());
+        format!("{}\n\n{alone}\n", self.body.trim_end())
     }
 
     /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the

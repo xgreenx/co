@@ -22,6 +22,7 @@ use co_core::{
     Refusal,
     Repo,
     Routing,
+    RunRef,
     Sha,
     TEAM_LEAD,
     TaskId,
@@ -898,14 +899,11 @@ impl<G: GitHub> Crowd<G> {
         })?)
     }
 
-    /// The red run that stops the merges in `repo`, where `named` is its link or that of a part of it, such as a job; none
-    /// where that does not read.
-    fn stopped_by(&self, repo: &Repo, named: &str) -> Option<String> {
+    /// The red run that stops the merges in `repo`, where it is `named`; none where that does not read.
+    fn stopped_by(&self, repo: &Repo, named: &RunRef) -> Option<String> {
         let rows = MainRow::all(&self.build).ok()?;
-        let part = |run: &String| named.strip_prefix(run.as_str());
-        self.red_run(&rows, repo)?.filter(|run| {
-            part(run).is_some_and(|part| part.is_empty() || part.starts_with('/'))
-        })
+        let same = |run: &String| run.parse().is_ok_and(|run: RunRef| run == *named);
+        self.red_run(&rows, repo)?.filter(same)
     }
 
     /// The red run that stops the merges in `repo` now, if one does; none where that does not read.

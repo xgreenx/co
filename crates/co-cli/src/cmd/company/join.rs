@@ -332,9 +332,9 @@ impl JoinArgs {
 }
 
 /// git and gh, as a member's shell runs them in a folder: a push is searched and held as any other.
-struct Tools<'a> {
-    folder: &'a Path,
-    env: &'a Env,
+pub(super) struct Tools<'a> {
+    pub(super) folder: &'a Path,
+    pub(super) env: &'a Env,
 }
 
 /// What a join put onto a branch.
@@ -377,7 +377,7 @@ impl Tools<'_> {
     }
 
     /// Runs `gh <args>` with `input` on its standard input.
-    fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
+    pub(super) fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
         let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned());
         let env = self.env.clone().past_closed_login();
         self.ran(Run::new(argv, CALL).env(env).input(input))?;

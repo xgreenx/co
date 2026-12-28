@@ -1220,6 +1220,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr first oven --because w",
                 "pr apart oven --because w",
+                "pr says https://github.com/ada/company/pull/9 --alone w",
                 "change take",
                 "change take C-0001",
                 "pr take",

@@ -55,9 +55,6 @@ use crate::company::{
     CompanyError,
 };
 
-/// The answer by which the owner lets a point be built as proposed.
-pub(crate) const YES: &str = "yes";
-
 /// Puts a point that would be built otherwise to the owner.
 pub trait AsksOwner {
     /// The question that asks `change`: the one that is open there already, else a new one.
@@ -129,12 +126,12 @@ impl ChangedPoint {
             return Some(format!("nobody asked the owner about {point}: {again}"));
         };
         Some(match answer {
-            Some(answer) if answer.says(YES) => return None,
+            Some(answer) if answer.says(Answer::YES) => return None,
             None => format!("{asked} waits for the owner's answer about {point}"),
             Some(Answer::TakenBack) => {
                 format!("{asked} about {point} was taken back: {again}")
             }
-            Some(Answer::Words(_) | Answer::Wordless) => format!(
+            Some(Answer::Chosen { .. } | Answer::Words(_) | Answer::Wordless) => format!(
                 "the owner did not say yes to {asked} about {point}: build it as he says there, then {again}"
             ),
         })
