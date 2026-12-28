@@ -379,6 +379,25 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     Ok(())
 }
 
+/// A start whose links fail still gets the line with the checkout's own programs, and hears of the failure. Break: end
+/// the start where the links fail.
+#[test]
+fn a_start_whose_links_fail_keeps_the_checkout_s_programs() -> Result<(), Box<dyn Error>>
+{
+    let copied = Copied::new()?;
+    let start = Start::new()?;
+    fs::write(start.home.path().join("state"), "no folder")?;
+    let lines = start.lines(&copied.checkout);
+    let said = lines.serve(StartAsk {
+        file: start.file.clone(),
+        line: StartLine::Path,
+    });
+    assert!(matches!(said, Err(NoLine::Unlaid { .. })), "{said:?}");
+    let line = fs::read_to_string(&start.file)?;
+    assert!(line.contains("bin/shims"), "{line}");
+    Ok(())
+}
+
 /// A folder of programs that is a link gives no name of the folder it leads to, and the other's programs are linked all
 /// the same. Break: read the folder through the link.
 #[test]

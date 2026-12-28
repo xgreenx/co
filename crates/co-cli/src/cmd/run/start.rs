@@ -193,7 +193,8 @@ impl Program {
         }
     }
 
-    /// The options that would point `verb`, a light command that writes or removes files, past the clone it starts in.
+    /// The options that would point `verb` past the clone it starts in: of `forge fmt`, which rewrites a project's files,
+    /// and `cargo clean`, which removes them. No other light command is held to its clone.
     fn past_clone(self, verb: &str) -> &'static [&'static str] {
         match (self, verb) {
             (Program::Forge, "fmt") => &["--root", "--config-path"],

@@ -96,7 +96,7 @@ pub enum StartLine {
     Nonomatch,
 }
 
-/// Why the daemon wrote no line.
+/// Why the daemon wrote no line, or one whose links are missing.
 #[derive(Debug, thiserror::Error)]
 pub enum NoLine {
     /// The path is not one that Claude Code gives a hook.
@@ -110,7 +110,7 @@ pub enum NoLine {
     /// The main checkout has no programs of its own.
     #[error("no folder {}", .0.display())]
     NoShims(PathBuf),
-    /// The folder of links was not laid.
+    /// The folder of links was not laid; the line is in the file all the same.
     #[error("the links of {}: {source}", folder.display())]
     Unlaid {
         /// The folder.
@@ -184,24 +184,26 @@ impl Serves for StartLines {
         let Some((conversation, name)) = StartLines::named(&sessions, &file) else {
             return Err(NoLine::NoStart { file, sessions });
         };
-        let line = match line {
+        // The guards of bin/shims and bin/builds come on PATH where the links fail too, and the failure is told after.
+        let (line, laid) = match line {
             StartLine::Path if !self.checkout.shims().is_dir() => {
                 return Err(NoLine::NoShims(self.checkout.shims()));
             }
             StartLine::Path => {
-                self.tools.lay().map_err(|source| NoLine::Unlaid {
+                let laid = self.tools.lay().map_err(|source| NoLine::Unlaid {
                     folder: self.tools.folder.clone(),
                     source,
-                })?;
-                self.checkout.export(&self.tools)
+                });
+                (self.checkout.export(&self.tools), laid)
             }
-            StartLine::Nonomatch => b"setopt nonomatch\n".to_vec(),
+            StartLine::Nonomatch => (b"setopt nonomatch\n".to_vec(), Ok(())),
         };
         PlainFolder::below(&sessions, conversation)
             .and_then(|folder| StartLines::add(&folder, name, &line))
             .map_err(|source| NoLine::Unwritten {
                 file: file.clone(),
                 source,
-            })
+            })?;
+        laid
     }
 }
