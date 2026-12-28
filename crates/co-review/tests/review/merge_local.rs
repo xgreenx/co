@@ -100,6 +100,10 @@ impl AsksBeforeMerge for Machine {
         Ok(run.map(|(_, run)| *run))
     }
 
+    fn whole_run(&self, words: &str) -> String {
+        format!("--all \"why\" -- {words}")
+    }
+
     fn settings(&self, _: &ChangeName, _: &Sha) -> Result<Files, Refusal> {
         Ok(self.settings.clone())
     }
@@ -464,6 +468,7 @@ fn a_test_that_the_table_asks_for_passes_on_the_very_files_first() -> Outcome {
     let change = shop.reviewed()?;
     let why = shop.refuses(change)?;
     assert!(why.contains("ask for a run of `make test`"), "{why}");
+    assert!(why.contains("T-0001 --all \"why\" -- make test`"), "{why}");
     let run = |passed| EndedRun { id: 7, passed };
     let tree = |of: &str| shop.git(&["rev-parse", &format!("{of}^{{tree}}")]);
     let (own, other) = (tree("brakes"), tree("master"));

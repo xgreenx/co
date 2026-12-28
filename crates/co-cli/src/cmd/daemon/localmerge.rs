@@ -39,7 +39,10 @@ use co_review::{
         },
     },
 };
-use co_run::Runs;
+use co_run::{
+    NamedTests,
+    Runs,
+};
 use co_store::{
     roster::Session,
     store::Store,
@@ -81,6 +84,10 @@ impl AsksBeforeMerge for Asks<'_> {
         let runs = Runs::home(&self.merges.home)?;
         let last = runs.last_of(tree, words, since)?;
         Ok(last.map(|(id, passed)| EndedRun { id, passed }))
+    }
+
+    fn whole_run(&self, words: &str) -> String {
+        NamedTests::whole_run(words, "a merge asks for every test")
     }
 
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal> {

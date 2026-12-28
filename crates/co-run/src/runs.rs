@@ -824,7 +824,8 @@ impl Runs {
     }
 
     /// The newest run over exactly the files of `tree` whose command is `words`, among those that passed or failed: its
-    /// number, and whether it passed. None older than `since` is read.
+    /// number, and whether it passed. One in a folder below the top counts as another command, and so does one that keeps
+    /// to some of its tests. None older than `since` is read.
     pub fn last_of(
         &self,
         tree: &str,
@@ -846,6 +847,8 @@ impl Runs {
             };
             let what = run.what;
             let there = what.tree.is_some_and(|own| own.as_str() == tree)
+                && what.folder.as_os_str().is_empty()
+                && what.picked.is_none()
                 && what.command.join(" ") == words;
             there.then_some((run.id, passed))
         }))

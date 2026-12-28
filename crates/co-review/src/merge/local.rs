@@ -111,6 +111,9 @@ pub trait AsksBeforeMerge {
         since: At,
     ) -> Result<Option<EndedRun>, Refusal>;
 
+    /// The arguments of `co run add` that make such a run of the whole command `words`.
+    fn whole_run(&self, words: &str) -> String;
+
     /// What the check of the company's settings finds once `change` of the company's own repository is in at `head`.
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal>;
 }
@@ -289,8 +292,9 @@ impl Company<'_> {
         let mut runs = Vec::new();
         for words in table.unnamed_runs(&place.repo, &paths, "") {
             let again = format!(
-                "`co run add --task {} -- {words}` in a checkout of {} runs it.",
+                "`co run add --task {} {}` at the top of a checkout of {} runs it.",
                 task.id,
+                local.asks.whole_run(&words),
                 opened.head.short_sha()
             );
             match local.asks.last_run(&tree, &words, since)? {

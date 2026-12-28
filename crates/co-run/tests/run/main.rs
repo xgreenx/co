@@ -77,6 +77,7 @@ use co_run::{
     Lanes,
     Out,
     Over,
+    PickedTests,
     Place,
     Places,
     Reach,
@@ -1195,7 +1196,8 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
-/// Breaks: take the oldest; one over other files; one of a longer command; one that nobody let end; or one from before.
+/// Breaks: take the oldest; one over other files; one of a longer command; one in a folder below;
+/// one of some tests alone; one that nobody let end; or one from before.
 #[test]
 fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     let machine = Machine::new();
@@ -1219,6 +1221,25 @@ fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
     ends(&["false", "true", "--all"]);
     ends(&["true", "--all", "--test", "one"]);
     assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    let mut within = what.clone();
+    within.folder = "sub".into();
+    fs::create_dir_all(machine.clone().join("sub")).expect("a folder");
+    let id = machine.add(within);
+    machine.ended(id);
+    assert_eq!(
+        words(&what, "true --all"),
+        Some((passed, true)),
+        "in a folder below"
+    );
+    let mut some = what.clone();
+    some.picked = PickedTests::of(["one".to_owned()].into(), 2);
+    let id = machine.add(some);
+    machine.ended(id);
+    assert_eq!(
+        words(&what, "true --all"),
+        Some((passed, true)),
+        "some tests alone"
+    );
     let failed = ends(&["false"]);
     assert_eq!(words(&what, "false"), Some((failed, false)));
     let waits = machine.runs.add(what.clone(), SystemClock.now().into());
