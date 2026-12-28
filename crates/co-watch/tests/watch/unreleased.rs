@@ -364,3 +364,16 @@ fn a_trial_past_its_end_asks_its_lead_once() {
     .unwrap();
     assert_eq!(pass(&mut BTreeSet::new(), "2026-12-26"), []);
 }
+
+/// Break: call a feature on since its switch stands lower than its trial has it.
+#[test]
+fn a_trial_that_is_switched_off_is_not_on() {
+    let desk = Desk::new();
+    let build = desk.settings(&[("lints.toml", &LINTS.replace("told", "off"))]);
+    let off = Switch::modes(&build, "lints.toml").unwrap();
+    let unreleased = Unreleased::of(&build).unwrap().unwrap();
+    assert_eq!(
+        unreleased.faults(&build, &off).unwrap(),
+        Vec::<String>::new()
+    );
+}

@@ -712,16 +712,18 @@ impl Setting {
         )
     }
 
-    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
+    /// The keys at the top of the file that switch a guard. Each is off where the file leaves it out, but for one that
+    /// [serves unsaid](Switch::serves_unsaid).
     fn switches(self) -> &'static [&'static str] {
         match self {
             Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
-            Setting::Shell => &["closed"],
+            Setting::Lints => &["asked"],
+            Setting::Shell => &["closed", "refuse_crashed"],
             _ => &[],
         }
     }
 
-    /// The switches that the file in `build` leaves out; none for a file that is not there, whose duty does not run.
+    /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does not run.
     pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
         if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
             return Ok(Vec::new());
@@ -731,11 +733,12 @@ impl Setting {
         let switches = self.switches().iter().copied();
         Ok(switches
             .filter(|switch| !said.contains_key(*switch))
+            .filter(|switch| !Switch::of(self.file(), switch, None).serves_unsaid())
             .collect())
     }
 
-    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false`, each `mode` that is
-    /// `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company without it does not
+    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false` or to nobody, each
+    /// `mode` that is `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company without it does not
     /// use what it sets.
     pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
         let file = self.file();
@@ -748,13 +751,14 @@ impl Setting {
         }
         let stands = self.switches().iter();
         let stands = stands.map(|switch| (*switch, said.get(*switch)));
-        let is_off = |stands: &Option<&toml::Value>| {
-            stands.is_none_or(|value| value.as_bool() == Some(false))
-        };
         off.extend(
             stands
-                .filter(|(_, stands)| is_off(stands))
-                .map(|(switch, stands)| Switch::of(file, switch, stands)),
+                .map(|(key, stands)| (Switch::of(file, key, stands), stands))
+                .filter(|(switch, stands)| {
+                    let on = stands.map(Switch::turns_on);
+                    !on.unwrap_or_else(|| switch.serves_unsaid())
+                })
+                .map(|(switch, _)| switch),
         );
         Ok(off)
     }

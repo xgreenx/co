@@ -30,9 +30,33 @@ by = "team-lead"
 switch = { file = "routing.toml", key = "asks_steps", off = false }
 
 [[feature]]
+name = "the next piece of work"
+does = "tells a member, as a turn ends, which piece of work is next"
+why = "the members of a new company have no rows yet"
+needs = "a plan with free rows, then the names of the members, or `all`"
+by = "team-lead"
+switch = { file = "routing.toml", key = "next_piece", off = [] }
+
+[[feature]]
+name = "questions of the lints"
+does = "asks the author of a change about each place that a lint finds"
+why = "a new company first sees what its lints find in its code"
+needs = "a mode for each lint that should ask or refuse"
+by = "team-lead"
+switch = { file = "lints.toml", key = "asked", off = false }
+
+[[feature]]
 name = "closed places"
 does = "refuses a command that names a path which `.claude/settings.json` closes"
 why = "nobody has tried yet which commands of the company's own work it refuses"
 needs = "the closed paths, each with what to do instead"
 by = "manager"
 switch = { file = "shell.toml", key = "closed", off = false }
+
+[[feature]]
+name = "checks that crash"
+does = "refuses a command whose check crashes"
+why = "a fault in a check would stop every command of the company"
+needs = "weeks in which no check crashed"
+by = "manager"
+switch = { file = "shell.toml", key = "refuse_crashed", off = false }

@@ -2735,7 +2735,8 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask no entry for a switch that is off, or for a `mode` that its file leaves out; ask one of a company without the
+/// Breaks: ask no entry for a switch that is off, a list that names nobody among them, or for a `mode` that its file leaves
+/// out; take the lints for silent where their file says nothing; ask one of a company without the
 /// file; or leave an entry whose switch is on.
 #[test]
 fn a_switch_that_is_off_has_its_entry() -> Outcome {
@@ -2758,7 +2759,10 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let off = [
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
+        "`next_piece` of routing.toml",
+        "`asked` of lints.toml",
         "`closed` of shell.toml",
+        "`refuse_crashed` of shell.toml",
     ];
     for switch in off {
         let named = missing.iter().filter(|fault| fault.contains(switch));
@@ -2772,11 +2776,15 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
              switch = {{ file = \"{file}\", key = \"{key}\", off = false }}\n"
         )
     };
-    let all = ["asks_split", "asks_steps"]
-        .map(|key| entry("routing.toml", key))
-        .concat()
-        + &entry("shell.toml", "closed");
-    fs::write(&entries, all)?;
+    let all = [
+        ("routing.toml", "asks_split"),
+        ("routing.toml", "asks_steps"),
+        ("routing.toml", "next_piece"),
+        ("lints.toml", "asked"),
+        ("shell.toml", "closed"),
+        ("shell.toml", "refuse_crashed"),
+    ];
+    fs::write(&entries, all.map(|(file, key)| entry(file, key)).concat())?;
     assert_eq!(faults()?, Vec::<String>::new());
     fs::write(&shell, "closed = true\n")?;
     assert_eq!(
@@ -2786,6 +2794,17 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ]
     );
     fs::write(&shell, "closed = false\n")?;
+    let lints = build.join("lints.toml");
+    let sample = fs::read_to_string(&lints)?;
+    // The lints ask where the file says nothing of it.
+    fs::write(&lints, sample.replace("asked = false\n", ""))?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: asked is on, by `asked` of lints.toml: take its entry out"
+        ]
+    );
+    fs::write(&lints, sample)?;
     let outside = build.join("outside.toml");
     let sample = Build::compiled().text("outside.toml")?;
     fs::write(&outside, sample.replace("mode = \"off\"\n", ""))?;

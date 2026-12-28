@@ -45,6 +45,8 @@ use crate::{
     },
 };
 
+/// The file of the lints.
+const LINTS: &str = "lints.toml";
 /// The key of a table that says what the table's feature does, and its word for nothing.
 const MODE: &str = "mode";
 const OFF: &str = "off";
@@ -240,13 +242,30 @@ impl Switch {
         let stands = first.and_then(|first| {
             parts.try_fold(first, |above, part| above.as_table()?.get(part))
         });
-        // A guard that is `false` and one that the file leaves out are the same, and so is a `mode` above every table that is
-        // `off`. A lint without its `mode` does what it starts with.
-        let says = |value: &&Value| {
-            value.as_bool() != Some(false)
-                && (self.key != MODE || value.as_str() != Some(OFF))
-        };
+        // A trial that was switched off is off, whatever its entry has there. A `mode` above every table that the file leaves
+        // out is off; a lint without its `mode` does what it starts with.
+        let is_mode = self.key.rsplit('.').next() == Some(MODE);
+        let off = |value: &Value| value.as_str() == Some(OFF);
+        if is_mode && stands.map_or(self.key == MODE, off) {
+            return Ok(true);
+        }
+        if stands.is_none() && !table.is_empty() && self.serves_unsaid() {
+            return Ok(false);
+        }
+        // A guard that is `false` and one that the file leaves out are the same.
+        let says = |value: &&Value| Switch::turns_on(value);
         Ok(stands.filter(says) == self.off.as_ref().filter(says))
+    }
+
+    /// Whether `value` turns a guard on: `false` does not, nor does a list that names nobody.
+    pub fn turns_on(value: &Value) -> bool {
+        value.as_bool() != Some(false)
+            && value.as_array().is_none_or(|named| !named.is_empty())
+    }
+
+    /// Whether the feature serves where the file leaves its switch out: the lints then ask.
+    pub fn serves_unsaid(&self) -> bool {
+        self.file == LINTS && self.key == "asked"
     }
 }
 
