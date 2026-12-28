@@ -467,6 +467,31 @@ fn a_store_whose_note_is_gone_reads_nothing_until_it_is_back() {
     assert_eq!(Office::commits(&office.root()), before);
 }
 
+/// Without an `origin` the checkout still knows its store by the first commit of it. Breaks: ask for an origin, and the
+/// note never comes back; or take any store for the checkout's, and a copy is noted in somebody else's repository.
+#[test]
+fn a_note_comes_back_in_a_checkout_without_origin() {
+    let office = Office::open();
+    let other = office.clones.clone("other");
+    for checkout in [&office.main, &other] {
+        checkout.git_run(&["remote", "remove", "origin"]);
+    }
+    office.store.own_repository().expect("the move");
+    office
+        .main
+        .git_run(&["update-ref", "-d", "refs/co/tasks-moved"]);
+    let copy = other.join("copy");
+    office.store.copy(&copy).expect("a copy");
+
+    office.store.own_repository().expect("the note again");
+    Store::branch(&copy, Writers::Any, System::default())
+        .own_repository()
+        .expect("nothing to move");
+
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    assert_eq!(other.git_run(&["for-each-ref", "refs/co"]), "");
+}
+
 /// A way the store's repository moves.
 type Move = fn(&Store) -> Result<Moved, StoreError>;
 

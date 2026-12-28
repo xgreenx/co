@@ -23,6 +23,7 @@ use co_core::Home;
 use co_core::SANDBOX;
 use co_fixtures::{
     Program as _,
+    github::Repo as _,
     renamed::Renamed,
 };
 use co_sys::FileLock;
@@ -162,6 +163,24 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     );
 
     assert!(!command("another").status.success());
+}
+
+/// Break: open the trial's request on origin's main, which nothing here has.
+#[test]
+fn a_company_without_a_remote_tries_a_version() {
+    let tried = Tried::open();
+    tried.company.leaves_github().expect("its settings");
+    let checkout = tried.company.at(".");
+    checkout.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    let ran = Process::new(tried.company.at("bin/co"))
+        .args(["update", "try", "co"])
+        .current_dir(tried.company.at("bin"))
+        .env("HOME", tried.home.path())
+        .output()
+        .expect("the command");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.contains("/bin/co passed its trial"), "{said}{why}");
 }
 
 /// The name of the program that serves is a link, and its settings lie beside what it leads to. Breaks: look for them

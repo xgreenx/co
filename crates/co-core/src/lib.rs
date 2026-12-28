@@ -298,6 +298,7 @@ pub use seen::{
 };
 pub use settings_stamp::SettingsStamp;
 pub use sha::{
+    LOCAL_MAIN,
     NotASha,
     ORIGIN_MAIN,
     Sha,
