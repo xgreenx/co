@@ -678,6 +678,8 @@ fn a_main_branch_that_the_copy_let_go_is_fetched_again() {
     copy.run(&["update-ref", "-d", "refs/heads/trunk"]);
     assert_eq!(told.newest(10, 15), first);
     told.origin.run(&["branch", "-m", "trunk", "next"]);
+    // The copy knows the other branch from before.
+    copy.run(&["update-ref", "refs/heads/next", first.as_str()]);
     let second = Desk::merged(&told.origin, 4);
     told.duty
         .mains
