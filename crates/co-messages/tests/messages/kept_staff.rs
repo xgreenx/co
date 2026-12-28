@@ -525,9 +525,9 @@ fn a_held_row_tells_its_repositories_until_it_or_its_task_is_over() {
     };
     plan(
         "T-0001",
-        "| Held | dev | open |\n| Over | dev | done |\n| Free: o/free | free | open |\n",
+        "| Held | dev (took; was free) | open |\n| Over | dev (took; was free) | done |\n| Free: o/free | free | open |\n",
     );
-    plan("T-0002", "| Held | dev | open |\n");
+    plan("T-0002", "| Held | dev (took; was free) | open |\n");
     logs.take("T-0001", "Held", "o/held");
     logs.take("T-0001", "Over", "o/over");
     logs.take("T-0002", "Held", "o/other");
