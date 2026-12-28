@@ -172,29 +172,46 @@ pub struct Find {
 pub struct Stored {
     /// The file, as the compiler was given it.
     pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
     /// Its path from its crate's name on.
     pub path: String,
     /// Whether it refuses a field that it does not know.
     pub strict: bool,
-    /// Whether it reads a kind that it does not know.
+    /// Whether it reads a kind that it does not know, or tells its kinds apart without their names.
     pub takes_any_kind: bool,
+    /// The case that its names are written in, where it is not that of the code.
+    pub case: Vec<String>,
     /// Its fields.
     pub fields: Vec<StoredField>,
-    /// Each of its kinds, with the line.
-    pub kinds: Vec<(String, u32)>,
+    /// Its kinds.
+    pub kinds: Vec<StoredKind>,
+}
+
+/// A kind that serde writes and reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StoredKind {
+    /// Its name as it is written, but for the case.
+    pub name: String,
+    /// The other names that it is read by.
+    pub aliases: Vec<String>,
 }
 
 /// A field that serde writes and reads.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StoredField {
-    /// Its name, or its number where it has none.
+    /// Its name as it is written, but for the case, or its number where it has none.
     pub name: String,
+    /// The other names that it is read by.
+    pub aliases: Vec<String>,
     /// The kind it belongs to.
     pub kind: Option<String>,
     /// Its line, from 1.
     pub line: u32,
     /// Whether the type does not read without it.
     pub required: bool,
+    /// Whether the fields of its type stand in its place.
+    pub flat: bool,
 }
 
 /// Statements, or items, that follow one another in one list.
@@ -270,8 +287,9 @@ pub struct Item {
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
-    /// Whom each of its loops over items calls for one of them: not what a loop inside it calls, nor what it starts to run
-    /// beside it. A loop whose number of items the code says is none.
+    /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, what may end
+    /// the loop or decides its next call, nor what has a comment above it. A loop whose number of items the code says, and
+    /// one with a comment above it, is none.
     pub loops: Vec<Vec<Use>>,
 }
 
@@ -312,6 +330,9 @@ pub struct Use {
     pub line: u32,
     /// How.
     pub how: How,
+    /// Whether each run of the item comes to it: it stands behind no condition, in no closure or loop, and after no
+    /// `return` but one of an error.
+    pub sure: bool,
 }
 
 /// How an item is used.

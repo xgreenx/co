@@ -1,4 +1,4 @@
-//! The loops that start a program, or ask a network or a database, once for each item.
+//! The loops that start a program, or ask a network or a database, once for each item and wait for each.
 
 use crate::{
     facts::{
@@ -26,10 +26,9 @@ use std::collections::{
 
 /// The lint's name.
 const LINT: &str = "ask-in-loop";
-/// What starts a program or opens a connection in the standard library.
-const STANDARD: [&str; 5] = [
+/// What starts a program or opens a connection to another machine in the standard library.
+const STANDARD: [&str; 4] = [
     "std::net::tcp::TcpStream::connect",
-    "std::os::unix::net::stream::UnixStream::connect",
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",
@@ -88,7 +87,8 @@ const CRATES: [(&str, &[&str]); 10] = [
     ("ureq", &["call", "send", "send_json"]),
 ];
 
-/// The functions of a repository that ask, themselves or through another one.
+/// The functions of a repository that ask each time they run, themselves or through another one. One that asks behind a
+/// condition may have the answer already.
 pub(crate) struct Asks<'f> {
     crates: &'f BTreeMap<Target, Vec<Facts>>,
     known: &'f Crates<'f>,
@@ -149,7 +149,8 @@ impl<'f> Asks<'f> {
             {
                 callers.entry(own.clone()).or_default().push(of);
             }
-            for used in item.uses.iter().filter(|used| used.how != How::Held) {
+            let calls = item.uses.iter().filter(|used| used.how != How::Held);
+            for used in calls.filter(|used| used.sure) {
                 let Some(path) = facts.path(used.path) else {
                     continue;
                 };

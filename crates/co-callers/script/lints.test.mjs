@@ -57,6 +57,13 @@ test('three branches on one value are named in each form', () => {
   assert.deepEqual(branches(`${kinds}if (k === 'a') go(1)\nelse if (k === 'b') go(2)\nelse go(3)\n`), [])
 })
 
+// Breaks: ask in a test, where a stand-in answers one name after the other.
+test('branches in a test are nobody\'s to mend', () => {
+  const text = "declare const k: string\nif (k === 'a') void 1\nelse if (k === 'b') void 2\nelse if (k === 'c') void 3\n"
+  assert.equal(finds('branches-on-one-value', { 'src/a.ts': text }).length, 1)
+  assert.deepEqual(finds('branches-on-one-value', { 'src/a.test.ts': text, 'tests/a.ts': text }), [])
+})
+
 // Breaks: take branches on several values for one chain, a comparison with another name for one with a value, or branches
 // that something stands between.
 test('branches that no table could say are left alone', () => {
@@ -112,6 +119,41 @@ test('a request in a loop is found through the functions that send it', () => {
   ])
   assert.deepEqual(requests("export const all = async (ids: number[]) => {\n  for (const id of ids) await fetch(`/r/${id}`)\n}\n"), ['a.ts:2 `fetch` runs once for each item'])
   assert.deepEqual(requests(`${load}export const all = (ids: number[]) => Promise.all(ids.map((id) => read(id)))\n`), [])
+})
+
+/** What the lint of requests says of a loop over `ids` that runs `body`, with `above` in the lines before it. */
+const looped = (body, above = '') =>
+  requests(
+    `declare const ids: number[]\ndeclare const show: (text: unknown) => void\nconst ask = async (id: number, after?: string) => (await fetch(\`/r/\${id}?\${after}\`)).json()\nexport const all = async () => {\n  let last: string | undefined\n${above}  for (const id of ids) {\n${body}  }\n  return last\n}\n`,
+  ).length
+
+// Breaks: ask about a request that the loop leaves to itself, in each way to leave it; or pass over one that it waits for later.
+test('a loop that waits for no request is right as it is', () => {
+  assert.equal(looped('    void ask(id)\n'), 0)
+  assert.equal(looped('    ask(id).then(show)\n    await null\n'), 0)
+  assert.equal(looped('    void (async () => show(await ask(id)))()\n'), 0)
+  assert.equal(looped('    ids.map((one) => ask(one))\n'), 0)
+  assert.equal(looped('    const own = ask(id)\n    show(await own)\n'), 1)
+  assert.equal(looped('    await ask(id).then((own) => show(own))\n'), 1)
+})
+
+// Breaks: ask about a loop that an answer ends, or whose next request says what the last one gave; or take the end of a loop
+// inside it, what ends it before the request, or a name that is the loop's own for one.
+test('a loop whose next request hangs on the last answer is right as it is', () => {
+  assert.equal(looped('    const own = await ask(id)\n    if (own.full) return\n'), 0)
+  assert.equal(looped('    if ((await ask(id)).full) break\n'), 0)
+  assert.equal(looped('    const own = await ask(id, last)\n    last = own.next\n'), 0)
+  assert.equal(looped('    if (id === 0) return\n    show(await ask(id))\n'), 1)
+  assert.equal(looped('    const own = await ask(id)\n    for (const one of own) if (one) break\n'), 1)
+  assert.equal(looped('    const own = await ask(id)\n    last = own.next\n'), 1)
+  assert.equal(looped("    let part = ''\n    part = String(id)\n    show(await ask(id, part))\n"), 1)
+})
+
+// Breaks: ask again where a comment gives the reason, at the loop or at the request; or take a word to a tool for a reason.
+test('a loop with its reason above it is right as it is', () => {
+  assert.equal(looped('    show(await ask(id))\n', '  // The server takes one at a time.\n'), 0)
+  assert.equal(looped('    // The server takes one at a time.\n    show(await ask(id))\n'), 0)
+  assert.equal(looped('    show(await ask(id))\n', '  // eslint-disable-next-line no-await-in-loop\n'), 1)
 })
 
 // Breaks: name what is imported, what a file gives that nothing here loads, or a function that its own file uses.
