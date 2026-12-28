@@ -290,7 +290,7 @@ pub struct Settings {
     sample: bool,
     /// Whether `repository` is one on GitHub.
     pub remote: bool,
-    /// The company's own repository, as `owner/name`.
+    /// The company's own repository, as `owner/name` in small letters.
     pub repository: String,
     /// The main branch of `repository`.
     pub main: String,
@@ -395,7 +395,8 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.as_ref().map(|app| app.login.0.clone());
-        let repository = file.name();
+        // GitHub takes a name in any letters, and a [`Repo`] holds it in small ones.
+        let repository = file.name().to_ascii_lowercase();
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
@@ -426,7 +427,7 @@ impl From<Document> for Settings {
             local_main,
             origin_main,
             places: alone.into_iter().chain(file.repository.0).collect(),
-            program_repository: program.0,
+            program_repository: program.0.to_ascii_lowercase(),
             public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
