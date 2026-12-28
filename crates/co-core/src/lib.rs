@@ -216,6 +216,7 @@ pub use file_stamp::{
 };
 pub use git_dir::{
     GitDir,
+    Origin,
     RefFiles,
 };
 pub use globs::Globs;

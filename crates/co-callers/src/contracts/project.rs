@@ -572,6 +572,11 @@ impl Project {
         Ok(there.then_some(path))
     }
 
+    /// Whether its settings name the one compiler for all of it.
+    pub(crate) fn names_its_compiler(&self) -> bool {
+        self.solc.is_some()
+    }
+
     /// The project by what reads it: whole by the compiler that its settings name; else each of its own files, with all that it
     /// imports, by one of `installed` that these allow. The compiler that most files allow comes first, of several the newest,
     /// so one that all allow reads the whole. Then come those that none reads.

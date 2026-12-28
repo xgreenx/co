@@ -151,10 +151,10 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
     let secret = home.path().canonicalize()?.join("secret");
     fs::write(
         &secret,
-        r#"{"symbols": [], "files": [], "finds": [], "unread": ["a secret"]}"#,
+        r#"{"symbols": [], "files": [], "finds": [], "unread": ["a secret"], "broken": []}"#,
     )?;
     let link = format!("fs.symlinkSync('{}', facts)", secret.display());
-    let long = "fs.writeFileSync(facts, '{\"symbols\": [], \"files\": [], \"finds\": [], \"unread\": []}'.padEnd(65 * 1024 * 1024))";
+    let long = "fs.writeFileSync(facts, '{\"symbols\": [], \"files\": [], \"finds\": [], \"unread\": [], \"broken\": []}'.padEnd(65 * 1024 * 1024))";
     for tells in [link.as_str(), long] {
         let does = format!(
             "import fs from 'node:fs'\nconst facts = process.argv[4]\n{tells}\nprocess.exit(0)\n"

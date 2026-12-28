@@ -97,6 +97,7 @@ pub use opened::{
     Started,
 };
 pub use own_tests::{
+    FoundTests,
     OwnTests,
     OwnTestsError,
 };

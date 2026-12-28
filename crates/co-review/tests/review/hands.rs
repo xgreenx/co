@@ -858,7 +858,7 @@ fn a_change_is_opened_and_shown_by_its_author_alone() -> Outcome {
     assert_eq!(
         why(hands("peer", opened("C-0001", "brakes")?.into())?),
         format!(
-            "branch brakes is C-0001, which {author} opened: its author alone opens it again."
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
         )
     );
 

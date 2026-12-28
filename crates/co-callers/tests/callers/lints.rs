@@ -985,8 +985,9 @@ fn a_build_script_is_read() -> Outcome {
             ("page.ts", "1\n"),
         ],
     )?;
-    let place =
-        Place::that_writes("{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[]}")?;
+    let place = Place::that_writes(
+        "{\"symbols\":[],\"files\":[],\"finds\":[],\"unread\":[],\"broken\":[]}",
+    )?;
     let base = program.indexed_with(place.path())?;
     let copied = SCRIPT.replace("Cup(1);", "empties(&Cup(1));") + EMPTIES;
     program.write("kiln/copied/build.rs", &copied)?;

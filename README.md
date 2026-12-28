@@ -70,7 +70,7 @@ xattr -d com.apple.quarantine co-aarch64-apple-darwin
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. A company needs git 2.42 or later, and Apple's may be older: `brew install git` brings a newer one. Git needs your `user.name` and `user.email`: `co` commits too.
 
-`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too.
+`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too. No code is indexed on Linux: `co callers` and the page's graph find nothing there.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co
@@ -164,6 +164,7 @@ A company is a folder below your home: a git repository of its own, with its set
    mkdir ~/company && cd ~/company
    /path/to/co init --project ~/code/shop
    ```
+   A clone of GitHub is worked on there, by pull requests, once `gh` is signed in. To work on it without GitHub, rename its remote first: `git -C ~/code/shop remote rename origin upstream`. Any other project is merged on this computer. `co` pushes nothing to its origin; it names the `git push` for whoever may.
 3. **Start the daemon** in a terminal of its own:
    ```sh
    bin/co daemon
@@ -182,7 +183,7 @@ A change goes the same way in the company and in each project. The developer tak
 
 <a id="one-member"></a>**One member works alone** where you start no other. Then you approve its change yourself: once the tests passed, `co change merge C-0001` names the command, which you type in a terminal of your own, `bin/co yes C-0001 --sha <commit>`. It stands for every review of that commit. The next commit needs its own yes, or the review of a second member, once you started one.
 
-**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
+**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`, one for each folder; the refusal prints the row ready to copy. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
 
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.
 
@@ -465,7 +466,7 @@ It says what the project gets and what is still missing; it then ends with 3. It
 - **A type of another package whose form misleads** goes there as `[[type]]`, with the `name` as `<crate>::<name>`, whether it is a `value` and `why`. `free-function` names a function whose first parameter is an object. A value is a type of another package that has a comparison or is made of a list, such as a text, a number or a list; a record with public fields is none. `clippy/check.sh` reads no such row.
 - **A new version of `co`** whose clippy or `co-facts` changed reads each main branch and each open pull request anew, and compiles every crate of the project once more for it. What the version before read serves until then.
 - **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried again after an hour.
-- **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source.
+- **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source. What a name in a script means is decided by the nearest `tsconfig.json`, or by the one under its `references`, or elsewhere, that holds the script, with their aliases. One line names a settings file that does not read.
 - **The lints of JavaScript and TypeScript** ask the compiler of TypeScript itself: branches on one value with the cases left out, flags that stand for one state, a loop in a loop over the same data, a request in a loop, and a name that nobody uses. The daemon's machine needs the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `node_modules/typescript` 7.1.2, installed there by `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2`. The commits of outside authors are read in the sandbox of macOS.
 - **Solidity** gets the traces too, with or without a `foundry.toml`. The daemon's machine needs a version of solc that the project names or that its `pragma` lines allow, installed by forge or by `svm install`. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.

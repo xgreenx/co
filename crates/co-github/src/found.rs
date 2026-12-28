@@ -6,7 +6,10 @@ use co_core::{
     Home,
     NamedBy,
     Repo,
-    company::Place,
+    company::{
+        Either,
+        Place,
+    },
 };
 use thiserror::Error;
 
@@ -27,6 +30,9 @@ pub enum NotFound {
     /// Neither GitHub nor the settings hold it.
     #[error("this clone's origin names no repository")]
     NoOrigin,
+    /// Two rows of the settings could hold it.
+    #[error(transparent)]
+    Either(#[from] Either),
     /// Nobody names its default branch.
     #[error(
         "this clone of {0} does not know the default branch of its origin: `git remote set-head origin -a` asks for it"
@@ -42,13 +48,13 @@ impl FoundRepo {
         places: &[Place],
         home: &Home,
     ) -> Result<FoundRepo, NotFound> {
-        if let Some(place) = places.iter().find(|place| place.holds(clone, home)) {
+        if let Some(place) = clone.place(places, home)? {
             return Ok(FoundRepo {
                 repo: place.repo.clone(),
                 main: place.default_branch(),
             });
         }
-        let repo = clone.origin().ok_or(NotFound::NoOrigin)?;
+        let repo = clone.github_origin().ok_or(NotFound::NoOrigin)?;
         match clone.origin_main() {
             Some(main) => Ok(FoundRepo { repo, main }),
             None => Err(NotFound::NoMain(repo)),

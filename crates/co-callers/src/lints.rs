@@ -86,6 +86,9 @@ pub(crate) struct Lints {
     /// The checks of the contracts that refuse a call.
     #[serde(default)]
     guards: Vec<Guard>,
+    /// The files of the contracts that read the word of their block.
+    #[serde(default)]
+    read_word: BTreeSet<String>,
 }
 
 impl Index {
@@ -174,11 +177,17 @@ impl Lints {
         }
     }
 
-    /// Those of a repository's contracts: the places they found, and the `guards`.
-    pub(crate) fn of_contracts(contracts: Places, guards: Vec<Guard>) -> Lints {
+    /// Those of a repository's contracts: the places they found, the `guards`, and the files that `read_word`, the one of
+    /// their block.
+    pub(crate) fn of_contracts(
+        contracts: Places,
+        guards: Vec<Guard>,
+        read_word: BTreeSet<String>,
+    ) -> Lints {
         Lints {
             contracts: Some(contracts),
             guards,
+            read_word,
             ..Lints::default()
         }
     }
@@ -187,6 +196,11 @@ impl Lints {
     pub(crate) fn has_read(&self, file: &str) -> bool {
         let mut all = self.scripts.iter().chain(&self.contracts);
         self.built.contains(file) || all.any(|places| places.has_read(file))
+    }
+
+    /// Whether the contracts in `file` read the word of their block; none where no compiler read them.
+    pub(crate) fn reads_word(&self, file: &str) -> Option<bool> {
+        self.has_read(file).then(|| self.read_word.contains(file))
     }
 
     /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
@@ -204,6 +218,7 @@ impl Lints {
         self.contracts = self.contracts.take().or(more.contracts);
         self.built.extend(more.built);
         self.guards.extend(more.guards);
+        self.read_word.extend(more.read_word);
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it.

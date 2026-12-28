@@ -18,6 +18,7 @@ use co_core::{
     CommandRunner as _,
     Env,
     GateName,
+    GitDir,
     Group,
     Home,
     MANAGER,
@@ -67,6 +68,34 @@ use crate::{
 /// How long the move of a main branch may take, which lays the files of its checkout.
 const MOVE: Duration = Duration::from_secs(120);
 
+/// The refs under which the checkout of a project holds each commit that was opened as a change, by the commit itself. Who
+/// reads an old change finds its commits by them, so none is removed.
+const OPENED: &str = "refs/co/changes/";
+
+impl Checkout {
+    /// Fetches `commit` from the checkout at `from`, a clone or a work tree of this one, and holds it. No branch moves here,
+    /// and a second time changes nothing.
+    pub fn hold_opened(&self, from: &Path, commit: &Sha) -> Result<(), Refusal> {
+        let args = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            "--",
+            &from.to_string_lossy(),
+            &format!("{commit}:{OPENED}{commit}"),
+        ];
+        Cleared::git(self.path(), &args).map(drop).map_err(|why| {
+            Refusal::new(format!(
+                "the project's checkout {} does not get {}: {why}",
+                self.path().display(),
+                commit.short_sha()
+            ))
+        })
+    }
+}
+
 /// `change.merge`: the daemon merges a change that nobody else merges.
 pub struct LocalMergeRoute;
 
@@ -89,13 +118,16 @@ pub struct LocalMerge {
     pub head: Sha,
     /// The numbers of the test runs that its files ask for; none where they ask for none.
     pub runs: Vec<u64>,
-    /// Why they ask for none.
+    /// Why they ask for none, or which tests of the project nobody asked for.
     #[serde(default)]
     pub unasked: Option<String>,
     /// What the check of the company's settings found, where it found something that stops no merge.
     pub settings: Option<String>,
     /// Its branch, where that has commits which no reviewer read and which stay out.
     pub ahead: Option<String>,
+    /// Its checkout, where that has an `origin`: this merge pushes nothing there.
+    #[serde(default)]
+    pub unpushed: Option<PathBuf>,
 }
 
 /// What a merge asks beside the store and git.
@@ -244,7 +276,7 @@ impl Company<'_> {
             fork: false,
         };
         let (runs, unasked) = match untested.stands(table, local.runs)? {
-            Tested::Passed(runs) => (runs, None),
+            Tested::Passed { runs, left } => (runs, left),
             Tested::Owed(why) => return Err(stays(why).into()),
             Tested::NotAsked(why) => (Vec::new(), Some(why)),
         };
@@ -282,7 +314,13 @@ impl Company<'_> {
             .into());
         }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
-        let ahead = tip.filter(|tip| tip != opened.head.as_str());
+        // A branch of the same name may be another's: a clone's own is not here.
+        let ahead = match tip.filter(|tip| tip != opened.head.as_str()) {
+            Some(tip) => clone
+                .ancestor(opened.head.as_str(), &tip)
+                .map_err(Refusal::from)?,
+            None => false,
+        };
         Ok(Cleared {
             task: task.id.clone(),
             main_ref,
@@ -298,7 +336,10 @@ impl Company<'_> {
                 runs,
                 unasked,
                 settings,
-                ahead: ahead.map(|_| opened.branch.clone()),
+                ahead: ahead.then(|| opened.branch.clone()),
+                unpushed: GitDir::of(&place.folder(local.home))
+                    .filter(|git| git.origin_at().is_some())
+                    .map(|git| git.checkout().to_owned()),
             },
         })
     }

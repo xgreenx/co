@@ -103,6 +103,7 @@ pub use merge::{
     MergeTable,
     PinnedLine,
     Ruling,
+    TestedRun,
     UnknownWord,
 };
 pub use newer::{

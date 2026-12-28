@@ -60,6 +60,7 @@ use co_core::{
     At,
     Build,
     Clock as _,
+    Home,
     Refusal,
     System,
     SystemClock,
@@ -312,7 +313,7 @@ impl Machine {
         let clone = self.path(&format!("clone of {name}"));
         clone.init("main");
         fs::write(clone.join("tested"), name).expect("a file");
-        let files = Files::of(&clone).expect("the files");
+        let files = Files::of(&clone, &Home::at("/nowhere")).expect("the files");
         What {
             clone: files.clone,
             commit: files.commit,
@@ -347,7 +348,7 @@ impl Machine {
     }
 
     fn what(&self, command: &[&str]) -> What {
-        let files = Files::of(&self.clone()).expect("the files");
+        let files = Files::of(&self.clone(), &Home::at("/nowhere")).expect("the files");
         What {
             owner: "Ada".to_owned(),
             task: None,
@@ -2219,7 +2220,9 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
     let build = ["cargo", "build"].map(str::to_owned);
     let lane = |manifest: &str| {
         fs::write(clone.join("Cargo.toml"), manifest).expect("a manifest");
-        Files::of(&clone).expect("its files").lane(&build)
+        Files::of(&clone, &Home::at("/nowhere"))
+            .expect("its files")
+            .lane(&build)
     };
     for more in [
         "",
@@ -2241,7 +2244,7 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
     assert_eq!(lane("[workspace]\n"), Lane::Main);
 
     fs::write(clone.join("Cargo.toml"), package).expect("a manifest");
-    let files = Files::of(&clone).expect("its files");
+    let files = Files::of(&clone, &Home::at("/nowhere")).expect("its files");
     let main = [
         "cargo build --manifest-path=../engine/Cargo.toml",
         "cargo run --example turns",
@@ -2273,11 +2276,18 @@ fn an_edit_as_long_as_the_old_text_counts_in_the_second_of_the_commit() {
     fs::write(&engine, "one\n").expect("a file");
     at_that(&engine);
     clone.commit_all("an engine");
-    let was = Files::of(&clone).expect("its files").tree;
+    let was = Files::of(&clone, &Home::at("/nowhere"))
+        .expect("its files")
+        .tree;
     fs::write(&engine, "two\n").expect("the file");
     at_that(&engine);
     at_that(&clone.join(".git/index"));
-    assert_ne!(Files::of(&clone).expect("its files").tree, was);
+    assert_ne!(
+        Files::of(&clone, &Home::at("/nowhere"))
+            .expect("its files")
+            .tree,
+        was
+    );
 }
 
 /// Break: keep an example where a program of its name stands.
@@ -2537,7 +2547,9 @@ fn a_run_asked_below_the_clone_s_top_starts_there() {
     let below = machine.clone().join("wheel");
     fs::create_dir(&below).expect("a folder");
     fs::write(below.join("round"), "").expect("a file");
-    let folder = Files::of(&below).expect("the files").folder;
+    let folder = Files::of(&below, &Home::at("/nowhere"))
+        .expect("the files")
+        .folder;
     assert_eq!(folder, Path::new("wheel"));
     let run = machine.add(What {
         folder,

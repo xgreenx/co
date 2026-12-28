@@ -1,6 +1,10 @@
 //! Whether the tests of a commit passed, by the runs of this computer: a merge asks it where no server tests the commit.
 
 use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     path::Path,
 };
@@ -18,6 +22,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     System,
+    TestedRun,
     company::REPOSITORY,
     daemon::Route,
 };
@@ -61,8 +66,13 @@ pub trait TestRuns {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tested {
-    /// The runs with these numbers did.
-    Passed(Vec<u64>),
+    /// These did.
+    Passed {
+        /// Their numbers.
+        runs: Vec<u64>,
+        /// What nobody asked a run of, in words; none where they are all its tests.
+        left: Option<String>,
+    },
     /// Not all did, or nobody tells: why, and what runs them.
     Owed(String),
     /// It owes none, and why.
@@ -81,9 +91,10 @@ impl Tested {
 impl fmt::Display for Tested {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Tested::Passed(runs) => {
+            Tested::Passed { runs, left } => {
                 let runs: Vec<String> = runs.iter().map(u64::to_string).collect();
-                write!(f, "passed on its files: run {}", runs.join(", "))
+                write!(f, "passed on its files: run {}", runs.join(", "))?;
+                left.iter().try_for_each(|left| write!(f, ". {left}"))
             }
             Tested::Owed(why) => f.write_str(why),
             Tested::NotAsked(why) => write!(f, "no test was asked: {why}"),
@@ -146,50 +157,163 @@ pub struct Untested<'a> {
     pub fork: bool,
 }
 
+/// The runs that a change owes.
+#[derive(Default)]
+struct Owes {
+    runs: Vec<OwnTests>,
+    /// The commands that `co` found and a row stands in place of.
+    replaced: Vec<OwnTests>,
+    /// The projects below a folder of tests.
+    beside: BTreeSet<String>,
+}
+
+impl Owes {
+    /// What of its projects no run is asked of, in words.
+    fn left(&self) -> Option<String> {
+        let mut left = Vec::new();
+        if !self.replaced.is_empty() {
+            let replaced = self.replaced.iter();
+            let replaced: Vec<String> = replaced
+                .map(|OwnTests { folder, command }| {
+                    format!("`{command}` {}", Untested::within(folder))
+                })
+                .collect();
+            left.push(format!(
+                "A row of build/approvals.toml stands in place of {}; a row of its own with `folder` asks for each again.",
+                replaced.join(" and of ")
+            ));
+        }
+        if !self.beside.is_empty() {
+            let beside = self.beside.iter();
+            let beside: Vec<String> = beside
+                .map(|folder| format!("`{}`", folder.trim_end_matches('/')))
+                .collect();
+            left.push(format!(
+                "Not asked for the tests of {}, below a folder of tests or libraries; a row with `folder` for each asks for them.",
+                beside.join(", ")
+            ));
+        }
+        (!left.is_empty()).then(|| left.join(" "))
+    }
+}
+
 impl Untested<'_> {
-    /// The row of approvals.toml by which its repository names the command of its tests, in words.
-    fn row(&self) -> String {
+    /// Where `folder` stands in a checkout, in words.
+    fn within(folder: &str) -> String {
+        match folder.is_empty() {
+            true => "at the top".to_owned(),
+            false => format!("in `{}`", folder.trim_end_matches('/')),
+        }
+    }
+
+    /// The row of approvals.toml by which the project in `folder` names the command of its tests, in words.
+    fn row(&self, folder: &str) -> String {
+        let folder = match folder.trim_end_matches('/') {
+            "" => ".",
+            folder => folder,
+        };
         format!(
-            "`[[gate.merge.tested]]` with `repo = \"{}\"`, `globs = [\"**\"]` and that command as `run`",
+            "`[[gate.merge.tested]]` with `repo = \"{}\"`, `folder = \"{folder}\"` and that command as `run`",
             self.repo
         )
     }
 
-    /// How its repository goes by another command than the one that `co` found, in words.
-    fn by_another(&self) -> String {
+    /// How the project in `folder` goes by another command than the one that `co` found, in words.
+    fn by_another(&self, folder: &str) -> String {
         format!(
             "Where the project needs another command, build/approvals.toml of the company takes a row {}.",
-            self.row()
+            self.row(folder)
         )
     }
 
-    /// The test runs that it asks for: those of the rows of `table` that name the repository, else every test of the
-    /// project. An error, in words, for a project whose tests nobody named and `co` does not know.
-    fn asked(&self, table: &MergeTable) -> Result<Vec<OwnTests>, String> {
-        if !table.asks_every_test(self.repo) {
-            let named = table.unnamed_runs(self.repo, self.paths, "").into_iter();
-            return Ok(named
-                .map(|command| OwnTests {
-                    folder: String::new(),
-                    command,
-                })
-                .collect());
+    /// Why nobody can tell what tests the projects of `unknown`, by their folders, and the rows that say it. A row stands in
+    /// place of all that was `found` in its folder, so each of those gets one too.
+    fn unknown(&self, unknown: &BTreeMap<String, String>, found: &[OwnTests]) -> String {
+        let mut rows = String::new();
+        let mut files = Vec::new();
+        for (folder, file) in unknown {
+            files.push(format!("`{folder}{file}`"));
+            let found = found.iter().filter(|own| own.folder == *folder);
+            let known = found.map(|own| own.command.as_str());
+            let name = match folder.trim_end_matches('/') {
+                "" => ".",
+                folder => folder,
+            };
+            for run in known.chain(["<the command of its tests>"]) {
+                rows.push_str(&format!(
+                    "\n[[gate.merge.tested]]\nrepo = \"{}\"\nfolder = \"{name}\"\nrun = \"{run}\"\n",
+                    self.repo
+                ));
+            }
         }
+        format!(
+            "co knows no command that runs the tests of {}. build/approvals.toml of the company names it; `run = \"\"` says that \
+             there are none:\n{rows}",
+            files.join(" and ")
+        )
+    }
+
+    /// The test runs that it owes: those of the rows of `table` that name the repository; and under the row of `*` every test
+    /// of each project of which no row speaks. An error, in words, for a project whose tests nobody named and `co` does not
+    /// know.
+    fn owes(&self, table: &MergeTable) -> Result<Owes, String> {
+        let asked = table.asked_runs(self.repo, self.paths).into_iter();
+        let mut runs: Vec<OwnTests> = asked
+            .map(|TestedRun { folder, run }| OwnTests {
+                folder: folder.to_owned(),
+                command: run.to_owned(),
+            })
+            .collect();
         let files = TextFiles {
             clone: self.clone.path(),
             commit: self.head,
             runner: &System::default(),
         };
-        let own = OwnTests::of(&files)
-            .map_err(|why| format!("{why}. {}", self.by_another()))?;
-        if own.is_empty() && !REPOSITORY.eq_ignore_ascii_case(self.repo.as_str()) {
+        let is_every = table.asks_every_test(self.repo);
+        let found = match OwnTests::of(&files) {
+            Ok(found) => found,
+            Err(why) if is_every => {
+                return Err(format!("{why}. {}", self.by_another("")));
+            }
+            // Its rows name what tests it.
+            Err(_) => {
+                return Ok(Owes {
+                    runs,
+                    ..Owes::default()
+                })
+            }
+        };
+        let speaks = |folder: &str| table.speaks_of(self.repo, folder);
+        let mut beside = found.beside;
+        beside.retain(|folder| !speaks(folder));
+        if is_every {
+            let mut unknown = found.unknown;
+            unknown.retain(|folder, _| !speaks(folder));
+            if !unknown.is_empty() {
+                return Err(self.unknown(&unknown, &found.own));
+            }
+        }
+        let is_whole = table.speaks_of_whole(self.repo);
+        let (own, mut replaced): (Vec<OwnTests>, Vec<OwnTests>) = found
+            .own
+            .into_iter()
+            .filter(|own| !speaks(&own.folder))
+            .partition(|_| is_every);
+        replaced.retain(|own| is_whole && !runs.contains(own));
+        let is_known = !own.is_empty() || table.names(self.repo);
+        if is_every && !is_known && !REPOSITORY.eq_ignore_ascii_case(self.repo.as_str()) {
             return Err(format!(
                 "co knows no command that runs the tests of {}, so build/approvals.toml of the company needs a row {}.",
                 self.repo,
-                self.row()
+                self.row("")
             ));
         }
-        Ok(own)
+        runs.extend(own);
+        Ok(Owes {
+            runs,
+            replaced,
+            beside,
+        })
     }
 
     /// How it stands by `runs` with what `table` asks for.
@@ -198,24 +322,24 @@ impl Untested<'_> {
         table: &MergeTable,
         runs: &(impl TestRuns + ?Sized),
     ) -> Result<Tested, Refusal> {
-        let asked = match self.asked(table) {
-            Ok(asked) => asked,
+        let owes = match self.owes(table) {
+            Ok(owes) => owes,
             Err(why) => return Ok(Tested::Owed(why)),
         };
+        let left = owes.left();
         let is_every = table.asks_every_test(self.repo);
-        if asked.is_empty() {
-            return Ok(match is_every {
-                true => Tested::NotAsked(
-                    "the check of the company's settings tries its files".to_owned(),
-                ),
-                false => Tested::by_no_row(self.repo),
-            });
+        if owes.runs.is_empty() {
+            let why = match is_every && !table.names(self.repo) {
+                true => "the check of the company's settings tries its files".to_owned(),
+                false => return Ok(Tested::by_no_row(self.repo)),
+            };
+            return Ok(Tested::NotAsked(why));
         }
         let tree = self.clone.tree(self.head.as_str())?;
         // The files hold those of the commit that the change began at.
         let since = self.clone.committed(self.base)?;
         let mut passed = Vec::new();
-        for OwnTests { folder, command } in asked {
+        for OwnTests { folder, command } in owes.runs {
             let last = runs.last_run(&tree, Path::new(&folder), &command, since)?;
             let lacks = match last {
                 Some(EndedRun { id, passed: true }) => {
@@ -234,12 +358,9 @@ impl Untested<'_> {
                     "{lacks} It comes from a fork: the team lead of its task decides how a stranger's code is tried."
                 )));
             }
-            let at = match folder.is_empty() {
-                true => "at the top".to_owned(),
-                false => format!("in `{}`", folder.trim_end_matches('/')),
-            };
+            let at = Untested::within(&folder);
             let by_another = match is_every {
-                true => format!(" {}", self.by_another()),
+                true => format!(" {}", self.by_another(&folder)),
                 false => String::new(),
             };
             return Ok(Tested::Owed(format!(
@@ -249,6 +370,6 @@ impl Untested<'_> {
                 self.head.short_sha()
             )));
         }
-        Ok(Tested::Passed(passed))
+        Ok(Tested::Passed { runs: passed, left })
     }
 }
