@@ -1096,8 +1096,8 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
 }
 
 /// A head compared with two bases that it left at one commit is compared once, whether its first compare was made or read
-/// from disk. Breaks: keep a compare by the base asked for, in memory or on disk; or don't keep where the two part of one
-/// that disk tells.
+/// from disk. Breaks: keep a compare by the base asked for, in memory or on disk; don't keep it on disk by that base too; or
+/// don't keep where the two part of one that disk tells.
 #[test]
 fn two_bases_that_a_head_left_at_one_commit_share_its_compare() {
     let shelf = Shelf::open();
@@ -1128,7 +1128,11 @@ fn two_bases_that_a_head_left_at_one_commit_share_its_compare() {
 
     let copies = shelf.copies();
     let ask = || copies.compared(&name, (&bases[0], &head));
-    assert_eq!(ask().expect("disk tells it"), first);
+    let (programs, third) = started(ask);
+    assert_eq!(
+        (programs, third.expect("disk tells it")),
+        (1, first.clone())
+    );
     shelf.gone();
     assert_eq!(ask().expect("it is kept"), first);
 }
@@ -1155,8 +1159,8 @@ fn started<T>(ask: impl FnOnce() -> T) -> (u64, T) {
 }
 
 /// A daemon that starts again reads what the last one compared: git is asked for its version alone. Who reads in the copy
-/// has git show that it holds the two. Breaks: keep the compares in memory alone; or take a file for the word that the
-/// copy holds the commits.
+/// has git show that it holds the two, once. Breaks: keep the compares in memory alone; take a file for the word that the
+/// copy holds the commits; or let a file take that word's place.
 #[test]
 fn a_new_start_compares_nothing_again() {
     let shelf = Shelf::open();
@@ -1172,6 +1176,11 @@ fn a_new_start_compares_nothing_again() {
     let (programs, read) = started(reading);
     read.expect("git tells it");
     assert_eq!(programs, 1, "git shows the commits");
+
+    let copies = shelf.copies();
+    let reading = || copies.reading(&name, (&before, &after), |_, _, _| ());
+    reading().expect("git tells it");
+    assert_eq!(started(reading).0, 0, "the copy told where they part");
 }
 
 /// Compares made at once in a copy that keeps none of this git are all kept, and those of something else go. Each round is
