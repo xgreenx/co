@@ -815,16 +815,32 @@ impl Shelf {
     }
 
     /// Which commits at or before `commit` of the repository at `clone` have a list of their tests, and which a record of what
-    /// these ran.
+    /// these ran. Git is asked where `last`, the look before this one, was at another commit or at other files.
     pub fn recorded(
         &self,
         clone: &Path,
         commit: &Sha,
+        last: Option<Look>,
         runner: &dyn CommandRunner,
-    ) -> Result<Recorded, ShelfError> {
-        let (listed, records) = (self.kept(TESTS)?, self.kept(RAN)?);
+    ) -> Result<Look, ShelfError> {
+        let look = Look {
+            commit: commit.clone(),
+            listed: self.kept(TESTS)?,
+            records: self.kept(RAN)?,
+            recorded: Recorded::default(),
+        };
+        let is_same = |last: &Look| {
+            (&last.commit, &last.listed, &last.records)
+                == (&look.commit, &look.listed, &look.records)
+        };
+        if let Some(last) = last.filter(is_same) {
+            return Ok(last);
+        }
+        let Look {
+            listed, records, ..
+        } = &look;
         if listed.is_empty() {
-            return Ok(Recorded::default());
+            return Ok(look);
         }
         let asked = Asked {
             clone,
@@ -846,7 +862,8 @@ impl Shelf {
         let listed = before
             .into_iter()
             .find(|commit| listed.contains_key(commit));
-        Ok(Recorded { listed, last })
+        let recorded = Recorded { listed, last };
+        Ok(Look { recorded, ..look })
     }
 
     fn path_of_record(&self, commit: &Sha) -> PathBuf {
@@ -905,6 +922,16 @@ impl Shelf {
         }
         Ok(kept)
     }
+}
+
+/// A look at what is kept of the tests of a line of commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    commit: Sha,
+    listed: BTreeMap<Sha, Kept>,
+    records: BTreeMap<Sha, Kept>,
+    /// What it saw.
+    pub recorded: Recorded,
 }
 
 /// What is kept of the tests of a line of commits.

@@ -491,7 +491,7 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("power", "it asks the machine for its battery"),
     (
         "recordings",
-        "it reads the queue and two folders for each repository in work, whatever tasks there are",
+        "it reads the queue and two folders for each repository in work, and asks git where one of these or main moved, whatever tasks there are",
     ),
     ("safeguards", "it reads transcripts"),
     (

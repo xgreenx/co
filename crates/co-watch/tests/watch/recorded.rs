@@ -1,17 +1,16 @@
 //! What each test of the main branch runs is recorded by a run of its own, when nobody waits for its place.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     error::Error,
     fs,
     path::PathBuf,
     sync::{
         Arc,
         Mutex,
-        atomic::{
-            AtomicBool,
-            Ordering,
-        },
     },
 };
 
@@ -118,16 +117,12 @@ impl Queue {
     }
 }
 
-/// A repository with an open request, whose checks run or not.
-struct Work(AtomicBool);
+/// The repositories with an open request.
+struct Work(Mutex<BTreeSet<Repo>>);
 
 impl InWork for Work {
     fn repositories(&self) -> BTreeSet<Repo> {
-        ["o/r".parse().expect("a repository")].into()
-    }
-
-    fn awaits_checks(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.lock().whole().clone()
     }
 }
 
@@ -144,6 +139,7 @@ struct World {
 impl World {
     fn new() -> Outcome<World> {
         let folder = tempfile::tempdir()?;
+        let repo: Repo = "o/r".parse()?;
         let build = folder.path().join("build");
         fs::create_dir_all(&build)?;
         fs::write(build.join("lanes.toml"), LANES)?;
@@ -152,7 +148,7 @@ impl World {
             runs: runs.clone(),
             places: Mutex::default(),
         });
-        let work = Arc::new(Work(AtomicBool::new(false)));
+        let work = Arc::new(Work(Mutex::new([repo.clone()].into())));
         let duty = Recordings {
             state: folder.path().join("state"),
             copies: folder.path().join("copies"),
@@ -162,10 +158,11 @@ impl World {
             adds: Arc::clone(&queue) as Arc<dyn Adds>,
             is_under_way: false,
             lacking: BTreeSet::new(),
+            looks: BTreeMap::new(),
         };
         let world = World {
             folder,
-            repo: "o/r".parse()?,
+            repo,
             queue,
             work,
             duty,
@@ -178,7 +175,8 @@ impl World {
     }
 
     fn copy(&self) -> PathBuf {
-        self.folder.path().join("copies/o/r.git")
+        let copies = self.folder.path().join("copies");
+        copies.join(format!("{}.git", self.repo))
     }
 
     fn shelf(&self) -> Shelf {
@@ -235,10 +233,9 @@ impl World {
 
     /// The commit whose record is the newest.
     fn recorded(&self, main: &Sha) -> Outcome<Option<Sha>> {
-        let recorded = self
-            .shelf()
-            .recorded(&self.copy(), main, &System::default())?;
-        Ok(recorded.last.map(|last| last.commit))
+        let shelf = self.shelf();
+        let look = shelf.recorded(&self.copy(), main, None, &System::default())?;
+        Ok(look.recorded.last.map(|last| last.commit))
     }
 }
 
@@ -308,9 +305,6 @@ fn a_recording_goes_while_nobody_waits() -> Outcome {
     world.merges("two")?;
     assert_eq!(world.pass(1)?, None, "one commit may come after the record");
     let main = world.merges("three")?;
-    world.work.0.store(true, Ordering::SeqCst);
-    assert_eq!(world.pass(0)?, None, "a request waits for its checks");
-    world.work.0.store(false, Ordering::SeqCst);
     let theirs = world.member_s(&["cargo", "test"])?;
     assert_eq!(world.pass(0)?, None, "a run waits");
     world.queue.begins(theirs)?;
@@ -353,7 +347,7 @@ fn one_recording_a_day_keeps_its_place() -> Outcome {
     Ok(())
 }
 
-/// Breaks: try a commit again that gave none; or never again one whose run did not come to it.
+/// Breaks: try a commit again that gave none, or the next one at once; or never again one whose run did not come to it.
 #[test]
 fn a_commit_that_gave_no_record_is_not_tried_again() -> Outcome {
     let mut world = World::new()?;
@@ -367,9 +361,79 @@ fn a_commit_that_gave_no_record_is_not_tried_again() -> Outcome {
     assert_eq!(commit, first);
     let cut = first.output().replace("co-recorder: ends", "");
     world.queue.ends(run, &cut, End::Passed)?;
-    assert_eq!(world.pass(48)?, None);
+    assert_eq!(world.pass(0)?, None);
     assert_eq!(world.recorded(&first)?, None);
     let second = world.merges("two")?;
+    assert_eq!(world.pass(23)?, None);
+    let (run, commit) = world.pass(1)?.ok_or("no recording")?;
+    assert_eq!(commit, second);
+    world.queue.ends(run, "", End::Failed(Some(127)))?;
+    assert_eq!(world.pass(48)?, None);
+    assert_eq!(world.pass(0)?, None);
+    Ok(())
+}
+
+/// Breaks: ask again within a day for a recording of a repository that no setting names and whose machine lacks the program, or
+/// have the others wait for it.
+#[test]
+fn a_repository_whose_machine_lacks_the_program_rests() -> Outcome {
+    let mut world = World::new()?;
+    let main = world.merges("one")?;
+    let named = std::mem::replace(&mut world.repo, "a/unnamed".parse()?);
+    world.work.0.lock().whole().insert(world.repo.clone());
+    fs::create_dir_all(world.copy())?;
+    world.copy().init("trunk");
+    let theirs = world.merges("another")?;
+    let (run, commit) = world.pass(0)?.ok_or("no recording")?;
+    assert_eq!(commit, theirs);
+    world
+        .queue
+        .ends(run, "co-recorder: not found", End::Failed(Some(127)))?;
+    world.merges("a later one")?;
+    world.repo = named;
+    let (run, commit) = world.pass(0)?.ok_or("no recording")?;
+    assert_eq!(commit, main);
+    world.queue.ends(run, &main.output(), End::Passed)?;
+    assert_eq!(world.pass(23)?, None);
+    Ok(())
+}
+
+/// Breaks: take the recording itself for a run that waits, once all places are taken.
+#[test]
+fn a_recording_does_not_give_way_to_itself() -> Outcome {
+    let mut world = World::new()?;
+    let first = world.merges("one")?;
+    let (run, _) = world.pass(0)?.ok_or("no recording")?;
+    world.queue.ends(run, &first.output(), End::Passed)?;
+    world.merges("two")?;
+    world.merges("three")?;
+    for _ in 0..2 {
+        let theirs = world.member_s(&["cargo", "test"])?;
+        world.queue.begins(theirs)?;
+    }
+    let going = world.pass(1)?;
+    assert_ne!(going, None);
+    assert_eq!(world.pass(0)?, going);
+    Ok(())
+}
+
+/// Breaks: count a record whose list of tests is gone, which picks nothing; or ask git again where nothing moved.
+#[test]
+fn a_record_counts_with_its_list_and_is_looked_at_once() -> Outcome {
+    let mut world = World::new()?;
+    let first = world.merges("one")?;
+    let (run, _) = world.pass(0)?.ok_or("no recording")?;
+    world.queue.ends(run, &first.output(), End::Passed)?;
+    let second = world.merges("two")?;
+    assert_eq!(world.pass(0)?, None);
+
+    let aside = world.folder.path().join("aside");
+    fs::rename(world.copy(), &aside)?;
+    assert_eq!(world.pass(1)?, None, "git is not asked");
+    fs::rename(&aside, world.copy())?;
+
+    let list = format!("state/indexes/o/r/{first}.tests-2.gz");
+    fs::remove_file(world.folder.path().join(list))?;
     let going = world.pass(0)?;
     assert_eq!(going.map(|(_, commit)| commit), Some(second));
     Ok(())

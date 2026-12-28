@@ -1,5 +1,8 @@
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::Arc,
     thread,
 };
@@ -65,6 +68,7 @@ impl Starting<'_> {
             adds: Arc::new(AddsHere(runs)),
             is_under_way: false,
             lacking: BTreeSet::new(),
+            looks: BTreeMap::new(),
         })
     }
 }

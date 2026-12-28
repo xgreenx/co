@@ -13,6 +13,7 @@ use std::{
 };
 
 use co_callers::{
+    Look,
     MainBranch,
     Record,
     Recorded,
@@ -65,25 +66,18 @@ const PROGRAM: &str = "co-recorder";
 const SERVER: &str = "it records what each test runs, by counters that Linux alone has";
 /// How often the queue is looked at while a recording goes on, which gives way to whoever waits.
 const LOOKS: SignedDuration = SignedDuration::from_secs(10);
-/// How long a repository rests after a recording that did not run.
+/// How long a repository rests after a recording that did not run; after one that gave no record, as long as a record stands.
 const AGAIN: SignedDuration = SignedDuration::from_hours(1);
 
-/// Tells what goes on in the repositories.
+/// Tells which repositories are in work.
 pub trait InWork: Send + Sync {
     /// Those with an open request.
     fn repositories(&self) -> BTreeSet<Repo>;
-
-    /// Whether the checks of a request run that is no draft.
-    fn awaits_checks(&self) -> bool;
 }
 
 impl InWork for OpenRequests {
     fn repositories(&self) -> BTreeSet<Repo> {
         self.told().repositories()
-    }
-
-    fn awaits_checks(&self) -> bool {
-        self.told().awaits_checks()
     }
 }
 
@@ -112,7 +106,7 @@ pub struct Recordings {
     pub copies: PathBuf,
     /// Holds the settings of the queue.
     pub build: Build,
-    /// Tells where records are of use, and whose checks run.
+    /// Tells where records are of use.
     pub work: Arc<dyn InWork>,
     /// The queue.
     pub runs: Runs,
@@ -122,6 +116,8 @@ pub struct Recordings {
     pub is_under_way: bool,
     /// The repositories whose machine the settings do not let run the program, each named in the log once.
     pub lacking: BTreeSet<Repo>,
+    /// The last look at the records of each repository.
+    pub looks: BTreeMap<Repo, Look>,
 }
 
 /// What the duty keeps.
@@ -157,7 +153,8 @@ pub struct Before {
     /// When the last one began that went to its end, whoever waited.
     #[serde(default)]
     pub stayed: Option<Timestamp>,
-    /// Until when the repository rests, since a run did not come to its commit.
+    /// Until when the repository rests, since its last run gave no record: the next one would mostly give none either, such as
+    /// where the machine lacks a program.
     #[serde(default)]
     pub rests: Option<Timestamp>,
 }
@@ -321,8 +318,9 @@ impl Recordings {
             }
             Came::None(why) => {
                 let commit = &recording.commit;
-                tracing::warn!(%repo, %commit, run, why, "no record of what each test runs; the next commit of main is tried");
+                tracing::warn!(%repo, %commit, run, why, "no record of what each test runs; a later commit of main is tried in a while");
                 before.gave_none = Some(recording.commit);
+                before.rests = Some(now + lanes.renewal().after);
             }
             Came::NotRun(why) => {
                 tracing::warn!(%repo, run, why, "a recording did not run, and is added again in an hour");
@@ -350,7 +348,7 @@ impl Recordings {
 
     /// Adds the first recording that is due.
     fn start(
-        &self,
+        &mut self,
         before: &mut BTreeMap<Repo, Before>,
         lanes: &Lanes,
         now: Timestamp,
@@ -365,7 +363,10 @@ impl Recordings {
                 continue;
             };
             let copy = Mirrors::git_dir(&self.copies, &repo);
-            let recorded = shelf.recorded(&copy, &main, &System::default())?;
+            let last = self.looks.remove(&repo);
+            let look = shelf.recorded(&copy, &main, last, &System::default())?;
+            let recorded = look.recorded.clone();
+            self.looks.insert(repo.clone(), look);
             let before = before.entry(repo.clone()).or_default();
             let Some(Due { commit, stays }) = before.due(recorded, lanes.renewal(), now)
             else {
@@ -374,7 +375,7 @@ impl Recordings {
             if !stays {
                 let is_quiet = match quiet {
                     Some(quiet) => quiet,
-                    None => *quiet.insert(self.is_quiet()?),
+                    None => *quiet.insert(self.waiting()? == 0),
                 };
                 if !is_quiet {
                     continue;
@@ -413,11 +414,6 @@ impl Recordings {
                 && matches!(seen.state, State::Waiting | State::AtLock | State::Running)
         });
         Ok(ours.map(|seen| seen.entry.id))
-    }
-
-    /// Whether nobody waits: no run for a place on the other machine, and no request for its checks.
-    fn is_quiet(&self) -> Result<bool, RunsError> {
-        Ok(!self.work.awaits_checks() && self.waiting()? == 0)
     }
 
     /// Whether a run waits for a place on the other machine while all of them are taken: with one free it begins by itself.
