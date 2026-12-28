@@ -10,7 +10,7 @@ use co_fixtures::{
 
 use super::*;
 use crate::{
-    decided::decided,
+    decided::Decides as _,
     ran::Closed,
 };
 
@@ -768,7 +768,7 @@ fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
 -> Result<(), Box<dyn Error>> {
     let desk = Desk::new();
     let case = &desk.case;
-    decided(case.folder.root(), &["P-0001"])?;
+    case.folder.root().decided(&["P-0001"])?;
     let named = PrDecided {
         url: URL.parse::<PullRequestRef>()?.into(),
         decision: "P-0001".parse()?,

@@ -179,7 +179,7 @@ use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::{
-    decided::decided,
+    decided::Decides as _,
     ran::{
         Ran,
         short_home,
@@ -968,7 +968,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
 {
     let case = Case::new();
-    decided(case.folder.root(), &["P-0001", "P-0002"])?;
+    case.folder.root().decided(&["P-0001", "P-0002"])?;
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
