@@ -9,6 +9,7 @@
 mod board;
 mod lonely;
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -86,6 +87,7 @@ use co_store::{
     task::{
         Asking,
         Cast,
+        LinkedRequest,
         OwnChecks,
         Task,
         Tasks as _,
@@ -479,8 +481,8 @@ impl Open {
                     change,
                     task: task.id.clone(),
                     title: task.title.clone(),
-                    rows: task.rows_of(name).to_vec(),
-                    mends: task.mends.get(name).cloned(),
+                    rows: task.rows_of(name, Of::Any).to_vec(),
+                    mends: task.request(name).and_then(LinkedRequest::mends).cloned(),
                     author: author.to_owned(),
                     outside: task.outside.get(name).cloned(),
                     wrote: task.wrote.get(name).cloned().unwrap_or_default(),
@@ -925,7 +927,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             });
             given.collect()
         };
-        let merged = task.mends.get(pr);
+        let merged = task.request(pr).and_then(LinkedRequest::mends);
         let wrote = merged.and_then(|merged| task.self_reviewer(merged));
         let read = merged.map(|merged| task.thread(&merged.subject()));
         let knows = |group: &Group| {

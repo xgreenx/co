@@ -1,5 +1,6 @@
 //! `co take`: a free row taken, or the list of those that are free.
 
+use co_store::task::Of;
 use std::{
     fmt,
     process::ExitCode,
@@ -424,7 +425,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        for request in task.open_requests_of(self.row.id()) {
+        for request in task.open_requests_of(self.row.id(), Of::Work) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {

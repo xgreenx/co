@@ -1,6 +1,7 @@
 //! How long a row took, from its take to the last merge of its requests, and what it waited for in that time, as the log
 //! of its task tells.
 
+use crate::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -282,7 +283,8 @@ impl Task {
                 if finished.dropped.is_none() && week.contains(&event.at.into()) =>
             {
                 let requests = self.settled.iter().filter(|(pr, _)| {
-                    self.merged(*pr) && self.work_in(*pr).contains(&finished.row)
+                    self.merged(*pr)
+                        && self.rows_of(*pr, Of::Work).contains(&finished.row)
                 });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.
@@ -341,7 +343,7 @@ impl Task {
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for pr in self.prs_of(row) {
+        for pr in self.requests_of(row, Of::Work) {
             match self.join_of(pr, row) {
                 Some(join) if !self.prs.contains_key(pr) => {
                     // Its log tells nothing of the reviews: its own part was over once the change went in.

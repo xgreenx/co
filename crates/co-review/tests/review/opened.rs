@@ -1,6 +1,7 @@
 //! `co change open`: a branch becomes a change of a task by its number, and its reviewers read it at its head.
 
 use co_fixtures::assert_alike;
+use co_store::task::Of;
 use std::{
     fmt,
     time::Duration,
@@ -313,7 +314,7 @@ fn a_change_is_for_the_rows_it_names() -> Outcome {
     let row = desk.co("developer").open_row(desk.id(), "A")?;
     let named = desk.co("developer").row_of(desk.id(), &name, Some(row))?;
     assert_alike!(named, RowOfPr::Named(vec!["A".into()]));
-    assert_eq!(desk.now()?.rows_of(&name), ["A"]);
+    assert_eq!(desk.now()?.rows_of(&name, Of::Any), ["A"]);
     Ok(())
 }
 
@@ -521,11 +522,11 @@ fn the_rows_of_a_link_become_the_change_s() -> Outcome {
         .opens_change("developer", &branch("brakes", HEAD)?)?
         .change;
     let name = ChangeName::from(change);
-    assert!(desk.now()?.rows_of(&name).is_empty());
+    assert!(desk.now()?.rows_of(&name, Of::Any).is_empty());
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
-    assert_eq!(linked.task.rows_of(&name), ["A"]);
-    assert_eq!(linked.task.prs_of("A"), [name]);
+    assert_eq!(linked.task.rows_of(&name, Of::Any), ["A"]);
+    assert!(linked.task.requests_of("A", Of::Work).eq([&name]));
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 //! What whoever takes a row is asked before its code: whether each point of the owner that the row builds is built as he
 //! asked. The answer stands in the task's log under the row, and the newest one holds.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -182,7 +183,7 @@ impl RowPoints {
     ) -> Result<RowPoints, CompanyError> {
         let mut all = RowPoints::default();
         for task in store.tasks()?.tasks.iter() {
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             if !rows.is_empty() {
                 let plan = store.plan(&task.id)?;
                 all.0.extend(RowPoints::of(store, &task.id, &plan, rows)?.0);

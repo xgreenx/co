@@ -3,6 +3,7 @@
 //! (`VerdictWithMessage`) and the change `co pr diff` prints (`PrDiff`), and each refusal's words.
 
 use co_fixtures::assert_alike;
+use co_store::task::Of;
 use std::{
     cell::Cell,
     env,
@@ -1304,11 +1305,14 @@ fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
     bench
         .folder
         .append(&bench.task, &member("developer"), named.into(), None)?;
-    assert_eq!(bench.load()?.rows_of(&pull(URL)), ["Fence", "Lock"]);
+    assert_eq!(
+        bench.load()?.rows_of(&pull(URL), Of::Any),
+        ["Fence", "Lock"]
+    );
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
-    assert_eq!(task.rows_of(&pull(URL)), ["Fence", "Lock"]);
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Fence", "Lock"]);
     Ok(())
 }
 

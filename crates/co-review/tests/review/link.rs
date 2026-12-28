@@ -5,6 +5,10 @@ use co_fixtures::{
     assert_alike,
     github::APP_LOGIN,
 };
+use co_store::task::{
+    Of,
+    RequestKind,
+};
 use std::{
     collections::BTreeSet,
     fs,
@@ -793,7 +797,7 @@ fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
     assert_eq!(task.events.len(), events, "linked once");
     assert_eq!(task.prs[&pull(OTHER)], WATCHER);
     assert_eq!(task.self_reviewer(&pull(OTHER)), None);
-    assert_eq!(task.rows_of(&pull(OTHER)), ["A"]);
+    assert_eq!(task.rows_of(&pull(OTHER), Of::Any), ["A"]);
     let lead = task.lead(&BTreeSet::new());
     assert!(lead.is_some());
     assert_eq!(
@@ -962,7 +966,12 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         matches!(&paused, RowOfPr::Untaken(row, why) if row == "B" && why.reason().contains("paused")),
         "{paused:?}"
     );
-    assert_eq!(desk.store().load(&desk.task)?.rows_of(&pull(OTHER)), ["B"]);
+    assert_eq!(
+        desk.store()
+            .load(&desk.task)?
+            .rows_of(&pull(OTHER), Of::Any),
+        ["B"]
+    );
     let plan_now = desk.file("plan.md");
     assert!(!plan_now.contains("(took"), "{plan_now}");
     let other = desk
@@ -977,11 +986,13 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         author: String::new(),
     };
     desk.write_as("security-auditor", moved)?;
-    assert_eq!(
-        desk.store().load(&desk.task)?.pr_rows.get(&pull(OTHER)),
-        None,
+    let moved = desk.store().load(&desk.task)?;
+    assert!(
+        moved.rows_of(&pull(OTHER), Of::Any).is_empty(),
         "its new author's row is another"
     );
+    let request = moved.request(&pull(OTHER)).ok_or("no request")?;
+    assert_eq!(request.last_rows(), ["B"]);
     Ok(())
 }
 
@@ -1081,7 +1092,11 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     let mut co = desk.co("developer");
     let named = co.open_row(&task, "A")?;
     co.row_of(&task, &into, Some(named))?;
-    let mut kept = desk.store().load(&desk.task)?.rows_of(&into).to_vec();
+    let mut kept = desk
+        .store()
+        .load(&desk.task)?
+        .rows_of(&into, Of::Any)
+        .to_vec();
     kept.sort();
     assert_eq!(kept, ["A", "B"]);
 
@@ -1144,8 +1159,12 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     desk.write_as("developer", own)?;
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     let after = desk.store().load(&desk.task)?;
-    assert_eq!(after.rows_of(&pull(URL)), ["B", "A"]);
-    assert_eq!(after.mends.get(&pull(URL)), Some(&pull(OTHER).into()));
+    assert_eq!(after.rows_of(&pull(URL), Of::Any), ["B", "A"]);
+    let repair = RequestKind::Work {
+        mends: Some(pull(OTHER).into()),
+    };
+    let request = after.request(&pull(URL)).ok_or("no request")?;
+    assert_eq!(*request.kind(), repair);
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     assert_eq!(
         desk.store().load(&desk.task)?.events.len(),

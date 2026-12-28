@@ -1,5 +1,6 @@
 //! Whether nobody can start a row now, worked out from what it names each time it is asked.
 
+use crate::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -659,7 +660,7 @@ impl Waits {
     fn linked(task: &Task) -> BTreeMap<String, Vec<ChangeName>> {
         let mut linked: BTreeMap<String, Vec<ChangeName>> = BTreeMap::new();
         for pr in task.awaited() {
-            for row in task.work_in(pr) {
+            for row in task.rows_of(pr, Of::Work) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
             }
         }

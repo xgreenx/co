@@ -2,6 +2,7 @@
 //! that is of no row: those that nobody was asked there come before those that somebody was. A question at a head that is not the newest counts as asked where
 //! the reviewer gave its verdict there.
 
+use co_store::task::Of;
 use std::{
     collections::HashMap,
     fmt,
@@ -175,8 +176,8 @@ impl<'r> Past<'r> {
 
     /// Whether the pull request `url` is this one or of a row of the plan that this one is of.
     fn counts(&self, url: &PullRequestRef) -> bool {
-        let of_row = |row: &String| self.task.rows_of(url).contains(row);
-        url == self.at.pr || self.task.rows_of(self.at.pr).iter().any(of_row)
+        let of_row = |row: &String| self.task.rows_of(url, Of::Any).contains(row);
+        url == self.at.pr || self.task.rows_of(self.at.pr, Of::Any).iter().any(of_row)
     }
 
     /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the

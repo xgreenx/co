@@ -8,6 +8,7 @@
 mod clones;
 mod still;
 
+use co_store::task::Of;
 use std::{
     cell::RefCell,
     collections::{
@@ -279,10 +280,10 @@ impl<'l> Taken<'l> {
             session,
             ..
         } = self;
-        let request = task.open_requests_of(row.id()).next().is_some()
-            || task
-                .unsettled_pr_links()
-                .any(|(pr, by)| task.rows_of(pr).is_empty() && Some(by) == *session);
+        let request = task.open_requests_of(row.id(), Of::Work).next().is_some()
+            || task.unsettled_pr_links().any(|(pr, by)| {
+                task.rows_of(pr, Of::Any).is_empty() && Some(by) == *session
+            });
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
         look.hold
             .as_ref()

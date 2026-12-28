@@ -2,6 +2,7 @@
 //! reads free again, and nobody takes it before the answer.
 
 use co_fixtures::assert_alike;
+use co_store::task::Of;
 use std::{
     collections::BTreeMap,
     fs,
@@ -417,7 +418,10 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     };
     let task = let_go()?;
     assert_eq!(
-        (task.rows_of(&shared), task.rows_of(&merged)),
+        (
+            task.rows_of(&shared, Of::Any),
+            task.rows_of(&merged, Of::Any)
+        ),
         (
             ["B".to_owned()].as_slice(),
             ["A".to_owned(), "B".to_owned()].as_slice()
@@ -436,7 +440,7 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     desk.write_to(&desk.task, "dev-9", gone)?;
     desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(
-        let_go()?.rows_of(&shared),
+        let_go()?.rows_of(&shared, Of::Any),
         ["A"],
         "it stays the row's request for the next taker"
     );
@@ -714,7 +718,11 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     );
     let (task, _) = give(None)??;
     assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
-    assert_eq!(task.rows_of(&url), ["B"], "it goes on for the other row");
+    assert_eq!(
+        task.rows_of(&url, Of::Any),
+        ["B"],
+        "it goes on for the other row"
+    );
 
     desk.co("dev-9").take(desk.id(), "A")?;
     let named = PrRow {
@@ -768,7 +776,7 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
 
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
-    assert_eq!(task.rows_of(&url), ["A"]);
+    assert_eq!(task.rows_of(&url, Of::Any), ["A"]);
     assert!(!task.self_reviewed(&url), "the new author has not read it");
     let head = commit_id(HEAD);
     let subject = Subject::from(&url);
@@ -832,7 +840,7 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     assert!(reviewer.contains(&why), "{reviewer}");
     let task = desk.co("dev-12").take(desk.id(), "A")?.task;
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
-    assert_eq!(task.rows_of(&url), ["A"]);
+    assert_eq!(task.rows_of(&url, Of::Any), ["A"]);
     desk.co("dev-12").leave(desk.id(), "A", back("dev-10")?)?;
     let task = desk.co("dev-9").take(desk.id(), "A")?.task;
     assert_eq!(

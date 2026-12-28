@@ -1,6 +1,7 @@
 //! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
 //! idle.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -192,7 +193,7 @@ impl OpenTask<'_> {
             .iter()
             .copied()
             .chain(joined)
-            .flat_map(|pr| self.task.work_in(pr))
+            .flat_map(|pr| self.task.rows_of(pr, Of::Work))
             .map(String::as_str)
             .collect();
         // A row the plan gives it and nobody took reads ready beside its own request.
@@ -223,7 +224,7 @@ impl OpenTask<'_> {
             requests: linked.len(),
             rowless: linked
                 .iter()
-                .filter(|pr| self.task.rows_of(**pr).is_empty())
+                .filter(|pr| self.task.rows_of(**pr, Of::Any).is_empty())
                 .count(),
         })
     }

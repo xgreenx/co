@@ -3,6 +3,7 @@
 //! a reviewer judges the change and not its author's account of it. How to see it live is its builder's word too, and is
 //! judged with the change.
 
+use co_store::task::Of;
 use std::{
     fmt::{
         self,
@@ -237,7 +238,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task.title,
             aim.unwrap_or_default()
         );
-        let named = task.rows_of(&change.name);
+        let named = task.rows_of(&change.name, Of::Any);
         let mut owned = Vec::new();
         for one in iter::once(task).chain(others) {
             let plan = store.plan(&one.id)?;
@@ -245,7 +246,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 true => String::new(),
                 false => format!(" of {} \"{}\"", one.id, one.title),
             };
-            for id in one.rows_of(&change.name) {
+            for id in one.rows_of(&change.name, Of::Any) {
                 let row = plan.one_row(id);
                 owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
                 let _ = match row {

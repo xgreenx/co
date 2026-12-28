@@ -1,5 +1,6 @@
 //! The small free rows that fit in one pull request with another one.
 
+use co_store::task::Of;
 use std::collections::BTreeMap;
 
 use co_core::{
@@ -102,7 +103,8 @@ impl Group<'_> {
         let (Some(left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
             return Vec::new();
         };
-        let requested = |row: &Row| task.open_requests_of(row.id()).next().is_some();
+        let requested =
+            |row: &Row| task.open_requests_of(row.id(), Of::Work).next().is_some();
         if requested(first) {
             return Vec::new();
         }

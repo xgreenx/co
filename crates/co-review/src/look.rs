@@ -1,6 +1,7 @@
 //! How to see that what a pull request brings works once it is live, in the words of whoever builds it, which its
 //! reviewers read with the change.
 
+use co_store::task::Of;
 use std::{
     fmt,
     str::FromStr,
@@ -105,7 +106,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
     ) -> Result<Option<Untold>, CompanyError> {
         let plan = self.store.as_ref().plan(&task.id)?;
-        let of_pr = task.work_in(pr);
+        let of_pr = task.rows_of(pr, Of::Work);
         let rows: Vec<_> = plan
             .unfinished()
             .iter()
@@ -145,7 +146,7 @@ impl Company<'_> {
         self.clean(&how.0)?;
         self.clean(&shows.0)?;
         let task = self.store.load(task_id.as_str())?;
-        let rows = task.rows_of(pr);
+        let rows = task.rows_of(pr, Of::Any);
         let row = match (named, rows) {
             ([row], _) | ([], [row]) => row.clone(),
             _ => {

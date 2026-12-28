@@ -1,5 +1,10 @@
 //! `co finish`: a member ends a plan row with what it leaves, or its lead gives the row up.
 
+use co_store::task::{
+    LinkedRequest,
+    Of,
+    RequestKind,
+};
 use std::{
     collections::BTreeSet,
     convert::Infallible,
@@ -342,12 +347,16 @@ pub(crate) struct Requests<'t> {
 impl<'t> Requests<'t> {
     /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
     fn own(&self, pr: &impl NamesChange) -> Option<bool> {
-        if self.task.designs.contains_key(pr) {
-            return Some(false);
-        }
-        match self.task.rows_of(pr) {
-            [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
-            rows => Some(rows.iter().any(|row| row == self.row.id())),
+        match self.task.request(pr).map(LinkedRequest::kind) {
+            Some(RequestKind::Design) => Some(false),
+            Some(RequestKind::Work { .. }) | None => {
+                match self.task.rows_of(pr, Of::Work) {
+                    [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => {
+                        None
+                    }
+                    rows => Some(rows.iter().any(|row| row == self.row.id())),
+                }
+            }
         }
     }
 
@@ -538,12 +547,10 @@ impl Ending<'_> {
             return Vec::new();
         };
         let mut shared: BTreeSet<&str> = BTreeSet::new();
-        for (pr, rows) in &self.task.pr_rows {
+        for pr in self.task.requests_of(self.row.id(), Of::Work) {
             let state = self.task.shown_by(pr).and_then(|pr| self.states.of(pr));
-            if rows.iter().any(|row| row == self.row.id())
-                && state == Some(PrState::Merged)
-            {
-                shared.extend(rows.iter().map(String::as_str));
+            if state == Some(PrState::Merged) {
+                shared.extend(self.task.rows_of(pr, Of::Work).iter().map(String::as_str));
             }
         }
         let rows = self.plans.rows(&self.task.id).iter();

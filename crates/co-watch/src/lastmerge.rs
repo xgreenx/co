@@ -14,6 +14,7 @@
 //!
 //! The team lead hears once of each merged design of an open row, with the command that writes its rows into the plan.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -296,10 +297,13 @@ impl Round {
         lead: Option<&str>,
         told: &LastMergeTold,
     ) {
-        let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {
+        let of_row = |(pr, rows): &(&ChangeName, &[String])| {
             rows.iter().any(|one| one == row.id()) && task.merged(*pr)
         };
-        let merged = task.designs.iter().filter(of_row).map(|(pr, _)| pr.clone());
+        let merged = task
+            .requests_with_rows(Of::Design)
+            .filter(of_row)
+            .map(|(pr, _)| pr.clone());
         let merged: BTreeSet<ChangeName> = merged.collect();
         let (Some(last), Some(lead)) = (task.merged_design(row.id()), lead) else {
             return;
@@ -679,7 +683,10 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         };
         let mut rows = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            if !task.designs.keys().any(|pr| task.merged(pr)) {
+            if !task
+                .requests_with_rows(Of::Design)
+                .any(|(pr, _)| task.merged(pr))
+            {
                 continue;
             }
             let plan = match self.store.plan(&task.id) {

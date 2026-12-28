@@ -7,6 +7,7 @@
 //! look of whoever has not judged that commit. The review is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
+use co_store::task::Of;
 use std::collections::BTreeSet;
 
 use co_core::{
@@ -116,7 +117,7 @@ impl<'a> Lifter<'a> {
             && task.events.iter().any(|event| {
                 task.brings(&event.body, pr) && task.member_id(&event.session) == member
             });
-        let its = task.rows_of(pr);
+        let its = task.rows_of(pr, Of::Any);
         let mut rows = self.plan.rows().into_iter();
         linked
             || task.self_reviewer(pr) == Some(member)

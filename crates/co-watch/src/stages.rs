@@ -2,6 +2,7 @@
 //! the store, from what the daemon last heard of GitHub, and from the commit this program was built at. No ask waits for
 //! GitHub.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -182,14 +183,13 @@ impl Told {
 /// What a task holds of one of its rows.
 pub(crate) trait OfRow {
     /// The requests that are for `row` and neither closed nor linked elsewhere since.
-    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef>;
+    fn links_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef>;
 }
 
 impl OfRow for Task {
-    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
+    fn links_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
         let shown = self
-            .prs_of(row)
-            .iter()
+            .requests_of(row, Of::Work)
             .filter_map(|name| self.shown_by(name));
         shown.filter(|pr| {
             let settled = self.settled.get(*pr).map(|settled| settled.body.state);
@@ -213,7 +213,7 @@ impl Author<'_> {
                 || take.repos.iter().any(|one| one == self.repo.as_str());
             take.name == self.name && there
         });
-        theirs && task.requests_of(row.id()).next().is_none()
+        theirs && task.links_of(row.id()).next().is_none()
     }
 }
 
@@ -307,7 +307,7 @@ impl OpenRow<'_> {
             .map(|member| self.task.names.get(member).map_or(member, String::as_str));
         let theirs = |row: &String| taker(row).is_some_and(|taker| Some(taker) == author);
         taker(self.row.id()).is_some_and(|own| Some(own) != author)
-            && self.task.rows_of(pr).iter().any(theirs)
+            && self.task.rows_of(pr, Of::Any).iter().any(theirs)
     }
 
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's. One whose requests all merged used it
@@ -437,8 +437,10 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
             let linked = open.flat_map(|task| {
-                let merged = task.pr_rows.keys().filter(|pr| task.merged(*pr));
-                merged.filter_map(|name| task.shown_by(name))
+                let merged = task
+                    .requests_with_rows(Of::Work)
+                    .filter(|(pr, _)| task.merged(*pr));
+                merged.filter_map(|(name, _)| task.shown_by(name))
             });
             linked
                 .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
@@ -520,7 +522,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 Err(error) => told.fails(&error),
             }
             for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
-                let requests: Vec<&PullRequestRef> = task.requests_of(row.id()).collect();
+                let requests: Vec<&PullRequestRef> = task.links_of(row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|pr| task.merged(**pr));
                 merged.extend(done.into_iter().cloned());

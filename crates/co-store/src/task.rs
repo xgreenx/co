@@ -8,6 +8,7 @@ mod file;
 mod judge;
 mod judged;
 mod last_look;
+mod linked_request;
 mod missing;
 mod named;
 mod owners;
@@ -138,6 +139,11 @@ pub use last_look::{
     LookWait,
     Looker,
     RowLook,
+};
+pub use linked_request::{
+    LinkedRequest,
+    Of,
+    RequestKind,
 };
 pub use missing::{
     ChangedPaths,
@@ -467,19 +473,12 @@ pub struct Task {
     /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
     /// opener's GitHub login: no member self-reviews it.
     pub outside: ByChange<String>,
-    /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
-    pub pr_rows: ByChange<Vec<String>>,
-    /// The plan rows that each linked design is of, by their ids. None of a row's work is in it, so it is none of the
-    /// requests of [`Task::prs_of`] and [`Task::work_in`], also once no role of it is called any more.
-    pub designs: ByChange<Vec<String>>,
+    /// What each linked or joined PR is of, work or design, and the plan rows it is for, in the order they were named.
+    pub requests: ByChange<LinkedRequest>,
     /// The merged design that each row came from which one split off a larger row, by the row's id.
     pub designed: IndexMap<String, RowsDesigned>,
-    /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
-    pub last_rows: ByChange<Vec<String>>,
     /// Each PR that a change of its rows went into, with when and by whom each row's did.
     pub joins: ByChange<IndexMap<String, Mark>>,
-    /// The merged PR that each linked PR mends.
-    pub mends: ByChange<ChangeName>,
     /// The push whose verdicts at one commit count on each linked PR.
     pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
@@ -529,8 +528,8 @@ pub struct Task {
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: IndexMap<Subject, Vec<usize>>,
-    /// The linked PRs that are for each plan row, by its id: `pr_rows` from the other side.
-    pub row_prs: IndexMap<String, Vec<ChangeName>>,
+    /// The PRs that are for each plan row, by its id: `requests` from the other side.
+    pub row_requests: IndexMap<String, Vec<ChangeName>>,
     /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
     pub row_events: IndexMap<String, Vec<usize>>,
     /// The repositories of the PRs it links or holds a verdict on.
@@ -730,7 +729,7 @@ impl Task {
                 let url = linked.url.of(&*self).first().into_owned();
                 let author = self.member_id(&session).to_owned();
                 if self.prs.insert(url.clone(), author.clone()) != Some(author) {
-                    self.names_rows(&url, None);
+                    self.request_becomes(&url, LinkedRequest::linked_anew);
                 }
                 self.links_repo(linked.url.of(&*self).link().cloned().as_ref());
                 if !linked.author.is_empty() {
@@ -749,13 +748,7 @@ impl Task {
                 let url = named.url.of(&*self).first().into_owned();
                 let rows: Vec<String> =
                     named.beside.iter().chain([&named.row]).cloned().collect();
-                match self.designs.get_mut(&url) {
-                    Some(held) => *held = rows,
-                    None => {
-                        self.last_rows.insert(url.clone(), rows.clone());
-                        self.names_rows(&url, Some(rows));
-                    }
-                }
+                self.request_becomes(&url, |request| request.names(rows));
             }
             Body::RowsDesigned(design) => {
                 for row in &design.rows {
@@ -764,13 +757,7 @@ impl Task {
             }
             Body::PrRowLeft(left) => {
                 let url = left.url.of(&*self).first().into_owned();
-                if let Some(mut rows) = self.pr_rows.get(&url).cloned() {
-                    rows.retain(|row| *row != left.row);
-                    self.names_rows(&url, Some(rows));
-                }
-                if let Some(rows) = self.last_rows.get_mut(&url) {
-                    rows.retain(|row| *row != left.row);
-                }
+                self.request_becomes(&url, |request| request.leaves(&left.row));
             }
             Body::PrJoined(joined) => {
                 let url = joined.url.of(&*self).first().into_owned();
@@ -781,13 +768,12 @@ impl Task {
                         session: session.clone(),
                     });
                 }
-                self.last_rows.insert(url.clone(), joined.rows.clone());
-                self.names_rows(&url, Some(joined.rows.clone()));
+                self.request_becomes(&url, |request| request.names(joined.rows.clone()));
             }
             Body::PrMends(mend) => {
                 let url = mend.url.of(&*self).first().into_owned();
                 let merged = mend.mends.of(&*self).first().into_owned();
-                self.mends.insert(url, merged);
+                self.request_becomes(&url, |request| request.repairs(merged));
             }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());
@@ -833,12 +819,8 @@ impl Task {
             }
             Body::PrTagged(tagged) => {
                 let url = tagged.url.of(&*self).first().into_owned();
-                if Designs::is_seat(&tagged.importance)
-                    && !self.designs.contains_key(&url)
-                {
-                    let rows = self.rows_of(&url).to_vec();
-                    self.names_rows(&url, None);
-                    self.designs.insert(url.clone(), rows);
+                if Designs::is_seat(&tagged.importance) && !self.is_design(&url) {
+                    self.request_becomes(&url, LinkedRequest::becomes_design);
                 }
                 let tags = self.tags.entry(url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
@@ -1041,40 +1023,54 @@ impl Task {
             thread.sort_unstable();
         }
         let change = ChangeName::from(number);
-        let before = self.work_in(link).to_vec();
-        self.names_rows(&link.name(), None);
+        let (own, of_link) = (self.requests.get(&change), self.requests.get(link));
+        let request = match (own.cloned(), of_link.cloned()) {
+            (Some(own), Some(of_link)) => Some(own.shown_by(of_link)),
+            (own, of_link) => own.or(of_link),
+        };
+        self.holds_request(&link.name(), LinkedRequest::default());
+        self.requests.shift_remove(link);
         self.prs.shows(link, number);
         self.wrote.shows(link, number);
         self.outside.shows(link, number);
-        self.pr_rows.shows(link, number);
-        self.designs.shows(link, number);
-        self.last_rows.shows(link, number);
+        self.requests.shows(link, number);
         self.joins.shows(link, number);
-        self.mends.shows(link, number);
         self.settled.shows(link, number);
         self.tags.shows(link, number);
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
-        if !before.is_empty() && self.rows_of(&change).is_empty() {
-            self.names_rows(&change, Some(before));
+        if let Some(request) = request {
+            self.holds_request(&change, request);
         }
     }
 
-    /// `pr` is for `rows` from now on; for none that its link names without them.
-    fn names_rows(&mut self, pr: &ChangeName, rows: Option<Vec<String>>) {
-        for row in self.rows_of(pr).to_vec() {
-            if let Some(prs) = self.row_prs.get_mut(&row) {
+    /// `change` says what the request `pr` is of or for from now on. One that nothing was recorded of is work for no row.
+    fn request_becomes(
+        &mut self,
+        pr: &ChangeName,
+        change: impl FnOnce(&mut LinkedRequest),
+    ) {
+        let mut request = self.requests.get(pr).cloned().unwrap_or_default();
+        change(&mut request);
+        self.holds_request(pr, request);
+    }
+
+    /// `pr` is `request` from now on. One whose link names its rows anew comes after all others.
+    fn holds_request(&mut self, pr: &ChangeName, request: LinkedRequest) {
+        for row in self.rows_of(pr, Of::Any).to_vec() {
+            if let Some(prs) = self.row_requests.get_mut(&row) {
                 prs.retain(|one| one != pr);
             }
         }
-        let Some(rows) = rows else {
-            self.pr_rows.shift_remove(pr);
-            return;
-        };
-        self.pr_rows.insert(pr.clone(), rows.clone());
-        let place = |one: &ChangeName| self.pr_rows.get_index_of(one);
+        let named = |held: &LinkedRequest| held.is_named();
+        if request.is_named() && !self.requests.get(pr).is_some_and(named) {
+            self.requests.shift_remove(pr);
+        }
+        let rows = request.rows_of(Of::Any).to_vec();
+        self.requests.insert(pr.clone(), request);
+        let place = |one: &ChangeName| self.requests.get_index_of(one);
         for row in rows {
-            let prs = self.row_prs.entry(row).or_default();
+            let prs = self.row_requests.entry(row).or_default();
             if !prs.contains(pr) {
                 let at = prs.partition_point(|one| place(one) < place(pr));
                 prs.insert(at, pr.clone());
@@ -1082,9 +1078,13 @@ impl Task {
         }
     }
 
-    /// The linked PRs that are for the plan row with the id `row`, in the order of `pr_rows`.
-    pub fn prs_of(&self, row: &str) -> &[ChangeName] {
-        self.row_prs.get(row).map_or(&[], Vec::as_slice)
+    /// The PRs of those kinds that are for the plan row with the id `row`, in the order they were named for it.
+    pub fn requests_of(&self, row: &str, of: Of) -> impl Iterator<Item = &ChangeName> {
+        let requests = self.row_requests.get(row).into_iter().flatten();
+        requests.filter(move |pr| {
+            let request = self.requests.get(*pr);
+            request.is_some_and(|request| !request.rows_of(of).is_empty())
+        })
     }
 
     /// The takes, the returns and the ends of the plan row with the id `row`, in order, each with its place among all
@@ -1286,9 +1286,9 @@ impl Task {
     /// Each PR of another task that a change of its rows went into. Its author, its thread and its reviews are that
     /// task's.
     pub fn joined(&self) -> impl Iterator<Item = &ChangeName> {
-        self.joins
-            .keys()
-            .filter(|pr| !self.prs.contains_key(*pr) && !self.rows_of(*pr).is_empty())
+        self.joins.keys().filter(|pr| {
+            !self.prs.contains_key(*pr) && !self.rows_of(*pr, Of::Any).is_empty()
+        })
     }
 
     /// Those of [`Task::joined`] that neither merged nor closed.
@@ -1306,23 +1306,39 @@ impl Task {
         self.joins.get(pr)?.get(row)
     }
 
-    /// The requests for the row with the id `row` that have neither merged nor closed.
-    pub fn open_requests_of(&self, row: &str) -> impl Iterator<Item = &ChangeName> {
-        self.prs_of(row)
-            .iter()
+    /// Those of [`Task::requests_of`] that have neither merged nor closed.
+    pub fn open_requests_of(
+        &self,
+        row: &str,
+        of: Of,
+    ) -> impl Iterator<Item = &ChangeName> {
+        self.requests_of(row, of)
             .filter(|pr| !self.settled.contains_key(*pr))
     }
 
-    /// The ids of the plan rows that `pr`, linked or joined, is for, as their work or as their design; none where its link
-    /// names no row.
-    pub fn rows_of(&self, pr: &impl NamesChange) -> &[String] {
-        let design = || self.designs.get(pr).map_or(&[][..], Vec::as_slice);
-        self.pr_rows.get(pr).map_or_else(design, Vec::as_slice)
+    /// What `pr`, linked or joined, is of; none where nothing names a row of it.
+    pub fn request(&self, pr: &impl NamesChange) -> Option<&LinkedRequest> {
+        self.requests.get(pr)
     }
 
-    /// Those of [`Task::rows_of`] whose work is in `pr`: none for a design.
-    pub fn work_in(&self, pr: &impl NamesChange) -> &[String] {
-        self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
+    /// The ids of the plan rows that `pr` is for, where it is one of those kinds; none where its link names no row.
+    pub fn rows_of(&self, pr: &impl NamesChange, of: Of) -> &[String] {
+        self.request(pr).map_or(&[], |request| request.rows_of(of))
+    }
+
+    /// Whether `pr` is a design.
+    pub fn is_design(&self, pr: &impl NamesChange) -> bool {
+        self.request(pr).is_some_and(LinkedRequest::is_design)
+    }
+
+    /// Each PR of those kinds that is for a row, with the ids of its rows, in the order they were named.
+    pub fn requests_with_rows(
+        &self,
+        of: Of,
+    ) -> impl Iterator<Item = (&ChangeName, &[String])> {
+        let requests = self.requests.iter();
+        let requests = requests.map(move |(pr, request)| (pr, request.rows_of(of)));
+        requests.filter(|(_, rows)| !rows.is_empty())
     }
 
     /// When `pr` was last linked to it, or a change last opened.
@@ -1357,8 +1373,7 @@ impl Task {
         let coming =
             coming.map(|(pr, at)| (self.first_name(&pr.subject()).into_owned(), at));
         for (pr, row) in self
-            .pr_rows
-            .iter()
+            .requests_with_rows(Of::Work)
             .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row.as_str())))
         {
             let coming = coming
@@ -1408,9 +1423,10 @@ impl Task {
 
     /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.
     fn mended_by_another(&self, pr: &impl NamesChange, row: &str) -> bool {
-        self.mends.get(pr).is_some_and(|merged| {
+        let mends = self.request(pr).and_then(LinkedRequest::mends);
+        mends.is_some_and(|merged| {
             self.prs.get(merged) != self.prs.get(pr)
-                && self.rows_of(merged).iter().any(|one| one == row)
+                && self.rows_of(merged, Of::Any).iter().any(|one| one == row)
         })
     }
 
@@ -1449,7 +1465,7 @@ impl Task {
         point: PointId,
         proposed: &str,
     ) -> Option<QuestionId> {
-        self.rows_of(pr).iter().find_map(|row| {
+        self.rows_of(pr, Of::Any).iter().find_map(|row| {
             let said = self.points.get(row)?.get(&point)?;
             said.asked
                 .filter(|_| said.answered.answer.proposed() == Some(proposed))
@@ -1503,22 +1519,12 @@ impl Task {
             .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
-    /// The design of `row` that is linked and open; none where none is.
-    pub fn open_design(&self, row: &str) -> Option<&ChangeName> {
-        let of_row = |pr: &&ChangeName| {
-            let rows = self.designs.get(*pr);
-            rows.is_some_and(|rows| rows.iter().any(|one| one == row))
-        };
-        self.unsettled_links().map(|(pr, _)| pr).find(of_row)
-    }
-
     /// The design of `row` that merged last; none where none did.
     pub fn merged_design(&self, row: &str) -> Option<&ChangeName> {
-        let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {
+        let of_row = |(pr, rows): &(&ChangeName, &[String])| {
             rows.iter().any(|one| one == row) && self.merged(*pr)
         };
-        self.designs
-            .iter()
+        self.requests_with_rows(Of::Design)
             .filter(of_row)
             .map(|(pr, _)| pr)
             .max_by_key(|pr| self.settled.get(*pr).map(|settled| settled.at))

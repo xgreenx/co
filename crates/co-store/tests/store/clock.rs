@@ -1,5 +1,6 @@
 //! How long a row took, and what that time went to, from the log of its task.
 
+use co_store::task::Of;
 use std::{
     error::Error,
     ops::Range,
@@ -160,7 +161,7 @@ fn a_row_whose_change_joined_another_task_s_request_rests_until_the_merge() -> O
         line("10:10", "pr-joined", "ada", &joins(URL)),
         merges("11:07"),
     ])?;
-    assert_eq!(task.rows_of(&URL.parse::<ChangeName>()?), ["Oven"]);
+    assert_eq!(task.rows_of(&URL.parse::<ChangeName>()?, Of::Any), ["Oven"]);
     assert!(task.prs.is_empty() && task.joined_open().next().is_none());
     let clock = task.clock("Oven", &(at("10:00")?..at("11:17")?), &Beside::default());
     assert_eq!(clock.minutes(), [20, 0, 0, 57]);
@@ -397,12 +398,11 @@ fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
         let task = task(lines[..read].to_vec())?;
         for row in ["Oven", "Door", "Sign", "Till"] {
             let named = task
-                .pr_rows
-                .iter()
+                .requests_with_rows(Of::Work)
                 .filter(|(_, rows)| rows.iter().any(|one| one == row));
             let named: Vec<_> = named.map(|(pr, _)| pr).collect();
             assert_eq!(
-                task.prs_of(row).iter().collect::<Vec<_>>(),
+                task.requests_of(row, Of::Work).collect::<Vec<_>>(),
                 named,
                 "{row} of {task:#?}"
             );

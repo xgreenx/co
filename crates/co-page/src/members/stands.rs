@@ -1,6 +1,7 @@
 //! Why a member that does not work stands still, by what is kept already: its rows, requests and questions, its test
 //! runs and its messages.
 
+use co_store::task::Of;
 use std::{
     cmp::Ordering,
     collections::{
@@ -241,7 +242,7 @@ impl Reasons {
             let Some(name) = reader.member(by) else {
                 continue
             };
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             let shown = |what, since, whom| {
                 let link = pr.to_string();
                 let mut texts = vec![link.as_str()];

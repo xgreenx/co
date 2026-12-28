@@ -3,6 +3,7 @@
 //! what and why; or left to another open row that names it. One reviewer judges those answers: the task's lead, or an
 //! architect where the lead wrote a row of the change or builds it.
 
+use co_store::task::Of;
 use std::{
     cell::OnceCell,
     collections::{
@@ -163,7 +164,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let mut features: BTreeSet<String> = BTreeSet::new();
         for task in store.tasks()?.tasks.iter() {
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             if !rows.is_empty() {
                 features.extend(store.plan(&task.id)?.features_of(&task.id, rows));
             }
@@ -268,8 +269,11 @@ impl PointJudge for Task {
             });
             split.map(|event| task.member_id(&event.session))
         };
-        let wrote =
-            lead.is_some() && task.rows_of(pr).iter().any(|row| writer(row) == lead);
+        let wrote = lead.is_some()
+            && task
+                .rows_of(pr, Of::Any)
+                .iter()
+                .any(|row| writer(row) == lead);
         match builds || wrote {
             true => ARCHITECT,
             false => TEAM_LEAD,

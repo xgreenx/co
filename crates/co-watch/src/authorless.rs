@@ -2,6 +2,7 @@
 //! of that author: changes to answer, its self-review, a conflict, a failed check, or a draft to end. Who leads its task
 //! hears of it once, and decides whether another member goes on with it or it closes.
 
+use co_store::task::Of;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -243,7 +244,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 lead,
                 ..
             } = orphan;
-            let row = match task.rows_of(&pr) {
+            let row = match task.rows_of(&pr, Of::Any) {
                 [] => String::new(),
                 [row] => format!(" row `{row}`"),
                 rows => format!(" rows `{}`", rows.join("`, `")),

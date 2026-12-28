@@ -1,6 +1,7 @@
 //! `co pr link` and `tag`: a PR joins its task under its author, or carries an importance whose review groups join its
 //! paths'.
 
+use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -269,7 +270,7 @@ impl Company<'_> {
                 .into());
             }
         }
-        if !task.rows_of(pr).contains(&row.row) {
+        if !task.rows_of(pr, Of::Any).contains(&row.row) {
             let named = PrRow {
                 url: pr.clone().into(),
                 row: row.row.clone(),
@@ -484,7 +485,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let now = self.append(write, &task.id, linked.into(), None)?;
         // A link by another author names no row.
-        let Some((row, beside)) = task.work_in(pr).split_last() else {
+        let Some((row, beside)) = task.rows_of(pr, Of::Work).split_last() else {
             return Ok(now)
         };
         let named = PrRow {

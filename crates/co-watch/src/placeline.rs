@@ -2,6 +2,7 @@
 //! piece meanwhile, and hears once a place is free, whoever waited longest first, but for one that a team lead puts first.
 //! As soon as two that share no file wait, they go together into one request, which gets the place.
 
+use co_store::task::Of;
 use std::{
     collections::BTreeSet,
     mem,
@@ -282,8 +283,9 @@ impl PlaceWaits {
         let own = self.0.iter().filter(|one| {
             let named =
                 |named: &Subtask| named.task.as_str() == task.id && named.row == row;
-            let linked =
-                |pr: &PullRequestRef| task.rows_of(pr).iter().any(|one| one == row);
+            let linked = |pr: &PullRequestRef| {
+                task.rows_of(pr, Of::Any).iter().any(|one| one == row)
+            };
             one.row.as_ref().is_some_and(named) || one.own.as_ref().is_some_and(linked)
         });
         own.map(|one| one.since.into()..one.until.into()).collect()

@@ -2,6 +2,7 @@
 //! the orders, whether a row is cancelled, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
+use co_store::task::Of;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -694,7 +695,7 @@ impl Changes<'_> {
         let state = match cancelled.state {
             Some(_) => {
                 let open: Vec<String> = task
-                    .open_requests_of(row.id())
+                    .open_requests_of(row.id(), Of::Work)
                     .map(ToString::to_string)
                     .collect();
                 if !open.is_empty() {

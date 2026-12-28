@@ -1,5 +1,6 @@
 //! The requests under review that change functions of the files a row names: whoever takes the row is told of them.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -94,7 +95,7 @@ impl NamedFiles {
         // The name of a repository reads as a path too.
         named.files.retain(|path| !task.repos.contains(path));
         let known = task.unsettled_pr_links().filter(|(request, author)| {
-            let mut rows = task.rows_of(*request).iter();
+            let mut rows = task.rows_of(*request, Of::Any).iter();
             *author == taker || rows.any(|row| taken.contains(row.as_str()))
         });
         named.known = known.map(|(request, _)| request.clone()).collect();

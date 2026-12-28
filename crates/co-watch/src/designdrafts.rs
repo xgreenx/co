@@ -5,6 +5,7 @@
 //! Each session runs as the same user of this machine, so that nobody reads the kept file rests on their honesty. What
 //! `co` holds is that it shows a draft to nobody before, and that nobody changes theirs after.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -421,7 +422,7 @@ impl Called {
                 let Some(since) = task.design_called(pr) else {
                     continue;
                 };
-                let rows = task.rows_of(pr).to_vec();
+                let rows = task.rows_of(pr, Of::Design).to_vec();
                 let stops = roster.ended_holds.iter();
                 let ended = stops
                     .filter(|stop| stop.holds_request(&task.id, &rows))

@@ -1,5 +1,6 @@
 //! `co pr design`: a row's design, a draft request that calls the roles named for it before anybody writes code.
 
+use co_store::task::Of;
 use std::fmt;
 
 use co_core::{
@@ -231,7 +232,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        if let Some(pr) = task.open_design(&row.row) {
+        if let Some(pr) = task.open_requests_of(&row.row, Of::Design).next() {
             return Err(Refusal::new(format!("{row} has its design: {pr}")).into());
         }
         let mut roles = vec![ARCHITECT.to_owned(), DEVELOPER.to_owned()];

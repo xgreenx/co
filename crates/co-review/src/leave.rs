@@ -1,6 +1,7 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and what the row waits for since, so the member
 //! who goes on with it reads where it stands; or it gives the row back as it is, with one sentence why.
 
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -298,7 +299,9 @@ impl Company<'_> {
                     self.handed_on(&task, &roster, going.id(), goes_on)?.into();
                 left.back = Some(why);
             }
-            let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
+            let shared = task
+                .unsettled_links()
+                .map(|(pr, _)| (pr, task.rows_of(pr, Of::Any)));
             let shared = shared.filter(|(_, rows)| {
                 rows.len() > 1 && rows.iter().any(|one| one == going.id())
             });
@@ -330,7 +333,7 @@ impl Company<'_> {
     ) -> Result<BTreeMap<ChangeName, String>, Refusal> {
         let me = task.member_of(&self.session).unwrap_or(&self.session.id);
         let mine = task.unsettled_links().filter(|(pr, by)| {
-            *by == me && matches!(task.rows_of(*pr), [only] if only == row)
+            *by == me && matches!(task.rows_of(*pr, Of::Any), [only] if only == row)
         });
         let mine: Vec<&ChangeName> = mine.map(|(pr, _)| pr).collect();
         match (mine.first(), goes_on) {

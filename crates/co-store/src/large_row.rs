@@ -1,5 +1,6 @@
 //! A row that is too large to build as it stands, and how far its design is.
 
+use crate::task::Of;
 use std::fmt;
 
 use crate::{
@@ -24,7 +25,7 @@ impl LargeRow<'_> {
                 "{merged} is merged, and `co plan split {id}/{row}` writes its rows into the plan"
             );
         }
-        match self.task.open_design(row) {
+        match self.task.open_requests_of(row, Of::Design).next() {
             Some(pr) => format!("{pr} is its design, and is open"),
             None => format!("`co pr design {id}/{row} --role <role>` opens its design"),
         }

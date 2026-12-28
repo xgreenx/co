@@ -2,6 +2,7 @@
 //! writes.
 
 use co_fixtures::github::APP_LOGIN;
+use co_store::task::Of;
 use std::{
     collections::{
         BTreeMap,
@@ -783,7 +784,7 @@ fn a_link_takes_how_to_see_each_row_live() {
         said("Lock", "co costs", "a line"),
     ];
     assert_eq!(looks(), of_both);
-    let mut rows = case.task().rows_of(&pull(NEW)).to_vec();
+    let mut rows = case.task().rows_of(&pull(NEW), Of::Any).to_vec();
     rows.sort();
     assert_eq!(rows, ["Door", "Lock"]);
 }
@@ -821,7 +822,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
-    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    assert_eq!(case.task().rows_of(&pull(NEW), Of::Any), ["Lights"]);
     let told = [format!(
         "{NEW} mends your {FIRST}, for Lights of {}.",
         case.task
@@ -2114,7 +2115,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         ran.out
     );
     let task = joining.case.task();
-    assert_eq!(task.rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Bread"]);
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),
@@ -2190,10 +2191,13 @@ fn a_row_of_another_task_keeps_the_request_it_went_into() {
         let store = case.folder.store();
         let row_s = store.load(&other).expect("the row's task");
         let into: ChangeName = pull(URL).into();
-        assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
+        assert!(row_s.requests_of("Crumb", Of::Work).eq([&into]));
         assert!(row_s.prs.is_empty(), "the request stays with its own task");
         assert_eq!(row_s.merged(&into), !open);
-        assert_eq!(case.task().rows_of(&into), <[String; 0]>::default());
+        assert_eq!(
+            case.task().rows_of(&into, Of::Any),
+            <[String; 0]>::default()
+        );
     }
 }
 
@@ -2342,7 +2346,7 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert_eq!(ran.out, format!("{URL} merged and is for Bread too now\n"));
-    assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(joining.case.task().rows_of(&pull(URL), Of::Any), ["Bread"]);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     let calls = joining.case.gh_calls();
     let writes =
@@ -2367,7 +2371,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
     for (state, url, more, says) in cases {
         let joining = Joining::of("b.txt", "c.txt", &[], state);
         joining.plans();
-        let before = joining.case.task().rows_of(&pull(url)).to_vec();
+        let before = joining.case.task().rows_of(&pull(url), Of::Any).to_vec();
         let call = [&["pr", "join", url], more].concat();
         let ran = joining
             .case
@@ -2375,7 +2379,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
         assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
         assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
         assert_eq!(
-            joining.case.task().rows_of(&pull(url)),
+            joining.case.task().rows_of(&pull(url), Of::Any),
             before,
             "{state} {more:?}"
         );
