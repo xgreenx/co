@@ -1562,10 +1562,11 @@ fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
     ] {
         assert_eq!(folder(&without)?, None, "{without:?}");
     }
-    let added: At = LATER.parse()?;
-    let elsewhere = Bench::open()?.asks(&Finds, &System::default(), |away| {
-        away.job(&run, added, None)
-    })??;
+    let elsewhere = Bench::open()?;
+    let elsewhere = elsewhere.job(&What {
+        branch: run.branch,
+        ..elsewhere.run(&TEST)?
+    })?;
     assert_eq!(elsewhere.folder, None);
     Ok(())
 }
