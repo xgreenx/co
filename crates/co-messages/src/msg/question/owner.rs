@@ -76,7 +76,6 @@ use crate::{
         record::{
             Awaited,
             Record,
-            Sent,
             Wake,
         },
     },
@@ -340,13 +339,14 @@ impl Questioning {
             let line = format!(
                 "{id}, a question of {about}, is on {OWNER}'s list: {what} `co answer {id} --take-back` takes it off."
             );
-            let carrying = Sent {
-                id: mailroom.next_id(),
+            let carrying = WatcherNotice {
+                address: MANAGER.to_owned(),
                 to: others,
-                notice: true,
-                wake: Some(Wake::Ride),
-                ..self.message(by.into(), MANAGER, line, at)
-            };
+                text: line,
+                at,
+                wake: Wake::Ride,
+            }
+            .sent(mailroom.next_id());
             let (listed, item) = listing.records(mailroom, &question, by, at)?;
             let placed = Placed::with_the_owner(question.id, item);
             let asked = Asked {

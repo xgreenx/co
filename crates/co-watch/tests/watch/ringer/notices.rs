@@ -352,7 +352,7 @@ fn wakes_that_fail_together_are_one_notice() {
     let (asked, first_asks) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
     *bench.notices.slow.lock().unwrap() = Some((asked, answered));
-    let wakes = ringer.tick(bench.mail.due().as_deref()).unwrap().wakes;
+    let wakes = ringer.tick(bench.mail.due().as_ref()).unwrap().wakes;
     let [first, second] = &wakes[..] else {
         panic!("two wakes: {wakes:?}")
     };

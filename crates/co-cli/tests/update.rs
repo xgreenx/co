@@ -5196,6 +5196,13 @@ impl Versions {
         }
     }
 
+    /// Does the build that a call had start, which `why` puts off: the daemon hears nothing of it.
+    fn puts_off(&self, why: &str) {
+        let why = Unbuilt::Later(Refusal::new(why));
+        self.here.fails.lock().whole().push(why);
+        assert!(!self.built());
+    }
+
     /// Does the build that a call had start, if one did, and says whether that has the daemon call again.
     fn built(&self) -> bool {
         if !mem::take(&mut *self.here.starts.lock().whole()) {
@@ -5421,11 +5428,7 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
 
     let long = format!("{}no program", "Compiling one more\n".repeat(100));
     fails(Unbuilt::Faulty(MakeError::Refused(long)));
-    let end = versions.once();
-    assert!(
-        matches!(&end, End::Missed(why) if why.contains("disk")),
-        "{end:?}"
-    );
+    assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "the daemon hears of its end");
     let end = versions.once();
     assert!(
@@ -5439,6 +5442,77 @@ fn a_build_that_failed_is_not_repeated_and_one_that_was_cut_is() {
     assert_eq!(versions.here.taken(), newest);
     assert!(matches!(versions.end(), End::Stopped(_)));
     assert_eq!(versions.here.taken(), [""; 0]);
+}
+
+/// Breaks: tell of the first build that was put off; tell of the second to a call alone, which another one takes back while
+/// the third goes on; tell each in words of its own.
+#[test]
+fn builds_put_off_in_a_row_stop_the_way_until_one_gives_a_program() {
+    let versions = Versions::without_releases([true; 3]);
+    let stop = |end: End| match end {
+        End::Stopped(why) => why,
+        end => panic!("it goes on: {end:?}"),
+    };
+
+    assert_eq!(versions.once(), End::Newest);
+    versions.puts_off("the disk is full");
+    assert_eq!(versions.once(), End::Newest);
+    versions.puts_off("it took too long");
+    let told = stop(versions.once());
+    assert!(told.contains("it took too long"), "{told}");
+    // The third one goes on.
+    assert_eq!(stop(versions.once()), told);
+    versions.puts_off("no network");
+    assert_eq!(stop(versions.once()), told);
+
+    assert!(versions.built(), "a program");
+    assert!(matches!(versions.once(), End::Opened(_)));
+}
+
+/// Break: go on counting after a build that ended with a fault of the code.
+#[test]
+fn a_build_put_off_after_a_fault_of_the_code_is_the_first_one() {
+    let mut versions = Versions::without_releases([true; 3]);
+    assert_eq!(versions.once(), End::Newest);
+    versions.puts_off("the disk is full");
+    assert_eq!(versions.once(), End::Newest);
+    let fault = MakeError::Refused("no program".to_owned());
+    let fails = &versions.here.fails;
+    fails.lock().whole().push(Unbuilt::Faulty(fault));
+    assert!(versions.built(), "the daemon hears of it");
+    assert!(matches!(versions.once(), End::Stopped(_)));
+    versions.again = true;
+    assert_eq!(versions.once(), End::Answered);
+    versions.again = false;
+    assert_eq!(versions.once(), End::Newest);
+
+    versions.puts_off("the disk is full");
+
+    assert_eq!(versions.once(), End::Newest);
+}
+
+/// Break: go on counting from the version before.
+#[test]
+fn a_build_put_off_after_a_version_of_github_s_is_the_first_one() {
+    let mut versions = Versions::without_releases([true; 3]);
+    assert_eq!(versions.once(), End::Newest);
+    versions.puts_off("the disk is full");
+    let program = versions.checkout._folder.path().join("program");
+    program.run(&["tag", "0.4.0", &versions.commits[2]]);
+    versions.draft = "";
+    versions.commits[1] = versions.commits[2].clone();
+    versions.approved = true;
+    assert!(matches!(versions.once(), End::Opened(_)));
+    versions.merged(1);
+    assert_eq!(versions.once(), End::Live);
+    fs::write(program.join("co"), "five").expect("a file");
+    versions.commits[1] = program.commit_all("five");
+    versions.here.passed.push(true);
+    assert_eq!(versions.once(), End::Newest);
+
+    versions.puts_off("the disk is full");
+
+    assert_eq!(versions.once(), End::Newest);
 }
 
 /// The build of the next version goes on beside the look at the one that serves. Breaks: build in the call that looks, so that
@@ -5554,7 +5628,7 @@ fn the_daemon_alone_builds_a_version() {
 fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let mut versions = Versions::open(
         "trial = [[\"/bin/sh\", \"-c\", \"\\\"$CO_TRIED\\\" settings > tried\"]]\n\
-         passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION is no draft >&2; exit 1\"]]\n",
+         passed = [[\"/bin/sh\", \"-c\", \"echo $CO_VERSION of $CO_COMMIT is no draft >&2; exit 1\"]]\n",
     );
     let (first, before) = (versions.checkout.current(), versions.checkout.root.head());
 
@@ -5596,7 +5670,8 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
         "{live}"
     );
     assert_eq!(program, RELEASED);
-    assert!(live.contains("0.3.0 is no draft"), "{live}");
+    let told = format!("0.3.0 of {} is no draft", versions.commits[1]);
+    assert!(live.contains(&told), "{live}");
 
     versions.go("back").expect("a request");
     assert_eq!(versions.checkout.current(), second);
@@ -6586,11 +6661,13 @@ fn a_state_of_main_goes_live_by_its_name() {
 }
 
 /// A version that this machine built has no tag at GitHub from its request to its look. Breaks: look for its commit by a tag
-/// alone; say nothing of the missing record in its request; or run what acts on GitHub's release.
+/// alone; say nothing of the missing record in its request; or name a release that it has not to what runs after its look,
+/// or leave that out.
 #[test]
 fn a_version_that_this_machine_built_goes_live_without_a_tag() {
-    let mut versions =
-        Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo it acts; exit 1\"]]\n");
+    let mut versions = Versions::open(
+        "passed = [[\"/bin/sh\", \"-c\", \"echo $CO_COMMIT by ${CO_VERSION-no release}; exit 1\"]]\n",
+    );
     versions
         .checkout
         ._folder
@@ -6609,7 +6686,7 @@ fn a_version_that_this_machine_built_goes_live_without_a_tag() {
     versions.approved = true;
     let live = versions.go("next").expect("live");
     assert!(live.ends_with(&format!("live: {}\n", own(&rev))), "{live}");
-    assert!(!live.contains("it acts"), "{live}");
+    assert!(live.contains(&format!("{rev} by no release")), "{live}");
 }
 
 /// Breaks: keep each program for good; or remove that of the version before, of a newer one, or of an open request.

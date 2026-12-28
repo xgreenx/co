@@ -747,6 +747,55 @@ impl Shelf {
         Ok(tests.flatten().map(picked).transpose()?)
     }
 
+    /// The tests that what differs between `commit`, which left main at `base`, and the files of `tree` can affect; none
+    /// where no list tells it.
+    ///
+    /// The code of main tells it by both: a test that neither `commit` nor `tree` affects there goes alike on the two, also
+    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that, and adds
+    /// the tests that main's does not know.
+    pub fn picked_since(
+        &self,
+        clone: &Path,
+        (base, commit): (&Sha, &Sha),
+        tree: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Affected>, ShelfError> {
+        let of_main = |tree| self.picked(clone, base, tree, runner);
+        let (Some(before), Some(after)) = (of_main(commit)?, of_main(tree)?) else {
+            return Ok(None);
+        };
+        let of_main = before.picked.or(after.picked);
+        let Some(tests) = self.tests(commit)? else {
+            let ids = |commit| {
+                let files = Files {
+                    clone,
+                    commit,
+                    runner,
+                };
+                files.ids()
+            };
+            let (was, now) = (ids(commit)?.0, ids(tree)?.0);
+            let unread: BTreeSet<String> = before
+                .unread
+                .into_iter()
+                .chain(after.unread)
+                .filter(|file| was.get(file) != now.get(file))
+                .collect();
+            return Ok(Some(Affected {
+                picked: of_main,
+                unread: unread.into_iter().collect(),
+                ..after
+            }));
+        };
+        let own = tests.picked(clone, tree, None, runner)?;
+        let mut known = before.known;
+        known.extend(after.known);
+        Ok(Some(Affected {
+            picked: own.picked.and(of_main, &known),
+            ..own
+        }))
+    }
+
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
     pub fn traces(
         &self,

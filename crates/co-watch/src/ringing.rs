@@ -30,7 +30,6 @@ use co_core::{
     },
 };
 use co_messages::envelope::{
-    Due,
     DueAsk,
     DueRoute,
     DueSet,
@@ -77,7 +76,7 @@ pub struct Ringing {
     /// The count of normal turn ends the last answer was as of.
     served: u64,
     /// The last answer's due set; none while the daemon gives none.
-    due: Option<Vec<Due>>,
+    due: Option<DueSet>,
     /// Whether an ask waits for its answer.
     asking: bool,
     /// When the last answer said the next member's quiet window ends, which the next ask waits no longer than.
@@ -172,7 +171,7 @@ impl Ringing {
         }
         // Before the tick reads them: a line appended to a file written anew is read by this tick or heard by the next.
         self.follow();
-        let tick = match self.ringer.tick(self.due.as_deref()) {
+        let tick = match self.ringer.tick(self.due.as_ref()) {
             Ok(tick) => tick,
             Err(error) => {
                 tracing::warn!(%error, "co_watch::ringing: the tick did not run");
@@ -205,8 +204,8 @@ impl Ringing {
                     self.ringer.serves();
                 }
                 (self.after, self.served) = (set.seq, set.served);
-                (self.due, self.asking) = (Some(set.due), false);
                 self.opens = set.opens;
+                (self.due, self.asking) = (Some(set), false);
             }
             Some(Event::Due(Err(error))) => {
                 tracing::warn!(%error, "co_watch::ringing: msg.due got no answer; no member is rung or woken until it does");

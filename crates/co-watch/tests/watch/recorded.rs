@@ -242,6 +242,7 @@ impl World {
             part: None,
             in_turn,
             picked: None,
+            trial: false,
             github: None,
         };
         Ok(self.queue.add(what, self.now)?)
