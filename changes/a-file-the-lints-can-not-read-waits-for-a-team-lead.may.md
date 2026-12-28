@@ -1,1 +1,0 @@
-- **`co pr pass <PR> --file <file> --because "<why>"`** lets a team lead of the task pass a file that the lints can't read for a fault of the tool. It holds at later pushes too, for that file and these lints. The task's log keeps the reason.

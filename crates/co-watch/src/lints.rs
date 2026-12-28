@@ -3,6 +3,7 @@
 
 mod contracts;
 mod looks;
+mod tried;
 
 use std::{
     collections::{
@@ -42,7 +43,10 @@ use co_github::{
     Copies,
     GitHub,
     GitHubError,
-    github::pull_request::PullRequest,
+    github::pull_request::{
+        Compare,
+        PullRequest,
+    },
 };
 use co_lints::{
     Edited,
@@ -89,12 +93,14 @@ pub use self::{
         Contracts,
         Given,
         NoClone,
+        Whose,
     },
     looks::{
         HeadLooks,
         LintStopsRoute,
         StopsAsk,
     },
+    tried::TriedGuards,
 };
 use looks::{
     Builds,
@@ -110,6 +116,8 @@ const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits 
 const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
 /// What is said of them where a head waits for a build that no pass makes.
 const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
+/// What is said of them for a change that no pull request shows.
+const UNSHOWN: &str = "the compiler's lints look at the commits of pull requests alone";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -229,17 +237,13 @@ impl Linter {
         let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
-                let sides = compare.files.iter().map(|file| {
-                    let path = file.filename.as_str();
-                    (file.previous_filename.as_deref().unwrap_or(path), path)
-                });
-                let mut linted =
-                    Linter::read((&rules, &self.reader), clone, (start, head), sides)?;
-                let touched: BTreeSet<&str> = compare
-                    .files
-                    .iter()
-                    .map(|file| file.filename.as_str())
-                    .collect();
+                let mut linted = Linter::read(
+                    (&rules, &self.reader),
+                    clone,
+                    (start, head),
+                    compare.sides(),
+                )?;
+                let touched = compare.sides().map(|(_, path)| path).collect();
                 let asked = Asked {
                     clone,
                     base: start.clone(),
@@ -254,6 +258,22 @@ impl Linter {
                 );
                 Ok(linted)
             })?
+    }
+
+    /// What the lints of `rules` say of the change in `clone` from the first of `sides` to the second, which no pull request
+    /// shows: those that a compiler reads files for did not look.
+    pub fn unshown(
+        &self,
+        rules: &LintRules,
+        clone: &Path,
+        sides: (&Sha, &Sha),
+    ) -> Result<Linted, LintError> {
+        let compare = Compare::listed(clone, sides, &System::default())?;
+        let mut linted =
+            Linter::read((rules, &self.reader), clone, sides, compare.sides())?;
+        let touched = compare.sides().map(|(_, path)| path).collect();
+        linted.miss_compiled(rules, &touched, &Gap::Tool(UNSHOWN.to_owned()));
+        Ok(linted)
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
@@ -661,7 +681,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                     "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
                     request.head
                 );
-                tells.push(Tell::ask(author.clone(), text, Wake::Now));
+                tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
                 told.0.insert(link, request.head.clone());
             }
             let said = Said {

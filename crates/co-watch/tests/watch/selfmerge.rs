@@ -1,7 +1,11 @@
 //! The merge lines that merge by themselves: when one is started, what is never started twice, and what is told.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
     path::Path,
     sync::{
         Arc,
@@ -13,6 +17,7 @@ use std::{
 
 use co_core::{
     Acts,
+    Build,
     Decision,
     Doer,
     LintsPassed,
@@ -20,6 +25,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    Repo,
     StaffLimits,
     TEAM_LEAD,
     UnreadFiles,
@@ -84,6 +90,10 @@ use co_messages::{
 };
 use co_store::called::called;
 use co_watch::{
+    callersindex::{
+        Reviewed,
+        UnderReview,
+    },
     duty::{
         Duty as _,
         Tell,
@@ -91,6 +101,7 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     offers::OfferNews,
+    openchanges::Here,
     prs::Hears as _,
     selfmerge::{
         Judged,
@@ -99,6 +110,7 @@ use co_watch::{
         Told,
         Unmerged,
     },
+    turns::TurnServed,
 };
 use jiff::{
     SignedDuration,
@@ -125,6 +137,19 @@ struct Rules {
     ahead: Vec<usize>,
     /// What happens while the judgement of that number is made, the first being 1.
     meanwhile: Option<(usize, Box<dyn FnOnce() + Send>)>,
+}
+
+/// Which requests are open is not known yet.
+struct Unknown;
+
+impl Reviewed for Unknown {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        BTreeSet::new()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        None
+    }
 }
 
 #[derive(Clone, Default)]
@@ -331,6 +356,13 @@ impl Desk {
                 times: 1,
                 apart: Duration::ZERO,
             },
+            turns: Arc::new(TurnServed {
+                state: tasks.suite().root().to_owned(),
+                build: Build::at(tasks.suite().root().join("build")),
+                reviewed: Arc::new(Unknown),
+                here: Here { places: Vec::new() },
+                writes: Mutex::default(),
+            }),
             news: news.clone(),
             judged: Judged::default(),
         };
@@ -981,7 +1013,12 @@ fn a_cause_that_is_back_after_a_start_is_told_again() {
 /// Breaks: tell of what only takes time; or judge a line without the word.
 #[test]
 fn what_nobody_has_to_clear_is_told_to_nobody() {
-    for standing in [Standing::Waits, Standing::Runs, Standing::Untold] {
+    for standing in [
+        Standing::Waits,
+        Standing::Runs,
+        Standing::Untold,
+        Standing::Unread,
+    ] {
         let mut desk = Desk::open();
         desk.says(URL, Ok(standing));
         assert_eq!(desk.passes(0), Vec::<String>::new());
@@ -991,6 +1028,22 @@ fn what_nobody_has_to_clear_is_told_to_nobody() {
     desk.add(Record::MergeLine(line("M-900002", URL, HEAD, false)));
     desk.passes(0);
     assert_eq!((desk.judged(), desk.started()), (0, vec![]));
+}
+
+/// Breaks: leave the build of what the lints alone keep in its usual turn; or ask for that of a line that waits for more.
+#[test]
+fn a_line_that_the_lints_alone_keep_has_its_head_built_first() {
+    let mut desk = Desk::open();
+    let asks = desk.tasks.suite().root().join("index-asks.json");
+    desk.says(URL, Ok(Standing::Untold));
+    desk.passes(0);
+    assert!(!asks.exists());
+    desk.says(URL, Ok(Standing::Unread));
+    desk.passes(9);
+    assert!(!asks.exists(), "it is not judged again yet");
+    desk.passes(1);
+    let asked = fs::read_to_string(asks).expect("the asks");
+    assert!(asked.contains(URL) && asked.contains(HEAD), "{asked}");
 }
 
 /// Breaks: pass over a line where no author has one, and its sender waits for a merge nobody makes; or take it where the
@@ -1155,6 +1208,12 @@ fn a_line_is_judged_again_when_something_moved() {
     );
     assert_eq!(judged(uncompared(), nothing, 9), 0);
     assert_eq!(judged(uncompared(), nothing, 10), 1, "no event tells it");
+    assert_eq!(judged(Standing::Unread, nothing, 9), 0);
+    assert_eq!(
+        judged(Standing::Unread, nothing, 10),
+        1,
+        "their word may be lost"
+    );
     assert_eq!(judged(Standing::Untold, nothing, 9), 0);
     assert_eq!(
         judged(Standing::Untold, nothing, 10),

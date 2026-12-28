@@ -40,7 +40,6 @@ use co_watch::{
         NextRoute,
         Nexts,
     },
-    turns::TurnServed,
 };
 
 use super::Handlers;
@@ -193,13 +192,7 @@ impl Common<'_> {
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
             }),
             Arc::new(self.daemon.head_looks.clone()),
-            Arc::new(TurnServed {
-                state: self.daemon.linter.state.clone(),
-                build: self.daemon.build.clone(),
-                reviewed: Arc::new(self.open_changes()),
-                here: self.daemon.here(),
-                writes: Mutex::default(),
-            }),
+            self.turns.clone(),
             Arc::new(Served::<ApartRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

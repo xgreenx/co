@@ -180,7 +180,7 @@ impl Module {
             .into_values()
             .filter_map(|(path, url)| Some((path?, url?)))
             .collect();
-        let listed = files.listed(LISTED)?;
+        let listed = files.listed(LISTED, MOST_PATHS)?;
         let listed = String::from_utf8_lossy(&listed);
         let modules = listed.split('\0').filter_map(|line| {
             let (commit, path) = line.strip_prefix(LINK)?.split_once('\t')?;

@@ -106,6 +106,7 @@ use co_watch::{
     rowruns::RowRuns,
     standings::OpenRequests,
     train::TrainNews,
+    turns::TurnServed,
     unnamed::StoreScreens,
     waiting::Waiting,
 };
@@ -170,6 +171,10 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Tells those, and the open changes of the repositories of this computer.
+    pub open_changes: Arc<OpenChanges>,
+    /// Whose index is built next.
+    pub turns: Arc<TurnServed>,
     /// The last looks that found nobody at rest.
     pub ripe: Arc<RipeLooks>,
     /// How the checks of each request stand.
@@ -227,15 +232,6 @@ pub struct Common<'d> {
 }
 
 impl<'d> Common<'d> {
-    /// Tells the open requests, and the open changes of the repositories of this computer.
-    pub(crate) fn open_changes(&self) -> OpenChanges {
-        OpenChanges {
-            requests: Arc::clone(&self.standings),
-            staff: Arc::clone(&self.staff),
-            here: self.daemon.here(),
-        }
-    }
-
     /// What the parts of `daemon` share over `room` and the members of `staff`, with the machine that `docker` keeps.
     pub fn of(
         daemon: &'d Daemon,
@@ -299,6 +295,11 @@ impl<'d> Common<'d> {
         };
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
+        let open_changes = Arc::new(OpenChanges {
+            requests: Arc::clone(&standings),
+            staff: Arc::clone(&staff),
+            here: daemon.here(),
+        });
         let checks = HeadChecks::of(github.clone(), Arc::clone(&room))
             .told_by(daemon.parts.hooks());
         let checks = Arc::new(checks);
@@ -371,6 +372,14 @@ impl<'d> Common<'d> {
             )),
             program: built.transpose()?,
             carried: Arc::new(carried),
+            turns: Arc::new(TurnServed {
+                state: daemon.linter.state.clone(),
+                build: daemon.build.clone(),
+                reviewed: Arc::clone(&open_changes) as _,
+                here: daemon.here(),
+                writes: Mutex::default(),
+            }),
+            open_changes,
             standings,
             ripe: Arc::default(),
             checks,

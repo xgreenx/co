@@ -1,1 +1,0 @@
-- **The daemon takes a rest and its end from a team lead too:** `co staff rest` failed for a lead with "may not hand in a line `rest`".

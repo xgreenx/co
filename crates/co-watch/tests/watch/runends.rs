@@ -63,6 +63,21 @@ struct Case {
     desk: Desk,
     folder: TempDir,
     runs: Runs,
+    build: Build,
+}
+
+/// The words of a run that switches guards off, which nobody waits for.
+pub(crate) fn hint() -> InTurn {
+    InTurn {
+        tree: "a".repeat(40).parse().expect("a tree"),
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: ["1", "2", "3"].map(str::to_owned).into(),
+        names: ["A.sol:1 a", "A.sol:2 b", "A.sol:3 c"]
+            .map(str::to_owned)
+            .into(),
+        sets: vec!["test/Block.t.sol".to_owned()],
+    }
 }
 
 impl Case {
@@ -72,7 +87,12 @@ impl Case {
         desk.at(NOW);
         let folder = tempfile::tempdir().expect("a folder");
         let runs = Runs::at(folder.path()).expect("a queue");
-        Case { desk, folder, runs }
+        Case {
+            desk,
+            folder,
+            runs,
+            build: Build::compiled(),
+        }
     }
 
     fn add(&self, owner: &str) -> Place {
@@ -145,7 +165,7 @@ impl Case {
         let due = None;
         let mut duty = RunEnds {
             runs,
-            build: Build::compiled(),
+            build: self.build.clone(),
             staff,
             room,
             due,
@@ -813,30 +833,59 @@ fn a_build_s_owner_hears_where_its_program_is() {
     assert!(!text.contains("it built"), "{text}");
 }
 
-/// Break: say nothing of what the run found, or count the guards that a test noticed.
+/// Breaks: say nothing of what the run found, or name a guard that a test noticed; name one as untested though a test that
+/// told nothing may hold it; or send the author back for an answer that nobody waits for, or not where somebody does.
 #[test]
-fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
-    let case = Case::new();
+fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
+    let mut case = Case::new();
     let what = What {
-        in_turn: Some(InTurn {
-            tree: "a".repeat(40).parse().expect("a tree"),
-            option: "--word".to_owned(),
-            first: "0".to_owned(),
-            words: ["1", "2", "3"].map(str::to_owned).into(),
-        }),
+        in_turn: Some(hint()),
         ..Case::what(ADA, &["forge", "test"])
     };
-    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
-    let text = case.told_of(what.clone(), log, End::Passed);
-    let says =
-        "no test misses 1 of the 3 guards that it switched off, and 1 were not tried";
+    let own = "Ran 9 tests for test/A.t.sol:ATest\n[PASS] test_a()\n\
+               Ran 1 test for test/Block.t.sol:BlockTest\n[SKIP] test_b()\n";
+    let turn = "in turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what.clone(), &format!("{own}{turn}"), End::Passed);
+    let says = "with this guard off, every test still passes:** `A.sol:2 b`.";
     assert!(text.contains(says), "{text}");
+    assert!(text.contains("1 of the 3 guards were not tried"), "{text}");
+    assert!(!text.contains("co pr link"), "{text}");
+    let ran = own.replace("SKIP", "PASS");
+    let text = case.told_of(what.clone(), &format!("{ran}{turn}"), End::Passed);
+    let says = "no test misses 1 of the 3 guards that it switched off, but test/Block.t.sol set the block";
+    assert!(text.contains(says), "{text}");
+    assert!(!text.contains("every test still passes"), "{text}");
     let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 noticed\n3 noticed\n";
-    let text = case.told_of(what, log, End::Passed);
+    let text = case.told_of(what.clone(), log, End::Passed);
     assert!(
         text.contains("a test misses each of the 3 guards"),
         "{text}"
     );
+    let build = tempfile::tempdir().expect("a folder");
+    let settings = "[lint.untested-guard]\nmode = \"ask\"\n";
+    fs::write(build.path().join("lints.toml"), settings).expect("the settings");
+    case.build = Build::at(build.path());
+    let text = case.told_of(what, log, End::Passed);
+    assert!(text.contains("run `co pr link` again"), "{text}");
+}
+
+/// Break: let the end of a member's run ride along until a run is over that the member does not wait for.
+#[test]
+fn a_run_that_nobody_waits_for_keeps_no_end_of_its_owner_back() {
+    let case = Case::new();
+    let what = What {
+        in_turn: Some(hint()),
+        clone: PathBuf::from("/state/copies/engine.git"),
+        lane: Lane::Away,
+        ..Case::what(ADA, &["forge", "test"])
+    };
+    let guards = case.runs.add(what, now()).expect("a place");
+    let own = case.add(ADA);
+    case.sent();
+    case.end(own, End::Passed);
+    let wakes: Vec<Wake> = case.sent().iter().map(Sent::wakes).collect();
+    drop(guards);
+    assert_eq!(wakes, [Wake::Now]);
 }
 
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run

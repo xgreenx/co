@@ -36,6 +36,7 @@ use co_watch::lints::{
     Given,
     LintAsk,
     NoClone,
+    Whose,
 };
 use tempfile::TempDir;
 
@@ -135,6 +136,7 @@ impl Case {
         fs::write(build.path().join("lints.toml"), rules).expect("the settings");
         let rules = LintRules::of(&Build::at(build.path())).expect("they read");
         let contracts = Contracts {
+            whose: Whose::ByClone,
             folder,
             shelf: &self.shelf,
             runner,
@@ -299,6 +301,47 @@ impl CommandRunner for Ended {
             false => Ok(done),
         }
     }
+}
+
+/// git, whose calls with this word tell more than their reader holds.
+struct Endless(&'static str);
+
+impl CommandRunner for Endless {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        match command.argv().iter().any(|word| word == self.0) {
+            true => Err(RunError::TooMuch {
+                what: "the contracts",
+                most: 1,
+            }),
+            false => System::default().run(command),
+        }
+    }
+}
+
+/// Breaks: look again and again at commits that hold too much, whichever call tells it; or drop a change for a git that only
+/// failed, or for an index that may still come.
+#[test]
+fn a_change_that_holds_too_much_is_over_and_one_whose_git_failed_waits() {
+    let case = Case::open();
+    case.commit("foundry.toml", "\n", None);
+    let main = case.commit("End.sol", "one\nthree\n", None);
+    let head = case.commit("End.sol", END, None);
+    case.fetched(&main);
+    case.guarded(&main, "old()");
+    case.guarded(&head, "revert()");
+    let later = case.commit("End.sol", "one\ntwo\nthree\nfour\n", None);
+    let waits_at = |runner: &dyn CommandRunner, head: &Sha| {
+        let given = case.given_by(runner, &case.clone, (&main, head), "");
+        let given = given.expect("the clone holds it").expect("what failed");
+        (given.unread.is_some(), given.waits)
+    };
+    let waits = |runner: &dyn CommandRunner| waits_at(runner, &head);
+    for call in ["diff", "ls-tree"] {
+        assert_eq!(waits(&Endless(call)), (true, false), "{call}");
+    }
+    assert_eq!(waits(&Ended), (true, true));
+    let unbuilt = waits_at(&System::default(), &later);
+    assert_eq!(unbuilt, (true, true), "nobody read it yet");
 }
 
 /// Breaks: read a git that fails as a clone that lacks the change's commits.

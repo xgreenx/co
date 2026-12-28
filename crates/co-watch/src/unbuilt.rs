@@ -126,7 +126,7 @@ impl Duty for Unbuilt {
                     Compiler::SERVES.version(),
                     request.head
                 );
-                tells.push(Tell::ask(author.clone(), text, Wake::Now));
+                tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
             }
             told.0.insert(link, request.head.clone());
         }

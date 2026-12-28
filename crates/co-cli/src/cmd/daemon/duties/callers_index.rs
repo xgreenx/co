@@ -12,7 +12,10 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_watch::callersindex::CallersIndex;
+use co_watch::callersindex::{
+    CallersIndex,
+    Reviewed,
+};
 
 use super::Starting;
 use crate::cmd::{
@@ -60,7 +63,7 @@ impl Starting<'_> {
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
-            reviewed: Arc::new(self.common.open_changes()),
+            reviewed: Arc::clone(&self.common.open_changes) as Arc<dyn Reviewed>,
             here: daemon.here(),
             runs,
             heard: indexes_heard.clone(),
