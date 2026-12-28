@@ -51,6 +51,7 @@ mod copies;
 mod edits;
 mod lent;
 mod second_look;
+mod told;
 
 use announced::Announced;
 pub use announced::{
@@ -58,6 +59,7 @@ pub use announced::{
     STANDS,
 };
 pub use carried::{
+    AsTold,
     Carried,
     Recorder,
     Untold,
@@ -75,6 +77,7 @@ pub use lent::{
     Lent,
 };
 pub use second_look::{
+    AlwaysReadBy,
     ReadBy,
     SecondLook,
 };
@@ -102,8 +105,8 @@ pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero"
 pub const KEPT_PATCHES: usize = 32 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
-/// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
-/// write decides it.
+/// carries, or None. It holds for good, and stays in this process: the merge gate reads it. What it rests on comes from
+/// GitHub and from the copies of the repositories with the comparisons kept in them ([`Copies`]), which are trusted.
 ///
 /// What a look judged by the copies counts for no merge.
 static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> =
@@ -130,7 +133,8 @@ pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
 pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Each commit's parents, one file each under a folder that the daemon alone writes. A cache: a fact it cannot read or
-/// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still made.
+/// write is asked of GitHub instead, and a wrong entry of parents carries nothing by itself, since every comparison is still
+/// made: by GitHub, or by the copies, which are trusted.
 /// Its clones share the compares this process read.
 #[derive(Debug, Clone)]
 pub struct Known {
@@ -1118,7 +1122,9 @@ impl<'a> Carry<'a> {
             match read {
                 Ok(read) => Ok(read.map(|[then, now, between]| {
                     let step = then.step_to(&now, Some(&between));
-                    carry.second_look.read_by(verdict.role.as_str(), step)
+                    carry
+                        .second_look
+                        .read_by(verdict.role.as_str(), &pr.repo, step)
                 })),
                 Err(error) if error.answered() => {
                     if carry.first("step", pr, &[sha, given, base]) {

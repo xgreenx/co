@@ -391,3 +391,38 @@ fn a_change_of_too_many_lines_is_not_followed() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks: leave out what tells where code is started, or a file that goes; or take a text, the settings of a build or the
+/// version of a dependency for code.
+#[test]
+fn a_change_of_what_is_read_is_told_from_one_of_texts() -> Outcome {
+    let station = Station::of(&[("src/old.rs", RUST), ("README.md", "a station\n")])?;
+    let code = station.code().to_owned();
+    let mut from = station.commit()?;
+    for (file, reads) in [
+        ("src/main.rs", true),
+        ("page/page.tsx", true),
+        ("chain/src/Fare.sol", true),
+        ("page/index.html", true),
+        ("page/wrangler.jsonc", true),
+        ("callers.toml", true),
+        ("README.md", false),
+        ("Cargo.toml", false),
+        ("Cargo.lock", false),
+        ("package.json", false),
+        ("docs/callers.toml", false),
+        ("src/fares.sql", false),
+    ] {
+        code.put(file, "# changed\n")?;
+        let to = station.commit()?;
+        let read = Readers::any_reads(&code, (&from, &to), &System::default())?;
+        assert_eq!(read, reads, "{file}");
+        from = to;
+    }
+    fs::remove_file(code.join("src/old.rs"))?;
+    let to = station.commit()?;
+    let git = System::default();
+    assert!(Readers::any_reads(&code, (&from, &to), &git)?, "one goes");
+    assert!(!Readers::any_reads(&code, (&to, &to), &git)?, "nothing");
+    Ok(())
+}

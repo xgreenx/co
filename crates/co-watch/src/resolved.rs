@@ -23,6 +23,7 @@ use co_core::{
     MANAGER,
     PrState,
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_messages::{
@@ -56,10 +57,12 @@ use co_store::{
         TellsQuestions as _,
     },
     roster::{
+        Absent,
         Hold,
         Roster,
         RosterError,
     },
+    settings::Settings,
     steps::Listed,
     store::{
         ReadStore,
@@ -128,6 +131,8 @@ pub struct Resolved<O> {
     pub store: Arc<ReadStore>,
     /// The kept task index shared across the daemon.
     pub staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    pub settings: Settings,
     /// Counts the changes of the store.
     pub room: Arc<Room>,
     /// Who hears of a free row.
@@ -263,6 +268,8 @@ struct Look {
     /// The orders their work is offered in.
     orders: Orders,
     roster: Arc<Roster>,
+    /// Who runs no task.
+    gone: Absent,
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
@@ -276,6 +283,7 @@ impl Look {
     fn of(
         store: &ReadStore,
         staff: &KeptStaff,
+        limits: &StaffLimits,
         room: &Room,
         asks_steps: bool,
     ) -> Result<Look, ResolvedError> {
@@ -288,10 +296,12 @@ impl Look {
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
         let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &needs)?;
+        let roster = store.roster()?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            roster: store.roster()?,
+            gone: roster.gone(limits),
+            roster,
             listed: asks_steps
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
@@ -342,16 +352,17 @@ impl Look {
         let Some(hold) = &self.roster.hold else {
             return;
         };
-        for (task, rows) in marks {
-            let before = before.and_then(|before| before.get(task));
-            rows.retain(|id, mark| {
-                let was = before.and_then(|rows| rows.get(id));
-                let held = hold.holds(task, id);
-                if let Some(was) = was.filter(|_| held) {
-                    mark.clone_from(was);
-                }
-                !held || was.is_some()
-            });
+        for task in self.open() {
+            let Some(marks) = marks.get_mut(&task.id) else {
+                continue;
+            };
+            let before = before.and_then(|before| before.get(&task.id));
+            for row in self.rows(task).filter(|row| hold.stops(task, row)) {
+                match before.and_then(|rows| rows.get(row.id())) {
+                    Some(was) => marks.insert(row.id().to_owned(), was.clone()),
+                    None => marks.remove(row.id()),
+                };
+            }
         }
     }
 
@@ -457,7 +468,7 @@ impl Look {
                 };
                 let hold = self.roster.hold.as_ref();
                 let stopped = task.paused.is_some()
-                    || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+                    || hold.is_some_and(|hold| hold.stops(task, row));
                 let one = Stuck {
                     task: task.id.clone(),
                     row: row.id().to_owned(),
@@ -483,12 +494,12 @@ impl Look {
         (!rows.is_empty()).then(|| Tell::ask(MANAGER, text, Wake::Now))
     }
 
-    /// The open tasks that have no open row, so that nobody can begin work on them. Those the owner paused, and every one
+    /// The open tasks that have no unfinished row, so that nobody can begin work on them. Those the owner paused, and every one
     /// under the owner's hold, are none until they go on, but for those `told` before.
     fn bare(&self, told: &BTreeSet<String>) -> BTreeSet<String> {
         let held = |task: &Task| self.roster.hold.is_some() || task.paused.is_some();
         self.open()
-            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::open))
+            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::unfinished))
             .filter(|task| !held(task) || told.contains(&task.id))
             .map(|task| task.id.clone())
             .collect()
@@ -532,7 +543,7 @@ impl Look {
 
     /// Who hears of `task`'s rows.
     fn lead<'t>(&self, task: &'t Task) -> &'t str {
-        task.standing_lead(&self.roster).unwrap_or(MANAGER)
+        task.lead(&self.gone).unwrap_or(MANAGER)
     }
 
     /// Each end of a row that `task`'s log has, oldest first, with the member who ended it.
@@ -897,6 +908,7 @@ impl<O: Offering> Duty for Resolved<O> {
         let look = Look::of(
             &self.store,
             &self.staff,
+            &self.settings.now().limits,
             &self.room,
             self.offers.asks_steps(),
         )?;

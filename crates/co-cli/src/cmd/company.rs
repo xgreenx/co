@@ -659,9 +659,27 @@ impl Post<'_, '_> {
             row,
         })?;
         if let RowOfPr::Taken(taken) = row {
+            self.puts_points(co, task, taken.row.id())?;
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
         Ok(())
+    }
+
+    /// Asks the owner about each point that `row` of `task`, taken just now, builds otherwise than he said, and says so. The
+    /// row is taken whether or not he could be asked.
+    fn puts_points(
+        &mut self,
+        co: &mut Company<'_>,
+        task: &TaskId,
+        row: &str,
+    ) -> Result<(), Refusal> {
+        match co.put_points(task, row, self.place) {
+            Ok(put) => self.out.print(put),
+            Err(why) => self.out.print(format_args!(
+                "{task}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {task} {row} \
+                 \"<point>=<answer>\"` asks him.\n"
+            )),
+        }
     }
 
     /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was
@@ -781,8 +799,9 @@ impl Post<'_, '_> {
         );
         self.out.print(format_args!("{text}\n"))?;
         let task = co.store.load(at.task_id)?;
-        let author = BTreeSet::from([task.member_id(&co.session.id).to_owned()]);
-        for lead in task.holding(&[TEAM_LEAD], &author) {
+        let author = task.member_id(&co.session.id);
+        let leads = task.holding(&[TEAM_LEAD], &co.gone()?).into_iter();
+        for lead in leads.filter(|lead| *lead != author) {
             Post::landed(
                 self.tell(lead, text.clone(), Kind::Notice),
                 format!("the notice to {lead} of what {pr} changes"),
@@ -849,7 +868,7 @@ impl Post<'_, '_> {
             self.out.print(format_args!("{text}\n"))?;
             // A lead that writes the plan has read it here.
             if task.role_of(&co.session) != Some(TEAM_LEAD) {
-                for lead in task.holding(&[TEAM_LEAD], &BTreeSet::new()) {
+                for lead in task.holding(&[TEAM_LEAD], &co.gone()?) {
                     Post::landed(
                         self.tell(lead, text.clone(), Kind::Notice),
                         format!("the notice to {lead} of rows without a feature"),

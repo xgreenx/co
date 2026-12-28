@@ -53,7 +53,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     };
     let off = told()?;
     assert!(
-        off.starts_with("Switched off: 7\n- questions about calls: "),
+        off.starts_with("Switched off: 9\n- questions about calls: "),
         "{off}"
     );
     assert!(off.contains("On trial: 0\n"), "{off}");
@@ -66,7 +66,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(&shell)?;
     fs::write(&shell, text.replace("closed = false", "closed = true"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 6\n"), "{off}");
+    assert!(off.starts_with("Switched off: 8\n"), "{off}");
     assert!(!off.contains("closed places"), "{off}");
     Ok(())
 }

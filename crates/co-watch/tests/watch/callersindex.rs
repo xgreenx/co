@@ -46,14 +46,19 @@ use co_fixtures::github::{
 };
 use co_github::{
     FetchLogin,
-    Forks,
     Mirror,
     Mirrors,
     Source,
 };
+use co_run::{
+    Lane,
+    Runs,
+    What,
+};
 use co_watch::{
     callersindex::{
         CallersIndex,
+        CallersIndexError,
         Compiles,
         IndexNews,
         KeepsNothing,
@@ -332,15 +337,17 @@ impl Desk {
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
-            forks: Forks::default(),
             beside: Mirrors {
                 folder: self.state.path().join("beside"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
             newest: BTreeMap::new(),
             build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
+            runs: self.runs(),
             heard,
             compiler: Arc::new(self.compiler.clone()),
             mains: BTreeMap::new(),
@@ -350,6 +357,42 @@ impl Desk {
             building: None,
             last_stranger: None,
         }
+    }
+
+    /// The queue.
+    fn runs(&self) -> Runs {
+        Runs::at(self.state.path().join("runs")).expect("a queue")
+    }
+
+    /// Adds a run in a clone of `repo` to it.
+    fn run(&self, repo: &str, minutes: u64) {
+        let what = What {
+            owner: "ada".to_owned(),
+            task: None,
+            row: None,
+            repo: Some(repo.parse().expect("a repository")),
+            clone: PathBuf::from("/work/clone"),
+            folder: PathBuf::new(),
+            commit: None,
+            branch: None,
+            tree: None,
+            command: vec!["cargo".to_owned(), "test".to_owned()],
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: None,
+            public: false,
+            part: None,
+            in_turn: None,
+            picked: None,
+            github: None,
+        };
+        drop(
+            self.runs()
+                .add(what, Desk::at(minutes).into())
+                .expect("a place"),
+        );
     }
 
     /// Request 7 of ours at `head`.
@@ -417,6 +460,24 @@ impl Desk {
         origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
         origin.run(&["checkout", "--quiet", "trunk"]);
         head
+    }
+
+    /// A commit on `branch` of `origin`, which request 7 has for its head, that changes a text and the version of a dependency.
+    fn texts(origin: &Path, branch: &str) -> Sha {
+        let origin = origin.to_owned();
+        if branch != "trunk" {
+            origin.run(&["checkout", "--quiet", "-B", branch]);
+        }
+        for file in ["README.md", "Cargo.lock"] {
+            let text = fs::read_to_string(origin.join(file)).unwrap_or_default();
+            fs::write(origin.join(file), text + "# more\n").expect("written");
+        }
+        let commit: Sha = origin.commit_all("texts").parse().expect("a commit");
+        if branch != "trunk" {
+            origin.run(&["update-ref", "refs/pull/7/head", commit.as_str()]);
+            origin.run(&["checkout", "--quiet", "trunk"]);
+        }
+        commit
     }
 
     fn traces_of(head: &Sha) -> Traces {
@@ -551,6 +612,19 @@ impl Reviewed for Unread {
     }
 }
 
+/// Requests at whose look the daemon dies.
+struct Dies;
+
+impl Reviewed for Dies {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        BTreeSet::new()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        panic!("the daemon dies")
+    }
+}
+
 /// Breaks: leave what the builds of a repository out of work left; or remove any before the open requests are known.
 #[test]
 fn builds_are_kept_for_the_repositories_in_work_alone() {
@@ -682,6 +756,119 @@ fn a_commit_without_a_workspace_is_not_compiled() {
     assert_eq!(desk.missing(), None);
 }
 
+/// Breaks: compile a head whose request changes a text or the version of a dependency alone, or the commit that it began from;
+/// say nothing of why it has no index; look at it at each pass; or leave the next head alone, which changes code.
+#[test]
+fn a_head_that_changes_no_code_is_not_compiled() {
+    for is_ours in [true, false] {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let request = |head: &Sha| match is_ours {
+            true => desk.request(head),
+            false => desk.stranger_s(head),
+        };
+        let head = Desk::texts(&origin, "wider");
+        let main = Desk::merged(&origin, 3);
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        let mut pass = |head: &Sha, minutes| {
+            duty.reviewed = Arc::new(Open(vec![request(head)]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            Yard::ends(&duty);
+            let asked = desk.compiler.asked().into_iter();
+            asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+        };
+        assert_eq!(pass(&head, 0), [main.to_string()], "not even {first}");
+        let shelf = match is_ours {
+            true => desk.shelf(),
+            false => desk.shelf().stranger_s(7),
+        };
+        let why = shelf.why(&head).expect("a look");
+        assert_eq!(why, Some(Why::Untouched), "ours: {is_ours}");
+        assert!(!desk.traces().holds(&head).expect("a look"));
+
+        fs::rename(&origin, origin.with_extension("away")).expect("moved");
+        assert_eq!(pass(&head, 1).len(), 1, "nothing is fetched again");
+        fs::rename(origin.with_extension("away"), &origin).expect("moved");
+        let next = Desk::head(&origin, 2);
+        assert_eq!(pass(&next, 2), [&main, &next].map(ToString::to_string));
+    }
+}
+
+/// The head names more paths than are read of a change. Break: take that for a head that touches no code.
+#[test]
+fn a_head_whose_changes_git_does_not_tell_is_compiled() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let tree_of = |mode: &str, names: &[String], id: &str| {
+        let id: Vec<u8> = id
+            .as_bytes()
+            .chunks(2)
+            .map(|two| {
+                let two = str::from_utf8(two).expect("letters");
+                u8::from_str_radix(two, 16).expect("a byte")
+            })
+            .collect();
+        let entry = |name: &String| [format!("{mode} {name}\0").as_bytes(), &id].concat();
+        fs::write(
+            origin.join(".git/tree"),
+            names.iter().flat_map(entry).collect::<Vec<u8>>(),
+        )
+        .expect("written");
+        origin.run(&["hash-object", "-w", "-t", "tree", ".git/tree"])
+    };
+    let blob = origin.run(&["hash-object", "-w", "src/lib.rs"]);
+    let files: Vec<String> = (100..200)
+        .map(|n| format!("{n}{}", "a".repeat(4000)))
+        .collect();
+    let folders: Vec<String> = (100..150).map(|n| n.to_string()).collect();
+    let tree = tree_of("40000", &folders, &tree_of("100644", &files, &blob));
+    let head = origin.run(&["commit-tree", &tree, "-p", "trunk", "-m", "long"]);
+    origin.run(&["update-ref", "refs/pull/7/head", &head]);
+
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    let request = desk.request(&head.parse().expect("a commit"));
+    duty.reviewed = Arc::new(Open(vec![request]));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    let asked = desk.compiler.asked();
+    assert!(asked.iter().any(|(_, commit)| *commit == head), "{asked:?}");
+}
+
+/// Breaks: compile main for a text or for the version of a dependency; leave it alone for good, and a request with code has
+/// nothing to be compared with; or leave it alone though code changed before the last commit.
+#[test]
+fn main_is_compiled_for_code_or_once_a_request_with_code_needs_it() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let rests = Desk::commit("b");
+    desk.settle(&rests);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&rests));
+    let mut pass = |head: &Sha, minutes| {
+        duty.reviewed = Arc::new(Open(vec![desk.request(head)]));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let asked = desk.compiler.asked().into_iter();
+        asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+    };
+    let mut all = vec![first.to_string()];
+    assert_eq!(pass(&rests, 0), all);
+    let texts = Desk::texts(&origin, "trunk");
+    assert_eq!(pass(&rests, 10), all, "a text and a version");
+    assert_eq!(desk.missing(), None);
+
+    let head = Desk::head(&origin, 2);
+    all.extend([&texts, &head].map(ToString::to_string));
+    assert_eq!(pass(&head, 11), all, "a request with code begins there");
+
+    let code = Desk::merged(&origin, 3);
+    let last = Desk::texts(&origin, "trunk");
+    all.push(last.to_string());
+    assert_eq!(pass(&head, 20), all, "code came before {last}, in {code}");
+}
+
 /// Breaks: leave a repository without Rust alone; or take scripts beside a `Cargo.toml` without a lock file for nothing.
 #[test]
 fn a_repository_of_scripts_is_read_with_rust_beside_them_or_not() {
@@ -797,6 +984,40 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
     let why = desk.shelf().why(&head).expect("a look");
     assert_eq!(why, Some(Why::Hindered("error: no".to_owned())));
     assert_eq!(desk.missing(), None);
+}
+
+/// The ref of a request moves a moment after its head can be read, and another copy told already where the two part. Break:
+/// take that for a sign that this copy holds the head, and the build finds no commit.
+#[test]
+fn a_head_that_the_copy_lacks_is_built_once_it_came() {
+    let desk = Desk::new();
+    let (origin, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::head(&origin, 2);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let others = Mirrors {
+        folder: desk.state.path().join("others"),
+        ..duty.mirrors.clone()
+    };
+    let other = others.of(&desk.repo);
+    other
+        .fetch(&["trunk".to_owned()].into(), &[7].into())
+        .expect("it is fetched");
+    let began = other.fork(&main, &head).expect("git tells");
+    assert_eq!(began.as_ref(), Some(&main));
+    let refers = |commit: &Sha| {
+        origin.run(&["update-ref", "refs/pull/7/head", commit.as_str()]);
+    };
+
+    refers(&main);
+    let lacks = duty.pass(&mut KeepsNothing, Desk::at(0));
+    assert!(matches!(lacks, Err(CallersIndexError::NoHead(_, lacked)) if lacked == head));
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&main)]);
+
+    refers(&head);
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(desk.compiler.asked(), [made(&main), made(&head)]);
 }
 
 /// Breaks: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words; keep what
@@ -1548,6 +1769,76 @@ fn main_branches_go_by_the_last_push_to_a_request() {
     assert_eq!(repos(), ["p/q", "a/b", "a/b", "p/q"]);
 }
 
+/// Breaks: compile a main branch before anybody works there, or that of a repository of no project; wait for a request; take a
+/// push or a run for nothing where the daemon dies or starts anew; let go what a build left while somebody works there;
+/// or follow it for good.
+#[test]
+fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
+    let desk = Desk::new();
+    let mains =
+        ["a/ran", "b/pushed", "c/rests", "d/theirs"].map(|repo| desk.main_of(repo));
+    desk.project(&["a/ran", "b/pushed", "c/rests"]);
+    let (news, heard) = IndexNews::of();
+    let anew = || CallersIndex {
+        heard: heard.clone(),
+        ..desk.duty(FakeGitHub::new(), &[])
+    };
+    let kept = || {
+        let kept = desk.compiler.0.lock().expect("it").kept.clone();
+        kept.map(|kept| {
+            kept.into_keys()
+                .map(|repo| repo.to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    let asked = || -> Vec<_> {
+        let asked = desk.compiler.asked().into_iter();
+        asked.map(|(repo, _)| repo).collect()
+    };
+    anew().pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!((asked(), kept()), (vec![], None), "nobody works anywhere");
+
+    desk.run("a/ran", 1);
+    desk.run("d/theirs", 1);
+    news.hear(&Desk::push("b/pushed", "topic"));
+    let mut dies = anew();
+    dies.reviewed = Arc::new(Dies);
+    let pass = AssertUnwindSafe(|| dies.pass(&mut KeepsNothing, Desk::at(2)));
+    assert!(panic::catch_unwind(pass).is_err(), "it heard the push");
+    // The requests are not read yet, as after a start.
+    let mut unread = anew();
+    unread.reviewed = Arc::new(Unread);
+    unread.pass(&mut KeepsNothing, Desk::at(2)).expect("a pass");
+    assert_eq!((asked(), kept()), (vec![], None));
+    anew().pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
+    assert_eq!(
+        asked(),
+        ["b/pushed", "a/ran"],
+        "the last one worked in first"
+    );
+
+    let four_days = 4 * 24 * 60;
+    for (origin, _) in &mains {
+        Desk::merged(origin, 2);
+    }
+    anew()
+        .pass(&mut KeepsNothing, Desk::at(four_days))
+        .expect("a pass");
+    assert_eq!(asked().len(), 4, "both are followed");
+    assert_eq!(
+        kept(),
+        Some(vec!["a/ran".to_owned(), "b/pushed".to_owned()])
+    );
+    for (origin, _) in &mains {
+        Desk::merged(origin, 3);
+    }
+    anew()
+        .pass(&mut KeepsNothing, Desk::at(four_days + 1))
+        .expect("a pass");
+    assert_eq!(asked().len(), 5);
+    assert_eq!(kept(), Some(vec!["b/pushed".to_owned()]), "the run is over");
+}
+
 /// Break: look for requests at the start of a pass alone.
 #[test]
 fn a_request_that_comes_during_a_build_goes_before_the_next_main_branch() {
@@ -1774,4 +2065,50 @@ fn a_push_brings_the_next_pass() {
     bell.wait().expect("the push");
     drop(news);
     assert!(bell.wait().is_err(), "it rang once");
+}
+
+/// Break: leave the head of a merged request of texts without an index once a branch goes on from it, ours or a stranger's.
+#[test]
+fn a_merged_head_of_texts_is_compiled_for_the_branch_that_goes_on_from_it() {
+    let merges = [
+        &["merge", "--quiet", "--ff-only", "wider"][..],
+        &["merge", "--quiet", "--no-ff", "-m", "merged", "wider"],
+    ];
+    for (merge, is_ours) in merges
+        .iter()
+        .flat_map(|merge| [(merge, true), (merge, false)])
+    {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let texts = Desk::texts(&origin, "wider");
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        let mut pass = |request: UnderReview, minutes| {
+            duty.reviewed = Arc::new(Open(vec![request]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            Yard::ends(&duty);
+            let asked = desk.compiler.asked().into_iter();
+            asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+        };
+        assert_eq!(pass(desk.request(&texts), 0), [first.to_string()]);
+        origin.run(merge);
+        origin.run(&["checkout", "--quiet", "wider"]);
+        let next = Desk::merged(&origin, 2);
+        origin.run(&["update-ref", "refs/pull/7/head", next.as_str()]);
+        origin.run(&["checkout", "--quiet", "trunk"]);
+        let next_one = match is_ours {
+            true => desk.request(&next),
+            false => desk.stranger_s(&next),
+        };
+        let asked = pass(next_one, 20);
+        assert!(
+            asked.contains(&next.to_string()),
+            "{merge:?}, ours: {is_ours}: {asked:?}"
+        );
+        assert!(
+            asked.contains(&texts.to_string()),
+            "{merge:?}, ours: {is_ours}: base {texts} is not compiled: {asked:?}"
+        );
+    }
 }

@@ -185,7 +185,7 @@ fn a_free_row_nobody_takes_goes_to_the_next_member_and_then_to_its_lead() {
              members from them.\n- {} `C`: {said}",
             case.task
         );
-        ("manager".to_owned(), text)
+        ("team-lead".to_owned(), text)
     };
     let said = "dev-a: It needs a Mac.; no reason from dev-b";
     assert_eq!(offers.left(due), [lead(said)]);
@@ -429,7 +429,7 @@ fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
     let told: Vec<String> = offers.left(due).into_iter().map(|(key, _)| key).collect();
     assert_eq!(
         told,
-        ["manager"],
+        ["team-lead"],
         "nobody took it, and it stays no offer for dev-new"
     );
 }
@@ -514,7 +514,7 @@ fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
         "{} row `C` is free, and no member can take it: send it to one.\nOnly dev-new could, who had it last.",
         case.task
     );
-    assert_eq!(offers.next(), [("manager".to_owned(), text)]);
+    assert_eq!(offers.next(), [("team-lead".to_owned(), text)]);
 }
 
 /// Break: offer it to nobody in silence, and no lead learns that the row waits for a member who is not there.
@@ -531,7 +531,7 @@ fn a_free_row_no_member_can_take_is_said_to_the_lead() {
         "{} row `C` is free, and no member can take it: send it to one.",
         case.task
     );
-    assert_eq!(offers.next(), [("manager".to_owned(), text)]);
+    assert_eq!(offers.next(), [("team-lead".to_owned(), text)]);
 }
 
 /// Breaks: count a member with a look and no row as free, and between two turns it gets a second look; or offer it a row. Or count

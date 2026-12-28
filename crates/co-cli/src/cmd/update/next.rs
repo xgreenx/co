@@ -31,6 +31,7 @@ use co_github::{
     Answers,
     Commit,
 };
+use co_sys::FileLock;
 use co_watch::{
     kernel::Kernel,
     train::{
@@ -68,6 +69,10 @@ use crate::{
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
+/// What a call holds as long as it reads and writes [`KNOWN`], and no longer: an answer is kept beside a trial and a watch.
+const KNOWN_LOCK: &str = "known.lock";
+/// What a call holds as long as it fetches [`HISTORY`].
+const HISTORY_LOCK: &str = "history.lock";
 /// How far the daemon's last call came, in the same folder.
 pub(crate) const LAST_CALL: &str = "next.json";
 /// What the daemon's last call said, in the same folder.
@@ -146,11 +151,25 @@ impl Way<'_> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
             if args.done.is_some() || args.again {
-                return Err("nothing waits for --done or --again").at(Stage::Checks);
+                return Err(NO_QUESTION).at(Stage::Checks);
             }
             return self.to(to, &stands, args, out);
         }
         self.newer(&stands, args, out)
+    }
+
+    /// Keeps an answer that [`Way::leaves_to_daemon`] beside the call that is under way, and has that one look again.
+    pub(crate) fn answers_beside(
+        &self,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<(), Halt> {
+        let stands = self.stands()?;
+        if self.begun(&stands).at(Stage::Checks)?.is_some() {
+            return Err(NO_QUESTION).at(Stage::Checks);
+        }
+        self.newer(&stands, args, out)?;
+        self.knocks().at(Stage::Checks)
     }
 
     /// Goes to the newest version that is out, unless something before it waits for an answer.
@@ -160,6 +179,7 @@ impl Way<'_> {
         args: &VersionArgs,
         out: &mut dyn Write,
     ) -> Result<End, Halt> {
+        let lock = self.locks(KNOWN_LOCK).at(Stage::Checks)?;
         let mut known = self.known().at(Stage::Checks)?;
         self.leaves(stands, &mut known).at(Stage::Checks)?;
         let mut answer = Answer {
@@ -193,14 +213,17 @@ impl Way<'_> {
             ))?;
             return Ok(End::Answered);
         }
+        drop(lock);
         let went = self.to(To::Version(next.version), stands, args, out);
+        let lock = self.locks(KNOWN_LOCK)?;
+        let mut known = self.known()?;
         let tried = went
             .as_ref()
             .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
         if tried && known.tried() {
             self.keep_known(&known)?;
         }
-        went.map_err(|halt| match halt.stage {
+        let went = went.map_err(|halt| match halt.stage {
             Some(Stage::Trial) => {
                 known.leave(&next.commit.rev, halt.why.to_string());
                 match self.keep_known(&known) {
@@ -215,12 +238,14 @@ impl Way<'_> {
                 }
             }
             _ => halt,
-        })
+        });
+        drop(lock);
+        went
     }
 
     /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
     /// answers may not. A call with a row of its own opens the request itself, for that row.
-    fn leaves_to_daemon(&self, args: &VersionArgs) -> Result<bool, Refusal> {
+    pub(crate) fn leaves_to_daemon(&self, args: &VersionArgs) -> Result<bool, Refusal> {
         let answers = args.done.is_some() || args.again;
         Ok(answers && args.row.is_none() && self.by_daemon()?)
     }
@@ -314,8 +339,10 @@ impl Way<'_> {
         {
             return Ok(Some(to));
         }
+        let lock = self.locks(KNOWN_LOCK)?;
         let mut known = self.known()?;
         self.leaves(stands, &mut known)?;
+        drop(lock);
         let answered = !known.left.values().any(Left::waits);
         Ok(answered.then_some(to))
     }
@@ -623,6 +650,7 @@ impl Way<'_> {
         let history = self.folder().join(HISTORY);
         let main = self.main();
         let address = main.git(&["ls-remote", "--get-url", &of.url()])?;
+        let lock = self.locks(HISTORY_LOCK)?;
         if !history.exists() {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
@@ -633,6 +661,7 @@ impl Way<'_> {
             address.trim(),
             "+refs/heads/main:refs/heads/main",
         ])?;
+        drop(lock);
         Ok(history)
     }
 
@@ -662,6 +691,13 @@ impl Way<'_> {
         Ok(notes)
     }
 
+    /// The lock `name` of the folder, once no other call holds it.
+    fn locks(&self, name: &str) -> Result<FileLock, Refusal> {
+        let file = self.folder().join(name);
+        FileLock::open(&file)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
+    }
+
     fn known(&self) -> Result<Known, Refusal> {
         let file = self.folder().join(KNOWN);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
@@ -682,6 +718,8 @@ impl Way<'_> {
     }
 }
 
+/// The refusal of an answer that nothing asked for.
+const NO_QUESTION: &str = "nothing waits for --done or --again";
 /// How the way goes on past a version that was left.
 const WAITS: &str = "nothing newer comes before `co version next --done \"<what you did>\"`, which passes it over, or \
                      `co version next --again`, which tries it anew";

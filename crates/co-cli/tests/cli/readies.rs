@@ -121,6 +121,7 @@ impl Draft {
                             protocol: "file",
                             login: FetchLogin::Nobody,
                         },
+                        forks: Arc::default(),
                     })),
                     reader: Reader(Arc::new(Program(reads.to_vec()))),
                     state: at("state"),

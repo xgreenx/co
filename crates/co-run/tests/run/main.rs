@@ -46,7 +46,10 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -86,6 +89,10 @@ use co_run::{
     Stop,
     Turn,
     What,
+};
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
 };
 use jiff::{
     SignedDuration,
@@ -333,6 +340,7 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         }
     }
@@ -1708,6 +1716,91 @@ fn the_oldest_programs_go_until_the_disk_has_room() {
     assert!(!machine.runs.short_of(0).expect("the disk"));
 }
 
+/// One that died has no end, so it is over since its start. Breaks: ask for the end alone, and its programs stay on a full
+/// disk; ask for no state, and those of a run that still goes on are removed under it.
+#[test]
+fn the_programs_of_a_run_that_died_go_and_those_of_one_that_goes_on_stay() {
+    let machine = Machine::new();
+    let died = machine.add(machine.talking("died"));
+    machine.started("died");
+    machine.kill(died);
+    machine.go("died");
+    machine.ended(died);
+    let goes_on = machine.add(machine.talking("goes on"));
+    machine.started("goes on");
+    let now = SystemClock.now();
+    for run in [died, goes_on] {
+        let folder = machine.path(&format!("runs/{run}.programs"));
+        fs::create_dir(&folder).expect("a folder");
+        fs::write(folder.join("tool"), "built").expect("a program");
+        let mut entry = machine.runs.one(run).expect("the run").entry;
+        entry.started = Some((now - SignedDuration::from_hours(3)).into());
+        let file = machine.path(&format!("runs/{run}.json"));
+        fs::write(file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+    }
+    let stay = |run| machine.runs.programs(run).expect("a folder").len();
+
+    machine
+        .runs
+        .spare_programs(now.into(), || Ok(true))
+        .expect("the disk");
+    assert_eq!([died, goes_on].map(stay), [0, 1]);
+    let a_day_later = now + SignedDuration::from_hours(25);
+    let next = machine
+        .runs
+        .add(machine.what(&["true"]), a_day_later.into())
+        .expect("a place");
+    drop(next);
+    assert_eq!(stay(goes_on), 1);
+    machine.go("goes on");
+    machine.ended(goes_on);
+}
+
+/// One that wrote its end still holds its lock until its process is gone. Break: ask for the state alone, and its files go
+/// under the process.
+#[test]
+fn the_programs_of_a_run_that_ended_stay_while_its_process_lives() {
+    let machine = Machine::new();
+    let now = SystemClock.now();
+    let place = machine
+        .runs
+        .add(machine.what(&["true"]), now.into())
+        .expect("a place");
+    let run = place.id();
+    let folder = machine.path(&format!("runs/{run}.programs"));
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("tool"), "built").expect("a program");
+    let mut entry = machine.runs.one(run).expect("the run").entry;
+    entry.ended = Some((now - SignedDuration::from_hours(3)).into());
+    entry.end = Some(End::Passed);
+    let file = machine.path(&format!("runs/{run}.json"));
+    fs::write(file, serde_json::to_string(&entry).expect("a document"))
+        .expect("its file");
+    let spared = || {
+        machine
+            .runs
+            .spare_programs(now.into(), || Ok(true))
+            .expect("the disk");
+        machine.runs.programs(run).expect("a folder").len()
+    };
+
+    assert_eq!(spared(), 1);
+    machine.leaves(place);
+    assert_eq!(spared(), 0);
+}
+
+/// A little less than what is free, in the GB of 10^9 bytes in which macOS and Docker count. Break: count 2^30 bytes for one,
+/// and the disk is short of what it has.
+#[test]
+fn a_disk_is_short_by_the_gb_that_a_person_is_told() {
+    let machine = Machine::new();
+    let folder = machine.runs.folder();
+    let free = folder.free_space().expect("the disk") / Bytes::GB;
+    assert!(!machine.runs.short_of(free * 97 / 100).expect("the disk"));
+    assert!(machine.runs.short_of(free * 2 + 1).expect("the disk"));
+}
+
 /// Breaks: take any clone without a repository for a small package; look past a path, a git or a workspace dependency.
 #[test]
 fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
@@ -1754,6 +1847,28 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
         ..files
     };
     assert_eq!(ours.lane(&build), Lane::Main);
+}
+
+/// Break: give the copy of the index a time of its own.
+#[test]
+fn an_edit_as_long_as_the_old_text_counts_in_the_second_of_the_commit() {
+    let machine = Machine::new();
+    let clone = machine.clone();
+    let engine = clone.join("engine.txt");
+    // The commit and the edit fall into one second, and the look into a later one.
+    let second = SystemTime::now() - Duration::from_secs(60);
+    let at_that = |path: &Path| {
+        let file = File::options().write(true).open(path).expect("a file");
+        file.set_modified(second).expect("its time");
+    };
+    fs::write(&engine, "one\n").expect("a file");
+    at_that(&engine);
+    clone.commit_all("an engine");
+    let was = Files::of(&clone).expect("its files").tree;
+    fs::write(&engine, "two\n").expect("the file");
+    at_that(&engine);
+    at_that(&clone.join(".git/index"));
+    assert_ne!(Files::of(&clone).expect("its files").tree, was);
 }
 
 /// Break: keep an example where a program of its name stands.

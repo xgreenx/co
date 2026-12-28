@@ -768,10 +768,14 @@ impl FakeGitHub {
         }
     }
 
-    /// Comments `note` on the conversation of the PR at `url`.
+    /// Comments `note` on the conversation of the PR at `url`, in place of the comment whose page it has.
     pub fn say(&self, url: &str, note: Note) {
         let mut conversations = self.conversations.lock().whole();
-        conversations.entry(url.to_owned()).or_default().push(note);
+        let said = conversations.entry(url.to_owned()).or_default();
+        match said.iter_mut().find(|old| old.url == note.url) {
+            Some(old) => *old = note,
+            None => said.push(note),
+        }
     }
 
     /// The comments on `pr`, oldest first.

@@ -5,7 +5,6 @@ use crate::{
     NoPart,
     contracts::{
         NoContracts,
-        is_test,
         solc::{
             Installed,
             Solc,
@@ -16,6 +15,7 @@ use crate::{
     texts::Texts,
 };
 use co_core::{
+    SolidityPath as _,
     pattern,
     regex::Regex,
 };
@@ -277,7 +277,7 @@ impl Project {
             |path: &str| libs.iter().any(|lib| Path::new(path).starts_with(lib));
         let own: BTreeSet<String> = held()
             .filter(|path| path.ends_with(".sol") && Path::new(path).starts_with(&src))
-            .filter(|path| !is_test(path) && !in_libs(path))
+            .filter(|path| !path.is_beside_deployed() && !in_libs(path))
             .map(str::to_owned)
             .collect();
         let mut lines = profile.remappings.unwrap_or_default();

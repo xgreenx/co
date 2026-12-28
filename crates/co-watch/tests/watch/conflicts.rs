@@ -1,6 +1,9 @@
 //! The conflicts of the open requests: who hears of one, when, and what it says, over a repository git fetches from.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    settings::settings,
+};
 use std::{
     fs,
     path::{
@@ -18,6 +21,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    StaffLimits,
     company::OWNER,
 };
 use co_fixtures::{
@@ -72,6 +76,7 @@ use co_watch::{
     },
     event::GitHubEvent,
     hook::Kind,
+    onduty::OnDuty,
     prs::Hears as _,
 };
 use jiff::Timestamp;
@@ -132,6 +137,7 @@ impl Desk {
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
+            forks: Arc::default(),
         };
         let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let room = room(&root.join("messages"));
@@ -140,7 +146,10 @@ impl Desk {
             news,
             duty: Conflicts::of(
                 Arc::new(github),
-                staff,
+                OnDuty {
+                    staff,
+                    settings: settings(StaffLimits::default()),
+                },
                 mirrors.clone(),
                 heard,
                 Arc::clone(&room),

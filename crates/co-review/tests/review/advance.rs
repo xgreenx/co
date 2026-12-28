@@ -276,8 +276,8 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
 }
 
 /// A merge with an open plan row stays at execution until the row closes, and
-/// A plan without a state column holds a merge while a row has an owner. Break: drop the open-row test, and the
-/// open release row lets the merge move the task.
+/// A plan without a state column holds a merge while a row has an owner. Breaks: drop the open-row test, and the
+/// open release row lets the merge move the task; or take a row for open that is dropped with a note behind it.
 #[test]
 fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Outcome {
     let merged = states(&[(URL, PrState::Merged)]);
@@ -293,7 +293,7 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
             ),
             [
                 "| A. Change | dry-developer | `build/co/` | done |",
-                "| B. Release | dry-developer | the tag | dropped |",
+                "| B. Release | dry-developer | the tag | dropped (it moved) |",
             ],
         ),
         (
@@ -636,6 +636,22 @@ fn a_settled_pr_open_again_counts_again() -> Outcome {
             settled,
             "{state}"
         );
+    }
+    Ok(())
+}
+
+/// Closed, opened again unseen, then merged. Break: ask only whether an end is recorded, and the task keeps the close.
+#[test]
+fn a_merge_is_recorded_over_a_close() -> Outcome {
+    let desk = Desk::open()?;
+    desk.link(&desk.task, OTHER)?;
+    for state in [PrState::Closed, PrState::Merged] {
+        let task = desk
+            .co("manager")
+            .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;
+        let settled: Vec<PrState> =
+            task.settled.values().map(|end| end.body.state).collect();
+        assert_eq!(settled, [state]);
     }
     Ok(())
 }

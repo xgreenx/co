@@ -18,6 +18,7 @@ use co_core::{
     Refusal,
     Sha,
     ShortSha as _,
+    System,
 };
 use co_github::{
     GitHub as _,
@@ -204,14 +205,22 @@ impl Followed {
     /// that answers once the daemon builds it.
     pub(crate) fn no_index(&self, again: &str) -> Result<Refusal, Refusal> {
         let why = match self.daemon.why(&self.head)? {
-            Some(Why::NoCode) => {
-                return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
+            Some(why @ (Why::NoCode | Why::Untouched)) => {
+                return Ok(Refusal::new(format!("co callers: {why}")));
             }
             Some(why) => why.to_string(),
             None => format!("{NOT_YET}: ask again then, `{again}`"),
         };
+        let (clone, runner) = (&self.here.clone, System::default());
+        let last = self.daemon.last_indexed(clone, &self.base, &runner)?;
+        let last = last.map_or_else(String::new, |last| {
+            format!(
+                "; the last commit before it that has them is {}",
+                last.short_sha()
+            )
+        });
         Ok(Refusal::new(format!(
-            "co callers: no call paths at {}: {why}",
+            "co callers: no call paths at {}: {why}{last}",
             self.head.short_sha()
         )))
     }

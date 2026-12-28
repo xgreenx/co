@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::{
+    Repo,
     Routing,
     StaffLimits,
 };
@@ -44,9 +45,9 @@ pub(crate) struct Area(Vec<String>);
 
 impl Area {
     /// That of `row`, of a task in `repos`.
-    pub(crate) fn of(row: &Row, repos: &[String]) -> Area {
+    pub(crate) fn of(row: &Row, repos: &[Repo]) -> Area {
         let mut paths = row.paths();
-        paths.retain(|path| !repos.contains(path));
+        paths.retain(|path| !path.parse().is_ok_and(|repo| repos.contains(&repo)));
         Area(paths)
     }
 
@@ -108,14 +109,14 @@ impl Group<'_> {
         if requested(first) {
             return Vec::new();
         }
-        let usual = routing.review_groups(repo, &[]).len();
+        let usual = routing.review_groups(repo.as_str(), &[]).len();
         free.retain(|row| {
             let Area(paths) = Area::of(row, &task.repos);
             row.id() != first.id()
                 && row.points.is_some()
                 && !paths.is_empty()
-                && row.repos_in(&task.repos) == [repo.as_str()]
-                && routing.review_groups(repo, &paths).len() == usual
+                && row.repos_in(&task.repos) == [repo.clone()]
+                && routing.review_groups(repo.as_str(), &paths).len() == usual
                 && !requested(row)
         });
         let area = Area::of(first, &task.repos);

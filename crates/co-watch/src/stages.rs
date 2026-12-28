@@ -209,8 +209,7 @@ impl Author<'_> {
     /// Whether `row` of `task` is theirs there and has no request yet.
     pub(crate) fn may_send(self, task: &Task, row: &Row) -> bool {
         let theirs = task.take_of(row).is_some_and(|take| {
-            let there = take.repos.is_empty()
-                || take.repos.iter().any(|one| one == self.repo.as_str());
+            let there = take.repos.is_empty() || take.repos.contains(self.repo);
             take.name == self.name && there
         });
         theirs && task.links_of(row.id()).next().is_none()
@@ -249,7 +248,7 @@ impl<'t> Resting<'t> {
                     row.unfinished()
                         && author.may_send(task, row)
                         && Next::of(&waits.state(&task.id, row), &[], None) == Next::Write
-                        && !hold.is_some_and(|hold| hold.holds(&task.id, row.id()))
+                        && !hold.is_some_and(|hold| hold.stops(task, row))
                 });
                 left.map(|row| (task.id.as_str(), row.id()))
             });
@@ -355,7 +354,7 @@ impl<G> StageReads<G> {
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
             let of = |(pr, ..): &(&PullRequestRef, _, _)| {
-                Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config)
+                Reviewed::of(pr, "", (index, roster), &gone, &set.config)
             };
             known.iter().map(of).collect()
         })?;

@@ -24,6 +24,8 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    Repo,
+    StaffLimits,
     System,
     TaskId,
     company::OWNER,
@@ -405,11 +407,7 @@ pub enum ReposAction {
 impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
-    fn write(
-        &self,
-        company: &Company<'_>,
-        store: &Store,
-    ) -> Result<Vec<String>, Refusal> {
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<Repo>, Refusal> {
         let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -446,10 +444,15 @@ struct QuietTask {
 
 impl Quieted {
     /// Every open task of `store`, at its clock's now.
-    fn read(store: &ReadStore, listed: &[Item]) -> Result<Quieted, Refusal> {
+    fn read(
+        store: &ReadStore,
+        limits: &StaffLimits,
+        listed: &[Item],
+    ) -> Result<Quieted, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task quiet: {e}"));
         let index = store.index().map_err(|e| refused(&e))?;
         let roster = Roster::of(store).map_err(|e| refused(&e))?;
+        let gone = roster.gone(limits);
         let (now, stops) = (store.now(), Stops::from(&roster));
         let mut tasks = Vec::new();
         for task in index.open() {
@@ -470,7 +473,7 @@ impl Quieted {
             };
             tasks.push(QuietTask {
                 id: task.id.clone(),
-                lead: task.standing_lead(&roster).unwrap_or(MANAGER).to_owned(),
+                lead: task.lead(&gone).unwrap_or(MANAGER).to_owned(),
                 asking: kept.asking(&stops, now),
             });
         }
@@ -743,7 +746,8 @@ impl Command for TaskArgs {
                 let printed = {
                     let listed =
                         daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
-                    Quieted::read(ctx.company.reader()?, &listed)?
+                    let limits = ctx.company.build().limits().map_err(Refusal::of)?;
+                    Quieted::read(ctx.company.reader()?, &limits, &listed)?
                 };
                 ctx.out
                     .write_all(printed.to_string().as_bytes())

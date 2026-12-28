@@ -61,7 +61,7 @@ pub enum Work<'a> {
     /// A review seat on a change of this repository.
     Seat(&'a Repo),
     /// A plan row that works in these repositories, as its task names them.
-    Row(&'a [String]),
+    Row(&'a [Repo]),
 }
 
 /// A member its limit kept from a piece of work, and the limit in words.
@@ -110,11 +110,9 @@ impl Never {
                 repos.iter().any(|repo| repo.named_in(text))
             }
             (Never::Repos(repos), Work::Seat(repo)) => repos.contains(repo),
-            (Never::Repos(repos), Work::Row(works)) => repos.iter().any(|repo| {
-                works
-                    .iter()
-                    .any(|work| work.eq_ignore_ascii_case(repo.as_str()))
-            }),
+            (Never::Repos(repos), Work::Row(works)) => {
+                repos.iter().any(|repo| works.contains(repo))
+            }
         }
     }
 }

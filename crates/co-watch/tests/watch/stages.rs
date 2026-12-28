@@ -24,6 +24,7 @@ use co_core::{
     LookWaits,
     PrHelped,
     PrJoined,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -90,7 +91,12 @@ use co_run::{
 };
 use co_store::{
     Stage,
+    log::LogRow as _,
     order::Subtask,
+    roster::{
+        Change,
+        Except,
+    },
     steps::StepRow,
     task::{
         KeptFiles,
@@ -492,6 +498,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             public: false,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         };
         let [added, started, ended] = times.map(|time| time.map(at));
@@ -686,6 +693,48 @@ fn a_branch_of_an_unclear_row_frees_the_last_one_left() {
     );
     assert_eq!(writes(&["Oven"], &[own])[0], Some(false));
     assert_eq!(writes(&["Oven"], &[unclear("dry-peer")])[0], Some(true));
+}
+
+/// Break: count the review of a request from outside as stopped, though it goes on under a stop that excepts a row, and a
+/// finished branch leaves it to be written.
+#[test]
+fn a_branch_frees_the_review_of_a_request_from_outside_under_a_stop() {
+    let epic = Epic::open();
+    epic.closes(URL);
+    let outside = pr!(77);
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n| Oven. {outside} | {owner} | none, a review | open |\n\
+         | Door: it opens | {owner} | – | open |\n"
+    );
+    fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");
+    let opened = PrOutside {
+        url: pull(outside),
+        author: "grace".to_owned(),
+    };
+    epic.folder
+        .append(&epic.task, &session(AUTHOR), opened.into(), None)
+        .expect("a request from outside");
+    epic.takes("Oven");
+    epic.takes("Door");
+    let held = Change::Held {
+        at: AT.parse().expect("a moment"),
+        entry: "stop".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::from([format!("{}/Sign", epic.task)]),
+    };
+    let staff = epic.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    let line = held.line().expect("a line") + "\n";
+    fs::write(staff.join("events.jsonl"), line).expect("the stop");
+    let reads = epic.reads(github());
+    reads.line.join(Finished {
+        rows: Vec::new(),
+        ..finished(None, HEAD)
+    });
+    let stages = reads.serve(Ask::default()).expect("the store reads");
+    let oven = stages.rows.iter().find(|(key, _)| key.row == "Oven");
+    assert_eq!(oven.expect("the review").1.writes, Some(false));
 }
 
 /// The author of the request has `Oven`, the member whose change it took in has `Door`. Breaks: leave `Door` with its member,

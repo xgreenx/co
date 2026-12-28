@@ -2,7 +2,10 @@
 
 use std::{
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        File,
+    },
     io,
     path::{
         Path,
@@ -123,8 +126,14 @@ impl Files {
         let own = Files::git(&clone, None, &["rev-parse", "--git-path", "index"])?;
         let own = clone.join(own.trim());
         if own.exists() {
-            // A copy keeps what git knows of unchanged files, so it reads only the others.
+            // A copy keeps what git knows of unchanged files, so it reads only the others. By the index's time git tells
+            // which files may have been edited in the second after it looked, so the copy keeps that too.
             fs::copy(&own, &index)?;
+            let written = fs::metadata(&own)?.modified()?;
+            File::options()
+                .write(true)
+                .open(&index)?
+                .set_modified(written)?;
         }
         Files::git(&clone, Some(index.as_os_str()), &["add", "-A"])?;
         let tree = Files::git(&clone, Some(index.as_os_str()), &["write-tree"])?

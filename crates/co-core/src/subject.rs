@@ -1,6 +1,7 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
 use std::{
+    borrow::Borrow,
     fmt,
     hash::{
         Hash,
@@ -50,6 +51,9 @@ static REMOTE: LazyLock<Regex> = pattern!(
     r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
 );
 
+/// Where a clone keeps the branches of origin as it last heard of them.
+const ORIGIN: &str = "refs/remotes/origin/";
+
 /// Branches a reviewed push never lands on and no change is opened of; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
 /// git push resolves a destination without refs/ against the remote's refs, so heads/main lands on refs/heads/main.
@@ -59,15 +63,7 @@ const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
 #[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    serde::Serialize,
-    serde::Deserialize,
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 #[serde(try_from = "String", into = "String")]
 pub struct Repo {
@@ -105,7 +101,12 @@ impl Repo {
             .get()
             .into_iter()
             .chain(BOARD_ACCOUNTS.iter().copied())
-            .any(|account| self.owner().eq_ignore_ascii_case(account))
+            .any(|account| self.is_of(account))
+    }
+
+    /// Whether `account` holds it; GitHub matches an account without case too.
+    pub fn is_of(&self, account: &str) -> bool {
+        self.owner().eq_ignore_ascii_case(account)
     }
 
     /// Its name, without the owner.
@@ -132,6 +133,19 @@ impl Repo {
 }
 
 crate::as_text!(Repo);
+
+impl Borrow<str> for Repo {
+    fn borrow(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Hash for Repo {
+    /// As its text's, which [`Borrow`] asks.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
 
 impl FromStr for Repo {
     type Err = RepoError;
@@ -455,6 +469,43 @@ pub struct PushRef {
 }
 
 impl PushRef {
+    /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
+    /// the same name; none where neither is at that commit, and for a clone on no branch. A trunk, which a new branch
+    /// follows before its first commit, holds no work of the clone. `git` answers a question about the clone, none where
+    /// it fails.
+    pub fn pushed<E>(
+        repo: Repo,
+        git: impl Fn(&[&str]) -> Result<Option<String>, E>,
+    ) -> Result<Option<PushRef>, E> {
+        let Some(own) = git(&["symbolic-ref", "-q", "HEAD"])? else {
+            return Ok(None);
+        };
+        let follows = git(&["for-each-ref", "--format=%(upstream)", &own])?;
+        let at_head = git(&[
+            "for-each-ref",
+            "--points-at=HEAD",
+            "--format=%(refname)",
+            ORIGIN,
+        ])?;
+        let at_head = at_head.unwrap_or_default();
+        let follows = follows
+            .as_deref()
+            .and_then(|name| name.strip_prefix(ORIGIN));
+        let named = [follows, own.strip_prefix("refs/heads/")];
+        let mut own_work = named
+            .into_iter()
+            .flatten()
+            .filter(|name| !PushRef::is_trunk(name));
+        let branch = own_work.find(|branch| {
+            let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
+            there.any(|name| name == *branch)
+        });
+        Ok(branch.map(|branch| PushRef {
+            repo,
+            branch: branch.to_owned(),
+        }))
+    }
+
     /// Whether `branch` is one that a repository's work goes into, on which no change stands.
     pub fn is_trunk(branch: &str) -> bool {
         UNPUSHED_BRANCHES.contains(&branch.fold().as_str())

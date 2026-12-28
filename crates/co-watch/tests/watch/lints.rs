@@ -275,6 +275,7 @@ impl Case {
                     protocol: "file",
                     login: FetchLogin::Nobody,
                 },
+                forks: Arc::default(),
             })),
             reader: Reader(Arc::new(Here)),
             state: self.state(),

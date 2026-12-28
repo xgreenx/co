@@ -133,7 +133,7 @@ impl<G: GitHub> Teller<G> {
         let config = &set.config;
         let reviewed = self.reads.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
-            Reviewed::of(pr, &linked.to, (index, roster), gone, config)
+            Reviewed::of(pr, &linked.to, (index, roster), &gone, config)
         });
         let reviewed = reviewed.map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the task of its reviews was not read");

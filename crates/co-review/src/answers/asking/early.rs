@@ -5,6 +5,7 @@ use std::{
     sync::Arc,
 };
 
+use co_core::Repo;
 use co_github::{
     GitHub,
     github::pull_request::PullRequest,
@@ -62,15 +63,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// took an open row there. None where it works on none, or no question is on.
     pub fn asked_in(
         &self,
-        repo: Option<&str>,
+        repo: Option<&Repo>,
     ) -> Result<Option<AskedTask>, CompanyError> {
         if !self.asks_authors()? {
             return Ok(None);
         }
         let listing = self.store.as_ref().tasks()?;
-        let works = |repos: &[String]| {
-            repo.is_none_or(|repo| repos.iter().any(|one| one.eq_ignore_ascii_case(repo)))
-        };
+        let works = |repos: &[Repo]| repo.is_none_or(|repo| repos.contains(repo));
         let open = listing
             .tasks
             .iter()
@@ -93,20 +92,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Whether the caller took an open row of `task` that works in `repo`, or any row without one. A plan that does not read
     /// has none.
-    fn took_in(&self, task: &Task, repo: Option<&str>) -> bool {
+    fn took_in(&self, task: &Task, repo: Option<&Repo>) -> bool {
         let name = task
             .member_of(&self.session)
             .and_then(|member| task.names.get(member));
         let Ok(plan) = self.store.as_ref().plan(&task.id) else {
             return false;
         };
-        let here = |row: &Row| {
-            repo.is_none_or(|repo| {
-                row.repos_in(&task.repos)
-                    .iter()
-                    .any(|one| one.eq_ignore_ascii_case(repo))
-            })
-        };
+        let here = |row: &Row| repo.is_none_or(|repo| task.works_in(row).contains(repo));
         let rows = plan.unfinished();
         name.is_some_and(|name| {
             rows.iter()

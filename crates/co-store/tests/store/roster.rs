@@ -1030,7 +1030,7 @@ impl HoursHeld for Roster {
         let held = self
             .ended_holds
             .iter()
-            .filter(|ended| ended.holds("T-0001", row));
+            .filter(|ended| !ended.except.lets("T-0001", row));
         held.map(|ended| (ended.began.into(), ended.ended.into()))
             .collect()
     }

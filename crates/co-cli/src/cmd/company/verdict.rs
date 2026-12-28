@@ -96,7 +96,10 @@ use co_review::{
 };
 use co_store::{
     called::called,
-    roster::Roster,
+    roster::{
+        Absent,
+        Roster,
+    },
     store::Store,
     task::{
         Carries,
@@ -755,11 +758,13 @@ impl VerdictArgs {
             return Ok(());
         }
         let roster = Roster::of(store)?;
+        let gone = roster.gone(&place.build().limits().map_err(Refusal::of)?);
         let written = Written {
             task: &task,
             change,
             thread: store.root().join(&task.id).join(Task::thread_path(change)),
             roster: &roster,
+            gone: &gone,
         };
         out.print(format_args!("thread: {}\n", written.thread.display()))?;
         let mut post = Post { place, out };
@@ -786,7 +791,7 @@ impl VerdictArgs {
             );
         }
         if let Some(critical) = critical {
-            let lead = task.lead(&roster.fired).unwrap_or(task.judge(change));
+            let lead = task.lead(&gone).unwrap_or(task.judge(change));
             Post::landed(
                 post.tell(lead, critical, Kind::Prompt),
                 format!("the word to the team lead why {change} is critical"),
@@ -806,6 +811,8 @@ struct Written<'t> {
     /// Its thread in the task's folder.
     thread: PathBuf,
     roster: &'t Roster,
+    /// Who has no part in the round.
+    gone: &'t Absent,
 }
 
 impl Written<'_> {
@@ -870,7 +877,7 @@ impl Written<'_> {
         post: &mut Post<'_, '_>,
     ) -> Result<(), Refusal> {
         let (task, change) = (self.task, self.change);
-        let author = task.developer(change, &self.roster.fired);
+        let author = task.developer(change, self.gone);
         match author {
             Some(author) if task.turns(carry).complete(change)? => {
                 let mut text = format!("{}: every review of {change} is in.", task.id);
@@ -896,7 +903,7 @@ impl Written<'_> {
             return Ok(());
         };
         let writer = self.task.member_id(verdict.session);
-        let developer = self.task.developer(self.change, &self.roster.fired);
+        let developer = self.task.developer(self.change, self.gone);
         if let Some(to) = developer
             .filter(|to| *to != writer && verdict.body.decision == Decision::Changes)
         {
@@ -952,7 +959,7 @@ impl Written<'_> {
         if let Some(lead) = lead.filter(|lead| lead.decision == Decision::Approve) {
             objecting = turns.fresh(pr, sha, lead, &objecting)?;
         }
-        let Some(to) = task.developer(pr, &self.roster.fired) else {
+        let Some(to) = task.developer(pr, self.gone) else {
             return Ok(None);
         };
         if objecting.iter().all(|(member, _)| *member == to) {

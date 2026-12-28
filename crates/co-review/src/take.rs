@@ -211,8 +211,8 @@ impl Takes for Task {
             )));
         }
         let mut works = held.map(|_| self.repos_of(session)).unwrap_or_default();
-        for repo in &reach {
-            if !works.contains(&repo.as_str()) {
+        for repo in reach {
+            if !works.contains(&repo) {
                 works.push(repo);
             }
         }

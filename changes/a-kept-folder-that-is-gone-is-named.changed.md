@@ -1,0 +1,1 @@
+- **`co disk` and `co settings check` name each path that `keep` of `disk.toml` holds and that is not there.** A run deletes nothing while one is missing; before, only the run said so, and only of the first.

@@ -175,7 +175,7 @@ impl Company<'_, Store> {
         let late = |merge: &MergeState| {
             merge.status == MergeStatus::Unknown
                 || matches!(
-                    Blocked::of(Some(merge)),
+                    merge.button(),
                     Some(Blocked::NeedsApproval | Blocked::RequiredCheck)
                 )
         };
@@ -345,7 +345,7 @@ impl Company<'_, Store> {
 impl State {
     /// Whether an approval is what GitHub says it lacks.
     fn asks_approval(&self) -> bool {
-        Blocked::of(Some(&self.standing.merge)) == Some(Blocked::NeedsApproval)
+        self.standing.merge.button() == Some(Blocked::NeedsApproval)
     }
 
     /// The reviewers whose last word is no approve of `head` itself, one carried to it from an older commit among them;

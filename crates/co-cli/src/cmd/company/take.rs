@@ -178,15 +178,11 @@ impl Command for TakeArgs {
         }
         let Took { task, row, .. } = &took;
         for row in [row].into_iter().chain(&took.joined) {
-            match co.put_points(&id, row.id(), place) {
-                Ok(put) => out.print(put)?,
-                // The rows are taken; this one rests until the question is put.
-                Err(why) => out.print(format_args!(
-                    "{id}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {id} {row} \
-                     \"<point>=<answer>\"` asks him.\n",
-                    row = row.id()
-                ))?,
-            }
+            let mut post = Post {
+                place,
+                out: &mut *out,
+            };
+            post.puts_points(&mut co, &id, row.id())?;
         }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
@@ -415,7 +411,7 @@ impl fmt::Display for BeforeCode<'_> {
         let mut groups: Vec<Vec<String>> = Vec::new();
         for group in repos
             .iter()
-            .flat_map(|repo| self.routing.review_groups(repo, &self.row.paths()))
+            .flat_map(|repo| self.routing.review_groups(repo.as_str(), &self.row.paths()))
         {
             if !groups.contains(&group) {
                 groups.push(group);

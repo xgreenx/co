@@ -23,7 +23,10 @@ use co_core::{
     IfThere as _,
     company::Settings,
 };
-use co_sys::FreeSpace as _;
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -35,6 +38,7 @@ use crate::{
         Listed,
         Runs,
         RunsError,
+        Seen,
     },
 };
 
@@ -49,9 +53,6 @@ const STAY: SignedDuration = SignedDuration::from_hours(24);
 
 /// How long they stay on a full disk too, so that whoever built one can start it.
 const FRESH: SignedDuration = SignedDuration::from_hours(2);
-
-/// The bytes of a GB, as `df -g` counts it.
-pub(crate) const GB: u64 = 1 << 30;
 
 impl Runs {
     /// The programs that run `id` built and that are still there.
@@ -126,6 +127,7 @@ impl Runs {
         for other in self
             .with_programs(&self.listed()?)
             .into_iter()
+            .map(|other| other.entry)
             .filter(|other| other.id != entry.id)
         {
             if other.what.clone == entry.what.clone {
@@ -146,12 +148,8 @@ impl Runs {
         listed: &Listed,
         now: At,
     ) -> Result<(), RunsError> {
-        for run in self.with_programs(listed) {
-            // One that died has no end.
-            let over = run.ended.or(run.started).unwrap_or(run.added);
-            if Timestamp::from(now).duration_since(Timestamp::from(over)) >= STAY {
-                self.drop_programs(run.id)?;
-            }
+        for (_, id) in self.programs_over(listed, now, STAY) {
+            self.drop_programs(id)?;
         }
         Ok(())
     }
@@ -163,12 +161,7 @@ impl Runs {
         now: At,
         short: impl Fn() -> Result<bool, RunsError>,
     ) -> Result<(), RunsError> {
-        let mut over: Vec<(Timestamp, u64)> = self
-            .with_programs(&self.listed()?)
-            .into_iter()
-            .filter_map(|run| Some((Timestamp::from(run.ended?), run.id)))
-            .filter(|(ended, _)| Timestamp::from(now).duration_since(*ended) >= FRESH)
-            .collect();
+        let mut over = self.programs_over(&self.listed()?, now, FRESH);
         over.sort_unstable();
         for (_, id) in over {
             if !short()? {
@@ -179,19 +172,32 @@ impl Runs {
         Ok(())
     }
 
+    /// The runs of `listed` whose programs are kept and that have been over for `long` at `now`, each with since when.
+    fn programs_over(
+        &self,
+        listed: &Listed,
+        now: At,
+        long: SignedDuration,
+    ) -> Vec<(Timestamp, u64)> {
+        let runs = self.with_programs(listed).into_iter();
+        runs.filter_map(|run| Some((run.over_since()?, run.entry.id)))
+            .filter(|(since, _)| Timestamp::from(now).duration_since(*since) >= long)
+            .collect()
+    }
+
     /// Whether the disk has under `least` GB free.
     pub fn short_of(&self, least: u64) -> Result<bool, RunsError> {
         let folder = self.folder();
         let free = folder.free_space().map_err(RunsError::io(folder))?;
-        Ok(free < least.saturating_mul(GB))
+        Ok(free < least.saturating_mul(Bytes::GB))
     }
 
     /// The runs of `listed` whose programs are kept.
-    fn with_programs(&self, listed: &Listed) -> Vec<Entry> {
+    fn with_programs(&self, listed: &Listed) -> Vec<Seen> {
         let mut runs = Vec::new();
         for &id in &listed.programs {
             match self.one(id) {
-                Ok(seen) => runs.push(seen.entry),
+                Ok(seen) => runs.push(seen),
                 Err(error) => {
                     tracing::warn!(id, %error, "co run: the programs of a run stay")
                 }

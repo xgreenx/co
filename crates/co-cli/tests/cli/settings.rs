@@ -1971,6 +1971,47 @@ fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
     Ok(())
 }
 
+/// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
+/// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
+#[test]
+fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
+    let home = tempfile::tempdir()?;
+    fs::create_dir_all(home.path().join("work/ada"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let checkout = installed.0.path();
+    fs::create_dir(checkout.join("build"))?;
+    Origin::git(checkout, &["init", "--quiet"])?;
+    let said = |keep: &str, args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let rules = format!("repos = []\nclones = []\nkeep = [{keep}]\n");
+        fs::write(checkout.join("build/disk.toml"), rules)?;
+        let ran = installed
+            .typed()?
+            .args(args)
+            .env("HOME", home.path())
+            .current_dir(checkout)
+            .output()?;
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        let said = String::from_utf8(ran.stdout)?;
+        assert!(!said.is_empty(), "{args:?}: {errors}");
+        Ok(said)
+    };
+    let gone =
+        "nothing goes while the settings keep what is not there: work/bob, work/eve\n";
+    for (args, before) in [
+        (&["disk"][..], "A run would stop: "),
+        (
+            &["settings", "check", "."][..],
+            "Nothing wrong: build/disk.toml: ",
+        ),
+    ] {
+        let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
+        assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
+        let held = said("\"work/ada\"", args)?;
+        assert!(!held.contains("nothing goes"), "{held}");
+    }
+    Ok(())
+}
+
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]
@@ -2839,8 +2880,14 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     fs::write(&lints, "asked = false\n")?;
     let entries = build.join("unreleased.toml");
     fs::write(&entries, "")?;
+    fs::write(build.join("disk.toml"), "repos = []\nclones = []\n")?;
+    let second_look = build.join("second-look.toml");
+    fs::write(&second_look, "enforce_reviews = true\n")?;
     let missing = faults()?;
     let off = [
+        "`by_itself` of disk.toml",
+        "`only_way` of memory.toml",
+        "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
         "`next_piece` of routing.toml",
@@ -2861,6 +2908,9 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         )
     };
     let all = [
+        ("disk.toml", "by_itself"),
+        ("memory.toml", "only_way"),
+        ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
         ("routing.toml", "next_piece"),

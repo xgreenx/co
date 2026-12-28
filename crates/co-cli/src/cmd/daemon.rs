@@ -118,6 +118,7 @@ use co_github::{
     Carry,
     Copies,
     Counts,
+    Forks,
     Gh,
     KeptCarry,
     Known,
@@ -621,6 +622,8 @@ pub struct Daemon {
     known: Known,
     /// Reads what a request adds, from the copies that commits are compared in.
     linter: Linter,
+    /// Where two commits part, as any of its copies told it.
+    forks: Arc<Forks>,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
@@ -729,9 +732,11 @@ impl Daemon {
         let reader = FreeFunctionsArgs::reader()
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
+        let forks = Arc::<Forks>::default();
         let copies = Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
+            forks: Arc::clone(&forks),
         });
         let copies = Arc::new(copies.holding(PATCHES));
         let known =
@@ -758,6 +763,7 @@ impl Daemon {
             .looking(parts.second_look.clone());
         Ok(Daemon {
             known,
+            forks,
             linter: Linter {
                 copies,
                 reader,
@@ -1172,6 +1178,7 @@ impl Daemon {
         Resolved {
             store: Arc::clone(self.store.reading()),
             staff: Arc::clone(kept),
+            settings: self.settings.clone(),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
         }
@@ -1211,6 +1218,7 @@ impl Daemon {
         Mirrors {
             folder: self.copies().at(used),
             source: self.serves.source(self.build.fetches_as()),
+            forks: Arc::clone(&self.forks),
         }
     }
 

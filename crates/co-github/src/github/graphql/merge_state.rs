@@ -1,7 +1,8 @@
 //! Whether a PR merges now, and how.
 
+use std::num::ParseIntError;
+
 use co_core::{
-    At,
     PrState,
     PullRequestRef,
     Sha,
@@ -15,15 +16,20 @@ use crate::github::{
     graphql::{
         Fragment,
         Nodes,
+        author::Author,
     },
     pull_request::{
+        Association,
+        GitHubReview,
         MergeMethods,
         MergeState,
         MergedAs,
     },
+    stamp::Stamp,
     state::{
         MergeStatus,
         ReviewDecision,
+        ReviewState,
     },
 };
 
@@ -45,8 +51,9 @@ pub(crate) struct MergeStateRaw {
     /// None while nobody set it to merge by itself.
     pub(crate) auto_merge_request: Option<IgnoredAny>,
     /// None while it is not merged.
-    merged_at: Option<At>,
+    merged_at: Option<Stamp>,
     merge_commit: Option<MergeCommit>,
+    opinions: Nodes<Opinion>,
     pub(crate) base_repository: BaseRepository,
 }
 
@@ -67,6 +74,47 @@ impl MergeStateRaw {
     /// Whether its base is the repository's default branch.
     pub(crate) fn based_on_default(&self) -> bool {
         self.base_ref_name == self.base_repository.default_branch_ref.name
+    }
+}
+
+/// A number that GraphQL writes as text.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+struct BigInt(u64);
+
+impl TryFrom<String> for BigInt {
+    type Error = ParseIntError;
+
+    fn try_from(text: String) -> Result<BigInt, ParseIntError> {
+        text.parse().map(BigInt)
+    }
+}
+
+/// A review, as far as it says who asks for changes.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opinion {
+    full_database_id: BigInt,
+    state: ReviewState,
+    author: Option<Author>,
+    author_association: Association,
+    submitted_at: Option<Stamp>,
+    body: String,
+}
+
+impl From<Opinion> for GitHubReview {
+    fn from(opinion: Opinion) -> Self {
+        let author = opinion.author.unwrap_or_else(Author::ghost);
+        Self {
+            commit: None,
+            body: opinion.body,
+            state: opinion.state,
+            bot: author.bot(),
+            association: opinion.author_association,
+            author: author.login.to_string(),
+            id: opinion.full_database_id.0,
+            at: opinion.submitted_at.map(|stamp| stamp.0),
+        }
     }
 }
 
@@ -117,9 +165,14 @@ pub(crate) struct BranchRef {
 
 impl From<MergeStateRaw> for MergeState {
     fn from(raw: MergeStateRaw) -> Self {
+        let (stacked_on, into_default) = (raw.stacked_on(), raw.based_on_default());
+        let opinions = raw.opinions.nodes.into_iter();
+        let reviews: Vec<GitHubReview> = opinions.map(GitHubReview::from).collect();
+        let vetoers = GitHubReview::vetoers(&reviews);
         Self {
-            stacked_on: raw.stacked_on(),
-            into_default: raw.based_on_default(),
+            vetoers: vetoers.into_iter().map(str::to_owned).collect(),
+            stacked_on,
+            into_default,
             methods: MergeMethods::from(&raw.base_repository),
             status: raw.merge_state_status,
             decision: raw.review_decision,
@@ -129,7 +182,7 @@ impl From<MergeStateRaw> for MergeState {
             landed: raw
                 .merged_at
                 .zip(raw.merge_commit)
-                .map(|(at, commit)| MergedAs {
+                .map(|(Stamp(at), commit)| MergedAs {
                     at,
                     commit: commit.oid,
                 }),

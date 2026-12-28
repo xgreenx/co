@@ -12,7 +12,10 @@ use co_core::{
     MANAGER,
     Sha,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::repositories,
+};
 use co_review::{
     company::{
         CompanyError,
@@ -137,7 +140,7 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     let desk = Desk::open()?;
     let task = desk.opens("manager", PIN)?;
     assert_ne!(task.id, desk.task);
-    assert_eq!(task.repos, [SECOND_REPO]);
+    assert_eq!(task.repos, repositories(&[SECOND_REPO]));
     assert_eq!(task.pin.as_ref().map(Sha::as_str), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
     assert!(

@@ -30,7 +30,10 @@ use co_core::{
     DecisionId,
     company::OWNER,
 };
-use co_fixtures::Suite;
+use co_fixtures::{
+    Suite,
+    tasks::repositories,
+};
 use co_ledger::{
     LogError,
     Projects,
@@ -418,7 +421,7 @@ impl Records {
     ) -> Result<String, Box<dyn Error>> {
         let mine = Task {
             id: "T-0001".to_owned(),
-            repos: vec!["acme/site".to_owned()],
+            repos: repositories(&["acme/site"]),
             ..Task::default()
         };
         let projects = Projects::of(&Build::compiled())?;

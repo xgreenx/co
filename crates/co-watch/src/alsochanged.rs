@@ -87,15 +87,14 @@ impl NamedFiles {
         };
         let mut taken = BTreeSet::new();
         for row in rows {
-            let repos = row.repos_in(&task.repos);
-            named
-                .repos
-                .extend(repos.iter().filter_map(|repo| repo.parse().ok()));
+            named.repos.extend(task.works_in(row));
             named.files.extend(row.paths());
             taken.insert(row.id());
         }
         // The name of a repository reads as a path too.
-        named.files.retain(|path| !task.repos.contains(path));
+        named
+            .files
+            .retain(|path| !path.parse().is_ok_and(|repo| task.repos.contains(&repo)));
         let known = task.unsettled_pr_links().filter(|(request, author)| {
             let mut rows = task.rows_of(*request, Of::Any).iter();
             *author == taker || rows.any(|row| taken.contains(row.as_str()))

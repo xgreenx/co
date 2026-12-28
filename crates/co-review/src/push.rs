@@ -168,7 +168,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // Nobody who wrote it or pushes it vouches for a workflow that runs with the repository's secrets: neither who
         // asked for it, nor a present or past owner of a row its branch is for, nor the pusher.
         let rows = self.store.as_ref().plan(&task.id)?.open_rows();
-        let (rows, _) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let (rows, _) = task.author_rows(&rows, &push.repo, &push.branch);
         let wrote = |member: &str| {
             member == author || rows.iter().any(|row| task.has_held(row, member))
         };

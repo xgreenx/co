@@ -27,12 +27,14 @@ use std::{
         BTreeSet,
     },
     fmt,
+    slice,
     str::FromStr,
     sync::Arc,
 };
 
 use crate::{
     Row,
+    roster::Absent,
     steps::Mark,
 };
 use co_core::{
@@ -156,7 +158,6 @@ pub use owners::{
     Merges,
     Moves,
     Owners,
-    Staffing,
 };
 pub use read::{
     Listing,
@@ -373,7 +374,7 @@ pub struct Take {
     /// The taker's name.
     pub name: String,
     /// The repos it recorded.
-    pub repos: Vec<String>,
+    pub repos: Vec<Repo>,
 }
 
 /// The owner's pause of a task.
@@ -410,6 +411,12 @@ pub enum TagNote {
     },
 }
 
+/// The repositories that an event names, as it holds them; a text that names none is passed over, so the rest of the log
+/// still reads.
+fn named(repos: &[String]) -> impl Iterator<Item = Repo> {
+    repos.iter().filter_map(|repo| repo.parse().ok())
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -420,14 +427,14 @@ pub struct Task {
     /// Its title.
     pub title: String,
     /// The repos it works in.
-    pub repos: Vec<String>,
+    pub repos: Vec<Repo>,
     /// Each member's role, by session.
     pub members: IndexMap<String, String>,
     /// Each member's name, by session; empty for none.
     pub names: IndexMap<String, String>,
     /// The repos each member works in, when its assignment or take names them; a member with none works in every
     /// repo.
-    pub scopes: IndexMap<String, Vec<String>>,
+    pub scopes: IndexMap<String, Vec<Repo>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
     /// The last look at each plan row whose work merged, by row id.
@@ -608,7 +615,7 @@ impl Task {
         match &event.body {
             Body::Created(created) => {
                 self.title.clone_from(&created.title);
-                self.repos.clone_from(&created.repos);
+                self.repos = named(&created.repos).collect();
                 // One opened outside every session waits for its first manager.
                 if session != WATCHER {
                     self.members.insert(session.clone(), MANAGER.to_owned());
@@ -626,7 +633,8 @@ impl Task {
                 self.names.insert(member.clone(), assigned.name.clone());
                 match &assigned.repo {
                     Some(repo) if !repo.is_empty() => {
-                        self.scopes.insert(member.clone(), vec![repo.clone()]);
+                        let scope = named(slice::from_ref(repo)).collect();
+                        self.scopes.insert(member.clone(), scope);
                     }
                     _ => {
                         self.scopes.shift_remove(&member);
@@ -643,11 +651,12 @@ impl Task {
                     .entry(Row::id_of(&taken.row).to_owned())
                     .or_default();
                 holders.insert(member.clone());
+                let repos: Vec<Repo> = named(&taken.repos).collect();
                 if self.members.get(&member) == Some(&taken.role) {
                     // A further row of the role it holds widens its repos; a member with no scope already has every
                     // repo.
                     if let Some(scope) = self.scopes.get_mut(&member) {
-                        for repo in &taken.repos {
+                        for repo in &repos {
                             if !scope.contains(repo) {
                                 scope.push(repo.clone());
                             }
@@ -656,13 +665,13 @@ impl Task {
                 } else {
                     self.members.insert(member.clone(), taken.role.clone());
                     self.names.insert(member.clone(), taken.name.clone());
-                    self.scopes.insert(member.clone(), taken.repos.clone());
+                    self.scopes.insert(member.clone(), repos.clone());
                     self.binds.shift_remove(&member);
                 }
                 let take = Take {
                     at: event.at,
                     name: taken.name.clone(),
-                    repos: taken.repos.clone(),
+                    repos,
                 };
                 self.row_takes
                     .insert(Row::id_of(&taken.row).to_owned(), take);
@@ -949,9 +958,10 @@ impl Task {
                 row.insert(said.answered.point, (**said).clone());
             }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
-            Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
+            Body::ReposAdded(added) => self.repos.extend(named(&added.repos)),
             Body::ReposRemoved(removed) => {
-                self.repos.retain(|r| !removed.repos.contains(r))
+                let removed: Vec<Repo> = named(&removed.repos).collect();
+                self.repos.retain(|repo| !removed.contains(repo));
             }
             // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
             // order stay in `events`; the
@@ -1136,7 +1146,7 @@ impl Task {
     /// Whether it works in the company's own repositories alone.
     fn on_own_tools(&self) -> bool {
         let own =
-            |repo: &String| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
+            |repo: &Repo| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
         !self.repos.is_empty() && self.repos.iter().all(own)
     }
 
@@ -1206,6 +1216,12 @@ impl Task {
     /// Each PR of it that neither merged nor closed.
     pub fn unsettled(&self) -> impl Iterator<Item = &ChangeName> {
         self.unsettled_links().map(|(pr, _)| pr)
+    }
+
+    /// How `pr` stands by what is recorded: open where neither a merge nor a close is.
+    pub fn recorded_state(&self, pr: &impl NamesChange) -> PrState {
+        let end = self.settled.get(pr);
+        end.map_or(PrState::Open, |end| end.body.state)
     }
 
     /// Each PR it links, or that shows a change of it.
@@ -1662,14 +1678,14 @@ impl Task {
 
     /// The repos `session` works in on this task: every repo of the task when its assignment names none, else those
     /// its assignment or takes name that the task still has.
-    pub fn repos_of(&self, session: &Session) -> Vec<&str> {
+    pub fn repos_of(&self, session: &Session) -> Vec<Repo> {
         let scope = self
             .member_of(session)
             .and_then(|member| self.scopes.get(member));
         self.repos
             .iter()
             .filter(|repo| scope.is_none_or(|scope| scope.contains(repo)))
-            .map(String::as_str)
+            .cloned()
             .collect()
     }
 
@@ -1681,7 +1697,7 @@ impl Task {
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
     /// later `co repos` change nor the taker's other rows move it; for any other row, a took cell naming another
     /// member included, those its files cell names.
-    pub fn row_repos(&self, row: &Row) -> Vec<&str> {
+    pub fn row_repos(&self, row: &Row) -> Vec<&Repo> {
         let taken = self.take_of(row);
         self.repos
             .iter()
@@ -1689,8 +1705,14 @@ impl Task {
                 Some(take) => take.repos.contains(repo),
                 None => row.names_repo(repo),
             })
-            .map(String::as_str)
             .collect()
+    }
+
+    /// The repositories in which the work on an open plan row is: those that its take recorded, which no later edit of its
+    /// files cell moves; for a row that no take wrote, [`Row::repos_in`].
+    pub fn works_in(&self, row: &Row) -> Vec<Repo> {
+        self.take_of(row)
+            .map_or_else(|| row.repos_in(&self.repos), |take| take.repos.clone())
     }
 
     /// The open rows whose owners author a push of `branch` to `repo`, of those a named member owns: the rows working
@@ -1700,7 +1722,7 @@ impl Task {
     pub fn author_rows<'r>(
         &self,
         rows: &'r [Row],
-        repo: &str,
+        repo: &Repo,
         branch: &str,
     ) -> (Vec<&'r Row>, bool) {
         let names: Vec<&str> = self
@@ -1740,13 +1762,9 @@ impl Task {
 
     /// Who fixes a PR's findings: its author, else, when the author is among `gone` or is the watcher, the task's lead;
     /// none for a PR the task does not link.
-    pub fn developer(
-        &self,
-        pr: &impl NamesChange,
-        gone: &BTreeSet<String>,
-    ) -> Option<&str> {
+    pub fn developer(&self, pr: &impl NamesChange, gone: &Absent) -> Option<&str> {
         let author = self.prs.get(pr)?;
-        if gone.contains(author) || author == WATCHER {
+        if gone.has(author) || author == WATCHER {
             self.lead(gone)
         } else {
             Some(author)
@@ -1754,21 +1772,37 @@ impl Task {
     }
 
     /// The members, not among `gone`, whose role is one of `roles`.
-    pub fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
-        self.members
+    pub fn holding(&self, roles: &[&str], gone: &Absent) -> Vec<&str> {
+        let present = self
+            .members
             .iter()
-            .filter(|(member, role)| {
-                roles.contains(&role.as_str()) && !gone.contains(*member)
-            })
-            .map(|(member, _)| member.as_str())
-            .collect()
+            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.has(member));
+        present.map(|(member, _)| member.as_str()).collect()
     }
 
     /// Who runs the task: its first team lead not among `gone`, else its manager.
-    pub fn lead(&self, gone: &BTreeSet<String>) -> Option<&str> {
-        [TEAM_LEAD, MANAGER]
-            .into_iter()
-            .find_map(|role| self.holding(&[role], gone).first().copied())
+    pub fn lead(&self, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| !gone.has(member))
+    }
+
+    /// The same but for `author`, who does not take the merge line of its own request.
+    pub fn lead_beside(&self, author: &str, gone: &Absent) -> Option<&str> {
+        self.first_lead(|member| member != author && !gone.has(member))
+    }
+
+    /// Whether `member` may decide for the task: its first team lead who has not left the staff of `roster`, else its
+    /// manager. A lead who is switched off keeps this right, though its notices go to whoever runs the task meanwhile.
+    pub fn decided_by(&self, member: &str, roster: &Roster) -> bool {
+        self.first_lead(|lead| !roster.fired.contains(lead)) == Some(member)
+    }
+
+    /// The first of the task's team leads that `counts`, else the first such manager.
+    fn first_lead(&self, counts: impl Fn(&str) -> bool) -> Option<&str> {
+        [TEAM_LEAD, MANAGER].into_iter().find_map(|role| {
+            let mut held = self.members.iter().filter(|(_, held)| *held == role);
+            held.find(|(member, _)| counts(member))
+                .map(|(member, _)| member.as_str())
+        })
     }
 
     /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id. An empty one is none.
@@ -1789,15 +1823,6 @@ impl Task {
             "" => self.names.get(member).map_or(member, String::as_str),
             name => name,
         }
-    }
-
-    /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
-    pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
-        let gone = self
-            .members
-            .keys()
-            .filter(|member| roster.by_session(member).is_none());
-        self.lead(&gone.cloned().collect())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the

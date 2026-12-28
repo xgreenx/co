@@ -298,6 +298,7 @@ fn the_agent_gets_none_of_the_caller_s_tokens_and_the_settings_proxy() {
         ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1".to_owned()),
+        ("FORCE_PROMPT_CACHING_5M", "1".to_owned()),
         ("LANG", "en_US.UTF-8".to_owned()),
         ("HTTPS_PROXY", "http://127.0.0.1:8080".to_owned()),
     ] {

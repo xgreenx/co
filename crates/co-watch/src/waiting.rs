@@ -225,6 +225,7 @@ impl Waiting {
             &Reads {
                 store,
                 github: &look,
+                carried: self.requests.told().carried(),
             },
             now.into(),
         )
@@ -272,9 +273,11 @@ impl Waiting {
             source: Source::GitHub(outside),
             now,
         };
+        let told = self.requests.told();
         let reads = Reads {
             store: outside.store,
             github: &look,
+            carried: told.carried(),
         };
         Needs::of(&reads, now.into())?;
         let memory = Arc::new(self.memory().clone());
@@ -345,7 +348,7 @@ impl Hears for Waiting {
         let mut moved = self.moved.lock().whole();
         moved.repos.insert(event.repo.clone());
         moved.named.extend(event.request());
-        let searched = |account: &&str| account.eq_ignore_ascii_case(event.repo.owner());
+        let searched = |account: &&str| event.repo.is_of(account);
         moved.found |= self.accounts.iter().any(searched)
             && !matches!(
                 event.kind,

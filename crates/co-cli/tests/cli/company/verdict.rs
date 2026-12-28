@@ -1,6 +1,9 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
-use co_fixtures::github::TRUNK;
+use co_fixtures::{
+    github::TRUNK,
+    staff::hired,
+};
 
 use super::*;
 use crate::ran::Closed;
@@ -689,6 +692,34 @@ fn why_a_request_is_critical_goes_to_its_lead_with_the_approve() {
         told.address == "local_team-lead" && told.text.contains("it says who may merge"),
         "{told:?}"
     );
+}
+
+/// Break: take nobody for switched off, and the word goes to a lead who reads nothing.
+#[test]
+fn why_a_request_is_critical_goes_past_a_lead_who_is_off() {
+    let desk = Desk::new();
+    let hired = hired(
+        "2026-12-17T10:00:00+00:00",
+        "local_team-lead",
+        "dry-team-lead",
+        "team-lead",
+    );
+    let staff = desk.case.folder.root().join("staff");
+    fs::create_dir_all(&staff).expect("the staff's folder");
+    fs::write(staff.join("events.jsonl"), hired + "\n").expect("the staff");
+    let limits = desk.build.join("limits.toml");
+    fs::remove_file(&limits).expect("the shipped limits");
+    let off = "[[limit]]\nmember = \"dry-team-lead\"\nnever = \"anything\"\nreason = \"rests\"\n";
+    fs::write(limits, off).expect("the limits");
+
+    desk.judge(
+        "security-auditor",
+        &["approve", "--critical", "it says who may merge"],
+    );
+
+    let sent = desk.sent.0.lock().expect("the messages");
+    let to: Vec<_> = sent.iter().map(|told| told.address.as_str()).collect();
+    assert_eq!(to, ["local_manager"]);
 }
 
 /// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.

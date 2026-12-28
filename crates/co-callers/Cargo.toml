@@ -13,6 +13,11 @@ layer = 1
 [lib]
 test = false
 
+# Outside `src`, whose code names what makes an index: the daemon makes none by this program.
+[[bin]]
+name = "co-callers"
+path = "bin/main.rs"
+
 [dependencies]
 co-core.workspace = true
 co-facts.workspace = true
@@ -20,10 +25,12 @@ co-sys.workspace = true
 flate2.workspace = true
 heck.workspace = true
 jiff.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+syn.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true

@@ -271,7 +271,7 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of; or keep the head as asked, and the ways are never asked about.
+/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of, or of a change that touches none; or keep the head as asked, and the ways are never asked about.
 #[test]
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
@@ -284,11 +284,13 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     };
     let said = case.follow(&none(None), None)?;
     assert!(said.contains(&format!("no index at {head} yet")), "{said}");
-    let said = case.follow(&none(Some(Why::NoCode)), None)?;
-    assert!(
-        !said.contains("index") && !said.contains("call paths"),
-        "{said}"
-    );
+    for nothing in [Why::NoCode, Why::Untouched] {
+        let said = case.follow(&none(Some(nothing)), None)?;
+        assert!(
+            !said.contains("index") && !said.contains("call paths"),
+            "{said}"
+        );
+    }
     let broken = Why::Hindered("the code does not compile".to_owned());
     let said = case.follow(&none(Some(broken)), None)?;
     assert!(

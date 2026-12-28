@@ -50,6 +50,7 @@ use co_fixtures::{
         HEAD,
         commit_id,
         pull,
+        repositories,
         session,
         subject,
     },
@@ -542,6 +543,7 @@ pub(crate) fn github(
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     };
     github.merge_state.insert(pr.to_owned(), state);
@@ -825,7 +827,7 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     let opened = office.store.load("T-0002")?;
     assert_eq!(
         (opened.title.as_str(), opened.repos),
-        ("Pictures", vec![REPO.to_owned()])
+        ("Pictures", repositories(&[REPO]))
     );
     let row = |task: &str| -> Outcome<Vec<(String, String)>> {
         let plan = Plan::from(office.store.text(task, TaskFile::Plan)?.as_str());

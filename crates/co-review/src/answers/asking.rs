@@ -335,7 +335,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
                 Some(Answer::NoIndex {
-                    why: Some(Why::NoCode),
+                    why: Some(Why::NoCode | Why::Untouched),
                     ..
                 }) => None,
                 Some(Answer::NoIndex { head, why }) => {
@@ -856,7 +856,9 @@ impl Company<'_, Store> {
             };
         }
         let judge = judge_of(&live.required);
-        let points_judge = task.point_judge(pr, &live.required).unwrap_or(judge);
+        let points_judge = task
+            .point_judge(pr, &live.required, &self.gone()?)
+            .unwrap_or(judge);
         let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
         let is_author = author.is_none_or(|author| *author == reviewer.member);
         let judge_of_set = |set: &SetName| match *set == SetName::points() {

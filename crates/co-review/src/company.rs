@@ -91,6 +91,7 @@ use co_store::{
         TellsQuestions,
     },
     roster::{
+        Absent,
         DirectoryError,
         Member,
         Roster,
@@ -606,6 +607,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(left) => Err(left.refusal().into()),
             None => Ok(roster),
         }
+    }
+
+    /// Who of the staff runs no task and gets no notice, as the build's limits have it.
+    pub fn gone(&self) -> Result<Absent, CompanyError> {
+        Ok(self.staff()?.gone(&self.build.limits()?))
     }
 
     /// This session as `task` knows it: without its conversation where that joined the task as a member that has left
@@ -1208,6 +1214,13 @@ impl Company<'_> {
                 let why: Vec<&str> = gone.iter().map(Refusal::reason).collect();
                 return Err(Refusal::new(why.join("\n")).into());
             };
+            let points_of = |joined: &[Row]| -> Result<PointsTaken, AskFirst> {
+                let rows = || given.iter().map(|(_, row)| row).chain(joined);
+                Ok(match asked.before_code(Built::of(&task, rows()))? {
+                    Some(asks) => asks.of_take(&task, &plan, rows(), &wanted.points)?,
+                    None => PointsTaken::unasked(&wanted.points)?,
+                })
+            };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let before = rows().fold(board.now(member).in_work(), |sum, row| {
@@ -1246,13 +1259,7 @@ impl Company<'_> {
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
-                let built = Built::of(&task, rows().chain(&joined));
-                let points = match asked.before_code(built)? {
-                    Some(asks) => {
-                        asks.of_take(&task, &plan, rows().chain(&joined), &wanted.points)?
-                    }
-                    None => PointsTaken::unasked(&wanted.points)?,
-                };
+                let points = points_of(&joined)?;
                 let filled = Filled {
                     task: task_id,
                     named: given.iter().map(|(words, row)| (*words, row)).collect(),
@@ -1268,6 +1275,8 @@ impl Company<'_> {
                     points,
                 };
                 (said, answered) = filled.asks()?;
+            } else {
+                answered = points_of(&[])?.all()?;
             }
             let rows = given.iter().map(|(_, row)| row).chain(&joined);
             let owners: HashMap<String, String> = rows
@@ -1290,7 +1299,11 @@ impl Company<'_> {
                 member: id.clone(),
                 name: name.clone(),
                 row: row.id().to_owned(),
-                repos: row.repos_in(&now.repos),
+                repos: row
+                    .repos_in(&now.repos)
+                    .iter()
+                    .map(Repo::to_string)
+                    .collect(),
                 word: None,
                 said: TakeSaid {
                     alone: said.alone.take(),
@@ -1430,7 +1443,7 @@ impl Company<'_> {
         let build = self.build;
         let created = Created {
             title: title.to_owned(),
-            repos: names,
+            repos: names.iter().map(Repo::to_string).collect(),
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
@@ -1528,7 +1541,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)).into());
             }
             let repo = repo
-                .map(|repo| repo.parse::<Repo>().map(String::from))
+                .map(|repo| repo.parse::<Repo>())
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
@@ -1554,7 +1567,7 @@ impl Company<'_> {
                 role: role.to_owned(),
                 member: member.to_owned(),
                 name: name.to_owned(),
-                repo,
+                repo: repo.map(String::from),
                 reviews: bound,
             };
             self.append(write, task_id.as_str(), assigned.into(), None)
@@ -1659,7 +1672,7 @@ impl Company<'_> {
             let held: Vec<&str> = names
                 .iter()
                 .filter(|name| task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !held.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1673,7 +1686,7 @@ impl Company<'_> {
                 write,
                 task_id,
                 ReposAdded {
-                    repos: names.clone(),
+                    repos: names.iter().map(Repo::to_string).collect(),
                 }
                 .into(),
                 None,
@@ -1874,7 +1887,7 @@ impl Company<'_> {
             let missing: Vec<&str> = names
                 .iter()
                 .filter(|name| !task.repos.contains(name))
-                .map(String::as_str)
+                .map(Repo::as_str)
                 .collect();
             if !missing.is_empty() {
                 return Err(Refusal::new(format!(
@@ -1892,7 +1905,7 @@ impl Company<'_> {
             }
             let linked: Vec<String> = task
                 .unsettled_prs()
-                .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
+                .filter(|pr| names.contains(&pr.repo))
                 .map(PullRequestRef::to_string)
                 .collect();
             if !linked.is_empty() {
@@ -1902,7 +1915,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            self.append(write, task_id, ReposRemoved { repos: names.clone() }.into(), None)
+            self.append(write, task_id, ReposRemoved { repos: names.iter().map(Repo::to_string).collect() }.into(), None)
         })
     }
 
@@ -2015,10 +2028,10 @@ impl Company<'_> {
 
 /// `repos` lowercase, as the company keeps them (GitHub matches names without case); a name that is not `owner/name`,
 /// or one named twice, is refused.
-fn named_repos(repos: &[String]) -> Result<Vec<String>, Refusal> {
-    let mut names: Vec<String> = Vec::with_capacity(repos.len());
+fn named_repos(repos: &[String]) -> Result<Vec<Repo>, Refusal> {
+    let mut names: Vec<Repo> = Vec::with_capacity(repos.len());
     for repo in repos {
-        let name = String::from(repo.parse::<Repo>().map_err(Refusal::from)?);
+        let name: Repo = repo.parse().map_err(Refusal::from)?;
         if names.contains(&name) {
             return Err(Refusal::new(format!("{name} is named twice")));
         }

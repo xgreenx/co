@@ -910,7 +910,7 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
         let done = Command::new(company.checkout.join("bin/co-test"))
             .args(["gh-app", "gh"])
             .args(more)
-            .args(["--title", "Bread", "-R", repo])
+            .args(["--title", "Bread", "-R", repo.as_str()])
             .current_dir(clone.path())
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))

@@ -100,6 +100,9 @@ pub const GRACE: Duration = Duration::from_secs(10);
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The kind of [`Runs::github`].
 const GITHUB: &str = "github";
+/// The kind of [`Runs::job_log`], and how long one stays: a commit is asked about while its author works on it.
+const JOB_LOG: &str = "job-log";
+const JOB_LOG_KEPT: SignedDuration = SignedDuration::from_hours(24);
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
 /// How many ends say how long a command usually takes, and with how few nothing says it.
@@ -203,6 +206,16 @@ pub struct Seen {
     pub state: State,
     /// Whether its process, or what a dead one started, still holds a lock.
     alive: bool,
+}
+
+impl Seen {
+    /// Since when it is over; none while it takes a place or anything of it lives. One that died has no end, so it is over
+    /// since its start, or since it was added.
+    pub(crate) fn over_since(&self) -> Option<Timestamp> {
+        let entry = &self.entry;
+        let since = entry.ended.or(entry.started).unwrap_or(entry.added);
+        (!self.state.open() && !self.alive).then(|| since.into())
+    }
 }
 
 /// A run's place in the queue: its file, and the lock that keeps it.
@@ -347,18 +360,40 @@ impl Runs {
         Ok(laid.and_then(|laid| laid.lines().next()?.parse().ok()))
     }
 
-    /// Removes each such file that nothing was written to for [`KEPT`] before `now`: the process of its run died.
+    fn job_log_file(&self, job: u64) -> PathBuf {
+        self.folder.join(format!("{job}.{JOB_LOG}"))
+    }
+
+    /// The log kept of `job`, a job of GitHub, whose numbers no two repositories share; none where none is kept.
+    pub fn job_log(&self, job: u64) -> Result<Option<String>, RunsError> {
+        let file = self.job_log_file(job);
+        let kept = fs::read_to_string(&file).if_there();
+        kept.map_err(RunsError::io(&file))
+    }
+
+    /// Keeps `log`, that of the ended `job`, which never changes.
+    pub fn keep_job_log(&self, job: u64, log: &str) -> Result<(), RunsError> {
+        let file = self.job_log_file(job);
+        file.replace_with(log.as_bytes())
+            .map_err(RunsError::io(&file))
+    }
+
+    /// Removes each [`Runs::github`] that nothing was written to for [`KEPT`] before `now`, as the process of its run died,
+    /// and each log of a job kept for [`JOB_LOG_KEPT`].
     pub fn drop_unheard(&self, now: At) -> Result<(), RunsError> {
         let unread = |error| RunsError::io(&self.folder)(error);
         for file in fs::read_dir(&self.folder).map_err(unread)? {
             let path = file.map_err(unread)?.path();
-            if path.extension().is_none_or(|kind| kind != GITHUB) {
-                continue;
-            }
+            let stays = match path.extension().and_then(OsStr::to_str) {
+                Some(GITHUB) => KEPT,
+                Some(JOB_LOG) => JOB_LOG_KEPT,
+                _ => continue,
+            };
             let written = path.metadata().and_then(|file| file.modified());
             let written = written.if_there().map_err(RunsError::io(&path))?;
             let written = written.and_then(|at| Timestamp::try_from(at).ok());
-            if written.is_some_and(|at| Timestamp::from(now).duration_since(at) >= KEPT) {
+            if written.is_some_and(|at| Timestamp::from(now).duration_since(at) >= stays)
+            {
                 fs::remove_file(&path)
                     .if_there()
                     .map_err(RunsError::io(&path))?;
@@ -575,20 +610,12 @@ impl Runs {
     /// Removes the files of run `id` where it is over for long enough. False where it was added too lately for that, as
     /// each after it was.
     fn forget(&self, id: u64, now: At) -> Result<bool, RunsError> {
-        let Seen {
-            entry,
-            state,
-            alive,
-        } = self.one(id)?;
-        let young =
-            |at: At| Timestamp::from(now).duration_since(Timestamp::from(at)) < KEPT;
-        if young(entry.added) {
+        let seen = self.one(id)?;
+        let young = |at: Timestamp| Timestamp::from(now).duration_since(at) < KEPT;
+        if young(seen.entry.added.into()) {
             return Ok(false);
         }
-        if state.open()
-            || alive
-            || young(entry.ended.or(entry.started).unwrap_or(entry.added))
-        {
+        if seen.over_since().is_none_or(young) {
             return Ok(true);
         }
         self.drop_programs(id)?;

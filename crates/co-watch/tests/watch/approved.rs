@@ -1,7 +1,10 @@
 //! The approved PRs still open: which one is told, when and to whom, what its line says it waits for, and what keeps a
 //! line back.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    settings::off,
+};
 use std::sync::Arc;
 
 use co_core::{
@@ -40,6 +43,7 @@ use co_github::{
     Login,
     MergeState,
     MergeStatus,
+    ReviewDecision,
 };
 use co_messages::{
     members::KeptStaff,
@@ -100,6 +104,7 @@ fn state(status: MergeStatus) -> MergeState {
         into_default: true,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
         methods: ALL_METHODS,
     }
 }
@@ -220,6 +225,17 @@ impl Merges {
             .expect("what it waits for");
         waits.to_owned()
     }
+}
+
+/// Break: count only who left as gone, and the line goes to a lead who is switched off.
+#[test]
+fn an_approved_pr_whose_lead_is_off_is_told_to_the_managers() {
+    let merges = Merges::approved();
+    let mut duty = merges.duty();
+    duty.settings = settings(off("dry-team-lead"));
+    let told = merges.told_by(&mut duty, DUE);
+    let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [MANAGER]);
 }
 
 /// Break: count the day from the first approve's pass, or tell at each pass; drop the week, and it is told once.
@@ -352,6 +368,49 @@ fn a_conflict_is_named_beside_a_silent_seat() {
     );
 }
 
+/// Break: know a conflict alone, and its lead reads that it waits for a merge line, which is refused.
+#[test]
+fn what_keeps_an_approved_pr_from_merging_is_named() {
+    let stacked = MergeState {
+        stacked_on: Some(OWNERS.parse().expect("a PR link")),
+        into_default: false,
+        ..state(MergeStatus::Clean)
+    };
+    let other_base = MergeState {
+        into_default: false,
+        ..state(MergeStatus::Clean)
+    };
+    let vetoed = MergeState {
+        decision: Some(ReviewDecision::ChangesRequested),
+        ..state(MergeStatus::Blocked)
+    };
+    let plainly = MergeState {
+        vetoers: vec!["bo".to_owned()],
+        ..state(MergeStatus::Clean)
+    };
+    for (merge, waits) in [
+        (stacked, format!("the merge of {OWNERS}, its base")),
+        (
+            other_base,
+            "its base to be the repo's default branch".to_owned(),
+        ),
+        (
+            state(MergeStatus::Behind),
+            "a merge of main, which it is behind".to_owned(),
+        ),
+        (vetoed, "the changes a review on GitHub asks for".to_owned()),
+        (
+            plainly,
+            "the changes a review on GitHub asks for".to_owned(),
+        ),
+        (state(MergeStatus::Unstable), "its merge line".to_owned()),
+    ] {
+        let mut merges = Merges::approved();
+        merges.github().merge_state.insert(URL.into(), merge);
+        assert_eq!(merges.waits(), waits);
+    }
+}
+
 /// Break: leave the holds out, and a held PR is told as waiting for its merge; or name them alone, and its conflict is
 /// news on the day of the lift.
 #[test]
@@ -393,6 +452,14 @@ fn a_pr_from_outside_waits_for_its_author() {
     let mut merges = Merges::approved();
     merges.head().author = "bo".into();
     assert_eq!(merges.waits(), "bo, its author, to merge it");
+}
+
+/// Break: take whoever is neither the App nor the owner for a person outside.
+#[test]
+fn a_bot_s_pr_is_ours_to_merge() {
+    let mut merges = Merges::approved();
+    merges.head().author = "dependabot[bot]".into();
+    assert_eq!(merges.waits(), "its merge line");
 }
 
 /// Break: look at the last verdict alone.

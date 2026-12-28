@@ -421,6 +421,7 @@ impl CliCommand for StartCommand {
             mac: None,
             server: None,
             public: false,
+            all: None,
             command,
         };
         let added = add.run(&Queue::of(&ctx.company)?)?;
@@ -435,7 +436,7 @@ impl CliCommand for StartCommand {
             Added::Answered(answer) if stand_in && !answer.passed() => {
                 (added.to_string(), ExitCode::FAILURE)
             }
-            Added::Queued(_) | Added::Answered(_) => {
+            Added::Queued(_) | Added::Answered(_) | Added::Nothing(_) => {
                 (added.to_string(), ExitCode::SUCCESS)
             }
         };

@@ -23,6 +23,7 @@ impl Starting<'_> {
             staff: StoreStaffed::of(
                 &daemon.home,
                 Arc::clone(staff),
+                daemon.settings.clone(),
                 Arc::clone(daemon.store.reading()),
             ),
             room: Arc::clone(room),

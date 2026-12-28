@@ -23,7 +23,6 @@ use co_github::{
     Known,
     MergeState,
     MergeStatus,
-    ReviewDecision,
     github::GitHub,
 };
 use co_messages::{
@@ -106,7 +105,7 @@ impl Orphan {
             for (pr, author) in task.unsettled_pr_links() {
                 let author = task.member_id(author);
                 // A person outside the company wrote it, and its member only follows it.
-                if !gone.contains(author) || task.outside.contains_key(pr) {
+                if !gone.has(author) || task.outside.contains_key(pr) {
                     continue;
                 }
                 let owner = index.task_of(&pr.into()).ok().flatten();
@@ -152,7 +151,7 @@ impl Orphan {
                 false => "its self-review is missing",
             });
         }
-        if state.decision == Some(ReviewDecision::ChangesRequested) {
+        if state.asks_changes() {
             asks.push("GitHub shows changes requested");
         }
         match state.status {

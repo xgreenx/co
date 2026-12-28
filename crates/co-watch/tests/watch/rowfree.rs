@@ -27,6 +27,7 @@ use co_core::{
     Left,
     Paused,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -366,6 +367,7 @@ impl Case {
             public: false,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();
@@ -554,6 +556,47 @@ fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
         ]
     );
     assert_eq!(case.told_at(NEXT), [], "a later pass");
+}
+
+/// Break: look for the clone's own branch name at origin alone, and work pushed under another name is told as nowhere.
+#[test]
+fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/menu"],
+    );
+    git(&clone, &["branch", "-m", "work"]);
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    let pushed = PushRef {
+        repo: "acme/company".parse().unwrap(),
+        branch: "menu".to_owned(),
+    };
+    assert_eq!(left.branch, Some(pushed));
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+}
+
+/// Break: name the branch that a clone follows whatever it is, and a branch begun at the trunk is told as pushed to it.
+#[test]
+fn a_row_that_is_free_again_names_no_trunk_as_its_work() {
+    let case = Case::new();
+    let clone = case.clone();
+    git(&clone, &["branch", "-m", "work"]);
+    git(&clone, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
+    assert_eq!(left.branch, None);
 }
 
 /// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
@@ -927,6 +970,53 @@ fn a_hold_of_all_work_counts_for_no_row() {
         case.told_at("2026-12-17T16:00:00Z"),
         [(PEER.to_owned(), asks(AT))]
     );
+}
+
+/// Breaks: keep the review of a request from outside with a taker who does nothing while a stop that lets it go on stands,
+/// or take the time of one that ended off its days; or free the review of one of ours meanwhile.
+#[test]
+fn a_stop_that_excepts_a_row_leaves_no_review_of_a_request_from_outside_with_its_taker() {
+    let url = pull("https://github.com/acme/company/pull/12");
+    let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+    let review = |from_outside: bool, lifted: bool| {
+        let case = Case::new();
+        let plan = format!(
+            "| task | owner | files | after | state |\n|---|---|---|---|---|\n\
+             | Menu: {url} | dry-peer (took; was free (developer)) | none, a review | | open |\n"
+        );
+        fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+        if from_outside {
+            case.log(PrOutside {
+                url: url.clone(),
+                author: "grace".to_owned(),
+            });
+        }
+        let held = Change::Held {
+            at: at("2026-12-17T11:00:00Z"),
+            entry: "entry-1".to_owned(),
+            words: "All but one stop.".to_owned(),
+            except: [format!("{TASK}/Docs")].into(),
+        };
+        case.desk.roster(held, "held");
+        if lifted {
+            let lifted = Change::Lifted {
+                at: at("2026-12-17T13:00:00Z"),
+                entry: "entry-2".to_owned(),
+                words: "Go on.".to_owned(),
+                stops: None,
+            };
+            case.desk.roster(lifted, "lifted");
+        }
+        case.told()
+    };
+    for lifted in [false, true] {
+        assert_eq!(review(false, lifted), [], "ours, lifted: {lifted}");
+        assert_eq!(
+            review(true, lifted),
+            [(PEER.to_owned(), asks(AT))],
+            "from outside, lifted: {lifted}"
+        );
+    }
 }
 
 /// Breaks: take off the last of two holds alone; or take one off for a row that it leaves out.

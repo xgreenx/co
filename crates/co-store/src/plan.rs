@@ -31,6 +31,7 @@ use co_core::{
     Cell as _,
     PassedOver,
     PullRequestRef,
+    Repo,
     StaffLimits,
     Work,
     pattern,
@@ -325,18 +326,16 @@ impl Row {
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
     /// a folder of a path; a link names none.
-    pub fn names_repo(&self, repo: &str) -> bool {
-        let repo = repo.to_lowercase();
-        let name = repo.rsplit('/').next().unwrap_or(&repo);
+    pub fn names_repo(&self, repo: &Repo) -> bool {
         let files = LINK.replace_all(&self.files, "").to_lowercase();
-        [&repo, name]
+        [repo.as_str(), repo.name()]
             .iter()
             .any(|name| whole(&files, name, path_char).is_some())
     }
 
     /// The repositories of a task's `repos` this row works in: the one repo of a single-repo task, else those its
     /// files cell names, or all of them where it names none.
-    pub fn repos_in(&self, repos: &[String]) -> Vec<String> {
+    pub fn repos_in(&self, repos: &[Repo]) -> Vec<Repo> {
         match self.names_none_of(repos) {
             true => repos.to_vec(),
             false => repos
@@ -353,14 +352,14 @@ impl Row {
         &self,
         limits: &StaffLimits,
         name: &str,
-        repos: &[String],
+        repos: &[Repo],
     ) -> Option<PassedOver> {
         let seat = || limits.over(name, Work::Seat(&self.review_of()?.repo));
         limits.over(name, Work::Row(repos)).or_else(seat)
     }
 
     /// Whether its files cell names none of `repos`.
-    pub fn names_none_of(&self, repos: &[String]) -> bool {
+    pub fn names_none_of(&self, repos: &[Repo]) -> bool {
         !repos.iter().any(|repo| self.names_repo(repo))
     }
 
@@ -407,16 +406,16 @@ impl Row {
 
     /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
     /// of its task, where none does, and nothing where that leaves it open.
-    pub fn paths_in(&self, repos: &[String]) -> Vec<(Option<String>, String)> {
+    pub fn paths_in(&self, repos: &[Repo]) -> Vec<(Option<String>, String)> {
         let name = |repo: &str| repo.rsplit('/').next().unwrap_or(repo).to_lowercase();
         let known = |said: &str| {
-            let mut repos = repos.iter();
-            repos.any(|repo| {
-                repo.eq_ignore_ascii_case(said) || name(repo) == said.to_lowercase()
-            })
+            let said = said.to_lowercase();
+            repos
+                .iter()
+                .any(|repo| repo.as_str() == said || repo.name() == said)
         };
         let mut within = match repos {
-            [only] => Some(name(only)),
+            [only] => Some(only.name().to_owned()),
             _ => None,
         };
         let files = LINK.replace_all(&self.files, "");
@@ -491,7 +490,8 @@ impl Row {
         CLOSED.contains(&self.standing().as_str())
     }
 
-    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
+    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: nothing of the row is
+    /// left to do ([`Row::unfinished`]).
     pub fn half_closed(&self) -> bool {
         CLOSED.iter().any(|closed| self.opens_with(closed))
     }

@@ -50,7 +50,7 @@ use co_store::{
     called::called,
     index::Index,
     raised::TaskQuestions,
-    roster::Roster,
+    roster::Absent,
     settings::Settings,
     task::Task,
 };
@@ -275,7 +275,7 @@ struct Open {
 impl Open {
     /// The open requests of `index`, each once, by the task it belongs to.
     fn all(
-        (index, roster): (&Index, &Roster),
+        (index, gone): (&Index, &Absent),
         questions: &TaskQuestions,
         routing: &Routing,
         looked: &Looked,
@@ -298,7 +298,7 @@ impl Open {
                 open.push(Open {
                     pr: pr.clone(),
                     lead: task
-                        .standing_lead(roster)
+                        .lead(gone)
                         .filter(|lead| *lead != author)
                         .unwrap_or(MANAGER)
                         .to_owned(),
@@ -382,7 +382,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         let set = self.settings.now();
         let open = self.staff.read(|index, roster| {
             Open::all(
-                (index, roster),
+                (index, &roster.gone(&set.limits)),
                 &questions,
                 &set.config.routing,
                 &self.looked,

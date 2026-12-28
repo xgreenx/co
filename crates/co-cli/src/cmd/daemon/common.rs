@@ -96,6 +96,7 @@ use co_watch::{
     lastmerge::RipeLooks,
     mergelooks::MergeLooks,
     offers::OfferNews,
+    onduty::OnDuty,
     placeline::PlaceLine,
     program::{
         Built,
@@ -306,7 +307,10 @@ impl<'d> Common<'d> {
         let calls = CallNews::of(Arc::clone(&room));
         let drafts = DraftBox::open(
             daemon.home.state_dir(&daemon.id).join(DraftBox::FILE),
-            Arc::clone(&staff),
+            OnDuty {
+                staff: Arc::clone(&staff),
+                settings: daemon.settings.clone(),
+            },
             board.clone(),
             calls.clone(),
             Arc::new(daemon.settings.clone()),

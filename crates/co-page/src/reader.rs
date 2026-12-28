@@ -161,10 +161,7 @@ pub(crate) trait Links {
 
 impl Links for Task {
     fn repos(&self) -> Vec<Repo> {
-        self.repos
-            .iter()
-            .filter_map(|repo| repo.parse().ok())
-            .collect()
+        self.repos.clone()
     }
 
     fn merges(&self) -> Vec<(PullRequestRef, At)> {

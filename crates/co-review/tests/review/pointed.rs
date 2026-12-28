@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     PlanSplit,
     PointAnswered,
     PrLinked,
@@ -41,6 +42,7 @@ use crate::{
         ONE,
         Place,
     },
+    bonded::SET,
     fixture::Outcome,
     merge,
 };
@@ -240,6 +242,24 @@ fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     Ok(())
 }
 
+/// Break: count the points among the questions that a change is asked at one time, and neither the request nor its approve
+/// waits for them.
+#[test]
+fn no_limit_puts_a_point_off() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    let why = case.held_back()?;
+    let refused = case.approve("team-lead", &[])?;
+    for asked in ["Who calls it?", "P-0001.1", "P-0002.1"] {
+        assert!(why.contains(asked), "{asked}: {why}");
+    }
+    assert!(refused.starts_with("approve refused"), "{refused}");
+    assert!(refused.contains("P-0001.1"), "{refused}");
+    Ok(())
+}
+
 /// Breaks: take `cannot` for a point; take a change without what or why; leave a point to a row that is not open or does
 /// not name its feature; or keep the answer as words alone.
 #[test]
@@ -322,6 +342,43 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
     case.desk.write_as("team-lead", split)?;
     let lead = case
         .approve("team-lead", &HELD)
+        .expect_err("the lead wrote the row");
+    assert!(
+        lead.to_string()
+            .contains("the architect judges the author's answers about points"),
+        "{lead}"
+    );
+    assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Break: take the first lead for the one who runs the task though it is switched off, and the lead who wrote the row in its
+/// place judges the answers about it.
+#[test]
+fn an_architect_judges_where_the_lead_in_the_place_of_one_who_is_off_wrote_the_row()
+-> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.link("developer", Some(&AS_ASKED))?;
+    case.desk
+        .hire_as("team-lead", "dry-team-lead", "team-lead", "claude")?;
+    let off = "[[limit]]\nmember = \"dry-team-lead\"\nnever = \"anything\"\nreason = \"rests\"\n";
+    case.set("limits.toml", off)?;
+    let deputy = Assigned {
+        role: "team-lead".to_owned(),
+        member: "local_deputy".to_owned(),
+        name: "dry-deputy".to_owned(),
+        repo: None,
+        reviews: String::new(),
+    };
+    case.desk.write_as("manager", deputy)?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("deputy", split)?;
+    let lead = case
+        .approve("deputy", &HELD)
         .expect_err("the lead wrote the row");
     assert!(
         lead.to_string()
@@ -491,6 +548,33 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
             .said
             .contains("The owner answered: “Yes, but name the largest”"),
         "{agreed:?}"
+    );
+    Ok(())
+}
+
+/// Break: count the points among the questions that a change is asked at one time, and its merge passes over them.
+#[test]
+fn a_merge_waits_for_a_point_whatever_the_limit() -> Outcome {
+    let mut case = Case::of_points()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let caller = Entry {
+        set: "public",
+        question: "caller",
+        shown: Some("src/net.rs:1"),
+        ..FIRST
+    };
+    let left = case.link("developer", Some(&[caller]))?;
+    assert!(!left.contains("Who calls it?"), "{left}");
+    let stops = case.stops()?;
+    assert!(
+        stops
+            .iter()
+            .any(|stop| stop.why.contains("wait for the author's answers")),
+        "{stops:?}"
     );
     Ok(())
 }

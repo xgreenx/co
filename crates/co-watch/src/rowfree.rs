@@ -52,9 +52,9 @@ use co_store::{
         TellsQuestions as _,
     },
     roster::{
+        Absent,
         EndedHold,
         Hold,
-        Roster,
     },
     store::ReadStore,
     task::{
@@ -255,7 +255,7 @@ impl<'l> Taken<'l> {
         for ended in look
             .ended_holds
             .iter()
-            .filter(|ended| ended.holds(&task.id, row.id()))
+            .filter(|ended| ended.stops(task, row))
         {
             still.add(ended.began.into(), ended.ended.into());
         }
@@ -285,9 +285,7 @@ impl<'l> Taken<'l> {
                 .unsettled_pr_links()
                 .any(|(pr, by)| task.names_no_row(pr) && Some(by) == *session);
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        look.hold
-            .as_ref()
-            .is_some_and(|hold| hold.holds(&task.id, row.id()))
+        look.hold.as_ref().is_some_and(|hold| hold.stops(task, row))
             || request
             || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()
@@ -363,11 +361,7 @@ impl<'l> Taken<'l> {
                 .end
                 .as_ref()
                 .map_or("not ended".to_owned(), ToString::to_string);
-            done.push(format!(
-                "run {} of `{}`: {end}",
-                run.id,
-                run.what.command.join(" ")
-            ));
+            done.push(format!("run {} of `{}`: {end}", run.id, run.what.said()));
         }
         if let Some(step) = self
             .step()
@@ -585,7 +579,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         &self,
         look: &Look,
         open: &[Arc<Task>],
-        roster: &Roster,
+        gone: &Absent,
         told: &mut RowfreeTold,
     ) -> Vec<Tell> {
         let mut before = mem::take(&mut told.stuck);
@@ -604,7 +598,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
                     .filter(|row| row.unfinished());
                 let taken = taken.filter_map(|row| Taken::of(look, task, row));
                 for taken in taken.filter(|taken| taken.by == member.name) {
-                    let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+                    let lead = task.lead(gone).unwrap_or(MANAGER);
                     let row = format!("{} `{}`", task.id, taken.row.id());
                     rows.entry(lead).or_default().push(row);
                 }
@@ -661,7 +655,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         &self,
         task: &Task,
         left: &Left,
-        roster: &Roster,
+        gone: &Absent,
         staff: &[StaffRow],
     ) -> Vec<Tell> {
         let Left {
@@ -672,7 +666,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             true => "Nothing is known of the work.".to_owned(),
             false => format!("What is known of the work: {done}."),
         };
-        let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+        let lead = task.lead(gone).unwrap_or(MANAGER);
         let text =
             format!("{id} row `{row}` is free again: {name} took it and {why}. {known}");
         let mut tells = vec![Tell::notice(lead, text, Wake::Ride)];
@@ -779,14 +773,14 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
                 *task = Arc::new(self.store.load(&task.id)?);
             }
         }
-        let roster = self.store.roster()?;
+        let gone = self.store.roster()?.gone(&self.sends.settings.now().limits);
         for task in after.iter().filter(|task| task.open()) {
             let from = heard.get(&task.id).copied().unwrap_or_default();
             for left in task.given_back().skip(from) {
-                tells.extend(self.tells(task, left, &roster, &look.staff));
+                tells.extend(self.tells(task, left, &gone, &look.staff));
             }
         }
-        tells.extend(self.stuck(&look, &open, &roster, told));
+        tells.extend(self.stuck(&look, &open, &gone, told));
         told.heard = Some(counts(&after));
         told.looked = Some(now);
         told.still = look.members;

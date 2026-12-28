@@ -50,7 +50,7 @@ pub(crate) struct Place {
     head: String,
     /// Its branch; none where it stands on a commit alone.
     branch: Option<String>,
-    /// That branch where origin has it at the same commit.
+    /// The branch of origin that holds the same commit.
     pub(crate) pushed: Option<PushRef>,
 }
 
@@ -156,14 +156,14 @@ impl<'r> Clones<'r> {
     }
 
     /// Those of `repos`, or every one where `repos` names none.
-    pub(crate) fn worked(&self, repos: &[String]) -> Result<Vec<Worked>, Refusal> {
+    pub(crate) fn worked(&self, repos: &[Repo]) -> Result<Vec<Worked>, Refusal> {
         let mut found = Vec::new();
         for path in self.paths()?.clones {
             let origin = self.git(&path, &["remote", "get-url", "origin"])?;
             let Some(repo) = origin.and_then(|url| Repo::of_remote(&url)) else {
                 continue;
             };
-            if repos.is_empty() || repos.iter().any(|named| named == repo.as_str()) {
+            if repos.is_empty() || repos.contains(&repo) {
                 found.push(self.read(path, repo)?);
             }
         }
@@ -214,22 +214,11 @@ impl<'r> Clones<'r> {
     pub(crate) fn place(&self, clone: &Worked) -> Result<Place, Refusal> {
         let path = &clone.path;
         let branch = self.git(path, &["symbolic-ref", "--short", "-q", "HEAD"])?;
-        let pushed = match &branch {
-            Some(branch) => {
-                let there = format!("refs/remotes/origin/{branch}");
-                let there = self.git(path, &["rev-parse", "-q", "--verify", &there])?;
-                there.is_some() && there == self.git(path, &["rev-parse", "HEAD"])?
-            }
-            None => false,
-        };
         Ok(Place {
             path: path.clone(),
             changed: clone.changed,
             head: self.told(path, &["rev-parse", "--short", "HEAD"])?,
-            pushed: branch.clone().filter(|_| pushed).map(|branch| PushRef {
-                repo: clone.repo.clone(),
-                branch,
-            }),
+            pushed: PushRef::pushed(clone.repo.clone(), |args| self.git(path, args))?,
             branch,
         })
     }

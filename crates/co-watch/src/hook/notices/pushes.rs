@@ -25,7 +25,10 @@ use co_ledger::{
     ConsentError,
 };
 use co_messages::messages::record::Wake;
-use co_store::task::Task;
+use co_store::{
+    roster::Absent,
+    task::Task,
+};
 use jiff::SignedDuration;
 use std::{
     collections::BTreeSet,
@@ -207,7 +210,7 @@ impl<G: GitHub> Teller<G> {
     fn behind<'p>(
         &mut self,
         pushed: &Pushed<'p>,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
         text: &str,
     ) -> Result<BTreeSet<&'p str>, Untold> {
         let mut reviewers = BTreeSet::new();
