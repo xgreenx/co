@@ -635,7 +635,12 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
 impl Case {
     /// Two developers are standing members, who take rows and review each other.
     fn hires_developers(&self) -> Result<(), Box<dyn Error>> {
-        let hired = |key: &str| -> Result<String, Box<dyn Error>> {
+        self.hires(&["developer", "peer"])
+    }
+
+    /// The developers `keys` are standing members, each under the session `local_<key>` and the name `dry-<key>`.
+    fn hires(&self, keys: &[&str]) -> Result<(), Box<dyn Error>> {
+        let hired = |key: &&str| -> Result<String, Box<dyn Error>> {
             let hired = Change::Hired {
                 at: "2026-12-17T10:00:00+00:00".parse()?,
                 session: format!("local_{key}"),
@@ -645,10 +650,10 @@ impl Case {
             };
             Ok(hired.line()?)
         };
-        let hired = [hired("developer")?, hired("peer")?];
+        let hired = keys.iter().map(hired).collect::<Result<Vec<_>, _>>()?;
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.to_vec()))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired))?;
         Ok(())
     }
 }
@@ -2599,14 +2604,17 @@ fn a_join_from_another_member_s_clone_asks_for_its_row() {
 fn a_join_from_the_clone_of_a_member_without_a_row_asks_for_one() {
     for (key, folder, asks, rows) in [
         ("team-lead", "dry-developer", true, &[][..]),
-        ("team-lead", "dry-peer", true, &[]),
+        ("team-lead", "dry-baker", true, &[]),
         ("team-lead", "tries", false, &["Bread"]),
-        ("peer", "dry-peer", false, &[]),
+        ("baker", "dry-baker", false, &[]),
     ] {
         let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
         let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
         joining.plans();
-        joining.case.hires_developers().expect("the staff");
+        joining
+            .case
+            .hires(&["developer", "baker"])
+            .expect("the staff");
         let plan = joining.case.folder.root().join(&joining.case.task);
         let plan = plan.join("plan.md");
         let text = fs::read_to_string(&plan).expect("the plan");
