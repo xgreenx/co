@@ -19,6 +19,7 @@ use crate::{
         Guard,
     },
     index::MAKER,
+    ran::Record,
     script::holds_code,
     tests::Tests,
 };
