@@ -62,7 +62,10 @@ pub use fence::{
     STOP,
 };
 pub use fenced::FencedError;
-pub use index::Index;
+pub use index::{
+    Index,
+    MAKER,
+};
 pub use names::NameKind;
 pub use opened::{
     Lent,

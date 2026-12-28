@@ -87,6 +87,9 @@ const MOST_KEPT: SignedDuration = SignedDuration::from_hours(2);
 /// How long before the end of a place its author hears that it runs out.
 const WARNED: SignedDuration = SignedDuration::from_mins(5);
 
+/// How often a build that a draft in line waits for is looked for: nothing announces its end.
+const BUILDS: SignedDuration = SignedDuration::from_mins(1);
+
 /// How long after a push a team lead's word waits for the author to ask again.
 const WORD: SignedDuration = SignedDuration::from_hours(24);
 
@@ -191,6 +194,21 @@ pub struct Finished {
     /// By whose word it goes in by itself; none where others may go with it.
     #[serde(default)]
     pub apart: Option<Apart>,
+    /// Whether its author asked to have its draft ready, which is then marked so for them once it has a place.
+    #[serde(default)]
+    pub asked: bool,
+    /// Whether its last commit waits for the build that the lints read: it wants no place until then.
+    #[serde(default)]
+    pub unbuilt: bool,
+}
+
+/// What a look at the free places brings.
+#[derive(Debug, Default)]
+pub(crate) struct Called {
+    /// What the authors and the team leads hear.
+    pub(crate) tells: Vec<Tell>,
+    /// The drafts that have a place and whose authors asked to have them ready.
+    pub(crate) ready: Vec<Finished>,
 }
 
 /// How long a finished change waited until its author heard of a place, or another request took it in.
@@ -278,6 +296,8 @@ impl Finished {
             took: change.joined(),
             together: None,
             apart: None,
+            asked: false,
+            unbuilt: false,
         }
     }
 
@@ -351,9 +371,7 @@ impl Finished {
                 continue;
             }
             let mut one = line.remove(at);
-            one.told = None;
-            one.works = Some(now.into());
-            one.ran_out = true;
+            one.asks_again(now.into());
             let ahead = line
                 .iter()
                 .take(at)
@@ -386,8 +404,19 @@ impl Finished {
         warned.collect()
     }
 
+    /// It keeps its place in line, and waits from `now` on for its author to ask again.
+    fn asks_again(&mut self, now: At) {
+        self.told = None;
+        self.works = Some(now);
+        self.ran_out = true;
+        self.asked = false;
+        self.unbuilt = false;
+    }
+
     /// A push at `now` made it work again, but for one whose author has a place.
     fn pushed(&mut self, now: At) {
+        self.asked = false;
+        self.unbuilt = false;
         self.works = self.told.is_none().then_some(now);
         self.moves(now);
     }
@@ -528,8 +557,27 @@ impl Finished {
         }
     }
 
+    /// What its author hears once its draft was marked ready for them.
+    pub(crate) fn is_ready(&self) -> Tell {
+        let (what, _) = self.goes_in_by();
+        let text = format!(
+            "**{what} is ready for its reviewers:** its last commit is built and a place was free, so `co` marked it. You \
+             have nothing to do."
+        );
+        Tell::notice(self.member.clone(), text, Wake::Ride)
+    }
+
+    /// What its author hears once something besides a place keeps its request a draft: `why`.
+    pub(crate) fn is_held(&self, why: &str) -> Tell {
+        let (what, how) = self.goes_in_by();
+        let text = format!(
+            "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
+        );
+        Tell::ask(self.member.clone(), text, Wake::Now)
+    }
+
     /// What its author hears once one of the `most` places of its repository is free.
-    fn call(&self, most: usize) -> Tell {
+    pub(crate) fn call(&self, most: usize) -> Tell {
         let (what, how) = self.goes_in_by();
         let text = format!(
             "**One of the {most} places of {} is free for {what}:** {how} within {} minutes. A push to its draft, a join or a \
@@ -585,7 +633,7 @@ impl Places<'_> {
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
                 && (!one.follows() || is_own(one))
-                && (one.works.is_none() || is_own(one))
+                && (one.works.is_none() && !one.unbuilt || is_own(one))
                 && !one.missed(self.now)
         });
         let line: Vec<&Finished> = line.collect();
@@ -714,12 +762,14 @@ impl PlaceLine {
                 finished.together = stands.together;
                 finished.apart = stands.apart;
                 finished.ran_out = stands.ran_out;
+                finished.asked |= stands.asked && stands.tip == finished.tip;
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
             let before = line.iter().enumerate().filter(|(place, one)| {
                 one.repo == finished.repo
                     && one.works.is_none()
+                    && !one.unbuilt
                     && !one.follows()
                     && (*place < at || one.told.is_some())
             });
@@ -729,7 +779,8 @@ impl PlaceLine {
         });
         let waiting = self.waiting();
         let mends = |one: &Finished| one.mends.is_some() && !one.room;
-        if waiting.len() > 1 || waiting.iter().any(mends) {
+        let unbuilt = |one: &Finished| one.unbuilt;
+        if waiting.len() > 1 || waiting.iter().any(|one| mends(one) || unbuilt(one)) {
             self.bell.ring();
         }
         before
@@ -817,6 +868,7 @@ impl PlaceLine {
                     one.own = change.own;
                     one.told = told;
                     one.works = None;
+                    one.unbuilt = false;
                 }
                 None => line.push(Finished { told, ..change }),
             }
@@ -929,6 +981,38 @@ impl PlaceLine {
         Finished::waiting(line.state()).cloned().collect()
     }
 
+    /// Those of `repo` that wait for their build.
+    pub(crate) fn unbuilt(&self, repo: &Repo) -> Vec<Finished> {
+        let line = self.line.lock().whole();
+        let unbuilt = line
+            .state()
+            .iter()
+            .filter(|one| one.repo == *repo && one.unbuilt);
+        unbuilt.cloned().collect()
+    }
+
+    /// The last commit of `change` is built, so it waits for a place alone.
+    pub(crate) fn built(&self, change: &Finished) {
+        self.of_same_head(change, |one| one.unbuilt = false);
+    }
+
+    /// Something besides a place keeps `change` a draft from `now` on: whoever is next in line gets its place.
+    pub(crate) fn holds_back(&self, change: &Finished, now: Timestamp) {
+        self.of_same_head(change, |one| one.asks_again(now.into()));
+        self.bell.ring();
+    }
+
+    /// Does `what` to the one in line that is `change`; nothing where a push came meanwhile.
+    fn of_same_head(&self, change: &Finished, what: impl FnOnce(&mut Finished)) {
+        self.change(|line| {
+            let same =
+                |one: &&mut Finished| one.repo == change.repo && one.tip == change.tip;
+            if let Some(one) = line.iter_mut().find(same) {
+                what(one);
+            }
+        });
+    }
+
     /// The repositories that somebody waits in.
     pub(crate) fn repositories(&self) -> BTreeSet<Repo> {
         let line = self.line.lock().whole();
@@ -983,19 +1067,21 @@ impl PlaceLine {
     pub(crate) fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let line = self.line.lock().whole();
         let ends = line.state().iter().filter_map(Finished::place_ends);
+        let unbuilt = line.state().iter().any(|one| one.unbuilt);
         ends.flat_map(|ends| [ends - WARNED, ends])
             .filter(|at| *at > now)
+            .chain(unbuilt.then(|| now + BUILDS))
             .min()
     }
 
-    /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
-    /// requests of the repository and `plans` tells of the rows of the changes.
+    /// Who hears that one of the `places` is free, or with whom theirs goes into one request, and which drafts are to be
+    /// marked ready, where `open` are all the requests of the repository and `plans` tells of the rows of the changes.
     pub(crate) fn call(
         &self,
         places: &Places<'_>,
         open: &[OpenPull],
         plans: &impl Plans,
-    ) -> Vec<Tell> {
+    ) -> Called {
         self.change(|line| {
             for one in line.iter_mut().filter(|one| one.repo == *places.repo) {
                 let draft = open.iter().find(|pull| {
@@ -1010,12 +1096,16 @@ impl PlaceLine {
                 one.repo != *places.repo
                     || one.is_left_out(open) && !one.is_over(places.now)
             });
+            let mut ready = Vec::new();
             let mut tells = Finished::passed(line, places.repo);
             tells.extend(Finished::warn(line, places.repo, places.now));
             let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line.get(at).filter(|one| {
-                    one.repo == *places.repo && one.waits() && !one.follows()
+                    one.repo == *places.repo
+                        && one.waits()
+                        && !one.unbuilt
+                        && !one.follows()
                 }) else {
                     continue;
                 };
@@ -1025,7 +1115,10 @@ impl PlaceLine {
                 };
                 if taken.leave_one(places.most) {
                     one.gets_place(places.now.into());
-                    tells.push(one.call(places.most));
+                    match one.asked && one.own.is_some() {
+                        true => ready.push(one.clone()),
+                        false => tells.push(one.call(places.most)),
+                    }
                 } else if !one.room
                     && let Some(asks) = one.asks_room(places.most)
                 {
@@ -1036,7 +1129,7 @@ impl PlaceLine {
             // Whoever has a place needs no other to go with.
             let into = (places.repo, places.most_points);
             tells.extend(Finished::group(line, into, parted, plans));
-            tells
+            Called { tells, ready }
         })
     }
 

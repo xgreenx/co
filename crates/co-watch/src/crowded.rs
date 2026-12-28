@@ -120,6 +120,10 @@ use help::{
     Shared,
 };
 
+/// What the author of a draft in line reads: one ask is enough.
+const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
+                         else is missing: do not send the command again";
+
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(10 * 60);
 /// How long a list of open requests stands where no event told of a change: one may have been lost.
@@ -239,6 +243,40 @@ pub struct CrowdAsk {
     /// Whether a draft is to be opened, which takes no place.
     #[serde(default)]
     pub draft: bool,
+    /// Whether the lints wait for the build of its last commit: it is ready only after that.
+    #[serde(default)]
+    pub unbuilt: bool,
+}
+
+impl CrowdAsk {
+    /// The change that has no request yet.
+    fn change(&self) -> Change<'_> {
+        Change {
+            own: None,
+            files: &self.files,
+            text: &self.text,
+        }
+    }
+}
+
+/// How a draft in line stands before it is marked ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// The lints wait for the build of its last commit.
+    Unbuilt,
+    /// Something keeps it a draft, and what its author does.
+    Held(String),
+    /// Nothing but a place keeps it a draft.
+    Free,
+}
+
+/// Marks a draft in line ready for its author, who asked for it.
+pub trait Marks: Send + Sync {
+    /// How `pr` stands at `head`, by what its author's own call is held against.
+    fn stands(&self, pr: &PullRequestRef, head: &Sha) -> Result<Stands, Refusal>;
+
+    /// Marks `pr` ready.
+    fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
 }
 
 /// `pr.through`: what a join into an open request starts anew, where that merges within minutes without it; else none.
@@ -305,6 +343,8 @@ pub struct Crowd<G> {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The queue, whose runs of a draft keep its place; none where it does not open.
     pub runs: Option<Runs>,
+    /// What marks a draft ready once it has a place.
+    pub marks: Arc<dyn Marks>,
 }
 
 /// Why a change gets no request of its own.
@@ -331,6 +371,8 @@ struct Look<'l> {
     board: &'l CallBoard,
     /// Those that are ready and that a member goes on with.
     done: Vec<&'l OpenPull>,
+    /// The drafts that a member goes on with.
+    drafts: Vec<&'l OpenPull>,
     /// How far their checks are, where that is told.
     tested: BTreeMap<PullRequestRef, Tested>,
     /// How large each is, where that is told.
@@ -347,11 +389,16 @@ impl<'l> Look<'l> {
     ) -> Look<'l> {
         let goes_on = |one: &&OpenPull| roster.goes_on(index.open(), &one.pr).is_some();
         let done = open.iter().filter(|one| one.takes_place()).filter(goes_on);
+        let drafts = open
+            .iter()
+            .filter(|one| one.draft && !one.fork)
+            .filter(goes_on);
         Look {
             index,
             roster,
             board,
             done: done.collect(),
+            drafts: drafts.collect(),
             tested: BTreeMap::new(),
             sizes: BTreeMap::new(),
             most_points: MainRow::most_points(),
@@ -365,7 +412,7 @@ impl<'l> Look<'l> {
             (one.pr.clone(), plans.of_rows(&rows, Some(one.lines)))
         };
         Look {
-            sizes: self.done.iter().map(size).collect(),
+            sizes: self.done.iter().chain(&self.drafts).map(size).collect(),
             most_points: most,
             ..self
         }
@@ -541,6 +588,18 @@ impl<G: GitHub> RowPlans<'_, G> {
             .collect()
     }
 
+    /// The features that `rows` serve, each by its task and its name.
+    fn features(&self, rows: &[(String, String)]) -> BTreeSet<(String, String)> {
+        let of = |(task, row): &(String, String)| {
+            let open = self.crowd.open_rows(task);
+            let served = open.into_iter().find(|one| one.id() == row);
+            let served = served.into_iter().flat_map(|row| row.features);
+            let named = served.map(|one| (one.task(task).to_owned(), one.name.clone()));
+            named.collect::<Vec<_>>()
+        };
+        rows.iter().flat_map(of).collect()
+    }
+
     /// How large a change for `rows` is that changes `lines`.
     fn of_rows(&self, rows: &[(String, String)], lines: Option<u64>) -> Size {
         let points = rows.iter().filter_map(|(task, row)| {
@@ -640,6 +699,23 @@ struct Nearest<'l> {
     author: Option<&'l str>,
 }
 
+impl Nearest<'_> {
+    /// How the member `asker` puts their change into it.
+    fn joins(&self, asker: &str) -> String {
+        let link = &self.into.pr;
+        let other = self.author.filter(|author| *author != asker);
+        let ask = other.map_or_else(String::new, |author| {
+            format!(
+                "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within minutes. Then "
+            )
+        });
+        format!(
+            "To put yours into one, the nearest is {self}: {ask}`co pr join {link}`, from the folder of your branch, puts your \
+             commits onto its branch"
+        )
+    }
+}
+
 impl fmt::Display for Nearest<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.into.pr, self.into.title)?;
@@ -651,6 +727,65 @@ impl fmt::Display for Nearest<'_> {
 }
 
 impl<G: GitHub> Crowd<G> {
+    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
+    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that says why it needs a
+    /// request of its own, or that stands in line for one, is sent into none that fits it.
+    fn sent_into(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+        open: &[OpenPull],
+        few: &Few,
+    ) -> Result<Option<String>, PassError> {
+        let change = &ask.change();
+        if change.alone() {
+            return Ok(None);
+        }
+        let in_line = |tip: &Tip| self.line.holds(&ask.repo, &tip.branch);
+        let waits = change.may_wait() || ask.tip.as_ref().is_some_and(in_line);
+        Ok(self.staff.read(|index, roster| {
+            let plans = RowPlans { crowd: self, index };
+            let look = Look::of((index, roster), &self.board, open)
+                .with_sizes(&plans, few.most_points);
+            let asker = asking.name.as_str();
+            let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
+            let rows = plans.rows(None, row.as_ref());
+            let sized = (change, plans.of_rows(&rows, ask.lines));
+            let all = || look.done.iter().chain(&look.drafts).copied();
+            let features = plans.features(&rows);
+            let fits = |one: &&OpenPull| {
+                let theirs = plans.features(&plans.rows(Some(&one.pr), None));
+                change.overlaps(one) || !features.is_disjoint(&theirs)
+            };
+            let repo = &ask.repo;
+            if !waits && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+                return Some(format!(
+                    "Refused: an open request of {repo} fits yours, so yours goes into it. {}. Does it not fit? Say why in one \
+                     sentence, in a line of its text, `{WAITS} <why>`",
+                    nearest.joins(asker)
+                ));
+            }
+            let drafts = look.drafts.iter().filter(|one| !one.change().alone()).count();
+            if !ask.draft || drafts < few.most_drafts {
+                return None;
+            }
+            let into = look.nearest(sized, all()).map_or_else(
+                || {
+                    "None of the open requests takes yours in now: help one of them to its merge, and keep yours on its branch \
+                     until then"
+                        .to_owned()
+                },
+                |nearest| nearest.joins(asker),
+            );
+            Some(format!(
+                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, a \
+                 version, or a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} \
+                 <why>`",
+                few.most_drafts
+            ))
+        })?)
+    }
+
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready:
     /// what each of these needs, and which one takes it in. One that says why it stands alone is sent into no other. One that
     /// is finished and says why it waits is in line for a place from then on.
@@ -671,14 +806,7 @@ impl<G: GitHub> Crowd<G> {
         let open = self.changes(&ask.repo, now)?;
         self.let_go(&ask.repo, &open, now)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
-        let change = own.map_or(
-            Change {
-                own: None,
-                files: &ask.files,
-                text: &ask.text,
-            },
-            OpenPull::change,
-        );
+        let change = own.map_or(ask.change(), OpenPull::change);
         if let Some(tip) = &ask.tip {
             let mends = || {
                 let named = change.mends()?;
@@ -712,6 +840,18 @@ impl<G: GitHub> Crowd<G> {
             let look = Look::of((index, roster), &self.board, &open);
             self.taken(&look, ask, few.most, now).leave_one(few.most)
         })?;
+        if ask.own.is_none()
+            && (free || ask.draft)
+            && let Some(why) = self.sent_into(asking, ask, &open, &few)?
+        {
+            return Ok(Some(why));
+        }
+        if ask.draft {
+            if let Some(tip) = &ask.tip {
+                self.line.drafts_by(&ask.repo, &tip.branch, now);
+            }
+            return Ok(None);
+        }
         let tested = match free {
             true => BTreeMap::new(),
             false => self.tested(&open, now),
@@ -757,20 +897,7 @@ impl<G: GitHub> Crowd<G> {
                 None if change.alone() => {
                     "Yours says why it stands alone, so it goes into none of them".to_owned()
                 }
-                Some(nearest) => {
-                    let link = &nearest.into.pr;
-                    let other = nearest.author.filter(|author| *author != asking.name.as_str());
-                    let ask = other.map_or_else(String::new, |author| {
-                        format!(
-                            "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within \
-                             minutes. Then "
-                        )
-                    });
-                    format!(
-                        "To put yours into one, the nearest is {nearest}: {ask}`co pr join {link}`, from the folder of your \
-                         branch, puts your commits onto its branch"
-                    )
-                }
+                Some(nearest) => nearest.joins(asking.name.as_str()),
                 None if others().any(|one| one.takes_in() && !look.has_room(one, size))
                     && !others().any(|one| one.takes_in() && look.has_room(one, size)) =>
                 {
@@ -807,6 +934,8 @@ impl<G: GitHub> Crowd<G> {
             own: ask.own.clone(),
             row,
             mends,
+            asked: ask.own.is_some(),
+            unbuilt: ask.unbuilt,
             ..Finished::of(
                 (asking.member.as_str(), asking.name.as_str()),
                 &ask.repo,
@@ -816,6 +945,24 @@ impl<G: GitHub> Crowd<G> {
             )
         };
         Ok(match refused {
+            None if ask.unbuilt => {
+                let finished = self.staff.read(|index, roster| {
+                    let look = Look::of((index, roster), &self.board, &open);
+                    ask.own.as_ref().is_none_or(|own| look.finished(own, tip))
+                })?;
+                if !finished {
+                    return Ok(Some(format!(
+                        "Its last commit is not built yet, and your own review of it at {} is not recorded. Record it, then \
+                         ask once more: `co` marks it ready by itself then",
+                        tip.head.short_sha()
+                    )));
+                }
+                self.line.join(change_in_line(None, None));
+                Some(format!(
+                    "It stays a draft until its last commit is built. {BY_ITSELF}. A push to `{}` takes it out of the line",
+                    tip.branch
+                ))
+            }
             None => {
                 match ask.own {
                     Some(_) => self.line.goes_in(change_in_line(None, None), now),
@@ -855,9 +1002,13 @@ impl<G: GitHub> Crowd<G> {
                         one.tip.branch, first.by, first.because
                     ))
                 });
+                let then = match ask.own {
+                    Some(_) => format!(". {BY_ITSELF}"),
+                    None => ", and you hear of it".to_owned(),
+                };
                 Some(format!(
                     "{}{}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
-                     {held}Help one of those above meanwhile: that is what frees a place, and you hear of it. A push to `{}` takes \
+                     {held}Help one of those above meanwhile: that is what frees a place{then}. A push to `{}` takes \
                      yours out of the line",
                     text.start,
                     text.rest,
@@ -1051,6 +1202,52 @@ impl<G: GitHub> Crowd<G> {
         .max()
     }
 
+    /// Looks at `now` whether the changes in the line of `repo` that waited for their build have it. The author of one that
+    /// something else keeps a draft hears why.
+    fn build(&self, repo: &Repo, now: Timestamp) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        for one in self.line.unbuilt(repo) {
+            let Some(own) = &one.own else {
+                self.line.built(&one);
+                continue;
+            };
+            match self.marks.stands(own, &one.tip.head) {
+                Ok(Stands::Unbuilt) => {}
+                Ok(Stands::Free) => self.line.built(&one),
+                Ok(Stands::Held(why)) => {
+                    self.line.holds_back(&one, now);
+                    tells.push(one.is_held(&why));
+                }
+                Err(error) => {
+                    tracing::warn!(pr = %own, %error, "crowded: whether a draft in line is built did not read");
+                }
+            }
+        }
+        tells
+    }
+
+    /// Marks the draft of `one`, which has one of the `most` places, ready at `now`, and says what its author hears: how to do
+    /// it themself where that failed.
+    fn mark(&self, one: &Finished, most: usize, now: Timestamp) -> Option<Tell> {
+        let own = one.own.as_ref()?;
+        let marked = match self.marks.stands(own, &one.tip.head) {
+            Ok(Stands::Held(why)) => {
+                self.line.holds_back(one, now);
+                return Some(one.is_held(&why));
+            }
+            Ok(Stands::Free) => self.marks.ready(own),
+            Ok(Stands::Unbuilt) => Err(Refusal::new("its last commit is not built")),
+            Err(error) => Err(error),
+        };
+        Some(match marked {
+            Ok(()) => one.is_ready(),
+            Err(error) => {
+                tracing::warn!(pr = %own, %error, "crowded: a draft in line was not marked ready");
+                one.call(most)
+            }
+        })
+    }
+
     /// Whom of those in line a place is free for at `now`.
     fn call(&self, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let rows = MainRow::all(&self.build)?;
@@ -1071,8 +1268,9 @@ impl<G: GitHub> Crowd<G> {
             self.let_go(&repo, &open, now)?;
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
+            tells.extend(self.build(&repo, now));
             let few = Few::of(&rows, repo.as_str());
-            tells.extend(self.staff.read(|index, roster| {
+            let called = self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open);
                 let places = Places {
                     repo: &repo,
@@ -1083,7 +1281,11 @@ impl<G: GitHub> Crowd<G> {
                 };
                 self.line
                     .call(&places, &open, &RowPlans { crowd: self, index })
-            })?);
+            })?;
+            tells.extend(called.tells);
+            // GitHub is asked with no lock held.
+            let marked = called.ready.iter();
+            tells.extend(marked.filter_map(|one| self.mark(one, few.most, now)));
         }
         Ok(tells)
     }

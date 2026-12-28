@@ -8,6 +8,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    env,
     ffi::{
         OsStr,
         OsString,
@@ -39,6 +40,7 @@ use std::{
     process::{
         Command,
         ExitCode,
+        Stdio,
     },
     sync::{
         Arc,
@@ -208,23 +210,20 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_watch::{
-    ends::{
-        Begun,
-        Builds,
-        Whose,
-    },
-    train::{
-        End,
-        LastCall,
-    },
+use co_watch::train::{
+    End,
+    LastCall,
 };
 use co_web::Served;
 use jiff::{
     SignedDuration,
     Timestamp,
 };
-use nix::libc::O_NONBLOCK;
+use nix::{
+    libc::O_NONBLOCK,
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
 use rustix::process::getuid;
 use serde::{
     Deserialize,
@@ -443,8 +442,6 @@ struct Checkout {
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
     ends: AtomicBool,
-    /// How long the daemon's restart waits for its builds.
-    longest_wait: Duration,
     /// The files each job reads at its start, by its name, each by its path in the checkout; `build/limits.toml` for
     /// one not named.
     reads: Mutex<BTreeMap<String, Vec<PathBuf>>>,
@@ -518,7 +515,6 @@ impl Checkout {
             env,
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
-            longest_wait: Duration::from_secs(60),
             reads: Mutex::new(BTreeMap::new()),
         };
         // Every job runs, as on a machine the company works on.
@@ -548,23 +544,6 @@ impl Checkout {
                 noted.note(Source::Disk, &path, found).expect("the notes");
             }
         }
-    }
-
-    /// The builds of the daemon that serves this checkout.
-    fn indexing(&self) -> Builds {
-        Builds::of(&self._folder.path().join("state"))
-    }
-
-    /// Has the daemon build: until what this gives is dropped, the build of the commit goes on.
-    fn indexes(&self) -> (Begun, String) {
-        let (repo, commit) = ("acme/station", "a".repeat(40));
-        let what = (
-            &repo.parse().expect("a repository"),
-            &commit.parse().expect("a commit"),
-        );
-        let begun = self.indexing().begin(Whose::Ours, what);
-        let begun = begun.expect("the lock").expect("no restart waits");
-        (begun, format!("{repo} at {commit}"))
     }
 
     /// The names of every job's notes in `bin`.
@@ -849,8 +828,6 @@ impl Checkout {
             tell: heard,
             page: self,
             min_free,
-            indexing: Some(self.indexing()),
-            longest_wait: self.longest_wait,
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
@@ -1861,6 +1838,49 @@ fn keeps_the_current_and_the_one_before() {
     assert_eq!(checkout.current(), format!("co-{third}"));
 }
 
+/// Names the file by which the program that a test runs tells that it runs, until its input ends.
+const RUNS: &str = "CO_TEST_RUNS";
+
+/// A build of an index starts its program again for each crate. Breaks: remove one that runs; or keep it after its end.
+#[test]
+fn a_program_that_runs_stays_until_its_end() {
+    if let Some(runs) = env::var_os(RUNS) {
+        fs::write(runs, "").expect("it tells");
+        io::stdin().read_line(&mut String::new()).expect("its end");
+        return;
+    }
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let first = checkout.current();
+    let program = checkout.root.join("bin").join(&first);
+    checkout.commit("two");
+    checkout.update(&[]);
+    fs::remove_file(&program).expect("the first one");
+    let own = env::current_exe().expect("this program");
+    fs::copy(&own, &program).expect("a copy");
+    let told = checkout._folder.path().join("runs");
+    mkfifo(&told, Mode::S_IRUSR | Mode::S_IWUSR).expect("a pipe");
+    let mut runs = Command::new(&program)
+        .args(["--exact", "a_program_that_runs_stays_until_its_end"])
+        .env(RUNS, &told)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("it starts");
+    fs::read(&told).expect("it runs");
+
+    checkout.commit("three");
+    checkout.update(&[]);
+    let while_it_runs = checkout.binaries().contains(&first);
+    drop(runs.stdin.take());
+    runs.wait().expect("its end");
+    checkout.commit("four");
+    checkout.update(&[]);
+
+    assert!(while_it_runs);
+    assert!(!checkout.binaries().contains(&first));
+}
+
 #[test]
 fn an_unchanged_tree_builds_nothing_and_keeps_the_one_before() {
     let checkout = Checkout::open();
@@ -1930,8 +1950,6 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 tell: &heard,
                 page: checkout,
                 min_free: 0,
-                indexing: Some(checkout.indexing()),
-                longest_wait: checkout.longest_wait,
             };
             let mut err = Vec::new();
             let result = update.run(&mut Handed(says), &mut err);
@@ -2338,7 +2356,7 @@ fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
     let listener = UnixListener::bind(&path)?;
     let this = Serving {
         pid: std::process::id().cast_signed(),
-        program: Some(std::env::current_exe()?.canonicalize()?),
+        program: Some(env::current_exe()?.canonicalize()?),
     };
     assert_eq!(Serving::at(&path)?, Some(this));
 
@@ -2349,101 +2367,10 @@ fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
     Ok(())
 }
 
-/// Breaks: restart the daemon while it builds; turn the link before the build ended, and the daemon answers nobody
-/// meanwhile; let another build begin; or let none begin after the restart.
-#[test]
-fn a_new_program_waits_for_the_daemon_s_build() {
-    let checkout = Checkout::open();
-    checkout.update(&[]);
-    let first = checkout.current();
-    checkout.commit("two");
-    let (begun, build) = checkout.indexes();
-    let mut env = checkout.env.clone();
-    env.0.insert(OsString::from("LOADED"), OsString::from("1"));
-    let heard = Heard {
-        launches: checkout.launches.clone(),
-        deaf: false,
-        failures: Mutex::default(),
-        took: None,
-        serving: None,
-    };
-    let github = FakeGitHub::new();
-
-    let (waits, meanwhile, result) = thread::scope(|scope| {
-        let (says, said) = mpsc::channel();
-        let (checkout, env, heard, github) = (&checkout, &env, &heard, &github);
-        let updating = scope.spawn(move || {
-            let update = Update {
-                checkout: checkout.root.clone(),
-                builds: checkout._folder.path().join("co-update"),
-                github,
-                env,
-                tell: heard,
-                page: checkout,
-                min_free: 0,
-                indexing: Some(checkout.indexing()),
-                longest_wait: checkout.longest_wait,
-            };
-            update.run(&mut Handed(says), &mut Vec::new())
-        });
-        let mut waits = String::new();
-        while !(waits.contains("the restart of") && waits.ends_with('\n'))
-            && let Ok(piece) = said.recv_timeout(Duration::from_secs(60))
-        {
-            waits += &piece;
-        }
-        let what = (
-            &"acme/yard".parse().expect("a repository"),
-            &"b".repeat(40).parse().expect("a commit"),
-        );
-        let another = checkout.indexing().begin(Whose::Strangers, what);
-        let meanwhile = (
-            checkout.current(),
-            checkout.kicks(),
-            another.expect("the lock").is_some(),
-        );
-        drop(begun);
-        // What it still says has to be taken.
-        said.iter().for_each(drop);
-        (waits, meanwhile, updating.join().expect("the update"))
-    });
-
-    let last = waits.lines().last().expect("a line");
-    assert_eq!(
-        last,
-        format!(
-            "co update: the restart of {} waits for the build of {build}, 1m at most",
-            Job::Daemon
-        )
-    );
-    assert_eq!(meanwhile, (first.clone(), Vec::new(), false));
-    assert_eq!(result, Ok(()));
-    assert_ne!(checkout.current(), first);
-    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
-    drop(checkout.indexes());
-}
-
-/// Break: wait for a build as long as it takes.
-#[test]
-fn a_build_that_takes_too_long_is_cut_off_in_words() {
-    let mut checkout = Checkout::open();
-    checkout.longest_wait = Duration::from_millis(50);
-    let (begun, build) = checkout.indexes();
-
-    let ran = checkout.update(&[("LOADED", "1")]);
-    drop(begun);
-
-    assert_eq!(ran.stopped(), None, "{}", ran.err);
-    let cut = format!("cuts off the build of {build}: it took too long");
-    assert!(ran.out.contains(&cut), "{}", ran.out);
-    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
-}
-
 /// The daemon reads files of docs/ by paths that go up from the settings, and docs/org.md at each use. Breaks: ask git for
-/// such a path as it is, and every merge restarts the daemon; wait for a build where the daemon goes on; or take
-/// docs/org.md for one it read at its start.
+/// such a path as it is, and every merge restarts the daemon; or take docs/org.md for one it read at its start.
 #[test]
-fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() {
+fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_alone() {
     let checkout = Checkout::open();
     checkout.reading(
         Job::Daemon,
@@ -2460,11 +2387,9 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() 
     merge("start.md", "one");
     checkout.update(&[("LOADED", "1")]);
     let kicks = checkout.kicks().len();
-    let (begun, _) = checkout.indexes();
 
     merge("flow.md", "two");
     let ran = checkout.update(&[("LOADED", "1")]);
-    drop(begun);
     assert_eq!(ran.out, "");
     assert_eq!(checkout.kicks().len(), kicks);
 
@@ -4928,8 +4853,6 @@ impl Versions {
                 tell: &heard,
                 page: &self.checkout,
                 min_free: 0,
-                indexing: Some(self.checkout.indexing()),
-                longest_wait: self.checkout.longest_wait,
             },
             requests: self,
             trial: self,
@@ -5025,7 +4948,7 @@ impl Tries for Versions {
 
 /// A version is tried in a checkout of its own, gets a request, and serves once that has its approvals; the way back brings
 /// the program before in the same way. Breaks: open the request before the trial; install without the merge; go back to
-/// the version that serves; or have the way back wait for the builds of the version that misbehaves.
+/// the version that serves.
 #[test]
 fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let mut versions = Versions::open(
@@ -5076,10 +4999,7 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 
     versions.go("back").expect("a request");
     assert_eq!(versions.checkout.current(), second);
-    let (begun, _) = versions.checkout.indexes();
     let live = versions.go("back").expect("live");
-    drop(begun);
-    assert!(live.contains("comes back at once"), "{live}");
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[0]))),
         "{live}"

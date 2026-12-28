@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use crate::cmd::compiles::Given;
 use co_callers::Submodule;
 use co_core::{
     Command,
@@ -210,6 +211,14 @@ impl Brought {
     /// Adds what a build never gets, however often it is tried.
     pub(crate) fn withheld(&mut self, why: &str) {
         self.missing.push(why.to_owned());
+    }
+
+    /// What the build gets of them and of `given`, as `co callers make` takes it.
+    pub(crate) fn lent(&self, given: &Given) -> Vec<String> {
+        let laid = self.held.iter().map(|one| format!("--submodule={one}"));
+        let starts = given.starts.iter().map(|one| format!("--starts={one}"));
+        let reads = given.reads.iter().map(|one| format!("--reads={one}"));
+        laid.chain(starts).chain(reads).collect()
     }
 
     /// Why a build gave no index, with what it lacked.
