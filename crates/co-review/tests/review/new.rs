@@ -26,6 +26,7 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
+    Plan,
     goal::Goal,
     roster::Session,
     task::{
@@ -175,7 +176,8 @@ fn an_empty_store_takes_its_first_task_from_any_session() -> Outcome {
 }
 
 /// A first task opened outside every session has no manager; the first session that opens another one manages both, and
-/// from then on only it opens tasks. Breaks: make the daemon its manager; leave the first task without one; or let each
+/// from then on only it opens tasks. The first task has a row to take, and one that a session opened has none. Breaks:
+/// open the first task without a row; make the daemon its manager; leave the first task without one; or let each
 /// session that comes manage the store.
 #[test]
 fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
@@ -204,6 +206,12 @@ fn the_first_session_manages_a_first_task_that_no_session_opened() -> Outcome {
 
     let second = desk.opens("developer", PIN)?;
 
+    let plan = desk.store().text(&first.id, TaskFile::Plan)?;
+    let rows = Plan::from(plan.as_str()).open_rows();
+    let free: Vec<_> = rows.iter().map(|row| (row.id(), row.free_for())).collect();
+    assert_eq!(free, [("First", Some("developer"))], "{plan}");
+    let second_plan = desk.store().text(&second.id, TaskFile::Plan)?;
+    assert!(Plan::from(second_plan.as_str()).open_rows().is_empty());
     for task in [&first.id, &second.id] {
         let task = desk.store().load(task)?;
         assert_eq!(task.role_of(&member("developer")), Some(MANAGER));

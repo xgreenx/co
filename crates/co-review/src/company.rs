@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     CODE_OWNER,
+    Cell as _,
     Chatted,
     CompanyRoles,
     Config,
@@ -162,6 +163,9 @@ use crate::{
         Wanted,
     },
 };
+
+/// The name of the row that a task opened outside every session begins with.
+const FIRST_ROW: &str = "First";
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1430,6 +1434,17 @@ impl Company<'_> {
             differs: differs.map(str::to_owned),
         };
         let task = write.create(created, &goal.whole, self.writer(), build)?;
+        // Nobody manages it who could write its plan, and a member joins a task by a row.
+        if self.session.id == WATCHER {
+            let label = format!("{FIRST_ROW}: {}", goal.sentence).cell();
+            let owner = format!("free ({DEVELOPER})");
+            let row = |held: &str| -> Result<String, CompanyError> {
+                let cells = [("owner", owner.as_str()), ("state", "open")];
+                Ok(Plan::from(held).with_new_row(&label, &cells, &[("points", "1")]))
+            };
+            let plan = HandFile::Plan;
+            write.replace(&task.id, plan.file(), row, plan.name())?;
+        }
         // In the write that opens it: a task without it would never be told of in its thread.
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
