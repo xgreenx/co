@@ -213,7 +213,7 @@ fn an_older_index_that_does_not_read_is_none() {
     }
     fs::write(head(1), &index).expect("written");
     write(
-        &folder.join(format!("{}.1-second.gz", case.base)),
+        &folder.join(format!("{}.2-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
@@ -282,7 +282,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.1-before.gz"));
+        let path = case.folder().join(format!("{commit}.2-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
