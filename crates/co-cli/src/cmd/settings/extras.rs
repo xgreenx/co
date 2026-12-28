@@ -132,23 +132,19 @@ impl Part {
         build: &Build,
         main: &Path,
     ) -> Result<bool, Refusal> {
-        let refused = |e: &dyn fmt::Display| {
-            Refusal::new(format!("co settings: {}: {e}", self.name()))
-        };
         Ok(match self {
             Part::GitHub => remote(),
             Part::App => AppConfig::named(build),
             Part::Job => Job::Daemon.loaded(ctx.company.env()),
-            Part::Hooks => Part::hooks(build, main).map_err(|e| refused(&e))?,
-            Part::Docker => DockerRules::of(build).map_err(|e| refused(&e))?.is_some(),
-            Part::Server => Lanes::of(build)
-                .map_err(|e| refused(&e))?
-                .machine()
-                .is_some(),
+            Part::Hooks => Part::hooks(build, main)
+                .map_err(|e| Refusal::new(format!("{SETTINGS}: {e}")))?,
+            Part::Docker => DockerRules::of(build)?.is_some(),
+            Part::Server => Lanes::of(build)?.machine().is_some(),
             Part::Page => {
                 let file = build.path().join(Setting::Page.file());
-                file.try_exists().map_err(|e| refused(&e))?
-                    && Site::of(build).map_err(|e| refused(&e))?.is_some()
+                file.try_exists()
+                    .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?
+                    && Site::of(build)?.is_some()
             }
             Part::Model => {
                 let home: &Home = ctx.company.home()?;
@@ -173,18 +169,14 @@ impl Part {
     }
 }
 
-/// Each part, and whether the company has it.
-pub(crate) struct Extras(Vec<(Part, bool)>);
+/// Each part, and whether the company has it, or why nobody can tell.
+pub(crate) struct Extras(Vec<(Part, Result<bool, Refusal>)>);
 
 impl Extras {
     /// The parts of the company of `ctx`, whose checkout `main` holds the settings `build`.
-    pub(crate) fn of(
-        ctx: &Context<'_>,
-        build: &Build,
-        main: &Path,
-    ) -> Result<Extras, Refusal> {
-        let parts = Part::ALL.map(|part| Ok((part, part.found(ctx, build, main)?)));
-        parts.into_iter().collect::<Result<_, _>>().map(Extras)
+    pub(crate) fn of(ctx: &Context<'_>, build: &Build, main: &Path) -> Extras {
+        let parts = Part::ALL.map(|part| (part, part.found(ctx, build, main)));
+        Extras(parts.into())
     }
 }
 
@@ -194,13 +186,14 @@ impl fmt::Display for Extras {
         for (part, found) in &self.0 {
             let (name, brings) = (part.name(), part.brings());
             match found {
-                true => writeln!(f, "{name}: found: {brings}")?,
-                false => {
+                Ok(true) => writeln!(f, "{name}: found: {brings}")?,
+                Ok(false) => {
                     writeln!(f, "{name}: off. It brings {brings}: {}", part.added_by())?
                 }
+                Err(why) => writeln!(f, "{name}: unknown: {why}")?,
             }
         }
-        match self.0.iter().all(|(_, found)| *found) {
+        match self.0.iter().all(|(_, found)| matches!(found, Ok(true))) {
             true => Ok(()),
             false => writeln!(f, "How to add a part: {SECTION}"),
         }

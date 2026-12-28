@@ -422,7 +422,7 @@ impl Command for SettingsArgs {
         let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
         SecretValue::none_in(claude_env(), &approvals).map_err(|e| refused(&e))?;
         // Beside the names, which `co update` reads.
-        write!(io::stderr(), "{}", Extras::of(ctx, &build, &main)?).ok();
+        write!(io::stderr(), "{}", Extras::of(ctx, &build, &main)).ok();
         Ok(ExitCode::SUCCESS)
     }
 }
