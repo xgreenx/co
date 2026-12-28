@@ -112,6 +112,9 @@ pub(crate) struct Case {
 /// The toolchain rustup names for each folder in these cases.
 const STABLE: &str = "stable";
 
+/// rustup's folder of toolchains, as the lock names it.
+const TOOLCHAINS: &str = "~/.rustup/toolchains";
+
 /// The toolchain that a repository's settings name for its format.
 const FORMAT: &str = "nightly-2026-08-10";
 
@@ -271,15 +274,10 @@ impl Case {
         Home::at(self.home.path()).work().join("copies").join(lane)
     }
 
-    /// Has the company's lock close rustup's toolchains to its developers, or nothing.
-    fn locks_toolchains(&self, company: &Renamed, closed: bool) {
-        let kept = if closed {
-            "\"~/.rustup/toolchains\""
-        } else {
-            ""
-        };
+    /// Has the company's lock, where it is `on`, close `kept` to its developers.
+    fn locks(&self, company: &Renamed, on: bool, kept: &str) {
         let lock = format!(
-            "[lock]\non = true\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [{kept}]\n"
+            "[lock]\non = {on}\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [\"{kept}\"]\n"
         );
         fs::write(company.at("build/shell.toml"), lock).expect("the settings");
     }
@@ -1606,11 +1604,12 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
 }
 
 /// Breaks: let rustup say it once the turn came; refuse where rustup may fetch the toolchain, which it may where the lock
-/// closes nothing, and for whoever the lock leaves out; or ask it of a run that is for another machine alone.
+/// closes nothing and for whoever the lock leaves out; or ask it of a run with a toolchain of the caller's, of another
+/// program, or for another machine alone.
 #[test]
 fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
     let (company, case) = Case::strange();
-    case.locks_toolchains(&company, true);
+    case.locks(&company, true, TOOLCHAINS);
     let names = "[toolchain]\nchannel = \"1.2.3\"\ncomponents = [\"clippy\"]\n";
     fs::write(case.path("clone/rust-toolchain.toml"), names).expect("a toolchain file");
     let test = ["--", "cargo", "test", "a_name"];
@@ -1628,12 +1627,29 @@ fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
     case.passes("ada", &["out", "1", "--because", "seen"]);
     case.ended(1);
 
-    case.passes("lead", &[&here, &test[..]].concat());
-    case.ended(2);
-    case.locks_toolchains(&company, false);
-    case.passes("ada", &[&here, &test[..]].concat());
-    case.ended(3);
-    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+    // The lock holds neither of the two.
+    let cargo = [&here, &test[..]].concat();
+    for (id, free) in [(2, "lead"), (3, "nobody")] {
+        case.passes(free, &cargo);
+        case.ended(id);
+    }
+    // rustup reads the variable in place of the file.
+    let mut other = case.command(&case.path("clone"), "ada", &cargo);
+    other.env("RUSTUP_TOOLCHAIN", STABLE);
+    assert!(other.status().expect("co runs").success());
+    case.ended(4);
+    case.passes("ada", &[&here[..], &["--", "forge", "test"]].concat());
+    case.ended(5);
+    for (id, on, kept) in [(6, false, TOOLCHAINS), (7, true, "~/.rustup/tmp")] {
+        case.locks(&company, on, kept);
+        case.passes("ada", &cargo);
+        case.ended(id);
+    }
+    let ran = "cargo test a_name\n";
+    assert_eq!(
+        case.journal(),
+        ran.repeat(3) + "forge test\n" + &ran.repeat(2)
+    );
 }
 
 /// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
@@ -1654,7 +1670,7 @@ fn a_run_whose_toolchain_is_missing_at_its_turn_says_so() {
     fs::read(&up).expect("the first goes");
     assert!(case.run_in(&other, "ada", &test).status.success());
 
-    case.locks_toolchains(&company, true);
+    case.locks(&company, true, TOOLCHAINS);
     fs::write(&go, "go\n").expect("the first ends");
     case.ended(2);
     let listed = case.passes("ada", &["list", "--all"]);
