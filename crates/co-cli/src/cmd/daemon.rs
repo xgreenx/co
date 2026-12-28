@@ -303,9 +303,6 @@ const READS: &str = "transcript-reads";
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
 const BUILD: &str = "build";
-/// How many bytes of patches the daemon keeps of the commits it compares. After a reformat of a whole repository each open
-/// request has a pair or two of 11 MiB, and every look asks for all of them.
-const PATCHES: usize = 256 << 20;
 /// How long the read of the tasks branch's commit may take.
 const GIT: Duration = Duration::from_secs(30);
 
@@ -740,12 +737,11 @@ impl Daemon {
             .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let state = home.state_dir(&id);
         let forks = Arc::<Forks>::default();
-        let copies = Copies::of(Mirrors {
+        let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
             forks: Arc::clone(&forks),
-        });
-        let copies = Arc::new(copies.holding(PATCHES));
+        }));
         let known =
             Known::new(state).compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
         let (refused, asked) = (Refused::logged(), Counts::default());
