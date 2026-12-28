@@ -138,6 +138,29 @@ impl Ended for Output {
     }
 }
 
+/// Git's hook runs this after each merge. Breaks: have the sample's `.gitignore` miss a file that an update leaves in `bin`; or ask
+/// GitHub, for whom nobody is signed in here.
+#[test]
+fn an_update_of_a_made_company_keeps_its_program_and_leaves_nothing_to_commit() -> Outcome
+{
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let folder = home.folder("office")?;
+    home.init(&folder)?.said()?;
+    let program = folder.join("bin/co-current");
+    let laid = fs::read(&program)?;
+
+    let said = home
+        .run(&folder.join("bin/co"), &folder, &["update", "--keep"])?
+        .said()?;
+
+    assert!(said.contains("the version stays"), "{said}");
+    assert!(program.is_symlink(), "{said}");
+    assert_eq!(fs::read(&program)?, laid);
+    let status = home.run(Path::new("git"), &folder, &["status", "--porcelain"])?;
+    assert_eq!(status.said()?, "");
+    Ok(())
+}
+
 /// Breaks: leave the line `sample = true` in the settings, or the sample's `bin/co` without its mode, and the new company's
 /// program refuses to start; or put a line in with its key, and the comment above it is gone.
 #[test]

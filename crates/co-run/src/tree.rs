@@ -23,6 +23,7 @@ use co_core::{
     At,
     Command,
     CommandRunner,
+    Done,
     Env,
     GitDir,
     Home,
@@ -32,6 +33,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    SteadyGit,
     System,
     company::places,
 };
@@ -66,6 +68,14 @@ pub enum TreeError {
     /// Git did not answer.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The clone holds no such commit.
+    #[error("{clone} holds no commit {commit}")]
+    NoCommit {
+        /// Its checkout.
+        clone: PathBuf,
+        /// The commit.
+        commit: Sha,
+    },
     /// Git printed no id.
     #[error("git named no tree: {0}")]
     Id(#[from] NotASha),
@@ -151,23 +161,35 @@ impl Files {
         })
     }
 
-    /// The files of `commit` in the clone `folder` is in, a clone of `repo`, asked for at its top.
+    /// The files of `commit` in the clone `folder` is in, a clone of `repo`, whatever lies in its folders: it reads git's
+    /// objects alone, and starts no program that the clone's settings or attributes name.
     pub fn at(
         folder: &Path,
         repo: Option<Repo>,
-        commit: Sha,
+        commit: &Sha,
     ) -> Result<Files, TreeError> {
         let git =
             GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
+        let named = format!("{commit}^{{commit}}");
+        let held = Files::asked(&clone, &["rev-parse", "--quiet", "--verify", &named])?;
+        if held.code == Some(1) {
+            return Err(TreeError::NoCommit {
+                clone,
+                commit: commit.clone(),
+            });
+        }
+        held.checked()?;
         let tree = format!("{commit}^{{tree}}");
-        let tree = Files::git(&clone, None, &["rev-parse", "--verify", &tree])?;
+        let tree = Files::asked(&clone, &["rev-parse", "--verify", &tree])?.checked()?;
+        let within = Files::asked(folder, &["rev-parse", "--show-prefix"])?.checked()?;
+        let within = String::from_utf8_lossy(&within.stdout).into_owned();
         Ok(Files {
-            folder: PathBuf::new(),
+            folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
             repo,
-            commit: Some(commit),
-            tree: tree.trim().parse()?,
+            commit: Some(commit.clone()),
             clone,
+            tree: String::from_utf8_lossy(&tree.stdout).trim().parse()?,
         })
     }
 
@@ -250,8 +272,14 @@ impl Files {
     /// Whether the files of `tree` are those of `commit`, both in `clone`.
     fn are_of(clone: &Path, commit: &Sha, tree: &Sha) -> Result<bool, TreeError> {
         let of = format!("{commit}^{{tree}}");
-        let of = Files::git(clone, None, &["rev-parse", "--verify", &of])?;
-        Ok(of.trim() == tree.as_str())
+        let of = Files::asked(clone, &["rev-parse", "--verify", &of])?.checked()?;
+        Ok(String::from_utf8_lossy(&of.stdout).trim() == tree.as_str())
+    }
+
+    /// What git answers in `folder` for a read of the clone's objects alone.
+    fn asked(folder: &Path, args: &[&str]) -> Result<Done, RunError> {
+        let env = Env::current().real().for_repo();
+        SteadyGit::default().run(&Command::git(args, DEADLINE).cwd(folder).env(env))
     }
 
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
