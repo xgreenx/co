@@ -21,7 +21,9 @@ use co_core::{
     RunError,
     SessionRecords,
     company::LAUNCHD_PREFIX,
+    daemon::StoreId,
 };
+use co_fixtures::logs::Warnings;
 use co_store::roster::{
     Callers,
     StartedPrograms,
@@ -244,11 +246,11 @@ fn a_process_under_a_started_program_is_its_members() {
     assert_eq!(callers.session(&later), None);
 }
 
-/// Breaks: ask one store alone; go by the pid; or take records that do not read for none.
+/// Breaks: ask one store alone; or go by the pid.
 #[test]
 fn a_program_started_in_any_store_is_found_among_them_all() {
     let state = TempDir::new().expect("a temp dir");
-    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), chain);
+    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), None, chain);
     assert!(!any(&chain()).expect("no store stands"));
     fs::write(state.path().join("a-file"), "").expect("a file beside the stores");
     fs::create_dir(state.path().join("one")).expect("a store without a record");
@@ -260,6 +262,32 @@ fn a_program_started_in_any_store_is_found_among_them_all() {
 
     assert!(any(&chain()).expect("the records read"));
     assert!(!any(&[proc(LAUNCHER, 1, STARTED + 60)]).expect("the records read"));
-    fs::write(other.join("started/cook-1"), "{").expect("a damaged record");
-    assert!(any(&chain()).is_err());
+}
+
+/// Breaks: refuse for a record of another store that does not read, or pass over it without a word, or over those beside it;
+/// or take one of the own store for none.
+#[test]
+fn a_damaged_record_refuses_in_its_own_store_alone() {
+    let state = TempDir::new().expect("a temp dir");
+    let [own, other] = ["1", "2"].map(|digit| digit.repeat(StoreId::LEN));
+    let own: StoreId = own.parse().expect("a store id");
+    let any = |chain: &[Proc]| StartedPrograms::any(state.path(), Some(&own), chain);
+    let programs = StartedPrograms::of(&state.path().join(&other));
+    let cook = "cook-1".parse().expect("a name");
+    let program = proc(LAUNCHER, 1, STARTED).start();
+    programs.keep(&cook, &program).expect("the record is kept");
+    let damaged = state.path().join(&other).join("started/baker-1");
+    fs::write(&damaged, "{").expect("a damaged record");
+
+    let (found, log) = Warnings::during(|| any(&chain()));
+    assert!(found.expect("the whole record beside it"));
+    assert!(log.contains(&damaged.display().to_string()), "{log}");
+    assert!(!any(&[proc(LAUNCHER, 1, STARTED + 60)]).expect("no member's"));
+
+    let folder = state.path().join(own.as_str()).join("started");
+    fs::create_dir_all(&folder).expect("the own store's folder");
+    let damaged = folder.join("cook-1");
+    fs::write(&damaged, "{").expect("a damaged record");
+    let why = any(&chain()).expect_err("nobody can tell").to_string();
+    assert!(why.contains(&damaged.display().to_string()), "{why}");
 }

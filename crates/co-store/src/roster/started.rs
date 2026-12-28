@@ -15,6 +15,7 @@ use co_core::{
     Proc,
     ProcessStart,
     Replace as _,
+    daemon::StoreId,
 };
 
 /// Who runs as which member: a file for each in the daemon's own folder, named by the member, that holds its program's
@@ -51,8 +52,9 @@ impl StartedPrograms {
         })
     }
 
-    /// Whether a program of `chain` runs as a member of any store, whose daemons' folders are those of `state`.
-    pub fn any(state: &Path, chain: &[Proc]) -> io::Result<bool> {
+    /// Whether a program of `chain` runs as a member of any store, whose daemons' folders are those of `state`. A record
+    /// that does not read refuses the answer in the store `own` alone: one of another store is passed over and logged.
+    pub fn any(state: &Path, own: Option<&StoreId>, chain: &[Proc]) -> io::Result<bool> {
         let Some(stores) = fs::read_dir(state).if_there()? else {
             return Ok(false);
         };
@@ -61,7 +63,12 @@ impl StartedPrograms {
             if !store.file_type()?.is_dir() {
                 continue;
             }
-            let records = StartedPrograms::of(&store.path()).all()?;
+            let is_own = own.is_some_and(|own| store.file_name() == own.as_str());
+            let programs = StartedPrograms::of(&store.path());
+            let records = match is_own {
+                true => programs.all()?,
+                false => programs.readable(),
+            };
             let mut programs = records.iter().map(|(_, program)| program);
             if programs.any(|program| chain.iter().any(|proc| proc.start() == *program)) {
                 return Ok(true);
@@ -85,7 +92,24 @@ impl StartedPrograms {
     }
 
     fn all(&self) -> io::Result<Vec<(MemberName, ProcessStart)>> {
-        let Some(entries) = fs::read_dir(&self.folder).if_there()? else {
+        self.each()?.into_iter().collect()
+    }
+
+    /// Those whose record reads; each other is logged.
+    fn readable(&self) -> Vec<(MemberName, ProcessStart)> {
+        let each = self.each().unwrap_or_else(|error| vec![Err(error)]);
+        let read = each.into_iter().filter_map(|record| {
+            record
+                .inspect_err(|error| tracing::warn!(%error, "co_store::roster::StartedPrograms::readable: a record of another store is passed over"))
+                .ok()
+        });
+        read.collect()
+    }
+
+    /// Each record, or why it does not read.
+    fn each(&self) -> io::Result<Vec<io::Result<(MemberName, ProcessStart)>>> {
+        let entries = fs::read_dir(&self.folder).if_there();
+        let Some(entries) = entries.map_err(|error| at(&self.folder, &error))? else {
             return Ok(Vec::new());
         };
         let mut records = Vec::new();
@@ -96,15 +120,22 @@ impl StartedPrograms {
             let Some(member) = name.and_then(|name| name.parse().ok()) else {
                 continue;
             };
-            if let Some(program) = StartedPrograms::read(&entry.path())? {
-                records.push((member, program));
-            }
+            let read = StartedPrograms::read(&entry.path()).transpose();
+            records.extend(read.map(|read| read.map(|program| (member, program))));
         }
         Ok(records)
     }
 
     fn read(path: &Path) -> io::Result<Option<ProcessStart>> {
-        let read = fs::read(path).if_there()?;
-        Ok(read.map(|read| serde_json::from_slice(&read)).transpose()?)
+        let read = fs::read(path)
+            .if_there()
+            .map_err(|error| at(path, &error))?;
+        let program = read.map(|read| serde_json::from_slice(&read)).transpose();
+        program.map_err(|error| at(path, &error.into()))
     }
+}
+
+/// `error` with the path that it came at.
+fn at(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
