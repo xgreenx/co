@@ -1,0 +1,1 @@
+- **A request whose base branch a merge deleted gets its index and its traces,** compared with the main branch. Before, the pass over all requests ended with an error.

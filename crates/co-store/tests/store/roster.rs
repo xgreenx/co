@@ -32,12 +32,12 @@ use co_core::{
     WATCHER,
     company::{
         OWNER,
-        OWNER_LOGIN,
         OWNER_WORD,
     },
 };
 use co_fixtures::{
     Suite,
+    github::OWNER_LOGIN,
     store::GitStore,
     tasks::{
         TaskFolder,
@@ -895,7 +895,7 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
         "developer",
         "manager",
         OWNER_WORD,
-        &*OWNER_LOGIN,
+        OWNER_LOGIN,
         &*PANEL,
         WATCHER,
     ] {
