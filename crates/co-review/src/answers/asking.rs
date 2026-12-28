@@ -165,7 +165,8 @@ impl fmt::Display for Unindexed {
             Some(why) => write!(f, "no call paths: {why}"),
             None => write!(
                 f,
-                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                "who calls what you changed is not asked: the code has no index at {} yet. `gh pr ready` asks it \
+                 once it has one.",
                 self.head
             ),
         }

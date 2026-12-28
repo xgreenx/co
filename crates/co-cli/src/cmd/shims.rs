@@ -70,6 +70,10 @@ use co_github::{
 };
 use co_lints::Linted;
 use co_messages::queue::QueueCheck;
+use co_review::answers::{
+    Callers,
+    NoCallers,
+};
 use co_watch::{
     crowded::{
         CrowdAsk,
@@ -83,9 +87,12 @@ use crate::{
     Command,
     Company,
     Context,
-    cmd::env_file::{
-        EnvFile,
-        StartLine,
+    cmd::{
+        callers::InClone,
+        env_file::{
+            EnvFile,
+            StartLine,
+        },
     },
 };
 
@@ -722,7 +729,10 @@ impl RealGh<'_> {
                     true => self.linted(&pr),
                     false => None,
                 };
-                let why = co.stays_draft(&github, &pr, linted)?;
+                let followed = InClone::at(self.company, &cwd);
+                let callers: &dyn Callers =
+                    followed.as_ref().map_or(&NoCallers, |clone| clone);
+                let why = co.stays_draft(&github, &pr, callers, linted)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }
         }
