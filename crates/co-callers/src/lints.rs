@@ -20,6 +20,7 @@ use self::{
 pub(crate) use self::{
     packages::{
         Lock,
+        Module,
         Package,
         Packages,
     },
