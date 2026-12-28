@@ -161,6 +161,7 @@ impl World {
             runs,
             adds: Arc::clone(&queue) as Arc<dyn Adds>,
             is_under_way: false,
+            lacking: BTreeSet::new(),
         };
         let world = World {
             folder,
@@ -271,6 +272,22 @@ fn the_record_that_its_own_run_printed_is_kept() -> Outcome {
     assert_eq!(world.pass(0)?, None);
     assert_eq!(world.recorded(&main)?, Some(main));
     assert_eq!(world.pass(48)?, None);
+    Ok(())
+}
+
+/// Breaks: ask a machine for a run of a program that it lacks; or tell of that no more once it was told, or never.
+#[test]
+fn a_machine_without_the_program_is_asked_for_nothing() -> Outcome {
+    let mut world = World::new()?;
+    world.merges("one")?;
+    let lanes = world.folder.path().join("build/lanes.toml");
+    let without = LANES.replace("[\"co-recorder\"]", "[\"cargo test\"]");
+    fs::write(&lanes, without)?;
+    assert_eq!(world.pass(48)?, None);
+    assert_eq!(world.duty.lacking, [world.repo.clone()].into());
+    fs::write(&lanes, LANES)?;
+    assert!(world.pass(0)?.is_some());
+    assert_eq!(world.duty.lacking, BTreeSet::new());
     Ok(())
 }
 

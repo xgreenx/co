@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     thread,
 };
@@ -63,6 +64,7 @@ impl Starting<'_> {
             runs: runs.clone(),
             adds: Arc::new(AddsHere(runs)),
             is_under_way: false,
+            lacking: BTreeSet::new(),
         })
     }
 }

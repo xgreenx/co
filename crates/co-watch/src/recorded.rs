@@ -120,6 +120,8 @@ pub struct Recordings {
     pub adds: Arc<dyn Adds>,
     /// Whether a recording goes on.
     pub is_under_way: bool,
+    /// The repositories whose machine the settings do not let run the program, each named in the log once.
+    pub lacking: BTreeSet<Repo>,
 }
 
 /// What the duty keeps.
@@ -279,6 +281,7 @@ impl Duty for Recordings {
         if let Some(recording) = kept.under_way.clone() {
             self.follow(recording, kept, &lanes, now)?;
         }
+        self.tell_lacking(&lanes);
         if kept.under_way.is_none() {
             kept.under_way = self.start(&mut kept.before, &lanes, now)?;
         }
@@ -329,6 +332,20 @@ impl Recordings {
         }
         kept.under_way = None;
         Ok(())
+    }
+
+    /// Names each repository whose runs leave for a machine that has no such program: nothing is recorded there.
+    fn tell_lacking(&mut self, lanes: &Lanes) {
+        let lacks = |repo: &Repo| {
+            lanes.sends(repo).is_some()
+                && !lanes.sends_command(repo, &[PROGRAM.to_owned()])
+        };
+        let lacking: BTreeSet<Repo> =
+            self.work.repositories().into_iter().filter(lacks).collect();
+        for repo in lacking.difference(&self.lacking) {
+            tracing::warn!(%repo, "what each test runs is not recorded: the server has no `{PROGRAM}` by `programs` under `[leaves]` of lanes.toml");
+        }
+        self.lacking = lacking;
     }
 
     /// Adds the first recording that is due.
