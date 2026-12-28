@@ -1,0 +1,1 @@
+- **What the builds of a merged or closed request left goes before the next build,** and one repository whose open requests are not known keeps only its own. Before, it went at the start of a pass alone, which can last for hours while new heads come, and one such repository kept that of all.

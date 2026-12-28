@@ -390,7 +390,7 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
@@ -593,9 +593,9 @@ impl StrangerFolder<'_> {
 }
 
 impl OwnCompiler {
-    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others. One
-    /// that does not go keeps none of the others.
-    fn let_go_but(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) -> io::Result<()> {
+    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others but
+    /// those that it names with none. One that does not go keeps none of the others.
+    fn let_go_but(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) -> io::Result<()> {
         for (name, of_repo) in self.left()? {
             let mut open = open.iter();
             let open = open.find(|(repo, _)| repo.to_string() == name);
@@ -617,6 +617,7 @@ impl OwnCompiler {
             if let Err(error) = &free {
                 tracing::warn!(%name, %error, "a folder does not leave the place where it was built");
             }
+            let Some(numbers) = numbers else { continue };
             for folder in Folders::of(&site.of_repo)? {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 let is_open = |number| numbers.contains(&number);
