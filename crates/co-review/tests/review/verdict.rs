@@ -272,6 +272,7 @@ impl Bench {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }
@@ -2778,16 +2779,12 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
 }
 
 #[test]
-fn since_from_a_head_the_clone_lacks_prints_the_whole_change_and_names_the_fetch()
--> Outcome {
+fn since_from_a_head_that_is_lacking_prints_the_whole_change_and_names_it() -> Outcome {
     let clone = Clone::open(100)?;
     let gone = "e".repeat(40);
     clone.typed("peer", &gone, Typed::whole())?;
-    let fetch = format!(
-        "has no commit {gone}: fetch it first: `git -C {} fetch origin {gone}",
-        clone.path.display()
-    );
-    assert!(clone.whole_for("peer", &fetch)?);
+    let lacks = format!("the commits at hand lack {gone}");
+    assert!(clone.whole_for("peer", &lacks)?);
     Ok(())
 }
 

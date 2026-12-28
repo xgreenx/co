@@ -9,12 +9,7 @@ use std::{
     time::Duration,
 };
 
-use co_callers::{
-    Files as TextFiles,
-    OwnTests,
-};
 use co_core::{
-    At,
     ChangeId,
     ChangeName,
     ChangeOpened,
@@ -26,7 +21,6 @@ use co_core::{
     Group,
     Home,
     MANAGER,
-    MergeTable,
     NamesChange as _,
     PrState,
     Refusal,
@@ -63,6 +57,11 @@ use crate::{
         CompanyError,
     },
     step::Seen,
+    tested::{
+        TestRuns,
+        Tested,
+        Untested,
+    },
 };
 
 /// How long the move of a main branch may take, which lays the files of its checkout.
@@ -90,37 +89,17 @@ pub struct LocalMerge {
     pub head: Sha,
     /// The numbers of the test runs that its files ask for; none where they ask for none.
     pub runs: Vec<u64>,
+    /// Why they ask for none.
+    #[serde(default)]
+    pub unasked: Option<String>,
     /// What the check of the company's settings found, where it found something that stops no merge.
     pub settings: Option<String>,
     /// Its branch, where that has commits which no reviewer read and which stay out.
     pub ahead: Option<String>,
 }
 
-/// The newest run of a test that came to an end of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EndedRun {
-    /// Its number.
-    pub id: u64,
-    /// Whether it passed.
-    pub passed: bool,
-}
-
 /// What a merge asks beside the store and git.
 pub trait AsksBeforeMerge {
-    /// The newest run of the command `words` in `folder`, over exactly the files of `tree`, among those that passed or
-    /// failed. A command for every test is also run by another that runs them all, and by none that keeps to some.
-    /// None on these files is older than `since`.
-    fn last_run(
-        &self,
-        tree: &str,
-        folder: &Path,
-        words: &str,
-        since: At,
-    ) -> Result<Option<EndedRun>, Refusal>;
-
-    /// The arguments of `co run add` that make such a run of the whole command `words`.
-    fn whole_run(&self, words: &str) -> String;
-
     /// What the check of the company's settings finds once `change` of the company's own repository is in at `head`.
     fn settings(&self, change: &ChangeName, head: &Sha) -> Result<Files, Refusal>;
 }
@@ -131,6 +110,8 @@ pub struct Local<'a> {
     pub places: &'a [Place],
     /// The home that their checkouts are below.
     pub home: &'a Home,
+    /// The test runs there.
+    pub runs: &'a dyn TestRuns,
     /// What it asks.
     pub asks: &'a dyn AsksBeforeMerge,
 }
@@ -189,58 +170,6 @@ impl Stand {
 }
 
 impl Company<'_> {
-    /// The row of approvals.toml by which `repo` names the command of its tests, in words.
-    fn row_of_tests(repo: &Repo) -> String {
-        format!(
-            "`[[gate.merge.tested]]` with `repo = \"{repo}\"`, `globs = [\"**\"]` and that command as `run`"
-        )
-    }
-
-    /// How `repo` goes by another command than the one that `co` found, in words.
-    fn by_another(repo: &Repo) -> String {
-        format!(
-            "Where the project needs another command, build/approvals.toml of the company takes a row {}.",
-            Company::row_of_tests(repo)
-        )
-    }
-
-    /// The test runs that a change of `paths` to `head` asks for in `place`, whose checkout is `clone`: those of the rows of
-    /// `table` that name the repository, else every test of the project. Refused for a project whose tests nobody named and
-    /// `co` does not know; the company's own files are tried by the check of its settings.
-    fn asked_runs(
-        place: &Place,
-        table: &MergeTable,
-        paths: &[&str],
-        head: &Sha,
-        clone: &Checkout,
-    ) -> Result<Vec<OwnTests>, Refusal> {
-        let repo = &place.repo;
-        if !table.asks_every_test(repo) {
-            let named = table.unnamed_runs(repo, paths, "").into_iter();
-            return Ok(named
-                .map(|command| OwnTests {
-                    folder: String::new(),
-                    command,
-                })
-                .collect());
-        }
-        let files = TextFiles {
-            clone: clone.path(),
-            commit: head,
-            runner: &System::default(),
-        };
-        let own = OwnTests::of(&files).map_err(|why| {
-            Refusal::new(format!("{why}. {}", Company::by_another(repo)))
-        })?;
-        if own.is_empty() && !REPOSITORY.eq_ignore_ascii_case(repo.as_str()) {
-            return Err(Refusal::new(format!(
-                "co knows no command that runs the tests of {repo}, so build/approvals.toml of the company needs a row {}.",
-                Company::row_of_tests(repo)
-            )));
-        }
-        Ok(own)
-    }
-
     /// `change`, once nothing keeps it from the main branch of its repository. Refused for a session that is no owner of the
     /// merge gate, while the owner's stop or hold covers it, for a repository of no row of `local`, before every review that
     /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner,
@@ -326,50 +255,20 @@ impl Company<'_> {
             ))
             .into());
         }
-        let tree = clone.tree(opened.head.as_str()).map_err(Refusal::from)?;
-        // The files hold those of the commit that the change began at.
-        let since = clone
-            .committed(opened.base.as_str())
-            .map_err(Refusal::from)?;
-        let by_another = match table.asks_every_test(&place.repo) {
-            true => format!(" {}", Company::by_another(&place.repo)),
-            false => String::new(),
+        let untested = Untested {
+            repo: &place.repo,
+            base: opened.base.as_str(),
+            head: &opened.head,
+            paths: &paths,
+            clone: &clone,
+            task: Some(&task.id),
+            fork: false,
         };
-        let mut runs = Vec::new();
-        for OwnTests { folder, command } in
-            Company::asked_runs(place, table, &paths, &opened.head, &clone)
-                .map_err(|why| stays(why.to_string()))?
-        {
-            let words = &command;
-            let at = match folder.is_empty() {
-                true => "at the top".to_owned(),
-                false => format!("in `{}`", folder.trim_end_matches('/')),
-            };
-            let again = format!(
-                "`co run add --task {} {}` {at} of a checkout of {} runs it.{by_another}",
-                task.id,
-                local.asks.whole_run(words),
-                opened.head.short_sha()
-            );
-            match local
-                .asks
-                .last_run(&tree, Path::new(&folder), words, since)?
-            {
-                Some(EndedRun { id, passed: true }) => runs.push(id),
-                Some(EndedRun { id, passed: false }) => {
-                    return Err(stays(format!(
-                        "run {id} of `{words}` failed on its files. {again}"
-                    ))
-                    .into());
-                }
-                None => {
-                    return Err(stays(format!(
-                        "its files ask for a run of `{words}`, and none ended on them. {again}"
-                    ))
-                    .into());
-                }
-            }
-        }
+        let (runs, unasked) = match untested.stands(table, local.runs)? {
+            Tested::Passed(runs) => (runs, None),
+            Tested::Owed(why) => return Err(stays(why).into()),
+            Tested::NotAsked(why) => (Vec::new(), Some(why)),
+        };
         let own = REPOSITORY.eq_ignore_ascii_case(place.repo.as_str());
         let settings = match own.then(|| local.asks.settings(name, &opened.head)) {
             Some(found) => match found? {
@@ -397,6 +296,7 @@ impl Company<'_> {
                 main: place.main.clone(),
                 head: opened.head.clone(),
                 runs,
+                unasked,
                 settings,
                 ahead: ahead.map(|_| opened.branch.clone()),
             },

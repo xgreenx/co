@@ -149,6 +149,7 @@ pub use last_look::{
     Later,
     LookWait,
     Looker,
+    PartsLeft,
     RowLook,
 };
 pub use linked_request::{
@@ -604,16 +605,22 @@ impl Task {
         if !matches!(created, Some(Body::Created(_))) {
             return Err(TaskError::Uncreated);
         }
-        let mut task = Task {
+        let task = Task {
             id: id.to_owned(),
             events: Vec::with_capacity(events.len()),
             ..Task::default()
         };
-        for (number, event) in (1..).zip(events) {
-            task.apply(event)
+        task.grown(events)
+    }
+
+    /// This task with `events`, the next ones of its log.
+    pub(crate) fn grown(mut self, events: Vec<Arc<Event>>) -> Result<Task, TaskError> {
+        for event in events {
+            let number = self.events.len() + 1;
+            self.apply(event)
                 .map_err(|source| TaskError::Step { number, source })?;
         }
-        Ok(task)
+        Ok(self)
     }
 
     pub(crate) fn apply(&mut self, mut event: Arc<Event>) -> Result<(), StepError> {

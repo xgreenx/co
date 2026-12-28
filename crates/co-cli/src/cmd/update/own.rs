@@ -40,7 +40,10 @@ use co_core::{
     StartsAlone as _,
     System,
 };
-use co_github::Commit;
+use co_github::{
+    Checked,
+    Commit,
+};
 use co_run::What;
 use co_sys::FileLock;
 use co_watch::train::End;
@@ -89,6 +92,8 @@ const LOG: &str = "build.log";
 const MISSED: &str = "build-missed";
 /// As many builds put off in a row are told, as with the calls of the daemon that miss a step.
 const TOLD_AT: u32 = 2;
+/// How far main was when the next build could begin first: a [`Reached`].
+const REACHED: &str = "build-reached";
 /// When a build ended last, which the daemon follows.
 const BUILT: &str = "built";
 /// The file in which a commit names its compiler.
@@ -105,6 +110,15 @@ struct PutOff {
     /// Whether this program lacks the compiler: none of them began then.
     #[serde(default)]
     elsewhere: bool,
+}
+
+/// The newest commit of main when a build could begin first. One waits for the checks of the commits up to it, and for no
+/// later one's, which would put it off for as long as main moves on.
+#[derive(Serialize, Deserialize)]
+struct Reached {
+    /// The version that main named then.
+    named: Sha,
+    tip: Sha,
 }
 
 /// A version that this machine builds.
@@ -323,17 +337,57 @@ impl Way<'_> {
 
     /// The newest of `later`, the commits of `repo`'s main after a version, newest first, that this machine builds: its
     /// checks passed. None where the settings have it build none.
-    pub(crate) fn own(
+    fn own(&self, repo: &Repo, later: Vec<Sha>) -> Result<Option<Sha>, Refusal> {
+        let checked = self.checked(repo, &later)?;
+        Ok(later.into_iter().find(|rev| checked.passed.contains(rev)))
+    }
+
+    /// The one that a build of the version after `named` takes, by the same words; none too while the checks of a newer one
+    /// go on that was there when it could begin first.
+    pub(crate) fn own_next(
         &self,
-        repo: &Repo,
+        named: &Commit,
         later: Vec<Sha>,
     ) -> Result<Option<Sha>, Refusal> {
-        if later.is_empty() || !self.daemon()?.is_some_and(|next| next.here) {
+        let checked = self.checked(&named.repo, &later)?;
+        let newest = later.iter().position(|rev| checked.passed.contains(rev));
+        let (Some(newest), Some(tip)) = (newest, later.first()) else {
+            return Ok(None);
+        };
+        let reached = self.reached(named, tip)?;
+        let mut newer = later[..newest].iter().skip_while(|rev| **rev != reached);
+        if newer.any(|rev| checked.under_way.contains(rev)) {
             return Ok(None);
         }
-        let passed = Commit::passed_on_main(repo, self.update.github);
-        let passed = passed.map_err(Refusal::of)?;
-        Ok(later.into_iter().find(|rev| passed.contains(rev)))
+        Ok(later.into_iter().nth(newest))
+    }
+
+    /// How the checks of `later` stand; nothing of them where the settings have this machine build none.
+    fn checked(&self, repo: &Repo, later: &[Sha]) -> Result<Checked, Refusal> {
+        if later.is_empty() || !self.daemon()?.is_some_and(|next| next.here) {
+            return Ok(Checked::default());
+        }
+        Commit::checked_on_main(repo, self.update.github).map_err(Refusal::of)
+    }
+
+    /// The newest commit of main when a build after `named` could begin first: `tip` where that is now.
+    fn reached(&self, named: &Commit, tip: &Sha) -> Result<Sha, Refusal> {
+        let file = self.folder().join(REACHED);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", file.display()));
+        if let Some(text) = fs::read(&file).if_there().map_err(unread)? {
+            let kept: Reached =
+                serde_json::from_slice(&text).map_err(|e| unread(e.into()))?;
+            if kept.named == named.rev {
+                return Ok(kept.tip);
+            }
+        }
+        let now = Reached {
+            named: named.rev.clone(),
+            tip: tip.clone(),
+        };
+        let text = serde_json::to_string(&now).map_err(Refusal::of)?;
+        self.writes(REACHED, &text)?;
+        Ok(now.tip)
     }
 
     pub(crate) fn wanted(&self, commit: Commit) -> Result<Wanted, Refusal> {
@@ -441,7 +495,10 @@ impl Way<'_> {
         let Some((named, mut next)) = self.next_own()? else {
             return Ok(());
         };
-        match self.built(&mut next) {
+        let built = self.built(&mut next);
+        // Another build begins at a moment of its own.
+        self.forgets(REACHED)?;
+        match built {
             Ok(()) => out.print(format_args!("built {}\n", next.version))?,
             Err(why) => {
                 out.print(format_args!("{}: {why}\n", next.version))?;
@@ -458,11 +515,17 @@ impl Way<'_> {
                 }
             }
         }
-        let missed = self.folder().join(MISSED);
-        fs::remove_file(&missed)
-            .if_there()
-            .map_err(|e| Refusal::new(format!("{}: {e}", missed.display())))?;
+        self.forgets(MISSED)?;
         self.writes(BUILT, &Timestamp::now())
+    }
+
+    /// Removes the file `name` of the folder, if it is there.
+    fn forgets(&self, name: &str) -> Result<(), Refusal> {
+        let file = self.folder().join(name);
+        fs::remove_file(&file)
+            .if_there()
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        Ok(())
     }
 
     /// Builds the program of `next` and keeps it, or that of a newer one, which `next` is then.

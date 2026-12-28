@@ -92,7 +92,7 @@ impl Sends<'_> {
         }
     }
 
-    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    /// Whether a test that `what` picks starts a sandbox, so that no run that a session holds can pass it.
     pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
         self.away().hosts(what)
     }

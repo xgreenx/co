@@ -2,6 +2,9 @@
 
 use std::path::PathBuf;
 
+use co_core::Repo;
+use co_github::Mirrors;
+
 /// What copies are for. Each use has its own, since a fetch moves the refs that another use reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyUse {
@@ -49,6 +52,12 @@ impl StateCopies {
     /// Those in the state folder `state`.
     pub fn of(state: PathBuf) -> StateCopies {
         StateCopies { state }
+    }
+
+    /// The copy of `repo` that the daemon follows callers by, where there is one.
+    pub fn read_by(&self, repo: &Repo) -> Option<PathBuf> {
+        let copy = Mirrors::git_dir(&self.at(CopyUse::Callers), repo);
+        copy.is_dir().then_some(copy)
     }
 
     /// The folder of the copies for `used`.

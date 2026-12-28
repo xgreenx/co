@@ -585,9 +585,19 @@ pub struct Lints<G> {
     pub again: bool,
 }
 
-/// The last commit of each open request and change of which its author heard all that the lints refuse, by its name.
+/// The last commit of each open request and change of which its author heard all that the lints refuse, by its name. By
+/// `found in` and the name of a change, the one of which they heard what the lints found and did not refuse.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintsTold(pub BTreeMap<String, Sha>);
+
+impl LintsTold {
+    const FOUND: &str = "found in ";
+
+    /// The key for what was found in the change `link`, beside its own: a later look may still refuse.
+    fn found(link: &str) -> String {
+        format!("{}{link}", Self::FOUND)
+    }
+}
 
 impl<G: GitHub> Lints<G> {
     /// Turns back each of the `ready` requests whose author was `told` at its last commit, while that still stops it. So the
@@ -654,8 +664,14 @@ impl<G: GitHub> Lints<G> {
         due
     }
 
-    /// What its author hears of `name`, which has a place that a lint refuses at `head`, and why.
-    fn refused(name: &ReviewName, head: &Sha, why: &str) -> String {
+    /// What its author hears of `name`, which has a place that a lint refuses at `head`, why, and what the lints `asked` there
+    /// beside it.
+    fn refused(
+        name: &ReviewName,
+        head: &Sha,
+        why: &str,
+        asked: Option<String>,
+    ) -> String {
         let mend = match name {
             ReviewName::Request(pr) => {
                 format!(
@@ -668,7 +684,42 @@ impl<G: GitHub> Lints<G> {
                 )
             }
         };
-        format!("**{mend}** At {head}, {why}")
+        let refused = format!("**{mend}** At {head}, {why}");
+        match asked {
+            Some(asked) => format!("{}\n\nThey also ask:\n{asked}", refused.trim_end()),
+            None => refused,
+        }
+    }
+
+    /// What `author` hears of `linted` at `head` of a change that no request shows, where the lints keep nothing of it; none
+    /// before each of them has looked, and where they found nothing. A request's author hears it from `co pr link`.
+    fn found(
+        Head { name, sha }: &Head,
+        linted: &Linted,
+        rules: &LintRules,
+        author: &str,
+    ) -> Option<Tell> {
+        let ReviewName::Change(..) = name else {
+            return None;
+        };
+        let asked = linted.asked(rules).filter(|_| linted.is_whole())?;
+        let text = |go_on: &str| {
+            format!("**The lints ask about {name}.** {go_on}\nAt {sha}:\n{asked}")
+        };
+        Some(match linted.asks(rules) {
+            true => {
+                let text = text(
+                    "Mend it, then open it again: `co change open`. Where the code is right as it is, tell its reviewers why.",
+                );
+                Tell::ask(author, text, Wake::Now)
+            }
+            false => {
+                let text = text(
+                    "Where they are right, mend it, then open it again: `co change open`. Its merge waits for no answer.",
+                );
+                Tell::notice(author, text, Wake::Now)
+            }
+        })
     }
 
     /// What whoever asked for the merge of a change hears once that, which was refused before they had read `head`, goes.
@@ -789,9 +840,10 @@ impl<G: GitHub> Lints<G> {
             .iter()
             .map(|request| request.name.to_string())
             .collect();
-        told.0.retain(|link, _| {
+        told.0.retain(|key, _| {
+            let link = key.strip_prefix(LintsTold::FOUND).unwrap_or(key);
             let of_unknown = |name: ReviewName| unknown.contains(name.repo());
-            links.contains(link) || link.parse().is_ok_and(of_unknown)
+            links.iter().any(|one| one == link) || link.parse().is_ok_and(of_unknown)
         });
         self.turn_back(&ready, told);
         let due = self.due(due, now);
@@ -829,18 +881,35 @@ impl<G: GitHub> Lints<G> {
             };
             let link = request.name.to_string();
             let stop = linted.stops(&rules, &UnreadFiles::default());
-            let is_told = told.0.get(&link) == Some(&request.head);
+            let is_told = |key: &str| told.0.get(key) == Some(&request.head);
             // One message says all of a commit, so it waits for the first build.
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
-            let is_new = !request.draft && is_whole && !is_told;
+            let is_new = !request.draft && is_whole && !is_told(&link);
             // One that nobody can be told of stays ready, and its merge waits.
-            if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
-                && let Some(author) = authors.get(&request.name.change())
-            {
-                let text = Self::refused(&request.name, &request.head, &why);
-                tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
-                told.0.insert(link, request.head.clone());
+            if is_new && let Some(author) = authors.get(&request.name.change()) {
+                let author = &author.session;
+                let found = LintsTold::found(&link);
+                let (tell, key) = match stop {
+                    Some(Gap::Author(why)) => {
+                        let beside = linted.asked(&rules).filter(|_| pr.is_none());
+                        let text =
+                            Self::refused(&request.name, &request.head, &why, beside);
+                        (Some(Tell::ask(author.clone(), text, Wake::Now)), link)
+                    }
+                    _ if is_told(&found) => (None, found),
+                    _ => {
+                        let head = Head {
+                            name: request.name.clone(),
+                            sha: request.head.clone(),
+                        };
+                        (Self::found(&head, &linted, &rules, author), found)
+                    }
+                };
+                if let Some(tell) = tell {
+                    tells.push(tell);
+                    told.0.insert(key, request.head.clone());
+                }
             }
             let said = Said {
                 rules: rules.clone(),

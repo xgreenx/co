@@ -104,11 +104,11 @@ fn a_merge_updates_co_in_a_home_without_a_work_folder() {
     let fixture = Fixture::on("main");
     assert!(!fixture.home.path().join(&*WORK).exists());
 
-    assert_eq!(fixture.merge(), "update\n");
+    assert_eq!(fixture.merge(), "update --keep\n");
 }
 
 /// Break: write `main` for `@MAIN@` in the hook.
 #[test]
 fn a_merge_updates_co_on_a_main_branch_of_another_name() {
-    assert_eq!(Fixture::on("trunk").merge(), "update\n");
+    assert_eq!(Fixture::on("trunk").merge(), "update --keep\n");
 }
