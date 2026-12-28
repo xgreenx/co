@@ -1,0 +1,2 @@
+- **A line in a `Cargo.toml` and an example no longer have whole packages tested again.** A dependency that comes or goes as `name.workspace = true` picks tests by the changed code alone where another package asks for the same one all along, and so does a line of the workspace that no package names. An example picks the tests that start one.
+- **A test that puts the path of a file together as it runs is picked where its code names the folder or the end of the path.** `co callers tests` lists each changed file that no code names.

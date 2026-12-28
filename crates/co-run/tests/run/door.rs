@@ -93,7 +93,6 @@ impl Door {
             command: ["cargo", "test"].map(str::to_owned).into(),
             shown: None,
             hosted: None,
-            folder: None,
         };
         let machine = Machine {
             silent,
@@ -101,12 +100,8 @@ impl Door {
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
-        let ended = machine.run(
-            &job,
-            |_| Ok(Parcel::Tar(files.to_vec()).into()),
-            &waits,
-            &mut log,
-        );
+        let ended =
+            machine.run(&job, |_| Ok(Parcel::Tar(files.to_vec())), &waits, &mut log);
         Ok((ended, String::from_utf8(log)?))
     }
 }
@@ -239,12 +234,11 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         command: vec!["cargo".to_owned()],
         shown: None,
         hosted: None,
-        folder: None,
     };
     let waits = folder.path().join("waits");
     let ended = nowhere.run(
         &job,
-        |_| Ok(Parcel::Tar(Vec::new()).into()),
+        |_| Ok(Parcel::Tar(Vec::new())),
         &waits,
         &mut Vec::new(),
     );

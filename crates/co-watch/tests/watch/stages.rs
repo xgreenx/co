@@ -488,7 +488,6 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             clone: "/work/oven".into(),
             folder: "".into(),
             commit: None,
-            branch: None,
             tree: None,
             command: vec!["cargo".to_owned(), "test".to_owned()],
             lane: Lane::Main,
