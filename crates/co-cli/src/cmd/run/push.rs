@@ -266,24 +266,6 @@ impl Pushing<'_, '_> {
 }
 
 impl Queue<'_, '_> {
-    /// Whether the checks of a push of `files` run Clippy, so that nobody starts one by hand.
-    pub(crate) fn push_runs_clippy(
-        &self,
-        files: &Files,
-        lanes: &Lanes,
-    ) -> Result<bool, Refusal> {
-        let steps = lanes.push(&files.clone, files.repo.as_ref());
-        let clippy = steps
-            .iter()
-            .flatten()
-            .any(|command| Self::is_clippy(command));
-        Ok(clippy && self.stays(files, &steps, lanes)?.is_none())
-    }
-
-    pub(crate) fn is_clippy(command: &[String]) -> bool {
-        command.starts_with(&["cargo".to_owned(), "clippy".to_owned()])
-    }
-
     /// The run that checked the commit of `files` for its push by exactly `command`; none where that did not pass.
     pub(crate) fn push_ran(
         &self,
@@ -306,7 +288,7 @@ impl Queue<'_, '_> {
     }
 
     /// Why the checks of a push of `files` cannot run on the other machine; none where they can.
-    fn stays(
+    pub(super) fn stays(
         &self,
         files: &Files,
         steps: &[Vec<Vec<String>>],

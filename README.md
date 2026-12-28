@@ -412,7 +412,7 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them.
 
-A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them.
+A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
 
 ### Page
 

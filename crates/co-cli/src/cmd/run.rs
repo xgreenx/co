@@ -145,6 +145,7 @@ use crate::{
 
 mod affected;
 pub mod hand;
+mod named;
 pub mod names;
 pub mod order;
 pub(crate) mod push;
@@ -896,14 +897,7 @@ impl AddArgs {
         let lanes = Lanes::of(queue.company.build())?;
         lanes.admits(&self.command)?;
         let ground = self.ground(queue, &lanes)?;
-        if Queue::is_clippy(&self.command)
-            && queue.push_runs_clippy(&ground.files, &lanes)?
-        {
-            return Err(Refusal::new(
-                "not queued: `git push` runs Clippy by itself, on the commit that it sends. Commit and push: a message names each \
-                 place that fails, and nothing is sent before it passed",
-            ));
-        }
+        queue.leaves_to_push(&self, &ground.files, &lanes)?;
         let anew = self.all.is_some() || self.trial || self.mac.is_some();
         if !anew
             && let Some(run) = queue.push_ran(&self.command, &ground.files, &lanes)?

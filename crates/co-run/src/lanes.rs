@@ -224,6 +224,16 @@ struct RepoRun {
     /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
     /// of them passed. Without it, what the manifest at the top of the clone asks for.
     push: Option<Vec<Vec<Program>>>,
+    /// What a member starts by hand of the runs that a push makes by itself; all of them without it.
+    by_hand: Option<ByHand>,
+}
+
+/// What a member may start of the runs that a push makes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ByHand {
+    /// The tests that they name.
+    Named,
 }
 
 /// What checks a commit before it is pushed where the settings say nothing, by the manifest at the top of the clone.
@@ -864,6 +874,12 @@ impl Lanes {
             .filter(|command| self.starts(command))
             .map(|command| vec![command])
             .collect()
+    }
+
+    /// Whether a member of `repo` starts by hand, of what a push runs by itself, the tests that they name alone.
+    pub fn names_by_hand(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

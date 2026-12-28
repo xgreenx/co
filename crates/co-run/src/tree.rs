@@ -223,6 +223,26 @@ impl Files {
         command.first().is_some_and(|program| program == "cargo") && !elsewhere
     }
 
+    /// Whether `command` is of another project than the one at the clone's top: it names one, or starts in the folder of a
+    /// cargo workspace or a Foundry project of its own.
+    pub fn is_apart(&self, command: &[String]) -> bool {
+        let names = |word: &String| {
+            let option = word.split_once('=').map_or(word.as_str(), |(own, _)| own);
+            ["--manifest-path", "--root"].contains(&option)
+        };
+        let own = |folder: &Path| {
+            let folder = self.clone.join(folder);
+            let is_workspace =
+                Manifest::of(&folder).is_some_and(|own| own.is_workspace());
+            is_workspace || folder.join("foundry.toml").is_file()
+        };
+        let mut below = self
+            .folder
+            .ancestors()
+            .filter(|folder| !folder.as_os_str().is_empty());
+        command.iter().any(names) || below.any(own)
+    }
+
     /// Refuses a `cargo` command in a folder of the clone that no package holds.
     pub fn builds(&self, command: &[String]) -> Result<(), Refusal> {
         let mut folders = self.folder.ancestors();

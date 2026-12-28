@@ -1,5 +1,7 @@
 //! The runs that a push makes by itself, told from the tests that a member names while they write them.
 
+use std::fmt;
+
 use super::Cargo;
 
 /// A run of all that its files or crates have.
@@ -7,8 +9,21 @@ use super::Cargo;
 pub enum WholeRun {
     /// Clippy, of whatever crates.
     Clippy,
-    /// The tests of a file, a crate or the workspace, and none by its name.
-    Tests,
+    /// The Rust tests of a file, a crate or the workspace, and none by its name.
+    Cargo,
+    /// The tests of contracts, and none by its name.
+    Forge,
+    /// The browser tests of a file or of all, and none by its name.
+    Playwright,
+}
+
+impl fmt::Display for WholeRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            WholeRun::Clippy => "Clippy",
+            WholeRun::Cargo | WholeRun::Forge | WholeRun::Playwright => "the tests",
+        })
+    }
 }
 
 impl WholeRun {
@@ -28,9 +43,9 @@ impl WholeRun {
             let named = |names: &[&str]| names.iter().any(|name| !name.is_empty());
             return match (cargo.verb, &cargo.names[..]) {
                 ("clippy", _) => Some(WholeRun::Clippy),
-                ("test", names) if !named(names) => Some(WholeRun::Tests),
+                ("test", names) if !named(names) => Some(WholeRun::Cargo),
                 ("nextest", ["run", names @ ..]) if !named(names) => {
-                    Some(WholeRun::Tests)
+                    Some(WholeRun::Cargo)
                 }
                 _ => None,
             };
@@ -41,8 +56,30 @@ impl WholeRun {
                 .take_while(|two| !two[0].starts_with("--"))
                 .any(|two| two[0] == program && two[1] == verb)
         };
-        let is_whole = starts("forge", "test") && !has(&["--match-test", "--mt"])
-            || starts("playwright", "test") && !has(&["-g", "--grep"]);
-        is_whole.then_some(WholeRun::Tests)
+        if starts("forge", "test") && !has(&["--match-test", "--mt"]) {
+            Some(WholeRun::Forge)
+        } else if starts("playwright", "test") && !has(&["-g", "--grep"]) {
+            Some(WholeRun::Playwright)
+        } else {
+            None
+        }
+    }
+
+    /// How a member starts by hand what they work on, in a sentence.
+    pub fn by_name(self) -> &'static str {
+        match self {
+            WholeRun::Clippy => {
+                "`co run add -- cargo check --workspace --all-targets` says whether it compiles"
+            }
+            WholeRun::Cargo => {
+                "A test that you write starts by its name: `co run add -- cargo test --workspace --test <file> <name>`"
+            }
+            WholeRun::Forge => {
+                "A test that you write starts by its name: `co run add -- forge test --match-test <name>`"
+            }
+            WholeRun::Playwright => {
+                "A test that you write starts by its name: `co run add -- npx playwright test <file> -g \"<name>\"`"
+            }
+        }
     }
 }

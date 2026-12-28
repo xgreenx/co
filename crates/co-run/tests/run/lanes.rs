@@ -518,27 +518,27 @@ fn a_whole_run_is_known_from_the_tests_that_are_named() {
             "cargo clippy -p engine --all-targets --locked -- -D warnings",
             Some(WholeRun::Clippy),
         ),
-        ("cargo test", Some(WholeRun::Tests)),
+        ("cargo test", Some(WholeRun::Cargo)),
         (
             "cargo test --workspace --no-fail-fast",
-            Some(WholeRun::Tests),
+            Some(WholeRun::Cargo),
         ),
-        ("cargo test --workspace --test one", Some(WholeRun::Tests)),
-        ("cargo test -p engine", Some(WholeRun::Tests)),
-        ("cargo test -p engine -- --nocapture", Some(WholeRun::Tests)),
+        ("cargo test --workspace --test one", Some(WholeRun::Cargo)),
+        ("cargo test -p engine", Some(WholeRun::Cargo)),
+        ("cargo test -p engine -- --nocapture", Some(WholeRun::Cargo)),
         (
             "cargo test --test one -- --skip slow",
-            Some(WholeRun::Tests),
+            Some(WholeRun::Cargo),
         ),
-        ("cargo nextest run --workspace", Some(WholeRun::Tests)),
-        ("forge test --match-path a.t.sol", Some(WholeRun::Tests)),
+        ("cargo nextest run --workspace", Some(WholeRun::Cargo)),
+        ("forge test --match-path a.t.sol", Some(WholeRun::Forge)),
         (
             "npx playwright test tests/a.spec.ts --project=laptop",
-            Some(WholeRun::Tests),
+            Some(WholeRun::Playwright),
         ),
         (
             "pnpm -C ts/packages/popup exec playwright test",
-            Some(WholeRun::Tests),
+            Some(WholeRun::Playwright),
         ),
         ("cargo test --workspace --test one it_stands", None),
         ("cargo test --test-threads 1 it_stands -- --exact", None),
@@ -557,7 +557,7 @@ fn a_whole_run_is_known_from_the_tests_that_are_named() {
         assert_eq!(WholeRun::of(&words(line)), whole, "{line}");
     }
     let empty = ["cargo", "test", ""].map(str::to_owned);
-    assert_eq!(WholeRun::of(&empty), Some(WholeRun::Tests), "an empty name");
+    assert_eq!(WholeRun::of(&empty), Some(WholeRun::Cargo), "an empty name");
 }
 
 /// Breaks: leave out the list, the free programs or the words after `--`.

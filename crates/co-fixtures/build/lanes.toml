@@ -50,3 +50,7 @@ ci = { check = "ci", covers = ["cargo test"] }
 # commands of one step side by side, then those of the next. Without the line `Cargo.toml` asks for Clippy and the tests, and
 # `foundry.toml` for `forge test`.
 # push = [["cargo clippy --all-targets"], ["cargo test"]]
+# With this line a member starts by hand, of what that push runs, only tests by their names: Clippy and the tests of a whole
+# file, crate or repository are refused. The manager starts any, and so does a run with a reason that goes `alone`; tests
+# with `--mac` start too.
+# by_hand = "named"

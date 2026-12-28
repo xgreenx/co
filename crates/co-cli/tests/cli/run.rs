@@ -345,7 +345,7 @@ impl Case {
         self.run_in(&self.path("clone"), name, args)
     }
 
-    fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
+    pub(crate) fn run_in(&self, folder: &Path, name: &str, args: &[&str]) -> Output {
         self.command(folder, name, args).output().expect("co runs")
     }
 

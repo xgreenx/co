@@ -34,6 +34,8 @@ use crate::run::Case;
 /// The checks of a push in these tests: two side by side, then the tests.
 const CHECKS: &str = "away = \"away\"\n\
      push = [[\"cargo clippy --locked\", \"cargo test layers\"], [\"cargo test --workspace\"]]";
+/// What leaves a member the tests that they name.
+const NAMED: &str = "by_hand = \"named\"";
 const LIGHTS: &str = "refs/heads/lights";
 
 /// A company whose pushes of ada/engine are checked by a script in place of the other machine, a clone of it on the branch
@@ -423,7 +425,7 @@ fn a_push_of_no_branch_starts_no_check_and_one_that_the_hook_refuses_neither() {
 /// Breaks: hold a push back whose runs no other machine takes; or refuse Clippy there.
 #[test]
 fn a_repository_whose_runs_stay_here_is_pushed_unchecked() {
-    let pushes = Pushes::with("push = [[\"cargo clippy\"]]");
+    let pushes = Pushes::with(&format!("push = [[\"cargo clippy\"]]\n{NAMED}"));
     let said = pushes.goes(&["push", "origin", "lights"]);
     assert!(
         said.contains("the runs of its repository stay on this machine"),
@@ -434,24 +436,81 @@ fn a_repository_whose_runs_stay_here_is_pushed_unchecked() {
     pushes.over(1);
 }
 
-/// Breaks: queue a Clippy that a push runs; refuse a test that its writer names; or run again what passed on the commit.
+/// Breaks: queue a whole run that a push makes; or refuse a test that its writer names, or a run that no push makes.
 #[test]
-fn clippy_runs_at_the_push_alone() {
-    let pushes = Pushes::new();
-    let clippy = ["add", "--", "cargo", "clippy", "-p", "engine"];
+fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
+    let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
+    let add = |command: &str| {
+        let words = command.split_whitespace();
+        ["add", "--"].into_iter().chain(words).collect::<Vec<_>>()
+    };
+    for (command, whole) in [
+        ("cargo clippy -p engine", "Clippy"),
+        ("cargo test --workspace --no-fail-fast", "the tests"),
+        ("cargo test --workspace --test lamps", "the tests"),
+        ("cargo test -p engine", "the tests"),
+    ] {
+        let said = pushes.case.refused("ada", &add(command));
+        let runs = format!("`git push` runs {whole} by itself");
+        assert!(said.contains(&runs), "{command}: {said}");
+    }
+    assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+    for (id, command) in [(1, "cargo test --test lamps a_name"), (2, "cargo check")] {
+        pushes.case.passes("ada", &add(command));
+        pushes.over(id);
+    }
+}
+
+/// Breaks: hold the manager, a measurement or a test for this machine alone to the names; let Clippy go for this machine; or
+/// refuse what no push runs, in another workspace of the clone or where the settings say nothing.
+#[test]
+fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
+    let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
+    let (whole, mac) = (["--", "cargo", "test"], ["add", "--mac", "macos"]);
+    let clippy = [&mac[..], &["--", "cargo", "clippy"]].concat();
     let said = pushes.case.refused("ada", &clippy);
     assert!(said.contains("`git push` runs Clippy by itself"), "{said}");
-    pushes
+    let measures = ["add", "--front", "measurement"];
+    for (id, name, add) in [
+        (1, "manager", &["add"][..]),
+        (2, "ada", &mac[..]),
+        (3, "ada", &measures[..]),
+    ] {
+        pushes.case.passes(name, &[add, &whole[..]].concat());
+        pushes.over(id);
+    }
+    let tools = pushes.clone().join("tools");
+    fs::create_dir(&tools).expect("a folder");
+    fs::write(tools.join("Cargo.toml"), "[workspace]\n").expect("a manifest");
+    let ran = pushes
         .case
-        .passes("ada", &["add", "--", "cargo", "test", "a_name"]);
-    pushes.over(1);
+        .run_in(&tools, "ada", &["add", "--", "cargo", "test"]);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    pushes.over(4);
+    for setting in [
+        CHECKS.to_owned(),
+        format!("away = \"away\"\npush = []\n{NAMED}"),
+    ] {
+        let pushes = Pushes::with(&setting);
+        for (id, command) in [(1, "clippy"), (2, "test")] {
+            pushes.case.passes("ada", &["add", "--", "cargo", command]);
+            pushes.over(id);
+        }
+    }
+}
+
+/// Break: run again what passed on the commit.
+#[test]
+fn what_passed_on_a_commit_before_its_push_runs_no_second_time() {
+    let pushes = Pushes::new();
     pushes.waits(&["push", "origin", "lights"]);
-    pushes.over(2);
+    pushes.over(1);
     let layers = ["add", "--", "cargo", "test", "layers"];
     let said = pushes.case.passes("ada", &layers);
     assert!(said.contains("nothing runs: these words passed"), "{said}");
     pushes.commits("bulb");
     let said = pushes.case.passes("ada", &layers);
     assert!(said.contains(" waits in the "), "{said}");
-    pushes.over(6);
+    pushes.over(5);
 }
