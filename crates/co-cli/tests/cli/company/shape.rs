@@ -307,6 +307,7 @@ impl Station {
                     address: format!("file://{}/", home.join("origin").display()),
                     protocol: "file",
                     login: FetchLogin::Nobody,
+                    checkouts: Default::default(),
                 },
                 forks: Arc::default(),
             })),

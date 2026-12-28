@@ -102,6 +102,7 @@ fn the_tests_of_a_commit_are_built_in_the_fence_and_run_outside() -> Outcome {
         clone: at,
         commit: &commit,
         folder: &folder.path().join("tests"),
+        compiler: Compiler::SERVES,
         toolchain: &toolchain,
         bounds: Bounds::default(),
         runner: &System::default(),

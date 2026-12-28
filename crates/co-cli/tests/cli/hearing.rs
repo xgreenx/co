@@ -178,6 +178,7 @@ impl Company {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         }
     }
 

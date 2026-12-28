@@ -8,10 +8,15 @@ use std::{
     },
     os::unix::fs::PermissionsExt as _,
     path::Path,
+    slice,
     sync::Arc,
 };
 
-use co_core::PullRequestRef;
+use co_core::{
+    Home,
+    PullRequestRef,
+    company::Place,
+};
 use co_fixtures::{
     Suite,
     github::{
@@ -24,6 +29,7 @@ use co_fixtures::{
 use co_github::{
     FetchLogin,
     Merging,
+    Mirror,
     Mirrors,
     Source,
     TakenBack,
@@ -160,6 +166,7 @@ fn a_head_that_only_takes_the_base_brings_nothing_of_its_own() {
             address: format!("file://{}/", suite.root().display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     };
@@ -364,6 +371,7 @@ fn a_request_takes_a_merge_back_where_it_leaves_what_git_would() {
             address: format!("file://{}/", suite.root().display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     };
@@ -550,6 +558,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
             address: format!("file://{}/", suite.root().display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     };
@@ -564,6 +573,58 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
         .map(|one| one.pr.map(|pr| pr.number))
         .collect();
     assert_eq!(found, [Some(10), Some(11), None]);
+}
+
+/// Whoever works in the checkout stands on a branch of theirs. Breaks: ask the server of the others for it; take the commit
+/// that is checked out for the newest one; or look for the main branch under that commit's name.
+#[test]
+fn a_copy_of_a_repository_here_is_fetched_from_its_checkout() {
+    let suite = Suite::open().expect("a folder");
+    let checkout = suite.root().join("work/shop");
+    fs::create_dir_all(&checkout).expect("a folder");
+    checkout.init("main");
+    let commit = |what: &str| {
+        checkout.run(&["commit", "-q", "--allow-empty", "-m", what]);
+        sha(&checkout.run(&["rev-parse", "HEAD"]))
+    };
+    let main = commit("The start");
+    checkout.run(&["checkout", "-q", "-b", "brakes"]);
+    let left = commit("A try");
+    checkout.run(&["reset", "-q", "--hard", main.as_str()]);
+    let head = commit("The brakes");
+    let place = Place {
+        repo: repo("this.computer/shop"),
+        checkout: "work/shop".to_owned(),
+        main: "main".to_owned(),
+    };
+    let nowhere = Source {
+        address: "file:///dev/null/".to_owned(),
+        protocol: "file",
+        login: FetchLogin::Nobody,
+        checkouts: Default::default(),
+    };
+    let copies = |folder: &str| Mirrors {
+        folder: suite.root().join(folder),
+        source: nowhere
+            .clone()
+            .with_places(slice::from_ref(&place), &Home::at(suite.root())),
+        forks: Arc::default(),
+    };
+    let mirrors = copies("mirrors");
+    let mirror = mirrors.of(&place.repo);
+    mirror
+        .fetch(&["main".to_owned()].into(), &[].into())
+        .expect("a fetch");
+    assert_eq!(mirror.base("main").expect("the base"), main);
+    // No branch holds the first one any more.
+    mirror.hold(&[&left, &head]).expect("the commits");
+    assert!(mirror.has(&[&left, &head]).expect("a look"));
+
+    let newest = copies("newest");
+    let newest = newest.of(&place.repo);
+    let brought = newest.git_dir().to_owned();
+    newest.fetch_newest().expect("a fetch");
+    assert_eq!(brought.run(&["rev-parse", Mirror::NEWEST]), main.as_str());
 }
 
 /// git reads the logins of the home folder's `.netrc` by itself. Breaks, each in turn: leave a fetch that nobody signs in
@@ -589,6 +650,7 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
                 address: format!("ext::{} ", serves.display()),
                 protocol: "ext",
                 login,
+                checkouts: Default::default(),
             },
             forks: Arc::default(),
         };

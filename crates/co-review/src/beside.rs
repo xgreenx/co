@@ -23,6 +23,7 @@ use crate::{
         ABOUT,
         InWork,
     },
+    at_rest::Moves,
     company::CompanyError,
     free::FreeRow,
     last_row::Board,
@@ -181,7 +182,10 @@ impl SmallRows<'_> {
             self.store.now(),
             told,
         );
-        let free = self.board.free(member, &self.limits, None).into_iter();
+        let free = self
+            .board
+            .free(member, &self.limits, None, &Moves::default())
+            .into_iter();
         // A command names a row by its id, which no other open row may share.
         let plan = self.store.plan(&first.task)?;
         let alone = |free: &FreeRow| plan.named(&[free.row.id()]).len() == 1;

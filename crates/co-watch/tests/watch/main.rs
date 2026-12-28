@@ -7,6 +7,7 @@
 mod acted;
 mod alerts;
 mod alsochanged;
+mod appapprovals;
 mod approved;
 mod authorless;
 mod callersindex;
@@ -54,6 +55,7 @@ mod notesources;
 mod notices;
 mod offers;
 mod oldsettings;
+mod openchanges;
 mod openers;
 mod opening;
 mod overtime;

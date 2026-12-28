@@ -73,6 +73,7 @@ use crate::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears,
+    turns::TurnServed,
 };
 
 /// The shortest sleep. A read is overdue only where no pass could run, which is no reason to turn without a pause.
@@ -303,6 +304,8 @@ pub struct Offers<G, J> {
     pub github: Arc<G>,
     /// What tells whose merge a line asks for.
     pub judge: J,
+    /// What has the index of a head built first.
+    pub turns: Arc<TurnServed>,
     /// What the routes heard.
     pub news: OfferNews,
     read: BTreeMap<PullRequestRef, Read>,
@@ -315,13 +318,14 @@ impl<G, J> Offers<G, J> {
         sending: Sending,
         github: Arc<G>,
         judge: J,
-        news: OfferNews,
+        (news, turns): (OfferNews, Arc<TurnServed>),
     ) -> Offers<G, J> {
         Offers {
             staff,
             sending,
             github,
             judge,
+            turns,
             news,
             read: BTreeMap::new(),
         }
@@ -346,13 +350,15 @@ impl<G, J> Offers<G, J> {
 
 impl<G, J: Judges> Offers<G, J> {
     /// Takes a merge of an older commit than `head` off the owner's list, and puts the one that `line` asks for there
-    /// where it is the owner's and nothing else is missing, or tells its author what the line lacks; answers when it is
-    /// read again without an event, never where the company merges it. A request without a `head` is not open.
+    /// where it is the owner's and nothing else is missing, or tells its author what the line lacks. What the lints alone
+    /// keep has its index built first from `now` on. Answers when it is read again without an event, never where the
+    /// company merges it. A request without a `head` is not open.
     fn look(
         &self,
         pr: &PullRequestRef,
         line: Option<&MergeLine>,
         head: Option<&Sha>,
+        now: Timestamp,
     ) -> Result<Option<SignedDuration>, Refusal> {
         let Some(head) = head else {
             return Ok(Some(WHOLE));
@@ -371,6 +377,10 @@ impl<G, J: Judges> Offers<G, J> {
         match self.judge.whose(line)? {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
+            Whose::Unread => {
+                self.turns.line_waits(line, now);
+                Ok(Some(AGAIN))
+            }
             Whose::Untold => Ok(Some(AGAIN)),
             Whose::Unsaid => self
                 .sending
@@ -431,7 +441,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             if failed.is_none() && unread.why(&pr).is_none() {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
                 let head = head.map(|head| head.sha.clone());
-                again = self.look(&pr, subject.line(), head.as_ref()).unwrap_or_else(|error| {
+                again = self.look(&pr, subject.line(), head.as_ref(), now).unwrap_or_else(|error| {
                     tracing::warn!(%error, %pr, "co_watch::offers: whose merge it is is not known");
                     Some(AGAIN)
                 });

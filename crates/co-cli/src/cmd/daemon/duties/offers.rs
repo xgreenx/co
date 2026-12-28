@@ -15,6 +15,7 @@ impl Starting<'_> {
             room,
             staff,
             offers,
+            turns,
             ..
         } = self.common;
         let judge = daemon.looks(room, &daemon.github(), Arc::clone(staff) as _);
@@ -23,7 +24,7 @@ impl Starting<'_> {
             common.sending(),
             daemon.github(),
             judge,
-            offers.clone(),
+            (offers.clone(), Arc::clone(turns)),
         );
         self.start(offers)
     }
