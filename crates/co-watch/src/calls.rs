@@ -305,6 +305,21 @@ impl Live {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CallsTold(BTreeMap<String, Vec<Call>>);
 
+impl CallsTold {
+    /// The calls on a change of `open` that a request shows by now go on under its link, so who reads it keeps the seat.
+    fn follow(&mut self, open: &[Open]) {
+        for one in open {
+            let (link, number) = (one.change.to_string(), one.number);
+            if let Some(number) = number.map(|number| number.to_string())
+                && number != link
+                && let Some(calls) = self.0.remove(&number)
+            {
+                self.0.entry(link).or_insert(calls);
+            }
+        }
+    }
+}
+
 /// A call that is out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Call {
@@ -1480,6 +1495,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                     .is_empty()
             })
         });
+        told.follow(&open);
         self.looked.next = None;
         self.looked.rung.clear();
         self.look(&open, now)?;

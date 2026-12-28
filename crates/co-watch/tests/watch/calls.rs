@@ -720,6 +720,28 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
     );
 }
 
+/// Break: look up the calls that are out by the link alone.
+#[test]
+fn who_reads_a_change_keeps_the_seat_once_a_request_shows_it() {
+    let mut seats = Seats::of(DRAFT);
+    seats.opens(HEAD);
+    seats.turn();
+    seats.take(FIRST, Some("C-0001")).unwrap();
+    seats.turn();
+    let shown = ChangeShown {
+        change: "C-0001".parse().unwrap(),
+        url: pull(URL),
+    };
+    seats.write(AUTHOR, shown);
+    seats.github(READY);
+    seats.turn();
+    let followed = seats.duty.board.seats(&pull(URL)).unwrap();
+    let mut open = followed.seats.into_iter();
+    let read = open.find(|seat| seat.group == ["developer"]).unwrap();
+    assert_eq!(read.to.as_deref(), Some(FIRST));
+    assert_eq!(seats.open(FIRST), 1, "its ask stands");
+}
+
 /// Breaks: go by the switch alone and not by when the request was linked; by the link and not by the draft; or judge a draft
 /// that calls no role, which reads as one whose reviews are all in.
 #[test]
