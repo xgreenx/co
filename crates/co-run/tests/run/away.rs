@@ -1307,6 +1307,9 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
         heard("0")?,
         Some(vec![Heard::Noticed, Heard::Missed, Heard::Unsure])
     );
+    let log = "\nin turn: 9\nleft out mine\n\nin turn: 2\nleft out old|setUp\n1 missed\n";
+    assert_eq!(InTurn::left_out(log), ["old", "setUp"]);
+    assert!(InTurn::left_out("\nleft out it\nin turn: 1\n1 missed\n").is_empty());
     assert_eq!(heard("1500")?, Some(vec![Heard::Unsure; 3]));
     assert_eq!(turn.heard("error: it does not build"), None);
 

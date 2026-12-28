@@ -72,3 +72,12 @@ function half(uint256 all) pure returns (uint256) {
     if (all % 2 == 1) revert();
     return all / 2;
 }
+
+contract Door {
+    modifier shut() virtual { if (msg.sender == address(0)) revert(); _; }
+    function go() external shut {}
+}
+
+contract Gate is Door {
+    modifier shut() override { if (msg.sender == address(1)) revert(); _; }
+}

@@ -187,6 +187,9 @@ pub(crate) struct Function {
     /// Those it takes the place of.
     #[serde(default)]
     pub(crate) base_functions: Vec<Id>,
+    /// The same of a modifier.
+    #[serde(default)]
+    pub(crate) base_modifiers: Vec<Id>,
 }
 
 /// What a function is.

@@ -22,7 +22,10 @@ use crate::{
         Texts,
     },
 };
-use co_core::RunError;
+use co_core::{
+    RunError,
+    SolidityPath as _,
+};
 use co_facts::Find;
 use serde::{
     Deserialize,
@@ -33,6 +36,7 @@ use std::{
         BTreeMap,
         BTreeSet,
         HashMap,
+        HashSet,
     },
     fmt::Write as _,
 };
@@ -40,6 +44,19 @@ use std::{
 /// The word a block has while the guard with switch 0 is off, which none has: the tests run as they are. The next one
 /// switches off guard 1. No test sets it by chance.
 const WORD: u128 = 0x6775_6172_6400_0000;
+
+/// The folders of what a project takes from others.
+const LIBRARIES: [&str; 2] = ["lib", "node_modules"];
+/// By what a contract reads the word of its block.
+const READS_WORD: [&str; 3] = ["prevrandao", "block.difficulty", "difficulty()"];
+/// By what a test sets the block: the word itself, or all of it by going to another chain's.
+const SETS_BLOCK: [&str; 5] = [
+    ".prevrandao(",
+    ".difficulty(",
+    "electFork(",
+    ".rollFork(",
+    ".transact(",
+];
 
 /// A check that refuses a call: a `revert` below an `if`, or the call of a function there that never comes back; a
 /// `require`; or a modifier that only checks.
@@ -66,6 +83,9 @@ pub(crate) struct Guard {
 enum Off {
     /// By a condition before the statement that begins at this byte of its file.
     Statement(usize),
+    /// By another way to pass a `require`, beside its condition between these bytes: what it and the arguments behind it
+    /// call happens all the same.
+    Condition(usize, usize),
     /// By a twin of the modifier, named in the original's place.
     Modifier {
         /// Where the name ends in the guard's file.
@@ -84,9 +104,18 @@ pub struct Switched {
     guards: Vec<Guard>,
     /// The files to lay in the place of the change's, by their paths in the repository.
     pub files: BTreeMap<String, String>,
+    /// Its contracts that read the word of the block, whose answers a switch would change.
+    pub reads_word: Vec<String>,
+    /// Its tests that set the block, which switches each guard on again.
+    sets_block: Vec<String>,
 }
 
 impl Switched {
+    /// The guards that get no switch, which somebody looks at by hand.
+    pub const BY_HAND: &str = "`assert`; a revert in assembly; a revert without an `if` before it, or right before an \
+                               `else`; a `require` of a bare `true` or `false`; a modifier that writes, acts after `_`, \
+                               or is overridden; most modifiers of a library; a check in a function that returns a \
+                               storage or calldata pointer";
     /// The option of forge that sets the word.
     pub const OPTION: &str = "--block-prevrandao";
 
@@ -107,8 +136,32 @@ impl Switched {
             let project = projects.entry(guard.folder.clone()).or_default();
             project.push(guard);
         }
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths = files.paths()?;
+        let ours = |path: &&str| {
+            path.is_solidity() && !path.split('/').any(|part| LIBRARIES.contains(&part))
+        };
+        let ours: Vec<&str> = paths.iter().map(String::as_str).filter(ours).collect();
+        let whole = files.texts_within(ours, MOST_TEXT)?;
+        let whole = whole.ok_or(RunError::TooMuch {
+            what: "the contracts and their tests",
+            most: MOST_TEXT,
+        })?;
+        let holding = |folder: &str, tests: bool, words: &[&str]| -> Vec<String> {
+            whole
+                .iter()
+                .filter(|(path, _)| path.starts_with(folder))
+                .filter(|(path, _)| path.is_beside_deployed() == tests)
+                .filter(|(_, text)| words.iter().any(|word| text.contains(word)))
+                .map(|(path, _)| path.clone())
+                .collect()
+        };
         let projects = projects.into_iter().map(|(folder, guards)| Switched {
             files: Guard::switched(&guards, &texts),
+            reads_word: holding(&folder, false, &READS_WORD),
+            sets_block: holding(&folder, true, &SETS_BLOCK),
             folder,
             guards,
         });
@@ -127,6 +180,13 @@ impl Switched {
 
     /// What the lint `lint` says of the guards at the indices for which `missed` holds: no test misses them.
     pub fn finds(&self, lint: &str, missed: impl Fn(usize) -> bool) -> Vec<Find> {
+        let on_again = match self.sets_block.as_slice() {
+            [] => String::new(),
+            files => format!(
+                "; {} set the block, which switches it on again, so look there by hand",
+                files.join(", ")
+            ),
+        };
         let guards = self.guards.iter().enumerate();
         guards
             .filter(|(index, _)| missed(*index))
@@ -137,7 +197,9 @@ impl Switched {
                     line: guard.line,
                     lint: lint.to_owned(),
                     key: format!("{within}: {words}"),
-                    says: format!("without `{words}` in `{within}` every test passes"),
+                    says: format!(
+                        "without `{words}` in `{within}` every test passes{on_again}"
+                    ),
                 }
             })
             .collect()
@@ -149,6 +211,7 @@ impl Guard {
     /// changed.
     pub(crate) fn all(project: &Project, units: &BTreeMap<String, Unit>) -> Vec<Guard> {
         let mut modifiers = HashMap::new();
+        let mut overridden = HashSet::new();
         let mut refusing = Refusing::default();
         let mut files = HashMap::new();
         for (path, unit) in units {
@@ -159,12 +222,12 @@ impl Guard {
                     continue;
                 };
                 refusing.add(&contract.nodes);
-                modifiers.extend(contract.nodes.iter().filter_map(|node| match node {
-                    Declared::ModifierDefinition(modifier) => {
-                        Some((modifier.id, modifier))
+                for node in &contract.nodes {
+                    if let Declared::ModifierDefinition(modifier) = node {
+                        modifiers.insert(modifier.id, modifier);
+                        overridden.extend(&modifier.base_modifiers);
                     }
-                    _ => None,
-                }));
+                }
             }
         }
         let mut guards = Vec::new();
@@ -176,6 +239,7 @@ impl Guard {
                 file: path,
                 text,
                 modifiers: &modifiers,
+                overridden: &overridden,
                 refusing: &refusing,
                 files: &files,
                 project,
@@ -214,7 +278,7 @@ impl Guard {
     /// The files that change for its switch.
     fn edits(&self) -> impl Iterator<Item = &str> {
         let twin = match &self.off {
-            Off::Statement(_) => None,
+            Off::Statement(_) | Off::Condition(..) => None,
             Off::Modifier { into, .. } => Some(into.0.as_str()),
         };
         [self.file.as_str()].into_iter().chain(twin)
@@ -234,7 +298,8 @@ impl Guard {
         // In each file: before which byte what goes.
         let mut edits: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
         for (guard, switch) in guards.iter().zip(1..) {
-            let on = |file: &str| format!("if (_guardOn{}({switch}))", number(file));
+            let stands = |file: &str| format!("_guardOn{}({switch})", number(file));
+            let on = |file: &str| format!("if ({})", stands(file));
             let mut edit = |file, at, new| {
                 let edits: &mut Vec<_> = edits.entry(file).or_default();
                 edits.push((at, new));
@@ -242,6 +307,10 @@ impl Guard {
             let file = guard.file.as_str();
             match &guard.off {
                 Off::Statement(start) => edit(file, *start, format!("{} ", on(file))),
+                Off::Condition(from, to) => {
+                    edit(file, *from, "(".to_owned());
+                    edit(file, *to, format!(") || !{}", stands(file)));
+                }
                 Off::Modifier {
                     named,
                     twin,
@@ -435,6 +504,8 @@ struct Walk<'t, 'g> {
     file: &'t str,
     text: &'t str,
     modifiers: &'g HashMap<Id, &'t Function>,
+    /// Those that another contract's takes the place of: a call by a name of our own would pass that by.
+    overridden: &'g HashSet<Id>,
     refusing: &'g Refusing<'t>,
     /// The path of each file, by the number that a place gives.
     files: &'g HashMap<i64, &'t str>,
@@ -501,7 +572,8 @@ impl<'t> Walk<'t, '_> {
         let mut checks = statements
             .take_while(|statement| !matches!(statement, Statement::Other))
             .peekable();
-        let is_guard = checks.peek().is_some()
+        let is_guard = !self.overridden.contains(&id)
+            && checks.peek().is_some()
             && checks
                 .all(|check| self.only_checks(check) && (!foreign || check.only_calls()));
         let Some(twin) = Twin::of(text, whole).filter(|_| is_guard) else {
@@ -577,7 +649,8 @@ impl<'t> Walk<'t, '_> {
             } if below == Below::Branch => {
                 let before = self.text.get(..call.src.start).unwrap_or_default();
                 if let Some(before) = before.trim_end().strip_suffix("revert") {
-                    self.call(before.len(), call);
+                    let start = before.len();
+                    self.call(start, call, Off::Statement(start));
                 }
             }
             Statement::Expression {
@@ -588,13 +661,14 @@ impl<'t> Walk<'t, '_> {
                 match below {
                     Below::BeforeElse => {}
                     Below::Branch if self.refusing.refuses(call) => {
-                        self.call(start, call);
+                        self.call(start, call, Off::Statement(start));
                     }
-                    // What its condition changes has to happen while it is off too.
-                    _ if kind.calls("require")
-                        && call.arguments.first().is_some_and(Expression::only_reads) =>
-                    {
-                        self.call(start, call);
+                    _ if kind.calls("require") => {
+                        let condition = call.arguments.first();
+                        if let Some(place) = condition.and_then(Expression::place) {
+                            let end = place.start + place.length;
+                            self.call(start, call, Off::Condition(place.start, end));
+                        }
                     }
                     _ => {}
                 }
@@ -621,18 +695,13 @@ impl<'t> Walk<'t, '_> {
     }
 
     /// The guard that begins at `start` and ends with `call`.
-    fn call(&mut self, start: usize, call: &Call) {
+    fn call(&mut self, start: usize, call: &Call, off: Off) {
         let words = self
             .text
             .get(start..call.src.start + call.src.length)
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
-        self.add(
-            start,
-            &words,
-            &self.conditions.concat(),
-            Off::Statement(start),
-        );
+        self.add(start, &words, &self.conditions.concat(), off);
     }
 
     fn add(&mut self, start: usize, words: &str, decides: &str, off: Off) {

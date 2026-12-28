@@ -30,9 +30,15 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let kept = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
     let library = ("lib/Own.sol", OWN);
+    let block = [
+        ("Dice.sol", "block.prevrandao"),
+        ("test/Dice.t.sol", "vm.prevrandao(5);"),
+        ("test/Vault.t.sol", "vm.roll(5);"),
+        ("lib/Vm.sol", "vm.prevrandao(5);"),
+    ];
     let read = |trees: &str, files: &[(&str, &str)]| {
         clone.prints(trees);
-        let commit = clone.holding(&[files, &[library]].concat());
+        let commit = clone.holding(&[files, &[library], &block].concat());
         let index = clone.read(&commit).expect("an index");
         shelf.keep(&index, None).expect("kept");
         commit
@@ -48,8 +54,8 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     switched.expect("an answer")
 }
 
-/// Breaks: any rule of what a guard is. No guard: a modifier that writes or that ends after the function; a check whose
-/// condition moves tokens; a refusal that has an `else` behind it, or no condition before it; a library's modifier whose
+/// Breaks: any rule of what a guard is. No guard: a modifier that writes, that ends after the function or that another
+/// contract overrides; a refusal that has an `else` behind it, or no condition before it; a library's modifier whose
 /// check names what the contract may not know; a check in a function that has to set the pointer it gives back; a call of a
 /// function that may come back, or of which nothing says that it refuses.
 #[test]
@@ -73,6 +79,7 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "22 Vault.pay: open",
             "24 Vault.pay: revert Zero()",
             "25 Vault.pay: revert Late(amount)",
+            "26 Vault.pay: require(token.transfer(msg.sender, amount))",
             "31 Vault.early: _late(until)",
             "33 Vault.close: early",
             "34 Vault.close: _late(by)",
@@ -82,14 +89,22 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "61 Vault._both: _late(by)",
             "61 Vault._both: _zero()",
             "72 half: revert()",
+            "77 Door.shut: revert()",
+            "82 Gate.shut: revert()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");
+    assert_eq!(
+        finds[0].says,
+        "without `revert Late(spare)` in `Vault.open` every test passes; chain/test/Dice.t.sol set the block, which \
+         switches it on again, so look there by hand"
+    );
+    assert_eq!(project.reads_word, ["chain/Dice.sol"]);
     assert_eq!(project.words().len(), named.len());
     assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);
 }
 
-/// Breaks: put a switch before the condition, whose call would not happen; lay a library's file; or count the bytes of a
+/// Breaks: put a switch before a condition, whose call would not happen; lay a library's file; or count the bytes of a
 /// text as letters.
 #[test]
 fn a_switch_stands_right_before_what_refuses() {
@@ -99,7 +114,8 @@ fn a_switch_stands_right_before_what_refuses() {
     for line in [
         "if (end == 0) if (_guardOn1(2)) revert Zero(); until = end;",
         "external onlyOwner_guardOff3 counted locked written {",
-        "if (_guardOn1(4)) require(end > until, unicode\"früher\");",
+        " require((end > until) || !_guardOn1(4), unicode\"früher\");",
+        " require((token.transfer(msg.sender, amount)) || !_guardOn1(8));",
         "external open_guardOff5(60) returns",
         "            if (_guardOn1(6)) revert Zero();",
         "} else if (amount > 9) if (_guardOn1(7)) revert Late(amount);",

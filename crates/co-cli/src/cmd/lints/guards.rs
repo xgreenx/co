@@ -40,8 +40,8 @@ use crate::{
 const MOST: usize = 300;
 /// How far back a run for the same files is looked for: each run of the queue has a file.
 const BACK: SignedDuration = SignedDuration::from_hours(48);
-/// What runs a project's tests.
-const TESTS: [&str; 2] = ["forge", "test"];
+/// What runs a project's tests, each time with the same made-up values.
+const TESTS: [&str; 4] = ["forge", "test", "--fuzz-seed", "0x1"];
 
 /// The guards of a change, in the clone that holds it.
 pub(crate) struct Guards<'c, 'e> {
@@ -52,8 +52,8 @@ pub(crate) struct Guards<'c, 'e> {
 
 /// What is known of the guards of one project.
 enum Tried {
-    /// What the tests noticed of each.
-    Heard(Vec<Heard>),
+    /// What the tests noticed of each, and the tests that fail with all of them on too.
+    Heard(Vec<Heard>, Vec<String>),
     /// Nothing yet, with the reason.
     Not(String),
 }
@@ -76,7 +76,10 @@ impl Guards<'_, '_> {
         switched: &[Switched],
         whole: bool,
     ) -> Result<Linted, Refusal> {
-        let mut linted = Linted::default();
+        let mut linted = Linted {
+            by_hand: vec![format!("guards without a switch: {}", Switched::BY_HAND)],
+            ..Linted::default()
+        };
         if switched.is_empty() {
             if whole {
                 linted.by_index(&Lint::UNTESTED_GUARD, []);
@@ -88,8 +91,23 @@ impl Guards<'_, '_> {
         let runs = queue.runs.added_since(since.into())?;
         let (mut ended, mut finds) = (whole, Vec::new());
         for project in switched {
+            if !project.reads_word.is_empty() {
+                linted.by_hand.push(format!(
+                    "each new guard below ./{}: the switches read `block.prevrandao`, and so do {}",
+                    project.folder,
+                    project.reads_word.join(", ")
+                ));
+                continue;
+            }
             match self.tried(&queue, &runs, change, project)? {
-                Tried::Heard(heard) => {
+                Tried::Heard(heard, left_out) => {
+                    if !left_out.is_empty() {
+                        linted.by_hand.push(format!(
+                            "the guards below ./{} that only these tests hold, which fail with every guard on too: {}",
+                            project.folder,
+                            left_out.join(", ")
+                        ));
+                    }
                     let of = |index: usize| heard.get(index).copied();
                     finds.extend(project.finds(Lint::UNTESTED_GUARD.name, |index| {
                         of(index) == Some(Heard::Missed)
@@ -162,10 +180,13 @@ impl Guards<'_, '_> {
             return self.add(queue, change, project, (head, turn));
         };
         Ok(match state {
-            State::Ended(End::Passed) => match turn.heard(&queue.runs.output(id)?) {
-                Some(heard) => Tried::Heard(heard),
-                None => Tried::Not(format!("run {id} told nothing of them")),
-            },
+            State::Ended(End::Passed) => {
+                let log = queue.runs.output(id)?;
+                match turn.heard(&log) {
+                    Some(heard) => Tried::Heard(heard, InTurn::left_out(&log)),
+                    None => Tried::Not(format!("run {id} told nothing of them")),
+                }
+            }
             State::Waiting | State::AtLock | State::Running => Tried::going(id, &turn),
             State::Ended(_) | State::Out { .. } | State::Died { .. } => {
                 Tried::Not(format!(

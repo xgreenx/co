@@ -24,6 +24,8 @@ use crate::away::{
 const SCRIPT: &str = include_str!("in_turn.sh");
 /// How the line begins that stands before what became of the words.
 const HEAD: &str = "in turn: ";
+/// How the line begins that names the tests which fail anyway.
+const LEFT_OUT: &str = "left out ";
 
 /// The words a command gets in turn, and the files it runs on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +80,17 @@ impl InTurn {
         words.push("--".to_owned());
         words.extend(own);
         words
+    }
+
+    /// The tests that fail with the word that changes nothing too, by the `log` of the run: the others ran without them.
+    pub fn left_out(log: &str) -> Vec<String> {
+        let told = log
+            .rfind(&format!("\n{HEAD}"))
+            .and_then(|from| log.get(from..));
+        let mut lines = told.unwrap_or_default().lines();
+        let names = lines.find_map(|line| line.strip_prefix(LEFT_OUT));
+        let names = names.into_iter().flat_map(|names| names.split('|'));
+        names.map(str::to_owned).collect()
     }
 
     /// What became of each word by the `log` of the run; none where it ended before the first of them. A test can print
