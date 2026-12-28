@@ -38,6 +38,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -182,7 +183,7 @@ impl RowPoints {
     ) -> Result<RowPoints, CompanyError> {
         let mut all = RowPoints::default();
         for task in store.tasks()?.tasks.iter() {
-            let rows = task.rows_of(pr);
+            let rows = task.rows_of(pr, Of::Any);
             if !rows.is_empty() {
                 let plan = store.plan(&task.id)?;
                 all.0.extend(RowPoints::of(store, &task.id, &plan, rows)?.0);

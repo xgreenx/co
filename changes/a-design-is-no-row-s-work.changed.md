@@ -1,0 +1,1 @@
+- **A design is no row's work:** a design whose link names no row no longer counts as the work of a row that its author has. `co next` goes on naming that row to its member, and the row comes free again when nobody works on it.

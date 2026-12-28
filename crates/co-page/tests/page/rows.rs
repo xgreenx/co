@@ -14,6 +14,7 @@ use co_core::{
     Finished,
     Orbit,
     PrRow,
+    PullRequestRef,
     RowMoved,
     daemon::Serves as _,
 };
@@ -321,7 +322,7 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     }
     let url = "https://github.com/acme/shop/pull/71";
     let row = PrRow {
-        url: url.parse().expect("a link"),
+        url: url.parse::<PullRequestRef>().expect("a link").into(),
         row: "Shelf".into(),
         beside: Vec::new(),
     };

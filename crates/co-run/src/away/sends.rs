@@ -152,14 +152,16 @@ impl Sends<'_> {
         // Its difference where one from the commit that the machine has may go, else all files.
         let files = |held: &Held| {
             let base = held.base.as_ref();
-            let parcel = match base.zip(job.shown.as_ref()) {
+            let difference = match base.zip(job.shown.as_ref()) {
                 Some((base, main)) if objects.compares(base, &job.commit, main)? => {
-                    objects
-                        .difference(base, &job.commit)
-                        .map(Parcel::Difference)
+                    objects.difference(base, &job.commit)?
                 }
-                _ => objects.archive(&job.commit).map(Parcel::Tar),
-            }?;
+                _ => None,
+            };
+            let parcel = match difference {
+                Some(difference) => Parcel::Difference(difference),
+                None => Parcel::Tar(objects.archive(&job.commit)?),
+            };
             let changed = match base.zip(job.folder.as_ref()) {
                 Some((base, folder)) if git.holds(base)? => Some(Changed {
                     listed: objects.listed(base, &job.commit)?,

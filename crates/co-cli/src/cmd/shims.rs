@@ -89,6 +89,7 @@ use crate::{
     Context,
     cmd::{
         callers::InClone,
+        changed::Changed,
         env_file::{
             EnvFile,
             StartLine,
@@ -629,8 +630,8 @@ impl RealGh<'_> {
                 (None, self.tip(&cwd)?)
             }
         };
-        let (files, lines) = match own {
-            Some(_) => (Vec::new(), None),
+        let Changed { files, lines } = match own {
+            Some(_) => Changed::default(),
             None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
         };
         let change = CrowdAsk {
@@ -677,26 +678,11 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// The paths that the commits of the folder `cwd` change since they left origin's `base`, and how many lines.
-    fn changed(
-        &self,
-        cwd: &Path,
-        base: &str,
-    ) -> Result<(Vec<String>, Option<u64>), Refusal> {
-        let since = format!("origin/{base}...HEAD");
-        let args = ["diff", "--raw", "--shortstat", "--no-ext-diff", &since];
-        let told = self.git_lines(cwd, &args)?;
-        // `:100644 100644 1f2e3d4 5c6b7a8 M<tab>src/a.rs`, a renamed one with its new path last.
-        let files = told.iter().filter(|line| line.starts_with(':'));
-        let files = files.filter_map(|line| Some(line.rsplit_once('\t')?.1.to_owned()));
-        // ` 2 files changed, 10 insertions(+), 3 deletions(-)` stands below them.
-        let sum = told.last().filter(|line| line.starts_with(' '));
-        let lines = sum.map(|sum| {
-            let parts = sum.split(',').skip(1);
-            let counts = parts.filter_map(|part| part.split_whitespace().next());
-            counts.filter_map(|count| count.parse::<u64>().ok()).sum()
-        });
-        Ok((files.collect(), lines))
+    /// What the commits of the folder `cwd` change since they left origin's `base`.
+    fn changed(&self, cwd: &Path, base: &str) -> Result<Changed, Refusal> {
+        let since = Changed::since(base);
+        let args = [&Changed::ARGS[..], &[&since]].concat();
+        Ok(Changed::from(self.git_lines(cwd, &args)?.as_slice()))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.

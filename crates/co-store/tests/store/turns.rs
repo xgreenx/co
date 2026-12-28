@@ -38,6 +38,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    assert_alike,
     github::{
         Batch,
         FakeGitHub,
@@ -134,7 +135,7 @@ impl On<'_> {
     /// A verdict in `role` on this, in a company with a team lead.
     pub(crate) fn ballot(self, role: &str, decision: Decision) -> Verdict {
         Verdict {
-            subject: subject(self.subject),
+            subject: subject(self.subject).into(),
             sha: self.sha.map(commit_id),
             role: role.into(),
             decision,
@@ -331,7 +332,7 @@ impl Case {
         since: Option<(&str, u64)>,
     ) -> Verdict {
         Verdict {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: Some(commit_id(sha)),
             role: self.role(who).as_str().into(),
             decision,
@@ -429,7 +430,7 @@ impl Case {
     /// A message in PR 9's thread at `sha`.
     fn thread(&mut self, who: &str, sha: &str, required: &[&[&str]]) -> &mut Case {
         let message = Message {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: commit_id(sha),
             role: self.role(who).as_str().into(),
             required: groups(required).into(),
@@ -1291,7 +1292,7 @@ fn a_since_read_outside_its_chain_counts_for_nothing() {
         Decision::Approve,
         Some((&"f".repeat(40), 1)),
     );
-    assert_eq!(case.peers_ballot(), None, "since a commit it never read");
+    assert_alike!(case.peers_ballot(), None, "since a commit it never read");
     case.typed("peer", FIRST, Decision::Changes, None);
     case.typed("peer", SECOND, Decision::Approve, Some((FIRST, 1)));
     let ballot = case.peers_ballot().map(|v| (v.decision, v.since_base));
@@ -1328,7 +1329,7 @@ fn a_since_read_on_a_skipped_one_counts_for_nothing() {
     let mut case = Case::since();
     case.typed("peer", &mid, Decision::Approve, Some((&"f".repeat(40), 1)));
     case.typed("peer", SECOND, Decision::Approve, Some((&mid, 1)));
-    assert_eq!(case.peers_ballot(), None);
+    assert_alike!(case.peers_ballot(), None);
 }
 
 /// lead-1: never 30% per step. Break: compare only this read's diff with the patch, and small steps pass any share.
@@ -1396,7 +1397,7 @@ fn a_leads_since_read_approve_decides_no_other_members_changes() {
         "local_security-auditor",
         &"security-auditor".into(),
     );
-    assert_eq!(overruled, None);
+    assert_alike!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
     let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(SECOND)));
     let lead = reviews["team-lead"];
@@ -1431,7 +1432,7 @@ fn a_since_run_an_older_co_recorded_decides_no_other_members_changes_and_still_c
         "local_security-auditor",
         &"security-auditor".into(),
     );
-    assert_eq!(overruled, None);
+    assert_alike!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
     let Ok(fresh) = turns.fresh(&pull(URL), Some(&commit_id(SECOND)), lead, &objectors);
     assert_eq!(fresh, objectors);

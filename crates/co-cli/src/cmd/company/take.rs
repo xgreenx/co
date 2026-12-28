@@ -53,7 +53,10 @@ use co_store::{
         TellsQuestions,
     },
     roster::Roster,
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 use co_watch::alsochanged::{
     AlsoChangedRoute,
@@ -328,8 +331,9 @@ impl BeforeCode<'_> {
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
         }
-        for (request, name) in handed_on {
-            match self.task.self_reviewer(request) == Some(self.taker) {
+        for (request, name) in handed_on.of(self.task) {
+            let request = request.first();
+            match self.task.self_reviewer(&*request) == Some(self.taker) {
                 true => writeln!(
                     f,
                     "  {request} is yours now: push to its branch, answer what is open there, and give your self-review."
@@ -420,7 +424,7 @@ impl fmt::Display for BeforeCode<'_> {
         if let Some(left) = task.row_lefts.get(self.row.id()) {
             self.left(f, left)?;
         }
-        for request in task.open_requests_of(self.row.id()) {
+        for request in task.open_requests_of(self.row.id(), Of::Work) {
             writeln!(f, "Open request: {request}")?;
         }
         for question in self.questions {

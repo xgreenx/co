@@ -222,9 +222,8 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// The [`main`](Shown::main) that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
-    /// of all files: one of changes could hold a file's bytes as git packs them, which the search before a push does not
-    /// read.
+    /// The [`main`](Shown::main) that GitHub shows to strangers, where the difference from a commit of its line, or of the
+    /// commit's own, may go in place of all files.
     pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
@@ -383,7 +382,7 @@ impl Away<'_> {
             return Ok(at_github((Host::Mac, commit)));
         }
         let files = files()?;
-        let (goes, shows) = self.leaving(repo, &files)?;
+        let (goes, _) = self.leaving(repo, &files)?;
         let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
         let pinned = |commit| self.pinned(&git, commit, builds_rust);
         if pinned(&goes)? != pinned(&files.shown.main)? {
@@ -418,8 +417,8 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             commit,
-            // GitHub does not show the files that a run in turn lays.
-            shown: (shows && what.in_turn.is_none()).then_some(files.shown.main),
+            // The files that a run in turn lays go whole.
+            shown: what.in_turn.is_none().then_some(files.shown.main),
             command,
             hosted: None,
             folder: Folder::of(what, self.leaves, &git),

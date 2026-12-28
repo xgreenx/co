@@ -221,7 +221,7 @@ impl Case {
 
 fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
     Verdict {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: Some(commit_id(sha)),
         role: "reviewer".into(),
         decision: Decision::Approve,

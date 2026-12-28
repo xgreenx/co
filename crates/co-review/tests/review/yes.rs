@@ -623,7 +623,7 @@ fn a_yes_lifts_no_other_stop() -> Outcome {
     assert!(refused.contains("holds"), "{refused}");
     desk.holds.0.replace(Some(Vec::new()));
     let changes = Verdict {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: Some(commit_id(HEAD)),
         ..verdict_of("manager", Decision::Changes)
     };

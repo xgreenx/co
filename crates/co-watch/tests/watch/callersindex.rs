@@ -46,6 +46,7 @@ use co_fixtures::github::{
 };
 use co_github::{
     FetchLogin,
+    Forks,
     Mirror,
     Mirrors,
     Source,
@@ -332,6 +333,7 @@ impl Desk {
                 folder: self.state.path().join("copies"),
                 source: self.origin(),
             },
+            forks: Forks::default(),
             beside: Mirrors {
                 folder: self.state.path().join("beside"),
                 source: self.origin(),

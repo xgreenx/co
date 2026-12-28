@@ -33,7 +33,10 @@ use co_store::{
         GivenSteps,
         Steps,
     },
-    task::Task,
+    task::{
+        Of,
+        Task,
+    },
 };
 
 use crate::cmd::{
@@ -248,7 +251,9 @@ impl PlanRowArgs {
         let merged = task.merged_design(&self.row.row);
         if self.role.is_empty() {
             let is_built = held.is_some_and(|row| row.taker().is_some());
-            let has_design = merged.or_else(|| task.open_design(&self.row.row)).is_some();
+            let has_design = merged
+                .or_else(|| task.open_requests_of(&self.row.row, Of::Design).next())
+                .is_some();
             if !designs_first || is_built || has_design || !self.is_designed_first() {
                 return Ok(None);
             }

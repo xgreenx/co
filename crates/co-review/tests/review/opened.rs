@@ -18,6 +18,7 @@ use co_core::{
     Verdict,
 };
 use co_fixtures::{
+    assert_alike,
     github::opened,
     tasks::{
         HEAD,
@@ -48,6 +49,7 @@ use co_review::{
 };
 use co_store::task::{
     NoCarry,
+    Of,
     Task,
     TaskFile,
     Tasks as _,
@@ -110,7 +112,7 @@ impl OpensChanges for Desk {
         self.write_as(
             key,
             Verdict {
-                subject: Subject::Change(change),
+                subject: Subject::Change(change).into(),
                 sha: Some(commit_id(sha)),
                 ..verdict_of(role, decision)
             },
@@ -311,8 +313,8 @@ fn a_change_is_for_the_rows_it_names() -> Outcome {
     );
     let row = desk.co("developer").open_row(desk.id(), "A")?;
     let named = desk.co("developer").row_of(desk.id(), &name, Some(row))?;
-    assert_eq!(named, RowOfPr::Named(vec!["A".into()]));
-    assert_eq!(desk.now()?.rows_of(&name), ["A"]);
+    assert_alike!(named, RowOfPr::Named(vec!["A".into()]));
+    assert_eq!(desk.now()?.rows_of(&name, Of::Any), ["A"]);
     Ok(())
 }
 
@@ -383,7 +385,7 @@ fn a_verdict_given_on_the_link_before_still_counts() -> Outcome {
         desk.write_as(
             key,
             Verdict {
-                subject: pr.subject(),
+                subject: pr.subject().into(),
                 sha: Some(commit_id(HEAD)),
                 ..verdict_of(role, Decision::Approve)
             },
@@ -520,11 +522,11 @@ fn the_rows_of_a_link_become_the_change_s() -> Outcome {
         .opens_change("developer", &branch("brakes", HEAD)?)?
         .change;
     let name = ChangeName::from(change);
-    assert!(desk.now()?.rows_of(&name).is_empty());
+    assert!(desk.now()?.rows_of(&name, Of::Any).is_empty());
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
-    assert_eq!(linked.task.rows_of(&name), ["A"]);
-    assert_eq!(linked.task.prs_of("A"), [name]);
+    assert_eq!(linked.task.rows_of(&name, Of::Any), ["A"]);
+    assert!(linked.task.requests_of("A", Of::Work).eq([&name]));
     Ok(())
 }
 

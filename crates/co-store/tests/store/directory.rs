@@ -119,7 +119,7 @@ fn roster(changes: &[Change]) -> Roster {
 
 fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body {
     Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         sha: sha.map(commit_id),
         role: role.into(),
         decision,

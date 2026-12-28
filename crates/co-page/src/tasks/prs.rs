@@ -7,6 +7,7 @@ use co_core::{
 };
 use co_store::task::{
     NoCarry,
+    Of,
     Task,
     Who,
 };
@@ -97,7 +98,7 @@ impl Reader {
                 repo,
                 number,
             } = PrLink::from(pr.clone());
-            let rows = task.rows_of(pr).iter();
+            let rows = task.rows_of(pr, Of::Any).iter();
             let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,

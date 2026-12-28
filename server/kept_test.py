@@ -137,11 +137,11 @@ class Store(unittest.TestCase):
         with os.fdopen(came, "rb") as file:
             return said, file.read()
 
-    def hand_in(self, branch: str, content: bytes, taken=1) -> str:
+    def hand_in(self, branch: str, content: bytes, taken=1, found=None) -> str:
         disk = self.place / "disk"
         disk.write_bytes(content)
         state = {"image": "co.1.qcow2", "head": "a" * 40, "taken": taken, "files": {"a": ["1", 5]}}
-        return self.call({"take": self.key(branch), "state": state}, disk)[0]["did"]
+        return self.call({"take": self.key(branch), "state": state, "found": found}, disk)[0]["did"]
 
     def key(self, branch: str, who="ada") -> str:
         return folders.key("Ada/loom", branch, "tests", who)
@@ -149,12 +149,25 @@ class Store(unittest.TestCase):
     def test_a_branch_gets_back_its_last_folder_alone(self):
         """Breaks: leave the branch or who asked out of the key; or keep the first folder in place of the last."""
         self.hand_in("one", b"first", taken=1)
-        self.hand_in("one", b"last", taken=2)
+        self.hand_in("one", b"last", taken=2, found=1)
         said, disk = self.call({"of": self.key("one")})
         self.assertEqual((said["state"]["taken"], said["state"]["files"], disk), (2, {"a": ["1", 5]}, b"last"))
         for other in (self.key("two"), self.key("one", who="grace")):
             self.assertEqual(self.call({"of": other}), ({"state": None}, None))
         self.assertEqual(len(list((self.place / "store").glob("*.disk"))), 1)
+
+    def test_of_two_jobs_side_by_side_the_folder_that_holds_more_stays(self):
+        """Breaks: let the last one in win, or the first; or go by size after a job alone, which may have built less."""
+        long, short = b"x" * (1 << 20), b"x"
+        self.hand_in("long first", long, taken=1)
+        self.assertIn("not kept", self.hand_in("long first", short, taken=2))
+        self.hand_in("short first", short, taken=1)
+        self.hand_in("short first", long, taken=2)
+        for branch in ("long first", "short first"):
+            self.assertEqual(self.call({"of": self.key(branch)})[1], long)
+        self.hand_in("long first", short, taken=3, found=1)
+        self.assertEqual(self.call({"of": self.key("long first")})[1], short)
+        self.assertEqual(len(list((self.place / "store").glob("*.disk"))), 2)
 
     def test_a_folder_past_the_quota_leaves_the_one_before(self):
         """Break: take any size."""
@@ -308,6 +321,18 @@ class Jobs(unittest.TestCase):
         self.job("first", {"x.rs": "1" * 40})
         self.job("second", {"x.rs": "1" * 40}, answer="diff anew")
         self.assertEqual((self.got["held"], self.got["folder"].taken, self.got["kind"]), (b"", None, "diff"))
+
+    def test_a_folder_that_no_job_can_go_on_with_makes_room(self):
+        """Break: say that the job found none: the old one, which holds more, then stays for good."""
+        self.job("x" * 20000, {})
+        self.job("other line", {}, answer="diff anew")
+        self.job("x" * 20000, {})
+        self.assertEqual(self.got["held"], b"other line")
+        self.image("2")
+        self.image("3")
+        self.job("other image", {})
+        self.job("next", {})
+        self.assertEqual(self.got["held"], b"other image")
 
     def test_a_folder_stays_over_its_own_image_while_that_is_one_of_two(self):
         """Breaks: hang it over the newest image; count one that is still tried; or go on with the third newest, which goes

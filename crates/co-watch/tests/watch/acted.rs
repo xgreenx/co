@@ -164,7 +164,7 @@ impl Asks {
     /// `member`'s approve of the request at `url`.
     fn judges(&self, member: &str, url: &str) {
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             ..verdict_of("developer", Decision::Approve)
         };
         self.writes(member, verdict);

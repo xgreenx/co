@@ -15,7 +15,10 @@ use co_github::GitHub;
 use co_ledger::LogError;
 use co_store::{
     store::ReadStore,
-    task::Tasks,
+    task::{
+        Of,
+        Tasks,
+    },
 };
 use indexmap::{
     IndexMap,
@@ -587,12 +590,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let tasks = self.store.as_ref().tasks()?.tasks;
         let closed = self.build.closed_tasks()?;
         let mut bonds: Vec<Bond> = Vec::new();
-        for task in tasks.iter().filter(|task| !task.rows_of(pr).is_empty()) {
+        for task in tasks
+            .iter()
+            .filter(|task| !task.rows_of(pr, Of::Any).is_empty())
+        {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
             };
             let of_task = self.bonds_of(&id)?;
-            for bond in task.rows_of(pr).iter().flat_map(|row| of_task.of(row)) {
+            for bond in task
+                .rows_of(pr, Of::Any)
+                .iter()
+                .flat_map(|row| of_task.of(row))
+            {
                 let other = &bond.with.task;
                 let is_told = *other == id || closed.named(other.as_str()).is_none();
                 if !bond.gone && is_told && !bonds.contains(bond) {
@@ -603,7 +613,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let requests = |bond: &Bond| -> Vec<PullRequestRef> {
             let other = tasks.iter().find(|task| task.id == bond.with.task.as_str());
             let named = other.into_iter().flat_map(|task| {
-                let named = task.prs_of(&bond.with.row).iter();
+                let named = task.requests_of(&bond.with.row, Of::Work);
                 named.filter_map(|name| task.shown_by(name))
             });
             named.filter(|one| *one != pr).cloned().collect()
