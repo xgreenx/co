@@ -85,7 +85,7 @@ impl LiveChecks {
 
 impl TellsChecks for LiveChecks {
     fn checks(&self, prs: &[PullRequestRef]) -> Option<Result<Answers<Ci>, GitHubError>> {
-        Some(self.0.get()?.announced(prs, SystemClock.now().into()))
+        Some(self.0.get()?.announced(prs, SystemClock.now()))
     }
 }
 
