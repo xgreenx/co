@@ -99,7 +99,8 @@ impl LintsArgs {
         let changed = String::from_utf8_lossy(&changed);
         let paths = changed.split('\0').filter(|path| !path.is_empty());
         let touched: BTreeSet<&str> = paths.collect();
-        let is_built = touched.iter().any(|path| Lint::is_compiled(path));
+        let reads = |lint: &Lint| touched.iter().any(|path| lint.reads_compiled(path));
+        let is_built = rules.compiled().any(reads);
         let (shelf, waits) = match is_built {
             true => followed.compared(ctx)?,
             false => (followed.knowing(&followed.head)?.clone(), None),
