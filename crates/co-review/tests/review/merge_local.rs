@@ -560,8 +560,8 @@ fn a_merged_change_says_so_under_a_stop_of_all_work() -> Outcome {
         words: "stop".to_owned(),
         except: Default::default(),
     })?;
-    let why = shop.refuses(change)?;
-    assert!(!why.contains("all work is"), "{why}");
+    let why = shop.merges("team-lead", change).refused();
+    assert!(why.ends_with("is merged."), "{why}");
     Ok(())
 }
 

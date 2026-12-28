@@ -43,6 +43,8 @@ use co_core::{
     Sha,
     Subject,
     Tags,
+    TakeSaid,
+    Taken,
     Trigger,
     Verdict,
 };
@@ -687,15 +689,24 @@ fn the_files_at_the_last_verdict_say_whether_a_merge_ends_the_row() -> Outcome {
             globs: Globs::new(vec!["designs/**".to_owned()])?,
             importance: "design".to_owned(),
         });
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: member("developer").id,
+            name: "dev-1".to_owned(),
+            row: "Menu".to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
         let of_row = PrRow {
             url: pull(URL).into(),
             row: "Menu".to_owned(),
             beside: Vec::new(),
         };
         let author = member("developer");
-        bench
-            .folder
-            .append(&bench.task, &author, of_row.into(), None)?;
+        for body in [taken.into(), of_row.into()] {
+            bench.folder.append(&bench.task, &author, body, None)?;
+        }
         for (files, state) in heads.into_iter().zip([PrState::Open, PrState::Merged]) {
             bench.github.add(URL, HEAD, files);
             bench.github.prs.get_mut(URL).ok_or("the PR")?.state = state;

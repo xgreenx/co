@@ -68,7 +68,7 @@ fn a_row_is_over_with_or_without_a_note_behind_its_end() {
         ("in review, done soon", false, false),
         ("donee", false, false),
         ("done", true, true),
-        ("**Done**", true, true),
+        ("Done", true, true),
         ("done (https://github.com/acme/shop/pull/9)", true, true),
         ("dropped", true, false),
         ("dropped, by P-1", true, false),

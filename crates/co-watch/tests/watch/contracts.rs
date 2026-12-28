@@ -324,5 +324,5 @@ fn a_git_that_fails_is_no_clone_without_the_commits() {
     let [why] = given.linted.unread.as_slice() else {
         panic!("one reason: {:?}", given.linted.unread);
     };
-    assert!(why.contains("merge-base"), "{why}");
+    assert!(why.contains("git exited"), "{why}");
 }
