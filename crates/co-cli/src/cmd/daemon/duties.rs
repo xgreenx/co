@@ -42,6 +42,7 @@ mod own_login;
 mod pace;
 mod passed_keys;
 mod power;
+mod recordings;
 mod releases;
 mod reminders;
 mod resolved;
@@ -293,6 +294,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["selfmerge", "unmerged"],
         start: |starting| starting.self_merge(),
+    },
+    Timed {
+        names: &["recordings"],
+        start: |starting| starting.recordings(),
     },
     Timed {
         names: &["slow-builds"],

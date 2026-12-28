@@ -20,7 +20,6 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
-    MANAGER,
     PartEnd,
     PrLook,
     PullRequestRef,
@@ -235,7 +234,7 @@ impl Company<'_> {
         if let Some(hold) = staff.hold.as_ref().filter(|hold| hold.stops(task, row)) {
             return Err(Refusal::of(hold).into());
         }
-        if let Some(state) = row.on_hold().filter(|_| !row.closed()) {
+        if let Some(state) = row.on_hold().filter(|_| !row.ended()) {
             return Err(Refusal::new(format!(
                 "row {} of {id} is {state}: nobody looks at it meanwhile.",
                 row.id()
@@ -263,7 +262,7 @@ impl Company<'_> {
         let (own, name) = self.looker(task, staff);
         let built = task.built_by(row, &own, &name);
         let holds = look.holder.as_ref().is_some_and(|one| one.member == own);
-        let leads = !built && matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
+        let leads = !built && self.leads(task, staff);
         if holds || leads || own == WATCHER {
             return Ok(());
         }
@@ -364,7 +363,7 @@ impl Company<'_> {
                 }
                 None => task,
             };
-            if row.closed() || row.state.is_none() || task.open_look(row.id()).is_none() {
+            if row.ended() || row.state.is_none() || task.open_look(row.id()).is_none() {
                 return Ok(None);
             }
             let before =
@@ -472,7 +471,7 @@ impl Company<'_> {
                 ))
                 .into());
             };
-            if row.closed() {
+            if row.ended() {
                 self.write_state(write, task_id, &row, "open")?;
             }
             let later = LookLater {
@@ -661,7 +660,7 @@ impl Company<'_> {
                     let why = open_first(task_id.as_str(), row.id(), &open);
                     return Err(Refusal::new(why).into());
                 }
-                if row.closed() {
+                if row.ended() {
                     self.append(write, task_id.as_str(), ended.into(), None)?;
                     return Ok(Settled::Seen { row: Box::new(row) });
                 }
@@ -688,7 +687,7 @@ impl Company<'_> {
                 ))
                 .into());
             };
-            let done = row.closed().then(|| row.clone());
+            let done = row.ended().then(|| row.clone());
             if done.is_some() && !task.open() {
                 self.append(write, task_id.as_str(), ended.into(), None)?;
                 return Ok(Settled::Broken { row: Box::new(row) });

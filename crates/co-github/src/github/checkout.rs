@@ -6,10 +6,12 @@ use std::path::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner,
     Done,
     GitDir,
+    Holds,
     ORIGIN_MAIN,
     RunError,
     Sha,
@@ -21,10 +23,6 @@ use co_core::{
 
 use crate::github::{
     Result,
-    ancestry::{
-        Ancestry,
-        Holds,
-    },
     error::GitHubError,
     process::{
         Run,

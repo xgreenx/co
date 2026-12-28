@@ -4,7 +4,6 @@ use std::fmt;
 
 use co_core::{
     At,
-    MANAGER,
     Refusal,
     TEAM_LEAD,
     TaskId,
@@ -378,7 +377,7 @@ impl Company<'_> {
             .map_err(Refusal::of)?;
         let staff = self.staff()?;
         let own = self.member_of(&task, &staff).unwrap_or(&self.session.id);
-        let leads = matches!(self.role(&task, &staff), Some(TEAM_LEAD | MANAGER));
+        let leads = self.leads(&task, &staff);
         if !leads && !row.owned_by(task.name_of(own, &staff)) {
             return Err(Refusal::new(format!(
                 "the steps of {named} are written by its owner or the {:#}: its owner cell reads '{}'.",

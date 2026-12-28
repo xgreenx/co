@@ -103,11 +103,6 @@ pub use github::{
         Waiting,
     },
     again::AskAgain,
-    ancestry::{
-        Ancestry,
-        Fork,
-        Holds,
-    },
     answers::{
         Answers,
         Unread,

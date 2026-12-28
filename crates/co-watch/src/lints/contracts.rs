@@ -16,9 +16,12 @@ use co_callers::{
     Switched,
 };
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner,
+    Done,
     Env,
+    Fork,
     ORIGIN_HEAD,
     Repo,
     RunError,
@@ -116,16 +119,21 @@ impl Contracts<'_> {
             .git(&["rev-parse", "--show-toplevel"])
             .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
-        let start = self.start(change).ok_or(NoClone)?;
-        let given = self.read(&clone, &start, change);
+        let given = match self.start(change) {
+            Ok(Some(start)) => self.read(&clone, &start, change),
+            Ok(None) => return Err(NoClone),
+            Err(why) => Err(why),
+        };
         Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
-    fn start(&self, change: &LintAsk) -> Option<Sha> {
+    fn start(&self, change: &LintAsk) -> Result<Option<Sha>, RunError> {
         let (base, head) = (change.base.to_string(), change.head.to_string());
-        let start = self.git(&["merge-base", &base, &head]).ok()?;
-        start.trim().parse().ok()
+        Ok(match self.fork(&base, &head)? {
+            Fork::At(start) => start.parse().ok(),
+            Fork::Apart | Fork::NotHere => None,
+        })
     }
 
     fn read(
@@ -208,10 +216,16 @@ impl Contracts<'_> {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, RunError> {
+        let done = self.ran(args)?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+}
+
+impl Ancestry for Contracts<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
         let command = Command::git(args, GIT)
             .cwd(self.folder)
             .env(Env::current().real().for_repo());
-        let done = self.runner.run(&command)?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        self.runner.run(&command)
     }
 }

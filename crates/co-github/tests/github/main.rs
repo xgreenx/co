@@ -3,7 +3,6 @@
 
 mod act;
 mod activity;
-mod ancestry;
 mod by_daemon;
 mod carry;
 mod carry_warnings;

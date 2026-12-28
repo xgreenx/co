@@ -452,6 +452,7 @@ impl Reader {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrJoined(_)
+            | Body::PrHolds(_)
             | Body::PrMends(_)
             | Body::PushLetGo(_)
             | Body::PushCounts(_)

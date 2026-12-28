@@ -5,8 +5,12 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
     io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -197,31 +201,31 @@ fn an_older_index_that_does_not_read_is_none() {
     assert!(case.answers());
 
     let head = |form: u32| folder.join(format!("{}.{form}-second.gz", case.head));
-    let index = fs::read(head(2)).expect("an index");
+    let index = fs::read(head(3)).expect("an index");
     let note = r#"{"v1":{"base":null,"reading":{"index":{"unread":{}}}}}"#;
     for text in [
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        write(&head(2), &text);
+        write(&head(3), &text);
         assert!(!case.answers(), "{text}");
     }
     for length in [0, index.len() / 2] {
-        fs::write(head(2), &index[..length]).expect("written");
+        fs::write(head(3), &index[..length]).expect("written");
         case.drop_rest();
         assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
     }
-    fs::write(head(2), &index).expect("written");
+    fs::write(head(3), &index).expect("written");
     write(
-        &folder.join(format!("{}.2-second.gz", case.base)),
+        &folder.join(format!("{}.3-second.gz", case.base)),
         "{\"v2\":[]}\n{}",
     );
     assert!(case.answers(), "the head reads, and its base does not");
-    fs::remove_file(head(2)).expect("gone");
-    fs::write(head(1), index).expect("written");
+    fs::remove_file(head(3)).expect("gone");
+    fs::write(head(2), index).expect("written");
     assert!(!case.answers());
     case.drop_rest();
-    assert!(!head(1).exists());
+    assert!(!head(2).exists());
 }
 
 /// Breaks: ask the shelf of our requests for a stranger's head after an update, or let its older index go.
@@ -282,7 +286,7 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     let case = Case::new();
     case.folder().update("before");
     let file = |commit: &Sha| {
-        let path = case.folder().join(format!("{commit}.2-before.gz"));
+        let path = case.folder().join(format!("{commit}.3-before.gz"));
         fs::File::options()
             .write(true)
             .create(true)
@@ -306,4 +310,20 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
     file(&large).set_modified(days(1)).expect("a day old");
     case.drop_rest();
     assert!(case.older("before").contains(&large), "it has room");
+}
+
+/// Break: take an index that the system keeps from being read for a damaged one, and let it go.
+#[test]
+fn an_index_that_may_not_be_read_stays() {
+    let case = Case::new();
+    let names = case.folder().names().into_iter();
+    let mut own = names.filter(|name| name.starts_with(case.main.as_str()));
+    let file = case.folder().join(own.next().expect("the index of main"));
+    let allow = |mode| {
+        fs::set_permissions(&file, Permissions::from_mode(mode)).expect("set");
+    };
+    allow(0o000);
+    assert!(case.shelf.holds(&case.main).is_err());
+    allow(0o600);
+    assert!(case.shelf.holds(&case.main).expect("a look"));
 }

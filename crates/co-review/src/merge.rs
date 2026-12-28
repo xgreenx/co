@@ -24,6 +24,7 @@ use co_core::{
     GateName,
     MANAGER,
     Message,
+    NamesChange,
     PrState,
     PullRequestRef,
     Refusal,
@@ -1293,33 +1294,38 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(judge.ruled(pr, &state.approved.said, state.files(github)?, pin)?)
     }
 
-    /// Refused while the owner's stop of all work stands, or a hold of all but some rows holds the rows `pr` is linked
-    /// for, and unless this session holds a position in the PR's task that owns the merge gate.
+    /// Refused as [`Company::merger`] refuses it.
     fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
-        let staff = self.staff()?;
-        if let Some(hold) = staff.full_hold() {
-            return Err(
-                Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into(),
-            );
-        }
         let listing = self.store.as_ref().tasks()?;
         let task = self.linking(&listing, pr)?;
-        if let Some(hold) = staff.hold_of_merge(listing.iter(), pr) {
-            return Err(
-                Refusal::new(format!("{pr} is not merged, all work is {hold}.")).into(),
-            );
+        self.merger(&listing, task, pr).map(drop)
+    }
+
+    /// The position by which this session merges `change`, which `task` of `listing` holds, at GitHub or here. Refused
+    /// while the owner's stop of all work stands, or a hold of all but some rows holds the rows of `change`, and unless
+    /// this session holds a position in `task` that owns the merge gate.
+    fn merger<'t>(
+        &self,
+        listing: &Listing,
+        task: &'t Task,
+        change: &impl NamesChange,
+    ) -> Result<&'t str, CompanyError> {
+        let staff = self.staff()?;
+        let hold = staff
+            .full_hold()
+            .or_else(|| staff.hold_of_merge(listing.iter(), change));
+        if let Some(hold) = hold {
+            return Err(Refusal::new(format!(
+                "{} is not merged, all work is {hold}.",
+                change.name()
+            ))
+            .into());
         }
-        let owners = self
-            .config
-            .approvals
-            .gate(GateName::Merge)
-            .map(|gate| gate.owners.as_slice());
-        let owners: Vec<&str> = owners
-            .unwrap_or_default()
+        let gate = self.config.approvals.gate(GateName::Merge);
+        let owners: Vec<&str> = gate
             .iter()
-            .map(String::as_str)
+            .flat_map(|gate| gate.owners.iter().map(String::as_str))
             .collect();
-        self.member_in(task, &staff, &owners)?;
-        Ok(())
+        Ok(self.member_in(task, &staff, &owners)?)
     }
 }

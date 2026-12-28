@@ -70,6 +70,7 @@ const WRITTEN: &str = r#"
                 "line":8,
                 "within":"Lamp.on",
                 "words":"require(paid)",
+                "decides":"if(lit)",
                 "off":{"Statement":90}
             },
             {
@@ -78,6 +79,7 @@ const WRITTEN: &str = r#"
                 "line":9,
                 "within":"Lamp.on",
                 "words":"onlyOwner",
+                "decides":"require(mine);",
                 "off":{
                     "Modifier":{
                         "named":70,

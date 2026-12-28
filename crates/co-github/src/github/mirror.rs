@@ -21,10 +21,13 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner as _,
     Done,
     FileStamp,
+    Fork,
+    Holds,
     IfThere as _,
     PrState,
     PullRequestRef,
@@ -39,11 +42,6 @@ use crate::{
     github::{
         Result,
         actions::Landed,
-        ancestry::{
-            Ancestry,
-            Fork,
-            Holds,
-        },
         copied::{
             DIFF,
             PATCHES,
