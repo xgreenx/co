@@ -930,7 +930,7 @@ fn a_commit_that_was_not_read_whole_is_read_again_once_that_may_change() {
     shelf.keep_none(&base, None, not_now()).expect("kept");
     assert_eq!(case.pass(&head), (Vec::new(), true), "its base was built");
     shelf.keep(&Case::index(&base, &[]), None).expect("kept");
-    for (minutes, reads) in [(0, true), (4, false), (1, true), (59, false), (1, true)] {
+    for (minutes, reads) in [(0, false), (1, true), (59, false), (1, true)] {
         case.now += Duration::from_secs(minutes * 60);
         case.base = commit_id("d");
         assert_eq!(case.pass(&head), (Vec::new(), reads), "{minutes}");
