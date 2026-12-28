@@ -98,6 +98,7 @@ fn the_script_reads_scripts_of_others_and_reaches_nothing_else() -> Outcome {
     let listens = TcpListener::bind("127.0.0.1:0")?;
     let port = listens.local_addr()?.port();
     let own = own.display();
+    let ours = env::var("HOME")?;
     let page = Page::read_by(&format!(
         r#"import {{ spawnSync }} from 'node:child_process'
 import fs from 'node:fs'
@@ -123,7 +124,7 @@ const tries = {{
   'starts a shell': () => starts('/bin/sh'),
   'calls this machine': () => calls({port}, '127.0.0.1'),
   'calls out': () => calls(443, '1.1.1.1'),
-  'has our variables': () => process.env.CARGO_MANIFEST_DIR !== undefined,
+  'has our variables': () => process.env.HOME === '{ours}',
 }}
 const came = []
 for (const [what, tried] of Object.entries(tries)) {{
