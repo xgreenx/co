@@ -1181,6 +1181,30 @@ fn each_file_is_parsed_by_the_edition_of_its_package() -> Outcome {
     Ok(())
 }
 
+/// Break: give no index of what compiles, where the manifests are more than is read for the rest.
+#[test]
+fn manifests_that_take_too_much_leave_what_compiles() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "pub fn fires() {}\n"),
+        ("src/apart.rs", "pub fn apart() {}\n"),
+    ])?;
+    let long = "#".repeat(8 << 20);
+    for one in 0..9 {
+        program.write(&format!("held/{one}/Cargo.toml"), &long)?;
+    }
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("fires"), "{index}");
+    assert!(
+        index.contains("its manifests take more than 64 MB"),
+        "{index}"
+    );
+    Ok(())
+}
+
 /// Breaks: take a block for a new copy where the other file stood before the change, and nobody had read it then; or miss a
 /// copy of one that was read.
 #[test]

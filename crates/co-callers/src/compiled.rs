@@ -27,6 +27,7 @@ use crate::{
         Store,
     },
     lints::Lock,
+    texts::MOST_TEXT,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -127,6 +128,9 @@ pub enum CompileError {
     /// The parser was asked, or answered, in another form.
     #[error("what the parser says of the files that no crate names: {0}")]
     Parsed(#[source] serde_json::Error),
+    /// The manifests, which tell the edition of what the parser reads, take more than this program reads.
+    #[error("its manifests take more than {} MB", MOST_TEXT >> 20)]
+    Manifests,
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
     #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
@@ -189,7 +193,7 @@ impl CompileError {
             CompileError::Run(refused) => Some(refused.no_part(false)),
             CompileError::Theirs(refused) => Some(refused.no_part(true)),
             CompileError::Parsed(_) => Some(NoPart::ForNow(self.to_string())),
-            CompileError::Fenced(FencedError::Linked) => {
+            CompileError::Manifests | CompileError::Fenced(FencedError::Linked) => {
                 Some(NoPart::InCommit(self.to_string()))
             }
             _ => None,
@@ -206,7 +210,9 @@ impl CompileError {
                 RunError::TooMuch { .. } | RunError::PastBound(_),
             )) => true,
             CompileError::Run(refused) => !refused.may_pass(),
-            CompileError::Theirs(_) | CompileError::TooMuch => true,
+            CompileError::Theirs(_) | CompileError::TooMuch | CompileError::Manifests => {
+                true
+            }
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
             CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),

@@ -113,7 +113,7 @@ impl Build<'_> {
             .map(|path| path.as_str())
             .filter(|path| Path::new(path).file_name() == Some(OsStr::new(MANIFEST)));
         let texts = files.texts_within(manifests, MOST_TEXT)?;
-        let editions = Editions::of(&texts.ok_or(CompileError::TooMuch)?);
+        let editions = Editions::of(&texts.ok_or(CompileError::Manifests)?);
         let mut asks: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for path in rest {
             asks.entry(editions.edition(path))
