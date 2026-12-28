@@ -304,10 +304,11 @@ impl<'s> Store<'s> {
             &address.to_string(),
             &commit.to_string(),
         ];
-        let words = Command::STEADY
+        // Xcode may bring a git from before 2.41, which refuses this one; a fetch lays no files, so it needs no attributes.
+        let steady = Command::STEADY
             .iter()
-            .chain(&fetch)
-            .map(|word| (*word).to_owned());
+            .filter(|word| !word.starts_with("--attr-source"));
+        let words = steady.chain(&fetch).map(|word| (*word).to_owned());
         let own = |env: Env| {
             let mut env = env.own_git();
             env.0.insert("GIT_ALLOW_PROTOCOL".into(), "https".into());
