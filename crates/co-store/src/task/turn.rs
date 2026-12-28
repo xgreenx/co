@@ -552,16 +552,11 @@ impl Task {
         })
     }
 
-    /// Whether a PR's recorded author gave its self-review: a verdict there with no typed fields, which a seat's
-    /// review has.
+    /// Whether a PR's recorded author gave its self-review: a verdict there of its own, typed fields or not.
     pub fn self_reviewed(&self, pr: &impl NamesChange) -> bool {
-        let own = |entry: &Entry<'_>| entry.own && !self.replaced(entry);
-        self.thread(&pr.subject()).iter().any(|entry| {
-            own(entry)
-                && entry
-                    .verdict()
-                    .is_some_and(|verdict| verdict.read.is_none())
-        })
+        self.thread(&pr.subject())
+            .iter()
+            .any(|entry| entry.own && entry.verdict().is_some() && !self.replaced(entry))
     }
 
     /// The member and position that gave `entry`'s verdict; none for a message.

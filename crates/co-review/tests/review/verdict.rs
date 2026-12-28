@@ -1007,10 +1007,10 @@ fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outc
     Ok(())
 }
 
-/// Where the company has no team lead, its manager leaves a finding open, and each verdict says that there is none. Breaks,
-/// each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
+/// Where the company has no team lead, its manager calls a finding no fault, and each verdict says that there is none.
+/// Breaks, each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
 #[test]
-fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Outcome {
+fn the_manager_calls_a_finding_no_fault_where_the_company_has_no_team_lead() -> Outcome {
     let mut bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let ask = Judgment {
@@ -1035,7 +1035,7 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
             id: "M-0007".to_owned(),
             from: format!("local_{key}").parse()?,
             at: "2999-01-01T00:00:00+00:00".parse()?,
-            text: format!("Finding 1 of {URL} stays open."),
+            text: format!("Finding 1 of {URL} is no fault."),
         }];
         Ok(bench.verdict(
             "peer",
@@ -1056,7 +1056,7 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
     assert_eq!(unled(&approve("manager")??), Some(true));
     let thread = bench.thread();
     assert!(
-        thread.contains("not fixed, the manager leaves it open in M-0007"),
+        thread.contains("no fault, the manager says in M-0007"),
         "{thread}"
     );
     Ok(())
@@ -1296,8 +1296,8 @@ fn a_conversation_that_joined_as_a_member_that_left_records_as_the_standing_one(
 }
 
 /// The PR a member linked before leaving the staff is the PR of the standing session hired under its name: that
-/// session's plain approve there is the author's self-review, not a seat's, and the link names it. Break: `judge`
-/// that moves no link, and the approve is refused for typed fields.
+/// session's typed approve there is the author's self-review, not a seat's, and the link names it. Breaks: `judge`
+/// that moves no link; or count no typed review as the author's own.
 #[test]
 fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
