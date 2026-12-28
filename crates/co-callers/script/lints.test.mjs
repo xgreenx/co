@@ -193,6 +193,13 @@ test('a client is known by each way to hand it on', () => {
   queries(`${made}class Bird extends Gull {}\nconst one = new Bird()`)
   queries("import Gull from 'gull'\nconst one = new Gull()")
   queries(`${type}interface Bird extends Gull { far: boolean }\ndeclare const one: Bird`)
+  queries(`${type}declare const kept: any\nconst one = kept.one as Gull`)
+  queries(`${type}declare const one: (Gull | undefined)[] | (Gull | undefined)`, 'one!')
+  queries(`${made}const all = new Gull()\ntype Bird = typeof all\ndeclare const one: Bird`)
+  queries(`${made}const all = { one: new Gull() }\ndeclare const one: typeof all.one`)
+  queries(`${type}class Birds { get one(): Gull { return JSON.parse('') } }\ndeclare const birds: Birds`, 'birds.one')
+  const own = `${made}class Bird extends Gull {\n  async load(id: number) { await this.query(id) }\n}\nconst one = new Bird()`
+  assert.deepEqual(packaged('ask-in-loop', own, 'await one.load(id)'), ['`load` runs once for each item and reaches `query`'])
   queries(`${made}const all = new Gull()\nconst one = await all.join()`)
   queries(`${made}const one = await new Gull().join()`, "one.nest('a')")
 })
@@ -206,6 +213,15 @@ test('a call goes by the name that the package gave it', () => {
   assert.deepEqual(both("import { Gull } from 'gull'\nconst query = new Gull().query", 'await query(id)'), ['`query` runs once for each item'])
   assert.deepEqual(both("import gull from 'gull'\nconst { isLost } = gull.nest()", 'await isLost(id)'), [])
   assert.deepEqual(both("import { Gull } from 'gull'\nclass Bird extends Gull {\n  async ask(id: number) { return id }\n}\nconst one = new Bird()", 'await one.ask(id)'), [])
+})
+
+// Break: read nothing of a project for one import that names no string, as in a template or where the quotes are forgotten.
+test('an import that names no string leaves the rest to be read', () => {
+  const lines = ['import crab from {{name}}', 'import crab from crab.json', 'export { crab } from a.b', 'import crab = require(a.b)']
+  for (const line of lines) {
+    const more = { 'one.ts': `${line}\nexport const dig = async () => await crab.dig()\n` }
+    assert.deepEqual(packaged('ask-in-loop', "import gull from 'gull'", 'await gull.ask(id)', more), ['`ask` runs once for each item'], line)
+  }
 })
 
 // Breaks: follow a function whose written type names its own result until nothing of the project is read.

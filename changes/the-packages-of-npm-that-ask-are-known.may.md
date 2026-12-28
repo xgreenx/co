@@ -10,5 +10,6 @@
   ```
 
   The name is the package's, without what follows it in an import. `gives` has the calls that answer with a client, whose own
-  calls ask too. A client is not followed through a list, or through a field without a type that a constructor fills.
+  calls ask too. A client is not followed through a list, through `export *`, or through a field or a variable without a type
+  that is filled later.
 - **A package of npm that nobody knows is named** where a loop waits for it, in the list of what to look at by hand.

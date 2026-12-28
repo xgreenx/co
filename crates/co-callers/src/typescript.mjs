@@ -507,8 +507,9 @@ const needed = new Set(
 )
 for (const { name } of manifests.values()) needed.delete(name)
 
-/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. */
-const packageAt = (text, name) => ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
+/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. None where no string stands
+ * there, as in a template. */
+const packageAt = (text, name) => text && ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
 /** The text of an import that stands as a call: `import('a')` or `require('a')`. */
 const loadedBy = (node) => {
   if (!ast.isCallExpression(node) || !(node.expression.kind === SyntaxKind.ImportKeyword || (ast.isIdentifier(node.expression) && node.expression.text === 'require'))) return undefined
@@ -547,7 +548,13 @@ const originAt = (node) => {
   }
   if (ast.isConditionalExpression(node)) return originOf(node.whenTrue) ?? originOf(node.whenFalse)
   if (ast.isElementAccessExpression(node)) return partOf(node.expression)
-  if (ast.isAwaitExpression(node) || ast.isAsExpression(node) || ast.isSatisfiesExpression(node)) return originOf(node.expression)
+  if (ast.isAsExpression(node) || ast.isSatisfiesExpression(node)) return typedOf(node.type) ?? originOf(node.expression)
+  if (ast.isAwaitExpression(node)) return originOf(node.expression)
+  if (node.kind === SyntaxKind.ThisKeyword) {
+    let above = node.parent
+    while (above && !ast.isClassLikeDeclaration(above)) above = above.parent
+    return declaredAt(above)
+  }
   if (!isCall(node)) return undefined
   const loads = loadedBy(node)
   if (loads !== undefined) return packageAt(loads, 'default')
@@ -601,6 +608,7 @@ const declaredAt = (at) => {
   }
   if (ast.isTypeAliasDeclaration(at) || ast.isPropertySignatureDeclaration(at)) return typedOf(at.type)
   if (ast.isPropertyAssignment(at)) return originOf(at.initializer)
+  if (ast.isGetAccessorDeclaration(at)) return returnedAt(at)
   if (ast.isShorthandPropertyAssignment(at)) return declaredOf(meaning(at.name))
   if (ast.isClassLikeDeclaration(at) || ast.isInterfaceDeclaration(at)) {
     const above = (at.heritageClauses ?? []).flatMap((one) => [...one.types])
@@ -613,6 +621,8 @@ const declaredAt = (at) => {
 const typedOf = (type) => {
   if (!type) return undefined
   if (ast.isUnionTypeNode(type) || ast.isIntersectionTypeNode(type)) return type.types.map(typedOf).find(Boolean)
+  if (ast.isParenthesizedTypeNode(type)) return typedOf(type.type)
+  if (ast.isTypeQueryNode(type)) return declaredOf(meaning(ast.isQualifiedName(type.exprName) ? type.exprName.right : type.exprName))
   if (!ast.isTypeReferenceNode(type)) return undefined
   const [one] = type.typeArguments ?? []
   const wraps = one && ast.isIdentifier(type.typeName) ? type.typeName.text : undefined
