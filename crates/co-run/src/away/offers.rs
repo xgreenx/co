@@ -6,10 +6,7 @@ use std::{
         BTreeMap,
         HashSet,
     },
-    path::{
-        Component,
-        Path,
-    },
+    path::Path,
 };
 
 use co_core::{
@@ -151,7 +148,7 @@ impl Offers {
         Ok((!patch.is_empty()).then_some(patch))
     }
 
-    /// The one Rust file that `offered` rewrites, by a plain path below its workspace.
+    /// The one Rust file that `offered` rewrites, by its path from the top of its workspace.
     fn file(offered: &Suggestion) -> Option<&str> {
         let mut names = offered
             .solutions
@@ -159,12 +156,9 @@ impl Offers {
             .flat_map(|solution| &solution.replacements)
             .map(|replacement| replacement.snippet.file_name.as_str());
         let name = names.next()?;
-        let path = Path::new(name);
-        let is_plain = path.extension().is_some_and(|ending| ending == "rs")
-            && !name.contains(char::is_whitespace)
-            && path
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)));
+        let ending = Path::new(name).extension();
+        let is_plain = ending.is_some_and(|ending| ending == "rs")
+            && !name.contains(char::is_whitespace);
         (is_plain && names.all(|other| other == name)).then_some(name)
     }
 }
