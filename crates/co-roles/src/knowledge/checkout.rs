@@ -12,10 +12,13 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner,
     Done,
     Env,
+    Fork,
+    Holds,
     Home,
     IfThere as _,
     OneLine as _,
@@ -23,11 +26,6 @@ use co_core::{
     RunError,
     ShortSha as _,
     System,
-};
-use co_github::{
-    Ancestry,
-    Fork,
-    Holds,
 };
 use indexmap::IndexMap;
 use thiserror::Error;

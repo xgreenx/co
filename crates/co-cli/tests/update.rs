@@ -66,6 +66,7 @@ use clap::{
     Parser,
     error::ErrorKind,
 };
+use co_callers::Compiler;
 use co_cli::{
     Cli,
     Company,
@@ -79,6 +80,7 @@ use co_cli::{
             Read,
             Setting,
         },
+        toolchain::OwnToolchains,
         update::{
             CommandPath,
             CommandsArgs,
@@ -438,6 +440,8 @@ struct Checkout {
     builds: PathBuf,
     launches: PathBuf,
     env: Env,
+    /// Where the compiler lies that an update starts; none has it start the one on PATH.
+    toolchains: Option<OwnToolchains>,
     /// What the page's server says; none has it serve what it is asked for.
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
@@ -513,6 +517,7 @@ impl Checkout {
             builds,
             launches,
             env,
+            toolchains: None,
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
             reads: Mutex::new(BTreeMap::new()),
@@ -763,6 +768,50 @@ impl Checkout {
         PathBuf::from(named.trim_end())
     }
 
+    /// Lays a compiler in a folder of its own, and settings of cargo's above the checkout. The file it gives gets a line from
+    /// each cargo and rustc of rustup's that starts, though they stand first on PATH, and from a cargo that finds the
+    /// settings.
+    fn own_compiler(&mut self) -> PathBuf {
+        let folder = self._folder.path().canonicalize().expect("a folder");
+        let marks = folder.join("marks");
+        let toolchains = folder.join("co-update").join("toolchains");
+        let bin = toolchains.join(Compiler::SERVES.version()).join("bin");
+        let home = folder.join("home");
+        let rustups = home.join(".cargo").join("bin");
+        let settings = folder.join(".cargo");
+        for made in [&bin, &rustups, &settings] {
+            fs::create_dir_all(made).expect("a folder");
+        }
+        fs::write(
+            settings.join("config.toml"),
+            "[build]\nrustc-wrapper = \"w\"\n",
+        )
+        .expect("cargo's settings");
+        let stand_in = folder.join("cargo-stand-in");
+        fs::rename(folder.join("tools").join("cargo"), &stand_in).expect("cargo moves");
+        let marks_at = marks.display();
+        let cargo = format!(
+            "#!/bin/sh\nat=$PWD\nwhile [ \"$at\" != / ]; do\n  [ ! -f \"$at/.cargo/config.toml\" ] || echo \"settings $*\" >> '{marks_at}'\n  at=$(dirname \"$at\")\ndone\nrustc\nexec '{}' \"$@\"\n",
+            stand_in.display()
+        );
+        bin.join("cargo").script(&cargo).expect("its cargo");
+        bin.join("rustc").script("#!/bin/sh\n").expect("its rustc");
+        for name in ["cargo", "rustc"] {
+            let marking = format!("#!/bin/sh\necho \"{name} $*\" >> '{marks_at}'\n");
+            rustups.join(name).script(&marking).expect("rustup's");
+        }
+        let env = &mut self.env.0;
+        let path = env.remove(OsStr::new("PATH")).unwrap_or_default();
+        let path = env::join_paths([rustups].into_iter().chain(env::split_paths(&path)));
+        env.insert("PATH".into(), path.expect("a PATH"));
+        env.insert("HOME".into(), home.into());
+        self.toolchains = Some(OwnToolchains {
+            folder: toolchains,
+            archives: &[],
+        });
+        marks
+    }
+
     /// Runs an update with `vars` set over the checkout's environment.
     fn update(&self, vars: &[(&str, &str)]) -> Ran {
         self.update_told(vars, false, 0)
@@ -823,6 +872,7 @@ impl Checkout {
         let update = Update {
             checkout: self.root.clone(),
             builds: self._folder.path().join("co-update"),
+            toolchains: self.toolchains.clone(),
             github,
             env,
             tell: heard,
@@ -1945,6 +1995,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
             let update = Update {
                 checkout: checkout.root.clone(),
                 builds: checkout._folder.path().join("co-update"),
+                toolchains: None,
                 github: &FakeGitHub::new(),
                 env: &checkout.env,
                 tell: &heard,
@@ -4890,6 +4941,7 @@ impl Versions {
             update: Update {
                 checkout: self.checkout.root.clone(),
                 builds: work.join("co-update"),
+                toolchains: self.checkout.toolchains.clone(),
                 github: &github,
                 env: &env,
                 tell: &heard,
@@ -5057,6 +5109,41 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     // The version before is not tried again: it has served.
     let tried = versions.tried.lock().whole().clone();
     assert_eq!(tried.len(), 1);
+}
+
+/// A checkout's own program is built, and a pinned one installed, by the compiler of its own folder. Breaks: leave rustup's
+/// folder before it on `PATH`; or start cargo in the checkout, above which others may write its settings.
+#[test]
+fn an_update_builds_with_the_compiler_of_its_own_folder() {
+    for pinned in [false, true] {
+        let mut checkout = Checkout::open();
+        if pinned {
+            checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+        }
+        let marks = checkout.own_compiler();
+
+        let ran = checkout.update(&[]);
+
+        assert_eq!(ran.result, Ok(()), "{}", ran.err);
+        assert_eq!(checkout.builds(), 1);
+        assert_eq!(
+            fs::read_to_string(&marks).unwrap_or_default(),
+            "",
+            "{pinned}"
+        );
+    }
+}
+
+/// Breaks: have `cargo update` start in the checkout; or have a trial find rustup's compiler.
+#[test]
+fn a_version_is_pinned_and_tried_with_the_compiler_of_its_own_folder() {
+    let mut versions = Versions::open("trial = [[\"rustc\", \"--version\"]]\n");
+    let marks = versions.checkout.own_compiler();
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+    assert_eq!(fs::read_to_string(&marks).unwrap_or_default(), "");
 }
 
 /// The daemon starts a version with launchd's `PATH`, which has no cargo. Break: start cargo with the caller's own `PATH`.

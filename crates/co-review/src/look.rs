@@ -108,7 +108,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let plan = self.store.as_ref().plan(&task.id)?;
         let of_pr = task.rows_of(pr, Of::Work);
         let rows: Vec<_> = plan
-            .unfinished()
+            .open_rows()
             .iter()
             .filter(|row| of_pr.iter().any(|id| id == row.id()))
             .filter(|row| row.builds() != Some(false) && task.look_of(row.id()).is_none())

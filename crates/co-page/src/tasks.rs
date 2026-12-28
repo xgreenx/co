@@ -559,8 +559,7 @@ impl Reader {
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
         for (row, id) in rows.iter().zip(ids(&rows)) {
-            let first =
-                row.unfinished() && !row.id().is_empty() && named.insert(row.id());
+            let first = row.open() && !row.id().is_empty() && named.insert(row.id());
             let names = self
                 .screen
                 .names([head.id.as_str(), &row.line], &head.repos);

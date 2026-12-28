@@ -196,9 +196,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .placed(&orders, task)
             .into_iter()
             .map(|Placed { key, new }| {
-                let row = rows
-                    .iter()
-                    .find(|row| row.unfinished() && row.id() == key.row);
+                let row = rows.iter().find(|row| row.open() && row.id() == key.row);
                 (
                     key.to_string(),
                     new.into(),
@@ -217,7 +215,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let (orders, work) = (Orders::of(store)?, Work::of(store)?);
         let mut abouts: HashMap<String, String> = HashMap::new();
         for (task, rows) in &work.0 {
-            for row in rows.iter().filter(|row| row.unfinished()) {
+            for row in rows.iter().filter(|row| row.open()) {
                 let key = format!("{}/{}", task.id, row.id());
                 abouts.entry(key).or_insert_with(|| Sequence::about(row));
             }

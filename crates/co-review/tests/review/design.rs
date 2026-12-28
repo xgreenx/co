@@ -8,6 +8,8 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
     TakeSaid,
     Taken,
 };
@@ -17,6 +19,7 @@ use co_fixtures::{
     pr,
     tasks::{
         HEAD,
+        REPO,
         commit_id,
         pull,
     },
@@ -58,7 +61,12 @@ const DRAFT: &str = "https://github.com/acme/designs/pull/7";
 
 /// A desk with the open rows `Menu` and `Door` and a finished one, in a company whose designs lie in [`DESIGNS`].
 fn desk() -> Outcome<Desk> {
-    let desk = Desk::open()?.with_designs(DESIGNS)?;
+    desk_with(DESIGNS)
+}
+
+/// The desk whose designs lie in `designs`.
+fn desk_with(designs: &str) -> Outcome<Desk> {
+    let desk = Desk::open()?.with_designs(designs)?;
     let head = "| row | owner | files | what | why | gives | state |\n|---|---|---|---|---|---|---|\n";
     let rows = "| Menu. dishes | free | a.rs | One list. | Two lists differ. | One price. | open |\n\
                 | Done. work | free | b.rs | It. | So. | That. | done |\n\
@@ -336,6 +344,53 @@ fn designs_alone_link_though_the_task_lacks_their_repository() -> Outcome {
     let elsewhere = link("https://github.com/acme/other/pull/7", &[file], false)?;
     let refused = desk.co("developer").link(&desk.task, &elsewhere).refused();
     assert!(refused.contains("is not a repo of"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: tell a design by its tags alone, and one linked by hand is the work of its row, whose merge ends it; or leave it
+/// a design once it is linked again with code.
+#[test]
+fn a_design_linked_by_hand_is_no_work_of_its_row() -> Outcome {
+    const LINKED: &str = pr!(12);
+    let file = "designs/T-0001-Menu/design.md";
+    let desk = desk_with(REPO)?;
+    for (files, is_design) in [(&[file][..], true), (&[file, "src/menu.rs"], false)] {
+        let mut co = desk.co("developer");
+        let linked = co.link(&desk.task, &link(LINKED, files, false)?)?;
+        assert_eq!(linked.task.is_design(&pull(LINKED)), is_design, "{files:?}");
+        let row = co.open_row(desk.id(), "Menu")?;
+        let of = co.row_of(desk.id(), &pull(LINKED), Some(row))?;
+        assert_alike!(of, RowOfPr::Named(named(&["Menu"])));
+        let task = desk.store().load(&desk.task)?;
+        assert_eq!(
+            task.requests_of("Menu", Of::Design).count(),
+            usize::from(is_design)
+        );
+        assert_eq!(
+            task.requests_of("Menu", Of::Work).count(),
+            usize::from(!is_design)
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: take every file for work where no setting says where designs lie, and a tagged design becomes work.
+#[test]
+fn a_tagged_design_stays_one_where_no_repository_of_designs_is_named() -> Outcome {
+    const LINKED: &str = pr!(12);
+    let desk = Desk::open()?;
+    let files = ["designs/T-0001-Menu/design.md"];
+    let design = link(LINKED, &files, false)?;
+    desk.co("developer").link(&desk.task, &design)?;
+    let seat = PrTagged {
+        url: pull(LINKED).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![named(&["architect"])],
+        holds: ScopePlaces::default(),
+    };
+    desk.write_as("team-lead", seat)?;
+    let again = desk.co("developer").link(&desk.task, &design)?;
+    assert!(again.task.is_design(&pull(LINKED)));
     Ok(())
 }
 

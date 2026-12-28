@@ -202,7 +202,7 @@ impl From<&Plan> for Planned {
     fn from(plan: &Plan) -> Planned {
         Planned {
             rows: plan.rows(),
-            open: plan.unfinished(),
+            open: plan.open_rows(),
         }
     }
 }
