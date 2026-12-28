@@ -242,7 +242,8 @@ fn many_imports_are_read_in_one_pass() {
     assert!(!ways("page/card.js", halted, &text).is_empty());
 }
 
-/// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
+/// Breaks, each in turn: leave what stands at the top of a script to nobody; call a scroll a button; or take the end of a
+/// signal, which something else began, for an entry point.
 #[test]
 fn a_listener_without_words_is_named_by_its_event() {
     assert_eq!(
@@ -258,6 +259,8 @@ fn a_listener_without_words_is_named_by_its_event() {
     let sorted = ways("page/card.js", "all.sort()", "all.toSorted()");
     let by = "Handler scroll in page::card.js::lists, untested: page::card.js::lists";
     assert!(sorted[0].1.contains(&by.to_owned()), "{sorted:?}");
+    let ended = ways("page/card.js", "'scroll'", "'abort'");
+    assert_eq!(ended, [("page::card.js::lists".to_owned(), Vec::new())]);
 }
 
 /// Break: take the function that hands a listener on for the button.
