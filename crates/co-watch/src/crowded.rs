@@ -24,6 +24,7 @@ use co_core::{
     Routing,
     Sha,
     TEAM_LEAD,
+    TaskId,
     Whole as _,
     daemon::Route,
 };
@@ -55,6 +56,7 @@ use co_store::{
     index::Index,
     order::Subtask,
     roster::Roster,
+    spec::FeatureName,
     store::ReadStore,
     task::{
         Named as _,
@@ -653,26 +655,30 @@ impl<G: GitHub> RowPlans<'_, G> {
             .collect()
     }
 
-    /// The features that `rows` serve, each by its task and its name.
-    fn features(&self, rows: &[(String, String)]) -> BTreeSet<(String, String)> {
-        let of = |(task, row): &(String, String)| {
-            let open = self.crowd.open_rows(task);
-            let served = open.into_iter().find(|one| one.id() == row);
-            let served = served.into_iter().flat_map(|row| row.features);
-            let named = served.map(|one| (one.task(task).to_owned(), one.name.clone()));
-            named.collect::<Vec<_>>()
-        };
-        rows.iter().flat_map(of).collect()
+    /// The features that `rows` serve, each with its task.
+    fn features(&self, rows: &[(String, String)]) -> BTreeSet<FeatureName> {
+        let rows = self.counted(rows).into_iter();
+        rows.flat_map(|row| row.features).collect()
     }
 
-    /// `rows` with their points, those too that ended.
+    /// `rows` with their points and their features, those too that ended.
     fn counted(&self, rows: &[(String, String)]) -> Vec<Counted> {
         let counted = rows.iter().filter_map(|(task, row)| {
-            let points = self.crowd.points(task, row);
-            let (task, row) = (task.parse().ok()?, row.clone());
+            let task: TaskId = task.parse().ok()?;
+            let stands = self.crowd.any_row(task.as_str(), row);
+            let points = stands.as_ref().and_then(|stands| stands.points);
+            let served = stands.into_iter().flat_map(|stands| stands.features);
+            let features = served.map(|one| FeatureName {
+                task: one.task.or_else(|| Some(task.clone())),
+                ..one
+            });
             Some(Counted {
-                row: Subtask { task, row },
-                points,
+                points: points.map(|points| u32::from(u8::from(points))),
+                features: features.collect(),
+                row: Subtask {
+                    row: row.clone(),
+                    task: task.clone(),
+                },
             })
         });
         counted.collect()
@@ -884,14 +890,13 @@ impl<G: GitHub> Crowd<G> {
         plan.map_or_else(|_| Vec::new(), |plan| plan.open_rows())
     }
 
-    /// The points of the `row` of `task`, one that ended too; none where it has none or the plan does not read.
-    fn points(&self, task: &str, row: &str) -> Option<u32> {
+    /// The `row` of `task`, one that ended too; none where the plan does not read.
+    fn any_row(&self, task: &str, row: &str) -> Option<Row> {
         let plan = self.store.plan(task).inspect_err(|error| {
             tracing::warn!(%error, "crowded: how large a change is did not read");
         });
         let plan = plan.ok()?;
-        let row = plan.every().iter().find(|one| one.id() == row)?;
-        row.points.map(|points| u32::from(u8::from(points)))
+        plan.every().iter().find(|one| one.id() == row).cloned()
     }
 
     /// The team lead who asks, by name, with the reason `because` as it may be kept.

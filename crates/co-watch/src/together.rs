@@ -1,18 +1,26 @@
-//! What goes together in one request: so many changes at most, small together, none of which goes in by itself or changes a
-//! workflow. The groups of the line, the refusal of one request more and `co pr join` ask [`Piece::together`] alone.
+//! What goes together in one request: the parts of one feature, else so many changes at most, small together; none that goes
+//! in by itself or changes a workflow. The groups of the line, the refusal of one request more and `co pr join` ask
+//! [`Piece::together`] alone.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    spec::FeatureName,
+};
 use serde::{
     Deserialize,
     Serialize,
 };
 
-/// How many changes go into one request at most: more of them, and a finding on one holds too many others.
+/// How many changes of several features go into one request at most: more of them, and a finding on one holds too many
+/// others.
 pub(crate) const MOST: usize = 3;
 
 /// The folder of the workflows, whose files no join pushes.
@@ -28,15 +36,28 @@ pub struct Counted {
     pub row: Subtask,
     /// Its points; none while it has none.
     pub points: Option<u32>,
+    /// The features that it serves, each with its task.
+    #[serde(default)]
+    pub features: BTreeSet<FeatureName>,
 }
 
 impl Counted {
-    /// Those of `now`, each with the points that it had `before`, where it had some.
+    /// Those of `now`, each with the points that it had `before`, where it had some, and with the features that it had, where
+    /// it has none.
     pub(crate) fn kept(before: &[Counted], now: Vec<Counted>) -> Vec<Counted> {
         let kept = now.into_iter().map(|one| {
             let had = before.iter().find(|had| had.row == one.row);
-            let points = had.and_then(|had| had.points).or(one.points);
-            Counted { points, ..one }
+            let Some(had) = had else {
+                return one;
+            };
+            Counted {
+                points: had.points.or(one.points),
+                features: match one.features.is_empty() {
+                    true => had.features.clone(),
+                    false => one.features,
+                },
+                row: one.row,
+            }
         });
         kept.collect()
     }
@@ -72,7 +93,8 @@ impl Piece {
         files.iter().any(|file| file.starts_with(WORKFLOWS))
     }
 
-    /// Whether `pieces` go together into one request of `most` points. A row that several are for counts once.
+    /// Whether `pieces` go together into one request, of `most` points where they serve no feature in common. A row that
+    /// several are for counts once.
     pub(crate) fn together<'p>(
         pieces: impl IntoIterator<Item = &'p Piece>,
         most: u32,
@@ -87,6 +109,8 @@ impl Piece {
             Err(Misfit::Alone)
         } else if pieces.iter().any(|one| one.workflow) {
             Err(Misfit::Workflow)
+        } else if Piece::share_a_feature(&pieces) {
+            Ok(())
         } else if changes > MOST {
             Err(Misfit::Many)
         } else if points.values().sum::<u32>() > most
@@ -96,6 +120,19 @@ impl Piece {
         } else {
             Ok(())
         }
+    }
+
+    /// Whether each row of `pieces`, of which every one has some, serves a feature that all of them serve.
+    fn share_a_feature(pieces: &[&Piece]) -> bool {
+        let mut rows = pieces.iter().flat_map(|one| &one.rows);
+        let Some(first) = rows.next() else {
+            return false;
+        };
+        let rows: Vec<&Counted> = rows.collect();
+        let shared =
+            |name: &&FeatureName| rows.iter().all(|row| row.features.contains(name));
+        pieces.iter().all(|one| !one.rows.is_empty())
+            && first.features.iter().any(|name| shared(&name))
     }
 
     /// Whether it is long and no row of it has points.
@@ -126,7 +163,10 @@ impl fmt::Display for Misfit {
                 f.write_str("one of both changes a workflow, whose files no join pushes")
             }
             Misfit::Many => {
-                write!(f, "with it one request would hold more than {MOST} changes")
+                write!(
+                    f,
+                    "with it one request would hold more than {MOST} changes, not all of one feature"
+                )
             }
             Misfit::Large(most) => write!(
                 f,

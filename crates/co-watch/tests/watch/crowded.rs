@@ -2,7 +2,10 @@
 //! beyond as many as may be hear of it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     os::unix::fs::PermissionsExt as _,
     sync::{
@@ -1171,7 +1174,11 @@ fn a_branch_that_another_request_holds_leaves_the_line() {
 /// The row `name` alone, without points.
 fn rows(name: &str) -> Vec<Counted> {
     let row = format!("{TASK}/{name}").parse().expect("a row");
-    vec![Counted { row, points: None }]
+    vec![Counted {
+        row,
+        points: None,
+        features: BTreeSet::new(),
+    }]
 }
 
 /// The change on `branch`, whose draft is `own`, as it waits in line.
@@ -1638,6 +1645,67 @@ fn what_goes_together_has_eight_points_at_most() {
     }
 }
 
+/// Breaks: count the changes or the points of one feature's parts; join one that serves another feature, or none; or read
+/// the features of a request's rows alone.
+#[test]
+fn the_parts_of_one_feature_go_together_however_many_they_are() {
+    let part = |name: &str| Finished {
+        rows: rows(name),
+        ..changes("peer", &name.to_lowercase(), &[&format!("{name}.rs")])
+    };
+    let names = ["Oven", "Door", "Sale", "Sign", "Roof"];
+    let mut crowding = Crowding::full(names.map(part).to_vec());
+    let tasks = &crowding.desk.tasks;
+    let plan = "| task | feature | owner | points | state |\n|---|---|---|---|---|\n\
+                | Oven: it bakes | Bread | a | 5 | open |\n\
+                | Door: it opens | Bread, Shop | a | 5 | open |\n\
+                | Sale: it sells | Shop | a | 5 | open |\n\
+                | Sign: it shines | Bread | a | 5 | open |\n\
+                | Roof: it holds | Bread | a | 5 | open |\n\
+                | Till: it counts | – | a | 5 | open |\n";
+    fs::write(tasks.root().join(TASK).join("plan.md"), plan).expect("a plan");
+    let theirs = PrRow {
+        url: open(12, "").pr.into(),
+        row: "Oven".to_owned(),
+        beside: Vec::new(),
+    };
+    tasks
+        .append(TASK, &session(LEAD), theirs.into(), None)
+        .expect("their row");
+    crowding.told();
+    let one = Some("oven");
+    let groups: BTreeMap<_, _> = crowding.groups().into_iter().collect();
+    let expected = [
+        ("oven", one),
+        ("door", one),
+        ("sale", None),
+        ("sign", one),
+        ("roof", one),
+    ];
+    let expected = expected.map(|(name, group)| into(name, group));
+    assert_eq!(groups, BTreeMap::from(expected));
+
+    let fits = |row: &str| {
+        let ask = FitsAsk {
+            into: open(12, "").pr,
+            branch: "wall".to_owned(),
+            own: None,
+            files: vec!["wall.rs".to_owned()],
+            lines: Some(1),
+            rows: vec![format!("{TASK}/{row}").parse().expect("a row")],
+            because: None,
+        };
+        let asker = asking("local_developer");
+        let answer = Answer::<FitsRoute>::answer(&crowding.judge.0, &asker, ask);
+        answer.expect("an answer")
+    };
+    assert_eq!(fits("Roof"), None);
+    for other in ["Sale", "Till"] {
+        let why = fits(other).expect("no part of it");
+        assert!(why.contains("more than 8 points"), "{other}: {why}");
+    }
+}
+
 /// Breaks: leave out the length of a draft as it waits in line; or as it asks for its place.
 #[test]
 fn a_long_draft_without_points_goes_in_by_itself() {
@@ -1819,7 +1887,7 @@ fn a_line_that_names_one_row_reads() {
     let path = crowding.desk.tasks.root().join(PlaceLine::FILE);
     let kept = fs::read_to_string(&path).expect("the line");
     let before: String = kept.split_whitespace().collect();
-    let one = format!(r#""rows":[{{"row":"{TASK}/Oven","points":null}}]"#);
+    let one = format!(r#""rows":[{{"row":"{TASK}/Oven","points":null,"features":[]}}]"#);
     let before = before
         .replace(&one, &format!(r#""row":"{TASK}/Oven""#))
         .replace(r#""rows":[]"#, r#""row":null"#);
