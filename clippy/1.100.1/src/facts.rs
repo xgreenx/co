@@ -935,6 +935,10 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             _ => How::Named,
         };
         let id = instance.def_id();
+        // It is no use of the item that it stands in.
+        if self.tcx.def_kind(id) == DefKind::Closure && !self.tcx.is_coroutine(id) {
+            return;
+        }
         self.add(id, span, how);
         if !id.is_local() {
             self.handed((id, instance.args), span, &mut HashSet::new());
