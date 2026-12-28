@@ -634,6 +634,10 @@ impl<'c> Change<'c> {
         let mut path = below.split('/');
         let (program, mut modules): (String, Vec<&str>) = match path.next()? {
             "tests" => (format!("{package}::{}", path.next()?), path.collect()),
+            EXAMPLES => (
+                format!("{package}::example/{}", path.next()?),
+                path.collect(),
+            ),
             "src" => {
                 let mut rest: Vec<&str> = path.collect();
                 let library = Ids::led(folder, "src/lib.rs")?;

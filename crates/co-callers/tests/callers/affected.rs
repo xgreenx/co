@@ -1423,10 +1423,11 @@ fn a_word_is_said() {
 }
 
 /// Breaks: pick a package for an example, which no run of its tests starts; leave out a test that starts one; or let an example
-/// go whose own tests run.
+/// go whose own tests run, or a new test of one.
 #[test]
 fn an_example_picks_the_tests_that_start_one() -> Outcome {
     let shown = "#![allow(unused)]\n\nfn main() {\n    println!(\"1\");\n}\n";
+    let with_test = format!("{shown}\n#[test]\nfn it_is_tested() {{}}\n");
     let mut files = PLAIN.files();
     let own = [
         ("kit/examples/shown.rs", shown),
@@ -1435,7 +1436,7 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
             "yard/tests/yard.rs",
             "#[test]\nfn an_example_is_started() {\n    assert_ne!([\"run\", \"--example\", \"shown\"].len(), 0);\n}\n",
         ),
-        ("shop/examples/tested.rs", shown),
+        ("shop/examples/tested.rs", &with_test),
     ];
     files.extend(own.map(|(file, text)| (file.to_owned(), text.to_owned())));
     for (file, text) in &mut files {
@@ -1457,11 +1458,23 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
         let found = base.picked(&Change(file, old, new))?;
         assert_eq!(found, ["an_example_is_started"], "{file}");
     }
+    let of_example = |name: &str| Test {
+        program: "shop::example/tested".to_owned(),
+        name: name.to_owned(),
+    };
     let tested = Change("shop/examples/tested.rs", "allow(unused)", "warn(unused)");
     let found = base.affected(&tested)?;
     assert!(
         matches!(&found.picked, Picked::Some { tests, whole } if whole.len() == 1
+            && tests.contains(&of_example("it_is_tested"))
             && tests.iter().any(|test| test.name == "a_shop_stands")),
+        "{found:?}"
+    );
+    let part = "#[test]\nfn it_is_new() {}\n";
+    let found = base.affected(&Change("shop/examples/tested/part.rs", "", part))?;
+    assert!(
+        matches!(&found.picked, Picked::Some { tests, whole } if whole.is_empty()
+            && tests.contains(&of_example("part::it_is_new"))),
         "{found:?}"
     );
     Ok(())
