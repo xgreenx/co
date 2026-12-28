@@ -601,13 +601,12 @@ impl Build<'_> {
         let package = package(&id).to_owned();
         let name = built.name.replace('-', "_");
         if built.kind.iter().any(|kind| kind == "custom-build") {
-            if workspace.members.contains(&id) {
-                let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
-                so_far.compiled.scripts.extend(facts.map(|mut facts| {
-                    workspace.keeps_ours(&mut facts);
-                    facts
-                }));
-            }
+            // Cargo runs the driver for its members alone: the script of another package has no facts.
+            let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
+            so_far.compiled.scripts.extend(facts.map(|mut facts| {
+                workspace.keeps_ours(&mut facts);
+                facts
+            }));
             return Ok(());
         }
         let into = &mut so_far.compiled;
