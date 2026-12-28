@@ -41,6 +41,17 @@ pub struct Counted {
     pub features: BTreeSet<FeatureName>,
 }
 
+impl From<Subtask> for Counted {
+    /// The row alone, without points and without a feature.
+    fn from(row: Subtask) -> Counted {
+        Counted {
+            row,
+            points: None,
+            features: BTreeSet::new(),
+        }
+    }
+}
+
 impl Counted {
     /// Those of `now`, each with the points that it had `before`, where it had some, and with the features that it had, where
     /// it has none.

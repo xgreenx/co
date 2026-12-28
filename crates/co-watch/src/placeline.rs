@@ -223,7 +223,7 @@ impl Kept {
             Kept::Rows(rows) => rows,
             Kept::Row(row) => {
                 let row = row.into_iter();
-                row.map(|row| Counted { row, points: None }).collect()
+                row.map(Counted::from).collect()
             }
         })
     }

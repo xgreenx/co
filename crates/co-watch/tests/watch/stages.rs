@@ -418,11 +418,7 @@ fn each_open_row_has_its_stage() {
 /// `row`, without points.
 fn counted(row: &str) -> Counted {
     let row = row.parse().expect("a row");
-    Counted {
-        row,
-        points: None,
-        features: BTreeSet::new(),
-    }
+    Counted::from(row)
 }
 
 /// `dry-developer`'s change on `branch` at `head`, which waits for a place, with the draft `own` where it has one.

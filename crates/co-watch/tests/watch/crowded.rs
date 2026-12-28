@@ -2,10 +2,7 @@
 //! beyond as many as may be hear of it.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fs,
     os::unix::fs::PermissionsExt as _,
     sync::{
@@ -1174,11 +1171,7 @@ fn a_branch_that_another_request_holds_leaves_the_line() {
 /// The row `name` alone, without points.
 fn rows(name: &str) -> Vec<Counted> {
     let row = format!("{TASK}/{name}").parse().expect("a row");
-    vec![Counted {
-        row,
-        points: None,
-        features: BTreeSet::new(),
-    }]
+    vec![Counted::from(row)]
 }
 
 /// The change on `branch`, whose draft is `own`, as it waits in line.
