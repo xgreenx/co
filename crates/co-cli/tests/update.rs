@@ -4761,6 +4761,46 @@ fn a_page_goes_live_at_once_where_its_tests_passed_before_the_merge() {
     );
 }
 
+/// A commit that changes no file of the page gets no request, and the next one that does brings it along. Breaks, each in
+/// turn: ask whether any file changed; compare with the commit before alone; or say nothing of it.
+#[test]
+fn a_commit_that_changes_nothing_of_the_page_gets_no_request() {
+    let mut origin = Origin::open();
+    let one = origin.pages[0].clone();
+    let repo = origin.paged.repo();
+    let beside = |text: &str| {
+        fs::write(repo.join("README.md"), text).expect("a file");
+        repo.commit_all(text)
+    };
+    // The page is again as the settings name it.
+    origin.paged.draw("one");
+    let same = beside("other checks");
+    origin.pages = vec![one.clone(), same.clone()];
+    let none = origin.live().expect("nothing to bring");
+    let said = format!(
+        "example/page@{same} changes nothing of the page since {one}: no request\n"
+    );
+    assert!(none.contains(&said), "{none}");
+    assert!(
+        none.ends_with(&format!("live: example/page@{one}\n")),
+        "{none}"
+    );
+    assert_eq!(*origin.requests.lock().whole(), []);
+
+    let drawn = origin.paged.draw("four");
+    let after = beside("more checks");
+    origin.pages.extend([drawn.clone(), after.clone()]);
+    origin.passed = vec![0, 1, 2, 3];
+    let opened = origin.live().expect("a request");
+    assert!(
+        opened.contains(&format!("names example/page@{after}\n")),
+        "{opened}"
+    );
+    let requests = origin.requests.lock().whole().clone();
+    let body = &requests[0].1;
+    assert!(body.contains(&drawn) && body.contains(&same), "{body}");
+}
+
 /// A request that waits when a newer commit's checks pass goes in first, and the newer one gets its own after it. Break:
 /// look for the newest commit's request alone.
 #[test]

@@ -32,6 +32,7 @@ use co_github::{
     Commit,
     CommitError,
     GitHub,
+    GitHubError,
     Landed,
     Proof,
     PullRequest,
@@ -48,6 +49,7 @@ use super::{
     FOLDER,
     beside::ACTS,
     web::{
+        PAGE,
         Page,
         WEB,
         Web,
@@ -436,7 +438,8 @@ impl Live<'_> {
     }
 
     /// The newest commit after `named` that [`Commit::prove_early`] proves; none where `named` is it. Each newer one that
-    /// it does not prove is said on `out`.
+    /// it does not prove is said on `out`. None either where nothing of the page changed since `named`, which `out` hears:
+    /// the next commit that changes it brings the others along.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread =
             |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
@@ -461,6 +464,13 @@ impl Live<'_> {
             };
             match newest.prove_early(self.github) {
                 Ok(proof) => {
+                    if !self.changes_the_page(named, &newest).map_err(unread)? {
+                        out.print(format_args!(
+                            "{newest} changes nothing of the page since {}: no request\n",
+                            named.rev
+                        ))?;
+                        return Ok(None);
+                    }
                     let named = named.clone();
                     return Ok(Some(Next {
                         named,
@@ -475,6 +485,23 @@ impl Live<'_> {
             brings.remove(0);
         }
         Ok(None)
+    }
+
+    /// Whether a file of the page differs between `named` and the `newest` commit after it. A compare too long for GitHub to
+    /// tell whole counts as one that does.
+    fn changes_the_page(
+        &self,
+        named: &Commit,
+        newest: &Commit,
+    ) -> Result<bool, GitHubError> {
+        let compared = self
+            .github
+            .whole_compare(&named.repo, &named.rev, &newest.rev);
+        match compared {
+            Ok(compare) => Ok(compare.paths().iter().any(|path| path.starts_with(PAGE))),
+            Err(GitHubError::Capped { .. }) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     /// Pushes the branch of `next`: one commit on `head` that names the newest commit in [`WEB`] and changes no other

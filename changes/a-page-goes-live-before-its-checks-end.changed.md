@@ -7,3 +7,5 @@
   pull request that names the page says which of the two it stands on.
 - **`co pr merge` goes on over a failed or running check that the branch's rules don't require,** once every required one
   passed. It prints them and asks for no `--read`.
+- **`co page live` opens no request for commits that change no file under `page/`,** and says so. The next one that changes the
+  page brings them along.
