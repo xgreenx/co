@@ -28,8 +28,6 @@ const EACH = new Set(['every', 'filter', 'find', 'findIndex', 'findLast', 'flatM
 const SEEKS = new Set(['includes', 'indexOf', 'lastIndexOf'])
 /** Those that run their arguments once, as a part of whoever calls them. */
 const ONCE = new Set(['catch', 'finally', 'then'])
-/** Those of `Promise` that wait for all of a list, whose parts so run side by side. */
-const BESIDE = new Set(['all', 'allSettled', 'any', 'race'])
 /** What asks a server, by its name in the browser's and Node's own library. */
 const ASKS = new Set(['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'sendBeacon'])
 
@@ -422,15 +420,6 @@ const over = (node) => {
   const calls = bare(node.expression)
   return ast.isPropertyAccessExpression(calls) && EACH.has(calls.name.text) && node.arguments.length ? calls.expression : undefined
 }
-const isPromise = (node, names) =>
-  ast.isPropertyAccessExpression(node) && ast.isIdentifier(node.expression) && node.expression.text === 'Promise' && names.has(node.name.text)
-/** Whether the call `node` gives a list to `Promise.all` or its like. */
-const isBeside = (node) => {
-  let above = node.parent
-  while (above?.kind === SyntaxKind.ParenthesizedExpression || above?.kind === SyntaxKind.SpreadElement || above?.kind === SyntaxKind.ArrayLiteralExpression)
-    above = above.parent
-  return above !== undefined && ast.isCallExpression(above) && isPromise(above.expression, BESIDE)
-}
 
 /** Each loop around `node` that runs it once for each item, the innermost first. */
 function* around(node) {
@@ -495,7 +484,52 @@ const callsOf = (all) =>
     return symbol ? [{ node, symbol }] : []
   })
 
-/** A request to a server in a loop, by itself or through functions that send it. */
+/** The function around `node`, or the file. */
+const functionOf = (node) => {
+  let above = node.parent
+  while (above.parent && !ast.isFunctionLike(above)) above = above.parent
+  return above
+}
+/** What of `node` runs in the function that `node` itself stands in. */
+const partsOf = (node) => {
+  const all = []
+  const walk = (one) => {
+    all.push(one)
+    if (!ast.isFunctionLike(one)) one.forEachChild(walk)
+  }
+  node.forEachChild(walk)
+  return all
+}
+/** Whether the next item of `loop` waits for what `node` asks. */
+const isWaited = (loop, node) => {
+  const home = functionOf(loop)
+  for (let above = node.parent; above !== loop; above = above.parent) {
+    if (ast.isAwaitExpression(above) && functionOf(above) === home) return true
+    if (functionOf(above) === home && ast.isExpressionStatement(above)) return false
+  }
+  return partsOf(loop).some((one) => ast.isAwaitExpression(one) && one.pos > node.end)
+}
+/** Whether what `node` asks may end `loop`, or decides what it asks next. */
+const isStep = (loop, node) => {
+  const all = partsOf(loop)
+  const ends = (one) => {
+    if (ast.isReturnStatement(one)) return true
+    if (!ast.isBreakStatement(one)) return false
+    if (one.label) return true
+    let above = one.parent
+    while (above !== loop && !ast.isIterationStatement(above, false) && !ast.isSwitchStatement(above)) above = above.parent
+    return above === loop
+  }
+  if (all.some((one) => one.end >= node.end && ends(one))) return true
+  const carried = all.filter((one) => ast.isBinaryExpression(one) && one.operatorToken.kind === SyntaxKind.EqualsToken).map((one) => means(one.left)?.id)
+  const isInside = (symbol) => {
+    for (let above = symbol.declarations?.[0]?.resolve(); above; above = above.parent) if (above === loop) return true
+    return false
+  }
+  return partsOf(node).some((one) => ast.isIdentifier(one) && meaning(one) && carried.includes(meaning(one).id) && !isInside(meaning(one)))
+}
+
+/** A request to a server that a loop waits for before it sends the next, by itself or through functions that send it. */
 const requests = () => {
   const callers = new Map()
   const asking = new Map()
@@ -532,7 +566,8 @@ const requests = () => {
       const by = itself ? symbol.name : asking.get(symbol.id)
       if (!by) continue
       const [loop] = around(node)
-      if (!loop || (ast.isCallExpression(loop) && isBeside(loop))) continue
+      // A method of a list waits for nothing that it calls.
+      if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || isStep(loop, node)) continue
       const own = loops.get(loop) ?? { node, by, names: new Set() }
       loops.set(loop, own)
       own.names.add(symbol.name)
@@ -781,8 +816,8 @@ const calls = () => {
 
 const written = trees.filter((one) => !isPacked(one.tree.text))
 for (const one of written) {
-  branches(one)
   if (one.test) continue
+  branches(one)
   states(one)
   doubled(one)
 }

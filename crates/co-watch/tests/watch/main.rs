@@ -92,6 +92,7 @@ mod unbegun;
 mod unbuilt;
 mod unjudged;
 mod unnamed;
+mod unreleased;
 mod versioncosts;
 mod versions;
 mod waiting;

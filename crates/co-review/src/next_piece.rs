@@ -277,7 +277,8 @@ impl Company<'_> {
         {
             return Ok(None);
         }
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let (roster, limits) =
+            (self.staff()?, self.build.limits_by(&self.config.routing)?);
         let board = self.board(&roster)?;
         let stands = board.now(member);
         let looks = match stands.doing() {
@@ -335,7 +336,8 @@ impl Company<'_> {
         let Some(free) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&self.store.load(&free.task)?);
+        let task = self.store.shared(&free.task)?;
+        let decided = self.decided_for_all(&task);
         let rest = stands.at_rest();
         Ok(Some(NextPiece {
             free,

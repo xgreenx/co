@@ -8,6 +8,7 @@ use std::collections::{
 
 use co_facts::{
     Given,
+    SerdeCase,
     Shape,
     ShapeField,
     ShapeVariant,
@@ -16,10 +17,7 @@ use heck::ToSnakeCase as _;
 
 use crate::{
     Place,
-    cases::{
-        ClapCase,
-        SerdeCase,
-    },
+    cases::ClapCase,
 };
 
 /// What a name is to whoever writes it.

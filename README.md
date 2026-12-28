@@ -187,6 +187,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`lints.toml`](crates/co-fixtures/build/lints.toml) | what each lint does with a place it finds in a change: ask its author, make an approve wait, or refuse |
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
+| [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
 | [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew |
 | [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows, the names of the two places that its versions run at, and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |

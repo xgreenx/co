@@ -13,6 +13,7 @@ use std::{
     iter,
     num::ParseIntError,
     str::FromStr,
+    sync::Arc,
 };
 
 use co_core::{
@@ -595,6 +596,11 @@ impl FromStr for Orders {
 impl Orders {
     /// The orders `tasks` records, a write included.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
+        tasks.orders().map(Arc::unwrap_or_clone)
+    }
+
+    /// The same, read from their log.
+    pub(crate) fn read(tasks: &(impl Tasks + ?Sized)) -> Result<Orders, OrderError> {
         Change::log_text(tasks)?.parse()
     }
 

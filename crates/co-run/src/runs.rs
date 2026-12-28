@@ -1026,8 +1026,26 @@ impl Runs {
         }
         self.put_out(id, out)?;
         drop(order);
+        let gone = self.end_group(&seen, grace)?;
+        let left = self.one(id)?;
+        // One that lives on writes its end itself, at its turn.
+        if gone && !left.alive {
+            self.write_out(left.entry, out)?;
+        }
+        Ok(gone)
+    }
+
+    /// Writes into the file of the run of `entry`, which goes no further, that it ended when `out` was said.
+    pub(crate) fn write_out(&self, mut entry: Entry, out: &Out) -> Result<(), RunsError> {
+        entry.ended.get_or_insert(out.at);
+        self.write(&entry)
+    }
+
+    /// Ends the process of the run `seen` with its group, by force once they had `grace`. False when something of it goes on.
+    fn end_group(&self, seen: &Seen, grace: Duration) -> Result<bool, RunsError> {
+        let id = seen.entry.id;
         // A process that has not written its number yet finds the file at its turn.
-        let Some(process) = seen.entry.process else {
+        let Some(process) = &seen.entry.process else {
             return Ok(true);
         };
         let Some(group) = Pid::from_raw(process.pid.0) else {
@@ -1038,7 +1056,11 @@ impl Runs {
                 return Ok(true);
             }
             // What left the group may hold the lock after the group is gone, and its number go to another process.
-            if process.pid.read().is_some_and(|now| now.start() != process) {
+            if process
+                .pid
+                .read()
+                .is_some_and(|now| now.start() != *process)
+            {
                 return Ok(false);
             }
             match kill_process_group(group, signal) {

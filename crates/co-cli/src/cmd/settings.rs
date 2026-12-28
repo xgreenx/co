@@ -98,6 +98,10 @@ use co_watch::{
     hook::IssueWatch,
     pace::Budget,
     runners::Runners,
+    unreleased::{
+        Switch,
+        Unreleased,
+    },
     watched::WatchedRows,
     weekly::WeeklyRuns,
 };
@@ -521,6 +525,8 @@ pub enum Setting {
     Times,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// Why each switch that is off is off, and who turns it on.
+    Unreleased,
     /// How a version of `co` is tried, and looked at once it serves.
     Version,
     /// The tool servers of a woken member.
@@ -541,7 +547,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 43] = [
+    pub const ALL: [Setting; 44] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -583,6 +589,7 @@ impl Setting {
         Setting::Tests,
         Setting::Times,
         Setting::Triggers,
+        Setting::Unreleased,
         Setting::Version,
         Setting::Wake,
     ];
@@ -631,6 +638,7 @@ impl Setting {
             Setting::Tests => "tests.toml",
             Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Unreleased => Unreleased::FILE,
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
         }
@@ -663,6 +671,7 @@ impl Setting {
             | Setting::Tests
             | Setting::Times
             | Setting::Triggers
+            | Setting::Unreleased
             | Setting::Wake => Read::AtEachUse,
             Setting::Alerts
             | Setting::App
@@ -707,12 +716,13 @@ impl Setting {
     fn switches(self) -> &'static [&'static str] {
         match self {
             Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
-            Setting::Shell => &["closed"],
+            Setting::Shell => &["closed", "refuse_crashed"],
             _ => &[],
         }
     }
 
-    /// The switches that the file in `build` leaves out; none for a file that is not there, whose duty does not run.
+    /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does
+    /// not run.
     pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
         if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
             return Ok(Vec::new());
@@ -723,6 +733,28 @@ impl Setting {
         Ok(switches
             .filter(|switch| !said.contains_key(*switch))
             .collect())
+    }
+
+    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false` or to nobody, each
+    /// `mode` that is `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company
+    /// without it does not use what it sets.
+    pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
+        let file = self.file();
+        let mut off = Switch::modes(build, file)?;
+        let Some(said) = build.read_if_there::<toml::Table>(file)? else {
+            return Ok(off);
+        };
+        if self == Setting::Outside && !said.contains_key("mode") {
+            off.push(Switch::of(file, "mode", None));
+        }
+        let stands = self.switches().iter();
+        let stands = stands.map(|switch| (*switch, said.get(*switch)));
+        off.extend(
+            stands
+                .filter(|(_, stands)| !stands.is_some_and(Switch::turns_on))
+                .map(|(switch, stands)| Switch::of(file, switch, stands)),
+        );
+        Ok(off)
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
@@ -776,6 +808,7 @@ impl Setting {
             Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => Table::of(build)?.builds()?,
+            Setting::Unreleased => drop(Unreleased::of(build)?),
             Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }

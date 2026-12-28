@@ -500,6 +500,7 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("toolless", "it reads transcripts"),
     ("train", "it reads one file and starts a program"),
+    ("trials", "it reads the settings, whatever tasks there are"),
     (
         "unbuilt",
         "it reads one small file for each open request, whatever tasks there are",

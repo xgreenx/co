@@ -7,6 +7,7 @@ use std::{
     },
     fmt,
     fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -32,6 +33,7 @@ use co_core::{
     Build,
     Compaction,
     Config,
+    ConfigError,
     Env,
     Home,
     IfThere as _,
@@ -48,6 +50,10 @@ use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
 use co_usage::tokens::PriceList;
+use co_watch::unreleased::{
+    Switch,
+    Unreleased,
+};
 use co_web::{
     WebPage,
     sample,
@@ -160,6 +166,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.company(&root, &build, env);
         found.texts(&root, &build);
@@ -318,6 +325,24 @@ impl Found {
         });
         self.wrong.extend(nobody);
         Ok(())
+    }
+
+    /// Each switch that is off has its entry in `unreleased.toml`, and each entry a switch that is off, where the company has
+    /// that file.
+    fn unreleased(&mut self, build: &Build) {
+        let file = format!("build/{}", Unreleased::FILE);
+        // A file that does not read is told among the tables.
+        let Ok(Some(unreleased)) = Unreleased::of(build) else {
+            return;
+        };
+        let off: Vec<Switch> = Setting::ALL
+            .into_iter()
+            .flat_map(|setting| setting.off(build).unwrap_or_default())
+            .collect();
+        let faults = self.hold(&file, unreleased.faults(build, &off));
+        let faults = faults.into_iter().flatten();
+        self.wrong
+            .extend(faults.map(|fault| format!("{file}: {fault}")));
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
@@ -523,7 +548,20 @@ impl Found {
     /// Each folder that a build gets is one that it may have; one that is not installed is told.
     fn compiles(&mut self, build: &Build, home: &Home) {
         let what = format!("build/{COMPILES}");
-        let given = Machine::of(build).and_then(|table| table.given(build, home));
+        let Some(table) = self.hold(&what, Machine::of(build)) else {
+            return;
+        };
+        let given = match table.given(build, home) {
+            // Under the lock nobody looks into its places; the daemon, which gives the folders, does.
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                self.told
+                    .push(format!("the folders of {what} are not checked: {source}"));
+                return;
+            }
+            given => given,
+        };
         let Some(given) = self.hold(&what, given) else {
             return;
         };

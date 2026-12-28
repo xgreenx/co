@@ -364,6 +364,13 @@ impl Row {
         !repos.iter().any(|repo| self.names_repo(repo))
     }
 
+    /// Whether it serves a feature that `other` serves too.
+    pub fn shares_feature(&self, other: &Row) -> bool {
+        self.features
+            .iter()
+            .any(|name| other.features.contains(name))
+    }
+
     /// The name of the member whose take wrote the owner cell, while it reads as a take.
     pub fn taker(&self) -> Option<&str> {
         match self.cell()? {
@@ -615,6 +622,8 @@ pub struct Plan {
     loose: Vec<String>,
     /// Its rows, built at the first ask for one.
     rows: OnceLock<Vec<Row>>,
+    /// Where the rows of each id stand among them, built at the first ask for one by its id.
+    places: OnceLock<HashMap<String, Vec<usize>>>,
 }
 
 impl From<&str> for Plan {
@@ -674,6 +683,7 @@ impl From<&str> for Plan {
             tables,
             loose,
             rows: OnceLock::new(),
+            places: OnceLock::new(),
         }
     }
 }
@@ -695,6 +705,13 @@ impl Plan {
         })
     }
 
+    /// Whether the member `name` took the row with the id `id`, and that serves a feature of `row`.
+    pub fn took_beside(&self, name: &str, id: &str, row: &Row) -> bool {
+        self.every().iter().any(|one| {
+            one.id() == id && one.taker() == Some(name) && one.shares_feature(row)
+        })
+    }
+
     /// Every row of its tables that have an `owner` column.
     pub fn rows(&self) -> Vec<Row> {
         self.every().to_vec()
@@ -703,6 +720,23 @@ impl Plan {
     /// The same, as the plan keeps them.
     pub fn every(&self) -> &[Row] {
         self.rows.get_or_init(|| self.build())
+    }
+
+    /// The rows whose id is `id`, in the plan's order.
+    pub fn of_id(&self, id: &str) -> impl Iterator<Item = &Row> {
+        let rows = self.every();
+        let places = self.places.get_or_init(|| {
+            let mut places: HashMap<String, Vec<usize>> = HashMap::new();
+            for (place, row) in rows.iter().enumerate() {
+                places.entry(row.id().to_owned()).or_default().push(place);
+            }
+            places
+        });
+        places
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|place| &rows[*place])
     }
 
     /// Refused, with why, unless `row` is an open row of it that names `feature`, `T-0001/Talk`, for the task `own`: what
@@ -803,10 +837,7 @@ impl Plan {
 
     /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
     pub fn unfinished_row(&self, id: &str) -> Option<Row> {
-        self.every()
-            .iter()
-            .find(|row| row.unfinished() && row.id() == id)
-            .cloned()
+        self.of_id(id).find(|row| row.unfinished()).cloned()
     }
 
     fn picked(&self, picks: impl Fn(&Row) -> bool) -> Vec<Row> {

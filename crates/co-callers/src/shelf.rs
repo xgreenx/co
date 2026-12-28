@@ -312,6 +312,11 @@ impl Shelf {
         Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
     }
 
+    /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
+    pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
+        Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))
+    }
+
     /// What `commit` gave; none where nobody read it yet.
     pub fn note(&self, commit: &Sha) -> Result<Option<Note>, ShelfError> {
         let path = self.path(commit);

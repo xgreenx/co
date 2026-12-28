@@ -467,6 +467,7 @@ impl OnPr9 for Task {
 fn live_at(files: &[&str], base: Option<&str>) -> Live {
     Live {
         head: commit_id(HEAD),
+        base: Some("main".to_owned()),
         state: PrState::Open,
         draft: false,
         read: Read::Head(AtHead {
@@ -2144,16 +2145,48 @@ impl Clone {
             head: commit_id(sha),
             ..live_at(&["a.txt", "b1.txt"], Some(&self.base))
         };
-        let clone = more.clone.then_some(self.path.as_path());
+        let clone = self.checkout();
         Ok(self.bench.co(key).verdict(&Judgment {
             sha: Some(&commit_id(sha)),
             live: Some(&live),
             typed: Some(&findings),
-            clone,
+            clone: more.clone.then_some(&clone),
             on_behalf: more.on_behalf,
             name: more.name,
             ..self.bench.ask()
         })?)
+    }
+
+    /// The clone as a reviewer reads it: the base says which files are generated.
+    fn checkout(&self) -> Checkout {
+        Checkout::at(&self.path).marked(Some(commit_id(&self.base)))
+    }
+
+    /// A PR of two heads, each with a new `made/tree.json` that is most of its change. `base` and `first` are the
+    /// `.gitattributes` of its base and of its first head, where they have any.
+    fn generating(base: Option<&str>, first: Option<&str>) -> Outcome<Clone> {
+        let mut clone = Clone::open(100)?;
+        let path = clone.path.clone();
+        path.run(&["checkout", "-q", "--detach", &clone.base]);
+        if let Some(marks) = base {
+            path.put(".gitattributes", marks)?;
+        }
+        fs::create_dir(path.join("made"))?;
+        path.put("made/tree.json", "[]\n")?;
+        clone.base = path.commit_all("a base with a generated file");
+        if let Some(marks) = first {
+            path.put(".gitattributes", marks)?;
+        }
+        path.put("a.txt", &"read by a person\n".repeat(100))?;
+        path.put("made/tree.json", &format!("[{}]\n", "1,".repeat(20_000)))?;
+        let read = path.commit_all("the head that was read");
+        path.put(
+            "a.txt",
+            &format!("{}one more\n", "read by a person\n".repeat(100)),
+        )?;
+        path.put("made/tree.json", &format!("[{}]\n", "2,".repeat(20_000)))?;
+        clone.heads = vec![read, path.commit_all("one more line")];
+        Ok(clone)
     }
 
     /// Whether `co pr diff --since` prints `key` what it prints without `--since`, under a first line that holds `why`.
@@ -2181,7 +2214,7 @@ impl Clone {
         on_behalf: Option<&str>,
     ) -> Result<String, CompanyError> {
         let change = diff::Change::try_from(&self.pr())?;
-        let clone = Checkout::at(&self.path);
+        let clone = self.checkout();
         self.bench.co(key).diff(&DiffAsk {
             change: &change,
             clone: &clone,
@@ -2300,6 +2333,47 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
         "{}",
         line(whole)?
     );
+    Ok(())
+}
+
+/// The mark that a repository gives a file which a program writes.
+const MARK: &str = "made/*.json linguist-generated\n";
+
+/// Breaks: count the generated file in the step or in the whole patch, print its text, or leave out its name.
+#[test]
+fn a_file_that_the_base_marks_as_generated_counts_in_no_read() -> Outcome {
+    for mark in [MARK, "made/*.json linguist-generated=true\n"] {
+        let clone = Clone::generating(Some(mark), None)?;
+        clone.typed("peer", &clone.heads[0], Typed::whole())?;
+        for since in [true, false] {
+            let shown = clone.diff("peer", since, None)?;
+            assert!(!shown.starts_with("the whole change, "), "{shown}");
+            assert!(shown.contains("+one more\n"), "{shown}");
+            assert!(shown.contains("\nmade/tree.json, 40003 bytes\n"), "{shown}");
+            assert!(!shown.contains("2,2,"), "its text is shown");
+        }
+        let task = clone.typed("peer", &clone.heads[1], Typed::since_approve())?;
+        let all = task.on_pr();
+        let last = all.last().ok_or("a verdict")?;
+        assert_eq!(last.read, Some(Scope::Since));
+        assert!(last.since_bytes < 1000, "{}", last.since_bytes);
+    }
+    Ok(())
+}
+
+/// Nobody hides a file from its readers. Break: read the marks from the head.
+#[test]
+fn a_request_that_marks_a_file_itself_shows_it_whole() -> Outcome {
+    let not = "made/*.json -linguist-generated\n";
+    for base in [None, Some(not)] {
+        let clone = Clone::generating(base, Some(MARK))?;
+        clone.typed("peer", &clone.heads[0], Typed::whole())?;
+        let shown = clone.diff("peer", false, None)?;
+        assert!(shown.contains("2,2,") && !shown.contains(" bytes\n"));
+        let refused = clone.typed("peer", &clone.heads[1], Typed::since_approve());
+        let why = refused.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(why.contains("pass 30% of the PR's patch"), "{why}");
+    }
     Ok(())
 }
 

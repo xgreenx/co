@@ -57,6 +57,7 @@ pub mod cmd {
     pub mod task;
     pub mod tell;
     pub mod timeout;
+    pub mod unreleased;
     pub mod update;
     pub mod usage;
     pub mod watch;
@@ -165,6 +166,7 @@ use cmd::{
     task::TaskArgs,
     tell::TellArgs,
     timeout::TimeoutArgs,
+    unreleased::UnreleasedArgs,
     update::{
         CommandsArgs,
         UpdateArgs,
@@ -770,6 +772,9 @@ pub enum Area {
     Update(UpdateArgs),
     /// Bring a version of co live, or go back to the one before, as far as the approvals allow; run it again to go on.
     Version(VersionArgs),
+    /// What is built and does not serve yet: switched off, on trial, or merged and waiting for a version; each with why and who
+    /// turns it on.
+    Unreleased(UnreleasedArgs),
     /// Switch the lock of macOS that members' commands start under on or off.
     Lock(LockArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
@@ -855,6 +860,7 @@ impl Command for Area {
             Area::Init(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
+            Area::Unreleased(args) => args.queue(),
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
@@ -921,6 +927,7 @@ impl Command for Area {
             Area::Init(args) => Ok(args.run()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
+            Area::Unreleased(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),

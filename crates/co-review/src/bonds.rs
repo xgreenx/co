@@ -182,7 +182,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                         Some(plan) => Arc::clone(plan),
                         None => store.plan(other.task.as_str())?,
                     };
-                    let there = plan.every().iter().find(|row| row.id() == other.row);
+                    let there = plan.of_id(&other.row).next();
                     if there.is_some_and(Row::dropped) {
                         continue;
                     }
@@ -277,7 +277,7 @@ impl Company<'_> {
                     true => Arc::clone(&plan),
                     false => self.store.as_ref().plan(other.task.as_str())?,
                 };
-                let found = there.every().iter().find(|one| one.id() == other.row);
+                let found = there.of_id(&other.row).next();
                 let fault = match found {
                     None => Some(Unbound::Nowhere),
                     Some(found) => {

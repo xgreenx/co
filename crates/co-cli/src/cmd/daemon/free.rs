@@ -18,10 +18,7 @@ use co_messages::answer::{
     Answer,
     Asking,
 };
-use co_review::free::{
-    FreeRoute,
-    Offered,
-};
+use co_review::free::FreeRoute;
 use co_store::{
     roster::Session,
     task::Tasks as _,
@@ -45,7 +42,7 @@ pub struct Free {
 }
 
 impl Answer<FreeRoute> for Free {
-    fn answer(&self, asking: &Asking, (): ()) -> Result<Offered, Refusal> {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<String, Refusal> {
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
         company.session = Session {
@@ -53,7 +50,8 @@ impl Answer<FreeRoute> for Free {
             claude: None,
         };
         let roster = company.store.roster()?;
-        Ok(company.can_take(company.standing(&roster)?)?)
+        let free = company.free_rows(company.standing(&roster)?)?;
+        Ok(free.to_string())
     }
 }
 

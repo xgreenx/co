@@ -60,7 +60,8 @@ use crate::{
 };
 
 /// A change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
-/// of its title, description or thread.
+/// of its title, description or thread. A file of a PR that the `.gitattributes` of the default branch mark
+/// `linguist-generated` is named with its size, in place of its text.
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// PR link, or the number of a change without one: C-0001. A push has none: `co pr push` without --seen prints its
@@ -207,7 +208,8 @@ impl DiffArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits);
+        let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
+            .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
         // The daemon parses no stranger's text, so what the lints find in a request from outside the company is read here.
         if pull.outside() {

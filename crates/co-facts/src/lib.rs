@@ -10,8 +10,10 @@ use serde::{
 };
 use std::collections::HashMap;
 
+mod cases;
 mod code;
 
+pub use cases::SerdeCase;
 pub use code::Code;
 
 /// What makes the facts, by a digest of the code that this program was built with: a clippy writes its own into them, and
@@ -172,29 +174,44 @@ pub struct Find {
 pub struct Stored {
     /// The file, as the compiler was given it.
     pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
     /// Its path from its crate's name on.
     pub path: String,
     /// Whether it refuses a field that it does not know.
     pub strict: bool,
-    /// Whether it reads a kind that it does not know.
+    /// Whether it reads a kind that it does not know, or tells its kinds apart without their names.
     pub takes_any_kind: bool,
+    /// What its attributes say of how its kind is told, such as the name of a tag.
+    pub told_by: Vec<String>,
     /// Its fields.
     pub fields: Vec<StoredField>,
-    /// Each of its kinds, with the line.
-    pub kinds: Vec<(String, u32)>,
+    /// Its kinds.
+    pub kinds: Vec<StoredName>,
+}
+
+/// How serde stores the name of a field or a kind.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StoredName {
+    /// As it is written.
+    pub writes: String,
+    /// Each one that it is read by.
+    pub reads: Vec<String>,
 }
 
 /// A field that serde writes and reads.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct StoredField {
     /// Its name, or its number where it has none.
-    pub name: String,
-    /// The kind it belongs to.
+    pub name: StoredName,
+    /// The kind it belongs to, by its name as it is written.
     pub kind: Option<String>,
     /// Its line, from 1.
     pub line: u32,
     /// Whether the type does not read without it.
     pub required: bool,
+    /// Its type, where the fields of that stand in its place.
+    pub flat: Option<String>,
 }
 
 /// Statements, or items, that follow one another in one list.
@@ -270,8 +287,8 @@ pub struct Item {
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
-    /// Whom each of its loops over items calls for one of them: not what a loop inside it calls, nor what it starts to run
-    /// beside it. A loop whose number of items the code says is none.
+    /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
+    /// end the loop or decides its next call. A loop whose number of items the code says is none.
     pub loops: Vec<Vec<Use>>,
 }
 
@@ -312,6 +329,9 @@ pub struct Use {
     pub line: u32,
     /// How.
     pub how: How,
+    /// Whether each run of the item comes to it: it stands behind no condition, in no closure or loop, and after no
+    /// `return` but one of an error.
+    pub sure: bool,
 }
 
 /// How an item is used.

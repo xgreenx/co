@@ -1,0 +1,1 @@
+- **One member may hold every row of a feature.** `co take` gives a member a row of the feature it is at, also one that waits for a row of its own, and a team lead's plan may name it for each.

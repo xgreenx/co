@@ -21,6 +21,8 @@ use crate::{
     change::{
         ChangeError,
         Checkout,
+        Generated,
+        Patch,
     },
     company::{
         Company,
@@ -104,6 +106,8 @@ pub struct Whole {
     pub(crate) start: String,
     /// The paths it changes, one a line.
     pub(crate) files: String,
+    /// Those of them whose text the diff leaves out.
+    pub(crate) generated: Vec<Generated>,
     /// Its tree diff.
     pub(crate) diff: Vec<u8>,
 }
@@ -133,9 +137,8 @@ impl Whole {
         let head = clone.resolve(change.head.as_str()).map_err(unfetched)?;
         let tip = clone.resolve(change.base.as_str()).map_err(unfetched)?;
         let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
-        let diff = clone
-            .resolved_diff(&[start.clone(), head.clone()])
-            .map_err(|why| {
+        let Patch { generated, diff } =
+            clone.patch(&[start.clone(), head.clone()]).map_err(|why| {
                 Refusal::new(format!(
                     "{} cannot give the change {start}..{head}: {why}",
                     clone.path().display()
@@ -146,6 +149,7 @@ impl Whole {
             head,
             start,
             files,
+            generated,
             diff,
         })
     }
@@ -166,6 +170,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     head,
                     start,
                     files,
+                    generated,
                     diff,
                 },
             since,
@@ -216,11 +221,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let whole = step.is_none();
-        let (files, diff) = match &step {
-            Some(step) => (&step.files, &step.diff),
-            None => (files, diff),
+        let (files, generated, diff) = match &step {
+            Some(step) => (&step.files, &step.generated, &step.diff),
+            None => (files, generated, diff),
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
+        lines.extend(Generated::told(generated));
         if let Some(Reviewer {
             task, member, role, ..
         }) = &reviewer

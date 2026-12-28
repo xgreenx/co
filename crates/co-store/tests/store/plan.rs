@@ -224,6 +224,20 @@ fn a_row_names_a_branch_whole() {
     );
 }
 
+/// Breaks: keep the first row of an id alone, or the marks at an id's edges.
+#[test]
+fn a_plan_gives_every_row_of_an_id_in_its_order() {
+    let plan = planned(&[
+        "**Core.** first | dev-1 | | open",
+        "Core2 | dev-1 | | open",
+        "Core second | dev-2 | | open",
+    ]);
+    let labels =
+        |id| -> Vec<&str> { plan.of_id(id).map(|row| row.label.as_str()).collect() };
+    assert_eq!(labels("Core"), ["**Core.** first", "Core second"]);
+    assert!(labels("core").is_empty());
+}
+
 /// Breaks: read an order from the column on the rows beside, from the owner or the state cell, or from the row's own
 /// words; or read a column under another name.
 #[test]
@@ -235,7 +249,7 @@ fn a_row_waits_for_what_its_after_cell_names_alone() {
         let plan = Plan::from(text.as_str());
         let rows = plan.rows();
         let waits = rows[1].waits_for(&rows[0]);
-        let needed = rows[1].needed(&rows, |_| None, &Outside::default());
+        let needed = rows[1].needed(Some(&plan), |_| None, &Outside::default());
         assert_eq!(needed.len(), usize::from(waits), "{row}");
         waits
     };

@@ -57,8 +57,8 @@ impl Desk {
     }
 }
 
-/// Breaks: count a row that nobody took yet, one of another member, one whose request is open, or one of a task that
-/// something moves on; let an open ask from before the take keep it silent.
+/// Breaks: count a row that nobody took yet, one of another member, one whose request is open, also where the daemon
+/// tells that it leaves something to write, or one of a task that something moves on; let an open ask from before the take keep it silent.
 #[test]
 fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it() -> Outcome
 {
@@ -126,6 +126,9 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     let mut co = desk.co("dev-row");
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
+    assert_eq!(still(&none)?, Vec::<String>::new(), "its request is open");
+    // A reviewer asks for changes, so there is something to write for it again.
+    *desk.stages.0.borrow_mut() = Some(desk.told(true)?);
     assert_eq!(still(&none)?, Vec::<String>::new(), "its request is open");
     Ok(())
 }

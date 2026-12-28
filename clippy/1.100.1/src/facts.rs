@@ -11,6 +11,7 @@ use std::{
     fs,
     io,
     iter,
+    mem,
 };
 
 use co_facts::{
@@ -26,10 +27,12 @@ use co_facts::{
 use rustc_attr_ir::CfgEntry;
 use rustc_hir::{
     Attribute,
+    BinOpKind,
     BodyId,
     Expr,
     ExprKind,
     HirId,
+    MatchSource,
     Node,
     Pat,
     PatExpr,
@@ -100,9 +103,8 @@ use crate::{
 const STANDARD: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 /// What the facts tell of the standard library: what starts a thread, at which a part of a program begins, and what asks
 /// another program.
-const TOLD: [&str; 6] = [
+const TOLD: [&str; 5] = [
     "std::net::tcp::TcpStream::connect",
-    "std::os::unix::net::stream::UnixStream::connect",
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",
@@ -122,6 +124,9 @@ pub(crate) trait Reads<'tcx> {
 
     /// The item that `id` stands in: itself, or the function around a closure, or the type around what it derives.
     fn item_of(self, id: LocalDefId) -> Option<LocalDefId>;
+
+    /// Whether `id` is a closure or stands in one of its item: whoever is given it runs it or not.
+    fn is_given(self, id: LocalDefId) -> bool;
 
     /// The place of the item `id` in its crate, as an indexer of code writes it.
     fn place_of(self, id: LocalDefId) -> String;
@@ -160,6 +165,20 @@ pub(crate) struct Used {
     path: String,
     line: u32,
     pub(crate) how: How,
+    /// The last, so that one place's two stand together.
+    sure: bool,
+}
+
+impl Used {
+    /// Whether it is the use of `name` on the line `line`.
+    pub(crate) fn is_of(&self, name: &str, line: u32) -> bool {
+        self.line == line && self.path.rsplit("::").next() == Some(name)
+    }
+
+    /// Its line, from 1.
+    pub(crate) fn line(&self) -> u32 {
+        self.line
+    }
 }
 
 /// The uses of one item or loop.
@@ -170,12 +189,25 @@ trait Uses {
 
 impl Uses for BTreeSet<Used> {
     fn told(self, paths: &mut Paths) -> Vec<Use> {
-        let uses = self.into_iter().map(|used| Use {
-            path: paths.number(used.path),
-            line: used.line,
-            how: used.how,
-        });
-        uses.collect()
+        let mut uses: Vec<Use> = Vec::new();
+        for used in self {
+            let used = Use {
+                path: paths.number(used.path),
+                line: used.line,
+                how: used.how,
+                sure: used.sure,
+            };
+            match uses.last_mut() {
+                Some(last)
+                    if (last.path, last.line, last.how)
+                        == (used.path, used.line, used.how) =>
+                {
+                    last.sure |= used.sure
+                }
+                _ => uses.push(used),
+            }
+        }
+        uses
     }
 }
 
@@ -335,6 +367,15 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             DefKind::Macro(_) => path + "!",
             _ => path,
         }
+    }
+
+    fn is_given(self, id: LocalDefId) -> bool {
+        iter::successors(Some(id), |id| self.opt_local_parent(*id))
+            .take_while(|id| self.is_typeck_child(id.to_def_id()))
+            .any(|id| {
+                self.def_kind(id) == DefKind::Closure
+                    && !self.is_coroutine(id.to_def_id())
+            })
     }
 
     fn item_of(self, id: LocalDefId) -> Option<LocalDefId> {
@@ -655,6 +696,7 @@ impl<'tcx> Heads<'tcx> for TyCtxt<'tcx> {
                     path: self.path_of(of),
                     line,
                     how: How::Held,
+                    sure: true,
                 }),
         );
         for (of, line) in types {
@@ -662,6 +704,7 @@ impl<'tcx> Heads<'tcx> for TyCtxt<'tcx> {
                 path: self.path_of(of),
                 line,
                 how: How::Held,
+                sure: true,
             }));
         }
     }
@@ -699,6 +742,7 @@ impl<'tcx> Visitor<'tcx> for Aliases<'_, 'tcx> {
                 path: self.tcx.path_of(of),
                 line: self.tcx.lines(path.span).1,
                 how: How::Held,
+                sure: true,
             });
         }
         intravisit::walk_path(self, path);
@@ -724,6 +768,10 @@ pub(crate) struct Body<'b, 'tcx> {
     expanded: HashSet<ExpnId>,
     /// The types of its values, each with the first line that holds one.
     held: BTreeMap<String, u32>,
+    /// Whether a run may pass over what is being read.
+    maybe: bool,
+    /// Whether a run may have left before what is being read.
+    left: bool,
     uses: &'b mut BTreeSet<Used>,
 }
 
@@ -742,7 +790,44 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             env: TypingEnv::post_analysis(tcx, owner),
             expanded: HashSet::new(),
             held: BTreeMap::new(),
+            maybe: tcx.is_given(owner),
+            left: false,
             uses,
+        }
+    }
+
+    /// Reads by `walk` what a run may pass over.
+    fn perhaps(&mut self, walk: impl FnOnce(&mut Self)) {
+        let before = mem::replace(&mut self.maybe, true);
+        walk(self);
+        self.maybe = before;
+    }
+
+    /// Walks through the parts of `expr`.
+    fn walk(&mut self, expr: &'tcx Expr<'tcx>) {
+        match &expr.kind {
+            ExprKind::If(on, then, other) => {
+                self.visit_expr(on);
+                self.perhaps(|own| {
+                    own.visit_expr(then);
+                    other.iter().for_each(|other| own.visit_expr(other));
+                });
+            }
+            ExprKind::Match(on, arms, MatchSource::Normal | MatchSource::Postfix) => {
+                self.visit_expr(on);
+                self.perhaps(|own| arms.iter().for_each(|arm| own.visit_arm(arm)));
+            }
+            ExprKind::Binary(by, left, right)
+                if matches!(by.node, BinOpKind::And | BinOpKind::Or) =>
+            {
+                self.visit_expr(left);
+                self.perhaps(|own| own.visit_expr(right));
+            }
+            ExprKind::Loop(..) => self.perhaps(|own| intravisit::walk_expr(own, expr)),
+            _ => {
+                intravisit::walk_expr(self, expr);
+                self.left |= expr.leaves();
+            }
         }
     }
 
@@ -753,21 +838,30 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 path,
                 line,
                 how: How::Held,
+                sure: true,
             }));
     }
 
     fn add(&mut self, id: DefId, span: Span, how: How) {
-        let Some(id) = id.as_local().map_or(Some(id), |own| {
+        let Some(item) = id.as_local().map_or(Some(id), |own| {
             self.tcx.item_of(own).map(LocalDefId::to_def_id)
         }) else {
             return;
         };
+        // A closure or a `static` inside of a function, as `tracing` writes one, does not run that function.
+        let runs =
+            |id: DefId| matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn);
+        if runs(item) && !runs(id) {
+            return;
+        }
+        let id = item;
         let path = self.tcx.path_of(id);
         if !self.tcx.is_standard(id) || TOLD.contains(&path.as_str()) {
             self.uses.insert(Used {
                 path,
                 line: self.tcx.lines(span).1,
                 how,
+                sure: !self.maybe && !self.left,
             });
         }
     }
@@ -969,7 +1063,7 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
             (Runs::ForEach, Some(on)) => {
                 on.into_iter().for_each(|on| self.visit_expr(on))
             }
-            _ => intravisit::walk_expr(self, expr),
+            _ => self.walk(expr),
         }
     }
 

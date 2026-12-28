@@ -305,7 +305,8 @@ impl Case {
     }
 }
 
-/// Breaks: tell what the base has too, or what stands in a file that the change leaves alone.
+/// Breaks: tell what the base has too, or what stands in a file that the change leaves alone; or refuse without the lint's
+/// name or the way on where it is wrong.
 #[test]
 fn a_change_is_told_what_the_build_of_its_head_finds() {
     let case = Case::new();
@@ -317,11 +318,14 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
     case.built(&head, &[NEXT, beside]);
     let linted = case.says(&head);
     let refused = case.refused(&linted).expect("it is refused");
-    assert!(
-        refused.starts_with("- onchain/program/src/next.rs:1: fn next belongs on Row"),
-        "{refused}"
-    );
-    assert_eq!(refused.lines().count(), 1, "{refused}");
+    let lines: Vec<&str> = refused.lines().collect();
+    let [found, wrong] = lines[..] else {
+        panic!("one find and the way on: {refused}");
+    };
+    let named = "- free-function, onchain/program/src/next.rs:1: fn next belongs on Row";
+    assert!(found.starts_with(named), "{found}");
+    let gripe = "`co gripe \"<the lint>, <file>:<line>: <why>\"`";
+    assert!(wrong.contains(gripe), "{wrong}");
     assert!(linted.unread.is_empty() && !linted.waits, "{linted:?}");
 }
 
