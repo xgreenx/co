@@ -117,6 +117,10 @@ pub struct Linted {
 }
 
 impl Linted {
+    /// What the author does where a refusing lint is wrong.
+    const WRONG: &str = "Where a lint is wrong, write the code another way all the same, and name the place: \
+                         `co gripe \"<the lint>, <file>:<line>: <why>\"`.\n";
+
     /// It and what `other` lints say of the same change.
     pub fn join(mut self, other: Linted) -> Linted {
         self.read.extend(other.read);
@@ -127,14 +131,17 @@ impl Linted {
         self
     }
 
-    /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
+    /// The finds that keep the request a draft by `rules`, a line each with its lint, then what to do where a lint is wrong;
+    /// none where there are none.
     pub fn refused(&self, rules: &LintRules) -> Option<String> {
         let refused = self
             .finds
             .iter()
             .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
-        let lines: String = refused.map(|found| format!("- {found}\n")).collect();
-        (!lines.is_empty()).then_some(lines)
+        let lines: String = refused
+            .map(|found| format!("- {}, {found}\n", found.lint))
+            .collect();
+        (!lines.is_empty()).then(|| lines + Linted::WRONG)
     }
 
     /// Whether a lint that may keep the request a draft by `rules` has not looked, since the head is not built yet.

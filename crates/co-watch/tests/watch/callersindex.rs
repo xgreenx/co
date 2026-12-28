@@ -38,6 +38,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    daemon::Serves as _,
 };
 use co_fixtures::github::{
     FakeGitHub,
@@ -67,6 +68,10 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
+    turns::{
+        Head,
+        TurnServed,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -1177,38 +1182,188 @@ fn a_request_goes_before_every_main_branch() {
     );
 }
 
-/// Break: have those that are due together join the line by their repository's name.
+/// Requests of ours at `p/q`, each at a head of its own, and one at `a/b`.
+struct Queue {
+    two: Two,
+    /// How many heads were made.
+    made: u32,
+}
+
+impl Queue {
+    fn new() -> Queue {
+        Queue {
+            two: Two::new(),
+            made: 2,
+        }
+    }
+
+    /// The draft `number` of `repo`, pushed at a minute.
+    fn draft(&mut self, repo: &str, number: u64, pushed: Option<u64>) -> UnderReview {
+        self.made += 1;
+        let origin = self
+            .two
+            .desk
+            .state
+            .path()
+            .join(format!("origin/{repo}.git"));
+        let head = Desk::head(&origin, self.made);
+        let at = format!("refs/pull/{number}/head");
+        origin.run(&["update-ref", &at, head.as_str()]);
+        UnderReview {
+            pr: format!("https://github.com/{repo}/pull/{number}")
+                .parse()
+                .expect("a request"),
+            draft: true,
+            pushed: pushed.map(Desk::at),
+            ..self.two.desk.request(&head)
+        }
+    }
+
+    /// What answers the author of one of `open`.
+    fn served(&self, open: &[UnderReview]) -> TurnServed {
+        TurnServed {
+            state: self.two.desk.state.path().to_owned(),
+            build: Build::at(self.two.desk.state.path().join("build")),
+            reviewed: Arc::new(Open(open.to_vec())),
+            writes: Mutex::default(),
+        }
+    }
+
+    /// The numbers of the requests of `open`, in the order their heads are built in a pass.
+    fn pass(&self, open: &[UnderReview]) -> Vec<u64> {
+        let before = self.two.asked().len();
+        let mut duty = self.two.desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(open.to_vec()));
+        duty.pass(&mut KeepsNothing, Desk::at(100)).expect("a pass");
+        let asked = self.two.asked().split_off(before);
+        let number = |commit: &String| {
+            let mut of = open.iter().filter(|one| one.head.as_str() == commit);
+            of.next().map(|one| one.pr.number)
+        };
+        asked
+            .iter()
+            .filter_map(|(_, commit)| number(commit))
+            .collect()
+    }
+}
+
+/// Breaks, each in turn: build a draft that rests before a finished request; the finished ones by their newest push; or the
+/// drafts by their oldest; or keep the order that an older version left.
 #[test]
-fn requests_due_together_go_by_their_last_push() {
-    let two = Two::new();
-    let origin = two.desk.state.path().join("origin/a/b.git");
-    let unknown = UnderReview {
-        ours: true,
+fn a_finished_request_is_built_first_and_a_draft_that_rests_last() {
+    let mut queue = Queue::new();
+    let rests = queue.draft("a/b", 1, None);
+    let older = queue.draft("p/q", 2, Some(1));
+    let newer = queue.draft("a/b", 3, Some(9));
+    let ready = |draft| UnderReview {
         draft: false,
-        ..two.draft.clone()
+        ..draft
     };
-    let head = Desk::head(&origin, 3);
-    origin.run(&["update-ref", "refs/pull/8/head", head.as_str()]);
-    origin.run(&["update-ref", "refs/pull/7/head", unknown.head.as_str()]);
-    let earlier = UnderReview {
-        pr: "https://github.com/a/b/pull/8".parse().expect("a request"),
-        head,
-        pushed: Some(Desk::at(1)),
-        ..unknown.clone()
+    let first = ready(queue.draft("p/q", 4, Some(2)));
+    let second = ready(queue.draft("a/b", 5, Some(3)));
+    let open = [rests, older, newer, second, first];
+    let links: Vec<_> = open.iter().map(|one| one.pr.to_string()).collect();
+    let kept = format!(r#"{{"requests": {links:?}, "mains": []}}"#);
+    let state = queue.two.desk.state.path();
+    fs::write(state.join("index-turns.json"), kept).expect("written");
+    assert_eq!(queue.pass(&open), [4, 5, 3, 2, 1]);
+}
+
+/// Breaks, each in turn: build the draft whose author was refused as any other; take a later refusal for the first one; or
+/// keep the place for a head that was pushed since.
+#[test]
+fn a_draft_whose_author_was_refused_goes_with_the_finished_ones() {
+    let mut queue = Queue::new();
+    let newest = queue.draft("p/q", 1, Some(90));
+    let refused = queue.draft("p/q", 2, Some(1));
+    let later = queue.draft("a/b", 3, Some(2));
+    let moved = queue.draft("p/q", 4, Some(3));
+    let open = [newest, later.clone(), refused.clone(), moved.clone()];
+    let served = queue.served(&open);
+    let before = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.expect("it waits").before
     };
-    let newest = UnderReview {
-        pushed: Some(Desk::at(2)),
-        ..two.ours.clone()
+    assert_eq!((before(&refused), before(&later)), (0, 1));
+    assert_eq!(before(&refused), 0, "it asked first");
+    assert_eq!(before(&moved), 2);
+    let moved = queue.draft("p/q", 4, Some(4));
+    let [newest, later, refused, _] = open;
+    assert_eq!(queue.pass(&[moved, newest, later, refused]), [2, 3, 1, 4]);
+}
+
+/// What an author reads: the builds before theirs, the one that goes on among them, and the time by the last of each
+/// repository. Breaks: leave out the one that goes on; count it twice; or tell a time where one is not known.
+#[test]
+fn a_refused_author_reads_how_many_builds_stand_before_theirs() {
+    let mut queue = Queue::new();
+    let goes_on = queue.draft("p/q", 1, Some(1));
+    let ahead = queue.draft("a/b", 2, Some(3));
+    let asks = queue.draft("p/q", 3, Some(2));
+    let served = queue.served(&[goes_on.clone(), ahead.clone(), asks.clone()]);
+    let keep = |under_way: &str, took: &str| {
+        let kept = format!(
+            r#"{{"begun": [{0}], "mains": [], "under_way": {under_way}, "took": {took}}}"#,
+            serde_json::to_string(&Head::of(&goes_on)).expect("text"),
+        );
+        let file = queue.two.desk.state.path().join("index-turns.json");
+        fs::write(file, kept).expect("written");
     };
-    let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed =
-        Arc::new(Open(vec![unknown.clone(), earlier.clone(), newest.clone()]));
-    duty.pass(&mut KeepsNothing, Desk::at(3)).expect("a pass");
-    let heads: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
-    let [of_first, of_second] = two.mains.map(|main| main.to_string());
-    let [unknown, earlier, newest] =
-        [&unknown, &earlier, &newest].map(|one| one.head.to_string());
-    assert_eq!(heads, [of_second, newest, of_first, earlier, unknown]);
+    let says = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.map(|wait| wait.to_string())
+    };
+    let head = serde_json::to_string(&Head::of(&goes_on)).expect("text");
+    let of_request = format!(r#"{{"repo": "p/q", "head": {head}}}"#);
+    let took = r#"{"p/q": "PT4M10S", "a/b": "PT1M"}"#;
+    keep(&of_request, took);
+    assert_eq!(
+        says(&ahead).as_deref(),
+        Some(
+            "1 build stands before its own and takes about 5 minutes; its own takes about a minute"
+        )
+    );
+    assert_eq!(
+        says(&asks).as_deref(),
+        Some(
+            "2 builds stand before its own and take about 6 minutes; its own takes about 5 minutes"
+        )
+    );
+    assert_eq!(
+        says(&goes_on).as_deref(),
+        Some("its build goes on now; its own takes about 5 minutes")
+    );
+    keep(r#"{"repo": "a/b", "head": null}"#, r#"{"p/q": "PT4M"}"#);
+    assert_eq!(
+        says(&ahead).as_deref(),
+        Some("1 build stands before its own, for a time that is not known yet")
+    );
+    let gone = Head {
+        sha: Desk::commit("c"),
+        ..Head::of(&asks)
+    };
+    assert_eq!(served.serve(gone).expect("an answer"), None);
+}
+
+/// Breaks: keep no time of a build; or keep that of one that gave no index.
+#[test]
+fn the_time_of_a_turn_that_gave_an_index_is_kept() {
+    let mut queue = Queue::new();
+    let builds = queue.draft("p/q", 1, Some(1));
+    let fails = queue.draft("a/b", 2, Some(2));
+    queue.two.desk.compiler.set(|given| {
+        given.refuses = Some("it does not compile".to_owned());
+        given.refused = Some(fails.head.clone());
+    });
+    let next = queue.draft("p/q", 3, Some(3));
+    let beside = queue.draft("a/b", 4, Some(4));
+    queue.pass(&[builds, fails]);
+    let served = queue.served(&[next.clone(), beside.clone()]);
+    let own = |request: &UnderReview| {
+        let wait = served.serve(Head::of(request)).expect("an answer");
+        wait.expect("it waits").own.is_some()
+    };
+    assert_eq!((own(&next), own(&beside)), (true, false));
 }
 
 /// Breaks, each in turn: have the main branches join the line by name; keep a repository in it that is followed no more.

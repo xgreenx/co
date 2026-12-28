@@ -133,7 +133,13 @@ use co_watch::{
         LintAsk,
         LintRoute,
     },
+    turns::{
+        self,
+        TurnRoute,
+        Wait,
+    },
 };
+use jiff::SignedDuration;
 use serde::{
     Serialize,
     de::IgnoredAny,
@@ -2184,7 +2190,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
 /// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
 #[test]
@@ -2229,9 +2235,24 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         },
     ]
     .into_iter();
-    stand_in.serve(move |asked: Request<LintAsk>| {
-        assert_eq!(asked.route, LintRoute::NAME);
-        assert_eq!(asked.ask.head.as_str(), head);
+    let wait = Wait {
+        begun: false,
+        before: 2,
+        takes: Some(SignedDuration::from_secs(8 * 60)),
+        own: None,
+    };
+    stand_in.serve(move |asked: Request<Box<RawValue>>| {
+        let ask = asked.ask.get();
+        if asked.route == TurnRoute::NAME {
+            let of: turns::Head = serde_json::from_str(ask).expect("a head");
+            assert_eq!((of.pr.to_string().as_str(), of.sha.as_str()), (URL, &*head));
+            return Answer::of(&Some(&wait));
+        }
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
+        let change: LintAsk = serde_json::from_str(ask).expect("a change");
+        assert_eq!(change.head.as_str(), head);
         answers
             .next()
             .map_or_else(|| Answer::refused("no word"), |answer| Answer::of(&answer))
@@ -2244,12 +2265,14 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+                Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the lints of Rust have not looked"),
+        said.contains("stays a draft: the lints of Rust have not looked")
+            && said.contains(": 2 builds stand before its own and take about 8 minutes."),
         "{said}"
     );
     for passes in ["a build that failed for now", "a file that does not read"] {

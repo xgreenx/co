@@ -564,10 +564,17 @@ impl RealGh<'_> {
                     )));
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    let wait = match self.company.turn(&own) {
+                        Ok(Some(wait)) => wait.to_string(),
+                        Ok(None) => "its build has just ended".to_owned(),
+                        Err(why) => {
+                            format!("how long its build takes is not known: {why}")
+                        }
+                    };
                     return Ok(Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
-                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
-                         once the build gives them nothing to look at",
+                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, and the builds that \
+                         nobody waits for stand behind it now: {wait}. Send the command again after that. It goes through \
+                         once they have looked, or once the build gives them nothing to look at",
                         own.reference
                     )));
                 }
