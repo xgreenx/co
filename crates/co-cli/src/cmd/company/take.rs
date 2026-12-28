@@ -8,8 +8,10 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    AnsweredPoint,
     Left,
     MANAGER,
+    PointId,
     PushRef,
     QuestionId,
     Refusal,
@@ -97,8 +99,12 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
+    /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
+    /// `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
+    #[arg(long = "point", value_name = "point=answer", requires = "row")]
+    points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "points"])]
     not: Option<String>,
 }
 
@@ -127,6 +133,7 @@ impl Command for TakeArgs {
             because,
             whole,
             mend,
+            points,
             not,
         } = self;
         let place = &ctx.company;
@@ -151,6 +158,7 @@ impl Command for TakeArgs {
             )));
         }
         let roster = Roster::of(&**store)?;
+        let now: Vec<PointId> = points.iter().map(|said| said.point).collect();
         let wanted = Wanted {
             rows: [row.join(" ")].into_iter().chain(with).collect(),
             said: TakeSaid {
@@ -159,12 +167,24 @@ impl Command for TakeArgs {
                 whole,
                 mend,
             },
+            points,
         };
         let took = co.take(&id, wanted)?;
         for gone in &took.gone {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        for row in [row].into_iter().chain(&took.joined) {
+            match co.put_points(&id, row.id(), place) {
+                Ok(put) => out.print(put)?,
+                // The rows are taken; this one rests until the question is put.
+                Err(why) => out.print(format_args!(
+                    "{id}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {id} {row} \
+                     \"<point>=<answer>\"` asks him.\n",
+                    row = row.id()
+                ))?,
+            }
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
         let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -183,6 +203,11 @@ impl Command for TakeArgs {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            for agreed in co.agreed(task, &row.row)? {
+                if !now.contains(&agreed.said.answered.point) {
+                    out.print(format_args!("- {agreed}\n"))?;
+                }
+            }
             if let Some(design) = task.designed.get(&row.row) {
                 let task = id.as_str();
                 let behind = Behind { task, design };

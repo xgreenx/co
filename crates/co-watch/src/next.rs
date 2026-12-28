@@ -31,8 +31,10 @@ use co_github::{
     Gh,
 };
 use co_ledger::decisions::{
+    Because,
     KeptLedger,
     Ledger,
+    Mark,
     Saying,
     Source,
 };
@@ -328,7 +330,7 @@ impl fmt::Display for Unsaid {
     }
 }
 
-/// A line of the owner's words in a task's intake that no decision holds, and of which nobody said why.
+/// A line of the owner's words in a task's intake that no decision holds, and that two people did not call plain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undecided {
     /// The task whose intake holds it.
@@ -337,6 +339,9 @@ pub struct Undecided {
     pub source: String,
     /// The owner's words on it.
     pub words: String,
+    /// The word that it holds no decision, which waits for a second person; none while nobody said why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
 }
 
 /// How many characters of the owner's words an undecided line shows: the line in the intake holds the rest.
@@ -348,12 +353,86 @@ impl fmt::Display for Undecided {
             task,
             source,
             words,
+            mark,
         } = self;
         write!(
             f,
             "{task}: {source}: \"{}\"",
             words.first_words(UNDECIDED_SHOWN)
+        )?;
+        match mark {
+            Some(mark) => write!(f, ": {mark}; it waits for a second person"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A line of the owner's words that somebody said holds no decision, waiting for the member to confirm it as the second
+/// person, with all that the member reads for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marked {
+    /// The task whose intake holds it.
+    pub task: String,
+    /// The line, as a decision cites it.
+    pub source: String,
+    /// The owner's words on it, whole.
+    pub words: String,
+    /// The word that waits.
+    pub mark: Mark,
+    /// The owner's words of the decision it is said to confirm; none where it names none, or one whose words
+    /// `co decision show` gives to its members alone.
+    #[serde(default)]
+    pub beside: Option<String>,
+}
+
+impl fmt::Display for Marked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Marked {
+            task,
+            source,
+            words,
+            mark,
+            beside,
+        } = self;
+        write!(f, "{task}: {source}: \"{words}\": {mark}")?;
+        match (beside, &mark.because) {
+            (Some(beside), _) => write!(f, ", \"{beside}\"")?,
+            (None, Because::Confirms(id)) => write!(f, ", co decision show {id}")?,
+            (None, _) => {}
+        }
+        write!(
+            f,
+            "; co decision confirm {source}, or tell {} what it decides",
+            mark.by
         )
+    }
+}
+
+/// Who a member is to the words of a task that wait for a second person.
+#[derive(Clone, Copy)]
+struct Second<'s> {
+    /// The member's name.
+    name: &'s str,
+    /// The name of the task's lead; none where it has none.
+    lead: Option<&'s str>,
+    /// Whether the member is that lead.
+    leads: bool,
+    /// Whether the member manages the task.
+    manages: bool,
+    /// Whether the member is a manager: the standing one, or of any open task.
+    manager: bool,
+}
+
+impl Second<'_> {
+    /// Whether the member confirms the word of `by`, none in a line older than the recorder: as the task's lead what
+    /// somebody else said; as a manager what the lead said, or what another said where the task has no lead.
+    fn confirms(self, by: Option<&str>) -> bool {
+        by != Some(self.name)
+            && match (self.leads, self.lead) {
+                (true, _) => true,
+                (false, Some(lead)) => self.manager && by == Some(lead),
+                (false, None) => self.manager && by.is_some(),
+            }
     }
 }
 
@@ -429,7 +508,10 @@ pub struct Next {
     /// Those it confirms as the second person: as the lead what a manager said, as a manager what the lead said.
     #[serde(default)]
     pub unconfirmed: Vec<Unconfirmed>,
-    /// The owner's lines in the intake of the tasks it manages that no decision holds.
+    /// The owner's lines said to hold no decision that it confirms as the second person.
+    #[serde(default)]
+    pub marked: Vec<Marked>,
+    /// The owner's lines in the intake of the tasks it manages that no decision holds, without those of `marked`.
     #[serde(default)]
     pub undecided: Vec<Undecided>,
     /// Who has a message of its own and says no more to it, of the last while.
@@ -589,49 +671,59 @@ impl Reads<'_> {
             .collect()
     }
 
-    /// The owner's lines in the intake of `task` that no decision holds and of which nobody said why; none where the
+    /// The owner's lines in the intake of `task` that no decision holds, sorted into `next`: those that wait for
+    /// `second` to confirm that they hold none, and the others where that member manages the task. None where the
     /// decisions did not read.
-    fn undecided(&self, task: &Task) -> Result<Vec<Undecided>, NextError> {
-        let Some(ledger) = self.ledger else {
-            return Ok(Vec::new());
-        };
-        let sayings = Saying::all(&self.store.text(&task.id, TaskFile::Intake)?);
-        let undecided = ledger.undecided(&task.id, &sayings).into_iter();
-        Ok(undecided
-            .filter_map(|saying| {
-                Some(Undecided {
-                    task: task.id.clone(),
-                    source: Source::intake(&task.id, saying.number)?.to_string(),
-                    words: saying.words.one_line(),
-                })
-            })
-            .collect())
-    }
-
-    /// The decisions of `task` that ask for nothing to be built and wait for `member`, named `name`, to confirm them:
-    /// as the task's lead, `lead` with its name, what somebody else said; as one of its managers, what the lead said,
-    /// or what another said where the task has no lead.
-    fn unconfirmed(
+    fn undecided(
         &self,
         task: &Task,
-        member: &str,
-        name: &str,
-        lead: Option<(&str, &str)>,
-    ) -> Vec<Unconfirmed> {
-        let leads = lead.is_some_and(|(lead, _)| lead == member);
-        let manages = task.managed_by(member);
-        let lead_name = lead.map(|(_, name)| name);
+        second: Second<'_>,
+        next: &mut Next,
+    ) -> Result<(), NextError> {
+        let reads = |ledger: &&Ledger| {
+            second.manages || (second.leads || second.manager) && ledger.waits(&task.id)
+        };
+        let Some(ledger) = self.ledger.filter(reads) else {
+            return Ok(());
+        };
+        let sayings = Saying::all(&self.store.text(&task.id, TaskFile::Intake)?);
+        for saying in ledger.undecided(&task.id, &sayings) {
+            let Some(line) = Source::intake(&task.id, saying.number) else {
+                continue;
+            };
+            let mark = ledger.mark(&line);
+            let (task, source) = (task.id.clone(), line.to_string());
+            let words = saying.words.one_line();
+            match mark.filter(|mark| second.confirms(Some(&mark.by))) {
+                Some(mark) => next.marked.push(Marked {
+                    beside: ledger
+                        .beside(mark, &task)
+                        .map(|decision| decision.words.one_line()),
+                    task,
+                    source,
+                    words,
+                    mark: mark.clone(),
+                }),
+                None if second.manages => next.undecided.push(Undecided {
+                    task,
+                    source,
+                    words,
+                    mark: mark.cloned(),
+                }),
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The decisions of `task` that ask for nothing to be built and wait for `second` to confirm them.
+    fn unconfirmed(&self, task: &Task, second: Second<'_>) -> Vec<Unconfirmed> {
         let decisions = self
             .ledger
             .into_iter()
             .flat_map(|ledger| ledger.unconfirmed(&task.id));
         decisions
-            .filter(|(_, by)| *by != Some(name))
-            .filter(|(_, by)| match (leads, lead_name) {
-                (true, _) => true,
-                (false, Some(lead)) => manages && *by == Some(lead),
-                (false, None) => manages && by.is_some(),
-            })
+            .filter(|(_, by)| second.confirms(*by))
             .map(|(decision, by)| Unconfirmed {
                 task: task.id.clone(),
                 id: decision.id,
@@ -668,6 +760,11 @@ impl Next {
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
+        let manager = around
+            .roster
+            .by_session(member)
+            .is_some_and(|one| one.role == MANAGER)
+            || open.iter().any(|task| task.managed_by(member));
         let mut carry = reads.told.map(Told::carried);
         let staffing = around.roster.staffing();
         let merging = Merging::read(reads, member, staffing.gone, &tasks, &mut carry);
@@ -713,24 +810,22 @@ impl Next {
                 next.unsaid.extend(reads.unsaid(task));
             }
             let roster = &around.roster;
-            let name = roster
-                .by_session(member)
-                .map_or(member, |me| me.name.as_str());
+            let name = |session| {
+                roster
+                    .by_session(session)
+                    .map_or(session, |one| one.name.as_str())
+            };
             let lead = task.lead(staffing.gone);
-            let lead = lead.map(|lead| {
-                (
-                    lead,
-                    roster
-                        .by_session(lead)
-                        .map_or(lead, |one| one.name.as_str()),
-                )
-            });
-            next.unconfirmed
-                .extend(reads.unconfirmed(task, member, name, lead));
             let managed = task.managed_by(member);
-            if managed {
-                next.undecided.extend(reads.undecided(task)?);
-            }
+            let second = Second {
+                name: name(member),
+                lead: lead.map(name),
+                leads: lead == Some(member),
+                manages: managed,
+                manager,
+            };
+            next.unconfirmed.extend(reads.unconfirmed(task, second));
+            reads.undecided(task, second, &mut next)?;
             next.held.extend(
                 merging
                     .held
@@ -813,6 +908,7 @@ impl fmt::Display for Next {
             && self.unbuilt.is_empty()
             && self.unsaid.is_empty()
             && self.unconfirmed.is_empty()
+            && self.marked.is_empty()
             && self.undecided.is_empty();
         let none = none
             && self.questions.is_empty()
@@ -884,10 +980,13 @@ impl fmt::Display for Next {
             writeln!(f, "taken: {}", ByMember(&self.taken))?;
         }
         // Last, for a long list must not push the rest out of sight.
+        for marked in &self.marked {
+            writeln!(f, "confirm: {marked}")?;
+        }
         for undecided in &self.undecided {
             writeln!(f, "undecided: {undecided}")?;
         }
-        if !self.undecided.is_empty() {
+        if self.undecided.iter().any(|line| line.mark.is_none()) {
             writeln!(
                 f,
                 "undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, \

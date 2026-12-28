@@ -5534,7 +5534,8 @@ fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
     assert_eq!(versions.requests.lock().whole().len(), 3);
 }
 
-/// A trial of the next version that fails is told by the call after the look. Break: end the look with it.
+/// A trial of the next version that fails is told by the call after the look, which says in whole seconds how long it still
+/// reads the log. Breaks: end the look with it; say the time to the millisecond.
 #[test]
 fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
     let mut versions = Versions::watched("2s", "true");
@@ -5543,6 +5544,10 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
     let live = versions.go("0.3.0").expect("live");
 
     assert!(live.contains("the next version waits: "), "{live}");
+    assert!(
+        !live.contains("ms") && live.contains("its log is read in "),
+        "{live}"
+    );
     assert!(
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
@@ -5555,7 +5560,7 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
 /// Break: look for the next version once alone, as the look begins.
 #[test]
 fn a_version_that_comes_out_during_the_look_is_tried_then() {
-    let mut versions = Versions::watched("6s", "true");
+    let mut versions = Versions::watched("3s", "true");
     versions.by_itself = true;
     versions.merged(1);
     let answers = [&[RELEASED][..], &[WRONG; 4]].concat();
@@ -6369,17 +6374,13 @@ fn a_new_fault_in_the_log_stops_each_look_until_it_is_seen() {
     ] {
         let mut versions = Versions::open(&format!(
             "passed = [[\"/bin/sh\", \"-c\", \"echo told >&2; exit 1\"]]\n\
-             log = {{ file = \"daemon.log\", after = \"1s\", before = \"1h\", starts = {starts} }}\n"
+             log = {{ file = \"daemon.log\", after = \"100ms\", before = \"1h\", starts = {starts} }}\n"
         ));
         let log = versions.checkout._folder.path().join("daemon.log");
         fs::write(&log, "").expect("the log");
         versions.approved = true;
         versions.go("0.3.0").expect("a request");
-        let live = versions.go("0.3.0").expect("no fault yet");
-        assert!(
-            !live.contains("ms") && live.contains("its log is read in "),
-            "{live}"
-        );
+        versions.go("0.3.0").expect("no fault yet");
         let link = fs::symlink_metadata(versions.checkout.bin.join("co-current"))
             .expect("the link");
         let installed =

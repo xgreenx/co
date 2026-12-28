@@ -78,3 +78,6 @@
 {"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"settled","session":"local_s","url":"C-0001","state":"merged"}
 {"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"look-opened","session":"local_s","row":"A","requests":["C-0001","https://github.com/acme/site/pull/7"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"left","session":"local_s","name":"dev-1","row":"A","waits":["Q-0012"],"branch":{"repo":"o/r","branch":"reader"},"done":"the reader, on branch reader","left":"the writer","tried":"one file a day","known":"the store locks","changes":"yes: one file; no: a file a task","handed_on":{"https://github.com/acme/site/pull/7":"dev-2"}}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.1","answer":"asked"}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.2","answer":{"changed":{"proposed":"a count","why":"a list is long"}},"asked":"Q-0012"}
+{"v":1,"at":"2026-12-27T21:00:00+00:00","kind":"point-answered","session":"local_s","row":"A","point":"P-0001.3","answer":{"in":{"row":"B","why":"the page is there"}}}
