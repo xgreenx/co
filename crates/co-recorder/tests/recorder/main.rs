@@ -17,7 +17,6 @@ use std::{
     collections::BTreeSet,
     ffi::OsString,
     fs,
-    path::Path,
     process::Command,
 };
 use tempfile::TempDir;
@@ -58,19 +57,11 @@ impl Shop {
     fn built() -> Shop {
         let root = TempDir::new().unwrap();
         let folder = Folder(root.path().join("ran"));
-        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let name = root.path().join("name.o");
-        let compiled = Command::new("cc")
-            .arg("-c")
-            .arg(format!("-DFOLDER=\"{}\"", folder.0.display()))
-            .arg("-o")
-            .args([&name, &here.join("name.c")])
-            .status();
-        assert!(compiled.unwrap().success());
+        folder.prepare(&root.path().join("name.o")).unwrap();
         fs::write(root.path().join("shop.rs"), SHOP).unwrap();
-        let compiled = Command::new(here.join("rustc.sh"))
+        let compiled = Command::new(env!("CARGO_BIN_EXE_co-recorder"))
             .args(["rustc", "--crate-name", "shop", "shop.rs"])
-            .env("RAN_NAME", &name)
+            .env("CO_RECORDER_FOLDER", &folder.0)
             .current_dir(root.path())
             .status();
         assert!(compiled.unwrap().success());
@@ -155,6 +146,23 @@ fn a_test_without_a_record_leaves_none_for_all() {
         refused.to_string(),
         "1 tests have no record, such as shop::shop buys"
     );
+}
+
+#[test]
+fn a_test_whose_counts_are_lost_has_no_record() {
+    let shop = Shop::built();
+    let hides = format!(
+        "cd {} && own=$(ls) && mv $own ../away && ../shop nobody && mv ../away $own",
+        shop.folder.0.display()
+    );
+    let ended = shop
+        .folder
+        .run(&test("hides"), &["sh".into(), "-c".into(), hides.into()]);
+    assert!(ended.unwrap().success());
+    shop.folder.run(&test("sells"), &[shop.program()]).unwrap();
+    let record = shop.record(&["hides", "sells"]).unwrap();
+    let named: Vec<&Test> = record.tests.keys().collect();
+    assert_eq!(named, [&test("sells")]);
 }
 
 #[test]

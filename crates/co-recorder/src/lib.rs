@@ -1,8 +1,11 @@
 //! Records which functions of the workspace each test runs, in the programs that it starts too.
 //!
-//! The workspace is compiled with `rustc.sh`, which gives each function a counter and links in `name.c`. nextest starts each
-//! test through [`Folder::run`], and [`Folder::record`] makes the record of all of them.
+//! Each function of the workspace is compiled with a counter, and `name.c` is linked in. nextest starts each test through
+//! [`Folder::run`], and [`Folder::record`] makes the record of all of them.
+//!
+//! Linux alone has the limit that carries a test's number to the programs it starts.
 
+#![cfg(target_os = "linux")]
 #![deny(dead_code)]
 #![deny(missing_docs)]
 #![deny(
@@ -17,6 +20,7 @@ mod counts;
 mod folder;
 mod list;
 mod places;
+mod recorder;
 
 pub use counts::{
     Counts,
@@ -31,3 +35,4 @@ pub use places::{
     Places,
     PlacesError,
 };
+pub use recorder::Recorder;

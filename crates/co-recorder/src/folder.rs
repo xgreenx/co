@@ -17,7 +17,10 @@ use co_callers::{
     Record,
     Test,
 };
-use co_core::Sha;
+use co_core::{
+    Refusal,
+    Sha,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -30,6 +33,13 @@ use std::{
         self,
         ErrorKind,
     },
+    os::{
+        linux::net::SocketAddrExt as _,
+        unix::net::{
+            SocketAddr,
+            UnixDatagram,
+        },
+    },
     path::{
         Path,
         PathBuf,
@@ -41,12 +51,20 @@ use std::{
     },
 };
 
-/// How many tests may run at once, and `NUMBERS` of `name.c`: below what the limit of message queues is by default.
+/// How many tests there may be, and `NUMBERS` of `name.c`: about half of the limit of message queues as Linux sets it.
 const NUMBERS: u32 = 400_000;
+/// The C code that names the file of a program's counters.
+const NAME_C: &str = include_str!("name.c");
 /// The program of Linux that starts another one with a limit.
 const LIMITS: &str = "prlimit";
+/// The limits of the program that reads it.
+const OF_THIS: &str = "/proc/self/limits";
 /// The ending of the file of what one start of a test ran.
 const RAN: &str = "ran";
+/// The ending of the file that names a test of which some counts are lost.
+const LOST: &str = "lost";
+/// The most letters of the name of a socket that is no file.
+const LONGEST: usize = 107;
 /// How many names a refusal lists.
 const NAMED: usize = 5;
 
@@ -102,7 +120,61 @@ pub enum RecordError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder(pub PathBuf);
 
+/// The folder of one start of a test.
+trait Told {
+    /// Where a program says that it does not reach the folder, by the end of the folder's name.
+    fn lost(&self) -> io::Result<UnixDatagram>;
+}
+
+impl Told for Path {
+    fn lost(&self) -> io::Result<UnixDatagram> {
+        let name = self.as_os_str().as_encoded_bytes();
+        let name = name.get(name.len().saturating_sub(LONGEST)..);
+        let place = SocketAddr::from_abstract_name(name.unwrap_or_default())?;
+        let lost = UnixDatagram::bind_addr(&place)?;
+        lost.set_nonblocking(true)?;
+        Ok(lost)
+    }
+}
+
+/// What Linux tells of a program's limits: a line of each, with the soft one and the hard one.
+trait Limits {
+    /// The hard limit of message queues, in bytes.
+    fn hard(&self) -> Option<u64>;
+}
+
+impl Limits for str {
+    fn hard(&self) -> Option<u64> {
+        let mut lines = self.lines();
+        let own = lines.find_map(|line| line.strip_prefix("Max msgqueue size"))?;
+        match own.split_whitespace().nth(1)? {
+            "unlimited" => Some(u64::MAX),
+            hard => hard.parse().ok(),
+        }
+    }
+}
+
 impl Folder {
+    /// Makes it, and compiles to the file `to` what is linked into each counted program.
+    pub fn prepare(&self, to: &Path) -> Result<(), Refusal> {
+        let Folder(folder) = self;
+        fs::create_dir_all(folder).map_err(Refusal::of)?;
+        let from = to.with_extension("c");
+        fs::write(&from, NAME_C).map_err(Refusal::of)?;
+        let place = format!("-DFOLDER={:?}", folder.display().to_string());
+        let compiled = Command::new("cc")
+            .args(["-c", &place, "-o"])
+            .args([to, &from])
+            .status();
+        match compiled.map_err(Refusal::of)?.success() {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "cc does not compile {}",
+                from.display()
+            ))),
+        }
+    }
+
     /// Runs `command`, which nextest starts for `test`, and keeps what it ran.
     pub fn run(
         &self,
@@ -111,13 +183,27 @@ impl Folder {
     ) -> Result<ExitStatus, RecordError> {
         let Folder(folder) = self;
         fs::create_dir_all(folder).map_err(failed(folder))?;
+        let limits = Path::new(OF_THIS);
+        let text = fs::read_to_string(limits).map_err(failed(limits))?;
+        let hard = text
+            .hard()
+            .ok_or_else(|| RecordError::Garbled(limits.into()))?;
         let (number, own) = self.own()?;
-        // The soft limit alone: every program that the test starts inherits it.
+        // The soft limit alone, a little below the hard one: every program that the test starts inherits it, and the queues
+        // that the test may use still fit.
+        let lost = own.lost().map_err(failed(&own))?;
         let ended = Command::new(LIMITS)
-            .arg(format!("--msgqueue={number}:"))
+            .arg(format!(
+                "--msgqueue={}:",
+                hard.saturating_sub(number.into())
+            ))
             .args(command)
             .status();
         let ended = ended.map_err(failed(Path::new(LIMITS)))?;
+        if lost.recv(&mut [0]).is_ok() {
+            let kept = own.with_extension(LOST);
+            fs::write(&kept, String::from(test.clone())).map_err(failed(&kept))?;
+        }
         let mut ran = BTreeSet::new();
         for file in fs::read_dir(&own).map_err(failed(&own))? {
             let path = file.map_err(failed(&own))?.path();
@@ -137,7 +223,7 @@ impl Folder {
     /// A folder with a number that no other test has.
     fn own(&self) -> Result<(u32, PathBuf), RecordError> {
         let Folder(folder) = self;
-        let mut number = process::id() % NUMBERS;
+        let mut number = 1 + process::id() % NUMBERS;
         loop {
             let own = folder.join(number.to_string());
             let is_free = !own.with_extension(RAN).exists();
@@ -147,7 +233,7 @@ impl Folder {
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(failed(&own)(error)),
             }
-            number = (number + 1) % NUMBERS;
+            number = 1 + number % NUMBERS;
         }
     }
 
@@ -191,6 +277,7 @@ impl Folder {
                 });
             }
         }
+        let lost = self.lost()?;
         let (skipped, asked): (Vec<_>, Vec<_>) =
             list.tests().partition(|(_, ignored)| *ignored);
         let missing = asked
@@ -203,6 +290,8 @@ impl Folder {
                 some: missing.into_iter().take(NAMED).collect(),
             });
         }
+        // Who picks takes one without a record by what its code can call.
+        tests.retain(|test, _| !lost.contains(test));
         Ok(Record {
             version: RECORD,
             commit,
@@ -210,6 +299,19 @@ impl Folder {
             tests,
             skipped: skipped.into_iter().map(|(test, _)| test).collect(),
         })
+    }
+
+    /// The tests of which some counts are lost.
+    fn lost(&self) -> Result<BTreeSet<Test>, RecordError> {
+        let Folder(folder) = self;
+        let mut lost = BTreeSet::new();
+        for file in fs::read_dir(folder).map_err(failed(folder))? {
+            let path = file.map_err(failed(folder))?.path();
+            if path.extension().is_some_and(|ending| ending == LOST) {
+                lost.insert(fs::read_to_string(&path).map_err(failed(&path))?.into());
+            }
+        }
+        Ok(lost)
     }
 
     /// Each start of a test with the digests of the functions that it ran.

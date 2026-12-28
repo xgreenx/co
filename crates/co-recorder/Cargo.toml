@@ -21,10 +21,9 @@ md-5.workspace = true
 object.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
