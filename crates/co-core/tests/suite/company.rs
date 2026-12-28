@@ -1,11 +1,18 @@
 //! The company's settings, as its file gives them.
 
-use std::path::Path;
+use std::{
+    error::Error as _,
+    path::Path,
+};
 
 use co_core::{
     Repo,
     RoleNames,
-    company::Settings,
+    company::{
+        Place,
+        Settings,
+        SettingsError,
+    },
 };
 use co_fixtures::settings::without;
 
@@ -75,4 +82,64 @@ fn the_child_without_the_owner_s_login() {
     assert!(!ours("ada/tools"));
     assert!(ours("acme/tools"));
     assert!(RoleNames::is_kept("owner") && !RoleNames::is_kept(""));
+}
+
+const SHOP: &str = "[[repository]]\nname = \"this.computer/shop\"\ncheckout = \"code/shop\"\nmain = \"master\"\n\n";
+
+/// The settings of the sample with `rows` before its owner.
+fn with_rows(rows: &str) -> Result<Settings, SettingsError> {
+    let sample = include_str!("../../../co-fixtures/build/company.toml");
+    let text = sample.replacen("[owner]", &format!("{rows}[owner]"), 1);
+    Settings::read(Path::new("company.toml"), &text)
+}
+
+/// Breaks: leave the company's own repository out where no server has it, or put it in where GitHub does; or take each
+/// project's main branch for `main`.
+#[test]
+fn a_company_merges_in_its_own_repository_without_github_and_in_each_project() {
+    let place = |name: &str, checkout: &str, main: &str| Place {
+        repo: name.parse().expect("a repository"),
+        checkout: checkout.into(),
+        main: main.into(),
+    };
+    let shop = place("this.computer/shop", "code/shop", "master");
+    let on_github = with_rows(SHOP).expect("the settings");
+    assert_eq!(on_github.places, [shop.clone()]);
+    assert_eq!(shop.main_ref(), "refs/heads/master");
+
+    let sample = include_str!("../../../co-fixtures/build/company.toml");
+    let alone = sample
+        .replacen("repository = \"ada/company\"\n", "", 1)
+        .replacen("[owner]", &format!("{SHOP}[owner]"), 1);
+    let alone = Settings::read(Path::new("company.toml"), &alone).expect("the settings");
+    let own = place("this.computer/company", "company", "main");
+    assert_eq!(alone.places, [own, shop]);
+}
+
+/// Each name is one repository's, and none that GitHub can hold: two would move one main branch. Break: take any of the rows.
+#[test]
+fn a_project_has_a_name_of_this_computer_and_of_its_own() {
+    for (rows, why) in [
+        (
+            SHOP.replace("this.computer/shop", "ada/shop"),
+            "names ada/shop",
+        ),
+        (SHOP.repeat(2), "names this.computer/shop twice"),
+    ] {
+        let error = with_rows(&rows).expect_err("a refusal");
+        let error = error.source().expect("the reason").to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    let own = include_str!("../../../co-fixtures/build/company.toml")
+        .replacen("repository = \"ada/company\"\n", "", 1)
+        .replacen(
+            "[owner]",
+            &format!("{}[owner]", SHOP.replace("/shop\"\nch", "/company\"\nch")),
+            1,
+        );
+    let error = Settings::read(Path::new("company.toml"), &own).expect_err("a refusal");
+    assert!(
+        error.to_string().contains("the company's own repository"),
+        "{error}"
+    );
 }

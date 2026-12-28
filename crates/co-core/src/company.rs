@@ -31,9 +31,17 @@ use toml::{
     value::Datetime,
 };
 
-pub use self::session::NoVariable;
+use self::place::{
+    COMPUTER,
+    Rows,
+};
+pub use self::{
+    place::Place,
+    session::NoVariable,
+};
 use crate::{
     IfThere as _,
+    Repo,
     sha::{
         LOCAL_MAIN,
         ORIGIN_MAIN,
@@ -41,6 +49,7 @@ use crate::{
     text::Hex as _,
 };
 
+mod place;
 mod session;
 
 /// The settings this program was built with.
@@ -145,6 +154,14 @@ pub enum SettingsError {
         /// Why.
         source: NoVariable,
     },
+    /// A `[[repository]]` has the name of the company's own repository.
+    #[error("{} does not read: `[[repository]]` names {repo}, the company's own repository", .file.display())]
+    Taken {
+        /// The file.
+        file: PathBuf,
+        /// The name.
+        repo: Repo,
+    },
     /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
     #[error("{} holds the sample's settings and no company's", .0.display())]
     Sample(PathBuf),
@@ -227,6 +244,12 @@ pub fn main_ref() -> &'static str {
     }
 }
 
+/// The repositories whose reviewed changes co merges itself: the company's own where the settings name none on GitHub, and
+/// each `[[repository]]`.
+pub fn places() -> &'static [Place] {
+    &Here::get().settings.places
+}
+
 /// The folder of the company's tables.
 pub(crate) fn tables() -> &'static Path {
     &Here::get().tables
@@ -250,6 +273,8 @@ pub struct Settings {
     pub remote: bool,
     /// The company's own repository, as `owner/name`.
     pub repository: String,
+    /// The repositories that stand on this computer alone.
+    pub places: Vec<Place>,
     program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
@@ -327,6 +352,18 @@ impl Settings {
                 source,
             })?;
         }
+        let own = &document.name();
+        if let Some(taken) = document
+            .repository
+            .0
+            .iter()
+            .find(|one| one.repo.as_str().eq_ignore_ascii_case(own))
+        {
+            return Err(SettingsError::Taken {
+                file: file.to_owned(),
+                repo: taken.repo.clone(),
+            });
+        }
         Ok(document.into())
     }
 }
@@ -335,10 +372,17 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.as_ref().map(|app| app.login.0.clone());
+        let repository = file.name();
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
         let own = file.company.repository;
+        let alone = own.is_none().then(|| repository.parse().ok()).flatten();
+        let alone = alone.map(|repo| Place {
+            repo,
+            checkout: file.folders.checkout.0.clone(),
+            main: LOCAL_MAIN.trim_start_matches("refs/heads/").to_owned(),
+        });
         if !own.as_ref().is_some_and(known) && !public.iter().any(known) {
             public.push(Text(program.0.clone()));
         }
@@ -348,7 +392,8 @@ impl From<Document> for Settings {
         Settings {
             sample: file.sample,
             remote: own.is_some(),
-            repository: own.map_or_else(|| file.folders.local(), |own| own.0),
+            repository,
+            places: alone.into_iter().chain(file.repository.0).collect(),
             program_repository: program.0,
             public_repositories: texts(public),
             owner: file.owner.name.0,
@@ -511,6 +556,9 @@ struct Document {
     #[serde(default)]
     sample: bool,
     company: Company,
+    /// The projects that stand on this computer alone.
+    #[serde(default)]
+    repository: Rows,
     owner: Owner,
     /// The GitHub App that agents post as; none where they post under the owner's login.
     app: Option<App>,
@@ -524,6 +572,14 @@ struct Document {
     board: Board,
     alerts: Alerts,
     usage: Usage,
+}
+
+impl Document {
+    /// The name of the company's own repository.
+    fn name(&self) -> String {
+        let named = self.company.repository.as_ref();
+        named.map_or_else(|| self.folders.local(), |own| own.0.clone())
+    }
 }
 
 #[derive(Deserialize)]
@@ -573,7 +629,7 @@ impl Folders {
             c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
             _ => '-',
         });
-        format!("this.computer/{}", name.collect::<String>())
+        format!("{COMPUTER}/{}", name.collect::<String>())
     }
 }
 
