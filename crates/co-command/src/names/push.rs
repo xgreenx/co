@@ -19,7 +19,7 @@ use co_core::{
     Env,
     Repo,
     RunError,
-    System,
+    SteadyGit,
     pattern,
 };
 use regex::Regex;
@@ -67,7 +67,7 @@ impl Git {
         input: impl Into<Vec<u8>>,
     ) -> Result<Done, RunError> {
         let command = Command::git(["--no-replace-objects"].iter().chain(args), TIMEOUT);
-        System::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
+        SteadyGit::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
     }
 
     fn told(

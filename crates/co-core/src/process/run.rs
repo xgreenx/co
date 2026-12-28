@@ -161,6 +161,18 @@ impl<'lock> Command<'lock> {
         Command::git(Command::STEADY.iter().chain(&own).chain(args), deadline)
     }
 
+    /// The same; a git with the switches of [`Command::STEADY`], which fetches nothing that its repository lacks.
+    pub(super) fn steadied(&self) -> Command<'lock> {
+        let mut steady = self.clone();
+        if steady.argv.first().is_some_and(|program| program == "git") {
+            let switches = Command::STEADY.map(str::to_owned);
+            steady.argv.splice(1..1, switches);
+            let env = steady.env.get_or_insert_with(Env::current);
+            env.0.insert("GIT_NO_LAZY_FETCH".into(), "1".into());
+        }
+        steady
+    }
+
     /// git with `args`, given up on past `deadline`.
     pub fn git(
         args: impl IntoIterator<Item = impl AsRef<str>>,

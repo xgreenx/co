@@ -771,8 +771,9 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     let said = case.refused("ada", &words);
     let place = clone.canonicalize().expect("the clone");
     let run = format!(
-        "cd {} && co run add --task T-0001 --mac macos -- cargo test stays_shut -- '$name'\n",
-        place.display()
+        "- In a terminal outside any sandbox, since a run starts in the sandbox of whoever adds it: cd {} && co run add --task T-0001 --commit {} --mac macos -- cargo test stays_shut -- '$name'\n",
+        place.display(),
+        commit.trim()
     );
     for part in [
         "co msg send manager --body-file - <<'ASK'\n",
@@ -806,6 +807,63 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
         case.passes("ada", &["list"]).matches("cargo test").count(),
         0
     );
+}
+
+/// Whoever read a commit starts it and nothing else. Breaks: run the files that lie in the clone; start a program that the
+/// clone's own settings or attributes name; take another commit for one that the clone lacks; or start in the clone's
+/// folder.
+#[test]
+fn a_run_of_a_commit_takes_nothing_from_the_folder_it_is_added_in() {
+    let (company, case) = Case::copied("cat read.rs >> \"$HOME/journal\"");
+    let clone = case.path("clone");
+    fs::write(clone.join("read.rs"), "as it was read\n").expect("a file");
+    let commit = clone.commit_all("a change");
+    let commit = commit.trim();
+
+    fs::write(clone.join("read.rs"), "as it is now\n").expect("a file");
+    fs::write(clone.join("more.rs"), "as it is now\n").expect("a file");
+    let started = case.path("started");
+    let program = case.path("program");
+    let script = format!("#!/bin/sh\necho up >> '{}'\nexec cat\n", started.display());
+    program.script(&script).expect("a script");
+    let program = program.display().to_string();
+    let near = clone.display().to_string();
+    for (key, value) in [
+        ("core.fsmonitor", program.as_str()),
+        ("filter.odd.clean", &program),
+        ("filter.odd.smudge", &program),
+        ("diff.external", &program),
+        ("remote.near.promisor", "true"),
+        ("remote.near.uploadpack", &program),
+        ("remote.near.url", &near),
+    ] {
+        clone.run(&["config", key, value]);
+    }
+    fs::write(clone.join(".git/info/attributes"), "* filter=odd\n").expect("a file");
+
+    let test = [
+        "--mac", "macos", "--", "cargo", "test", "-p", "engine", "a_name",
+    ];
+    let said = case.passes("ada", &[&["add", "--commit", commit], &test[..]].concat());
+    assert!(
+        said.contains(&format!("on the files of the commit {commit}")),
+        "{said}"
+    );
+    case.ended(1);
+    assert_eq!(case.journal(), "as it was read\n");
+    assert!(!started.exists(), "a program of the clone's settings ran");
+
+    let lacks = "a".repeat(40);
+    let said = case.refused("ada", &[&["add", "--commit", &lacks], &test[..]].concat());
+    assert!(said.contains(&format!("holds no commit {lacks}")), "{said}");
+    assert!(!started.exists(), "a program of the clone's settings ran");
+
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let settings = settings.replace("copy = true", "");
+    fs::write(&lanes, settings).expect("the settings");
+    let said = case.refused("ada", &[&["add", "--commit", commit], &test[..]].concat());
+    assert!(said.contains("starts over a copy"), "{said}");
 }
 
 /// Break: let GitHub's Linux jobs answer a test that macOS alone runs, where the words pick one of Linux too.

@@ -289,6 +289,7 @@ pub use process::{
     Sessions,
     SessionsError,
     StartsAlone,
+    SteadyGit,
     System,
     UNSTARTED,
     Wakes,

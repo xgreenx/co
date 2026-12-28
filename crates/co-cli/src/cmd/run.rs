@@ -232,6 +232,10 @@ pub struct AddArgs {
     /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
     #[arg(long, conflicts_with = "all")]
     trial: bool,
+    /// Runs the files of this commit of the clone, by its full id, whatever lies in the folder: for a commit that you read. It
+    /// starts over a copy or not at all.
+    #[arg(long, value_name = "SHA", requires = "mac", conflicts_with = "trial")]
+    commit: Option<Sha>,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -584,7 +588,12 @@ impl<'c, 'e> Queue<'c, 'e> {
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
     /// What its `main` holds as it is here went through a push.
     /// Tests called by name, the step between two changes, go all the same.
-    fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
+    fn unnamed(
+        &self,
+        files: &Files,
+        command: &[String],
+        commit: Option<&Sha>,
+    ) -> Result<(), Refusal> {
         let public = |repo: &Repo| {
             PUBLIC_REPOSITORIES
                 .iter()
@@ -599,7 +608,15 @@ impl<'c, 'e> Queue<'c, 'e> {
             self.company.home()?,
             self.company.env().clone(),
         )?;
-        let finds = names.files(&files.clone, files.changed()?)?;
+        let finds = match commit {
+            // Its folder may hold other files by now.
+            Some(commit) => {
+                let nothing = "0".repeat(commit.as_str().len());
+                let push = format!("refs/heads/run {commit} refs/heads/run {nothing}\n");
+                names.push(&files.clone, "origin", &push)?
+            }
+            None => names.files(&files.clone, files.changed()?)?,
+        };
         if finds.is_empty() {
             return Ok(());
         }
@@ -894,7 +911,10 @@ impl AddArgs {
             Some(_) => None,
         };
         Ok(Ground {
-            files: Files::of(&folder)?,
+            files: match &self.commit {
+                Some(commit) => Files::at(&folder, commit),
+                None => Files::of(&folder),
+            }?,
             look,
             heads: HeadAsk::default(),
         })
@@ -929,7 +949,7 @@ impl AddArgs {
         let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
         if matches!(back, Starts::Copy(_)) {
             files.builds(&self.command)?;
-            queue.unnamed(&files, &self.command)?;
+            queue.unnamed(&files, &self.command, self.commit.as_ref())?;
         }
         let sends = self.server.is_some();
         let server = match queue.foreign(&files.clone)? {
@@ -1008,14 +1028,27 @@ impl AddArgs {
                 what.clone.join(&what.folder)
             }
         };
-        let copied = ![&first, &back]
-            .iter()
-            .any(|starts| matches!(starts, Starts::Folder));
-        let keep = if copied {
-            "on the files as they are now; keep the folder until it ends"
-        } else {
-            "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
-             it ends"
+        let both = [&first, &back];
+        let copied = match &self.commit {
+            Some(_) => both.iter().all(|starts| matches!(starts, Starts::Copy(_))),
+            None => !both.iter().any(|starts| matches!(starts, Starts::Folder)),
+        };
+        let keep = match (&self.commit, copied) {
+            (Some(commit), true) => {
+                format!("on the files of the commit {commit}; keep the clone until it ends")
+            }
+            (Some(_), false) => {
+                return Err(Refusal::new(
+                    "not queued: a run of `--commit` starts over a copy, and one of this repository would start in the clone's \
+                     own folder, on the files that lie there",
+                ))
+            }
+            (None, true) => {
+                "on the files as they are now; keep the folder until it ends".to_owned()
+            }
+            (None, false) => "in the folder itself: change no file there before it starts, or it may not start, and keep the \
+                              folder until it ends"
+                .to_owned(),
         };
         let new = match (&what.repo, lanes.leaving()) {
             (Some(repo), Some(leaves))

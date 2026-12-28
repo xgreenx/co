@@ -30,6 +30,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    SteadyGit,
     System,
 };
 
@@ -62,6 +63,14 @@ pub enum TreeError {
     /// Git did not answer.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The clone holds no such commit.
+    #[error("{clone} holds no commit {commit}")]
+    NoCommit {
+        /// Its checkout.
+        clone: PathBuf,
+        /// The commit.
+        commit: Sha,
+    },
     /// Git printed no id.
     #[error("git named no tree: {0}")]
     Id(#[from] NotASha),
@@ -140,6 +149,38 @@ impl Files {
                 .and_then(|id| id.trim().parse().ok()),
             clone,
             tree,
+        })
+    }
+
+    /// The files of `commit` in the clone `folder` is in, whatever lies in its folders: it reads git's objects alone, and
+    /// starts no program that the clone's settings or attributes name.
+    pub fn at(folder: &Path, commit: &Sha) -> Result<Files, TreeError> {
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let clone = git.checkout().to_owned();
+        let asks = |folder: &Path, args: &[&str]| {
+            let env = Env::current().real().for_repo();
+            SteadyGit::default().run(&Command::git(args, DEADLINE).cwd(folder).env(env))
+        };
+        let named = format!("{commit}^{{commit}}");
+        let held = asks(&clone, &["rev-parse", "--quiet", "--verify", &named])?;
+        if held.code == Some(1) {
+            return Err(TreeError::NoCommit {
+                clone,
+                commit: commit.clone(),
+            });
+        }
+        held.checked()?;
+        let tree = format!("{commit}^{{tree}}");
+        let tree = asks(&clone, &["rev-parse", "--verify", &tree])?.checked()?;
+        let within = asks(folder, &["rev-parse", "--show-prefix"])?.checked()?;
+        let within = String::from_utf8_lossy(&within.stdout).into_owned();
+        Ok(Files {
+            folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
+            repo: git.origin(),
+            commit: Some(commit.clone()),
+            clone,
+            tree: String::from_utf8_lossy(&tree.stdout).trim().parse()?,
         })
     }
 

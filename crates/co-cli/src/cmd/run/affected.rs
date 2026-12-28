@@ -8,7 +8,7 @@ use co_callers::{
 use co_core::{
     Refusal,
     ShortSha as _,
-    System,
+    SteadyGit,
 };
 use co_run::{
     Files,
@@ -108,10 +108,10 @@ impl Choice {
         };
         let shelf = Shelf::of(&company.state_dir()?, repo);
         let base = here.base(commit)?;
-        let (clone, system) = (&here.clone, System::default());
+        let (clone, git) = (&here.clone, SteadyGit::default());
         let affected = match asks.trial {
-            true => shelf.picked_since(clone, (&base, commit), &files.tree, &system),
-            false => shelf.picked(clone, &base, &files.tree, &system),
+            true => shelf.picked_since(clone, (&base, commit), &files.tree, &git),
+            false => shelf.picked(clone, &base, &files.tree, &git),
         }?;
         let Some(affected) = affected else {
             return Err(Refusal::new(format!(
