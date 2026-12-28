@@ -208,7 +208,13 @@ impl Project {
 
     /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
-        let Err(refused) = self.compiled(bounds)? else {
+        self.refused_by(bounds, &System::default())
+    }
+
+    /// The same, where `runner` starts each command.
+    fn refused_by(&self, bounds: Bounds, runner: &dyn CommandRunner) -> Outcome<String> {
+        let commit = self.clone.path().commit_all("the project");
+        let Err(refused) = self.build_by(&commit, Whose::Others(bounds), runner)? else {
             return Err("it compiled".into());
         };
         let told = refused.to_string();
@@ -863,15 +869,11 @@ fn a_dependency_on_this_machine_is_not_asked_for() -> Outcome {
                 ),
             ),
         ])?;
-        let commit = project.clone.path().commit_all("the project");
         let at = At {
             port,
             let_out: AtomicUsize::new(0),
         };
-        let refused = project.build_by(&commit, Whose::Others(Bounds::default()), &at)?;
-        let refused = refused.expect_err("nothing answers");
-        assert!(refused.lies_in_commit(), "{host}: {refused}");
-        let refused = refused.to_string();
+        let refused = project.refused_by(Bounds::default(), &at)?;
         assert!(refused.contains("is not to be had"), "{host}: {refused}");
         assert!(at.let_out.into_inner() > 0, "{host}");
         let came = listens.accept().map_err(|error| error.kind());
