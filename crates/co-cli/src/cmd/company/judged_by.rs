@@ -60,7 +60,10 @@ use co_store::{
         TaskQuestions,
         TellsQuestions,
     },
-    roster::Session,
+    roster::{
+        Session,
+        SessionError,
+    },
     store::{
         ReadStore,
         Store,
@@ -175,9 +178,12 @@ impl crate::Company<'_> {
         let Err(refused) = self.session() else {
             return self.acting(store);
         };
-        let first = self.copy_folder().is_none()
-            && store.is_new()?
-            && self.is_lead_or_terminal()?;
+        // Variables alone may still name a session there, which nothing vouches for.
+        let outside = matches!(
+            Session::of_process(&crate::Company::user_home()?),
+            Err(SessionError::NoClaude)
+        );
+        let first = self.copy_folder().is_none() && store.is_new()? && outside;
         match first {
             true => self.over_as(store, Session::watcher()),
             false => Err(refused),

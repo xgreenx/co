@@ -61,6 +61,8 @@ impl Home {
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", &self.git)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Left by a session that is no longer above the command.
+            .env("CLAUDE_CODE_SESSION_ID", "0198c0de-0000-7000-8000-000000000000")
             // The build folder may lie in a repository of its own.
             .env("GIT_CEILING_DIRECTORIES", self.home.path().canonicalize()?)
             .output()?)
