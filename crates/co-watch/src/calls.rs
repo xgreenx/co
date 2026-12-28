@@ -1,10 +1,10 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design
 //! opens those of the roles that write it while it is one. Of its members who are free, or at work while none is
-//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]. Of the
+//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`Waits::next`]. Of the
 //! free ones, who judged the request before hears first, then whoever has the shortest conversation; those at work are
 //! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
 //! without a take, while free. An architect's seat waits first until the question about the design of the request is
-//! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`READ`]. It ends with the
+//! answered, and its ask says the answer. An ask without a verdict goes back to the role after [`Waits::seat`]. It ends with the
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held. Where a request is to
 //! merge by a decision of the owner that does not name it, an architect and a security auditor are called too, to say
 //! whether the words cover it.
@@ -67,9 +67,12 @@ use co_github::{
     Measured,
     Unread,
 };
-use co_ledger::reviews::{
-    NeededReview,
-    ReviewStands,
+use co_ledger::{
+    reviews::{
+        NeededReview,
+        ReviewStands,
+    },
+    times::Waits,
 };
 use co_messages::{
     members::{
@@ -109,7 +112,10 @@ use co_store::{
         Turn,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -140,7 +146,6 @@ use crate::{
     designdrafts::{
         DraftBox,
         DraftText,
-        WITHIN,
     },
     duty::{
         Duty,
@@ -161,13 +166,6 @@ use crate::{
 
 /// How often the requests are read with no change of a task and no event, at least.
 const EVERY: Duration = Duration::from_secs(60 * 60);
-
-/// How long who took a seat has it alone, and once as long again where they ask: without a verdict it is the whole
-/// role's again.
-const READ: Duration = Duration::from_secs(15 * 60);
-
-/// How long those who heard of an open seat have to take it before the next ones hear.
-const NEXT: Duration = Duration::from_secs(3 * 60);
 
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -647,6 +645,8 @@ pub(crate) struct Round<'a> {
     design: &'a Design,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
+    /// How long each call waits.
+    times: &'a Waits,
 }
 
 /// Who gets the ask for a seat without a take.
@@ -720,10 +720,10 @@ impl Words {
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = round.whose();
         let sha = sha.short_sha();
-        let minutes = READ.as_secs() / 60;
+        let minutes = round.times.seat.0;
         let next = format!(
             "Without a take in {} minutes the next one of that role hears of it.",
-            NEXT.as_secs() / 60
+            round.times.next.0
         );
         let until = match alone {
             true => String::new(),
@@ -746,7 +746,7 @@ impl Words {
                      they think. Hand it in with `co pr propose {pr} --body-file -`, or `--none \"<why>\"`: nobody sees it \
                      before all are in, {} minutes after the call at the latest, and nobody changes theirs.{until}",
                     DraftText::LINES,
-                    WITHIN.as_mins()
+                    round.times.draft.0
                 ),
                 again: String::new(),
                 offer: format!(
@@ -1427,6 +1427,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let given = self.given(round, vacant, &sitters);
         let alone = given.as_ref().is_some_and(|given| given.alone);
         let words = Words::of(round, vacant, alone);
+        let next = SignedDuration::from(round.times.next);
         // Who read it before knows its design, and a seat that was called already stays so.
         let waits = *round.design == Design::Waits
             && last.is_none()
@@ -1451,7 +1452,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             lonely: None,
         };
         if let Some(reading) =
-            reading.filter(|reading| self.reads_on(reading, given.as_ref(), now))
+            reading.filter(|reading| self.reads_on(round, reading, given.as_ref(), now))
         {
             call = reading;
         } else if let Some(Given { to, .. }) =
@@ -1492,7 +1493,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .any(|member| sitters.able.contains(member) && !round.off(member));
             let waits = call
                 .asked
-                .is_some_and(|asked| now < Timestamp::from(asked) + NEXT);
+                .is_some_and(|asked| now < Timestamp::from(asked) + next);
             if !(waits && may_take) {
                 // A turn can last for hours, and the seat would wait for its end.
                 let rides = sitters.free.is_empty();
@@ -1518,7 +1519,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 }
             }
             if let Some(asked) = call.asked {
-                let then = Timestamp::from(asked) + NEXT;
+                let then = Timestamp::from(asked) + next;
                 if now < then {
                     self.wake(then);
                 }
@@ -1637,13 +1638,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         })
     }
 
-    /// Whether `call` keeps its reader at `now`: for [`READ`], also once its ask is closed, so that who said "taken" reads
+    /// Whether `call` keeps its reader at `now`: for [`Waits::seat`], also once its ask is closed, so that who said "taken" reads
     /// on. One who alone can fill the seat, as `given` says, keeps it for good.
-    fn reads_on(&mut self, call: &Call, given: Option<&Given>, now: Timestamp) -> bool {
+    fn reads_on(
+        &mut self,
+        round: &Round<'_>,
+        call: &Call,
+        given: Option<&Given>,
+        now: Timestamp,
+    ) -> bool {
         if given.is_some_and(|given| given.alone && call.to.as_ref() == Some(&given.to)) {
             return true;
         }
-        let until = Timestamp::from(call.at) + if call.longer { 2 * READ } else { READ };
+        let seat = SignedDuration::from(round.times.seat);
+        let until = Timestamp::from(call.at) + if call.longer { seat * 2 } else { seat };
         if now < until {
             self.wake(until);
         }
@@ -1680,6 +1688,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             .read(|mailroom| mailroom.questions().of(&ids));
         let members = self.staff.members()?;
         let set = self.settings.now();
+        let times = self.board.times();
         let mut open = self.staff.read(|index, roster| {
             Open::all(
                 (index, &roster.gone(&set.limits)),
@@ -1719,7 +1728,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 told.0.get(&one.change.to_string()),
             );
             live.zip(calls).is_some_and(|(live, calls)| {
-                calls.iter().any(|call| call.asks_lead(&live.sha, now))
+                calls
+                    .iter()
+                    .any(|call| call.asks_lead(&live.sha, now, times.alone))
             }) && !stopped(one)
         });
         let due: Vec<&ChangeName> = due.map(|one| &one.change).collect();
@@ -1792,6 +1803,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 brief,
                 design: designs.get(&one.change).unwrap_or(&Design::Unasked),
                 helpers: self.helpers(one, &members.roster),
+                times: &times,
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =
                 (Vec::new(), Vec::new());

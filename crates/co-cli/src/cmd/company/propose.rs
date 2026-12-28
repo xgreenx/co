@@ -32,8 +32,8 @@ use crate::{
 };
 
 /// Hand in your own draft of the design in this PR, whose seat you took, or say why you have none. `co` says how many are
-/// in and shows yours to nobody; all go out in one message once the last is in, 30 minutes after the call at the latest.
-/// Nobody changes theirs.
+/// in and shows yours to nobody; all go out in one message once the last is in, or once the call is as old as `draft` under
+/// `[waits]` of times.toml says. Nobody changes theirs.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("handed").required(true).args(["body_file", "none"])))]
 pub struct ProposeArgs {

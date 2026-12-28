@@ -700,7 +700,6 @@ impl Setting {
             | Setting::Shell
             | Setting::Slack
             | Setting::Tests
-            | Setting::Times
             | Setting::Triggers
             | Setting::Unreleased
             | Setting::Wake => Read::AtEachUse,
@@ -720,6 +719,7 @@ impl Setting {
             | Setting::Routing
             | Setting::Runs
             | Setting::SecondLook
+            | Setting::Times
             | Setting::Version => Read::AsItRuns,
             Setting::Acts => Read::AtTheStart,
         }

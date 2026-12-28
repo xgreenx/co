@@ -196,7 +196,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`roles.toml`](crates/co-fixtures/build/roles.toml), [`templates`](crates/co-fixtures/build/templates), [`briefs`](crates/co-fixtures/build/briefs), `docs/org.md` | the roles, and the texts their prompts are made from |
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
-| [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
+| [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations, and the port where its webhook arrives |
 | [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
 | [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
@@ -208,7 +208,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
-| [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
+| [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points, and how long a call for a review waits |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
 | [`slack.toml`](crates/co-fixtures/build/slack.toml) | who may ask and give tasks through the company's application in Slack |
@@ -367,7 +367,7 @@ exec "$(dirname "$0")/co" gh-app "$@"
 # bin/shims/gh: stands before the real gh on a session's PATH
 exec "$(dirname "$0")/../co" gh-app gh "$@"
 ```
-**To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on `127.0.0.1:18795`, so a tunnel of yours has to bring it what GitHub sends:
+**To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on port 18795 of `127.0.0.1`, or on the one that `port` in `app.toml` names; it reads that as it starts. A tunnel of yours has to bring it what GitHub sends, and each company on one computer needs a port of its own:
 - **On the App's page:** the webhook address is the tunnel's, ending in `/github`. Its secret is 64 hex characters, such as `openssl rand -hex 32` prints.
 - **On your Mac:** the same 64 characters, with no line break after them, stand in `github-webhook-secret` in the folder `watcher` of your `work` folder, mode 600.
 - **Events:** pull requests, their reviews and review comments, issues, issue comments, pushes, check suites, check runs and workflow runs. For the last three the App also needs read access to checks and actions.

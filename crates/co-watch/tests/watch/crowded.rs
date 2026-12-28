@@ -20,6 +20,7 @@ use co_core::{
     Build,
     Conclusion,
     Decision,
+    Live,
     PrJoined,
     PrRow,
     PrState,
@@ -362,7 +363,7 @@ impl Crowding {
         }
         let github = Arc::new(Crowding::github(requests));
         let marks = Arc::new(Marking::default());
-        let board = CallBoard::default();
+        let board = CallBoard::of(Live::default());
         let judge = Judge::marking(&desk, github.clone(), board, marks.clone());
         let duty = judge.duty();
         Crowding {
@@ -391,7 +392,8 @@ impl Crowding {
     fn shown(&mut self, github: FakeGitHub) {
         self.github = Arc::new(github);
         let (github, marks) = (self.github.clone(), self.marks.clone());
-        self.judge = Judge::marking(&self.desk, github, CallBoard::default(), marks);
+        self.judge =
+            Judge::marking(&self.desk, github, CallBoard::of(Live::default()), marks);
         self.duty = Crowded(self.judge.0.clone());
     }
 
@@ -3501,8 +3503,11 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
         for (n, ci) in [(4, passed), (5, fifth), (12, twelfth)] {
             github.ci.insert(open(n, "").pr.to_string(), ci);
         }
-        crowding.judge =
-            Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+        crowding.judge = Judge::over(
+            &crowding.desk,
+            Arc::new(github),
+            CallBoard::of(Live::default()),
+        );
         crowding
     };
     let waits = || tests(RollupState::Pending, CheckStands::Waits(at("09:59:00")));
@@ -3563,7 +3568,11 @@ fn the_duty_names_no_request_that_a_join_refuses() {
     let mut github = Crowding::github(requests);
     let passed = ci_at(HEAD, Some(RollupState::Success), "", "main");
     github.ci.insert(URL.to_owned(), passed);
-    crowding.judge = Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+    crowding.judge = Judge::over(
+        &crowding.desk,
+        Arc::new(github),
+        CallBoard::of(Live::default()),
+    );
     crowding.duty = crowding.judge.duty();
     assert!(crowding.judge.through(9).is_some(), "a join is refused");
     let told = crowding.told();
@@ -3664,7 +3673,7 @@ fn each_open_request_says_what_it_needs() {
         github.merge_state.insert(link(n), merges(status));
     }
     crowding.github = Arc::new(github);
-    let board = CallBoard::default();
+    let board = CallBoard::of(Live::default());
     let followed = [
         (4, vec!["dry-peer".to_owned()]),
         (6, Vec::new()),

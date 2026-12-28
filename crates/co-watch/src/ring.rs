@@ -45,7 +45,10 @@ use co_messages::{
     },
     messages::Ring,
 };
-use co_session::session::SessionId;
+use co_session::{
+    session::SessionId,
+    summon::WAKE_LIMIT,
+};
 use co_store::roster::Directory;
 use jiff::{
     SignedDuration,
@@ -68,9 +71,6 @@ pub const RETRY: SignedDuration = SignedDuration::from_secs(600);
 
 /// How long a wake the owner's hold asked to end has to end before the ringer kills it.
 pub const HOLD_GRACE: SignedDuration = SignedDuration::from_secs(5);
-
-/// How long a wake's claude may run; one an earlier ringer left that runs longer is killed.
-pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_secs(4 * 3600);
 
 /// How long after its last failure a reason why wakes fail is over: a member that still fails for it does so again
 /// within a wake's whole time and the wait before it.

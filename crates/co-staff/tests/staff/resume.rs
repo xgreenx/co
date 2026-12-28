@@ -36,12 +36,12 @@ use co_fixtures::{
     staff::hired,
     store::GitStore,
 };
+use co_session::summon::WAKE_LIMIT;
 use co_staff::{
     profile::Profile,
     servers::WakeServers,
     wake::{
         Resume,
-        WAKE_DEADLINE,
         WakeError,
         Woken,
     },
@@ -99,7 +99,7 @@ impl Fake {
             settings: None,
             servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
-            deadline: WAKE_DEADLINE,
+            deadline: WAKE_LIMIT.unsigned_abs(),
         };
         let git = GitStore::open();
         let store = git.store();
