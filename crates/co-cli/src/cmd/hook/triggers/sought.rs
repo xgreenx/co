@@ -32,6 +32,11 @@ impl Sought {
         })
     }
 
+    /// Builds it.
+    pub(crate) fn builds(&self) -> Result<(), regex::Error> {
+        Regex::new(&self.written).map(drop)
+    }
+
     /// Whether `text` holds a match.
     pub(crate) fn is_in(&self, text: &str) -> bool {
         let can = self

@@ -41,6 +41,14 @@ impl Pattern {
         })
     }
 
+    /// Builds each of its expressions.
+    pub(crate) fn builds(&self) -> Result<(), regex::Error> {
+        iter::once(&self.find)
+            .chain(&self.also)
+            .chain(&self.unless)
+            .try_for_each(Sought::builds)
+    }
+
     /// Whether `text` holds it.
     pub(crate) fn is_in(&self, text: &str) -> bool {
         iter::once(&self.find)
