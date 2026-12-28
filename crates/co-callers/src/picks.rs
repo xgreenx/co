@@ -256,6 +256,9 @@ trait Cargos {
 
     /// What a manifest asks of the features of its dependencies, each by its path.
     fn features(&self) -> BTreeMap<String, Value>;
+
+    /// A manifest without what cargo leaves to other programs.
+    fn built(&self) -> Value;
 }
 
 impl Cargos for Value {
@@ -281,6 +284,15 @@ impl Cargos for Value {
             }
         }
         found
+    }
+
+    fn built(&self) -> Value {
+        let mut built = self.clone();
+        let package = built.get_mut("package").and_then(Value::as_table_mut);
+        if let Some(package) = package {
+            package.remove("metadata");
+        }
+        built
     }
 }
 
@@ -365,7 +377,12 @@ impl<'c> Change<'c> {
             return;
         };
         let below = file.strip_prefix(folder).unwrap_or(file);
-        if [SCRIPT, MANIFEST].contains(&below.trim_start_matches('/')) {
+        let builds = match below.trim_start_matches('/') {
+            SCRIPT => true,
+            MANIFEST => self.sides.reads_as(file, Value::built),
+            _ => false,
+        };
+        if builds {
             self.whole(file, &format!("`{file}` differs"));
         }
     }

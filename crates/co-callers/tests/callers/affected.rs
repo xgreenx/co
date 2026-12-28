@@ -599,6 +599,9 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         let found = base.picked(&Change(file, "", "fn main() {}\n"))?;
         assert!(found.is_empty(), "{file}: {found:?}");
     }
+    let told = "\"2024\"\n# A kit.\nmetadata.kit = 1\n";
+    let of_no_build = base.picked(&Change("kit/Cargo.toml", one, told))?;
+    assert!(of_no_build.is_empty(), "{of_no_build:?}");
     let of_a_text = base.picked(&Change("README.md", "A kit", "One kit"))?;
     assert!(of_a_text.is_empty(), "{of_a_text:?}");
     Ok(())
