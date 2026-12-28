@@ -132,7 +132,10 @@ use jiff::{
     Timestamp,
 };
 
-use self::affected::Choice;
+use self::affected::{
+    Asks,
+    Choice,
+};
 use crate::{
     Checked,
     Command as CliCommand,
@@ -160,6 +163,8 @@ const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 /// How long its Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
+/// The option by which a run tells every test that fails: a trial ends at the first.
+const GOES_ON: &str = "--no-fail-fast";
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
 
@@ -221,10 +226,14 @@ pub struct AddArgs {
     /// branch, on files that GitHub does not show yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
-    /// Why every test runs, in one line: else `cargo test --workspace` keeps to those that what differs from main in the
-    /// folder can affect, and starts nothing where there are none.
+    /// Why every test runs, in one line: else `cargo test --workspace`, with `--test <file>` or without, keeps to those
+    /// that what differs from main in the folder can affect, and starts nothing where there are none.
     #[arg(long, value_name = "WHY")]
     all: Option<String>,
+    /// The folder is a trial: a line of its commit is taken out, to see which test notices. Only the tests run that what
+    /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
+    #[arg(long, conflicts_with = "all")]
+    trial: bool,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -814,6 +823,7 @@ impl AddArgs {
             let beside = AddArgs {
                 command,
                 all: None,
+                trial: false,
                 ..asked.clone()
             };
             // The run that was asked for waits already, so what stops this one is said and stops nothing.
@@ -843,11 +853,14 @@ impl AddArgs {
 
     /// Adds this one alone, over `shared`; gives the repository it runs in, where that is known.
     fn add(
-        self,
+        mut self,
         queue: &Queue<'_, '_>,
         lanes: &Lanes,
         shared: &OnceCell<Ground>,
     ) -> Result<(Option<Repo>, Added), Refusal> {
+        if self.trial {
+            self.command.retain(|word| word != GOES_ON);
+        }
         lanes.admits(&self.command)?;
         let front = self
             .front
@@ -880,8 +893,12 @@ impl AddArgs {
             why => self.server.or(why),
         };
         let lane = files.lane(&self.command);
-        let (all, company) = (self.all.as_deref(), &queue.company);
-        let (picked, tests) = match Choice::of(&self.command, &files, all, company)? {
+        let asks = Asks {
+            command: &self.command,
+            all: self.all.as_deref(),
+            trial: self.trial,
+        };
+        let (picked, tests) = match Choice::of(&asks, &files, queue.company)? {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),

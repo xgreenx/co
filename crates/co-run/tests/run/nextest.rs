@@ -249,6 +249,28 @@ fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Ou
     Ok(())
 }
 
+/// Breaks: let a trial go on past the first test that fails.
+#[test]
+fn a_run_until_one_fails_ends_nextest_at_the_first() -> Outcome {
+    let bench = Bench::open()?;
+    bench.commit(&[(SETTINGS, "")])?;
+    let mut what = bench.run(&["cargo", "test", "--workspace"])?;
+    let picked = PickedTests::of(["it_stands".to_owned()].into(), 9);
+    what.picked = picked.map(PickedTests::until_one_fails);
+    assert_eq!(
+        what.said(),
+        "cargo test --workspace (1 of 9 tests, until one fails)"
+    );
+    let words = bench.job(&what)?.command;
+    let names = ["it_stands".to_owned()];
+    let (ran, ..) = Built(&[("one", &names)]).ran(&words, true)?;
+    assert!(
+        ran.contains(" --fail-fast ") && !ran.contains(" --no-fail-fast"),
+        "{ran}"
+    );
+    Ok(())
+}
+
 /// Breaks: send so much for each test that a machine's order, one line of 32 kB, holds fewer than this; or take more than it
 /// holds.
 #[test]

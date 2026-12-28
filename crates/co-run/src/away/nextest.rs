@@ -15,6 +15,10 @@ use crate::picked::PickedTests;
 const SCRIPT: &str = include_str!("nextest.sh");
 /// By this file a project says that nextest runs its tests.
 const SETTINGS: &str = ".config/nextest.toml";
+/// The option by which a run tells every test that fails, in cargo and in nextest.
+const GOES_ON: &str = "--no-fail-fast";
+/// The option of nextest by which a run ends at the first.
+const ENDS_EARLY: &str = "--fail-fast";
 /// The options of `cargo test` that nextest reads alike.
 const ALIKE: &[&str] = &[
     "--workspace",
@@ -52,15 +56,9 @@ impl Nextest {
             return None;
         }
         // One run tells every test that fails.
-        let mut words = [
-            "cargo",
-            "nextest",
-            "run",
-            "--no-fail-fast",
-            "--no-tests=pass",
-        ]
-        .map(str::to_owned)
-        .to_vec();
+        let mut words = ["cargo", "nextest", "run", GOES_ON, "--no-tests=pass"]
+            .map(str::to_owned)
+            .to_vec();
         let mut texts = true;
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
@@ -70,7 +68,7 @@ impl Nextest {
             };
             let valued = VALUED.contains(&option) || NAMED.contains(&option);
             match option {
-                "--no-fail-fast" => continue,
+                GOES_ON => continue,
                 "--" => {
                     Nextest::behind(rest.as_slice())?;
                     words.push(word.clone());
@@ -131,7 +129,12 @@ impl Nextest {
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);
         let own = [digests, command.len().to_string()];
         let words = script.into_iter().chain(own).chain(command);
+        let is_first = picked.is_some_and(PickedTests::ends_early);
         let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
+        let nextest = nextest.map(|word| match word.as_str() {
+            GOES_ON if is_first => ENDS_EARLY.to_owned(),
+            _ => word,
+        });
         Ok(words.chain(nextest).collect())
     }
 }

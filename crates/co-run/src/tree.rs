@@ -173,6 +173,16 @@ impl Files {
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
+    /// Whether the files are those of its commit.
+    pub fn is_committed(&self) -> Result<bool, TreeError> {
+        let Some(commit) = &self.commit else {
+            return Ok(false);
+        };
+        let tree = format!("{commit}^{{tree}}");
+        let tree = Files::git(&self.clone, None, &["rev-parse", "--verify", &tree])?;
+        Ok(tree.trim() == self.tree.as_str())
+    }
+
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
     fn cargo_here(command: &[String]) -> bool {
         let elsewhere = command

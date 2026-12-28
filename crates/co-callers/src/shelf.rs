@@ -697,6 +697,36 @@ impl Shelf {
         Ok(tests.flatten().map(picked).transpose()?)
     }
 
+    /// The tests that what differs between `commit`, which left main at `base`, and the files of `tree` can affect; none
+    /// where no list tells it.
+    ///
+    /// The code of main tells it by both: a test that neither `commit` nor `tree` affects there goes alike on the two, also
+    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that.
+    pub fn picked_since(
+        &self,
+        clone: &Path,
+        (base, commit): (&Sha, &Sha),
+        tree: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Affected>, ShelfError> {
+        let of_main = |tree| self.picked(clone, base, tree, runner);
+        let (Some(before), Some(after)) = (of_main(commit)?, of_main(tree)?) else {
+            return Ok(None);
+        };
+        let of_main = before.picked.or(after.picked);
+        let Some(tests) = self.tests(commit)? else {
+            return Ok(Some(Affected {
+                picked: of_main,
+                ..after
+            }));
+        };
+        let own = tests.picked(clone, tree, None, runner)?;
+        Ok(Some(Affected {
+            picked: own.picked.and(of_main),
+            ..own
+        }))
+    }
+
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
     pub fn traces(
         &self,

@@ -129,6 +129,43 @@ pub enum Picked {
     },
 }
 
+impl Picked {
+    /// Those that are among these or among `other`.
+    pub(crate) fn or(self, other: Picked) -> Picked {
+        match (self, other) {
+            (Picked::All(why), _) | (_, Picked::All(why)) => Picked::All(why),
+            (
+                Picked::Some { tests, whole },
+                Picked::Some {
+                    tests: more,
+                    whole: also,
+                },
+            ) => {
+                let joined = |one: Vec<_>, two| -> BTreeSet<_> {
+                    one.into_iter().chain(two).collect()
+                };
+                let whole: BTreeSet<String> = whole.into_iter().chain(also).collect();
+                Picked::Some {
+                    tests: joined(tests, more).into_iter().collect(),
+                    whole: whole.into_iter().collect(),
+                }
+            }
+        }
+    }
+
+    /// Those that are among these and among `other`, with why these are.
+    pub(crate) fn and(self, other: Picked) -> Picked {
+        match (self, other) {
+            (Picked::All(_), some) | (some, Picked::All(_)) => some,
+            (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
+                let also: BTreeSet<Test> = also.into_iter().collect();
+                tests.retain(|test| also.contains(test));
+                Picked::Some { tests, whole }
+            }
+        }
+    }
+}
+
 impl Tests {
     /// Those of `links`, the code of the commit of `files`, of which the compiler read `code`.
     pub(crate) fn of<'f>(

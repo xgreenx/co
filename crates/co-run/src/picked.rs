@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    ops::Not,
 };
 
 use base64::{
@@ -31,12 +32,32 @@ pub struct PickedTests {
     names: BTreeSet<String>,
     /// How many there are in the repository.
     all: usize,
+    /// Whether the run ends at the first of them that fails.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    first: bool,
 }
 
 impl PickedTests {
     /// Those of `names` of `all` tests; none where they are too many to be sent.
     pub fn of(names: BTreeSet<String>, all: usize) -> Option<PickedTests> {
-        (names.len() <= MOST).then_some(PickedTests { names, all })
+        (names.len() <= MOST).then_some(PickedTests {
+            names,
+            all,
+            first: false,
+        })
+    }
+
+    /// The same, in a run that ends at the first of them that fails.
+    pub fn until_one_fails(self) -> PickedTests {
+        PickedTests {
+            first: true,
+            ..self
+        }
+    }
+
+    /// Whether the run ends at the first of them that fails.
+    pub(crate) fn ends_early(&self) -> bool {
+        self.first
     }
 
     /// The digests of the names, one behind the other, as one word.
@@ -57,6 +78,10 @@ impl PickedTests {
 
 impl fmt::Display for PickedTests {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} of {} tests", self.names.len(), self.all)
+        write!(f, "{} of {} tests", self.names.len(), self.all)?;
+        match self.first {
+            true => write!(f, ", until one fails"),
+            false => Ok(()),
+        }
     }
 }

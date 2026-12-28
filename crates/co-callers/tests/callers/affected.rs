@@ -413,8 +413,13 @@ impl Base {
         }
         self.program.lock()?;
         self.commit = self.program.path().commit_all("other manifests").parse()?;
+        self.lists(&self.commit)
+    }
+
+    /// Keeps the same index for `commit`, whose code has the same lines.
+    fn lists(&self, commit: &Sha) -> Outcome {
         let index = serde_json::to_string(&self.index)?;
-        let index = index.replace(self.index.commit().as_str(), self.commit.as_str());
+        let index = index.replace(self.index.commit().as_str(), commit.as_str());
         Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
     }
 
@@ -1180,6 +1185,51 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
     ] {
         assert_eq!(base.picked(&change)?, tests, "{}", change.1);
     }
+    Ok(())
+}
+
+/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, and any other
+/// what the whole commit picks; or go past what the tests of main ran.
+#[test]
+fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let (clone, runner) = (base.program.path(), System::default());
+    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
+    let of_disk = "1\n    }\n}\n\npub struct Fake";
+    let brings = |lib: &str| lib.replace(of_disk, &of_disk.replacen('1', "21", 1));
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let more = lib.replace("MOST: u8 = 4", "MOST: u8 = 40");
+    let [taken, main] = [laid(&more)?, laid(&lib)?];
+    let commit = laid(&brings(&more))?;
+    let picked = |tree: &Sha| -> Outcome<Vec<String>> {
+        let found =
+            base.shelf
+                .picked_since(clone, (&base.commit, &commit), tree, &runner)?;
+        match found.ok_or("no list")?.picked {
+            Picked::Some { tests, .. } => {
+                Ok(tests.into_iter().map(|test| test.name).collect())
+            }
+            all => Err(format!("{all:?}").into()),
+        }
+    };
+    let both = ["a_constant_is_read", "a_disk_is_written"];
+    assert_eq!(picked(&main)?, both, "without a list of the commit");
+
+    base.lists(&commit)?;
+    assert_eq!(picked(&main)?, both);
+    assert_eq!(picked(&taken)?, both[1..]);
+    base.program.write(KIT_LIB, &lib)?;
+    base.record(&[
+        ("a_disk_is_written", &["pub fn writes("]),
+        (
+            "a_step_is_gone",
+            &["impl Store for Disk {\n    fn put(&self) -> u8 {"],
+        ),
+    ])?;
+    assert!(!picked(&taken)?.contains(&both[1].to_owned()));
     Ok(())
 }
 

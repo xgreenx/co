@@ -421,6 +421,48 @@ fn a_command_that_picks_tests_says_which() {
     }
 }
 
+/// Breaks: narrow a run that names its tests, or one with a word that chooses others; or take a test of another file or crate for one
+/// of those named.
+#[test]
+fn a_run_of_whole_test_files_is_known_from_one_that_names_its_tests() {
+    let picks = |line: &str| {
+        let named = NamedTests::by_files(&words(line))?;
+        let tests = ["engine", "engine::one", "engine::two", "wheel::one"];
+        let picks = tests
+            .into_iter()
+            .filter(|program| named.picks(program, "a"));
+        Some(picks.collect::<Vec<_>>().join(" "))
+    };
+    for (line, picked) in [
+        (
+            "cargo test --workspace",
+            "engine engine::one engine::two wheel::one",
+        ),
+        (
+            "cargo test --workspace --test one",
+            "engine::one wheel::one",
+        ),
+        (
+            "cargo test --workspace --no-fail-fast --test one --test two",
+            "engine::one engine::two wheel::one",
+        ),
+        ("cargo test -p engine --test one", "engine::one"),
+        ("cargo test -p engine", "engine engine::one engine::two"),
+    ] {
+        assert_eq!(picks(line).as_deref(), Some(picked), "{line}");
+    }
+    for line in [
+        "cargo test --workspace --test one it_stands",
+        "cargo test --workspace --test=o*",
+        "cargo test --workspace --test one --lib",
+        "cargo test --workspace --features fast --test one",
+        "cargo test",
+        "cargo check -p engine",
+    ] {
+        assert_eq!(picks(line), None, "{line}");
+    }
+}
+
 /// Breaks: leave out `--all`, and the member who does what the refusal of a merge says gets a run of some tests again; or
 /// give it to a command that `co run add` refuses it for.
 #[test]
@@ -432,7 +474,11 @@ fn the_whole_run_of_a_command_is_asked_for_by_the_words_that_co_takes() {
         ),
         (
             "cargo test --workspace --test one",
-            "-- cargo test --workspace --test one",
+            "--all \"why\" -- cargo test --workspace --test one",
+        ),
+        (
+            "cargo test --workspace --test one it_stands",
+            "-- cargo test --workspace --test one it_stands",
         ),
         ("make test", "-- make test"),
     ] {
