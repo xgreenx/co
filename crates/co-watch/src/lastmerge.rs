@@ -50,7 +50,10 @@ use co_github::{
 use co_ledger::Reminders;
 use co_messages::{
     members::KeptStaff,
-    messages::record::Wake,
+    messages::record::{
+        Matter,
+        Wake,
+    },
     msg::notices::WatcherSends,
 };
 use co_store::{
@@ -100,10 +103,9 @@ use crate::{
     },
 };
 
-/// How each part of a question to a builder begins; its row and task follow, then ` is merged`.
-pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
-/// How the word to a member that it has a look begins; its row and task follow, then `.**`.
-pub const LOOK_IS_YOURS: &str = "**A last look is yours: ";
+/// The duty's name.
+pub const NAME: &str = "last-merge";
+
 /// How often the rows are read with no change of a task, at least: a plan that did not read is read again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long the builder has to say that more is to come.
@@ -264,8 +266,7 @@ struct Ripe<'p> {
 
 /// Whether more is to come for a merged row.
 struct Question {
-    task: String,
-    row: String,
+    subtask: Subtask,
     requests: BTreeSet<ChangeName>,
     /// Its part of the message to the builder.
     words: String,
@@ -363,7 +364,13 @@ impl Round {
                 "{words}No answer for a row in ten minutes is a no: you are done with it, and somebody else looks whether it \
                  works."
             );
-            self.tells.push(Tell::notice(builder, text, Wake::Now));
+            let tell = Tell::notice(builder, text, Wake::Now);
+            // A message about several rows is of the first.
+            let first = questions.first().map(|one| one.subtask.clone());
+            self.tells.push(match first {
+                Some(first) => tell.of(Matter::Row(first)),
+                None => tell,
+            });
             self.wakes(now + ANSWER);
             for one in questions {
                 let said = Said {
@@ -371,8 +378,9 @@ impl Round {
                     asked: Some(now.into()),
                     ..Said::default()
                 };
-                let task = self.said.rows.entry(one.task).or_default();
-                task.insert(one.row, said);
+                let Subtask { task, row } = one.subtask;
+                let task = self.said.rows.entry(task.into()).or_default();
+                task.insert(row, said);
             }
         }
     }
@@ -496,7 +504,7 @@ impl Merged<'_> {
     fn question(&self, step: &str) -> String {
         let Subtask { task, row } = &self.subtask;
         format!(
-            "{ASKS_OF_A_ROW}`{row}` of {task} is merged:\n{}Is more to come there? This step is open: {step}\n\
+            "Each request linked for your row `{row}` of {task} is merged:\n{}Is more to come there? This step is open: {step}\n\
              Yes: `bin/co look later {task} {row} \"<what comes>\"`, and the row stays yours.\n",
             self.links()
         )
@@ -507,7 +515,7 @@ impl Merged<'_> {
         let Subtask { task, row } = &self.subtask;
         let opens = match first {
             true => format!(
-                "{LOOK_IS_YOURS}`{row}` of {task}.** {} built it, and what serves holds it. See live, in some 15 minutes, \
+                "**A last look is yours: `{row}` of {task}.** {} built it, and what serves holds it. See live, in some 15 minutes, \
                  whether it works. In an hour it goes to the next member at rest.",
                 self.builder()
             ),
@@ -554,9 +562,10 @@ impl Merged<'_> {
         said.merged.clone_from(&self.requests);
         if holder.given && said.told != Some(holder.at) {
             let text = self.yours(look, holder, true);
+            let of = Matter::Row(self.subtask.clone());
             round
                 .tells
-                .push(Tell::owed(&holder.member, &text, Wake::Now));
+                .push(Tell::owed(&holder.member, &text, Wake::Now).of(of));
             round.renewed.insert(text.clone());
             said.told = Some(holder.at);
             said.text = text;
@@ -602,8 +611,7 @@ impl Merged<'_> {
                     (self.to_build(), self.task.take_of(self.row))
                 {
                     let question = Question {
-                        task: self.task.id.clone(),
-                        row: row.to_owned(),
+                        subtask: self.subtask.clone(),
                         requests: self.requests.clone(),
                         words: self.question(&step),
                     };
@@ -642,9 +650,10 @@ impl Merged<'_> {
             round.wakes(self.now + AGAIN);
         } else if next <= self.now {
             let text = self.yours(look, holder, false);
+            let of = Matter::Row(self.subtask.clone());
             round
                 .tells
-                .push(Tell::owed(&holder.member, &text, Wake::Now));
+                .push(Tell::owed(&holder.member, &text, Wake::Now).of(of));
             round.renewed.insert(text.clone());
             said.reminded = Some(self.now.into());
             said.text = text;
@@ -658,7 +667,7 @@ impl Merged<'_> {
 
 impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
     const REST: Duration = STORE_REST;
-    const NAME: &'static str = "last-merge";
+    const NAME: &'static str = NAME;
     const EVERY: Duration = EVERY;
     type Told = LastMergeTold;
     type Error = PassError;

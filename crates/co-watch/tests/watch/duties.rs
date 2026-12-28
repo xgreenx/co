@@ -68,6 +68,7 @@ use co_messages::{
             Parked,
             Record,
             Sent,
+            Teller,
             Wake,
         },
         room::Room,
@@ -560,6 +561,11 @@ fn an_alert_that_starts_firing_tells_the_team_lead_once() {
         shape,
         vec![(WATCHER, "team-lead", true, vec![LEAD.to_owned()], fires())]
     );
+    let alerts = Teller {
+        duty: "alerts".to_owned(),
+        of: None,
+    };
+    assert_eq!(sent[0].teller, Some(alerts), "it names its duty");
     assert_eq!(
         desk.alerts_turn(),
         Passed::Told(Vec::new()),

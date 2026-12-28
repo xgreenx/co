@@ -40,6 +40,7 @@ use co_core::{
     At,
     Command,
     CommandRunner as _,
+    Decision,
     Done,
     Env,
     HOST_SESSION,
@@ -52,6 +53,7 @@ use co_core::{
         Settings,
         main_ref,
     },
+    daemon::StoreId,
 };
 use co_store::{
     log::LogRow as _,
@@ -59,6 +61,8 @@ use co_store::{
         self,
         Change,
     },
+    store::ReadStore,
+    task::Tasks as _,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -73,6 +77,7 @@ use super::{
     duties::{
         Handover,
         Left,
+        Messages,
         Sandbox,
     },
     version::Tail,
@@ -89,7 +94,8 @@ const SAMPLES: &str = "samples";
 pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
 const START: Duration = Duration::from_secs(120);
-/// How the line of a daemon's log begins that says it serves.
+/// How the line of a daemon's log begins that says it serves. Its words stay: a trial listens to the log alone, which also
+/// tells why a daemon ended before it served.
 pub(crate) const SERVES: &str = "co daemon: serving on ";
 /// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
 const TURNS: Duration = Duration::from_secs(20);
@@ -105,8 +111,6 @@ const TASK: &str = "T-0001";
 /// The one request, and its head.
 const LINK: &str = "https://github.com/trial/trial/pull/1";
 const HEAD: &str = "7e57ed0000000000000000000000000000000001";
-/// Its thread in the task's folder.
-const THREAD: &str = "threads/trial-trial-1.md";
 
 /// Who tries the program of a version.
 pub trait Tries {
@@ -611,30 +615,32 @@ impl Place<'_> {
         self.answers(Who::Second, &asked)
     }
 
-    /// The member's verdict stands in the request's thread.
+    /// The member's verdict stands in the task.
     fn verdict(&self) -> Result<(), Refusal> {
         let review = self.sample(Samples::REVIEW);
         let verdict = ["verdict", TASK, LINK, "--sha", HEAD, "--findings", &review];
         self.passes(Who::Second, &verdict, "")?;
-        let thread = self.store().join(TASK).join(THREAD);
-        let text = fs::read_to_string(&thread)
-            .if_there()
-            .map_err(|e| Refusal::new(format!("{}: {e}", thread.display())))?
-            .unwrap_or_default();
-        let given = format!("({}) at {}", Who::Second.name(), &HEAD[..7]);
-        if text
-            .lines()
-            .any(|line| line.contains(&given) && line.contains("approve"))
-        {
-            return Ok(());
-        }
-        Err(Refusal::new(format!(
-            "{} holds no approve {given}",
-            thread.display()
-        )))
+        let store = ReadStore::folder(self.store());
+        let task = store.load(TASK).map_err(Refusal::of)?;
+        let session = Who::Second.session();
+        let given = task.verdicts().any(|given| {
+            given.session == session
+                && given.body.decision == Decision::Approve
+                && given
+                    .body
+                    .sha
+                    .as_ref()
+                    .is_some_and(|sha| sha.as_str() == HEAD)
+        });
+        given.then_some(()).ok_or_else(|| {
+            Refusal::new(format!(
+                "{TASK} holds no approve of {} at {HEAD}",
+                Who::Second.name()
+            ))
+        })
     }
 
-    /// The ringer sees the message of a member that no wake reaches.
+    /// The ringer sees the message of a member that no wake reaches. It says so in its log and nowhere else.
     fn ringer(&self) -> Result<(), Refusal> {
         let mut ringer = self.starts(&RINGER)?;
         self.asked(Who::Second)?;
@@ -646,11 +652,12 @@ impl Place<'_> {
     /// The manager's message to `who`: its id.
     fn asked(&self, who: Who) -> Result<String, Refusal> {
         let send = ["msg", "send", who.name(), "--body-file", "-"];
-        let told = self.passes(Who::Manager, &send, "Answer this.\n")?;
-        let id = told.lines().find_map(|line| line.strip_prefix("sent "));
-        id.and_then(|rest| rest.split_whitespace().next())
-            .map(str::to_owned)
-            .ok_or_else(|| Refusal::new(format!("a send names no message: {told}")))
+        let home = Home::at(&self.folder);
+        let id = StoreId::of(&self.store()).map_err(Refusal::of)?;
+        let log = Messages::of(&home.state_dir(&id))?;
+        self.passes(Who::Manager, &send, "Answer this.\n")?;
+        log.last_of(&Who::Manager.session())
+            .map(|id| id.to_string())
     }
 
     fn reads(&self, who: Who, message: &str) -> Result<(), Refusal> {

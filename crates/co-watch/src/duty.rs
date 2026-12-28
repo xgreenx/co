@@ -54,7 +54,12 @@ use co_messages::{
     envelope::MessageId,
     messages::{
         mailroom::MailroomError,
-        record::Wake,
+        record::{
+            Matter,
+            Sent,
+            Teller,
+            Wake,
+        },
     },
     msg::notices::{
         NoticeError,
@@ -125,6 +130,8 @@ pub struct Tell {
     pub owed: bool,
     /// When it reaches its recipients, as the duty that names it decides.
     pub wake: Wake,
+    /// The one thing that it is of.
+    pub of: Option<Matter>,
 }
 
 impl Tell {
@@ -140,6 +147,7 @@ impl Tell {
             notice: true,
             owed: false,
             wake,
+            of: None,
         }
     }
 
@@ -156,6 +164,7 @@ impl Tell {
             notice: false,
             owed: false,
             wake,
+            of: None,
         }
     }
 
@@ -171,17 +180,31 @@ impl Tell {
         }
     }
 
-    /// Logs it by `sends`, to `address` with `text`.
-    fn log(
+    /// This message, of the one thing `of`.
+    pub fn of(self, of: Matter) -> Tell {
+        Tell {
+            of: Some(of),
+            ..self
+        }
+    }
+
+    /// Logs it by `sends` as `D` tells it, to `address` with `text`.
+    fn log<D: Duty>(
         &self,
         sends: &WatcherSends,
         address: &str,
         text: &str,
     ) -> Result<MessageId, NoticeError> {
-        match self.owed {
-            true => sends.ask(address, text, self.wake),
-            false => sends.send(address, text, self.notice, self.wake),
-        }
+        let teller = Teller {
+            duty: D::NAME.to_owned(),
+            of: self.of.clone(),
+        };
+        sends.tell(address, text, self.wake, |sent| Sent {
+            notice: self.notice,
+            asks_back: self.owed,
+            teller: Some(teller.clone()),
+            ..sent
+        })
     }
 }
 
@@ -547,7 +570,7 @@ impl Duties {
 
     /// Sends `tell`, to a team lead where its address can't be reached.
     fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
-        let Err(error) = tell.log(&self.sends, &tell.address, &tell.text) else {
+        let Err(error) = tell.log::<D>(&self.sends, &tell.address, &tell.text) else {
             return Ok(());
         };
         if tell.address == TEAM_LEAD {
@@ -558,7 +581,7 @@ impl Duties {
             "**{} can't be reached: {error}.** For them:\n\n{}",
             tell.address, tell.text
         );
-        tell.log(&self.sends, TEAM_LEAD, &text).map(drop)
+        tell.log::<D>(&self.sends, TEAM_LEAD, &text).map(drop)
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
@@ -584,7 +607,7 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            sent.push(tell.log(&self.sends, &tell.address, &tell.text)?);
+            sent.push(tell.log::<D>(&self.sends, &tell.address, &tell.text)?);
             posted.push(out);
             record
                 .posted(&posted, &earlier)
