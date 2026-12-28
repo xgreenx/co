@@ -94,6 +94,7 @@ use co_watch::{
     prs::Hears as _,
     turns::{
         Head,
+        MergeTurnServed,
         OrderlyEnd,
         TurnServed,
     },
@@ -1885,6 +1886,26 @@ fn what_a_merge_alone_waits_for_is_built_before_all_others() {
     let open = [&pushed, &later, &merges].map(ready);
     let open: Vec<_> = [again, refused].into_iter().chain(open).collect();
     assert_eq!(queue.pass(&open), [1, 2, 4, 3, 5]);
+}
+
+/// Breaks: answer who merges by hand as the author, and a later author's refusal goes first; or tell no wait.
+#[test]
+fn a_merge_by_hand_that_was_refused_has_its_head_built_first() {
+    let mut queue = Queue::new();
+    let ready = |draft: UnderReview| UnderReview {
+        draft: false,
+        ..draft
+    };
+    let merges = ready(queue.draft("p/q", 1, Some(1)));
+    let refused = queue.draft("a/b", 2, Some(2));
+    let later = ready(queue.draft("a/b", 3, Some(3)));
+    let open = [later, refused.clone(), merges.clone()];
+    let served = Arc::new(queue.served(&open));
+    served.serve(Head::of(&refused)).expect("an answer");
+    let wait = MergeTurnServed(served).serve(Head::of(&merges));
+    let wait = wait.expect("an answer").expect("it waits");
+    assert_eq!(wait.to_string(), "its build is next");
+    assert_eq!(queue.pass(&open), [1, 2, 3]);
 }
 
 /// Breaks: build the change in its usual turn, behind each request that was pushed since; or keep the ask of a change that

@@ -3,6 +3,7 @@
 
 use co_fixtures::github::APP_LOGIN;
 use std::{
+    fs,
     sync::{
         Arc,
         Mutex,
@@ -13,6 +14,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Decision,
     MANAGER,
     MergesWithoutOwner,
@@ -93,11 +95,16 @@ use co_watch::{
         OfferNews,
         Offers,
     },
+    openchanges::Here,
     prs::Hears as _,
+    turns::TurnServed,
 };
 use jiff::Timestamp;
 
-use crate::moves::room;
+use crate::{
+    moves::room,
+    selfmerge::Unknown,
+};
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 const LATER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -195,6 +202,13 @@ impl Desk {
             settings: settings(StaffLimits::default()),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
+        let turns = Arc::new(TurnServed {
+            state: tasks.suite().root().to_owned(),
+            build: Build::at(tasks.suite().root().join("build")),
+            reviewed: Arc::new(Unknown),
+            here: Here { places: Vec::new() },
+            writes: Mutex::default(),
+        });
         let news = OfferNews::of(Arc::clone(&room));
         let desk = Desk {
             tasks,
@@ -203,7 +217,7 @@ impl Desk {
                 sending,
                 Arc::new(github),
                 judge.clone(),
-                news.clone(),
+                (news.clone(), turns),
             ),
             room,
             judge,
@@ -453,7 +467,7 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
         desk.duty.sending.clone(),
         Arc::clone(&desk.duty.github),
         desk.judge.clone(),
-        desk.news.clone(),
+        (desk.news.clone(), Arc::clone(&desk.duty.turns)),
     );
     assert_eq!(desk.passes(1), (0, vec![]));
 
@@ -601,6 +615,23 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
     pressed.fails(7);
     let listed = pressed.passes(1).1;
     assert_eq!(listed.iter().map(|item| item.n).collect::<Vec<_>>(), [8]);
+}
+
+/// Breaks: leave the build of what the lints alone keep in its usual turn; ask for that of a line that waits for more; or
+/// look at it again only after hours, though no event tells of the build.
+#[test]
+fn a_line_that_the_lints_alone_keep_has_its_head_built_first() {
+    let mut desk = Desk::open(Whose::NotYet);
+    let asks = desk.tasks.suite().root().join("index-asks.json");
+    desk.passes(0);
+    assert!(!asks.exists());
+    desk.says(Ok(Whose::Unread));
+    desk.hears();
+    desk.passes(1);
+    let asked = fs::read_to_string(asks).expect("the asks");
+    assert!(asked.contains(URL) && asked.contains(HEAD), "{asked}");
+    assert_eq!(desk.passes(9).0, 0);
+    assert_eq!(desk.passes(1).0, 1);
 }
 
 /// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that

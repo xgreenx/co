@@ -140,7 +140,7 @@ struct Rules {
 }
 
 /// Which requests are open is not known yet.
-struct Unknown;
+pub(crate) struct Unknown;
 
 impl Reviewed for Unknown {
     fn repositories(&self) -> BTreeSet<Repo> {
