@@ -438,7 +438,9 @@ fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
                 parts: Vec::new(),
                 met: Vec::new(),
             };
-            desk.page.log("T-0004", second, "local_dev", ended.into());
+            // What the reader writes itself hides the chat already.
+            desk.page
+                .log("T-0004", second, "local_manager", ended.into());
         }
         desk.runs("local_dev");
         let own = TakenSeat {
@@ -456,6 +458,49 @@ fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
     assert_eq!(answer(None), Review::NotShown, "nothing tells its end");
     assert_eq!(answer(Some(TAKEN + 1)), Review::NotShown);
     assert!(matches!(answer(Some(TAKEN - 1)), Review::Chat(_)));
+}
+
+/// Breaks: take a merge for the end of a row that the plan has open; or count one that the plan has closed.
+#[test]
+fn a_hidden_row_whose_request_merged_counts_while_it_is_open() {
+    let url = "https://github.com/acme/shop/pull/12";
+    for (state, shown) in [("in work", false), ("done", true)] {
+        let mut desk = Desk::open();
+        desk.page.log("T-0004", 2, "local_dev", taken("Prices"));
+        let line = |second: u32, kind: &str, by: &str, rest: &str| {
+            let at = at(second);
+            let line = format!(
+                r#"{{"v":1,"at":"{at}","kind":"{kind}","session":"{by}","url":"{url}",{rest}}}"#
+            );
+            desk.page.line("T-0004", &line);
+        };
+        line(3, "pr", "local_dev", r#""author":"""#);
+        line(4, "pr-row", "local_dev", r#""row":"Prices","beside":[]"#);
+        line(
+            TAKEN - 60,
+            "settled",
+            "local_manager",
+            r#""state":"MERGED""#,
+        );
+        let plan = format!(
+            "| subtask | owner | state |\n|---|---|---|\n| Prices of all | dev-1 | {state} |\n"
+        );
+        let folder = desk.page.home.path().join("tasks/T-0004");
+        fs::write(folder.join("plan.md"), plan).expect("a plan");
+        desk.runs("local_dev");
+        let own = TakenSeat {
+            to: "local_dev".into(),
+            name: Some("dev-1".into()),
+            ..seat()
+        };
+        desk.seats(vec![Some(vec![own])]);
+        let ask = Ask {
+            reader: "dev-1".parse().expect("a name"),
+            ..ask()
+        };
+        let answer = desk.reviews.serve(ask).expect("an answer");
+        assert_eq!(matches!(answer, Review::Chat(_)), shown, "{state}");
+    }
 }
 
 /// Break: judge the first line shown by the line before it alone, which may have no text.

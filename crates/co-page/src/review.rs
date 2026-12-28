@@ -2,7 +2,10 @@
 //! what they do. Each answer is the whole chat, judged anew, and nothing of it is stored or logged.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::PathBuf,
     sync::Arc,
 };
@@ -362,6 +365,15 @@ impl Reviews {
     }
 }
 
+/// Whether a reader had a row with the seat.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Had {
+    /// It did: nothing tells its end, or one that came later.
+    Since,
+    /// Its requests merged before the seat, so it did only where the plan has the row open.
+    WhileOpen,
+}
+
 /// What tells whether a reader had work that the page never shows.
 struct Beside<'b> {
     reader: &'b Reader,
@@ -454,8 +466,9 @@ impl Beside<'_> {
     fn had_hidden_row(&self, since: Timestamp) -> Result<bool, Refusal> {
         let had = self.tasks.iter().filter_map(|task| {
             let rows = task.row_holders.keys().map(String::as_str);
-            let rows: BTreeSet<&str> =
-                rows.filter(|row| self.had_row(task, row, since)).collect();
+            let rows: BTreeMap<&str, Had> = rows
+                .filter_map(|row| Some((row, self.had_row(task, row, since)?)))
+                .collect();
             (!rows.is_empty()).then_some((task, rows))
         });
         let mut had = had.peekable();
@@ -463,10 +476,14 @@ impl Beside<'_> {
             return Ok(false);
         }
         let snapshot = self.staff.store().snapshot()?;
-        for (task, rows) in had {
+        for (task, mut rows) in had {
             let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
-            let mut lines = plan.every().iter().filter(|row| rows.contains(row.id()));
-            if rows.iter().any(|row| self.names(task, row))
+            rows.retain(|row, had| *had == Had::Since || plan.open_row(row).is_some());
+            let mut lines = plan
+                .every()
+                .iter()
+                .filter(|row| rows.contains_key(row.id()));
+            if rows.keys().any(|row| self.names(task, row))
                 || lines.any(|row| self.names(task, &row.line))
             {
                 return Ok(true);
@@ -475,10 +492,10 @@ impl Beside<'_> {
         Ok(false)
     }
 
-    /// Whether the member had the row of id `row` at any time since `since`: no word of its end, or one since then.
-    fn had_row(&self, task: &Task, row: &str, since: Timestamp) -> bool {
+    /// How the log tells that the member had the row of id `row` since `since`; none where it says that it did not.
+    fn had_row(&self, task: &Task, row: &str, since: Timestamp) -> Option<Had> {
         if !task.took(row, self.member, Some(self.name)) {
-            return false;
+            return None;
         }
         let ends = task.events_of(row).map(|(_, event)| event);
         let mut has = false;
@@ -486,15 +503,21 @@ impl Beside<'_> {
             let takes = matches!(&event.body, Body::Taken(taken)
                 if taken.member == self.member || taken.name == self.name);
             if has && !takes && Timestamp::from(event.at) >= since {
-                return true;
+                return Some(Had::Since);
             }
             has = takes;
         }
-        let merged = || {
-            let merged = task.merged_rows(None);
-            merged.get(row)?.iter().map(|(_, at)| *at).max()
-        };
-        has && merged().is_none_or(|at| Timestamp::from(at) >= since)
+        if !has {
+            return None;
+        }
+        let merged = task.merged_rows(None);
+        let last = merged
+            .get(row)
+            .and_then(|merged| merged.iter().map(|(_, at)| *at).max());
+        Some(match last {
+            Some(at) if Timestamp::from(at) < since => Had::WhileOpen,
+            _ => Had::Since,
+        })
     }
 }
 
