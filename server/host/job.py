@@ -201,6 +201,11 @@ class Kept:
             state = replace(self.state, taken=time.time_ns())
             print(self.call({"take": self.key, "state": asdict(state)}, disk.fileno())[0]["did"], file=sys.stderr)
 
+    def drop(self):
+        """Ends the folder: one that breaks its machine would break that of each later job too."""
+        with suppress(OSError, ValueError):
+            self.call({"drop": self.key})
+
 
 def files(source):
     size = 0
@@ -266,6 +271,8 @@ def main() -> int:
             finally:
                 print(f"{used()}, {image.stem}, {json.dumps(command[0][:20])}", file=sys.stderr)
             if code is BROKE:
+                if hung and not hangup.poll(0):
+                    branch.drop()
                 return 1
             write(f"\nended {word} {code} {time.monotonic() - began:.0f}\n".encode())
             if hung and code != TIMED_OUT:

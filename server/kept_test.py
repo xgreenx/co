@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "host"))
 import folders  # noqa: E402
+import door  # noqa: E402
 import job  # noqa: E402
 import kept  # noqa: E402
 
@@ -62,10 +63,14 @@ class Listed(unittest.TestCase):
         self.assertEqual(kept.changed(b""), {})
 
     def test_what_is_not_git_s_whole_list_is_not_guessed(self):
-        """Breaks: take a short hash, which two contents may share; or a list that broke off."""
+        """Breaks: take a short hash, which two contents may share, or none for a file that is there; or a list that broke off."""
         self.write("same.rs", "other\n")
         whole = self.listed("--no-abbrev")
-        for listed in (self.listed("--abbrev=7"), whole[:-1], whole[:whole.index(b"\0") + 1], b"\xff\0a\0"):
+        # git says no hash of a file that it was not told of.
+        self.git("reset", "-q")
+        edit = self.git("diff", "--raw", "-z", "--no-abbrev")
+        self.assertIn(b"0" * 40, edit)
+        for listed in (edit, self.listed("--abbrev=7"), whole[:-1], whole[:whole.index(b"\0") + 1], b"\xff\0a\0"):
             with self.assertRaises(kept.Unread):
                 kept.changed(listed)
 
@@ -300,13 +305,29 @@ class Jobs(unittest.TestCase):
     def test_a_command_cut_off_leaves_the_folder_before(self):
         """Break: hand in whatever the machine wrote."""
         self.job("first", {})
-        for self.code in (job.TIMED_OUT, job.BROKE):
-            self.job("cut", {})
+        self.code = job.TIMED_OUT
+        self.job("cut", {})
         self.code = 1
         self.job("failed", {})
         self.assertEqual(self.got["held"], b"first")
         self.job("last", {})
         self.assertEqual(self.got["held"], b"failed")
+
+    def test_a_folder_goes_whose_machine_broke_off(self):
+        """Break: keep it: each later job of the branch would break off too."""
+        self.job("first", {})
+        self.code = job.BROKE
+        self.job("broken", {})
+        self.assertEqual(self.got["held"], b"first")
+        self.code = 0
+        self.assertIn(b" built none\n", self.job("next", {}))
+        self.assertEqual(self.got["held"], b"")
+
+    def test_the_door_reads_the_end_of_a_job_with_a_folder(self):
+        """Break: take `base` with one commit alone for the line before the start."""
+        for self.code in (0, 3):
+            heard = self.job("first", {})
+            self.assertEqual(door.code(heard[:200], heard[-100:]), self.code, heard)
 
     def test_a_job_without_a_list_builds_from_main_alone(self):
         """Break: hang a folder whose files nobody told."""

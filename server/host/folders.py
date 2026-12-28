@@ -96,6 +96,16 @@ class Folders:
             self.make_room()
         return f"kept, {takes / 1e9:.1f} GB"
 
+    def drop(self, key: str) -> str:
+        with self.turn:
+            said = self.said(key)
+            if not said.exists():
+                return "none"
+            disk = self.disk(said)
+            said.unlink()
+            disk.unlink()
+        return "gone"
+
     def make_room(self):
         """What nobody used for two days goes, and what was used longest ago where the room is full."""
         together, now = 0, time.time()
@@ -144,11 +154,11 @@ def say(call: socket.socket, what: dict, disk: int | None = None):
 
 
 def answer(folders: Folders, call: socket.socket):
-    """One call: `{"of": key}` asks for a folder, `{"take": key, ...}` with an open file hands one in."""
+    """One call: `{"of": key}` asks for a folder, `{"take": key, ...}` with an open file hands one in, `{"drop": key}` ends one."""
     held = None
     try:
         asked, held = hear(call)
-        name = asked.get("of") or asked.get("take")
+        name = asked.get("of") or asked.get("take") or asked.get("drop")
         if not isinstance(name, str) or not KEY.fullmatch(name):
             raise ValueError("no folder's name")
         if "of" in asked:
@@ -158,6 +168,8 @@ def answer(folders: Folders, call: socket.socket):
             finally:
                 if disk is not None:
                     os.close(disk)
+        elif "drop" in asked:
+            say(call, {"did": folders.drop(name)})
         elif held is None:
             raise ValueError("no disk came")
         else:

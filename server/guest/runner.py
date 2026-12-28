@@ -103,6 +103,8 @@ def hang(disk: int, at: int, folder: dict):
                 if os.lstat(path).st_mtime_ns > folder["taken"]:
                     os.utime(path, ns=(folder["taken"],) * 2, follow_symlinks=False)
     target = CHECKOUT / "target"
+    if target.is_symlink():
+        raise RuntimeError("the job's files make a link of the build folder")
     for part in (KEPT / "up", KEPT / "work", target):
         part.mkdir(exist_ok=True)
         os.chown(part, DEV.pw_uid, DEV.pw_gid)

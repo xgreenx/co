@@ -24,6 +24,9 @@ def changed(listed: bytes) -> dict[str, str]:
     lines = [CHANGED.fullmatch(line) for line in words[::2]]
     if last or len(words) % 2 or not all(lines):
         raise Unread("the list of changed files is not git's")
+    # Of a file that no commit holds yet git says no hash: any two of its contents would pass for one.
+    if any((line[1] == "0" * 6) != (line[2] == "0" * 40) for line in lines):
+        raise Unread("the list names a file without its content")
     return {path: f"{line[1]} {line[2]}" for line, path in zip(lines, words[1::2])}
 
 
