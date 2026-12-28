@@ -3,11 +3,16 @@
 //! learns nothing of it here.
 
 use std::{
+    ffi::OsString,
     fs::{
         self,
         File,
     },
-    io,
+    io::{
+        self,
+        ErrorKind,
+        Read as _,
+    },
     path::{
         Path,
         PathBuf,
@@ -42,7 +47,7 @@ use co_core::{
 };
 use co_sys::{
     OwnFolder as _,
-    PlainFile as _,
+    PlainFolder,
 };
 use jiff::Timestamp;
 use serde::{
@@ -138,15 +143,24 @@ impl Pointed {
         base.into_iter().chain([&self.head])
     }
 
-    /// The folder of the repository's, below `members`.
-    fn folder(&self, members: &Path) -> PathBuf {
-        members.join(POINTED).join(self.repo.to_string())
+    /// The folder of the repository's, below that of the members.
+    fn folder(&self) -> PathBuf {
+        Path::new(POINTED).join(self.repo.to_string())
     }
 
-    /// What is handed over of it.
+    /// The name in it of what is handed over.
+    fn name(&self) -> OsString {
+        format!("{}-{}.{PACK}", self.base, self.head).into()
+    }
+
+    /// The path of that, below `members`, for a person to read.
     fn file(&self, members: &Path) -> PathBuf {
-        let name = format!("{}-{}", self.base, self.head);
-        self.folder(members).join(name).with_extension(PACK)
+        members.join(self.folder()).join(self.name())
+    }
+
+    /// That folder as the daemon opens it: a member writes above it too, so no part of its path may be a link.
+    fn opened(&self, members: &Path) -> io::Result<PlainFolder> {
+        PlainFolder::below(members, &self.folder())
     }
 
     /// The change of `repo` whose file is called `name`.
@@ -162,7 +176,10 @@ impl Pointed {
 
     /// Whether it was handed over and waits for its build.
     fn waits(&self, members: &Path) -> bool {
-        self.file(members).exists()
+        let written = self
+            .opened(members)
+            .and_then(|folder| folder.written(&self.name()));
+        matches!(written, Ok(Some(_)))
     }
 
     /// Hands it over from `clone`, below `members`: the files of its two commits, and nothing of the commits before them.
@@ -172,7 +189,7 @@ impl Pointed {
         members: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<(), PointedError> {
-        let folder = self.folder(members);
+        let folder = members.join(self.folder());
         folder.make_own().map_err(failed(&folder))?;
         let laid = tempfile::Builder::new().prefix(LAID).tempdir_in(&folder);
         let laid = laid.map_err(failed(&folder))?;
@@ -193,69 +210,70 @@ impl Pointed {
         fs::rename(&made, &file).map_err(failed(&file))
     }
 
-    /// Each that was handed over below `members`, by its repository's name and its own. The folder of a command that ended
-    /// as it packed goes, once no packing at `now` can be as old.
-    pub(crate) fn all(
-        members: &Path,
-        now: Timestamp,
-    ) -> Result<Vec<Pointed>, PointedError> {
-        let folder = members.join(POINTED);
+    /// Each that was handed over below `members`, by its repository's name and its own. A folder that does not read keeps none
+    /// of the others back. The folder of a command that ended as it packed goes, once no packing at `now` can be as old.
+    pub(crate) fn all(members: &Path, now: Timestamp) -> Vec<Pointed> {
+        let folder = Path::new(POINTED);
         let mut all = Vec::new();
-        for owner in Pointed::names(&folder)? {
-            for name in Pointed::names(&folder.join(&owner))? {
+        for owner in Pointed::names(members, folder) {
+            for name in Pointed::names(members, &folder.join(&owner)) {
                 let Ok(repo) = format!("{owner}/{name}").parse::<Repo>() else {
                     continue;
                 };
                 let folder = folder.join(&owner).join(&name);
-                for file in Pointed::names(&folder)? {
+                for file in Pointed::names(members, &folder) {
                     if !file.starts_with(LAID) {
                         all.extend(Pointed::of_file(&repo, &file));
                     } else if let Err(error) =
-                        Pointed::let_laid_go(&folder.join(file), now)
+                        Pointed::let_laid_go(members, (&folder, &file), now)
                     {
-                        tracing::warn!(%error, "what a command left as it packed stays until the next look");
+                        tracing::warn!(%repo, %file, %error, "what a command left as it packed stays until the next look");
                     }
                 }
             }
         }
-        Ok(all)
+        all
     }
 
-    /// Takes away `laid`, the folder that a command packs in, where that command ended before.
-    fn let_laid_go(laid: &Path, now: Timestamp) -> Result<(), PointedError> {
+    /// Takes away `laid` in the folder `below`, where a command packed that ended before.
+    fn let_laid_go(
+        members: &Path,
+        (below, laid): (&Path, &str),
+        now: Timestamp,
+    ) -> io::Result<()> {
         // The command may end meanwhile, and its folder with it.
-        let Some(about) = fs::symlink_metadata(laid)
-            .if_there()
-            .map_err(failed(laid))?
-        else {
+        let path = members.join(below).join(laid);
+        let Some(about) = fs::symlink_metadata(path).if_there()? else {
             return Ok(());
         };
-        let written = about.modified().map_err(failed(laid))?;
         // It lists, then it packs, and each may take as long.
-        if SystemTime::from(now) < written + 2 * PACKS {
+        if SystemTime::from(now) < about.modified()? + 2 * PACKS {
             return Ok(());
         }
-        fs::remove_dir_all(laid)
-            .if_there()
+        let folder = PlainFolder::below(members, &below.join(laid))?;
+        for file in folder.names()? {
+            folder.remove(&file)?;
+        }
+        PlainFolder::below(members, below)?
+            .remove_empty(laid.as_ref())
             .map(drop)
-            .map_err(failed(laid))
     }
 
-    /// The names in `folder` in the alphabet's order; none where it is no folder.
-    fn names(folder: &Path) -> Result<Vec<String>, PointedError> {
-        if !folder.is_dir() {
-            return Ok(Vec::new());
-        }
-        let read = fs::read_dir(folder).map_err(failed(folder))?;
-        let names = read.map(|entry| Ok(entry?.file_name().into_string().ok()));
-        let names: io::Result<Vec<Option<String>>> = names.collect();
-        let mut names: Vec<String> = names
-            .map_err(failed(folder))?
-            .into_iter()
-            .flatten()
-            .collect();
+    /// The names in the folder `below` the one of the `members`, in the alphabet's order; none where it is no folder.
+    fn names(members: &Path, below: &Path) -> Vec<String> {
+        let names = PlainFolder::below(members, below).and_then(|folder| folder.names());
+        let names = names.unwrap_or_else(|error| {
+            let is_none = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+            if !is_none.contains(&error.kind()) {
+                let folder = below.display();
+                tracing::warn!(%folder, %error, "what commands handed over there is not read");
+            }
+            Vec::new()
+        });
+        let names = names.into_iter().filter_map(|name| name.into_string().ok());
+        let mut names: Vec<String> = names.collect();
         names.sort();
-        Ok(names)
+        names
     }
 
     /// Makes a repository below `state`, the daemon's folder, of what was handed over of it below `members`. Git checks each
@@ -282,14 +300,22 @@ impl Pointed {
         };
         git(&["init", "--quiet", "--bare", "--template="])?;
         let handed = self.file(members);
-        let from = handed.open_plain().map_err(failed(&handed))?;
-        let mut from = from.ok_or_else(|| PointedError::NoFile(handed.clone()))?;
+        let from = self
+            .opened(members)
+            .and_then(|folder| folder.open_plain(&self.name()));
+        let from = from.map_err(failed(&handed))?;
+        let from = from.ok_or_else(|| PointedError::NoFile(handed.clone()))?;
         if from.metadata().map_err(failed(&handed))?.len() > MOST {
             return Err(PointedError::TooMuch);
         }
         let pack = git_dir.join("objects/pack/pack-pointed.pack");
         let mut to = File::create(&pack).map_err(failed(&pack))?;
-        io::copy(&mut from, &mut to).map_err(failed(&pack))?;
+        // Whoever wrote it may write on.
+        let copied_bytes =
+            io::copy(&mut from.take(MOST + 1), &mut to).map_err(failed(&pack))?;
+        if copied_bytes > MOST {
+            return Err(PointedError::TooMuch);
+        }
         git(&["index-pack", &pack.to_string_lossy()])?;
         // The commits before them are not there.
         let shallow = git_dir.join("shallow");
@@ -303,11 +329,12 @@ impl Pointed {
 
     /// Takes away what was handed over of it below `members`: its build ended.
     pub(crate) fn let_go(&self, members: &Path) -> Result<(), PointedError> {
-        let file = self.file(members);
-        fs::remove_file(&file)
-            .if_there()
+        let gone = self
+            .opened(members)
+            .and_then(|folder| folder.remove(&self.name()));
+        gone.if_there()
             .map(drop)
-            .map_err(failed(&file))
+            .map_err(failed(&self.file(members)))
     }
 }
 

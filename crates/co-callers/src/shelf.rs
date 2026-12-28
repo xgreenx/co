@@ -724,10 +724,13 @@ impl Shelf {
         };
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(after) = shelf.read(change.head)? else {
-            let why = self.why_none(&asked, runner)?.map_or_else(
-                || "its last commit is not built yet".to_owned(),
-                |why| why.to_string(),
-            );
+            let why = match change.why_none {
+                Some(why) => why.to_owned(),
+                None => self.why_none(&asked, runner)?.map_or_else(
+                    || "its last commit is not built yet".to_owned(),
+                    |why| why.to_string(),
+                ),
+            };
             return Ok(change.found(Read::Not(&why), runner)?);
         };
         let bases = shelf.bases();

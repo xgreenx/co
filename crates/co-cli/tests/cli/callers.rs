@@ -439,7 +439,7 @@ fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     Ok(())
 }
 
-/// Breaks: count an index of the last commit for the answer from every commit; hand over again what was built; wait for a
+/// Breaks: count an index of the last commit for the answer from every commit; hand over again what was built, or what a request's build tried; wait for a
 /// build that goes on no more, or take one that goes on for that of a head of ours, or say no word of a daemon's that has not begun; or keep to itself why a build gave none.
 #[test]
 fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
@@ -520,13 +520,21 @@ fn a_change_is_built_from_each_commit_that_it_is_asked_from() -> Outcome {
     let gap = world.co(&["lints"])?;
     assert!(gap.stdout.contains("began: error: no `Rail`"), "{gap}");
     let three = grown("three")?;
-    shelf.keep_none(&three.parse()?, None, never)?;
+    shelf.keep_none(&three.parse()?, None, never.clone())?;
     let gap = world.co(&["lints"])?;
     assert!(
         gap.stdout.contains("did not look: error: no `Rail`"),
         "{gap}"
     );
-    grown("four")?;
+    // The head of a request, whose start the daemon tried already.
+    let four = grown("four")?;
+    let own = Shelf::of(&world.state()?, &"acme/station".parse()?);
+    own.keep_none(&world.base.parse()?, None, never)?;
+    world.indexed(&four, "")?;
+    let gap = world.co(&["lints"])?;
+    assert!(gap.stdout.contains("began: error: no `Rail`"), "{gap}");
+    assert_eq!(builds.load(Ordering::Relaxed), 2);
+    grown("five")?;
     long.store(true, Ordering::Relaxed);
     let gap = world.co(&["lints"])?;
     let said = "the daemon builds the change now";
@@ -1028,7 +1036,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::write(clone.join("src/args.rs"), args("trial"))?;
     let head = clone.commit_all("another name");
     let told = world.co(&["uses"])?;
-    let unread = "Not read: \"src/args.rs\", the Rust code that the change touches: its last commit is not built yet.\n";
+    let unread = "Not read: \"src/args.rs\", the Rust code that the change touches: it is not built: the daemon builds it, \
+                  and none runs. `co daemon` starts one.\n";
     assert!(told.stdout.starts_with(unread), "{told}");
     assert!(!told.stdout.contains("No script"), "{told}");
 

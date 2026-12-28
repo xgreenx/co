@@ -819,7 +819,7 @@ impl<G: GitHub> CallersIndex<G> {
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let mut kept = Ok(());
-        for pointed in Pointed::all(&self.members, now)? {
+        for pointed in Pointed::all(&self.members, now) {
             let built = self.build_one_pointed(&pointed, now).or_else(|error| {
                 let (repo, head) = (&pointed.repo, &pointed.head);
                 tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");

@@ -691,7 +691,7 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
 }
 
 /// Breaks: say that a change brings nothing since it touched no code from another commit; wait for a build of it that never
-/// comes; or read it again where it is compared with the same one.
+/// comes; read it again where it is compared with the same one; or take the word on it for git's.
 #[test]
 fn a_head_that_touched_no_code_did_so_from_one_commit() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
@@ -719,6 +719,10 @@ fn a_head_that_touched_no_code_did_so_from_one_commit() {
     let bases = [Some(&post.base), Some(&older), None];
     assert_eq!(bases.map(is_due), [false, true, true]);
     assert!(!shelf.change_waits(&head).expect("a look"));
+    // Git finds code in it now.
+    let asked = post.asked(&post.base, &head);
+    let why = shelf.why_none(&asked, &System::default());
+    assert_eq!(why.expect("a look"), None);
 }
 
 /// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command

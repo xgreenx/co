@@ -4,8 +4,12 @@ use std::{
     fs::{
         self,
         File,
+        Permissions,
     },
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::PathBuf,
     slice,
     sync::{
@@ -215,6 +219,42 @@ fn a_file_that_is_no_pack_of_its_commits_is_refused_alone() {
     assert!(clone.passes());
     assert!(!clone.pack(&garbage).exists());
     assert_eq!(clone.holds(&alone.head), [true, false]);
+}
+
+/// Breaks: let one folder that does not read keep the others back; follow a link in place of a folder to what stands outside
+/// of the members' own; or take away there what is called as a change.
+#[test]
+fn a_folder_that_does_not_read_or_leads_elsewhere_is_passed_over_alone() {
+    let clone = Clone::new();
+    clone.hands_over(&clone.pointed);
+    let pointed = clone.members().join("pointed");
+    let outside = clone.desk.state.path().join("outside");
+    fs::create_dir(&outside).expect("a folder");
+    let name = clone.pack(&clone.pointed);
+    let name = name.file_name().expect("its name");
+    let [pack, laid] = [outside.join(name), outside.join("laid-Xy12")];
+    fs::copy(clone.pack(&clone.pointed), &pack).expect("a copy");
+    fs::create_dir(&laid).expect("a folder");
+    fs::write(laid.join("half"), "half").expect("written");
+    let old = File::open(&laid).expect("the folder");
+    old.set_modified(Desk::at(0).into()).expect("its time");
+    fs::create_dir(pointed.join("aa")).expect("a folder");
+    symlink(&outside, pointed.join("aa/linked")).expect("a link");
+    let closed = pointed.join("aa/closed");
+    fs::create_dir(&closed).expect("a folder");
+    fs::set_permissions(&closed, Permissions::from_mode(0o000)).expect("closed");
+
+    let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+    let passed = duty.pass(&mut KeepsNothing, Desk::at(60));
+    fs::set_permissions(&closed, Permissions::from_mode(0o700)).expect("open again");
+    passed.expect("a pass");
+    assert_eq!(clone.holds(&clone.pointed.head), [true, false]);
+    let asked = clone.desk.compiler.asked();
+    assert!(
+        asked.iter().all(|(repo, _)| repo == "far/away"),
+        "{asked:?}"
+    );
+    assert!(pack.exists() && laid.join("half").exists());
 }
 
 /// Breaks: leave what a killed command packed; take away what one still packs; or take away what no command laid there.

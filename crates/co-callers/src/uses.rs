@@ -90,6 +90,8 @@ pub struct Uses<'u> {
     pub beside: &'u [Beside],
     /// The files that tell what was, such as a list of changes: a name stands there rightly.
     pub past: &'u Globs,
+    /// Why its last commit has no index, by whoever looked already; the shelf looks where nobody did.
+    pub why_none: Option<&'u str>,
 }
 
 /// The Rust code before a change and after it.
