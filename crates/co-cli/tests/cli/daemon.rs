@@ -74,7 +74,6 @@ use co_cli::{
 };
 use co_core::{
     At,
-    Body,
     Build,
     CLAUDE_CHILD,
     CompanySession,
