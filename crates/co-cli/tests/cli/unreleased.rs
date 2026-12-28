@@ -53,7 +53,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     };
     let off = told()?;
     assert!(
-        off.starts_with("Switched off: 17\n- questions about calls: "),
+        off.starts_with("Switched off: 27\n- questions about calls: "),
         "{off}"
     );
     assert!(off.contains("On trial: 0\n"), "{off}");
@@ -66,7 +66,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     let text = fs::read_to_string(&shell)?;
     fs::write(&shell, text.replace("closed = false", "closed = true"))?;
     let off = told()?;
-    assert!(off.starts_with("Switched off: 16\n"), "{off}");
+    assert!(off.starts_with("Switched off: 26\n"), "{off}");
     assert!(!off.contains("closed places"), "{off}");
 
     let second_look = checkout.join("build/second-look.toml");

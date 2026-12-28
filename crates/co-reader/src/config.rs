@@ -9,6 +9,8 @@ use co_core::{
     Build,
     ConfigError,
     Home,
+    Positions,
+    Switches,
 };
 use jiff::civil::Date;
 use regex::Regex;
@@ -29,6 +31,18 @@ pub struct ReaderToml {
     repositories: BTreeMap<String, PathBuf>,
     /// The reading of each day; none without it.
     day: Option<DayToml>,
+}
+
+impl Switches for ReaderToml {
+    fn switches(&self) -> Positions {
+        let ReaderToml {
+            day,
+            model: _,
+            dollars: _,
+            repositories: _,
+        } = self;
+        vec![("day".to_owned(), day.is_some().into())]
+    }
 }
 
 impl ReaderToml {

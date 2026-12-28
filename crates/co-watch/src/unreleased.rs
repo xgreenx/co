@@ -121,28 +121,41 @@ pub struct Switch {
     _off: IgnoredAny,
 }
 
-/// How each switch stands in the settings files that are there and read.
+/// How each switch of the settings stands, by its file.
 #[derive(Clone, Debug, Default)]
-pub struct Switched(BTreeMap<String, Positions>);
+pub struct Switched {
+    /// Of the files that are there and read.
+    here: BTreeMap<String, Positions>,
+    /// Of those that are not there, as the program takes them then.
+    without_file: BTreeMap<String, Positions>,
+}
 
 impl Switched {
     /// Adds the `switches` of the file called `file`.
     pub fn add(&mut self, file: &str, switches: Positions) {
-        self.0.insert(file.to_owned(), switches);
+        self.here.insert(file.to_owned(), switches);
     }
 
-    /// How `switch` stands: off too where its file is not here. None where the file has no such switch.
+    /// Adds how the `switches` of the file called `file`, which is not there, stand without it. Nobody is asked why one of
+    /// them is off.
+    pub fn add_without_file(&mut self, file: &str, switches: Positions) {
+        self.without_file.insert(file.to_owned(), switches);
+    }
+
+    /// How `switch` stands: off too where nothing is known of its file. None where the file has no such switch.
     fn stands(&self, switch: &Switch) -> Option<SwitchPosition> {
-        let Some(switches) = self.0.get(&switch.file) else {
+        let of_file = self.here.get(&switch.file);
+        let Some(switches) = of_file.or_else(|| self.without_file.get(&switch.file))
+        else {
             return Some(SwitchPosition::Off);
         };
         let own = switches.iter().find(|(key, _)| *key == switch.key);
         own.map(|(_, stands)| *stands)
     }
 
-    /// Each switch that is off, by its key and its file.
+    /// Each switch that is off in a file that is there, by its key and its file.
     fn off(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().flat_map(|(file, switches)| {
+        self.here.iter().flat_map(|(file, switches)| {
             let off = switches
                 .iter()
                 .filter(|(_, stands)| *stands == SwitchPosition::Off);

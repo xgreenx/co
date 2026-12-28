@@ -273,7 +273,7 @@ impl Switches for Routing {
 
 impl ForWhom {
     /// Whether it names anybody.
-    fn is_anybody(&self) -> bool {
+    pub fn is_anybody(&self) -> bool {
         match self {
             ForWhom::Members(names) => !names.is_empty(),
             ForWhom::Every(Every::All) => true,

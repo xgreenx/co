@@ -81,7 +81,10 @@ use co_review::{
     fresh_reviews::FreshReviews,
     outside::OutsideCalls,
     scope::Scopes,
-    sets::Questions,
+    sets::{
+        QuestionSets,
+        Questions,
+    },
     shape::ShapeToml,
 };
 use co_run::Lanes;
@@ -720,25 +723,39 @@ impl Setting {
         )
     }
 
-    /// The switches of the file in `build`, as the type tells them that it is read into; none for a file that is not there: a
-    /// company without it does not use what it sets.
+    /// Whether `build` holds its file.
+    fn is_there(self, build: &Build) -> io::Result<bool> {
+        build.path().join(self.file()).try_exists()
+    }
+
+    /// The switches of the file in `build`, as the type tells them that it is read into. None for a file that is not there,
+    /// without which all that it sets is off, but for one whose type starts with a switch on.
     fn switches(self, build: &Build) -> Result<Option<Positions>, Box<dyn Error>> {
-        if !build.path().join(self.file()).try_exists()? {
+        if self != Setting::SecondLook && !self.is_there(build)? {
             return Ok(None);
         }
         Ok(Some(match self {
             Setting::Approvals => Config::load(build)?.approvals.merge.switches(),
             Setting::Disk => DiskRules::of(build)?.switches(),
+            Setting::Fresh => {
+                return Ok(FreshReviews::of(build)?.map(|fresh| fresh.switches()));
+            }
+            Setting::Lanes => Lanes::of(build)?.switches(),
             Setting::Lints => LintRules::of(build)?.switches(),
             Setting::Memory => MemoryToml::of(build)?.switches(),
             Setting::Outside => {
                 return Ok(OutsideCalls::of(build)?.map(|outside| outside.switches()));
             }
             Setting::Page => PageFile::of(build)?.switches(),
+            Setting::Questions => {
+                return Ok(QuestionSets::written(build)?.map(|sets| sets.switches()));
+            }
+            Setting::Reader => ReaderToml::of(build)?.switches(),
             Setting::Routing => Config::load(build)?.routing.switches(),
             Setting::SecondLook => SecondLook::of(build)?.switches(),
             Setting::Shell => ShellToml::of(build)?.switches(),
             Setting::Slack => build.read::<SlackSettings>(self.file())?.switches(),
+            Setting::Triggers => Table::of(build)?.switches(),
             Setting::Version => Trials::of(build)?.switches(),
             // None of these has a switch. Nothing notices the first one that comes into a file here, so whoever adds it gives
             // the file's type its `Switches`.
@@ -753,16 +770,12 @@ impl Setting {
             | Setting::Consents
             | Setting::Deploys
             | Setting::Docker
-            | Setting::Fresh
             | Setting::Harness
             | Setting::Issues
-            | Setting::Lanes
             | Setting::Limits
             | Setting::Names
             | Setting::Notes
             | Setting::Projects
-            | Setting::Questions
-            | Setting::Reader
             | Setting::Recall
             | Setting::Research
             | Setting::Reviews
@@ -772,7 +785,6 @@ impl Setting {
             | Setting::Shape
             | Setting::Tests
             | Setting::Times
-            | Setting::Triggers
             | Setting::Unreleased
             | Setting::Wake => Vec::new(),
         }))
@@ -781,6 +793,9 @@ impl Setting {
     /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does
     /// not run.
     pub fn unsaid(self, build: &Build) -> Result<Vec<String>, Box<dyn Error>> {
+        if !self.is_there(build)? {
+            return Ok(Vec::new());
+        }
         let switches = self.switches(build)?.unwrap_or_default();
         let off = switches
             .into_iter()
@@ -807,9 +822,15 @@ impl Setting {
         let mut switched = Switched::default();
         let mut unread = Vec::new();
         for setting in Setting::ALL {
-            match setting.switches(build) {
-                Ok(Some(switches)) => switched.add(setting.file(), switches),
-                Ok(None) => {}
+            let told = setting
+                .switches(build)
+                .and_then(|switches| Ok((switches, setting.is_there(build)?)));
+            match told {
+                Ok((Some(switches), true)) => switched.add(setting.file(), switches),
+                Ok((Some(switches), false)) => {
+                    switched.add_without_file(setting.file(), switches);
+                }
+                Ok((None, _)) => {}
                 Err(error) => unread.push(format!("build/{setting}: {error}")),
             }
         }
@@ -818,7 +839,7 @@ impl Setting {
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
-        if !self.needed() && !build.path().join(self.file()).try_exists()? {
+        if !self.needed() && !self.is_there(build)? {
             return Ok(());
         }
         match self {

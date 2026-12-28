@@ -13,8 +13,10 @@ use std::{
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refusal,
     Repo,
+    Switches,
 };
 use jiff::SignedDuration;
 use serde::{
@@ -73,6 +75,31 @@ pub struct Lanes {
     silent: Option<Silent>,
     #[serde(default)]
     repo: BTreeMap<Repo, RepoRun>,
+}
+
+impl Switches for Lanes {
+    fn switches(&self) -> Positions {
+        let Lanes {
+            programs_need_gb,
+            silent,
+            programs: _,
+            by_hand: _,
+            main: _,
+            away: _,
+            leaves: _,
+            front: _,
+            mac: _,
+            copies: _,
+            quiet: _,
+            repo: _,
+        } = self;
+        [
+            ("programs_need_gb", programs_need_gb.is_some()),
+            ("silent", silent.is_some()),
+        ]
+        .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+        .into()
+    }
 }
 
 /// Why a run may stay here though GitHub's jobs would answer it.

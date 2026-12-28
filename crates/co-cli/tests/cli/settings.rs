@@ -2907,6 +2907,9 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`closed` of shell.toml",
         "`refuse_crashed` of shell.toml",
         "`lock.on` of shell.toml",
+        "`programs_need_gb` of lanes.toml",
+        "`silent` of lanes.toml",
+        "`long_run` of triggers.toml",
     ];
     for switch in off {
         let named = missing.iter().filter(|fault| fault.contains(switch));
@@ -2923,6 +2926,9 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let all = [
         ("disk.toml", "by_itself"),
         ("memory.toml", "only_way"),
+        ("lanes.toml", "programs_need_gb"),
+        ("lanes.toml", "silent"),
+        ("triggers.toml", "long_run"),
         ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
@@ -3332,7 +3338,8 @@ fn a_repository_without_rust_gets_nothing() -> Outcome {
 
 /// Breaks: take a key that its file leaves out for one that is off, where the program takes it for on; for on, where a lint starts
 /// as off; miss a table that is left out; take a feature that only tells for one that is on, or ask its entry; take a file
-/// that is not there for one that asks entries; or refuse an entry with the `off` of an older version.
+/// that is not there for one that asks entries, or its switches for off where the program starts with one on; or refuse an
+/// entry with the `off` of an older version.
 #[test]
 fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     let checkout = Checkout::open()?;
@@ -3381,6 +3388,31 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         mode("mode = \"told\"\n"),
         mode("mode = \"held\"\n"),
     );
+    let fresh = Build::compiled().text("fresh.toml")?;
+    let rests = format!("{fresh}[rest]\nover = 100000\ncached = \"1h\"\n");
+    let for_nobody = fresh.replace("[\"dev-2\"]", "[]");
+    let lanes = Build::compiled().text("lanes.toml")?;
+    let (silent, room) = (
+        format!("{lanes}\n[silent]\nafter = \"45m\"\n"),
+        format!("programs_need_gb = 40\n{lanes}"),
+    );
+    let reader = Build::compiled().text("reader.toml")?;
+    let (no_day, _) = reader.split_once("[day]").ok_or("a table of the days")?;
+    let triggers = Build::compiled().text("triggers.toml")?;
+    const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
+    const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
+    let asks = |more: &str| format!("{ASKS}{more}");
+    let closes = asks(&QUESTION.replacen("question", "closing", 1));
+    let (ways, traces) = (
+        asks(&format!("[ways]\nmost = 1\n{QUESTION}")),
+        asks(&format!("[traces]\nmost = 1\n{QUESTION}")),
+    );
+    let (bonds, points) = (
+        asks(&format!("[bonds]\n{QUESTION}")),
+        asks(&format!("[points]\n{QUESTION}")),
+    );
+    let before = format!("{points}before = \"Will you?\"\n");
+    let uses = asks("[uses]\nmost = 1\n");
     let cases = [
         (
             "second-look.toml",
@@ -3448,15 +3480,69 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             "asked = false\n",
             SwitchPosition::Off,
         ),
+        ("fresh.toml", "rest", &fresh, SwitchPosition::Off),
+        ("fresh.toml", "rest", &rests, SwitchPosition::On),
+        ("fresh.toml", "for", &fresh, SwitchPosition::On),
+        ("fresh.toml", "for", &for_nobody, SwitchPosition::Off),
+        ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
+        ("lanes.toml", "silent", &silent, SwitchPosition::On),
+        (
+            "lanes.toml",
+            "programs_need_gb",
+            &lanes,
+            SwitchPosition::Off,
+        ),
+        ("lanes.toml", "programs_need_gb", &room, SwitchPosition::On),
+        ("reader.toml", "day", &reader, SwitchPosition::On),
+        ("reader.toml", "day", no_day, SwitchPosition::Off),
+        ("triggers.toml", "long_run", &triggers, SwitchPosition::On),
+        (
+            "triggers.toml",
+            "long_run",
+            "rule = []\n",
+            SwitchPosition::Off,
+        ),
+        ("questions.toml", "closing", ASKS, SwitchPosition::Off),
+        ("questions.toml", "closing", &closes, SwitchPosition::On),
+        ("questions.toml", "ways", ASKS, SwitchPosition::Off),
+        ("questions.toml", "ways", &ways, SwitchPosition::On),
+        ("questions.toml", "traces", ASKS, SwitchPosition::Off),
+        ("questions.toml", "traces", &traces, SwitchPosition::On),
+        ("questions.toml", "bonds", ASKS, SwitchPosition::Off),
+        ("questions.toml", "bonds", &bonds, SwitchPosition::On),
+        ("questions.toml", "points", ASKS, SwitchPosition::Off),
+        ("questions.toml", "points", &points, SwitchPosition::On),
+        (
+            "questions.toml",
+            "points.before",
+            &points,
+            SwitchPosition::Off,
+        ),
+        (
+            "questions.toml",
+            "points.before",
+            &before,
+            SwitchPosition::On,
+        ),
+        ("questions.toml", "uses", ASKS, SwitchPosition::Off),
+        ("questions.toml", "uses", &uses, SwitchPosition::On),
     ];
     for (file, key, text, expected) in cases {
         assert_eq!(stands(file, key, Some(text))?, expected, "{key}: {text:?}");
     }
-    // Off, and nobody is asked why.
+    // Without its file the reviews are enforced all the same.
     assert_eq!(
         stands("second-look.toml", "enforce_reviews", None)?,
-        SwitchPosition::Told
+        SwitchPosition::On
     );
+    // Off, and nobody is asked why.
+    for (file, key) in [
+        ("second-look.toml", "only_read_by"),
+        ("questions.toml", "ways"),
+    ] {
+        fs::write(build.path().join(file), "")?;
+        assert_eq!(stands(file, key, None)?, SwitchPosition::Told, "{key}");
+    }
     Ok(())
 }
 
