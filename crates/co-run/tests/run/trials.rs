@@ -1,0 +1,337 @@
+//! The trials of a change in one run: what is sent for them, what the machine does with it, and what the answer says.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    process::Command,
+};
+
+use co_core::Sha;
+use co_fixtures::Program as _;
+use co_run::{
+    End,
+    Files,
+    PickedTests,
+    State,
+    Trial,
+    What,
+};
+
+use super::{
+    Machine as Queue,
+    away::{
+        Bench,
+        EVERY,
+        Outcome,
+    },
+    there::{
+        STARTED,
+        SentBy as _,
+        ends,
+    },
+};
+
+/// By this file a project says that nextest runs its tests.
+const SETTINGS: &str = ".config/nextest.toml";
+/// The change: a test holds each of its rules but the last.
+const RULES: &str = "rule one\nrule two\nrule three\n";
+
+/// A cargo whose tests read the files as they are, and which builds nothing where they do not compile. Each start leaves
+/// what it saw of the rules in `$SAW`.
+const CARGO: &str = r#"#!/bin/sh
+case "$*" in
+  'nextest --version') exit 0 ;;
+  'nextest list '*)
+    if grep -q broken src/rules.rs; then echo 'error[E0425]: cannot find `rule`' >&2; exit 101; fi
+    echo '{"rust-suites":{"tool":{"testcases":{"tests::one":{},"tests::two":{}}}}}' ;;
+  'nextest run '*)
+    [ ! -e .co-trials ] || exit 9
+    echo "$3 $(grep -c rule src/rules.rs) $(ls src | tr '\n' ' ')" >> "$SAW"
+    echo 'trials: 9'
+    echo '2 fell a_made_up_line'
+    for rule in one two; do
+      if ! grep -q "rule $rule" src/rules.rs; then
+        echo "        FAIL [   0.004s] (1/2) tool tests::$rule"
+        echo 'error: test run failed'
+        exit 100
+      fi
+    done ;;
+esac
+"#;
+/// What the machine does with a job before its command starts.
+const TAKES: &str = "read -r order\ncase $order in *'\"send\":\"diff\"'*) echo 'base none'; esac\ncat > /dev/null";
+/// Ends what does not end, without the wait.
+const TIMEOUT: &str =
+    "#!/bin/sh\nshift\ngrep -q loop src/rules.rs && exit 124\nexec \"$@\"\n";
+
+impl Bench {
+    /// A commit of the change, and its trials: the files with these texts in the place of their own, where a text without
+    /// a word takes the file away. Each keeps to both tests.
+    fn tries(&self, trials: &[(&str, &[(&str, &str)])]) -> Outcome<What> {
+        self.commit(&[
+            (SETTINGS, ""),
+            ("src/rules.rs", RULES),
+            ("src/old.rs", "old\n"),
+        ])?;
+        let tests: BTreeSet<String> =
+            ["tests::one", "tests::two"].map(str::to_owned).into();
+        let mut all = Vec::new();
+        for (name, files) in trials {
+            for (file, text) in *files {
+                match text.is_empty() {
+                    true => drop(self.git(&["rm", "-q", file])?),
+                    false => {
+                        self.edited(file, text)?;
+                    }
+                }
+            }
+            let tree: Sha = self.git(&["write-tree"])?.parse()?;
+            self.git(&["reset", "-q", "--hard"])?;
+            all.push(Trial {
+                name: (*name).to_owned(),
+                tree,
+                tests: tests.clone(),
+            });
+        }
+        let mut what = self.run(&EVERY)?;
+        what.picked = PickedTests::trying(all, 9);
+        Ok(what)
+    }
+
+    /// What the machine says for the job of `what`, and what each start of the tests there saw. `seconds` is for how long
+    /// the job runs already.
+    fn did(&self, what: &What, seconds: &str) -> Outcome<(String, String)> {
+        let job = self.job(what)?;
+        let folder = tempfile::tempdir()?;
+        let there = folder.path().join("there");
+        let clone = self.place().to_string_lossy().into_owned();
+        Bench::git_in(folder.path(), &["clone", "-q", "-n", "-s", &clone, "there"])?;
+        Bench::git_in(&there, &["checkout", "-q", job.commit.as_str()])?;
+        let programs = folder.path().join("bin");
+        fs::create_dir(&programs)?;
+        programs.join("cargo").script(CARGO)?;
+        programs.join("timeout").script(TIMEOUT)?;
+        let saw = folder.path().join("saw");
+        let (program, words) = job.command.split_first().ok_or("no command")?;
+        let done = Command::new(program)
+            .args(words)
+            .current_dir(&there)
+            .env("PATH", format!("{}:/usr/bin:/bin", programs.display()))
+            .env("SAW", &saw)
+            .env("SECONDS", seconds)
+            .output()?;
+        assert!(done.status.success(), "{done:?}");
+        // Whatever the trials did, the change stands there again.
+        assert_eq!(fs::read_to_string(there.join("src/rules.rs"))?, RULES);
+        assert!(there.join("src/old.rs").exists() && !there.join("src/new.rs").exists());
+        let saw = fs::read_to_string(&saw).unwrap_or_default();
+        Ok((String::from_utf8(done.stdout)?, saw))
+    }
+}
+
+/// The lines of the table for the trials of `what` by `log`, and whether a test fell for each.
+fn told(what: &What, log: &str) -> Outcome<(Vec<String>, bool)> {
+    let tried = what.picked.as_ref().and_then(|picked| picked.tried(log));
+    let tried = tried.ok_or("no trials")?;
+    let lines = tried
+        .to_string()
+        .lines()
+        .skip(2)
+        .map(str::to_owned)
+        .collect();
+    Ok((lines, tried.hold()))
+}
+
+/// Breaks: leave a file of one trial for the next; read what a test prints as an answer; call a build that failed, a test
+/// without an end or a rule that nothing notices a test that fell; let the tests see what is laid for the trials; go on
+/// past the first test that falls; or leave out the tests on the change as it is.
+#[test]
+fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.tries(&[
+        (
+            "it does the first",
+            &[("src/rules.rs", "rule two\nrule three\n")],
+        ),
+        (
+            "a file comes and one goes",
+            &[("src/new.rs", "new\n"), ("src/old.rs", "")],
+        ),
+        (
+            "the third | last",
+            &[("src/rules.rs", "rule one\nrule two\n")],
+        ),
+        ("it compiles", &[("src/rules.rs", "broken\n")]),
+        ("it ends", &[("src/rules.rs", "loop\n")]),
+        (
+            "it does the second",
+            &[("src/rules.rs", "rule one\nrule three\n")],
+        ),
+    ])?;
+    let (log, saw) = bench.did(&what, "0")?;
+    let (lines, hold) = told(&what, &log)?;
+    assert_eq!(
+        lines,
+        [
+            "| it does the first | `tests::one` fell |",
+            "| a file comes and one goes | no test fell |",
+            "| the third \\| last | no test fell |",
+            "| it compiles | it does not compile: error[E0425]: cannot find `rule` |",
+            "| it ends | no end in 5 minutes |",
+            "| it does the second | `tests::two` fell |",
+        ],
+        "{log}"
+    );
+    assert!(!hold);
+    let goes_on = "--no-fail-fast 3 old.rs rules.rs \n";
+    let ends = "--fail-fast 2 old.rs rules.rs \n";
+    let swapped = "--fail-fast 3 new.rs rules.rs \n";
+    assert_eq!(saw, [goes_on, ends, swapped, ends, ends].concat());
+    Ok(())
+}
+
+/// Breaks: begin a trial that the machine cuts off; test the change again in the second job; or give it a trial that has
+/// its answer.
+#[test]
+fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
+    let bench = Bench::open()?;
+    let what = bench.tries(&[
+        ("one", &[("src/rules.rs", "rule two\n")]),
+        ("two", &[("src/rules.rs", "rule one\n")]),
+    ])?;
+    let (log, _) = bench.did(&what, "1500")?;
+    let (lines, hold) = told(&what, &log)?;
+    assert_eq!(
+        lines,
+        ["| one | no answer |", "| two | no answer |"],
+        "{log}"
+    );
+    assert!(!hold);
+
+    // The machine answers one trial a job, by its place in that job, and then none.
+    let jobs = |answers: &str| {
+        let count = bench.folder().join("jobs");
+        let sent = bench.folder().join("orders");
+        format!(
+            "{TAKES}\nprintf '%s\\n' \"$order\" >> '{}'\n{STARTED}\necho >> '{count}'\n\
+             echo 'trials: 1'\ncase $(wc -l < '{count}' | tr -d ' ') in {answers} esac\n{}",
+            sent.display(),
+            ends(0),
+            count = count.display(),
+        )
+    };
+    for (answers, end, table, orders) in [
+        (
+            "1) echo '1 fell a' ;; 2) echo '1 fell b' ;;",
+            End::Passed,
+            "| one | `a` fell |\n| two | `b` fell |\n",
+            2,
+        ),
+        (
+            "1) echo '1 fell a' ;;",
+            End::Failed(Some(1)),
+            "| one | `a` fell |\n| two | no answer |\n",
+            2,
+        ),
+    ] {
+        let queue = Queue::new();
+        let id = queue.sent_by(&bench, what.clone(), &jobs(answers))?;
+        let state = queue.ended(id);
+        let output = queue.output(id);
+        assert_eq!(state, State::Ended(end), "{output}");
+        assert!(output.contains(table), "{output}");
+        let sent = fs::read_to_string(bench.folder().join("orders"))?;
+        let sent: Vec<&str> = sent.lines().collect();
+        assert_eq!(sent.len(), orders);
+        assert!(sent[0].contains("\"first\",\"2\""), "{}", sent[0]);
+        assert!(sent[1].contains("\"again\",\"1\""), "{}", sent[1]);
+        for file in ["orders", "jobs"] {
+            fs::remove_file(bench.folder().join(file))?;
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: try the rules of a change whose own tests fail; or send a trial that no test reaches, or call it held.
+#[test]
+fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() -> Outcome
+{
+    let bench = Bench::open()?;
+    let mut what = bench.tries(&[
+        ("one", &[("src/rules.rs", "rule two\n")]),
+        ("two", &[("src/rules.rs", "rule one\n")]),
+    ])?;
+    let call = format!(
+        "{TAKES}\n{STARTED}\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\n{}",
+        ends(100)
+    );
+    let queue = Queue::new();
+    let id = queue.sent_by(&bench, what.clone(), &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(100))));
+    assert!(
+        !queue.output(id).contains("Taken out"),
+        "{}",
+        queue.output(id)
+    );
+
+    let trees = [
+        bench.edited("src/rules.rs", "rule two\n")?,
+        bench.edited("src/rules.rs", "x\n")?,
+    ];
+    let [far, near] = trees;
+    let trial = |name: &str, tree, tests: &[&str]| Trial {
+        name: name.to_owned(),
+        tree,
+        tests: tests.iter().map(|test| (*test).to_owned()).collect(),
+    };
+    let trials = vec![trial("far", far, &[]), trial("near", near, &["tests::one"])];
+    what.picked = PickedTests::trying(trials, 9);
+    let call = format!(
+        "{TAKES}\n{STARTED}\necho 'trials: 1'\necho '1 fell tests::one'\n{}",
+        ends(0)
+    );
+    let queue = Queue::new();
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(1))));
+    let output = queue.output(id);
+    let table = "| far | no known test reaches it |\n| near | `tests::one` fell |\n";
+    assert!(output.contains(table), "{output}");
+    Ok(())
+}
+
+/// Breaks: change the checkout or its index; or take a patch for another commit.
+#[test]
+fn a_patch_changes_a_tree_and_not_the_checkout() -> Outcome {
+    let bench = Bench::open()?;
+    bench.commit(&[("src/rules.rs", RULES)])?;
+    let without = bench.edited("src/rules.rs", "rule one\n")?;
+    let patch = bench.folder().join("it-does.patch");
+    fs::write(
+        &patch,
+        bench.git(&["diff", "--cached", "--no-color", "--no-ext-diff"])? + "\n",
+    )?;
+    bench.git(&["reset", "-q", "--hard"])?;
+    let files = Files::of(bench.place())?;
+    let (patched, changed) = files.patched(&patch)?;
+    assert_eq!(patched.tree, without);
+    assert_eq!(changed, [std::path::PathBuf::from("src/rules.rs")]);
+    assert_eq!(bench.git(&["status", "--porcelain"])?, "");
+    bench.commit(&[("src/rules.rs", "other\n")])?;
+    let other = Files::of(bench.place())?.patched(&patch);
+    assert!(other.is_err(), "{other:?}");
+    Ok(())
+}
+
+/// Breaks: send a trial that names other packages; or one whose lines nobody may read, past the search.
+#[test]
+fn a_trial_goes_only_where_a_change_may() -> Outcome {
+    let bench = Bench::open()?;
+    let manifest = "[package]\nname = \"tool\"\n";
+    let what = bench.tries(&[("a package", &[("pnpm-lock.yaml", manifest)])])?;
+    let why = "the trial a package changes pnpm-lock.yaml";
+    bench.stays(why, &what)?;
+    let bench = Bench::open()?;
+    let what = bench.tries(&[("a word", &[("src/rules.rs", "our-secret-name\n")])])?;
+    bench.stays("our-secret-name", &what)?;
+    Ok(())
+}

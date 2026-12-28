@@ -2587,6 +2587,34 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
+/// The code that [`TWO_TESTS`] reads.
+const ENGINE: &str = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
+
+/// A clone with the engine.
+trait Engine {
+    /// Commits it with its two tests; the commit.
+    fn lays_the_engine(&self) -> String;
+}
+
+impl Engine for PathBuf {
+    fn lays_the_engine(&self) -> String {
+        let tests = "#[test]\nfn reads_one() {\n    engine::one();\n}\n\n#[test]\nfn reads_two() {\n    engine::two();\n}\n";
+        for folder in ["src", "tests"] {
+            fs::create_dir(self.join(folder)).expect("a folder");
+        }
+        for (file, text) in [
+            ("Cargo.toml", "[package]\nname = \"engine\"\n"),
+            ("README.md", "An engine.\n"),
+            ("src/lib.rs", ENGINE),
+            ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
+            ("tests/engine.rs", tests),
+        ] {
+            fs::write(self.join(file), text).expect("a file");
+        }
+        self.commit_all("the engine")
+    }
+}
+
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
 /// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
 /// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
@@ -2594,21 +2622,8 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
     let clone = case.path("clone");
-    let lib = "pub fn one() -> u8 {\n    1\n}\n\npub fn two() -> u8 {\n    2\n}\n";
-    let tests = "#[test]\nfn reads_one() {\n    engine::one();\n}\n\n#[test]\nfn reads_two() {\n    engine::two();\n}\n";
-    for folder in ["src", "tests"] {
-        fs::create_dir(clone.join(folder)).expect("a folder");
-    }
-    for (file, text) in [
-        ("Cargo.toml", "[package]\nname = \"engine\"\n"),
-        ("README.md", "An engine.\n"),
-        ("src/lib.rs", lib),
-        ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
-        ("tests/engine.rs", tests),
-    ] {
-        fs::write(clone.join(file), text).expect("a file");
-    }
-    let main = clone.commit_all("the engine");
+    let lib = ENGINE;
+    let main = clone.lays_the_engine();
     clone.holds_origins("main", &main);
     fs::write(clone.join("src/lib.rs"), lib.replace("    1", "    3")).expect("a file");
     let every = ["add", "--", "cargo", "test", "--workspace"];
@@ -2792,4 +2807,100 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("`--all` is for a run of every test"),
         "{said}"
     );
+}
+
+/// Breaks: read a trial of files that nobody committed, or against another commit; take one that does not apply for a
+/// rule that nothing notices; start a run where no test reaches any; let a trial keep to the tests of another; or send
+/// them where a run of one trial goes, to this machine.
+#[test]
+fn the_trials_of_a_folder_are_one_run_for_the_other_machine() {
+    let (company, case) = Case::scripted("away = \"away\"");
+    company
+        .at("away")
+        .script("#!/bin/sh\nexit 0\n")
+        .expect("a script");
+    let clone = case.path("clone");
+    let commit = clone.lays_the_engine();
+    clone.holds_origins("main", &commit);
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let index = TWO_TESTS
+        .replace("COMMIT", &commit)
+        .replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+    let index = Index::read(index.as_bytes()).expect("an index");
+    let repo = "ada/engine".parse().expect("a repository");
+    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+
+    let folder = case.path("trials");
+    fs::create_dir(&folder).expect("a folder");
+    let named = folder.display().to_string();
+    let trials = [
+        "add",
+        "--trials",
+        &named,
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+    ];
+    let patch = |name: &str, file: &str, text: &str| {
+        let was = fs::read_to_string(clone.join(file)).expect("a file");
+        fs::write(clone.join(file), text).expect("a file");
+        let patch = clone.run(&["diff"]) + "\n";
+        fs::write(folder.join(name).with_extension("patch"), patch).expect("a file");
+        fs::write(clone.join(file), was).expect("a file");
+    };
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("no `<name>.patch` is there"), "{said}");
+
+    let more = format!("{ENGINE}\npub fn three() {{}}\n");
+    patch("it has three", "src/lib.rs", &more);
+    let said = case.passes("ada", &trials);
+    let table = "| it has three | no known test reaches it |";
+    assert!(said.contains(table), "{said}");
+    assert_eq!(
+        case.passes("ada", &["list", "--all"]),
+        "the queue is empty\n"
+    );
+
+    patch(
+        "two is two",
+        "src/lib.rs",
+        &ENGINE.replace("    2", "    4"),
+    );
+    patch(
+        "one is one",
+        "src/lib.rs",
+        &ENGINE.replace("    1", "    3"),
+    );
+    fs::write(clone.join("README.md"), "One engine.\n").expect("a file");
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("`git commit` first"), "{said}");
+    clone.run(&["checkout", "--quiet", "--", "README.md"]);
+
+    let odd = folder.join("odd.patch");
+    fs::write(
+        &odd,
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-x\n+y\n",
+    )
+    .expect("a file");
+    let said = case.refused("ada", &trials);
+    assert!(said.contains("the trial `odd`: "), "{said}");
+    fs::remove_file(odd).expect("gone");
+
+    let said = case.passes("ada", &trials);
+    assert!(said.contains("2 of 2 tests, then 3 trials run"), "{said}");
+    case.ended(1);
+    let runs = Runs::home(&Home::at(case.home.path())).expect("the queue");
+    let what = runs.one(1).expect("the run").entry.what;
+    assert!(what.server.is_some(), "{what:?}");
+    let picked = what.picked.expect("trials");
+    let answers = "trials: 2\n1 fell reads_one\n2 fell reads_two\n";
+    let tried = picked.tried(answers).expect("trials").to_string();
+    assert_eq!(
+        tried,
+        "| Taken out | What fell |\n|---|---|\n| it has three | no known test reaches it |\n\
+         | one is one | `reads_one` fell |\n| two is two | `reads_two` fell |\n"
+    );
+    assert_eq!(case.journal(), "");
 }
