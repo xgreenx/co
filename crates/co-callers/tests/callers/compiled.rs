@@ -2063,6 +2063,33 @@ const BROKEN: [(&str, &str); 2] = [
     ("src/lib.rs", "fn broken() {\n    missing();\n}\n"),
 ];
 
+/// Break: let cargo end at the first crate that does not compile, though others are yet to begin.
+#[test]
+fn crates_that_begin_after_one_failed_are_read() -> Outcome {
+    let program = Program::of(&BROKEN)?;
+    let members: Vec<String> =
+        (0..6).map(|number| format!("\"chain{number}\"")).collect();
+    let above = format!("{}members = [{}]\n", BROKEN[0].1, members.join(", "));
+    program.write("Cargo.toml", &above)?;
+    // Each waits for the one before it.
+    for number in 0..6 {
+        let before = match number {
+            0 => String::new(),
+            _ => format!("chain{0} = {{ path = \"../chain{0}\" }}\n", number - 1),
+        };
+        let manifest = format!(
+            "[package]\nname = \"chain{number}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{before}"
+        );
+        program.write(&format!("chain{number}/Cargo.toml"), &manifest)?;
+        program.write(&format!("chain{number}/src/lib.rs"), "pub fn stands() {}\n")?;
+    }
+    program.lock()?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains(r#""file":"chain5/src/lib.rs""#), "{index}");
+    assert!(!index.contains("The code below `chain"), "{index}");
+    Ok(())
+}
+
 /// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
 #[test]
 fn the_outermost_workspace_has_to_compile() -> Outcome {
