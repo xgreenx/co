@@ -274,7 +274,7 @@ impl RowName {
     /// Whether the plan of `rows` has the row it names, and it is closed.
     fn closed_in(&self, rows: &[Row]) -> bool {
         let mut named = rows.iter().filter(|row| self.names(row)).peekable();
-        named.peek().is_some() && named.all(Row::closed)
+        named.peek().is_some() && named.all(Row::ended)
     }
 }
 

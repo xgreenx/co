@@ -17,7 +17,6 @@ use co_core::{
     Clock,
     MANAGER,
     Refusal,
-    TEAM_LEAD,
     Whole as _,
     WordId,
     company::OWNER,
@@ -170,14 +169,13 @@ impl News {
                 holder.name
             )
         });
-        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
-        let to = leads
-            .map(|(member, _)| member)
-            .chain([&taken.member])
-            .chain(holder.map(|holder| &holder.member));
+        let to = task
+            .team_leads()
+            .chain([taken.member.as_str()])
+            .chain(holder.map(|holder| holder.member.as_str()));
         Some(News {
             address: format!("those at work on {row} of {id}"),
-            to: to.cloned().collect(),
+            to: to.map(str::to_owned).collect(),
             text: format!(
                 "{OWNER} put {name} on row {row} of {id} ({word}). The plan says so, and {name} goes on with it now.{}",
                 over.unwrap_or_default()
@@ -207,14 +205,10 @@ impl News {
                 "{OWNER} took back the move of row {name} of {id} ({word}): it stands as its plan has it."
             ),
         };
-        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
         let holder = directory.resolve(&take.name).unwrap_or_default();
         Some(News {
             address: format!("those at work on {name} of {id}"),
-            to: leads
-                .map(|(member, _)| member.clone())
-                .chain(holder)
-                .collect(),
+            to: task.team_leads().map(str::to_owned).chain(holder).collect(),
             text: format!("{text} It stays with {}: a move stops nobody.", take.name),
         })
     }
@@ -251,14 +245,14 @@ impl News {
                 waiting.join(", ")
             ),
         };
-        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
         let holder = task
             .take_of(row)
             .and_then(|take| directory.resolve(&take.name).ok());
         Some(News {
             address: format!("those at work on {name} of {id}"),
-            to: leads
-                .map(|(member, _)| member.clone())
+            to: task
+                .team_leads()
+                .map(str::to_owned)
                 .chain(holder.into_iter().flatten())
                 .collect(),
             text,

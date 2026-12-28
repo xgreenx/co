@@ -548,6 +548,23 @@ fn a_stop_of_all_work_holds_the_merge() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask who may merge first, and a change that is merged hears that it is not.
+#[test]
+fn a_merged_change_says_so_under_a_stop_of_all_work() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    shop.merges("team-lead", change)?;
+    shop.desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop".to_owned(),
+        except: Default::default(),
+    })?;
+    let why = shop.refuses(change)?;
+    assert!(!why.contains("all work is"), "{why}");
+    Ok(())
+}
+
 /// Breaks: merge in a repository that a server holds.
 #[test]
 fn a_change_of_a_repository_elsewhere_is_told_where_it_merges() -> Outcome {

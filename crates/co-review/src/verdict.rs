@@ -75,6 +75,7 @@ use crate::{
     live::{
         Live,
         OnPr,
+        Read,
         ReadFirst,
     },
     step::Seen,
@@ -400,7 +401,8 @@ impl Company<'_> {
     /// ([`Since::measure`]). A route agreement takes,
     /// in the same write, the steps it decided ([`Company::advance`]). A verdict on a
     /// PR GitHub reports merged or closed
-    /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
+    /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn. Any on a PR whose files
+    /// GitHub gives records what they hold, where the task took it for the other ([`Company::reads_kind`]).
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
         let decision = asked.decided()?;
         let subject = asked.subject;
@@ -410,12 +412,16 @@ impl Company<'_> {
         let store = self.store;
         self.carried(|company| {
             store.write(|write| {
-                let task = company.judge(write, asked, subject, decision)?;
+                let mut task = company.judge(write, asked, subject, decision)?;
                 write.add_answers(asked.task_id, asked.judged, "judged")?;
-                let settled = task
-                    .link_of(subject)
-                    .zip(asked.live)
-                    .and_then(|(pr, live)| live.unrecorded_settle(&task, &pr));
+                let of_link = task.link_of(subject).zip(asked.live);
+                if let Some((pr, live)) = &of_link
+                    && let Read::Head(head) = &live.read
+                {
+                    task = company.reads_kind(write, task, pr, &head.files)?;
+                }
+                let settled =
+                    of_link.and_then(|(pr, live)| live.unrecorded_settle(&task, &pr));
                 match (subject, settled) {
                     (Subject::Route, _) => {
                         company.advanced(write, asked.task_id, &Seen::default())
