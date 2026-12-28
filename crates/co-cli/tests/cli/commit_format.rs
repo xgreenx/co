@@ -342,6 +342,7 @@ fn solidity_is_formatted_by_the_forge_that_checks_its_format() {
         (checks.to_owned(), "names Foundry's release"),
         (named("stable"), "names Foundry's release"),
         (named("v1.8.5-rc1"), "names Foundry's release"),
+        (named("v1.8"), "names Foundry's release"),
         (named("v1.7.1"), "/v1.7.1/forge is not there"),
     ] {
         let said = commits(&workflow, &format!("no  format by\n{workflow}"));
