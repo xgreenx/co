@@ -11,6 +11,7 @@ use co_callers::{
 };
 use co_cli::cmd::toolchain::OwnToolchains;
 use co_core::company::Settings;
+use co_fixtures::Program as _;
 
 use super::*;
 
@@ -164,9 +165,12 @@ fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
     fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
     let commit = clone.commit_all("a train").parse()?;
     let version = Compiler::SERVES.version();
+    // By the variable, which rustup's `rustc` obeys and a toolchain's own passes over: that one knows no `+version`.
     let sysroot = Command::new("rustc")
-        .args([&format!("+{version}"), "--print", "sysroot"])
+        .args(["--print", "sysroot"])
+        .env("RUSTUP_TOOLCHAIN", version)
         .output()?;
+    assert!(sysroot.status.success(), "{sysroot:?}");
     let sysroot = String::from_utf8(sysroot.stdout)?;
     let toolchains = OwnToolchains {
         folder: world.path().join("toolchains"),
@@ -317,7 +321,7 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
                 clippy|
      -> Result<BTreeMap<PathBuf, SystemTime>, Box<dyn Error>> {
         let program = world.path().join(format!("co-{version}"));
-        fs::copy(env!("CARGO_BIN_EXE_co"), &program)?;
+        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref())?;
         fs::write(Settings::made_note(&program), env!("CARGO_BIN_EXE_co"))?;
         let compiler = OwnCompiler {
             program,
