@@ -90,6 +90,17 @@ impl WithoutGuards for Linted {
 }
 
 impl Company<'_> {
+    /// What the lints say of `pr` where it is not known to be ours; none of one that is, or where its base was not read. No
+    /// test runs for it.
+    pub(crate) fn linted_outside(
+        &self,
+        pr: &PullRequest,
+    ) -> Result<Option<Linted>, Refusal> {
+        let asked = LintAsk::of(pr).map(|change| self.linted_at(&change));
+        let linted = asked.transpose()?;
+        Ok(linted.filter(|linted| linted.outside || !pr.author.opened_by_us()))
+    }
+
     /// What the lints say of `pr`; none where its base was not read. The tests of its contracts run here for a request of ours
     /// alone.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {

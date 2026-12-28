@@ -114,7 +114,8 @@ impl Command for DiffArgs {
             (&github, &source, followed),
             (&cwd, |pull: &PullRequest| {
                 let rules = place.lint_rules()?;
-                Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
+                let linted = place.linted_outside(pull)?;
+                Ok(linted.map(|linted| linted.to_post(&rules)))
             }),
         )?)?;
         Ok(ExitCode::SUCCESS)
@@ -194,7 +195,7 @@ impl DiffArgs {
 
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
     /// clone lacks one, from `source`. Behind that of a request from outside stands what `linted` tells of it, since its author
-    /// is not asked. At the end stand the questions its reader answers with a verdict, recorded in what
+    /// is not asked; one that our own login opened may be of a fork, which `linted` knows. At the end stand the questions its reader answers with a verdict, recorded in what
     /// `acting` gives, or why they were not put: the change is read all the same.
     pub fn diff<'c>(
         self,
@@ -212,16 +213,16 @@ impl DiffArgs {
         let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
-        if !pull.author.opened_by_us() {
-            told.text.push_str(&match linted(&pull) {
-                Ok(Some(says)) => says,
-                Ok(None) => {
-                    "the lints did not read this request: its base is not known\n"
-                        .to_owned()
-                }
-                Err(why) => format!("the lints did not read this request: {why}\n"),
-            });
-        }
+        let is_ours = pull.author.opened_by_us();
+        told.text.push_str(&match linted(&pull) {
+            Ok(Some(says)) => says,
+            // The author of one of ours hears it from its link.
+            Ok(None) | Err(_) if is_ours => String::new(),
+            Ok(None) => {
+                "the lints did not read this request: its base is not known\n".to_owned()
+            }
+            Err(why) => format!("the lints did not read this request: {why}\n"),
+        });
         let change = told.said();
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
