@@ -280,12 +280,12 @@ impl Manifests {
         }
         for kind in [NORMAL, DEV] {
             let [old, new] = [old, new].map(|manifest| manifest.plain(kind));
-            for name in old.symmetric_difference(&new) {
-                if self.asked_anyway(file, kind, name) {
-                    for manifest in &mut both {
-                        manifest.forget(kind, name);
-                    }
-                }
+            let differing = old.symmetric_difference(&new);
+            let anyway: Vec<&&str> = differing
+                .filter(|name| self.asked_anyway(file, kind, name))
+                .collect();
+            for manifest in &mut both {
+                anyway.iter().for_each(|name| manifest.forget(kind, name));
             }
         }
         for manifest in &mut both {
