@@ -151,7 +151,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             repo: REPO.parse().ok(),
             clone: clone.clone(),
             folder: "chain".into(),
-            commit: Some(asked.head.clone()),
+            commit: Some(asked.head),
             tree: Some(tree),
             command: ["forge", "test"].map(str::to_owned).into(),
             lane: Lane::Away,
