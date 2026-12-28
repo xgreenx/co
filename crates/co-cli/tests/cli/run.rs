@@ -265,6 +265,24 @@ impl Case {
         (company, case)
     }
 
+    /// The case whose clone has a test that starts a sandbox, `a_door_stays_shut`.
+    fn with_a_door() -> (Renamed, Case) {
+        let (company, case) = Case::scripted("");
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        let of = "[repo.\"ada/engine\"]";
+        let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                      [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+        fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+            .expect("the settings");
+        let clone = case.path("clone");
+        fs::create_dir(clone.join("tests")).expect("a folder");
+        let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+        fs::write(clone.join("tests/door.rs"), test).expect("a file");
+        clone.commit_paths(&["tests/door.rs"], "a door");
+        (company, case)
+    }
+
     /// Adds `more` to the settings of the queue.
     fn settings(&self, company: &Renamed, more: &str) {
         let lanes = company.at("build/lanes.toml");
@@ -758,19 +776,8 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
 /// holds; leave the row or a word of the command out of the ask; or have it ask for what may never run on this machine.
 #[test]
 fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
-    let (company, case) = Case::scripted("");
-    let lanes = company.at("build/lanes.toml");
-    let settings = fs::read_to_string(&lanes).expect("the settings");
-    let of = "[repo.\"ada/engine\"]";
-    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
-                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
-    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
-        .expect("the settings");
+    let (_company, case) = Case::with_a_door();
     let clone = case.path("clone");
-    fs::create_dir(clone.join("tests")).expect("a folder");
-    let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
-    fs::write(clone.join("tests/door.rs"), test).expect("a file");
-    clone.commit_paths(&["tests/door.rs"], "a door");
     let commit = clone.head();
 
     let words = [
@@ -815,7 +822,9 @@ fn a_test_that_starts_a_sandbox_is_asked_of_the_manager() {
     );
     assert!(!said.contains("co msg send"), "{said}");
 
-    fs::write(clone.join("tests/door.rs"), format!("{test}\n")).expect("a file");
+    let door = clone.join("tests/door.rs");
+    let test = fs::read_to_string(&door).expect("the test");
+    fs::write(&door, format!("{test}\n")).expect("a file");
     let said = case.refused("ada", &words);
     assert!(said.contains("commit your files first"), "{said}");
     assert!(!said.contains("co msg send"), "{said}");

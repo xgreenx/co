@@ -11,6 +11,7 @@ use crate::{
         Making,
         io_at,
     },
+    toolchain::TESTED_CLIPPY,
 };
 use co_core::{
     Command,
@@ -218,7 +219,7 @@ impl Making<'_> {
         for Suite { package, test } in &suites {
             build.extend(["-p", package, "--test", test]);
         }
-        let set = [("TESTED_CLIPPY", &*clippy)];
+        let set = [(TESTED_CLIPPY, &*clippy)];
         let told = self.cargo(&fenced, &folder.join("code"), &build, &set)?;
         let built = Told::programs(&told.stdout).filter(|(target, _)| {
             target.is("bin")

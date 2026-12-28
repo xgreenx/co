@@ -35,6 +35,7 @@ use clap::{
     Args,
     Subcommand,
 };
+use co_callers::TESTED_CLIPPY;
 use co_command::names::{
     Going,
     Names,
@@ -44,6 +45,7 @@ use co_core::{
     Clock,
     GitDir,
     MANAGER,
+    Pid,
     Refusal,
     Repo,
     RoleKey,
@@ -54,7 +56,10 @@ use co_core::{
     SystemClock,
     TEAM_LEAD,
     TaskId,
-    company::PUBLIC_REPOSITORIES,
+    company::{
+        PROGRAM_REPOSITORY,
+        PUBLIC_REPOSITORIES,
+    },
 };
 use co_github::{
     ActionsRun,
@@ -114,6 +119,7 @@ use co_store::{
     store::ReadStore,
     task::Tasks as _,
 };
+use co_sys::Process;
 use co_watch::{
     hostedends::{
         Awaited,
@@ -136,6 +142,7 @@ use self::affected::{
     Asks,
     Choice,
 };
+use super::daemon::compiler::Carried;
 use crate::{
     Checked,
     Command as CliCommand,
@@ -520,9 +527,11 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
-    /// Whether a test that it picks starts a sandbox, so that the manager runs it.
+    /// Whether a test that it picks starts a sandbox, so that the manager runs it. With `--mac` it is queued only where no
+    /// sandbox holds whoever adds it, since the run would start in the same one.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
-        if what.mac.is_some() || what.github == Some(Host::Linux) {
+        let is_held = || Process(Pid::own().0).sandboxed();
+        if what.mac.is_some() && !is_held() || what.github == Some(Host::Linux) {
             return Ok(false);
         }
         match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
@@ -671,7 +680,15 @@ impl<'c, 'e> Queue<'c, 'e> {
             })));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
-            return Ok(Starts::Copy(Box::new(copies)));
+            // Tests of co itself read code with its clippy. A program that was built without one carries none.
+            let clippy = Some(Carried::OURS.packed).filter(|packed| {
+                !packed.is_empty()
+                    && repo.is_some_and(|repo| repo.to_string() == *PROGRAM_REPOSITORY)
+            });
+            return Ok(Starts::Copy(Box::new(match clippy {
+                Some(packed) => copies.carrying(TESTED_CLIPPY, packed),
+                None => copies,
+            })));
         }
         Ok(self
             .script(repo, lane, lanes)?

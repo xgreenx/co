@@ -58,3 +58,18 @@ fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
         );
     }
 }
+
+/// Breaks: queue it with `--mac` where a sandbox holds whoever adds it, as its run would be; or queue it nowhere.
+#[test]
+fn a_test_that_starts_a_sandbox_is_queued_outside_of_one_alone() {
+    let (_company, case) = Case::with_a_door();
+    let words = ["add", "--mac", "macos", "--", "cargo", "test", "stays_shut"];
+    let add = || case.command(&case.path("clone"), "ada", &words);
+    let held = add().in_sandbox("(version 1)(allow default)").output();
+    let held = held.expect("co runs");
+    let said = String::from_utf8_lossy(&held.stderr);
+    assert!(!held.status.success(), "{said}");
+    assert!(said.contains("co msg send manager"), "{said}");
+    assert!(add().status().expect("co runs").success());
+    case.ended(1);
+}

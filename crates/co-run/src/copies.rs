@@ -4,9 +4,13 @@
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io,
     num::NonZeroUsize,
+    os::unix::fs::OpenOptionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -26,6 +30,7 @@ use co_core::{
     Sha,
     SteadyGit,
 };
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use toml::{
     Table,
@@ -119,6 +124,16 @@ pub struct Copies {
     folder: PathBuf,
     repo: Repo,
     building: Building,
+    carried: Option<Carried>,
+}
+
+/// A program that the copy of a run of a commit gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Carried {
+    /// The variable by which the run finds it.
+    named: &'static str,
+    /// Its bytes, packed by gzip.
+    packed: &'static [u8],
 }
 
 /// The copy at one place of a lane. The run whose turn it is there has it for itself.
@@ -130,6 +145,7 @@ pub(crate) struct Copy {
     jobs: Option<NonZeroUsize>,
     nice: u8,
     building: Building,
+    carried: Option<Carried>,
     output: Output,
     /// The commit whose run has it for itself: no other run's files, git or build output are ever in it.
     commit: Option<Sha>,
@@ -142,6 +158,16 @@ impl Copies {
             folder: runs.folder().with_file_name(FOLDER),
             repo: repo.clone(),
             building,
+            carried: None,
+        }
+    }
+
+    /// The same, where a run of a commit gets the program `packed` by gzip in its emptied place, and finds it by the
+    /// variable `named`: a test that needs one takes none that a member built.
+    pub fn carrying(self, named: &'static str, packed: &'static [u8]) -> Copies {
+        Copies {
+            carried: Some(Carried { named, packed }),
+            ..self
         }
     }
 
@@ -179,8 +205,25 @@ impl Copies {
                 .map(|jobs| if beside { half(jobs) } else { jobs }),
             nice: if beside { NICE_BESIDE } else { NICE },
             building: self.building.clone(),
+            carried: self.carried.filter(|_| commit.is_some()),
             commit,
         }
+    }
+}
+
+impl Carried {
+    /// Lays it in `place`, where nothing lies, and gives its path.
+    fn lay(self, place: &Path) -> Result<PathBuf, CopyError> {
+        let path = place.join("carried");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&path)
+            .map_err(CopyError::io(&path))?;
+        io::copy(&mut GzDecoder::new(self.packed), &mut file)
+            .map_err(CopyError::io(&path))?;
+        Ok(path)
     }
 }
 
@@ -215,6 +258,9 @@ impl Copy {
             command
                 .env(WRAPPER, "")
                 .env(CARGO, self.place.join("cargo"));
+        }
+        if let Some(carried) = &self.carried {
+            command.env(carried.named, carried.lay(&self.place)?);
         }
         command.current_dir(self.files.join(&what.folder));
         Ok(command)

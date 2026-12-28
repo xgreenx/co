@@ -5,6 +5,7 @@
 mod away;
 mod builds;
 mod cache;
+mod copies;
 mod door;
 mod kept;
 mod lanes;
