@@ -113,13 +113,8 @@ pub struct Whole {
 }
 
 impl Whole {
-    /// Where the head left the base's branch, and the head: the two sides of the change.
-    pub fn sides(&self) -> (&str, &str) {
-        (&self.start, &self.head)
-    }
-
     /// The paths it changes; a renamed file counts as a deletion and an addition.
-    pub fn paths(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(String::as_str)
     }
 
