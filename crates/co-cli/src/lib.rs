@@ -669,7 +669,9 @@ impl Cli {
         }
         // The fence around it keeps the settings closed.
         if let Area::FreeFunctions(args) = &self.command {
-            return args.alone();
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
         }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
@@ -701,6 +703,12 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        Cli::tell_used();
+        code
+    }
+
+    /// Logs what this process asked of the system.
+    fn tell_used() {
         let used = Used::by_the_process();
         tracing::debug!(
             programs = used.programs,
@@ -710,7 +718,6 @@ impl Cli {
             tallies = used.tallies,
             "what the command asked of the system"
         );
-        code
     }
 }
 
