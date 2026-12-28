@@ -187,6 +187,7 @@ pub use github::{
         Checks,
         Ci,
         Compare,
+        Cut,
         FileDiff,
         GitHubReview,
         Head,

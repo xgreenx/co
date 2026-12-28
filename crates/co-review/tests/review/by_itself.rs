@@ -49,6 +49,7 @@ use co_github::{
     Carry,
     Ci,
     Committed,
+    Cut,
     JobAttempt,
     LastCheck,
     Lent,
@@ -903,7 +904,7 @@ fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -
 }
 
 /// A repository that no row names goes by the checks that its branch requires at GitHub, as each last ended there. Breaks:
-/// take one without a result there for one that passed, though a commit's checks were not all read; ask them of a repository
+/// take one without a result there for one that passed, though not all was read; ask them of a repository
 /// that a row names; or let a red check that nobody requires keep the request, or a commit that was cut behind the results of
 /// all that are required.
 #[test]
@@ -943,19 +944,24 @@ fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
         Vec::<String>::new(),
         "it runs on requests alone"
     );
-    let cut = |request: &mut Complete| {
+    let cut = |request: &mut Complete, how: Cut| {
         for checks in request.github.branch_checks.values_mut() {
-            checks.cut = Some(commit_id(OLDER));
+            checks.cut = Some(how.clone());
         }
         request.ahead = Ahead::default();
     };
-    cut(&mut request);
+    cut(&mut request, Cut::Commits(commit_id(OLDER)));
+    let hidden = format!(
+        "the commits of merged requests hide those of {TRUNK} before {OLDER}, and not each required check has a newer result"
+    );
+    assert_eq!(request.leaves()?, [hidden]);
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
     let unread = format!(
         "{OLDER} on {TRUNK} has more checks than co reads, and not each required one has a newer result"
     );
     assert_eq!(request.leaves()?, [unread]);
     last(&mut request, &[("tests", passed), ("sign-off", passed)])?;
-    cut(&mut request);
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
     assert_eq!(request.leaves()?, Vec::<String>::new());
     last(&mut request, &[("nightly", passed)])?;
     let unsaid =

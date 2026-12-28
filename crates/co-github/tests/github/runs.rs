@@ -10,6 +10,7 @@ use co_github::{
     ActionsRun,
     BranchChecks,
     Conclusion,
+    Cut,
     Ended,
     Gate,
     GitHub,
@@ -431,7 +432,8 @@ mod jobs {
             last.iter().map(told).collect::<Vec<_>>(),
             ["lints Passed c", "tests Failed c", "sign-off Passed b"]
         );
-        assert_eq!(cut, Some("a".repeat(40).parse().expect("a commit")));
+        let commit = "a".repeat(40).parse().expect("a commit");
+        assert_eq!(cut, Some(Cut::Checks(commit)));
         assert!(script.query(0).contains("history(first: 50)"));
 
         let gone = r#"{"data": {"repository": {"ref": null}}}"#;
@@ -440,6 +442,34 @@ mod jobs {
         assert!(
             matches!(&refused, Err(GitHubError::NoRef { refs, .. }) if refs == "trunk"),
             "{refused:?}"
+        );
+    }
+
+    /// The newest commit merged a request whose commits took the places of the branch's own. Breaks: take what was read for
+    /// all of the branch; or take a branch without merges, of which as many were read as were asked for, for one that was cut.
+    #[test]
+    fn a_branch_hidden_behind_a_merged_request_is_cut() {
+        let commit = |own: &str, parent: &str| {
+            let (own, parent) = (own.repeat(40), parent.repeat(40));
+            format!(
+                r#"{{"oid": "{own}", "parents": {{"nodes": [{{"oid": "{parent}"}}]}}, "statusCheckRollup": null}}"#
+            )
+        };
+        let cut = |commits: &[String]| {
+            let nodes = commits.join(", ");
+            let answer = format!(
+                r#"{{"data": {{"repository": {{"ref": {{"target": {{"history": {{"nodes": [{nodes}]}}}}}}}}}}}}"#
+            );
+            let script = ScriptedGh::new(&[Answer::ok(&answer)]);
+            let checks = script.gh().branch_checks(&repo("o/r"), "trunk");
+            checks.expect("the checks").cut
+        };
+        let (tip, merge) = (commit("d", "c"), commit("c", "b"));
+        let last = "c".repeat(40).parse().expect("a commit");
+        assert_eq!(cut(&[tip.clone(), merge.clone()]), None);
+        assert_eq!(
+            cut(&[tip, merge, commit("1", "2")]),
+            Some(Cut::Commits(last))
         );
     }
 

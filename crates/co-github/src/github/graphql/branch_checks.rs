@@ -13,6 +13,7 @@ use crate::github::{
     },
     pull_request::{
         BranchChecks,
+        Cut,
         LastCheck,
         Outcome,
     },
@@ -62,14 +63,19 @@ impl BranchChecksRaw {
             .into_iter()
             .map(|commit| (commit.oid.clone(), commit))
             .collect();
-        let (mut last, mut cut) = (IndexMap::new(), None);
-        while let Some(commit) = next.take().and_then(|next| read.remove(&next)) {
+        let (mut last, mut cut, mut before) = (IndexMap::new(), None, None);
+        while let Some(one) = next.take() {
+            let Some(commit) = read.remove(&one) else {
+                // A branch without merges is read as far as was asked for.
+                cut = before.filter(|_| !read.is_empty()).map(Cut::Commits);
+                break;
+            };
             if commit
                 .status_check_rollup
                 .as_ref()
                 .is_some_and(Rollup::is_cut)
             {
-                cut = Some(commit.oid);
+                cut = Some(Cut::Checks(commit.oid));
                 break;
             }
             for (name, outcome) in commit.ended() {
@@ -80,6 +86,7 @@ impl BranchChecksRaw {
                 });
             }
             next = commit.parents.nodes.into_iter().next().map(|one| one.oid);
+            before = Some(commit.oid);
         }
         Some(BranchChecks {
             last: last.into_values().collect(),

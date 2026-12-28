@@ -40,6 +40,7 @@ use co_github::{
     CheckStands,
     Committed,
     Compare,
+    Cut,
     DaemonReads,
     FileDiff,
     Gh,
@@ -349,7 +350,7 @@ fn full() -> FakeGitHub {
                 outcome: Outcome::Failed,
                 commit: HEAD.parse().expect("a commit"),
             }],
-            cut: Some(HEAD.parse().expect("a commit")),
+            cut: Some(Cut::Commits(HEAD.parse().expect("a commit"))),
         },
     );
     github.files.insert(url(), vec!["src/a.rs".to_owned()]);

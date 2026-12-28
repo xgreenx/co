@@ -22,6 +22,7 @@ use co_github::{
     BranchChecks,
     Ci,
     Committed,
+    Cut,
     Ended,
     Gate,
     GitHub,
@@ -214,6 +215,17 @@ pub enum Leaves {
         /// The commit.
         commit: Sha,
     },
+    /// The commits of merged requests left none of the branch it goes into to read before this one, and a check that is
+    /// required has no result since.
+    #[error(
+        "the commits of merged requests hide those of {branch} before {commit}, and not each required check has a newer result"
+    )]
+    CutCommits {
+        /// The branch.
+        branch: String,
+        /// The commit.
+        commit: Sha,
+    },
     /// None of the last runs of this workflow on the branch it goes into says how its files stand.
     #[error("none of the last runs of {workflow} on {branch} tells whether it passes")]
     Unsaid {
@@ -235,6 +247,7 @@ impl Leaves {
                 | Leaves::Unsaid { .. }
                 | Leaves::UnsaidChecks(_)
                 | Leaves::CutChecks { .. }
+                | Leaves::CutCommits { .. }
         )
     }
 
@@ -285,7 +298,8 @@ impl Leaves {
             | Leaves::Unwatched(_)
             | Leaves::Unsaid { .. }
             | Leaves::UnsaidChecks(_)
-            | Leaves::CutChecks { .. } => true,
+            | Leaves::CutChecks { .. }
+            | Leaves::CutCommits { .. } => true,
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
@@ -352,7 +366,7 @@ impl Leaves {
                 "a run on a push to that branch clears it: where the checks run on pull requests alone, have their workflow run on \
                  pushes there too, or name one that does in a [[main]] row of runs.toml"
             }
-            Leaves::CutChecks { .. } => {
+            Leaves::CutChecks { .. } | Leaves::CutCommits { .. } => {
                 "a [[main]] row in runs.toml that names a workflow clears it"
             }
             Leaves::Unwatched(_) => {
@@ -374,7 +388,7 @@ impl Leaves {
 
     /// What the checks that are required of a request with the checks `ci` leave to a person, by how each last ended on the
     /// branch that it goes into. One without a result there keeps nothing beside another, since some run on requests alone,
-    /// but where a commit's checks were cut; nor does one that is `spared`.
+    /// but where not all was read; nor does one that is `spared`.
     fn red_checks(
         github: &impl GitHub,
         ahead: &Ahead,
@@ -386,9 +400,10 @@ impl Leaves {
         last.retain(|check| ci.required.contains(&check.name));
         let told: BTreeSet<_> = last.iter().map(|check| &check.name).collect();
         let is_whole = ci.required.iter().all(|name| told.contains(name));
-        let cut = cut.filter(|_| !is_whole).map(|commit| Leaves::CutChecks {
-            branch: ci.base.clone(),
-            commit,
+        let branch = ci.base.clone();
+        let cut = cut.filter(|_| !is_whole).map(|cut| match cut {
+            Cut::Checks(commit) => Leaves::CutChecks { branch, commit },
+            Cut::Commits(commit) => Leaves::CutCommits { branch, commit },
         });
         if last.is_empty() && cut.is_none() {
             return Ok(vec![Leaves::UnsaidChecks(ci.base.clone())]);

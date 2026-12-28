@@ -646,8 +646,18 @@ pub enum Outcome {
 pub struct BranchChecks {
     /// Each that says something of one of its last commits.
     pub last: Vec<LastCheck>,
-    /// The newest commit with more checks than are read, if one came up: neither it nor one before it tells of any.
-    pub cut: Option<Sha>,
+    /// Where the read ended before the branch did, if there: nothing older tells of any.
+    pub cut: Option<Cut>,
+}
+
+/// Why the checks of a branch were not all read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cut {
+    /// This commit has more checks than are read, and none of them is told.
+    Checks(Sha),
+    /// This is the last commit of the branch that was read: those of merged requests took the place of the ones before.
+    Commits(Sha),
 }
 
 /// How a check of a branch last ended.
