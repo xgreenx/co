@@ -478,7 +478,7 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
             "merges after",
         ),
         (
-            with(|_, merge, _| merge.into_default = false)?,
+            with(|_, merge, _| merge.base = "next".to_owned())?,
             "would merge into",
         ),
         (

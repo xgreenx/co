@@ -100,7 +100,8 @@ impl Answers {
                 rebaseable: true,
                 state: PrState::Open,
                 stacked_on: None,
-                into_default: true,
+                base: "main".to_owned(),
+                default_branch: "main".to_owned(),
                 by_itself: false,
                 landed: None,
                 vetoers: Vec::new(),
@@ -631,7 +632,7 @@ fn a_pr_on_another_branch_than_the_default_one_does_not_merge_now() -> Outcome {
         let mut answers = Answers::passing();
         answers.merge.status = status;
         answers.merge.stacked_on = stacked_on.map(str::parse).transpose()?;
-        answers.merge.into_default = false;
+        answers.merge.base = "next".to_owned();
         let printed = answers.state(&desk, URL)?;
         assert!(
             printed.contains(&format!("\nmergeable: {says}\n")),

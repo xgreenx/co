@@ -278,7 +278,8 @@ pub(crate) fn github() -> FakeGitHub {
         rebaseable: true,
         state: PrState::Open,
         stacked_on: None,
-        into_default: true,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
         landed: None,
         vetoers: Vec::new(),
@@ -460,7 +461,7 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
         (
             with(|ci, merge, _| {
                 ci.base = "t010-merged".to_owned();
-                merge.into_default = false;
+                merge.base = "next".to_owned();
             })?,
             "would merge into t010-merged",
         ),

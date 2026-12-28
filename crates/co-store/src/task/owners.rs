@@ -168,21 +168,21 @@ enum Stop {
 }
 
 impl Stop {
-    /// Who moves on what `blocked` says; none where that is judged elsewhere: a missing approval by the merge owner, asked
+    /// Who moves on what `blocked` says of a PR that stands as `state`; none where that is judged elsewhere: a missing approval by the merge owner, asked
     /// changes by [`MergeState::asks_changes`], and checks at the merge.
-    fn of(blocked: Blocked) -> Option<Stop> {
+    fn of(blocked: Blocked, state: &MergeState) -> Option<Stop> {
         Some(match blocked {
             Blocked::Draft => Stop::Authors(
                 "on hold or unfinished: read its last comment first".to_owned(),
             ),
-            Blocked::After(base) => {
-                Stop::Rests(format!("waits on {base}, its base, to merge first"))
+            Blocked::After(first) => {
+                Stop::Rests(format!("waits on {first}, its base, to merge first"))
             }
             Blocked::OtherBase => {
-                Stop::Authors("set its base to the repo's default branch".to_owned())
+                Stop::Authors(format!("set its base to {}", state.default_branch))
             }
             Blocked::Conflicts | Blocked::Behind => {
-                Stop::Authors("merge main".to_owned())
+                Stop::Authors(format!("merge {}", state.base))
             }
             Blocked::NeedsApproval
             | Blocked::ChangesRequested
@@ -427,7 +427,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
     /// author's, whoever merges it. A PR whose base is another open PR's head waits on that PR: merged now, it would
     /// land in that PR's branch. GitHub reports BEHIND only where a branch rule requires an up-to-date branch, the one
-    /// case a PR merges main. A PR GitHub cannot rebase is its author's only in a repo that merges by rebase alone, and
+    /// case a PR merges its base. A PR GitHub cannot rebase is its author's only in a repo that merges by rebase alone, and
     /// once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
     fn merge_stop(state: Option<&MergeState>) -> Option<Stop> {
         let state = state?;
@@ -439,16 +439,18 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Some(if let Some(settled) = settled {
             // GitHub settles it before co's next sync records it: without this a merged PR rings "your merge".
             Stop::Rests(format!("waits on co's sync: GitHub reports it {settled}"))
-        } else if let Some(stop) = state.blocks().find_map(Stop::of) {
+        } else if let Some(stop) =
+            state.blocks().find_map(|blocked| Stop::of(blocked, state))
+        {
             stop
         } else if !state.rebaseable
             && state.methods.rebase_alone()
             && state.status != MergeStatus::Unknown
         {
-            Stop::Authors(
-                "open it again from main with its own commits: GitHub cannot rebase it"
-                    .to_owned(),
-            )
+            Stop::Authors(format!(
+                "open it again from {} with its own commits: GitHub cannot rebase it",
+                state.base
+            ))
         } else if state.asks_changes() {
             Stop::Authors("answer the changes requested on GitHub".to_owned())
         } else {

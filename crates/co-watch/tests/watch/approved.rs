@@ -105,7 +105,8 @@ fn state(status: MergeStatus) -> MergeState {
         rebaseable: true,
         state: PrState::Open,
         stacked_on: None,
-        into_default: true,
+        base: "main".to_owned(),
+        default_branch: "main".to_owned(),
         by_itself: false,
         landed: None,
         vetoers: Vec::new(),
@@ -421,11 +422,13 @@ fn a_conflict_is_named_beside_a_silent_seat() {
 fn what_keeps_an_approved_pr_from_merging_is_named() {
     let stacked = MergeState {
         stacked_on: Some(OWNERS.parse().expect("a PR link")),
-        into_default: false,
+        base: "next".to_owned(),
+        default_branch: "main".to_owned(),
         ..state(MergeStatus::Clean)
     };
     let other_base = MergeState {
-        into_default: false,
+        base: "next".to_owned(),
+        default_branch: "main".to_owned(),
         ..state(MergeStatus::Clean)
     };
     let vetoed = MergeState {

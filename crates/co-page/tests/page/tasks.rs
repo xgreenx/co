@@ -223,7 +223,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         "**Cart** again | dev-1 (reader: dev-2) | open",
         "Till | dev-1 (took; was free (developer)) | open",
         "Shelf | free (developer) | open",
-        "Sign | dev-10 | parked (until **spring** and `cart.md`)",
+        "Sign | dev-10 | held (until **spring** and `cart.md`)",
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
@@ -256,7 +256,7 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.more.on_hold)),
-        ["-", "-", "-", "parked (until spring and cart.md)"]
+        ["-", "-", "-", "held (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 1, 0, 0]);
@@ -339,10 +339,7 @@ fn what_the_list_holds_is_missing_and_uncounted() {
         "intake.md",
         "- **Goal**: What T-0008 needs. More.\n",
     );
-    let rows = [
-        "Cart | dev-1 | open",
-        "Till | dev-1 | parked (after T-0008)",
-    ];
+    let rows = ["Cart | dev-1 | open", "Till | dev-1 | held (after T-0008)"];
     page.write("T-0001", "plan.md", &plan(&rows));
     page.write(
         "T-0004",
@@ -447,11 +444,8 @@ fn a_row_says_when_its_line_was_last_written() {
 
     let first = written();
     fs::rename(git.root().join(".git"), git.root().join("away")).expect("no history");
-    fs::write(
-        &file,
-        plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"]),
-    )
-    .expect("the plan");
+    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"]))
+        .expect("the plan");
     let plan = File::options().write(true).open(&file).expect("the plan");
     let changed: Timestamp = days[1].parse().expect("a moment");
     plan.set_modified(changed.into()).expect("its last change");

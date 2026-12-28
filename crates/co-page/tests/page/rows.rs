@@ -157,18 +157,18 @@ fn each_row_says_how_much_work_it_is_where_its_plan_does() {
     assert_eq!(points, [Some(0), Some(13), None, None]);
 }
 
-/// A piece waits for no piece that is done with a note behind it, and a plan's word for work holds none back. Breaks: take
-/// every row that is not closed for one others wait for; or take `working` for a hold.
+/// A piece waits for no piece that is done with a note behind it, and an open one is held by none but what it names. Break: take
+/// every row that is not closed for one others wait for.
 #[test]
 fn a_row_waits_for_none_that_is_done_with_a_note() {
     let page = Page::open();
     page.hire("local_dev", "dev-1");
     let rows = [
         "Core | dev-1 | any | done (live since noon)",
-        "Cart | dev-1 (took; was free (developer)) | after Core | open",
-        "Till | dev-1 (took; was free (developer)) | any | working",
-        "Sign | dev-1 (took; was free (developer)) | after Till | in review",
-        "Lamp | dev-1 (took; was free (developer)) | any | in progress",
+        "Cart | dev-1 (took; was free (developer)) | Core | open",
+        "Till | dev-1 (took; was free (developer)) | any | open",
+        "Sign | dev-1 (took; was free (developer)) | Till | open",
+        "Lamp | dev-1 (took; was free (developer)) | any | open",
     ];
     page.write("T-0001", "plan.md", &ordered(&rows));
 

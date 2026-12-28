@@ -943,10 +943,10 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         row(Some("B")).refused(),
         format!("row B of {task} is dev-7's, who took it.")
     );
-    plan(&[("A", "parked (the owner's word)"), ("B", "done")])?;
+    plan(&[("A", "held (the owner's word)"), ("B", "done")])?;
     let held = row(Some("A"))?;
     assert!(
-        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("parked")),
+        matches!(&held, RowOfPr::Untaken(row, why) if row == "A" && why.reason().contains("held")),
         "{held:?}"
     );
     let auditors = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | free (security-auditor) | a.rs | open |\n";

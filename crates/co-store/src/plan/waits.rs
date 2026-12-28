@@ -52,13 +52,8 @@ use crate::{
     },
 };
 
-/// The state of a row that waits for what its plan names, and for nothing a person holds back.
-const WAITING: &str = "waiting";
-/// The words before the names in a cell: `after Mark`.
-static OPENING: LazyLock<Regex> =
-    pattern!(r"(?i)^(?:starts after|after|waits for|waits on)\s+");
-/// What stands between two names.
-static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
+/// What stands between two names of a cell.
+const BETWEEN: char = ',';
 /// The page of a release on GitHub: its repository, and its tag as a browser writes it.
 static RELEASE_PAGE: LazyLock<Regex> =
     pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
@@ -145,9 +140,8 @@ impl Need {
         if NOTHING.contains(&bare.to_lowercase().as_str()) {
             return Vec::new();
         }
-        let names = OPENING.replace(bare, "");
-        let names = BETWEEN
-            .split(&names)
+        let names = bare
+            .split(BETWEEN)
             .map(|name| name.trim_matches([' ', '*', '_', '`', '<', '>']));
         names
             .filter(|name| !name.is_empty())
@@ -536,11 +530,6 @@ impl Need {
 }
 
 impl Row {
-    /// Whether its state is [`WAITING`] alone: it stands ready once what it names has come.
-    pub(crate) fn is_waiting(&self) -> bool {
-        self.standing() == WAITING
-    }
-
     /// What the words of its hold name that ends without a word of anybody: requests, releases, runs and
     /// questions.
     pub fn held_for(&self) -> Vec<Need> {
@@ -568,12 +557,8 @@ impl Row {
 
     /// Why nobody can start it now, where what it names stands as `needed` says; none for a row to start.
     pub fn held(&self, mut needed: Vec<Needed>) -> Option<Wait> {
-        if let Some(state) = self.on_hold() {
-            return Some(Wait::State(Row::cut(state)));
-        }
-        // It names nothing whose end would open it.
-        if self.is_waiting() && self.needs.is_empty() {
-            return Some(Wait::State(WAITING.to_owned()));
+        if let Some(why) = self.held_as() {
+            return Some(Wait::State(why));
         }
         needed.retain(|one| one.stands != Stands::Done);
         (!needed.is_empty()).then_some(Wait::For(needed))

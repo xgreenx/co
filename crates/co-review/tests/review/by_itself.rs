@@ -631,7 +631,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
                 .merge_state
                 .get_mut(URL)
                 .ok_or("PR 9's merge state")?;
-            merge.into_default = false;
+            merge.base = "next".to_owned();
             Ok(())
         }),
         ("its base", |request| {

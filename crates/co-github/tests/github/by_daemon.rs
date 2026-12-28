@@ -244,7 +244,8 @@ fn full() -> FakeGitHub {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: Some("https://github.com/acme/r/pull/6".parse().expect("a link")),
-            into_default: true,
+            base: "main".to_owned(),
+            default_branch: "main".to_owned(),
             methods: MergeMethods {
                 rebase: false,
                 merge: true,
