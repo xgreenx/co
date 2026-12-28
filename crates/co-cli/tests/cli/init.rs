@@ -61,6 +61,8 @@ impl Home {
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", &self.git)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // The build folder may lie in a repository of its own.
+            .env("GIT_CEILING_DIRECTORIES", self.home.path().canonicalize()?)
             .output()?)
     }
 
@@ -319,6 +321,8 @@ fn what_is_no_project_beside_the_company_makes_none() -> Outcome {
     let shop = home.project("shop", "main")?;
     let inside = shop.join("office");
     fs::create_dir(&inside)?;
+    let part = shop.join("part");
+    fs::create_dir(&part)?;
     let loose = home.project("loose", "main")?;
     home.run(Path::new("git"), &loose, &["checkout", "-q", "--detach"])?
         .said()?;
@@ -328,6 +332,7 @@ fn what_is_no_project_beside_the_company_makes_none() -> Outcome {
         (&folder, named(&plain), "is no git repository with a commit"),
         (&folder, named(&bare), "is no git repository with a commit"),
         (&folder, named(&loose), "stands on no branch"),
+        (&folder, named(&part), "is a folder of the repository"),
         (&folder, named(&folder.join("none")), "is unknown"),
         (
             &folder,

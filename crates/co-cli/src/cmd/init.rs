@@ -146,6 +146,14 @@ pub enum InitError {
         /// What git said.
         source: Box<InitError>,
     },
+    /// A project's folder lies in a repository and is not its top.
+    #[error("the project {} is a folder of the repository {}: name that one", .folder.display(), .top.display())]
+    Inside {
+        /// The folder.
+        folder: PathBuf,
+        /// The repository's.
+        top: PathBuf,
+    },
     /// A project's checkout stands on a commit and on no branch.
     #[error("the project {} stands on no branch: `git switch <its main branch>` there first", .0.display())]
     NoBranch(PathBuf),
@@ -278,7 +286,7 @@ struct Project {
 }
 
 impl Project {
-    /// The git repository that holds `named`, below `home`.
+    /// The git repository whose folder is `named`, below `home`.
     fn at(named: &Path, home: &Path) -> Result<Project, InitError> {
         let named = fs::canonicalize(named).map_err(|source| InitError::NoFolder {
             folder: named.to_owned(),
@@ -292,13 +300,20 @@ impl Project {
         let top = inside
             .git(&["rev-parse", "--show-toplevel"])
             .map_err(none)?;
+        let top = PathBuf::from(top);
+        if top != inside.0 {
+            return Err(InitError::Inside {
+                folder: inside.0,
+                top,
+            });
+        }
         inside
             .git(&["rev-parse", "--verify", "HEAD^{commit}"])
             .map_err(none)?;
         let main = inside
             .git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
             .map_err(|_| InitError::NoBranch(inside.0.clone()))?;
-        let folder = PathBuf::from(top);
+        let folder = top;
         let checkout = match folder.strip_prefix(home) {
             Ok(checkout) if !checkout.as_os_str().is_empty() => {
                 checkout.to_string_lossy().into_owned()

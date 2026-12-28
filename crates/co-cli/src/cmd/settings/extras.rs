@@ -34,6 +34,7 @@ use crate::{
                 Standings,
             },
         },
+        settings::Setting,
         update::swapped::Job,
     },
 };
@@ -144,7 +145,11 @@ impl Part {
                 .map_err(|e| refused(&e))?
                 .machine()
                 .is_some(),
-            Part::Page => Site::of(build).map_err(|e| refused(&e))?.is_some(),
+            Part::Page => {
+                let file = build.path().join(Setting::Page.file());
+                file.try_exists().map_err(|e| refused(&e))?
+                    && Site::of(build).map_err(|e| refused(&e))?.is_some()
+            }
             Part::Model => {
                 let home: &Home = ctx.company.home()?;
                 SearchFiles::of(home, main).stands()
