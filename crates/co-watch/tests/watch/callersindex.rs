@@ -529,6 +529,12 @@ fn the_newest_main_is_compiled_once() {
     assert!(desk.shelf().holds(&last).expect("a look"));
 }
 
+/// The byte `ff` and the end of a line, packed as gzip.
+const NO_TEXT: [u8; 22] = [
+    0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xfb, 0xcf, 0x05, 0x00,
+    0x93, 0x06, 0x28, 0x32, 0x02, 0x00, 0x00, 0x00,
+];
+
 /// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
 /// asks by it with an error for good.
 #[test]
@@ -542,24 +548,18 @@ fn a_damaged_index_is_made_anew() {
             )
         })
         .collect();
-    let bytes = |place: Range<usize>| {
-        move |index: &mut Vec<u8>| {
-            index[place.clone()]
-                .iter_mut()
-                .for_each(|byte| *byte ^= 0xff);
-        }
+    let altered = |index: &mut Vec<u8>, place: Range<usize>| {
+        index[place].iter_mut().for_each(|byte| *byte ^= 0xff);
     };
-    let damages: [(&str, &dyn Fn(&mut Vec<u8>)); 6] = [
-        ("empty", &Vec::clear),
-        ("its first half", &|index| index.truncate(index.len() / 2)),
-        ("another beginning", &bytes(0..4)),
-        ("another first line", &bytes(40..60)),
-        ("another middle", &|index| {
-            bytes(index.len() / 2..index.len() / 2 + 40)(index)
-        }),
-        ("zeros", &|index| index.fill(0)),
-    ];
-    for (part, damage) in damages {
+    for part in [
+        "empty",
+        "its first half",
+        "another beginning",
+        "another first line",
+        "another middle",
+        "zeros",
+        "no text",
+    ] {
         let desk = Desk::new();
         let (origin, main) = desk.main_of("o/r");
         desk.project(&["o/r"]);
@@ -577,7 +577,17 @@ fn a_damaged_index_is_made_anew() {
             .find(|file| file.to_string_lossy().contains(main.as_str()))
             .expect("an index");
         let mut index = fs::read(&file).expect("read");
-        damage(&mut index);
+        let half = index.len() / 2;
+        match part {
+            "empty" => index.clear(),
+            "its first half" => index.truncate(half),
+            "another beginning" => altered(&mut index, 0..4),
+            "another first line" => altered(&mut index, 40..60),
+            "another middle" => altered(&mut index, half..half + 40),
+            "zeros" => index.fill(0),
+            // A whole archive, of one byte that begins no letter.
+            _ => index = NO_TEXT.to_vec(),
+        }
         fs::write(&file, index).expect("written");
         let shelf = desk.shelf();
         let asked = Asked {
