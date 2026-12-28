@@ -31,6 +31,7 @@ use crate::{
         Copies,
     },
     entry::What,
+    picked::GOES_ON,
     quiet::{
         Quiet,
         Quietly,
@@ -298,7 +299,7 @@ const VALUED: &[&str] = &[
 const QUIET: &[&str] = &[
     "--locked",
     "--offline",
-    "--no-fail-fast",
+    GOES_ON,
     "--nocapture",
     "-q",
     "--quiet",

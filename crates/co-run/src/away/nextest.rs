@@ -9,14 +9,15 @@ use super::{
     Git,
     Stays,
 };
-use crate::picked::PickedTests;
+use crate::picked::{
+    GOES_ON,
+    PickedTests,
+};
 
 /// What the machine runs in the place of the command.
 const SCRIPT: &str = include_str!("nextest.sh");
 /// By this file a project says that nextest runs its tests.
 const SETTINGS: &str = ".config/nextest.toml";
-/// The option by which a run tells every test that fails, in cargo and in nextest.
-const GOES_ON: &str = "--no-fail-fast";
 /// The option of nextest by which a run ends at the first.
 const ENDS_EARLY: &str = "--fail-fast";
 /// The options of `cargo test` that nextest reads alike.
@@ -124,6 +125,10 @@ impl Nextest {
             return Ok(command);
         }
         let digests = picked.map(PickedTests::digests).unwrap_or_default();
+        let command = match picked {
+            Some(picked) => picked.kept(command),
+            None => command,
+        };
         let texts = nextest.as_ref().is_some_and(|nextest| nextest.texts);
         let texts = if texts { "texts" } else { "none" };
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);

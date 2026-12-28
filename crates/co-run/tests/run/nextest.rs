@@ -251,10 +251,10 @@ fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Ou
 
 /// Breaks: let a trial go on past the first test that fails.
 #[test]
-fn a_run_until_one_fails_ends_nextest_at_the_first() -> Outcome {
+fn a_run_until_one_fails_ends_at_the_first() -> Outcome {
     let bench = Bench::open()?;
     bench.commit(&[(SETTINGS, "")])?;
-    let mut what = bench.run(&["cargo", "test", "--workspace"])?;
+    let mut what = bench.run(&["cargo", "test", "--workspace", "--no-fail-fast"])?;
     let picked = PickedTests::of(["it_stands".to_owned()].into(), 9);
     what.picked = picked.map(PickedTests::until_one_fails);
     assert_eq!(
@@ -263,11 +263,17 @@ fn a_run_until_one_fails_ends_nextest_at_the_first() -> Outcome {
     );
     let words = bench.job(&what)?.command;
     let names = ["it_stands".to_owned()];
-    let (ran, ..) = Built(&[("one", &names)]).ran(&words, true)?;
-    assert!(
-        ran.contains(" --fail-fast ") && !ran.contains(" --no-fail-fast"),
-        "{ran}"
-    );
+    let built = [("one", &names[..])];
+    for (has_nextest, starts) in [
+        (
+            true,
+            "cargo nextest run --fail-fast --no-tests=pass --workspace",
+        ),
+        (false, "cargo test --workspace"),
+    ] {
+        let (ran, ..) = Built(&built).ran(&words, has_nextest)?;
+        assert_eq!(ran, format!("{starts} -- 1: it_stands\n"));
+    }
     Ok(())
 }
 

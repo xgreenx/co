@@ -163,8 +163,6 @@ const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 /// How long its Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
-/// The option by which a run tells every test that fails: a trial ends at the first.
-const GOES_ON: &str = "--no-fail-fast";
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
 
@@ -853,14 +851,11 @@ impl AddArgs {
 
     /// Adds this one alone, over `shared`; gives the repository it runs in, where that is known.
     fn add(
-        mut self,
+        self,
         queue: &Queue<'_, '_>,
         lanes: &Lanes,
         shared: &OnceCell<Ground>,
     ) -> Result<(Option<Repo>, Added), Refusal> {
-        if self.trial {
-            self.command.retain(|word| word != GOES_ON);
-        }
         lanes.admits(&self.command)?;
         let front = self
             .front

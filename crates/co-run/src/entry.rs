@@ -152,16 +152,25 @@ impl What {
 
     /// The words that a machine starts, with the tests that it keeps to.
     pub(crate) fn words(&self) -> Vec<String> {
-        let picked = self.picked.iter().flat_map(PickedTests::words);
-        self.command.iter().cloned().chain(picked).collect()
+        let command = self.command.clone();
+        match &self.picked {
+            Some(picked) => picked
+                .kept(command)
+                .into_iter()
+                .chain(picked.words())
+                .collect(),
+            None => command,
+        }
     }
 
     /// Its command as a reader sees it, with how many of the tests it runs.
     pub fn said(&self) -> String {
-        let command = self.command.join(" ");
         match &self.picked {
-            Some(picked) => format!("{command} ({picked})"),
-            None => command,
+            Some(picked) => {
+                let command = picked.kept(self.command.clone()).join(" ");
+                format!("{command} ({picked})")
+            }
+            None => self.command.join(" "),
         }
     }
 
