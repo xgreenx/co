@@ -5,3 +5,5 @@
 - **`co callers lints` prints what the lints find in what a change adds.**
 - **The daemon reads each repository with an open pull request, and each where members work that a task names.** Neither needs
   a line in `projects.toml`, and a company needs no such file for it. `co settings project` asks for none any more.
+- **A change that touches no code is told so at once.** `co callers` and the questions of `co pr link` ask git for that, so the
+  answer waits for no build of another request.

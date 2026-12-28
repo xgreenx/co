@@ -409,13 +409,38 @@ fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
         let said = format!("co: co callers: {said} that can be read here\n");
         assert_eq!(told.stderr, said, "{told}");
     }
+    let head = world.freshened()?.parse()?;
     let (untouched, by) = (NoIndex::Never(Why::Untouched), "a".repeat(40).parse()?);
-    shelf.keep_none(&world.base.parse()?, Some(&by), untouched)?;
+    shelf.keep_none(&head, Some(&by), untouched)?;
     let told = world.co(&["of"])?;
     assert!(
         told.stderr.contains("`co daemon` starts one"),
         "from another commit: {told}"
     );
+    Ok(())
+}
+
+/// Break: have a change without code wait for its turn to be built, behind the builds of others.
+#[test]
+fn a_change_without_code_is_told_so_before_anything_is_built() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("README.md"), "A station.\n")?;
+    let head = clone.commit_all("a text");
+    let copies = world.state()?.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let copy = copies.join("station.git");
+    clone.run(&["clone", "-q", "--bare", ".", &copy.to_string_lossy()]);
+    let ends = (world.base.as_str(), head.as_str());
+    for told in [
+        world.co(&["of"])?,
+        world.co(&["traces"])?,
+        world.co_elsewhere(ends, &["of", REQUEST])?,
+        world.co_elsewhere(ends, &["traces", REQUEST])?,
+    ] {
+        let said = "co: co callers: the change touches no code that can be read here\n";
+        assert_eq!(told.stderr, said, "{told}");
+    }
     Ok(())
 }
 

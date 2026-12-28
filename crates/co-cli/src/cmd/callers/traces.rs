@@ -93,7 +93,10 @@ impl TracesArgs {
     fn made(&self, ctx: &Context<'_>) -> Result<Traces, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
         let traces = followed.told(Makers::Anybody, ctx, |shelf| {
-            Ok(shelf.traces(&followed.asked(), &System::default())?)
+            match shelf.traces(&followed.asked(), &System::default())? {
+                None => followed.lacks(),
+                traces => Ok(traces),
+            }
         })?;
         match traces {
             Answered::Now(traces) => Ok(traces),

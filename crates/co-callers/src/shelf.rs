@@ -10,6 +10,7 @@ use crate::{
     Found,
     Index,
     Read,
+    Readers,
     Source,
     Switched,
     Traces,
@@ -581,6 +582,25 @@ impl Shelf {
             .map(|_| Why::NoCode))
     }
 
+    /// Why nothing is known of who calls what `asked` changes, where its head has no index. Git tells whether it touches code:
+    /// that waits for no build, and it holds from this base. None where a build is to tell.
+    pub fn why_none(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Why>, ShelfError> {
+        let why = self.why(&asked.head)?;
+        if !matches!(why, None | Some(Why::Untouched)) {
+            return Ok(why);
+        }
+        let ends = (&asked.base, &asked.head);
+        Ok(match Readers::any_reads(asked.clone, ends, runner) {
+            Ok(true) => None,
+            Ok(false) => Some(Why::Untouched),
+            Err(_) => why,
+        })
+    }
+
     /// Lets go of what another program made, once this one's answers in its place, and of the readings that are too old or
     /// beyond the room. The newest one of main stays, and so does what the requests at `heads` need, and those of `strangers`
     /// by their numbers: their own, and those that they are compared with.
@@ -653,7 +673,7 @@ impl Shelf {
             }
             None => Answer::NoIndex {
                 head: asked.head.clone(),
-                why: self.why(&asked.head)?,
+                why: self.why_none(asked, runner)?,
             },
         })
     }
@@ -672,7 +692,7 @@ impl Shelf {
         };
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(after) = shelf.read(change.head)? else {
-            let why = self.why(change.head)?.map_or_else(
+            let why = self.why_none(&asked, runner)?.map_or_else(
                 || "its last commit is not built yet".to_owned(),
                 |why| why.to_string(),
             );
@@ -772,7 +792,7 @@ impl Shelf {
                     return Ok(Brought::Again(why.into_why().to_string()));
                 }
                 Some(Reading::None(NoIndex::Never(why))) => Some(why),
-                None => self.why(&asked.head)?,
+                None => self.why_none(asked, runner)?,
             };
             return Ok(match why {
                 None => Brought::NotYet,

@@ -317,6 +317,18 @@ impl Followed {
         Ok(Answered::Waits(waits))
     }
 
+    /// None, for a shelf without an index of the last commit; a refusal where the change touches no code: no build tells
+    /// more of it.
+    pub(crate) fn lacks<T>(&self) -> Result<Option<T>, Refusal> {
+        match self
+            .knowing()?
+            .why_none(&self.asked(), &System::default())?
+        {
+            Some(why @ Why::Untouched) => Err(Refusal::new(format!("co callers: {why}"))),
+            _ => Ok(None),
+        }
+    }
+
     /// Those of the daemon's indexes that say most of the last commit.
     pub(crate) fn knowing(&self) -> Result<&Shelf, Refusal> {
         let pointed = self.pointed.note(&self.head)?;
@@ -338,10 +350,10 @@ impl Followed {
     /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, else that it `waits`, and
     /// `again`, the command that answers once the daemon built it.
     pub(crate) fn no_index(&self, waits: &str, again: &str) -> Result<Refusal, Refusal> {
-        let why = self.knowing()?.why(&self.head)?;
-        // That it touches no code since another commit says nothing of this change.
-        let is_told = why != Some(Why::Untouched) || self.is_settled()?;
-        let why = match why.filter(|_| is_told) {
+        let why = self
+            .knowing()?
+            .why_none(&self.asked(), &System::default())?;
+        let why = match why {
             Some(why @ (Why::NoCode | Why::Untouched)) => {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }

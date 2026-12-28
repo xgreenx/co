@@ -406,12 +406,10 @@ impl OfArgs {
     fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let followed = self.of.followed(self.since.as_deref(), ctx)?;
         let reaches = followed.told(Makers::Anybody, ctx, |shelf| {
-            Ok(
-                match shelf.reaches(&followed.asked(), &System::default())? {
-                    Answer::Reaches(reaches) => Some(reaches),
-                    Answer::NoIndex { .. } => None,
-                },
-            )
+            match shelf.reaches(&followed.asked(), &System::default())? {
+                Answer::Reaches(reaches) => Ok(Some(reaches)),
+                Answer::NoIndex { .. } => followed.lacks(),
+            }
         })?;
         let reaches = match reaches {
             Answered::Now(reaches) => reaches,
