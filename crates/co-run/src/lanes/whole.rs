@@ -15,6 +15,8 @@ pub enum WholeRun {
     Forge,
     /// The browser tests of a file or of all, and none by its name.
     Playwright,
+    /// Another command, word for word as the push has it.
+    Step,
 }
 
 impl fmt::Display for WholeRun {
@@ -22,6 +24,7 @@ impl fmt::Display for WholeRun {
         f.write_str(match self {
             WholeRun::Clippy => "Clippy",
             WholeRun::Cargo | WholeRun::Forge | WholeRun::Playwright => "the tests",
+            WholeRun::Step => "this command",
         })
     }
 }
@@ -44,7 +47,10 @@ impl WholeRun {
             return match (cargo.verb, &cargo.names[..]) {
                 ("clippy", _) => Some(WholeRun::Clippy),
                 ("test", names) if !named(names) => Some(WholeRun::Cargo),
-                ("nextest", ["run", names @ ..]) if !named(names) => {
+                ("llvm-cov", ["test" | "nextest", names @ ..] | names)
+                | ("nextest", ["run", names @ ..])
+                    if !named(names) =>
+                {
                     Some(WholeRun::Cargo)
                 }
                 _ => None,
@@ -65,6 +71,17 @@ impl WholeRun {
         }
     }
 
+    /// The one that `command` is of those that a push with `steps` makes.
+    pub fn within(command: &[String], steps: &[Vec<Vec<String>>]) -> Option<WholeRun> {
+        let mut each = steps.iter().flatten();
+        match WholeRun::of(command) {
+            Some(whole) => each
+                .any(|step| WholeRun::of(step) == Some(whole))
+                .then_some(whole),
+            None => each.any(|step| step == command).then_some(WholeRun::Step),
+        }
+    }
+
     /// How a member starts by hand what they work on, in a sentence.
     pub fn by_name(self) -> &'static str {
         match self {
@@ -80,6 +97,7 @@ impl WholeRun {
             WholeRun::Playwright => {
                 "A test that you write starts by its name: `co run add -- npx playwright test <file> -g \"<name>\"`"
             }
+            WholeRun::Step => "The same program starts by hand with other words",
         }
     }
 }

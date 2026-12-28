@@ -1,4 +1,4 @@
-//! What a member starts by hand before a push where the settings leave them the tests that they name.
+//! What a member starts by hand before a push: no Clippy, and the tests that they name where the settings leave them those.
 
 use co_core::Refusal;
 use co_run::{
@@ -14,45 +14,26 @@ use super::{
 };
 
 impl Queue<'_, '_> {
-    /// Refuses `asked` over `files` where it is a whole run that a push of them makes by itself, and the settings leave a
-    /// member the tests that they name. The manager starts any, and so does whoever measures, takes a line out for a trial
-    /// or has tests that this machine alone answers.
+    /// Refuses `asked` over `files` where a push of them makes that run by itself: Clippy always, and another one where the
+    /// settings leave a member the tests that they name. The manager starts any. Whoever measures, takes a line out for a
+    /// trial or has tests that this machine alone answers starts all but Clippy.
     pub(crate) fn leaves_to_push(
         &self,
         asked: &AddArgs,
         files: &Files,
         lanes: &Lanes,
     ) -> Result<(), Refusal> {
-        let Some(whole) = WholeRun::of(&asked.command) else {
+        let steps = lanes.push(&files.clone, files.repo.as_ref());
+        let Some(whole) = WholeRun::within(&asked.command, &steps) else {
             return Ok(());
         };
-        let is_named_only = files
-            .repo
-            .as_ref()
-            .is_some_and(|repo| lanes.names_by_hand(repo));
-        if !is_named_only
-            || asked.trial
-            || asked.mac.is_some() && whole != WholeRun::Clippy
-            || files.is_apart(&asked.command)
-        {
-            return Ok(());
-        }
-        let measures = asked
-            .front
-            .as_deref()
-            .map(|reason| lanes.front(reason))
-            .transpose()?
-            .is_some_and(|front| front.alone);
+        let is_free = whole != WholeRun::Clippy && self.is_free(asked, files, lanes)?;
         let company = self.company;
-        if measures || Directory::managed_by(company.reader()?, company.session()?)? {
-            return Ok(());
-        }
-        let steps = lanes.push(&files.clone, files.repo.as_ref());
-        let runs = steps
-            .iter()
-            .flatten()
-            .any(|command| WholeRun::of(command) == Some(whole));
-        if !runs || self.stays(files, &steps, lanes)?.is_some() {
+        if is_free
+            || files.is_apart(&asked.command)
+            || Directory::managed_by(company.reader()?, company.session()?)?
+            || self.stays(files, &steps, lanes)?.is_some()
+        {
             return Ok(());
         }
         Err(Refusal::new(format!(
@@ -60,5 +41,20 @@ impl Queue<'_, '_> {
              place that fails, and nothing is sent before it passed. {}",
             whole.by_name()
         )))
+    }
+
+    /// Whether `asked` over `files` may be a whole run of tests: the settings do not leave a member the named ones alone, or
+    /// it measures, is a trial or stays on this machine.
+    fn is_free(
+        &self,
+        asked: &AddArgs,
+        files: &Files,
+        lanes: &Lanes,
+    ) -> Result<bool, Refusal> {
+        let front = asked.front.as_deref().map(|reason| lanes.front(reason));
+        let measures = front.transpose()?.is_some_and(|front| front.alone);
+        let repo = files.repo.as_ref();
+        let is_named_only = repo.is_some_and(|repo| lanes.names_by_hand(repo));
+        Ok(!is_named_only || asked.trial || asked.mac.is_some() || measures)
     }
 }

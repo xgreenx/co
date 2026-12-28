@@ -548,6 +548,8 @@ fn a_whole_run_is_known_from_the_tests_that_are_named() {
             Some(WholeRun::Cargo),
         ),
         ("cargo nextest run --workspace", Some(WholeRun::Cargo)),
+        ("cargo llvm-cov --workspace", Some(WholeRun::Cargo)),
+        ("cargo llvm-cov nextest --lcov", Some(WholeRun::Cargo)),
         ("forge test --match-path a.t.sol", Some(WholeRun::Forge)),
         (
             "npx playwright test tests/a.spec.ts --project=laptop",
@@ -561,6 +563,8 @@ fn a_whole_run_is_known_from_the_tests_that_are_named() {
         ("cargo test --test-threads 1 it_stands -- --exact", None),
         ("cargo nextest run -p engine it_stands", None),
         ("cargo nextest list", None),
+        ("cargo llvm-cov test it_stands", None),
+        ("cargo llvm-cov report --html", None),
         ("forge test --match-test test_pays", None),
         ("forge test --mt=test_pays", None),
         ("npx playwright test tests/a.spec.ts -g pays", None),
@@ -575,6 +579,24 @@ fn a_whole_run_is_known_from_the_tests_that_are_named() {
     }
     let empty = ["cargo", "test", ""].map(str::to_owned);
     assert_eq!(WholeRun::of(&empty), Some(WholeRun::Cargo), "an empty name");
+}
+
+/// Breaks: pass over a command that a push has word for word; or take one with other words for it.
+#[test]
+fn a_step_of_a_push_is_known_by_its_words() {
+    let steps = [
+        vec![words("pnpm test"), words("cargo clippy --locked")],
+        vec![words("forge test")],
+    ];
+    for (line, whole) in [
+        ("pnpm test", Some(WholeRun::Step)),
+        ("pnpm test pays", None),
+        ("cargo clippy -p engine", Some(WholeRun::Clippy)),
+        ("forge test --match-path a.t.sol", Some(WholeRun::Forge)),
+        ("cargo test --workspace", None),
+    ] {
+        assert_eq!(WholeRun::within(&words(line), &steps), whole, "{line}");
+    }
 }
 
 /// Breaks: leave out the list, the free programs or the words after `--`.

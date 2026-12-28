@@ -703,15 +703,12 @@ fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
     }
 }
 
-/// Breaks: hold the manager, a measurement, a trial or a test for this machine alone to the names; let Clippy go for this
-/// machine; or refuse what no push runs, in another workspace of the clone or where the settings say nothing.
+/// Breaks: hold the manager, a measurement, a trial or a test for this machine alone to the names; or refuse what no push
+/// runs, in another workspace of the clone or where the settings say nothing.
 #[test]
 fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
     let (whole, mac) = (["--", "cargo", "test"], ["add", "--mac", "macos"]);
-    let clippy = [&mac[..], &["--", "cargo", "clippy"]].concat();
-    let said = pushes.case.refused("ada", &clippy);
-    assert!(said.contains("`git push` runs Clippy by itself"), "{said}");
     let measures = ["add", "--front", "measurement"];
     let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
     let said = pushes.case.refused("ada", &trial);
@@ -735,7 +732,7 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     pushes.over(4);
     let runs = |push: &str| format!("away = \"away\"\npush = {push}\n{NAMED}");
     for (setting, commands) in [
-        (CHECKS.to_owned(), &["clippy", "test"][..]),
+        (CHECKS.to_owned(), &["test"][..]),
         (runs("[]"), &["clippy", "test"]),
         (runs("[[\"cargo clippy\"]]"), &["test"]),
     ] {
@@ -744,6 +741,29 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
             pushes.case.passes("ada", &["add", "--", "cargo", command]);
             pushes.over(id);
         }
+    }
+}
+
+/// Breaks: let Clippy go where the settings leave a member all tests, for a measurement or for this machine; or hold the
+/// manager to it.
+#[test]
+fn clippy_starts_by_hand_for_the_manager_alone() {
+    let clippy = ["--", "cargo", "clippy", "-p", "engine"];
+    for settings in [CHECKS.to_owned(), format!("{CHECKS}\n{NAMED}")] {
+        let pushes = Pushes::with(&settings);
+        for add in [
+            &["add"][..],
+            &["add", "--front", "measurement"],
+            &["add", "--mac", "macos"],
+        ] {
+            let said = pushes.case.refused("ada", &[add, &clippy].concat());
+            assert!(said.contains("`git push` runs Clippy by itself"), "{said}");
+        }
+        assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+        pushes
+            .case
+            .passes("manager", &[&["add"][..], &clippy].concat());
+        pushes.over(1);
     }
 }
 

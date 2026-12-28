@@ -3,6 +3,8 @@
   starts once each of them passed. Without the line the manifest at the top decides: Clippy and the tests for `Cargo.toml`,
   `forge test` for `foundry.toml`, and a push names each of them that `programs` does not. An empty list checks nothing.
 - **`git push -o unchecked="<why>"` sends a commit without its checks,** and its reviewers read the reason.
-- **`by_hand = "named"` in the same row leaves a member the tests that they name:** `co run add` then refuses Clippy and the
-  tests of a whole file, crate or repository where a push runs them, and says to commit and push. The manager starts any, and
-  so does a run in front that goes `alone`; tests with `--mac` start too. Without the line nothing is refused.
+- **Clippy starts by hand for the manager alone where a push runs it:** `co run add` refuses it to every other member and says
+  to commit and push.
+- **`by_hand = "named"` in the same row leaves a member the tests that they name:** `co run add` then refuses the tests of a
+  whole file, crate or repository where a push runs them, `cargo llvm-cov` too, and any command that the push has word for
+  word. The manager starts any, and so does a run in front that goes `alone`; tests with `--mac` start too.

@@ -224,7 +224,7 @@ struct RepoRun {
     /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
     /// of them passed. Without it, what the manifest at the top of the clone asks for.
     push: Option<Vec<Vec<Program>>>,
-    /// What a member starts by hand of the runs that a push makes by itself; all of them without it.
+    /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
     by_hand: Option<ByHand>,
 }
 
