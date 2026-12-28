@@ -87,9 +87,9 @@ use serde::Serialize;
 use crate::{
     approvers,
     findings::{
-        DROPPED,
         Doc,
         Found,
+        SMALL,
     },
     fixture::{
         Desk,
@@ -850,7 +850,7 @@ fn a_judgement_ends_with_its_answer_and_a_finding_with_its_head() -> Outcome {
     ];
     let dropped = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let weighed = case.weigh("peer", &[dropped], &found)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");
@@ -2051,7 +2051,7 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
 
     let found = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let case_answer = OwnEntry {
         question: "case",
@@ -2115,7 +2115,7 @@ fn a_verdict_waits_for_its_reviewer_s_own_answers() -> Outcome {
 
     let found = Found {
         place: "src/net.rs:1",
-        ..DROPPED
+        ..SMALL
     };
     let wrong = [
         OwnEntry {

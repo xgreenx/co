@@ -80,7 +80,6 @@ use co_fixtures::{
 use co_github::{
     Carry,
     CarryError,
-    Known,
     PullRequest,
 };
 use co_review::{
@@ -933,9 +932,10 @@ fn a_typed_verdict_at_another_head_than_the_live_one_is_refused() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass over an earlier finding that the review does not name; ask for a new one that carries an open one on; or let
+/// an approve leave one open that costs more than a little.
 #[test]
-fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_an_open_one_on()
--> Outcome {
+fn a_seat_judges_each_of_its_findings_and_approves_over_no_serious_one() -> Outcome {
     let mut bench = Bench::seated(&["developer"])?;
     bench
         .github
@@ -945,10 +945,6 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         text: "keeps a stale row.",
         ..KEPT
     };
-    let moved = Found {
-        place: "build/co/task.py:40",
-        ..second
-    };
     let first = bench.typed(&Doc::of("changes", &[KEPT, second]))?;
     bench.verdict(
         "peer",
@@ -957,7 +953,7 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
-    let unnamed = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED]))?;
+    let unnamed = bench.typed(&Doc::of("changes", &[KEPT]).after(&[FIXED]))?;
     let done = bench.verdict(
         "peer",
         Judgment {
@@ -966,13 +962,8 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         },
     );
     assert!(done.refused().contains("prior does not judge finding(s) 2"));
-    let open = Judged {
-        finding: 2,
-        fixed: false,
-        again: Some(1),
-        decided: None,
-    };
-    let carried = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED, open]))?;
+    let open = Judged { finding: 2, ..OPEN };
+    let carried = bench.typed(&Doc::of("changes", &[]).after(&[FIXED, open]))?;
     bench.verdict(
         "peer",
         Judgment {
@@ -980,10 +971,31 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
-    assert!(bench.thread().contains(
-        "Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"
-    ));
-    let closed = bench.typed(&Doc::of("approve", &[]).after(&[FIXED]))?;
+    assert!(
+        bench
+            .thread()
+            .contains("Prior findings:\n- 1: fixed\n- 2: still open")
+    );
+    let over = bench.typed(&Doc::of("approve", &[]).after(&[open]))?;
+    let refused = bench.verdict(
+        "peer",
+        Judgment {
+            typed: Some(&over),
+            ..bench.ask()
+        },
+    );
+    let refused = refused.refused();
+    assert!(
+        refused.starts_with(
+            "approve with open finding(s) of a medium or high severity: medium 2 of"
+        ),
+        "{refused}"
+    );
+    let mended = Judged {
+        finding: 2,
+        ..FIXED
+    };
+    let closed = bench.typed(&Doc::of("approve", &[]).after(&[mended]))?;
     bench.verdict(
         "peer",
         Judgment {
