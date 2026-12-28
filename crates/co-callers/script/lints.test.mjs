@@ -149,11 +149,10 @@ test('a loop whose next request hangs on the last answer is right as it is', () 
   assert.equal(looped("    let part = ''\n    part = String(id)\n    show(await ask(id, part))\n"), 1)
 })
 
-// Breaks: ask again where a comment gives the reason, at the loop or at the request; or take a word to a tool for a reason.
-test('a loop with its reason above it is right as it is', () => {
-  assert.equal(looped('    show(await ask(id))\n', '  // The server takes one at a time.\n'), 0)
-  assert.equal(looped('    // The server takes one at a time.\n    show(await ask(id))\n'), 0)
-  assert.equal(looped('    show(await ask(id))\n', '  // eslint-disable-next-line no-await-in-loop\n'), 1)
+// Breaks: take a comment for an answer, at the loop or at the request.
+test('a comment above a loop silences nothing', () => {
+  assert.equal(looped('    show(await ask(id))\n', '  // The server takes one at a time.\n'), 1)
+  assert.equal(looped('    // The server takes one at a time.\n    show(await ask(id))\n'), 1)
 })
 
 // Breaks: name what is imported, what a file gives that nothing here loads, or a function that its own file uses.

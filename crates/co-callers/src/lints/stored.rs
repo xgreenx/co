@@ -14,7 +14,7 @@ const LINT: &str = "stored-form";
 /// Compares the stored types of two commits.
 pub(crate) trait Changes: Sized {
     /// Where the form of a type changes so that the version before fails on what the one after writes, or the one after on
-    /// what the version before wrote.
+    /// what the version before wrote. A new kind passes, though the version before fails on it.
     fn changed(before: &[Self], after: &[Self]) -> Vec<Find>;
 
     /// What it does to a reader of `stood`, the same type before: one find for all of it.

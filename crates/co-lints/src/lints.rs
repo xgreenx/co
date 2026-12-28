@@ -197,7 +197,7 @@ impl Lint {
         },
         Lint {
             name: "ask-in-loop",
-            question: "Can one ask give all, or can they run side by side? A comment above the loop may say why not.",
+            question: "Can one ask give all, or can they run side by side?",
             starts: LintMode::Told,
             reads: &[],
             compiled: Lint::BOTH,

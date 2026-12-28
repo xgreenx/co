@@ -287,9 +287,8 @@ pub struct Item {
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
-    /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, what may end
-    /// the loop or decides its next call, nor what has a comment above it. A loop whose number of items the code says, and
-    /// one with a comment above it, is none.
+    /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
+    /// end the loop or decides its next call. A loop whose number of items the code says is none.
     pub loops: Vec<Vec<Use>>,
 }
 

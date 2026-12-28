@@ -1,7 +1,6 @@
 //! The loops over items, by whom they call for each.
 
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeSet,
         HashSet,
@@ -23,7 +22,6 @@ use rustc_hir::{
     Pat,
     PatKind,
     QPath,
-    Stmt,
     def::{
         DefKind,
         Res,
@@ -216,27 +214,6 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
     }
 }
 
-/// What stands above a piece of code.
-trait Explains {
-    /// Whether the line above `span` is a comment.
-    fn is_explained(self, span: Span) -> bool;
-}
-
-impl Explains for TyCtxt<'_> {
-    fn is_explained(self, span: Span) -> bool {
-        let at = self
-            .sess
-            .source_map()
-            .lookup_char_pos(span.source_callsite().lo());
-        // Lines count from 1 there and from 0 here.
-        let above = at
-            .line
-            .checked_sub(2)
-            .and_then(|above| at.file.get_line(above));
-        above.is_some_and(|above| above.trim_start().starts_with("//"))
-    }
-}
-
 /// A call in a loop.
 struct Call {
     name: Symbol,
@@ -261,8 +238,6 @@ struct Round<'tcx> {
     ends: Option<u32>,
     /// Whether it waits for anything.
     waits: bool,
-    /// The first and last line of each statement, and whether a comment stands above it.
-    statements: Vec<(u32, u32, bool)>,
 }
 
 impl<'tcx> Round<'tcx> {
@@ -281,23 +256,15 @@ impl<'tcx> Round<'tcx> {
             set: HashSet::new(),
             ends: None,
             waits: false,
-            statements: Vec::new(),
         };
         round.visit_expr(runs);
         round
     }
 
     /// Whether the loop may be asked about the call `used`: it waits for it, neither ends by its answer nor hands the
-    /// answer to the next one, and no comment says why.
+    /// answer to the next one.
     fn asks_about(&self, used: &Used) -> bool {
         let line = used.line();
-        let around = self
-            .statements
-            .iter()
-            .filter(|(first, last, _)| (*first..=*last).contains(&line));
-        let is_explained = around
-            .max_by_key(|(first, last, _)| (*first, Reverse(*last)))
-            .is_some_and(|(.., explained)| *explained);
         let is_carried = |call: &Call| {
             call.given
                 .iter()
@@ -307,20 +274,12 @@ impl<'tcx> Round<'tcx> {
             .calls
             .iter()
             .filter(|call| used.is_of(call.name.as_str(), call.line));
-        !is_explained
-            && self.ends.is_none_or(|end| end < line)
+        self.ends.is_none_or(|end| end < line)
             && !same.any(|call| call.is_future && !self.waits || is_carried(call))
     }
 }
 
 impl<'tcx> Visitor<'tcx> for Round<'tcx> {
-    fn visit_stmt(&mut self, stmt: &'tcx Stmt<'tcx>) {
-        let (_, first, last) = self.tcx.lines(stmt.span);
-        self.statements
-            .push((first, last, self.tcx.is_explained(stmt.span)));
-        intravisit::walk_stmt(self, stmt);
-    }
-
     fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Binding(_, id, ..) = pat.kind {
             self.made.insert(id);
@@ -413,7 +372,6 @@ pub(crate) struct Loops<'l, 'tcx> {
 impl<'tcx> Visitor<'tcx> for Loops<'_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         if let Some([_, runs]) = expr.each_item(self.typeck, self.tcx)
-            && !self.tcx.is_explained(expr.span)
         {
             let mut calls = BTreeSet::new();
             let mut once = Body::of(self.tcx, self.owner, Runs::ForEach, &mut calls);

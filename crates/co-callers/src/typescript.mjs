@@ -500,18 +500,6 @@ const partsOf = (node) => {
   node.forEachChild(walk)
   return all
 }
-/** The statement that `node` is a part of. */
-const statementOf = (node) => {
-  let at = node
-  while (at.parent && !ast.isBlock(at.parent) && !ast.isSourceFile(at.parent) && !ast.isForOfStatement(at.parent) && !ast.isForInStatement(at.parent)) at = at.parent
-  return at
-}
-/** Whether a comment for people stands right above `node`. */
-const isExplained = (tree, node) => {
-  const above = tree.text.slice(node.pos, node.getStart(tree))
-  const said = above.match(/\/\/[^\n]*|\/\*[^]*?\*\//g) ?? []
-  return said.some((one) => !/^\/[/*]+\s*(@ts-|biome|eslint|oxlint|prettier)/.test(one))
-}
 /** Whether the next item of `loop` waits for what `node` asks. */
 const isWaited = (loop, node) => {
   const home = functionOf(loop)
@@ -580,7 +568,6 @@ const requests = () => {
       const [loop] = around(node)
       // A method of a list waits for nothing that it calls.
       if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || isStep(loop, node)) continue
-      if (isExplained(tree, loop) || isExplained(tree, statementOf(node))) continue
       const own = loops.get(loop) ?? { node, by, names: new Set() }
       loops.set(loop, own)
       own.names.add(symbol.name)
