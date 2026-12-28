@@ -15,7 +15,6 @@ use co_callers::{
     Whose,
 };
 use co_core::System;
-use co_facts::Find;
 use std::collections::BTreeSet;
 
 const TREES: &str = include_str!("solidity/trees.json");

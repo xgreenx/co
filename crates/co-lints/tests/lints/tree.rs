@@ -158,6 +158,16 @@ fn two_files_that_share_several_blocks_are_one_question() {
              a.ts:12"
         ]
     );
+    let inner = block("two {").replace("share", "part");
+    let stood = [("b.ts", &*there), ("c.ts", &*inner)];
+    assert_eq!(
+        found(COPIED, &[("a.ts", None, Some(&here))], &stood),
+        [
+            "a.ts:11: 22 lines stand at b.ts:11 too; 10 from line 1 at b.ts:1; 10 from line 12 at b.ts:12, b.ts:23, \
+             c.ts:1 and a.ts:23; 10 from line 23 at b.ts:12, b.ts:23, c.ts:1 and a.ts:12"
+        ],
+        "one that stands in a third file too"
+    );
 }
 
 /// Breaks: compare languages with each other; count the lines that name what a file uses; or read a generated file.
