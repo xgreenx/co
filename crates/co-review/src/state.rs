@@ -63,7 +63,6 @@ use co_store::{
         Approvals,
         ChangedPaths,
         Judge,
-        LinkedRequest,
         Listing,
         MissingError,
         OwnChecks,
@@ -93,6 +92,7 @@ use crate::{
         Company,
         CompanyError,
     },
+    decided::Word,
     holds::Held,
     tested::{
         Tested,
@@ -1010,19 +1010,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         head: &Sha,
     ) -> Result<Option<String>, CompanyError> {
-        let Some(id) = task.request(pr).and_then(LinkedRequest::decision) else {
-            return Ok(None);
-        };
-        let yes = match self.yes_to(id, pr, None) {
-            Ok(yes) => yes,
-            Err(CompanyError::Refused(why)) => return Ok(Some(why.to_string())),
-            Err(error) => return Err(error),
-        };
-        if yes.links {
-            return Ok(None);
-        }
-        let own = |member: &str| task.self_reviewer(pr) == Some(member);
-        Ok(self.uncovered(task, &pr.into(), (head, id), own))
+        Ok(match self.named_word(task, pr, head)? {
+            None | Some((_, Word::Covers(_))) => None,
+            Some((_, Word::Void(why))) => Some(why.to_string()),
+            Some((id, Word::Unsaid(lacks) | Word::Denied(lacks))) => {
+                Some(Self::lacking((head, id), &lacks))
+            }
+        })
     }
 
     /// Those of [`Company::reviews`], what members did for `pr` beside a review and what is told of its tags, by one read of

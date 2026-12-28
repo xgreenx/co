@@ -325,7 +325,8 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
 }
 
 /// Breaks, each in turn: tell the managers that it waits for the owner while others have yet to say whether his decision
-/// covers it; wait for a word that nobody asks for; or tell it though the decisions did not read.
+/// covers it; wait for a word that nobody asks for; tell it though the decisions did not read; or name the owner for a merge that they
+/// decided.
 #[test]
 fn a_pr_whose_decision_waits_for_a_word_says_so() {
     let deciding = |asks: Option<bool>| {
@@ -352,7 +353,11 @@ fn a_pr_whose_decision_waits_for_a_word_says_so() {
     assert_eq!(waits.matches("nobody reviewed it").count(), 2, "{waits}");
     assert!(!waits.contains(&owners), "{waits}");
 
-    assert_eq!(deciding(Some(false)).waits(), owners);
+    let managers = format!("a manager's merge by {OWNER}'s decision P-0001");
+    assert_eq!(deciding(Some(false)).waits(), managers);
+    let ended = deciding(Some(false));
+    ended.yes.end();
+    assert_eq!(ended.waits(), owners);
 
     let said = deciding(Some(true));
     for role in ["architect", "security-auditor"] {
@@ -362,7 +367,7 @@ fn a_pr_whose_decision_waits_for_a_word_says_so() {
         };
         said.write(role, verdict);
     }
-    assert_eq!(said.waits(), owners);
+    assert_eq!(said.waits(), managers);
 }
 
 /// Break: judge by the repo alone, and its lead is asked for a merge line; tell it though its files were not read, and a

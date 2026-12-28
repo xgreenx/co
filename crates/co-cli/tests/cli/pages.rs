@@ -80,6 +80,10 @@ impl KnowsYes for NothingDecided {
         Ok(false)
     }
 
+    fn holds(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
     fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {
         Ok(Pin::Not)
     }
