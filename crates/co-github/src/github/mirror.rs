@@ -1091,18 +1091,24 @@ impl Mirror<'_> {
             "-m",
             "--reverse",
             "--name-only",
+            "-z",
             "--format=%x00%H",
         ];
         let printed =
             self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
-        let arrived = printed.split_terminator('\0').filter_map(|landed| {
-            let mut lines = landed.lines();
-            let commit = lines.next()?;
-            let files = lines
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect();
-            Some(self.sha(commit).map(|commit| Arrived { commit, files }))
+        // Nothing stands before the name of each, and each file and the name end with a zero byte.
+        let mut words = printed.split('\0');
+        let mut landed: Vec<(&str, Vec<String>)> = Vec::new();
+        while let Some(word) = words.next() {
+            match landed.last_mut() {
+                Some((_, files)) if !word.is_empty() => {
+                    files.push(word.strip_prefix('\n').unwrap_or(word).to_owned());
+                }
+                _ => landed.extend(words.next().map(|commit| (commit, Vec::new()))),
+            }
+        }
+        let arrived = landed.into_iter().map(|(commit, files)| {
+            self.sha(commit).map(|commit| Arrived { commit, files })
         });
         arrived.collect()
     }

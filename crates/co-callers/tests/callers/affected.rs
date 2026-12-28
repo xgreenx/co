@@ -988,6 +988,53 @@ fn packages_of_one_name_pick_every_test() -> Outcome {
     Ok(())
 }
 
+/// Break: read the path of a changed file as git writes it in its text: in quotes, or with a tab behind it.
+#[test]
+fn a_changed_file_counts_whatever_its_name_is() -> Outcome {
+    let odd = [
+        "caf\u{e9}.rs",
+        "\u{43a}\u{43e}\u{434}.rs",
+        "two parts.rs",
+        "a \"kit\".rs",
+        "a\ttab.rs",
+    ];
+    let manifest = "[package]\nname = \"odd\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let (mut code, mut tests) = (String::new(), String::new());
+    for (number, file) in odd.iter().enumerate() {
+        code += &format!("#[path = {file:?}]\npub mod m{number};\n");
+        tests += &format!("#[test]\nfn t{number}() {{\n    odd::m{number}::one();\n}}\n");
+    }
+    let paths = odd.map(|file| format!("src/{file}"));
+    let one = "pub fn one() -> u8 {\n    1\n}\n";
+    let own = paths.iter().map(|path| (path.as_str(), one));
+    let own = own.chain([
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", code.as_str()),
+        ("tests/all.rs", tests.as_str()),
+    ]);
+    let base = Base::of(&own.collect::<Vec<_>>())?;
+    for (number, path) in paths.iter().enumerate() {
+        let change = Change(path, "    1", "    2");
+        let head = base.head(&change, false)?;
+        let names = base.affected_by(&head)?.picked.one_by_one()?;
+        assert_eq!(names, [format!("t{number}")], "{path}");
+        // The change leaves the calls and the lines as they were.
+        let index = String::from_utf8(base.index.written()?)?;
+        let index = index.replace(base.commit.as_str(), head.as_str());
+        let asked = Asked {
+            clone: base.program.path(),
+            base: base.commit.clone(),
+            head,
+        };
+        let index = Index::read(index.as_bytes())?;
+        let reaches = index.reaches(&asked, None, &System::default())?;
+        let changed: Vec<String> =
+            reaches.changed.into_iter().map(|one| one.name).collect();
+        assert_eq!(changed, [format!("m{number}::one")], "{path}");
+    }
+    Ok(())
+}
+
 /// The `Cargo.lock` by which a package `tool` below another workspace is one of its own.
 const TOOL_LOCK: (&str, &str) = (
     "tool/Cargo.lock",

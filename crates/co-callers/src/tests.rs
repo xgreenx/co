@@ -5,6 +5,7 @@ use crate::{
         Again,
         Script,
     },
+    facts::Made,
     index::Cut,
     links::{
         Links,
@@ -282,6 +283,7 @@ impl Tests {
                 [folder, &home.name, &home.workspace]
                     .into_iter()
                     .chain(home.targets.keys())
+                    .chain(home.targets.values().filter_map(Made::name))
             }))
             .chain(scripts)
             .chain(left_out.flat_map(|(file, name)| [file, name]))

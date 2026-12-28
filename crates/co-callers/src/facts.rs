@@ -77,15 +77,20 @@ impl Made {
         }
     }
 
-    /// Whether code writes its name as `name`; the library's is not kept.
-    pub(crate) fn is_named(&self, name: &str) -> bool {
+    /// Its own name; the library's is not kept.
+    pub(crate) fn name(&self) -> Option<&String> {
         match self {
-            Made::Library => true,
-            Made::Program(own)
-            | Made::Test(own)
-            | Made::Example(own)
-            | Made::Bench(own) => own.replace('-', "_") == name,
+            Made::Library => None,
+            Made::Program(name)
+            | Made::Test(name)
+            | Made::Example(name)
+            | Made::Bench(name) => Some(name),
         }
+    }
+
+    /// Whether code writes its name as `name`.
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        self.name().is_none_or(|own| own.replace('-', "_") == name)
     }
 }
 

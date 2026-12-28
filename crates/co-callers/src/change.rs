@@ -1,6 +1,7 @@
 //! What a change does to the lines of each file, as `git diff -U0` writes it.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ops::Range,
     sync::LazyLock,
@@ -17,7 +18,7 @@ static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+)
 #[derive(Debug, Default)]
 pub(crate) struct Change<'d> {
     /// What it does to each.
-    pub(crate) files: BTreeMap<&'d str, Hunks<'d>>,
+    pub(crate) files: BTreeMap<Cow<'d, str>, Hunks<'d>>,
 }
 
 /// What a change does to one file, from its first line down.
@@ -45,12 +46,13 @@ pub(crate) struct Hunk<'d> {
 impl<'d> Change<'d> {
     /// The change that `diff` writes, without the files that it takes away.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
-        let mut files: BTreeMap<&str, Hunks<'_>> = BTreeMap::new();
+        let mut files: BTreeMap<Cow<'_, str>, Hunks<'_>> = BTreeMap::new();
         let mut file = None;
         let mut before = None;
         let (mut removed, mut added) = (0, 0);
         for line in diff.lines() {
             let hunk = file
+                .as_ref()
                 .and_then(|file| files.get_mut(file))
                 .and_then(|hunks| hunks.parts.last_mut());
             if removed > 0
@@ -64,23 +66,72 @@ impl<'d> Change<'d> {
                 added -= 1;
                 hunk.into_iter().for_each(|hunk| hunk.added.push(text));
             } else if let Some(name) = line.strip_prefix("--- ") {
-                before = name.strip_prefix("a/");
+                before = name.path_on("a/");
             } else if let Some(name) = line.strip_prefix("+++ ") {
-                let after = name.strip_prefix("b/");
-                file = after.or(before);
-                if let Some(file) = file {
-                    files.entry(file).or_default().gone = after.is_none();
+                let after = name.path_on("b/");
+                let gone = after.is_none();
+                file = after.or(before.take());
+                if let Some(file) = &file {
+                    files.entry(file.clone()).or_default().gone = gone;
                 }
             } else if let Some(hunk) = Hunk::headed(line) {
                 (removed, added) =
                     (hunk.old.end - hunk.old.start, hunk.new.end - hunk.new.start);
-                if let Some(hunks) = file.and_then(|file| files.get_mut(file)) {
+                if let Some(hunks) = file.as_ref().and_then(|file| files.get_mut(file)) {
                     hunks.parts.push(hunk);
                 }
             }
         }
         files.retain(|_, hunks| !hunks.gone);
         Change { files }
+    }
+}
+
+/// A name in the head of a file's diff.
+trait Headed {
+    /// The path that it gives on the `side`, `a/` or `b/`; none for no file.
+    fn path_on(&self, side: &str) -> Option<Cow<'_, str>>;
+
+    /// What stands in the quotes that git puts around a name with a quote, a backslash or a sign that nobody sees.
+    fn within_quotes(&self) -> Option<String>;
+}
+
+impl Headed for str {
+    fn path_on(&self, side: &str) -> Option<Cow<'_, str>> {
+        // A tab stands behind a name with a blank, in quotes or not.
+        let name = self.strip_suffix('\t').unwrap_or(self);
+        if let Some(name) = name.within_quotes() {
+            return Some(Cow::Owned(name.strip_prefix(side)?.to_owned()));
+        }
+        name.strip_prefix(side).map(Cow::Borrowed)
+    }
+
+    fn within_quotes(&self) -> Option<String> {
+        let quoted = self.strip_prefix('"')?.strip_suffix('"')?;
+        let mut name = Vec::new();
+        let mut bytes = quoted.bytes();
+        while let Some(byte) = bytes.next() {
+            if byte != b'\\' {
+                name.push(byte);
+                continue;
+            }
+            name.push(match bytes.next()? {
+                b'a' => 7,
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'v' => 11,
+                b'f' => 12,
+                b'r' => b'\r',
+                // Another sign is told by its number, in three digits of eight.
+                first @ b'0'..=b'3' => {
+                    let digits = [first, bytes.next()?, bytes.next()?];
+                    u8::from_str_radix(str::from_utf8(&digits).ok()?, 8).ok()?
+                }
+                own => own,
+            });
+        }
+        String::from_utf8(name).ok()
     }
 }
 
