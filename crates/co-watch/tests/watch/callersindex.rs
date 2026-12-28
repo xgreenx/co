@@ -36,6 +36,7 @@ use co_callers::{
     Asked,
     Count,
     Index,
+    MainBranch,
     NoIndex,
     Shelf,
     TraceShelf,
