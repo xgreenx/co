@@ -1359,8 +1359,7 @@ fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
 /// program the time of `co`.
 #[test]
 fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
-    let script = ScriptedGh::new(&[open(), passed(), open(), open(), passed(), open()]);
-    let mut company = Company::new(script.gh());
+    let mut company = Company::new(ScriptedGh::new(&[open()]).gh());
     let tools = company
         .home
         .path()
@@ -1385,7 +1384,9 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
         let more = SearchFolder::try_from(linked.clone()).expect("a whole path");
         Some(vec![folder, more])
     };
-    let start = |company: &Company| {
+    let start = |company: &mut Company| {
+        let script = ScriptedGh::new(&[open(), passed(), open()]);
+        company.gh = script.gh();
         company
             .doers()
             .start(&merge(), &doer("program:deploy"), &before("ada"))
@@ -1395,27 +1396,27 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
 
     company.setup.path = path(&tools);
     mode(0o775);
-    let seen = start(&company);
+    let seen = start(&mut company);
     assert!(
         format!("{seen:?}").contains("written by other accounts"),
         "{seen:?}"
     );
     company.setup.path = path(&tools.join("shows"));
     mode(0o755);
-    let seen = start(&company);
+    let seen = start(&mut company);
     assert!(format!("{seen:?}").contains("it is no folder"), "{seen:?}");
     assert!(!shown.exists());
 
     company.setup.path = path(&tools);
-    start(&company);
-    let shown = fs::read_to_string(shown).expect("the program ran");
+    let seen = start(&mut company);
+    let shown = fs::read_to_string(shown).unwrap_or_else(|e| panic!("{e}: {seen:?}"));
     assert_eq!(shown, format!("{}:{}\n", tools.display(), more.display()));
 
     company.setup.path = None;
     company.program("sleep 60");
     company.setup.seconds = NonZeroU64::new(1);
     let began = Instant::now();
-    start(&company);
+    start(&mut company);
     assert!(
         began.elapsed() < Duration::from_secs(30),
         "{:?}",
