@@ -798,20 +798,20 @@ fn a_change_without_a_request_waits_on_its_next_reader() {
     };
     assert_eq!(
         owes("security-auditor"),
-        ["your verdict (security auditor missing)"]
+        ["your verdict (security-auditor missing)"]
     );
     assert!(owes("team-lead").is_empty());
-    let judged = Verdict {
-        subject: Subject::Change(change),
-        ..verdict_of("security-auditor", Decision::Changes)
+    let judge = |role: &str, decision| {
+        let judged = Verdict {
+            subject: Subject::Change(change),
+            ..verdict_of(role, decision)
+        };
+        desk.write(role, judged);
     };
-    desk.write("security-auditor", judged.clone());
+    judge("security-auditor", Decision::Approve);
+    judge("team-lead", Decision::Changes);
     assert_eq!(owes("developer"), ["its author"]);
-    let approved = Verdict {
-        decision: Decision::Approve,
-        ..judged
-    };
-    desk.write("security-auditor", approved);
+    judge("team-lead", Decision::Approve);
     assert_eq!(owes("team-lead"), ["your merge"]);
 }
 
