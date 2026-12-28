@@ -132,18 +132,10 @@ impl Index {
         Ok(index.tasks.get(id).map(Arc::clone))
     }
 
-    /// The task `id` as [`Self::follow_one`] has it; none where its log ends in a line without its end.
-    pub(crate) fn follow_whole(
-        index: &mut Arc<Index>,
-        store: &ReadStore,
-        id: &str,
-    ) -> Result<Option<Arc<Task>>, StoreError> {
-        let task = Index::follow_one(index, store, id)?;
-        let whole = index
-            .closed
-            .get(id)
-            .is_some_and(|closed| closed.open.is_some());
-        Ok(task.filter(|_| whole))
+    /// The task `id`; none where its log does not load, or ends in a line without its end.
+    pub(crate) fn whole(&self, id: &str) -> Option<Arc<Task>> {
+        self.closed.get(id)?.open?;
+        self.tasks.get(id).map(Arc::clone)
     }
 
     /// Reads the task `id`, whose log stood as `stamp` says just before.

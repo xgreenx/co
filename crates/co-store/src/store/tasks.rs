@@ -282,13 +282,18 @@ impl Tasks for Write<'_> {
         self.store.place()
     }
 
-    /// The task as the store's index has it, with the lines that this write adds. One whose last line has no end is read
-    /// whole, and refused.
+    /// The task as the store's index has it, with the lines that this write adds: nobody else writes while the lock holds,
+    /// so one that this write looked up stands. One whose last line has no end is read whole, and refused.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
         let id = self.spelt(task_id)?;
-        let mut index = self.store.index.lock().whole();
-        let kept = Index::follow_whole(&mut index, self.store, id)?;
-        drop(index);
+        let kept = match self.index.get() {
+            Some(index) => index.whole(id),
+            None => {
+                let mut index = self.store.index.lock().whole();
+                Index::follow_one(&mut index, self.store, id)?;
+                index.whole(id)
+            }
+        };
         let Some(task) = kept else {
             return self.load_log(id);
         };
