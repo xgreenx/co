@@ -342,6 +342,30 @@ mod jobs {
         }
     }
 
+    /// Breaks: take a job that ended neutral for a failed one; or one whose end nobody knows for passed.
+    #[test]
+    fn a_job_that_fails_nothing_leaves_its_gate_as_it_is() {
+        let job = |id, name: &str, conclusion| JobAttempt {
+            id,
+            name: name.to_owned(),
+            attempt: 1,
+            machine: true,
+            status: RunStatus::Completed,
+            conclusion: Some(conclusion),
+            started: None,
+            ended: None,
+        };
+        let tested = |how| {
+            let jobs = [job(1, "Notes", how), job(2, "ci", Conclusion::Success)];
+            Gate("ci").tested(1, &jobs)
+        };
+        let red = || Tested::Red("Notes".to_owned());
+        assert_eq!(tested(Conclusion::Failure), red());
+        assert_eq!(tested(Conclusion::Stale), red());
+        assert_eq!(tested(Conclusion::Other("new".to_owned())), red());
+        assert_eq!(tested(Conclusion::Neutral), Tested::Passed);
+    }
+
     /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.
     #[test]
     fn the_commits_merged_since_one_name_their_pull_requests() {
