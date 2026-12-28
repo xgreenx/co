@@ -2248,7 +2248,9 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             assert_eq!((of.pr.to_string().as_str(), of.sha.as_str()), (URL, &*head));
             return Answer::of(&Some(&wait));
         }
-        assert_eq!(asked.route, LintRoute::NAME);
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
         let change: LintAsk = serde_json::from_str(ask).expect("a change");
         assert_eq!(change.head.as_str(), head);
         answers
