@@ -20,6 +20,7 @@ use co_core::{
     Repo,
     RunError,
     SteadyGit,
+    System,
     pattern,
 };
 use regex::Regex;
@@ -46,6 +47,8 @@ static MADE: LazyLock<Regex> =
 #[derive(Debug)]
 pub(crate) struct Git {
     env: Env,
+    /// Whether others may have written the clone's settings.
+    steady: bool,
 }
 
 /// An object as `git cat-file --batch` gives it.
@@ -57,7 +60,18 @@ struct Object<'o> {
 
 impl Git {
     pub(crate) fn new(env: Env) -> Git {
-        Git { env: env.real() }
+        Git {
+            env: env.real(),
+            steady: false,
+        }
+    }
+
+    /// The same over a clone whose settings others may have written: git fetches nothing that it lacks.
+    pub(crate) fn steady(self) -> Git {
+        Git {
+            steady: true,
+            ..self
+        }
     }
 
     fn run(
@@ -67,7 +81,11 @@ impl Git {
         input: impl Into<Vec<u8>>,
     ) -> Result<Done, RunError> {
         let command = Command::git(["--no-replace-objects"].iter().chain(args), TIMEOUT);
-        SteadyGit::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
+        let command = command.cwd(clone).env(self.env.clone()).input(input);
+        match self.steady {
+            true => SteadyGit::default().run(&command),
+            false => System::default().run(&command),
+        }
     }
 
     fn told(

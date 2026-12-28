@@ -635,6 +635,10 @@ impl<'c, 'e> Queue<'c, 'e> {
             self.company.home()?,
             self.company.env().clone(),
         )?;
+        let names = match commit {
+            Some(_) => names.steady(),
+            None => names,
+        };
         let finds = match commit {
             // Its folder may hold other files by now.
             Some(commit) => {
@@ -1004,6 +1008,7 @@ impl AddArgs {
             command: &self.command,
             all: self.all.as_deref(),
             trial: self.trial,
+            of_commit: self.commit.is_some(),
         };
         let (picked, tests) = match Choice::of(&asks, &files, queue.company)? {
             Choice::Unasked => (None, String::new()),

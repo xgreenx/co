@@ -63,7 +63,10 @@ use super::{
         Say,
     },
 };
-use crate::refusal::Refuses;
+use crate::{
+    Sha,
+    refusal::Refuses,
+};
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -343,6 +346,14 @@ pub enum RunError {
         clone: PathBuf,
         /// Why the sandbox did not start.
         why: String,
+    },
+    /// Git lists a file of a commit whose content the clone does not hold.
+    #[error("the clone holds no content of {file}, which {commit} lists")]
+    Lacks {
+        /// The file.
+        file: String,
+        /// The commit, or its tree.
+        commit: Sha,
     },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]
