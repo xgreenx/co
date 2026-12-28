@@ -72,7 +72,7 @@ text = "Who calls it?"
 card = "cards/developer.md:4"
 "#;
 /// A set whose one question takes the one place that the limit leaves.
-const SET: &str = r#"
+pub(crate) const SET: &str = r#"
 [[set]]
 name = "public"
 any = true

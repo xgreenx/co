@@ -14,8 +14,14 @@ use std::{
 };
 
 use co_core::{
+    AnsweredPoint,
+    Assigned,
+    NamesChange as _,
     PointAnswer,
+    PrLinked,
+    PrTagged,
     RowsDesigned,
+    ScopePlaces,
     TakeSaid,
 };
 use co_fixtures::tasks::{
@@ -26,6 +32,7 @@ use co_fixtures::tasks::{
 use co_review::{
     answers::StillAsks,
     before_code::RowPoints,
+    pr_row::RowOfPr,
     wanted::Wanted,
 };
 use co_store::{
@@ -446,6 +453,127 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
     let unasked = case.takes("Oven", &["P-0001.1=as asked"])?;
     assert!(unasked.contains("leave out its `--point`"), "{unasked}");
     assert_eq!(case.takes("Oven", &[])?, "");
+    Ok(())
+}
+
+impl Case {
+    /// `dev-a` is in the task, and links a request that is for no row yet.
+    fn links_a_request(&self) -> Outcome {
+        let linked = PrLinked {
+            url: pull(OTHER).into(),
+            author: String::new(),
+        };
+        let assigned = Assigned {
+            role: "developer".to_owned(),
+            member: "local_dev-a".to_owned(),
+            name: "dev-a".to_owned(),
+            repo: None,
+            reviews: String::new(),
+        };
+        self.desk.write_as("manager", assigned)?;
+        self.desk.write_as("dev-a", linked)?;
+        Ok(())
+    }
+}
+
+/// Breaks: ask a session that is no standing member, or the author of a design: the link takes no row for either.
+#[test]
+fn a_link_asks_nothing_of_a_row_that_it_does_not_take() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let id = case.desk.id();
+    case.links_a_request()?;
+    let name = pull(OTHER).name();
+    let asked = |who: &str| -> Outcome<bool> {
+        let co = case.desk.co(who);
+        let oven = vec![co.open_row(id, "Oven")?];
+        Ok(co.rows_answered(id, Some(&name), oven, &[]).is_err())
+    };
+    assert!(!asked("developer")?, "it is no standing member");
+    assert!(asked("dev-a")?);
+    let seat = PrTagged {
+        url: pull(OTHER).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("manager", seat)?;
+    assert!(!asked("dev-a")?, "it is a design");
+    Ok(())
+}
+
+/// Breaks: link the member's only open row, which it has not begun, with a point unanswered; ask again of a request that is
+/// for its row already; take an answer about a row that the link does not take; or take the row where the points are open by
+/// the time of the write.
+#[test]
+fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let id = case.desk.id();
+    let plan = case
+        .desk
+        .file("plan.md")
+        .replacen("free (developer)", "dev-a", 1);
+    fs::write(case.desk.path("plan.md"), plan)?;
+    let request = pull(OTHER);
+    case.links_a_request()?;
+    let points = |given: &[&str]| -> Outcome<Vec<AnsweredPoint>> {
+        Ok(given
+            .iter()
+            .map(|point| point.parse())
+            .collect::<Result<_, _>>()?)
+    };
+    let both = points(&["P-0001.1=as asked", "P-0002.1=as asked"])?;
+    let mut co = case.desk.co("dev-a");
+    let name = request.name();
+
+    let open = co
+        .rows_answered(id, Some(&name), Vec::new(), &both[..1])
+        .expect_err("P-0002.1 is open")
+        .to_string();
+    assert!(
+        open.starts_with("the row begins once P-0002.1 has an answer."),
+        "{open}"
+    );
+    assert!(
+        open.contains("Do you build it as the owner asked?"),
+        "{open}"
+    );
+    assert!(
+        open.ends_with("Run it again with --point \"P-0002.1=<answer>\""),
+        "{open}"
+    );
+
+    let row = co.open_row(id, "Oven")?;
+    let RowOfPr::Untaken(_, why) = co.row_of(id, &request, Some(row))? else {
+        return Err("the row is taken with its points open".into());
+    };
+    assert!(why.reason().contains("P-0001.1, P-0002.1 has"), "{why:?}");
+    assert!(case.kept("Oven")?.is_empty());
+
+    assert!(
+        co.rows_answered(id, Some(&name), Vec::new(), &[])?
+            .is_empty()
+    );
+    let alone = vec![co.open_row(id, "Alone")?];
+    let stray = co
+        .rows_answered(id, None, alone, &both[..1])
+        .expect_err("Alone builds no point")
+        .to_string();
+    assert!(stray.contains("leave out its `--point`"), "{stray}");
+
+    let oven = vec![co.open_row(id, "Oven")?];
+    let answered = co.rows_answered(id, Some(&name), oven, &both)?.pop();
+    let taken = co.row_of(id, &request, answered)?;
+    assert!(matches!(taken, RowOfPr::Taken(_)), "{taken:?}");
+    assert_eq!(
+        case.kept("Oven")?,
+        ["P-0001.1=as asked", "P-0002.1=as asked"]
+    );
+    let oven = vec![co.open_row(id, "Oven")?];
+    assert_eq!(
+        co.rows_answered(id, Some(&name), oven, &[])?.len(),
+        1,
+        "it is begun"
+    );
     Ok(())
 }
 
