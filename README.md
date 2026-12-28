@@ -251,7 +251,7 @@ The sample's `.gitignore` keeps the program, its link, the prompts' exports and 
 
 ### Role prompts
 
-Where `company.toml` names a `repository`, it has to stand on GitHub first, and `origin` is its https address, `https://github.com/<login>/<repository>`: `co` refuses to push anywhere else. Where its default branch is not called `main`, say so below it: `main = "trunk"`; `co settings check` tells you when the two differ. Without a repository there, leave out each push below. Each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`.
+Where `company.toml` names a `repository`, it has to stand on GitHub first, and `origin` is its https address, `https://github.com/<login>/<repository>`: `co` refuses to push anywhere else. Where its default branch is not called `main`, say so below it: `main = "trunk"`; `co settings check` tells you when the two differ. Without a repository there, leave out each push below. Each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s main branch.
 
 Several companies can share the texts: put them into a repository of their own and name it as `repo` in `roles.toml`, with the full id of a commit there as `commit`, and a new one whenever a text changes. The files that `read` and `[[personality.start]]` name stand there too; `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt. A role with a `text`, such as `text = "build/roles/developer.md"`, takes that file of the company in place of the two in `agents`.
 
@@ -259,7 +259,7 @@ Several companies can share the texts: put them into a repository of their own a
 
 ### Task store
 
-Commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
+Commit `build` and `.claude`, and push them to the main branch. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
 ```sh
 bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
 git -C .tasks push -u origin tasks

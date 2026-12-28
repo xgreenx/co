@@ -45,6 +45,7 @@ use co_core::{
     Hex as _,
     Holds,
     NamedBy,
+    ORIGIN_UNTOLD,
     Refusal,
     Replace,
     RunError,
@@ -256,6 +257,7 @@ impl UpdateArgs {
         // The settings that name the branch are what is looked for: the clone was told origin's, and settings without a
         // repository count on the branch that they themselves name.
         let origins_main = GitDir::of(checkout).and_then(|clone| clone.origin_main());
+        let is_told = origins_main.is_some();
         let origins_main = origins_main.map_or_else(
             || {
                 let (name, by) = (USUAL_MAIN.to_owned(), NamedBy::Clone);
@@ -291,7 +293,8 @@ impl UpdateArgs {
         let own = own.filter(|_| !has_origin).map(|(_, text)| text);
         let written = match own.map_or(origins, Ok) {
             Ok(text) => missing.replace_with(&text),
-            Err(e) => return refused(&e),
+            Err(e) if is_told => return refused(&e),
+            Err(e) => return refused(&format!("{e}; {ORIGIN_UNTOLD}")),
         };
         if let Err(e) = written {
             return refused(&e);

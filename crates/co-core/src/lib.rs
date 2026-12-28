@@ -103,6 +103,7 @@ pub use default_branch::{
     DefaultBranch,
     NamedBy,
     ORIGIN_HEAD,
+    ORIGIN_UNTOLD,
 };
 pub use event::{
     ActGranted,
