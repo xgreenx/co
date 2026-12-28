@@ -493,6 +493,7 @@ impl Office {
             judged: &[],
             clone: None,
             taken: None,
+            reading: &[],
         });
         Ok(judged.map(drop))
     }

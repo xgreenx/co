@@ -1877,6 +1877,12 @@ fn passed_ci_of_a_request_that_shows_a_change_tells_each_reviewer_left_behind() 
     passed_ci_is_told(|folder, task| folder.numbers(&task.id, "local_developer"));
 }
 
+/// Break: ask one again whose place another of the role took since.
+#[test]
+fn passed_ci_is_told_to_the_last_reader_of_a_role_alone() {
+    passed_ci_is_told(|folder, task| folder.approve(&task.id, "local_abel", BEFORE));
+}
+
 /// Each reviewer hears it of PR 9, on whose task `begins` wrote before their verdicts.
 fn passed_ci_is_told(begins: impl Fn(&TaskFolder, &Task)) {
     let judged = |folder: &TaskFolder, task: &Task| {
@@ -2107,9 +2113,15 @@ fn a_push_tells_a_standing_reviewer_with_no_role_on_the_task() {
         folder
             .append(&task.id, &session("local_manager"), left.into(), None)
             .expect("an unassign");
-        for member in ["local_reviewer", "local_security-auditor"] {
-            folder.approve(&task.id, member, BEFORE);
-        }
+        folder.approve(&task.id, "local_reviewer", BEFORE);
+        let audited = Verdict {
+            sha: Some(commit_id(BEFORE)),
+            ..verdict_of("security-auditor", Decision::Approve)
+        };
+        let auditor = session("local_security-auditor");
+        folder
+            .append(&task.id, &auditor, audited.into(), None)
+            .expect("a verdict");
     };
     let watched = Watched::with(open_at(HEAD), false, judged);
 

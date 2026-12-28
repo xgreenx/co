@@ -129,6 +129,8 @@ pub struct LastVerdict {
     pub beside: bool,
     /// The globs of the files whose change brings the request back to its reviewer.
     pub back: Vec<String>,
+    /// Who took its giver's place: another member of the role reviewed the pull request since, so it counts no more.
+    pub replaced: Option<String>,
     /// Whether the pull request is its giver's own.
     pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
@@ -136,9 +138,14 @@ pub struct LastVerdict {
 }
 
 impl LastVerdict {
+    /// Whether it speaks for its role, for or against the merge.
+    pub(crate) fn counts(&self) -> bool {
+        !self.beside && self.replaced.is_none()
+    }
+
     /// Whether it holds the merge of its pull request at `head`: the manager's `changes`, given there.
     pub(crate) fn holds(&self, head: &Sha) -> bool {
-        !self.beside
+        self.counts()
             && self.role == MANAGER
             && self.decision == Decision::Changes
             && self.sha.as_ref() == Some(head)
@@ -615,21 +622,23 @@ impl fmt::Display for Quoted<'_> {
 
 impl LastVerdict {
     /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke, with
-    /// whether the change is the member's `own`. One given beside the seats stands next to the member's last that counts;
-    /// one that another review lifted is none.
+    /// whether the change is the member's `own`. One given beside the seats stands next to the member's last that counts.
     pub(crate) fn all(
         task: &Task,
         subject: &Subject,
         own: impl Fn(&str) -> bool,
     ) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
-        for entry in task.thread(subject) {
+        let thread = task.thread(subject);
+        for entry in &thread {
             let Some(verdict) = entry.verdict() else {
                 continue
             };
-            for lifted in verdict.lifts.keys() {
-                last.shift_remove(&(lifted.as_str(), verdict.role.as_str(), false));
-            }
+            let successor = entry.successor().and_then(|at| thread.get(at));
+            let replaced = successor.and_then(|next| {
+                let by = task.member_id(&next.event.session);
+                Some(task.reviewer(by, next.verdict()?).to_owned())
+            });
             let member = task.member_id(&entry.event.session);
             let beside = verdict.beside.is_some();
             last.insert(
@@ -643,6 +652,7 @@ impl LastVerdict {
                     at: entry.event.at,
                     beside,
                     back: verdict.back.clone(),
+                    replaced,
                     own: own(member),
                     given_on: verdict.given_on(),
                 },
@@ -1063,6 +1073,7 @@ impl fmt::Display for Reviews<'_> {
                 beside,
                 given_on,
                 back,
+                replaced,
                 ..
             } = verdict;
             let (role, sha) = (called(role.as_str()), sha.as_ref());
@@ -1072,15 +1083,19 @@ impl fmt::Display for Reviews<'_> {
                 [] => String::new(),
                 globs => format!("; back for {}", globs.join(", ")),
             };
-            match sha == Some(self.head) {
-                true => writeln!(
+            let short = sha.map_or("", ShortSha::short_sha);
+            match (replaced, sha == Some(self.head)) {
+                (Some(next), _) => writeln!(
+                    f,
+                    "- {role} {by}: {decision} at {short}, replaced by {next}{given_on}"
+                )?,
+                (None, true) => writeln!(
                     f,
                     "- {role} {by}: {decision} at this head{claims}{place}{given_on}{back}"
                 )?,
-                false => writeln!(
+                (None, false) => writeln!(
                     f,
-                    "- {role} {by}: {decision} at {}, not this head{claims}{place}{given_on}{back}",
-                    sha.map_or("", ShortSha::short_sha)
+                    "- {role} {by}: {decision} at {short}, not this head{claims}{place}{given_on}{back}"
                 )?,
             }
         }

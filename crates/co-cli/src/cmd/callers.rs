@@ -41,7 +41,6 @@ use co_callers::{
     Index,
     Lent,
     NoPart,
-    ORIGIN_HEAD,
     Opened,
     Reaches,
     Readers,
@@ -65,7 +64,7 @@ use co_core::{
     GitDir,
     Globs,
     Home,
-    ORIGIN_MAIN,
+    ORIGIN_HEAD,
     PullRequestRef,
     Refusal,
     Repo,
@@ -321,17 +320,14 @@ impl Here {
         Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }
 
-    /// Where the change that ends at `head` left origin's main branch: the one that the clone was told of, else `main`.
+    /// Where the change that ends at `head` left origin's default branch, as the clone was told of it.
     pub(crate) fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
         let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD])?;
-        let main = match told {
-            Some(main) => Some(main),
-            None => self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_MAIN])?,
-        };
-        let main = main.ok_or_else(|| {
+        let main = told.ok_or_else(|| {
             Refusal::new(format!(
-                "co callers: {} does not know origin's main, where the change would start: `git fetch origin` brings it, or \
-                 name the commit it starts from with `--since <commit>`",
+                "co callers: {} does not know origin's default branch, where the change would start: `git remote set-head origin \
+                 -a` asks for its name and `git fetch origin` brings it, or name the commit it starts from with `--since \
+                 <commit>`",
                 self.clone.display()
             ))
         })?;

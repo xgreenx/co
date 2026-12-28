@@ -198,6 +198,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         judged: &[],
         clone: None,
         taken: None,
+        reading: &[],
     })?;
     assert_eq!(agreed.step(), Step::Execution);
     assert_eq!(desk.step_of(&task_id)?, Step::Execution);

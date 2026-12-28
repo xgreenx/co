@@ -2,17 +2,20 @@
 
 use co_callers::NoIndex;
 use co_core::{
+    Build,
+    Config,
     LintsPassed,
     Sha,
     StaffLimits,
 };
-use co_fixtures::{
-    settings::settings,
-    tasks::{
-        URL,
-        pull,
-        session,
-    },
+use co_fixtures::tasks::{
+    URL,
+    pull,
+    session,
+};
+use co_store::settings::{
+    Settings,
+    SettingsSet,
 };
 use co_watch::{
     duty::{
@@ -45,7 +48,11 @@ impl Case {
         let mut duty = LintGaps {
             looks: self.looks.clone(),
             staff: self.staff(),
-            settings: settings(StaffLimits::default()),
+            settings: Settings::from(SettingsSet {
+                build: self.build.clone(),
+                config: Config::load(&Build::compiled()).expect("the build's tables"),
+                limits: StaffLimits::default(),
+            }),
         };
         duty.pass(told, Timestamp::UNIX_EPOCH).expect("a pass")
     }

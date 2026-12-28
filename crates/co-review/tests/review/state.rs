@@ -220,6 +220,24 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     Ok(())
 }
 
+/// Breaks: show a replaced verdict like one that is still asked for; or show the last reader's as replaced.
+#[test]
+fn a_replaced_verdict_names_who_took_the_place() -> Outcome {
+    let desk = Desk::open()?;
+    let older = Verdict {
+        sha: Some(commit_id(OLDER)),
+        back: vec!["src/**".to_owned()],
+        ..verdict_of("developer", Decision::Approve)
+    };
+    desk.write_as("peer", older)?;
+    desk.write_as("architect", verdict_of("developer", Decision::Approve))?;
+    let printed = Answers::passing().state(&desk, URL)?;
+    let verdicts = "\n- developer dry-peer: approve at bbbbbbb, replaced by dry-architect\n\
+                    - developer dry-architect: approve at this head\n";
+    assert!(printed.contains(verdicts), "{printed}");
+    Ok(())
+}
+
 /// Break: keep one last verdict a member, and the approve that fills the place is not shown; or leave out the mark.
 #[test]
 fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome {
