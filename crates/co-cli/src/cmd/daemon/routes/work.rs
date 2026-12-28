@@ -192,6 +192,7 @@ impl Common<'_> {
                 linter: self.daemon.linter.clone(),
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
             }),
+            Arc::new(self.daemon.head_looks.clone()),
             Arc::new(TurnServed {
                 state: self.daemon.linter.state.clone(),
                 build: self.daemon.build.clone(),

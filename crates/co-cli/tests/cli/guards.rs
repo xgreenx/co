@@ -128,7 +128,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     };
     let said = link();
     assert!(
-        said.contains("the guards below ./chain/: no other machine takes the runs of"),
+        said.contains("- `./chain/`: the guards: no other machine takes the runs of"),
         "{said}"
     );
 

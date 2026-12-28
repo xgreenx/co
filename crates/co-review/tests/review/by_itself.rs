@@ -60,6 +60,7 @@ use co_github::{
     Touched,
     WorkflowRun,
 };
+use co_lints::Gap;
 use co_messages::{
     messages::record::{
         ByItself,
@@ -1175,6 +1176,39 @@ fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcom
         let why = stopped.err().ok_or(word)?.to_string();
         assert!(why.contains(word), "{word}: {why}");
     }
+    Ok(())
+}
+
+/// Breaks: merge what the lints refuse; tell of a build that nobody has to do anything for; or miss what they say between the
+/// look and the merge.
+#[test]
+fn a_merge_by_itself_waits_for_the_lints_and_tells_only_what_somebody_mends() -> Outcome {
+    let request = Complete::open()?;
+    let standing = request.found()?.standing();
+    let Standing::Merges(complete) = &standing else {
+        return Err("a complete one merges".into());
+    };
+    let last = || {
+        let co = request.desk.co("manager");
+        co.unstopped_by_itself(&request.github, complete)
+    };
+    last()?;
+
+    let lints = &request.desk.lints.0;
+    lints.replace(Some(Gap::NotYet("its build waits".to_owned())));
+    assert_eq!(request.found()?.standing(), Standing::Untold);
+    assert!(last().is_err());
+
+    lints.replace(Some(Gap::Author("`a.rs` does not compile".to_owned())));
+    let told = Complete::told(&request.tried()?);
+    assert!(
+        told.iter().any(|why| why.contains("does not compile")),
+        "{told:?}"
+    );
+    assert!(last().is_err());
+
+    lints.replace(None);
+    assert_eq!(request.found()?.standing(), standing);
     Ok(())
 }
 

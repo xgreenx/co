@@ -298,7 +298,7 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
     };
     let touched = BTreeSet::from(["a.ts", "b.ts"]);
     let brought = shelf.brings(&asked, &touched, &System::default())?;
-    let Brought::Looked { finds, unread } = brought else {
+    let Brought::Looked { finds, unread, .. } = brought else {
         return Err(format!("{brought:?}").into());
     };
     assert_eq!(finds, []);
@@ -332,14 +332,15 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: Vec::new(),
+        fault: None,
     };
     shelf.keep(&index(&head, "")?, Some(&base))?;
     let folder = state.path().join("indexes/a/post");
     folder.update("before");
-    assert_eq!(brought()?, Brought::NotYet(None), "its base is on its way");
+    assert_eq!(brought()?, Brought::NotYet, "its base is on its way");
     shelf.keep(&index(&head, "")?, Some(&base))?;
     assert!(
-        matches!(brought()?, Brought::Never(_)),
+        matches!(brought()?, Brought::Not { .. }),
         "this version read the head, and no commit before it"
     );
     shelf.keep(&index(&base, "")?, None)?;
@@ -451,6 +452,7 @@ fn a_pair_that_answers_stays_after_a_second_update() -> Outcome {
     let nothing = Brought::Looked {
         finds: Vec::new(),
         unread: Vec::new(),
+        fault: None,
     };
     let folder = state.path().join("indexes/a/post");
     shelf.keep(&index(&base)?, None)?;

@@ -326,6 +326,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 StopKind::Held if merges.is_some() => {} // told where the press is taken
                 StopKind::Draft
                 | StopKind::Held
+                | StopKind::Unread
+                | StopKind::Lints
                 | StopKind::Company
                 | StopKind::Owners(_)
                 | StopKind::Bond(_)

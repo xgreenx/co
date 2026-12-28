@@ -713,6 +713,7 @@ impl Pen<'_> {
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }

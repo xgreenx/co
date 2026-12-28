@@ -958,7 +958,7 @@ fn a_build_script_is_read() -> Outcome {
         head: head.commit().clone(),
     };
     let brought = shelf.brings(&asked, &["build.rs"].into(), &System::default())?;
-    let Brought::Looked { finds, unread } = brought else {
+    let Brought::Looked { finds, unread, .. } = brought else {
         return Err(format!("{brought:?}").into());
     };
     assert_eq!(unread, Vec::<String>::new());

@@ -201,7 +201,10 @@ use co_watch::{
         Wakeable,
         WorkerReads,
     },
-    lints::Linter,
+    lints::{
+        HeadLooks,
+        Linter,
+    },
     mergelooks::HearsComplete,
     moves::{
         Moves,
@@ -628,6 +631,8 @@ pub struct Daemon {
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
     stages: LiveStages,
+    /// What the lints said of each open request.
+    head_looks: HeadLooks,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -774,6 +779,7 @@ impl Daemon {
             asked,
             carry: Arc::new(carry),
             stages: LiveStages::default(),
+            head_looks: HeadLooks::default(),
             home,
             socket,
             build: build.clone(),

@@ -12,6 +12,7 @@ use co_core::{
     SystemClock,
 };
 use co_lints::{
+    Gap,
     Lint,
     Linted,
 };
@@ -86,7 +87,15 @@ impl Guards<'_, '_> {
         let queue = Queue::of(self.company)?;
         let since = SystemClock.now() - BACK;
         let runs = queue.runs.added_since(since.into())?;
-        let (mut ended, mut finds) = (whole, Vec::new());
+        let mut finds = Vec::new();
+        let lint = || Lint::UNTESTED_GUARD.name();
+        let below = |project: &Switched| format!("./{}", project.folder);
+        if !whole {
+            let why = "the guards: not all that the change touches was read";
+            for project in switched {
+                linted.miss(lint(), &below(project), Gap::Tool(why.to_owned()));
+            }
+        }
         for project in switched {
             match self.tried(&queue, &runs, change, project)? {
                 Tried::Heard(heard) => {
@@ -97,24 +106,19 @@ impl Guards<'_, '_> {
                     let untried = project.words().len()
                         - heard.iter().filter(|one| **one != Heard::Unsure).count();
                     if untried > 0 {
-                        linted.unread.push(format!(
-                            "{untried} of the guards below ./{}: the tests came to no end without them, or there was no \
-                             time left",
-                            project.folder
-                        ));
+                        let why = format!(
+                            "the tests came to no end without {untried} of the guards there, or there was no time left"
+                        );
+                        linted.miss(lint(), &below(project), Gap::Tool(why));
                     }
                 }
                 Tried::Not(why) => {
-                    ended = false;
-                    let line = format!("the guards below ./{}: {why}", project.folder);
-                    linted.unread.push(line);
+                    let why = format!("the guards: {why}");
+                    linted.miss(lint(), &below(project), Gap::Tool(why));
                 }
             }
         }
         linted.by_index(&Lint::UNTESTED_GUARD, finds);
-        if !ended {
-            linted.read.remove(Lint::UNTESTED_GUARD.name);
-        }
         Ok(linted)
     }
 

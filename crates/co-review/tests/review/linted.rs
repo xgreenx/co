@@ -11,6 +11,7 @@ use co_github::github::pull_request::PullRequest;
 use co_lints::{
     Find,
     Found,
+    Gap,
     LintName,
     Linted,
 };
@@ -27,6 +28,7 @@ use co_review::{
     },
 };
 use jiff::Timestamp;
+use std::collections::BTreeMap;
 
 use crate::{
     answers::{
@@ -79,11 +81,8 @@ fn linted(functions: &[&str], from: usize) -> Outcome<Linted> {
         },
     });
     Ok(Linted {
-        read: [lint.clone()].into(),
+        looks: [(lint.clone(), BTreeMap::new())].into(),
         finds: finds.collect(),
-        unread: Vec::new(),
-        waits: false,
-        unbuilt: false,
     })
 }
 
@@ -187,11 +186,12 @@ fn an_approve_waits_for_the_answers_of_a_lint_that_asks() -> Outcome {
     assert_eq!(case.stays()?, None);
     case.link("developer", Some(&[WHY_NOT]))?;
     let linted = case.linted.as_mut().ok_or("the lints looked")?;
-    linted.unread.push("b.rs does not read".to_owned());
+    let why = Gap::Tool("it does not read".to_owned());
+    linted.miss(NAME.parse()?, "b.rs", why);
     let weighed = case.weigh("peer", &[], &[])?;
     assert!(weighed.refused.is_none(), "{:?}", weighed.refused);
     assert!(
-        weighed.said.contains("b.rs does not read"),
+        weighed.said.contains("`b.rs`: it does not read"),
         "{}",
         weighed.said
     );

@@ -263,6 +263,7 @@ impl Bench {
             session,
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }

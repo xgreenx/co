@@ -92,7 +92,7 @@ impl AskedHere {
         let asks = |name: &&LintName| {
             rules.ask() && rules.mode(name.as_str()) != LintMode::Off && !looked(name)
         };
-        let read = linted.iter().flat_map(|linted| &linted.read);
+        let read = linted.iter().flat_map(|linted| linted.looked());
         let new: BTreeSet<LintName> = read.filter(asks).cloned().collect();
         let mut asked = match asked {
             Some(mut asked) => {

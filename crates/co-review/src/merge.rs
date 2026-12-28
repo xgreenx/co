@@ -52,6 +52,7 @@ use co_github::{
     Seen,
     TakenBack,
 };
+use co_lints::Gap;
 use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
@@ -307,6 +308,10 @@ pub enum StopKind {
     Draft,
     /// Who holds it, or the manager, lets it go.
     Held,
+    /// The lints have not looked at its last commit: it waits for that by itself.
+    Unread,
+    /// Its author mends what the lints refuse there, or what keeps them from reading it.
+    Lints,
     /// The company's own rule, which the owner's press passes.
     Company,
     /// The owner merges this request, which it joins: their press or their recorded yes passes it.
@@ -812,13 +817,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(yes.or(since))
     }
 
-    /// The same of all but who merges it: the stop of all work, and whether the yes it was read with holds.
+    /// The same of all but who merges it: the stop of all work, what the lints say, and whether the yes it was read with
+    /// holds.
     pub(crate) fn unstopped_since(
         &self,
         github: &impl GitHub,
         request: &MergeRequest,
     ) -> Result<Option<Yes>, CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
+        if let Some(stop) = self.stop_of_lints(pr, sha) {
+            return Err(Refusal::new(stop.why).into());
+        }
         let look = request.look(At::from(self.store.as_ref().now()));
         let mut yes = None;
         if let Some(task) = self
@@ -1013,6 +1022,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
+    fn stop_of_lints(&self, pr: &PullRequestRef, sha: &Sha) -> Option<Stop> {
+        let (kind, why) = match self.lints.stops(pr, sha) {
+            Ok(None) => return None,
+            Ok(Some(Gap::NotYet(why) | Gap::Tool(why))) => (StopKind::Unread, why),
+            Ok(Some(Gap::Author(why))) => (StopKind::Lints, why),
+            Err(why) => (StopKind::Unread, why.to_string()),
+        };
+        Some(Stop::new(kind, format!("{pr} does not merge yet: {why}")))
+    }
+
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
@@ -1043,6 +1063,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
+        stops.extend(self.stop_of_lints(pr, sha));
         if state.held() {
             let why = format!(
                 "the {} asked for changes on {pr} that aren't made yet.",
