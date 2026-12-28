@@ -750,7 +750,7 @@ fn a_fence_left_open_in_the_thread_text_is_refused() -> Outcome {
         ..KEPT
     };
     let named = Part {
-        name: "```yaml",
+        name: "~~~yaml",
         ..HELD
     };
     for doc in [

@@ -205,6 +205,13 @@ fn the_row_comes_with_its_steps() -> Outcome {
     let steps = desk
         .store()
         .text_at(&format!("{}/steps.jsonl", desk.task))?;
-    assert_eq!(steps.matches("Small21").count(), 3, "{steps}");
+    let its: Vec<&str> = steps
+        .lines()
+        .filter(|one| one.contains("Small21"))
+        .collect();
+    assert!(
+        matches!(its[..], [one] if one.contains("live: what each finding named")),
+        "{steps}"
+    );
     Ok(())
 }

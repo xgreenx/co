@@ -174,7 +174,7 @@ fn a_changes_ends_with_another_s_review_that_judges_each_finding() -> Outcome {
     assert!(
         bench
             .thread()
-            .contains("Lifts the changes of dry-peer:\n- 1: fixed\n- 2: fixed")
+            .contains("Judges the findings of dry-peer:\n- 1: fixed\n- 2: fixed")
     );
     // Its own next review, of another commit, has no findings left to judge.
     bench.gave("peer", &Doc::of("changes", &[KEPT]))?;
@@ -300,11 +300,16 @@ fn who_lost_the_seat_is_told_who_reads_now() -> Outcome {
 #[test]
 fn whoever_takes_a_place_judges_what_was_asked_there() -> Outcome {
     let bench = Bench::asked()?;
-    for doc in [Doc::of("approve", &[]), Doc::of("changes", &[KEPT])] {
+    for (doc, open) in [
+        (Doc::of("approve", &[]), "medium 1 of dry-peer"),
+        (
+            Doc::of("changes", &[KEPT]),
+            "the changes that dry-peer asked for",
+        ),
+    ] {
         let refused = bench.refused("dev-8", &doc)?;
         assert!(
-            refused.contains("the changes that dry-peer asked for")
-                && refused.contains("under `lifts`"),
+            refused.contains(open) && refused.contains("under `lifts`"),
             "{refused}"
         );
     }

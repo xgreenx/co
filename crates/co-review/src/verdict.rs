@@ -959,7 +959,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .collect();
         Some(Refusal::new(format!(
             "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
-             decision is changes, unless your review says for each what ended it",
+             decision is changes, unless your review says for each what ended it, under `prior`, or under `lifts` for another's",
             open.join("; ")
         )))
     }

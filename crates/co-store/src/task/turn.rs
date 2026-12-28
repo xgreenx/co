@@ -810,15 +810,15 @@ impl Task {
     ) -> Vec<Earlier<'_>> {
         let open = self.open_findings(pr);
         let given: Vec<(At, &Verdict)> = self.given(pr, member, role).collect();
-        let last = given.last().map(|(at, _)| *at);
         let thread = self.thread(&pr.subject());
         let lifted = |at: At| {
             let mut verdicts = thread.iter().filter_map(Entry::verdict);
             verdicts.any(|v| v.role == *role && v.lifts.get(member) == Some(&at))
         };
-        let earlier = given.into_iter().map(|(at, verdict)| {
+        let newest = given.len();
+        let earlier = (1..).zip(given).map(|(nth, (at, verdict))| {
             let stands =
-                Some(at) == last && verdict.decision == Decision::Changes && !lifted(at);
+                nth == newest && verdict.decision == Decision::Changes && !lifted(at);
             Earlier {
                 at,
                 verdict,
@@ -846,27 +846,25 @@ impl Task {
 
     /// The findings on a PR that say how severe they are and that no later verdict judged and no row of the plan holds.
     pub fn open_findings(&self, pr: &impl NamesChange) -> Vec<OpenFinding<'_>> {
-        let thread = self.thread(&pr.subject());
-        let mut ended: BTreeSet<&Raised> = thread
-            .iter()
-            .filter_map(Entry::verdict)
-            .flat_map(|verdict| &verdict.judged)
-            .map(|judged| &judged.raised)
-            .collect();
-        ended.extend(self.left_over.get(pr).into_iter().flatten());
-        let mut open = Vec::new();
-        for entry in &thread {
+        let mut open: Vec<OpenFinding<'_>> = Vec::new();
+        for entry in self.thread(&pr.subject()) {
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
+            // What it judges was raised before it: a member's next verdict may come in the same second.
+            open.retain(|one| {
+                verdict
+                    .judged
+                    .iter()
+                    .all(|judged| judged.raised != one.raised)
+            });
             for (number, tags) in (1..).zip(&verdict.findings) {
-                let raised = Raised {
-                    by: self.member_id(&entry.event.session).to_owned(),
-                    at: entry.event.at,
-                    finding: number,
-                };
-                if let Some(severity) = tags.severity.filter(|_| !ended.contains(&raised))
-                {
+                if let Some(severity) = tags.severity {
+                    let raised = Raised {
+                        by: self.member_id(&entry.event.session).to_owned(),
+                        at: entry.event.at,
+                        finding: number,
+                    };
                     open.push(OpenFinding {
                         raised,
                         severity,
@@ -875,6 +873,9 @@ impl Task {
                     });
                 }
             }
+        }
+        if let Some(held) = self.left_over.get(pr) {
+            open.retain(|one| !held.contains(&one.raised));
         }
         open
     }

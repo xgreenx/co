@@ -75,6 +75,7 @@ use co_fixtures::{
         numbered,
         pull,
         subject,
+        verdict_of,
     },
 };
 use co_github::{
@@ -1048,7 +1049,7 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
     assert_eq!(
         approve("team-lead")?.refused(),
         format!(
-            "M-0007 is no word of the manager of {}: only the manager leaves a finding open",
+            "M-0007 is no word of the manager of {}: only the manager says that a finding is no fault",
             bench.task
         )
     );
@@ -1300,7 +1301,12 @@ fn a_conversation_that_joined_as_a_member_that_left_records_as_the_standing_one(
 #[test]
 fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
-    bench.verdict("new", bench.approve())?;
+    let approve = bench.typed(&Doc::of("approve", &[]))?;
+    let asked = Judgment {
+        typed: Some(&approve),
+        ..bench.ask()
+    };
+    bench.verdict("new", asked)?;
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
     assert!(task.self_reviewed(&pull(URL)));
@@ -1324,7 +1330,12 @@ fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
         bench.load()?.rows_of(&pull(URL), Of::Any),
         ["Fence", "Lock"]
     );
-    bench.verdict("new", bench.approve())?;
+    let approve = bench.typed(&Doc::of("approve", &[]))?;
+    let asked = Judgment {
+        typed: Some(&approve),
+        ..bench.ask()
+    };
+    bench.verdict("new", asked)?;
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
     assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Fence", "Lock"]);
@@ -2445,6 +2456,8 @@ fn a_since_read_s_thread_text_names_its_base() -> Outcome {
     Ok(())
 }
 
+/// An approve that says nothing of what it read, as an earlier version recorded it. Break: count it as a read of the whole
+/// change.
 #[test]
 fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_reads()
 -> Outcome {
@@ -2456,19 +2469,14 @@ fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_re
     let changes = Typed::since(Doc::of("changes", &[FOUND]));
     clone.typed(auditor, &clone.heads[2], changes)?;
     clone.typed("team-lead", &clone.heads[2], Typed::whole())?;
-    let task = clone.bench.co(auditor).verdict(&Judgment {
-        decision: Some(Decision::Approve),
-        sha: Some(&commit_id(&clone.heads[2])),
-        note: "agree with the lead's drop",
-        live: Some(&Live {
-            head: commit_id(&clone.heads[2]),
-            ..live_at(&[], None)
-        }),
-        ..clone.bench.ask()
-    })?;
-    let agreed = task.on_pr().pop().ok_or("the agreement")?;
-    assert_eq!(agreed.read, None);
-    clone.typed(auditor, &clone.heads[3], Typed::since_approve())?;
+    let agreed = Verdict {
+        sha: Some(commit_id(&clone.heads[2])),
+        ..verdict_of(auditor, Decision::Approve)
+    };
+    let Bench { folder, task, .. } = &clone.bench;
+    folder.append(task, &member(auditor), agreed.into(), None)?;
+    let mended = Typed::since(Doc::of("approve", &[]).after(&[FIXED]));
+    clone.typed(auditor, &clone.heads[3], mended)?;
     let done = clone.typed(auditor, &clone.heads[4], Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(
@@ -2706,9 +2714,11 @@ fn for_names_the_manager_s_subagent_s_position() -> Outcome {
         "since: {}, the head of your last developer verdict",
         clone.heads[4]
     )));
-    assert!(printed.contains(
-        "held these findings; `prior` judges each:\n1. a.txt:3: drops the row."
-    ));
+    assert!(
+        printed.contains(
+            "are open; `prior` judges each:\n1. medium, a.txt:3: drops the row."
+        )
+    );
     Ok(())
 }
 
@@ -2724,8 +2734,8 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("peer", &clone.heads[4], changes)?;
-    let listed = "your last developer verdict, changes, held these findings; `prior` judges each:\n\
-                  1. a.txt:3: drops the row.\n   Twice.\n\n";
+    let listed = "these findings of your developer verdicts are open; `prior` judges each:\n\
+                  1. medium, a.txt:3: drops the row.\n   Twice.\n\n";
     for since in [false, true] {
         assert!(
             clone.diff("peer", since, None)?.contains(listed),
@@ -2740,7 +2750,7 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
     assert!(
         !clone
             .diff("peer", false, None)?
-            .contains("held these findings")
+            .contains("are open; `prior` judges each")
     );
     Ok(())
 }
