@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     fs,
+    path::Path,
 };
 
 use candle_core::{
@@ -14,6 +15,7 @@ use co_core::{
     Home,
 };
 use co_memory::{
+    Backend,
     MemoryToml,
     Model,
     Pooling,
@@ -46,6 +48,16 @@ fn a_company_names_the_model_that_finds_its_notes() -> Result<(), Box<dyn Error>
     let own = own?;
     assert_eq!(own.to_string(), "small-01234567");
     assert!(own.fetch().contains(&format!("/acme/small/resolve/{SHA}/")));
+    let kept = |model: Model| {
+        let files = SearchFiles::of(model, &Home::at("home"), Path::new("notes"));
+        files.vectors(Backend::Cpu)
+    };
+    let usual = Path::new("notes/bge-small-en-v1.5-5c38ec7c-cpu.vectors");
+    assert_eq!(kept(Model::default()), usual);
+    assert_eq!(
+        kept(own),
+        Path::new("notes/small-01234567-mean-cpu.vectors")
+    );
 
     for (name, revision) in [
         ("small", SHA),

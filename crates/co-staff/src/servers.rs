@@ -52,8 +52,9 @@ impl TryFrom<String> for Tool {
     }
 }
 
-/// `wake.toml`: the tools a wake starts without, and the tool servers it hands to claude, by name. Every process of the Mac's user can read a claude's
-/// arguments, so a server's token comes from its `headers_helper` and never stands here, in a `url` neither.
+/// `wake.toml`: the tools a wake starts without, and the tool servers it hands to claude, by name. Every process of the
+/// Mac's user can read a claude's arguments, so a server's token comes from its `headers_helper` and never stands here, in a
+/// `url` neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WakeServers {

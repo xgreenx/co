@@ -104,8 +104,8 @@ impl SearchFiles {
         serde_json::from_str(&text).map_err(|source| SearchError::line(&path, 1, source))
     }
 
-    /// The file that keeps the vectors made on `backend`.
-    fn vectors(&self, backend: Backend) -> PathBuf {
+    /// The file that keeps the vectors made on `backend`: another model, or another pooling of the same one, has its own.
+    pub fn vectors(&self, backend: Backend) -> PathBuf {
         let pooled = match self.model.pooling {
             Pooling::First => "",
             Pooling::Mean => "-mean",
