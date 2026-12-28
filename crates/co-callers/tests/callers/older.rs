@@ -316,7 +316,9 @@ fn the_older_indexes_have_as_much_room_as_the_others() {
 #[test]
 fn an_index_that_may_not_be_read_stays() {
     let case = Case::new();
-    let file = case.folder().join(format!("{}.1-{MAKER}.gz", case.main));
+    let names = case.folder().names().into_iter();
+    let mut own = names.filter(|name| name.starts_with(case.main.as_str()));
+    let file = case.folder().join(own.next().expect("the index of main"));
     let allow = |mode| {
         fs::set_permissions(&file, Permissions::from_mode(mode)).expect("set");
     };
