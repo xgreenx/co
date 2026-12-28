@@ -4,7 +4,7 @@
 mod calls;
 mod code;
 mod lints;
-mod project;
+pub(crate) mod project;
 mod solc;
 mod tree;
 

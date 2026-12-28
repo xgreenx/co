@@ -1,0 +1,111 @@
+//! The commands that run every test of a repository, told from the files of a commit.
+
+use co_callers::{
+    Files,
+    OwnTests,
+    OwnTestsError,
+};
+use co_core::System;
+use co_fixtures::github::Repo as _;
+use tempfile::TempDir;
+
+use crate::code::write;
+
+/// The commands of a commit that holds `files`, each with the folder it starts in.
+fn told(files: &[(&str, &str)]) -> Result<Vec<(String, String)>, OwnTestsError> {
+    let folder = TempDir::new().expect("a folder");
+    folder.path().init("trunk");
+    for (file, text) in files {
+        write(folder.path(), file, text);
+    }
+    let commit = folder.path().commit_all("a change");
+    // What the checkout holds beside the commit counts for nothing.
+    write(folder.path(), "foundry.toml", "");
+    let own = OwnTests::of(&Files {
+        clone: folder.path(),
+        commit: &commit.parse().expect("a commit"),
+        runner: &System::default(),
+    })?;
+    Ok(own
+        .into_iter()
+        .map(|OwnTests { folder, command }| (folder, command))
+        .collect())
+}
+
+const TESTED: &str = r#"{"scripts":{"test":"vitest run"}}"#;
+
+/// Breaks: know one kind of project alone; name no folder; take a library's project, or the files of a test, for one of the
+/// repository.
+#[test]
+fn each_project_of_a_commit_names_its_command_and_folder() {
+    let own = told(&[
+        ("Cargo.toml", ""),
+        ("Cargo.lock", ""),
+        ("crates/shop/Cargo.toml", ""),
+        ("crates/shop/tests/old/Cargo.toml", ""),
+        ("crates/shop/tests/old/Cargo.lock", ""),
+        ("contracts/foundry.toml", ""),
+        ("contracts/lib/std/foundry.toml", ""),
+        ("contracts/lib/std/package.json", "{}"),
+        ("page/package.json", TESTED),
+        ("page/node_modules/vite/package.json", TESTED),
+    ]);
+    let own = own.expect("the commands");
+    let own: Vec<(&str, &str)> = own
+        .iter()
+        .map(|(folder, command)| (folder.as_str(), command.as_str()))
+        .collect();
+    assert_eq!(
+        own,
+        [
+            ("", "cargo test --workspace"),
+            ("contracts/", "forge test"),
+            ("page/", "npm test"),
+        ]
+    );
+}
+
+/// Breaks: start each package's tests with npm; look for the lock file in the package's own folder alone; or ask for the
+/// tests of a package below one that has its own.
+#[test]
+fn the_nearest_lock_file_names_what_starts_a_package_s_tests() {
+    for (lock, command) in [
+        ("pnpm-lock.yaml", "pnpm test"),
+        ("yarn.lock", "yarn test"),
+        ("bun.lock", "bun run test"),
+        ("bun.lockb", "bun run test"),
+        ("package-lock.json", "npm test"),
+    ] {
+        let own = told(&[
+            (lock, ""),
+            ("package.json", "{}"),
+            ("web/app/package.json", TESTED),
+            ("web/app/part/package.json", TESTED),
+        ]);
+        assert_eq!(
+            own.expect("the commands"),
+            [("web/app/".to_owned(), command.to_owned())]
+        );
+    }
+}
+
+/// Breaks: take npm's placeholder or an empty script for tests; or pass over a package that does not read.
+#[test]
+fn a_package_without_tests_names_no_command_and_a_broken_one_is_refused() {
+    for script in [
+        r#"{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}"#,
+        r#"{"scripts":{"test":" "}}"#,
+        r#"{"scripts":{"build":"vite"}}"#,
+        "{}",
+    ] {
+        let own = told(&[("package.json", script), ("README.md", "a shop")]);
+        assert_eq!(own.expect("the commands"), []);
+    }
+    let broken = told(&[("web/package.json", "{")]).expect_err("it does not read");
+    assert!(
+        broken
+            .to_string()
+            .starts_with("web/package.json does not read"),
+        "{broken}"
+    );
+}

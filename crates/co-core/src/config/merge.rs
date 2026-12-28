@@ -166,9 +166,18 @@ impl<T> TryFrom<BTreeMap<String, T>> for ByRepo<T> {
     }
 }
 
-/// A test run a repository asks of a pull request that changes some of its paths (`[[gate.merge.tested]]`).
-#[derive(Clone, Debug, Deserialize)]
-#[serde(try_from = "TestedRow")]
+/// The test runs that a merge asks for (`[[gate.merge.tested]]`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(try_from = "Vec<TestedRow>")]
+struct Tested {
+    /// Those of the repositories that a row names.
+    rules: Vec<TestedRule>,
+    /// Whether every other repository is asked for a run of all its tests, by the row of `*`.
+    every_test: bool,
+}
+
+/// A test run a repository asks of a change of some of its paths.
+#[derive(Clone, Debug)]
 struct TestedRule {
     repo: Repo,
     globs: Globs,
@@ -178,9 +187,9 @@ struct TestedRule {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestedRow {
-    repo: Repo,
-    globs: Vec<String>,
-    run: String,
+    repo: String,
+    globs: Option<Vec<String>>,
+    run: Option<String>,
 }
 
 /// A row of `[[gate.merge.tested]]` that asks nothing a merge line can answer.
@@ -189,6 +198,17 @@ enum TestedError {
     /// Every text would name it.
     #[error("a tested row of {0} names no run")]
     NoRun(Repo),
+    /// It would ask for its run at no change.
+    #[error("a tested row of {0} names no globs")]
+    NoGlobs(Repo),
+    /// One command fits no two projects.
+    #[error(
+        "the tested row of \"*\" asks for every test, so it names no globs and no run"
+    )]
+    Every,
+    /// Its repository does not read.
+    #[error(transparent)]
+    Repo(#[from] RepoError),
     /// A glob does not read.
     #[error("a tested row's glob: {0}")]
     Glob(#[from] globset::Error),
@@ -200,14 +220,34 @@ impl TryFrom<TestedRow> for TestedRule {
     fn try_from(
         TestedRow { repo, globs, run }: TestedRow,
     ) -> Result<TestedRule, TestedError> {
-        if run.trim().is_empty() {
+        let repo: Repo = repo.parse()?;
+        let Some(run) = run.filter(|run| !run.trim().is_empty()) else {
             return Err(TestedError::NoRun(repo));
-        }
+        };
+        let Some(globs) = globs else {
+            return Err(TestedError::NoGlobs(repo));
+        };
         Ok(TestedRule {
             repo,
             globs: Globs::new(globs)?,
             run,
         })
+    }
+}
+
+impl TryFrom<Vec<TestedRow>> for Tested {
+    type Error = TestedError;
+
+    fn try_from(rows: Vec<TestedRow>) -> Result<Tested, TestedError> {
+        let mut tested = Tested::default();
+        for row in rows {
+            match (row.repo.as_str(), &row.globs, &row.run) {
+                ("*", None, None) => tested.every_test = true,
+                ("*", ..) => return Err(TestedError::Every),
+                _ => tested.rules.push(row.try_into()?),
+            }
+        }
+        Ok(tested)
     }
 }
 
@@ -236,7 +276,7 @@ pub struct MergeTable {
     method: ByRepo<AskedMethod>,
     retargeter: ByRepo<Account>,
     #[serde(default)]
-    tested: Vec<TestedRule>,
+    tested: Tested,
     /// The tasks of a repo whose pull requests merge on their author's own approve.
     #[serde(default)]
     own_checks: BTreeMap<Repo, Vec<String>>,
@@ -280,12 +320,19 @@ impl MergeTable {
 
     /// Whether some paths of the repo ask a test run of a pull request that changes them.
     pub fn asks_runs(&self, repo: &Repo) -> bool {
-        self.tested.iter().any(|rule| rule.repo == *repo)
+        self.tested.rules.iter().any(|rule| rule.repo == *repo)
+    }
+
+    /// Whether a merge in the repo that no server checks asks for a run of all its tests: the row of `*` does, for each repo
+    /// that no other row names.
+    pub fn asks_every_test(&self, repo: &Repo) -> bool {
+        self.tested.every_test && !self.asks_runs(repo)
     }
 
     /// The test runs a change of `paths` in the repo asks for that `text` does not name, in the table's order.
     pub fn unnamed_runs(&self, repo: &Repo, paths: &[&str], text: &str) -> Vec<String> {
         self.tested
+            .rules
             .iter()
             .filter(|rule| rule.repo == *repo && !text.contains(&rule.run))
             .filter(|rule| paths.iter().any(|path| rule.globs.holds(path)))

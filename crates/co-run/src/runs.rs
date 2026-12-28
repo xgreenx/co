@@ -41,6 +41,7 @@ use std::{
     time::Duration,
 };
 
+use crate::lanes::NamedTests;
 use co_core::{
     At,
     Home,
@@ -829,9 +830,15 @@ impl Runs {
     pub fn last_of(
         &self,
         tree: &str,
+        folder: &Path,
         words: &str,
         since: At,
     ) -> Result<Option<(u64, bool)>, RunsError> {
+        let asked: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
+        let is_every = NamedTests::every(&asked).is_some();
+        let fits = |command: &[String]| {
+            command == asked || is_every && NamedTests::every(command).is_some()
+        };
         let mut newest = self.newest()?.take_while(|run| run.added >= since);
         Ok(newest.find_map(|run| {
             let passed = match run.end? {
@@ -847,9 +854,9 @@ impl Runs {
             };
             let what = run.what;
             let there = what.tree.is_some_and(|own| own.as_str() == tree)
-                && what.folder.as_os_str().is_empty()
+                && what.folder == folder
                 && what.picked.is_none()
-                && what.command.join(" ") == words;
+                && fits(&what.command);
             there.then_some((run.id, passed))
         }))
     }
