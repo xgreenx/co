@@ -306,6 +306,21 @@ fn a_part_that_a_stop_cut_off_leaves_no_index() -> Outcome {
     Ok(())
 }
 
+/// Break: keep a part that was read while a stop came, which may lack what the stop cut off.
+#[test]
+fn a_part_that_ended_after_a_stop_leaves_no_index() -> Outcome {
+    let station = Station::of(&[("package.json", "{}\n"), ("page/page.js", PAGE)])?;
+    let place = Place::that_writes(TOLD)?;
+    let commit = station.commit()?;
+    station.scripts_at(&commit, place.path())?;
+    let stop = station.kept.path().canonicalize()?.with_extension(STOP);
+    fs::write(&stop, "")?;
+    let refused = station.scripts_at(&commit, place.path());
+    fs::remove_file(&stop)?;
+    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    Ok(())
+}
+
 /// Break: write an index of nothing for a repository in another language.
 #[test]
 fn code_that_nobody_reads_is_told_so() -> Outcome {

@@ -192,6 +192,47 @@ fn a_hardhat_project_is_read_from_its_folder() {
     }
 }
 
+/// Break: pass over a change of the file that marks where a project's imports begin.
+#[test]
+fn a_change_of_the_settings_of_hardhat_is_said() {
+    let clone = of_both();
+    let holding = |settings: &str| {
+        clone.alone(&[
+            ("web/hardhat.config.ts", settings),
+            ("web/contracts/New.sol", NEW.1),
+            ("web/contracts/Fees.sol", FEES.1),
+        ])
+    };
+    let reaches =
+        clone.reaches_from(holding("export {}\n"), holding("export default 1\n"));
+    let said = "What the contracts are compiled with changes, whom that meets is not known: `web/hardhat.config.ts`.";
+    assert!(
+        reaches.gaps.iter().any(|gap| gap == said),
+        "{:?}",
+        reaches.gaps
+    );
+}
+
+/// Break: keep the guards of contracts that forge cannot test.
+#[test]
+fn only_a_project_of_foundry_has_guards_to_try() {
+    let clone = Clone::new();
+    clone.answers("0.8.33", include_str!("solidity/trees.json"), &[]);
+    let unused = ("src/Unused.sol", include_str!("solidity/src/Unused.sol"));
+    let none = r#""guards":[]"#;
+    assert!(text(&clone.index(&[unused])).contains(none));
+    assert!(!text(&clone.index(&[unused, ("foundry.toml", "")])).contains(none));
+}
+
+/// Break: refuse a contract that any version may read.
+#[test]
+fn a_pragma_may_allow_every_version() {
+    let clone = of_both();
+    let any = NEW.1.replace("^0.8.20", "*");
+    let index = text(&clone.index(&[FEES, (NEW.0, &any)]));
+    assert!(index.contains("New::sell"), "{index}");
+}
+
 /// Breaks: let a version that is not here, or that there is none of, take the other contracts along; or name no command that
 /// brings it.
 #[test]
