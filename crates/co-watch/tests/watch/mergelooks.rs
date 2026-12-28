@@ -20,8 +20,10 @@ use std::{
 
 use co_core::{
     Decision,
+    LintsPassed,
     PullRequestRef,
     Refusal,
+    UnreadFiles,
     Whole as _,
 };
 use co_fixtures::{
@@ -68,6 +70,7 @@ use co_watch::{
     hook::Kind,
     mergelooks::{
         HearsComplete as _,
+        HearsLints as _,
         LooksAtMerges,
         MergeLooks,
     },
@@ -356,6 +359,36 @@ fn a_stop_of_all_work_makes_the_words_old() {
         .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff hold"))
         .expect("a stop");
     desk.is_judged_anew();
+}
+
+/// Neither the lints' look nor a team lead's word is an event of GitHub's. Breaks: tell on what the lints said before, or keep
+/// the words where it came during the judgement.
+#[test]
+fn what_the_lints_say_makes_the_words_old() {
+    let desk = Desk::judged();
+    desk.looks.linted(&pull(URL));
+    desk.is_judged_anew();
+
+    let desk = Desk::judged();
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        files: UnreadFiles(
+            [("a.rs".to_owned(), ["free-function".to_owned()].into())].into(),
+        ),
+        because: "no such crate".to_owned(),
+    };
+    desk.tasks
+        .append("T-0001", &session("local_team-lead"), passed.into(), None)
+        .expect("a pass");
+    desk.is_judged_anew();
+
+    let desk = Desk::open();
+    let looks = desk.looks.clone();
+    let asks = thread::spawn(move || looks.ask(URL));
+    desk.began.recv().expect("a look");
+    desk.looks.linted(&pull(URL));
+    desk.says("first");
+    assert!(asks.join().expect("it ends").expect("a judgement").old);
 }
 
 /// Break: tell whoever waited for the first words that nothing changed since.

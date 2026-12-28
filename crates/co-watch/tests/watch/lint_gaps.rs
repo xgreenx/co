@@ -1,11 +1,19 @@
 //! What the team lead of a request hears of files that the tool keeps from a lint.
 
-use co_callers::{
-    NoIndex,
-    Why,
+use co_callers::NoIndex;
+use co_core::{
+    LintsPassed,
+    Sha,
+    StaffLimits,
 };
-use co_core::StaffLimits;
-use co_fixtures::settings::settings;
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        URL,
+        pull,
+        session,
+    },
+};
 use co_watch::{
     duty::{
         Duty as _,
@@ -15,6 +23,7 @@ use co_watch::{
         LintGaps,
         LintGapsTold,
     },
+    lints::HeadLooks,
 };
 use jiff::Timestamp;
 
@@ -23,37 +32,129 @@ use crate::lints::{
     NEXT,
 };
 
-/// Breaks: tell of a gap at its first look, or at each; tell its author; or tell of one that the change itself brought.
-#[test]
-fn the_team_lead_hears_once_of_what_the_tool_can_not_read() {
-    let mut case = Case::new();
+/// The request of `case`, at a head and on a base that the tool can't build, and that head.
+fn hindered(case: &Case) -> Sha {
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.never_builds(&head);
+    head
+}
+
+/// What the duty tells in one pass over what the lints of `case` said, as it starts anew.
+fn tells(case: &Case, told: &mut LintGapsTold) -> Vec<Tell> {
     let mut duty = LintGaps {
         looks: case.looks.clone(),
         staff: case.staff(),
         settings: settings(StaffLimits::default()),
     };
-    let mut told = LintGapsTold::default();
-    let mut tells =
-        || -> Vec<Tell> { duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass") };
-    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let hindered = NoIndex::Never(Why::Hindered("error: no such crate".to_owned()));
-    let shelf = case.shelf();
-    // Its base is not read either, so the change is not why.
-    for commit in [&case.base, &head] {
-        shelf
-            .keep_none(commit, Some(&case.base), hindered.clone())
-            .expect("kept");
+    duty.pass(told, Timestamp::UNIX_EPOCH).expect("a pass")
+}
+
+/// Breaks: tell of a gap at its first look, or at each; tell its author; tell of one that the change itself brought; or pass
+/// over a draft, which `gh pr ready` refuses for it.
+#[test]
+fn the_team_lead_hears_once_of_what_the_tool_can_not_read() {
+    for draft in [false, true] {
+        let mut case = Case::new();
+        let mut told = LintGapsTold::default();
+        let head = hindered(&case);
+        case.drafts(draft);
+        assert_eq!(tells(&case, &mut told), [], "nobody looked");
+        case.pass(&head);
+        assert_eq!(tells(&case, &mut told), [], "it is tried once more");
+        let sent = tells(&case, &mut told);
+        let [tell] = sent.as_slice() else {
+            panic!("one message, draft {draft}: {sent:?}")
+        };
+        assert_eq!(tell.address, "local_team-lead");
+        for part in [NEXT.file, "no such crate", "co pr pass"] {
+            assert!(tell.text.contains(part), "{part}: {}", tell.text);
+        }
+        assert_eq!(tells(&case, &mut told), [], "the same files");
     }
-    assert_eq!(tells(), [], "nobody looked");
+}
+
+/// Breaks: forget what was told while the request waits for its look, as after a start or a push; or keep it once the lints
+/// read the files.
+#[test]
+fn the_team_lead_hears_of_the_same_files_once_across_starts_and_pushes() {
+    let mut case = Case::new();
+    let mut told = LintGapsTold::default();
+    let head = hindered(&case);
     case.pass(&head);
-    assert_eq!(tells(), [], "it is tried once more");
-    let sent = tells();
+    tells(&case, &mut told);
+    assert_eq!(tells(&case, &mut told).len(), 1);
+
+    case.looks = HeadLooks::default();
+    let open = case.open.0.lock().expect("the requests").take();
+    case.pass_unread();
+    assert_eq!(tells(&case, &mut told), [], "nobody knows what is open");
+    *case.open.0.lock().expect("the requests") = open;
+    case.pass_unread();
+    assert_eq!(tells(&case, &mut told), [], "nobody looked");
+    case.pass(&head);
+    for _ in 0..2 {
+        assert_eq!(tells(&case, &mut told), [], "the same files");
+    }
+
+    case.shelf()
+        .keep(&Case::index(&case.base, &[]), None)
+        .expect("kept");
+    case.built(&head, &[]);
+    case.pass(&head);
+    assert_eq!(tells(&case, &mut told), []);
+    assert_eq!(told, LintGapsTold::default(), "they are read");
+}
+
+/// Breaks: ask a team lead for the files that they let pass between the first look and the second.
+#[test]
+fn the_team_lead_hears_nothing_of_a_file_that_they_let_pass() {
+    let mut case = Case::new();
+    let mut told = LintGapsTold::default();
+    let head = hindered(&case);
+    case.pass(&head);
+    assert_eq!(tells(&case, &mut told), []);
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        files: case.unread(),
+        because: "the crate comes tomorrow".to_owned(),
+    };
+    case.desk
+        .tasks
+        .append("T-0001", &session("local_team-lead"), passed.into(), None)
+        .expect("a pass");
+    for _ in 0..2 {
+        assert_eq!(tells(&case, &mut told), []);
+    }
+}
+
+/// Breaks: take a build that fails at each try for one that is on its way, so that nobody hears why the request waits; or
+/// tell of it at each try.
+#[test]
+fn the_team_lead_hears_once_of_a_build_that_fails_at_each_try() {
+    let mut case = Case::new();
+    let mut told = LintGapsTold::default();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.pass(&head);
+    assert_eq!(tells(&case, &mut told), []);
+    assert_eq!(tells(&case, &mut told), [], "nobody tried yet");
+    let mut sent = Vec::new();
+    for hour in 1..=4 {
+        let not_now = NoIndex::NotNow {
+            why: "no compiler is installed".to_owned(),
+            again: Timestamp::from_second(hour * 60 * 60).expect("a time"),
+        };
+        case.shelf()
+            .keep_none(&head, Some(&case.base), not_now)
+            .expect("kept");
+        case.pass(&head);
+        sent.extend(tells(&case, &mut told));
+    }
     let [tell] = sent.as_slice() else {
         panic!("one message: {sent:?}")
     };
-    assert_eq!(tell.address, "local_team-lead");
-    for part in [NEXT.file, "no such crate", "co pr pass"] {
-        assert!(tell.text.contains(part), "{part}: {}", tell.text);
-    }
-    assert_eq!(tells(), [], "the same files");
+    assert!(
+        tell.text.contains("no compiler is installed"),
+        "{}",
+        tell.text
+    );
 }

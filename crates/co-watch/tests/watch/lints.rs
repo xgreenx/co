@@ -11,6 +11,7 @@ use std::{
         Mutex,
         atomic::{
             AtomicBool,
+            AtomicUsize,
             Ordering,
         },
     },
@@ -83,8 +84,10 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        StopsAsk,
         ToDraft,
     },
+    mergelooks::HearsLints,
     offers::OfferNews,
 };
 use jiff::Timestamp;
@@ -166,11 +169,12 @@ impl Reviewed for Elsewhere {
 pub(crate) struct Case {
     pub(crate) desk: Desk,
     pub(crate) base: Sha,
-    open: Arc<Open>,
+    pub(crate) open: Arc<Open>,
     told: LintsTold,
     pub(crate) looks: HeadLooks,
     merges: OfferNews,
     turned: Arc<Turned>,
+    judged: Arc<Judged>,
     build: Build,
     now: Timestamp,
 }
@@ -193,6 +197,16 @@ impl ToDraft for Turned {
             .expect("the requests")
             .push(pr.to_string());
         Ok(())
+    }
+}
+
+/// How often the lints let a request go or kept it, other than before.
+#[derive(Default)]
+pub(crate) struct Judged(AtomicUsize);
+
+impl HearsLints for Judged {
+    fn linted(&self, _: &PullRequestRef) {
+        self.0.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -219,6 +233,7 @@ impl Case {
         let mut case = Case {
             looks: HeadLooks::default(),
             turned: Arc::default(),
+            judged: Arc::default(),
             merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
@@ -285,7 +300,7 @@ impl Case {
     }
 
     /// The index of `commit`, in which the lints find `finds`.
-    fn index(commit: &Sha, finds: &[Found]) -> Index {
+    pub(crate) fn index(commit: &Sha, finds: &[Found]) -> Index {
         Index::read(Case::written(commit, finds, "null").as_bytes()).expect("an index")
     }
 
@@ -325,9 +340,29 @@ impl Case {
     }
 
     /// Keeps what the build of `head` finds.
-    fn built(&self, head: &Sha, finds: &[Found]) {
+    pub(crate) fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
         self.shelf().keep(&index, Some(&self.base)).expect("kept");
+    }
+
+    /// Keeps that the tool can't build `head`, nor the commit where its branch began, so the change is not why.
+    pub(crate) fn never_builds(&self, head: &Sha) {
+        let hindered = NoIndex::Never(Why::Hindered("error: no such crate".to_owned()));
+        for commit in [&self.base, head] {
+            self.shelf()
+                .keep_none(commit, Some(&self.base), hindered.clone())
+                .expect("kept");
+        }
+    }
+
+    /// The files of its request that the tool keeps from a lint.
+    pub(crate) fn unread(&self) -> UnreadFiles {
+        let rules = LintRules::of(&self.build).expect("the settings");
+        let open = self.looks.unread_by_tool(&rules).expect("a look");
+        let [(_, _, files)] = open.as_slice() else {
+            panic!("one request: {open:?}")
+        };
+        files.clone()
     }
 
     /// The linter with settings by which each lint of the change asks.
@@ -410,10 +445,32 @@ impl Case {
         self.passes(head, open)
     }
 
+    /// One that knows the open requests and comes to read none of them.
+    pub(crate) fn pass_unread(&mut self) {
+        let open = Arc::clone(&self.open);
+        self.passes_over(FakeGitHub::default(), open);
+    }
+
+    /// Whether the request is a draft from now on.
+    pub(crate) fn drafts(&self, draft: bool) {
+        let mut open = self.open.0.lock().expect("the requests");
+        for request in open.iter_mut().flatten() {
+            request.draft = draft;
+        }
+    }
+
     fn passes(&mut self, head: &Sha, reviewed: Arc<dyn Reviewed>) -> (Vec<Tell>, bool) {
         let mut github = FakeGitHub::default();
         github.add(URL, head.as_str(), &[]);
         github.prs.get_mut(URL).expect("the request").base_sha = Some(self.base.clone());
+        self.passes_over(github, reviewed)
+    }
+
+    fn passes_over(
+        &mut self,
+        github: FakeGitHub,
+        reviewed: Arc<dyn Reviewed>,
+    ) -> (Vec<Tell>, bool) {
         let mut duty = Lints {
             github: Arc::new(github),
             linter: self.linter(),
@@ -422,6 +479,7 @@ impl Case {
             looks: self.looks.clone(),
             drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
             merges: self.merges.clone(),
+            judged: Arc::clone(&self.judged) as Arc<dyn HearsLints>,
             again: false,
         };
         let tells = duty.pass(&mut self.told, self.now).expect("a pass");
@@ -453,26 +511,26 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
     assert!(!linted.has_gaps(), "{linted:?}");
 }
 
-/// Breaks: take a head without its build for one that brings nothing; end the wait at a failure that may pass, of the head or
-/// of the commit that its branch began from; keep why to itself; let a head that never compiles wait for ever, or one
-/// of a repository that nobody builds; or take the wait of a failure for the one of the first build.
+/// Breaks: take a head without its build for one that brings nothing; let it wait unheard for the next try of a build that
+/// failed, its own or the one of the commit that its branch began from; keep why to itself; or let a head that never
+/// compiles wait for ever, or one of a repository that nobody builds.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let tells = |said: &str, unbuilt: bool| {
+    let tells = |said: &str, was_tried: bool| {
         let linted = case.says(&head);
-        assert_eq!(linted.looked().next().is_none(), unbuilt, "{linted:?}");
+        assert_eq!(linted.looked().next().is_some(), was_tried, "{linted:?}");
         let is_told = match case.stops(&linted) {
-            Some(Gap::NotYet(_)) => unbuilt,
-            Some(Gap::Tool(_)) => !unbuilt,
+            Some(Gap::NotYet(_)) => !was_tried,
+            Some(Gap::Tool(_)) => was_tried,
             _ => false,
         };
         assert!(is_told, "{linted:?}");
         let unread = linted.unread().expect("a line");
         assert!(unread.contains(said), "{unread}");
     };
-    tells("the head waits for its build", true);
+    tells("the head waits for its build", false);
     let not_now = || NoIndex::NotNow {
         why: "the disk is full".to_owned(),
         again: Timestamp::UNIX_EPOCH,
@@ -836,7 +894,66 @@ fn a_request_goes_back_to_a_draft_once_its_author_was_told() {
     assert_eq!(case.turned(), [URL]);
 }
 
-/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it.
+/// Breaks: forget what an author heard while nobody read which requests are open, as after a start.
+#[test]
+fn the_author_hears_nothing_twice_across_a_start() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[NEXT]);
+    assert_eq!(case.pass(&head).0.len(), 1);
+
+    case.looks = HeadLooks::default();
+    let open = case.open.0.lock().expect("the requests").take();
+    case.pass_unread();
+    *case.open.0.lock().expect("the requests") = open;
+    assert_eq!(case.pass(&head).0, []);
+}
+
+/// Breaks: leave out what a team lead let pass where a merge asks by the route.
+#[test]
+fn the_route_counts_what_was_let_pass() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.never_builds(&head);
+    case.pass(&head);
+    let stop = |passed| {
+        let ask = StopsAsk {
+            pr: URL.parse().expect("a pull request"),
+            sha: head.clone(),
+            passed,
+        };
+        case.looks.serve(ask).expect("an answer")
+    };
+    let none = stop(UnreadFiles::default());
+    assert!(matches!(none, Some(Gap::Tool(_))), "{none:?}");
+    assert_eq!(stop(case.unread()), None);
+}
+
+/// Breaks: write the author of a draft, who hears it from `gh pr ready`, or turn it back; or take what the lints said of the
+/// draft for told once it is ready.
+#[test]
+fn the_author_of_a_draft_hears_once_it_is_ready() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[NEXT]);
+    case.drafts(true);
+    assert_eq!(case.pass(&head).0, []);
+    case.drafts(false);
+    assert_eq!(case.pass(&head).0.len(), 1);
+    case.pass(&head);
+    case.drafts(true);
+    case.pass(&head);
+    assert_eq!(case.turned(), [URL], "a draft stays one");
+    case.drafts(false);
+    assert_eq!(
+        case.pass(&head).0.len(),
+        1,
+        "it was made ready all the same"
+    );
+}
+
+/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it; or turn its request
+/// back before its author was told.
 #[test]
 fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
     let mut case = Case::new();
@@ -854,6 +971,8 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
         ),
         "the text alone keeps it"
     );
+    case.pass(&head);
+    assert!(case.turned().is_empty(), "nobody told its author yet");
     case.built(&head, &[NEXT]);
     let (tells, _) = case.pass(&head);
     let [tell] = tells.as_slice() else {
@@ -1053,13 +1172,17 @@ fn a_merge_line_is_read_again_once_the_lints_let_its_request_go() {
     case.pass(&head);
     line.passes(0);
     let before = line.judged();
+    let first = case.judged.0.load(Ordering::Relaxed);
     case.pass(&head);
     line.passes(0);
     assert_eq!(line.judged(), before, "nothing changed");
+    assert_eq!(case.judged.0.load(Ordering::Relaxed), first);
     case.built(&head, &[]);
     case.pass(&head);
     line.passes(0);
     assert_eq!(line.judged(), before + 1);
+    let last = case.judged.0.load(Ordering::Relaxed);
+    assert_eq!(last, first + 1, "the kept judgement is old");
 }
 
 /// Break: keep what the lints said of a commit after their settings changed.

@@ -215,3 +215,26 @@ fn a_draft_and_a_stranger_s_request_are_passed_over() {
     assert_eq!(case.pass(stranger), []);
     assert_eq!(case.pass(ready).len(), 1);
 }
+
+/// Breaks: tell an author of the fault that the lints tell them, or leave out one that the lints do not.
+#[test]
+fn a_fault_that_the_lints_tell_is_told_by_them_alone() {
+    let mut lints = lints::Case::new();
+    let head = lints.push(lints::NEXT.file, "pub fn next(row: &Row) {}\n");
+    lints
+        .shelf()
+        .keep_none(&head, Some(&lints.base), Case::fault())
+        .expect("kept");
+    let (told, _) = lints.pass(&head);
+    assert_eq!(told.len(), 1, "{told:?}");
+    for (looks, messages) in [
+        (lints.looks.clone(), 0),
+        (lints::Case::looks_elsewhere(), 1),
+    ] {
+        let mut case = Case::new();
+        case.duty.looks = looks;
+        case.read(&Case::base(), &[]);
+        case.none(&head, Case::fault());
+        assert_eq!(case.pass(Case::request(&head)).len(), messages);
+    }
+}

@@ -606,10 +606,14 @@ impl RealGh<'_> {
                 let passed = co.lints_passed(&own.reference)?;
                 let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
                 if let Some(gap @ (Gap::Author(_) | Gap::Tool(_))) = &stop {
+                    let pr = &own.reference;
+                    let again = match gap {
+                        Gap::Tool(_) => format!("\nThen run `gh pr ready {pr}` again."),
+                        _ => String::new(),
+                    };
                     return Ok(Some(format!(
-                        "{} stays a draft: {}",
-                        own.reference,
-                        gap.told(&own.reference)
+                        "{pr} stays a draft: {}{again}",
+                        gap.told(pr)
                     )));
                 }
                 if let Some(Gap::NotYet(why)) = &stop {

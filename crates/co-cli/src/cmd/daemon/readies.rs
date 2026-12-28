@@ -199,6 +199,8 @@ impl Marks for Readies {
 
 /// Turns requests back into drafts through the company's App.
 pub struct TurnedBack {
+    /// The program that calls GitHub: `co`.
+    pub co: String,
     /// The company's checkout.
     pub main: PathBuf,
     /// Whether it serves the company, as for [`Readies`].
@@ -215,6 +217,6 @@ impl ToDraft for TurnedBack {
             main: &self.main,
             env: &env,
         }
-        .to_draft(pr)
+        .to_draft(&self.co, pr)
     }
 }
