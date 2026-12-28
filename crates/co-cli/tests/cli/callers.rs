@@ -187,10 +187,56 @@ impl World {
 
     /// Keeps an index with `items` of `commit`, as the daemon does.
     fn indexed(&self, commit: &str, items: &str) -> Outcome {
-        let index = format!(r#"{{"commit":"{}","items":[{items}]}}"#, commit);
+        self.kept(&format!(r#"{{"commit":"{commit}","items":[{items}]}}"#))
+    }
+
+    /// Keeps an index of `commit` whose `tests` are named each with the digest of what it runs.
+    fn tested(&self, commit: &str, tests: &str) -> Outcome {
+        self.kept(&format!(
+            r#"{{"commit":"{commit}","items":[],"tests":{{"commit":"{commit}","tests":{{{tests}}},
+                "packages":{{}},"for_all":{{}},"left_out":[["src/mac.rs","it_wakes"]],"lacks":[]}}}}"#
+        ))
+    }
+
+    fn kept(&self, index: &str) -> Outcome {
         Ok(Shelf::of(&self.state()?, &"acme/station".parse()?)
             .keep(&Index::read(index.as_bytes())?, None)?)
     }
+}
+
+/// Breaks: say no word of a commit without an index; print the tests alone, and not the commit that they are held
+/// against or why all are named; or say nothing of a test that was not compiled.
+#[test]
+fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
+    let world = World::new()?;
+    let head = world.freshened()?;
+    let (short, base) = (&head[..7], &world.base[..7]);
+    let none = world.co(&["tests"])?;
+    assert_eq!(none.code, Some(1), "{none}");
+    let why = format!("no call paths at {short}: it is not built");
+    assert!(none.stderr.contains(&why), "{none}");
+
+    world.tested(
+        &head,
+        r#""station::main it_brakes":"01","station::main it_runs":"02""#,
+    )?;
+    let left_out = "Not known, since it is not compiled where the index was made: it_wakes, src/mac.rs.\n";
+    let all = world.co(&["tests"])?;
+    let expected = format!(
+        "All 2 tests, {short} against {base}: no commit before it has a list of its tests to hold it against.\n{left_out}"
+    );
+    assert_eq!(all.stdout, expected, "{all}");
+
+    world.tested(
+        &world.base,
+        r#""station::main it_brakes":"01","station::main it_runs":"03""#,
+    )?;
+    let some = world.co(&["tests", &head])?;
+    let expected = format!(
+        "1 of 2 tests, {short} against {base}.\nstation::main it_runs\n{left_out}"
+    );
+    assert_eq!(some.stdout, expected, "{some}");
+    Ok(())
 }
 
 /// Break: call it a fault that code in no language of the index has none.

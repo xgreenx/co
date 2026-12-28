@@ -21,7 +21,6 @@ use co_core::{
     Body,
     ChangeName,
     Event,
-    NamesChange,
     PrState,
     PullRequestRef,
     checked_text,
@@ -115,7 +114,7 @@ impl Sight {
             .collect();
         seen.sort_by_key(|seen| seen.mark.at);
         let mut told = BTreeSet::new();
-        seen.retain(|seen| seen.pr.is_none_or(|pr| told.insert(pr)));
+        seen.retain(|seen| seen.change.is_none_or(|change| told.insert(change)));
         seen
     }
 
@@ -137,7 +136,8 @@ impl Sight {
                         None => task.join_of(pr, row)?.clone(),
                     };
                     Some(Sighted {
-                        pr: Some(pr),
+                        change: Some(pr),
+                        pr: task.shown_by(pr),
                         mark,
                         over: task.settled.get(pr).map(|settled| settled.at),
                     })
@@ -153,7 +153,8 @@ impl Sight {
                         session: settled.session.clone(),
                     };
                     Some(Sighted {
-                        pr: Some(pr),
+                        change: Some(pr),
+                        pr: task.shown_by(pr),
                         mark,
                         over: Some(settled.at),
                     })
@@ -180,6 +181,7 @@ impl Sight {
                         session: event.session.clone(),
                     };
                     Sighted {
+                        change: None,
                         pr: None,
                         mark,
                         over: None,
@@ -193,8 +195,10 @@ impl Sight {
 
 /// One time that `co` saw a row's request, its merge or the row's live end.
 struct Sighted<'t> {
-    /// The request.
-    pr: Option<&'t ChangeName>,
+    /// The change.
+    change: Option<&'t ChangeName>,
+    /// The request that it is or that shows it.
+    pr: Option<&'t PullRequestRef>,
     /// Who did it, and when.
     mark: Mark,
     /// When the request merged or closed.
@@ -733,10 +737,10 @@ impl Steps {
                 .iter()
                 .filter_map(|at| self.list[*at].text.request())
                 .collect();
-            let (of_named, others): (Vec<_>, Vec<_>) =
-                sight.seen(names).into_iter().partition(|seen| {
-                    seen.pr.is_some_and(|pr| named.iter().any(|one| one.is(pr)))
-                });
+            let (of_named, others): (Vec<_>, Vec<_>) = sight
+                .seen(names)
+                .into_iter()
+                .partition(|seen| seen.pr.is_some_and(|pr| named.contains(pr)));
             let (earlier, mut others): (Vec<_>, Vec<_>) =
                 others.into_iter().partition(|seen| self.begun_after(seen));
             others.reverse();
@@ -746,7 +750,7 @@ impl Steps {
                 let seen = match step.text.request() {
                     Some(pr) => of_named
                         .iter()
-                        .find(|seen| seen.pr.is_some_and(|seen| pr.is(seen)))
+                        .find(|seen| seen.pr == Some(&pr))
                         .map(|seen| &seen.mark)
                         .cloned(),
                     None if step.mark.is_some() => {

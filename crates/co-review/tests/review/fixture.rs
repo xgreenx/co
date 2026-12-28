@@ -103,6 +103,7 @@ use co_store::{
     store::{
         Store,
         StoreError,
+        Way,
         Writer,
         Writers,
     },
@@ -378,6 +379,11 @@ impl Desk {
         if let Place::Folder(folder) = &self.place {
             self.later = Some(Store::folder(folder.root()).with_clock(Later(moment)));
         }
+    }
+
+    /// Its writes go to whoever applies them by `way`.
+    pub(crate) fn handing(&mut self, way: impl Way + 'static) {
+        self.later = Some(Store::folder(self.store().root()).handing(way));
     }
 
     /// A desk of its own at the store in `root`, as another process has one.

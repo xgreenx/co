@@ -10,9 +10,11 @@ use std::{
 };
 
 use co_core::{
+    ChangeOpened,
     Event,
     EventError,
     Refuses,
+    Repo,
     Subject,
     json_lines,
 };
@@ -114,6 +116,12 @@ impl Listing {
             return Some(first);
         }
         Some(holding.find(|task| task.open()).unwrap_or(first))
+    }
+
+    /// The open change of the branch `branch` of `repo`, with the open task that holds it; none where there is none.
+    pub fn opened_on(&self, repo: &Repo, branch: &str) -> Option<(&Task, &ChangeOpened)> {
+        let mut open = self.iter().filter(|task| task.open());
+        open.find_map(|task| Some((task, task.opened_on(repo, branch)?)))
     }
 }
 

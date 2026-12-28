@@ -124,7 +124,11 @@ use thiserror::Error;
 use crate::{
     allowance::InWork,
     at_work::Known,
-    before_code::PointsTaken,
+    before_code::{
+        BeforeCode,
+        Built,
+        PointsTaken,
+    },
     beside::{
         Area,
         Group,
@@ -467,10 +471,12 @@ pub trait Named: TellsQuestions {
 
 impl<T: TellsQuestions + ?Sized> Named for T {}
 
-/// Why a locked write stops before committing: either it needs open questions asked outside the lock, or it failed.
+/// Why a locked write stops before committing: it needs something asked or read outside the lock, or it failed.
 pub(crate) enum AskFirst {
     /// Ask the daemon for these tasks' questions outside the lock, then try again.
     Questions(Vec<TaskId>),
+    /// Read outside the lock what whoever takes these rows is asked before their code, then try again.
+    BeforeCode(Built),
     /// The write failed.
     Error(CompanyError),
 }
@@ -499,14 +505,30 @@ impl From<Refusal> for AskFirst {
     }
 }
 
-/// The open questions already asked outside the lock for a retryable write.
+/// What a retryable write asked and read outside the lock already.
 #[derive(Default)]
 pub(crate) struct AskedQuestions {
     ids: Vec<TaskId>,
     questions: TaskQuestions,
+    before_code: Option<(Built, Option<BeforeCode>)>,
 }
 
 impl AskedQuestions {
+    /// What whoever takes the rows of `built` is asked before their code, or [`AskFirst::BeforeCode`] where it was not
+    /// read yet, or for rows that stood otherwise.
+    pub(crate) fn before_code(
+        &self,
+        built: Built,
+    ) -> Result<Option<&BeforeCode>, AskFirst> {
+        if built.is_empty() {
+            return Ok(None);
+        }
+        match &self.before_code {
+            Some((read, asks)) if *read == built => Ok(asks.as_ref()),
+            _ => Err(AskFirst::BeforeCode(built)),
+        }
+    }
+
     /// The questions for `needed`, or [`AskFirst::Questions`] when a task in `needed` was not asked yet.
     pub(crate) fn for_tasks(
         &self,
@@ -523,9 +545,9 @@ impl AskedQuestions {
 }
 
 impl Company<'_> {
-    /// Runs `decide` under the store lock, supplying any open questions the daemon must answer outside the lock first.
-    /// A pass that needs questions returns [`AskFirst::Questions`] before writing anything, so the lock drops without
-    /// committing and `decide` runs again with those questions.
+    /// Runs `decide` under the store lock, supplying what the daemon must answer or the ledger holds outside the lock.
+    /// A pass that needs such returns [`AskFirst::Questions`] or [`AskFirst::BeforeCode`] before writing anything, so the
+    /// lock drops without committing and `decide` runs again with it.
     pub(crate) fn write_with_questions<T>(
         &mut self,
         mut decide: impl FnMut(
@@ -540,8 +562,12 @@ impl Company<'_> {
             match store.write(|write| decide(self, write, &asked)) {
                 Ok(done) => return Ok(done),
                 Err(AskFirst::Questions(ids)) => {
-                    let questions = self.questions.of(&ids)?;
-                    asked = AskedQuestions { ids, questions };
+                    asked.questions = self.questions.of(&ids)?;
+                    asked.ids = ids;
+                }
+                Err(AskFirst::BeforeCode(built)) => {
+                    let asks = self.before_code(&built)?;
+                    asked.before_code = Some((built, asks));
                 }
                 Err(AskFirst::Error(error)) => return Err(error),
             }
@@ -1049,8 +1075,9 @@ impl Company<'_> {
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
+                asked,
             };
-            Ok(co.take_in(write, task_id, &taking)?)
+            co.take_in(write, task_id, &taking)
         })
     }
 
@@ -1082,7 +1109,7 @@ impl Company<'_> {
         write: &mut Write<'_>,
         task_id: &TaskId,
         taking: &Taking<'_>,
-    ) -> Result<Took, CompanyError> {
+    ) -> Result<Took, AskFirst> {
         let Taking {
             member,
             limits,
@@ -1090,6 +1117,7 @@ impl Company<'_> {
             wanted,
             waits,
             board,
+            asked,
         } = *taking;
         let one_named = |plan: &Plan, words: &str| {
             let words: Vec<&str> = words.split_whitespace().collect();
@@ -1107,18 +1135,11 @@ impl Company<'_> {
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
-        let before_code = match board {
-            Some(_) => {
-                let plan = write.plan(task_id.as_str())?;
-                self.before_code(&write.load(task_id.as_str())?, &plan)?
-            }
-            None => None,
-        };
         let mut answered = Vec::new();
         let mut given: Vec<(&str, Row)> = Vec::new();
         let (mut joined, mut gone, mut said) =
             (Vec::new(), Vec::new(), TakeSaid::default());
-        let mut claim = |text: &str| {
+        let mut claim = |text: &str| -> Result<String, AskFirst> {
             let plan = Plan::from(text);
             let named: Vec<(&str, Row)> = wanted
                 .rows
@@ -1126,7 +1147,7 @@ impl Company<'_> {
                 .map(|words| Ok((words.as_str(), one_named(&plan, words)?)))
                 .collect::<Result<_, Refusal>>()?;
             if let Some(refusal) = last.refusal(text) {
-                return Err(refusal);
+                return Err(refusal.into());
             }
             let refusal = |row: &Row| {
                 let taker = Taker {
@@ -1173,7 +1194,7 @@ impl Company<'_> {
             }
             let Some((_, first)) = given.first() else {
                 let why: Vec<&str> = gone.iter().map(Refusal::reason).collect();
-                return Err(Refusal::new(why.join("\n")));
+                return Err(Refusal::new(why.join("\n")).into());
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
@@ -1183,7 +1204,7 @@ impl Company<'_> {
                 if wanted.said.mend.is_none()
                     && let Some(refusal) = before.refuses(&task, first)
                 {
-                    return Err(refusal);
+                    return Err(refusal.into());
                 }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);
@@ -1212,13 +1233,11 @@ impl Company<'_> {
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
-                let points = match &before_code {
-                    Some(asked) => asked.of_take(
-                        &task,
-                        &plan,
-                        rows().chain(&joined),
-                        &wanted.points,
-                    )?,
+                let built = Built::of(&task, rows().chain(&joined));
+                let points = match asked.before_code(built)? {
+                    Some(asks) => {
+                        asks.of_take(&task, &plan, rows().chain(&joined), &wanted.points)?
+                    }
                     None => PointsTaken::unasked(&wanted.points)?,
                 };
                 let filled = Filled {
@@ -1243,12 +1262,8 @@ impl Company<'_> {
                 .collect();
             Ok(plan.with_owners(&owners))
         };
-        let (_, after) = write.replace(
-            task_id.as_str(),
-            plan,
-            |text| claim(text).map_err(CompanyError::from),
-            plan.name(),
-        )?;
+        let (_, after) =
+            write.replace(task_id.as_str(), plan, &mut claim, plan.name())?;
         let after = Plan::from(after.as_str());
         let mut rows = given
             .iter()

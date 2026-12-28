@@ -2,7 +2,7 @@
 
 use co_core::{
     Group,
-    PullRequestRef,
+    Repo,
     StaffLimits,
     Work,
 };
@@ -28,17 +28,17 @@ pub struct Sitter {
 }
 
 impl Seating {
-    /// The sessions of the members whose position is in `group` and that take a seat on `pr`.
+    /// The sessions of the members whose position is in `group` and that take a seat on a change of `repo`.
     pub fn takers<'a>(
         &'a self,
-        pr: &PullRequestRef,
+        repo: &Repo,
         group: &'a Group,
     ) -> impl Iterator<Item = &'a str> {
         self.sitters
             .iter()
             .filter(|sitter| group.contains(&sitter.position))
             .filter(move |sitter| {
-                self.limits.over(&sitter.name, Work::Seat(pr)).is_none()
+                self.limits.over(&sitter.name, Work::Seat(repo)).is_none()
             })
             .map(|sitter| sitter.session.as_str())
     }

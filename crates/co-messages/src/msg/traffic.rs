@@ -14,7 +14,6 @@ use std::{
 
 use co_core::{
     At,
-    ChatTaskId,
     Clock,
     CompanySession,
     MemberName,
@@ -172,10 +171,7 @@ impl Judge<'_> {
 
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
-        if sent.notice
-            || sent.word().is_some()
-            || sent.sender.parse::<ChatTaskId>().is_ok()
-        {
+        if sent.notice || sent.word().is_some() || sent.is_from_chat() {
             return None;
         }
         let kind = match sent {

@@ -19,7 +19,7 @@ impl Authors for KeptStaff {
             let linked = index.open().flat_map(|task| {
                 let names = task.prs.iter();
                 names.filter_map(|(name, member)| {
-                    Some((name.pull_request()?, task.member_id(member)))
+                    Some((task.shown_by(name)?, task.member_id(member)))
                 })
             });
             let mut authors = BTreeMap::new();

@@ -133,6 +133,8 @@ const POINTS: &str = "points";
 const WHAT: &str = "what";
 /// The column of which features of its task a row serves.
 pub(crate) const FEATURE: &str = "feature";
+/// The columns that say when a row is worked on and how much it is, and nothing of what it builds.
+const ORDERS: [&str; 5] = [NEEDS, POINTS, FEATURE, SHARES, "runs in parallel with"];
 /// The columns of the files a row owns.
 const FILES: [&str; 2] = ["files it owns", "files"];
 /// A row's name that calls it a release or a report, whose own work starts once the others' is in.
@@ -353,7 +355,7 @@ impl Row {
         name: &str,
         repos: &[String],
     ) -> Option<PassedOver> {
-        let seat = || limits.over(name, Work::Seat(&self.review_of()?));
+        let seat = || limits.over(name, Work::Seat(&self.review_of()?.repo));
         limits.over(name, Work::Row(repos)).or_else(seat)
     }
 
@@ -1221,6 +1223,17 @@ pub struct RowChange {
     pub row: Row,
     /// Its changed cells, each with the heading of its column; none for a row the plan before did not hold.
     pub cells: Option<Vec<(String, String)>>,
+}
+
+impl RowChange {
+    /// What of it whoever builds the row has to hear; none where only its place among the others changed.
+    pub fn to_build(mut self) -> Option<RowChange> {
+        if let Some(cells) = &mut self.cells {
+            cells.retain(|(heading, _)| !ORDERS.contains(&heading.as_str()));
+        }
+        let nothing = self.cells.as_ref().is_some_and(Vec::is_empty);
+        (!nothing).then_some(self)
+    }
 }
 
 /// Its changed cells, one a line behind the row's id, or the whole row where the plan before did not hold it.

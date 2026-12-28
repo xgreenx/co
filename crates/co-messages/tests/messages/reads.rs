@@ -71,6 +71,7 @@ use co_messages::{
         room::Room,
     },
     msg::{
+        acted::Acts,
         delivered::Deliveries,
         reads::Reading,
     },
@@ -158,6 +159,10 @@ impl Owing for Owes {
         Ok(mine
             .map(|(_, task)| task.parse().unwrap_or_else(|e| panic!("{e}")))
             .collect())
+    }
+
+    fn acts(&self, _: At) -> Result<Acts, Refusal> {
+        Ok(Acts::default())
     }
 }
 

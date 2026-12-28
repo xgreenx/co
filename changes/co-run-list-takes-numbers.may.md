@@ -1,0 +1,1 @@
+- **`co run list <number>…` tells of these runs alone, the ended ones too.** It reads their files and no other's; `--all` reads those of every run.

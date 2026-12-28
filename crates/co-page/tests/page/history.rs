@@ -7,11 +7,16 @@ use std::{
 
 use co_core::{
     Build,
+    ChangeId,
+    PrSettled,
     PrState,
     Refusal,
     daemon::Serves as _,
 };
-use co_fixtures::tasks::linked;
+use co_fixtures::tasks::{
+    linked,
+    numbered,
+};
 use co_ledger::decisions::Draft;
 use co_messages::{
     button::Act,
@@ -200,6 +205,21 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
     assert_eq!(past.told(), [pull(1)]);
     let at = past.entries[0].at.expect("a moment");
     assert_eq!(at.to_string(), "2026-12-18T00:00:05+00:00");
+}
+
+/// Break: take the link of a merge from its record, which names a numbered change by its number.
+#[test]
+fn a_merged_change_with_a_number_is_told_by_its_request() {
+    let page = Page::open();
+    for body in numbered(&pull(1)) {
+        page.log("T-0001", 1, DEV, body);
+    }
+    let merged = PrSettled {
+        url: ChangeId::after(0).into(),
+        state: PrState::Merged,
+    };
+    page.log("T-0001", 2, DEV, merged.into());
+    assert_eq!(page.past("T-0001").told(), [pull(1)]);
 }
 
 /// Breaks, each in turn: tell a merge of the task twice, by its pull request and by the item that waited on it; or show an

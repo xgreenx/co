@@ -754,8 +754,10 @@ impl Write<'_> {
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
         let task = self.store.aside(|| self.load(&task_id))?;
         if !self.store.publishes() {
-            let status =
-                task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
+            let status = task.status(
+                writer.routing,
+                &mut Judged::of(&task, &event.body, writer.carry),
+            );
             self.status.insert(task_id.clone(), status.into_bytes());
         }
         self.kinds.push(format!("{task_id}: {}", event.body.kind()));

@@ -488,6 +488,7 @@ impl Case {
                 by: PEER.to_owned(),
                 to: WATCHER.to_owned(),
                 at,
+                acts: Vec::new(),
             })
         });
         self.desk.room.add(marks.collect()).unwrap();

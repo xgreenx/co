@@ -32,6 +32,11 @@ const TALLY: Grows = Grows {
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
+        of: "acted",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "start",
         first: &[
             Grows {

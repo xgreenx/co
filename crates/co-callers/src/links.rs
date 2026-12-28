@@ -1,0 +1,314 @@
+//! What each piece of code uses, as the compiler tells it, tests included: what a test may run.
+
+use crate::{
+    facts::{
+        Crates,
+        Target,
+    },
+    testcode::TestCode,
+};
+use co_facts::{
+    Facts,
+    How,
+    Item,
+    Kind,
+};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+};
+
+/// By this name a test finds a program of its package: cargo sets it as the test is compiled.
+const PROGRAM: &str = "CARGO_BIN_EXE_";
+/// The functions of the standard library that start another program.
+const STARTS: &str = "std::process::Command::";
+
+/// The code of a commit by its pieces, each known by its number.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Links {
+    /// They.
+    pub(crate) pieces: Vec<Piece>,
+    /// The package of each folder that holds one.
+    pub(crate) packages: BTreeMap<String, String>,
+}
+
+/// A function, a constant, a type, a trait or a macro.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Piece {
+    /// Its package.
+    pub(crate) package: String,
+    /// Its crate and its place there, the same at each commit that has it.
+    pub(crate) name: String,
+    /// Its file.
+    pub(crate) file: String,
+    /// Its first line, its comment's.
+    pub(crate) first: u32,
+    /// Its last line.
+    pub(crate) last: u32,
+    /// The test program that starts it, as nextest names that, where it is a test.
+    pub(crate) test: Option<String>,
+    /// Whether it is compiled for tests alone.
+    pub(crate) for_tests: bool,
+    /// What it uses.
+    pub(crate) uses: BTreeSet<u32>,
+    /// What it calls by a trait, on a type that only the running program knows.
+    pub(crate) by_trait: BTreeSet<u32>,
+    /// What it stands for, where an `impl` of a trait holds it.
+    pub(crate) stands_for: Option<StandsFor>,
+}
+
+/// A trait's item in an `impl`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StandsFor {
+    /// The trait's own one; none where another repository holds the trait.
+    pub(crate) of: Option<u32>,
+    /// The types of the repository that the head of the `impl` names, `Cup` and `Milk` of `impl From<Milk> for Cup`: it
+    /// runs where all of them are. None where it is for every type, or for those of others alone.
+    pub(crate) needs: BTreeSet<u32>,
+}
+
+/// The pieces in the making.
+#[derive(Default)]
+struct Making {
+    links: Links,
+    /// The number of each by its symbol.
+    numbers: HashMap<String, u32>,
+    /// The programs of the repository, each by its name with the number of its `main`.
+    programs: BTreeMap<String, u32>,
+}
+
+impl Links {
+    pub(crate) fn of(crates: &BTreeMap<Target, Vec<Facts>>, known: &Crates<'_>) -> Links {
+        let mut making = Making::default();
+        let all = || {
+            let targets = crates.iter().enumerate();
+            targets.flat_map(|(number, (target, builds))| {
+                builds.iter().map(move |facts| (number, target, facts))
+            })
+        };
+        for (_, target, facts) in all() {
+            making.take(target, facts);
+        }
+        for (number, target, facts) in all() {
+            for item in &facts.items {
+                making.join((known, number), target, facts, item);
+            }
+        }
+        making.links
+    }
+
+    /// The folder and the name of the package that holds `file`.
+    pub(crate) fn home_of(&self, file: &str) -> Option<(&str, &str)> {
+        let holds = self.packages.iter().filter(|(folder, _)| {
+            let below = file.strip_prefix(folder.as_str());
+            below.is_some_and(|below| folder.is_empty() || below.starts_with('/'))
+        });
+        holds
+            .max_by_key(|(folder, _)| folder.len())
+            .map(|(folder, package)| (folder.as_str(), package.as_str()))
+    }
+
+    pub(crate) fn piece(&self, number: u32) -> Option<&Piece> {
+        self.pieces.get(number as usize)
+    }
+
+    /// The pieces, each with its number.
+    pub(crate) fn numbered(&self) -> impl Iterator<Item = (u32, &Piece)> {
+        (0..).zip(&self.pieces)
+    }
+
+    /// The packages that the code of each uses, and those that its tests use.
+    pub(crate) fn used_packages(&self) -> [BTreeMap<&str, BTreeSet<&str>>; 2] {
+        let mut used = [BTreeMap::new(), BTreeMap::new()];
+        let [code, tests] = &mut used;
+        for piece in &self.pieces {
+            let by: &mut BTreeSet<&str> = match piece.for_tests {
+                true => &mut *tests,
+                false => &mut *code,
+            }
+            .entry(piece.package.as_str())
+            .or_default();
+            let own = piece.uses.iter().chain(&piece.by_trait);
+            let own = own.filter_map(|number| self.piece(*number));
+            by.extend(own.map(|used| used.package.as_str()));
+        }
+        used
+    }
+}
+
+impl Making {
+    /// Takes in the pieces of a crate.
+    fn take(&mut self, target: &Target, facts: &Facts) {
+        let folder = target.folder().to_owned();
+        self.links.packages.insert(folder, target.package.clone());
+        for item in &facts.items {
+            let next = u32::try_from(self.links.pieces.len()).unwrap_or(u32::MAX);
+            let number = *self.numbers.entry(target.symbol(item)).or_insert(next);
+            if number == next {
+                self.links.pieces.push(Piece {
+                    package: target.package.clone(),
+                    name: format!("{} {}", target.name, item.place),
+                    file: item.file.clone(),
+                    first: item.first,
+                    last: item.last,
+                    for_tests: true,
+                    ..Piece::default()
+                });
+            }
+            let for_tests = facts.with_tests || TestCode::is_beside(&item.file);
+            if let Some(piece) = self.links.pieces.get_mut(number as usize) {
+                piece.for_tests &= for_tests;
+            }
+            if !for_tests && item.place == "main()." {
+                self.programs.insert(target.name.clone(), number);
+            }
+        }
+    }
+
+    /// Takes in what `item` uses.
+    fn join(
+        &mut self,
+        (known, crate_number): (&Crates<'_>, usize),
+        target: &Target,
+        facts: &Facts,
+        item: &Item,
+    ) {
+        let number_of = |path: &str, how: How| {
+            // A macro that a program of the compiler's writes is a function there.
+            [path, path.trim_end_matches('!')].iter().find_map(|path| {
+                let symbol = known.symbol(crate_number, path, how)?;
+                self.numbers.get(&symbol).copied()
+            })
+        };
+        let Some(own) = self.numbers.get(&target.symbol(item)).copied() else {
+            return;
+        };
+        let (mut uses, mut by_trait) = (BTreeSet::new(), BTreeSet::new());
+        let mut starts = false;
+        for used in &item.uses {
+            let Some(path) = facts.path(used.path) else {
+                continue;
+            };
+            starts |= path.starts_with(STARTS);
+            match used.how {
+                How::Trait => by_trait.extend(number_of(path, used.how)),
+                _ => uses.extend(number_of(path, used.how)),
+            }
+        }
+        let stands_for = item.implements.and_then(|of| facts.path(of)).map(|of| {
+            let path = facts.path(item.path).unwrap_or_default();
+            let of_trait = of.rsplit_once("::").map_or(of, |(of_trait, _)| of_trait);
+            let types = path.paths().filter(|path| *path != of_trait);
+            StandsFor {
+                of: number_of(of, How::Trait),
+                needs: types
+                    .filter_map(|path| number_of(path, How::Held))
+                    .collect(),
+            }
+        });
+        if facts.with_tests {
+            uses.extend(self.started(item, starts));
+        }
+        uses.remove(&own);
+        if let Some(piece) = self.links.pieces.get_mut(own as usize) {
+            piece.uses.extend(uses);
+            piece.by_trait.extend(by_trait);
+            piece.stands_for = piece.stands_for.take().or(stands_for);
+            // Its attribute hands it to the test program: a helper has none.
+            if piece.for_tests
+                && item.handed
+                && item.kind == Kind::Function
+                && !item.place.contains('#')
+            {
+                piece.test = Some(target.tested_as());
+            }
+        }
+    }
+
+    /// The programs of the repository that `item` of a test program starts: those that its texts name; all where it
+    /// `starts` one and no text of it says which.
+    fn started(&self, item: &Item, starts: bool) -> BTreeSet<u32> {
+        let mut texts = item.says.iter().flat_map(|said| &said.texts).peekable();
+        if texts.peek().is_none() && starts {
+            return self.programs.values().copied().collect();
+        }
+        let mut started = BTreeSet::new();
+        for text in texts {
+            let program =
+                |name: &str| self.programs.get(&name.replace('-', "_")).copied();
+            if let Some(name) = text.strip_prefix(PROGRAM) {
+                match program(name) {
+                    Some(program) => started.extend([program]),
+                    None => started.extend(self.programs.values()),
+                }
+            } else if let Some((_, name)) = text.rsplit_once('/') {
+                started.extend(program(name));
+            }
+        }
+        started
+    }
+}
+
+/// The compiler's name of an item: `<shop::Cup<u8> as lend::Whole>::whole`, or `shop::cups::<impl lend::Whole for
+/// shop::Cup<u8>>::whole` where the `impl` stands outside of the type's module.
+trait Named {
+    /// Every path in it.
+    fn paths(&self) -> impl Iterator<Item = &str>;
+}
+
+impl Named for str {
+    fn paths(&self) -> impl Iterator<Item = &str> {
+        self.split(|letter: char| {
+            !(letter.is_alphanumeric() || letter == '_' || letter == ':')
+        })
+    }
+}
+
+impl Target {
+    /// The folder of its package.
+    fn folder(&self) -> &str {
+        let below = ["src/", "tests/", "benches/", "examples/"];
+        let ends = below
+            .iter()
+            .filter_map(|below| match self.root.find(below) {
+                Some(0) => Some(0),
+                _ => self.root.rfind(&format!("/{below}")),
+            });
+        let ends = ends.min().or_else(|| self.root.rfind('/'));
+        self.root.get(..ends.unwrap_or(0)).unwrap_or_default()
+    }
+
+    /// Its test program, as nextest names it.
+    fn tested_as(&self) -> String {
+        let below = self.root.strip_prefix(self.folder()).unwrap_or(&self.root);
+        let below = below.trim_start_matches('/');
+        let named = |folder: &str| {
+            let below = below.strip_prefix(folder)?;
+            let name = below.split('/').next()?;
+            Some(name.trim_end_matches(".rs"))
+        };
+        match (named("tests/"), named("src/bin/")) {
+            (Some(name), _) => format!("{}::{name}", self.package),
+            (_, Some(name)) => format!("{}::bin/{name}", self.package),
+            _ if self.library => self.package.clone(),
+            _ if self.package.replace('-', "_") == self.name => {
+                format!("{0}::bin/{0}", self.package)
+            }
+            _ => format!("{}::bin/{}", self.package, self.name),
+        }
+    }
+}
+
+impl Piece {
+    /// Whether it is a function or a method.
+    pub(crate) fn is_function(&self) -> bool {
+        self.name.ends_with("().")
+    }
+
+    /// The name of a test, as its program calls it: `shims::a_link_stands`.
+    pub(crate) fn called(&self) -> String {
+        let place = self.name.split_once(' ').map_or("", |(_, place)| place);
+        place.trim_end_matches("().").replace('/', "::")
+    }
+}

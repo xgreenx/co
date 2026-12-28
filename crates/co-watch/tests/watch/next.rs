@@ -25,10 +25,13 @@ use std::{
 use co_core::{
     At,
     Body,
+    ChangeId,
+    ChangeOpened,
     Clock as _,
     Config,
     Decision,
     MergesWithoutOwner,
+    Message,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -36,6 +39,9 @@ use co_core::{
     Ruling,
     Sha,
     StaffLimits,
+    Subject,
+    TakeSaid,
+    Taken as RowTake,
     TaskId,
     Verdict,
     company::OWNER,
@@ -169,6 +175,7 @@ use co_watch::{
         NextRoute,
         Nexts,
         Reads,
+        RowTaken,
         Unbuilt,
         Unconfirmed,
         Undecided,
@@ -324,7 +331,7 @@ impl Desk {
     fn on_pr(&self, why: &str) -> Move {
         Move {
             task: self.task.clone(),
-            pr: Some(pull(URL)),
+            pr: Some(pull(URL).into()),
             why: vec![why.to_owned()],
         }
     }
@@ -386,6 +393,7 @@ fn github(ci: Ci) -> FakeGitHub {
         stacked_on: None,
         into_default: true,
         by_itself: false,
+        landed: None,
         methods: ALL_METHODS,
     };
     FakeGitHub {
@@ -483,6 +491,7 @@ fn item(id: &str, ask: bool) -> Item {
             from,
             at,
             review: None,
+            left: Vec::new(),
         }
     } else {
         Item::Unread {
@@ -546,7 +555,7 @@ fn every() -> Next {
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
-                pr: Some(pull("https://github.com/o/r/pull/5")),
+                pr: Some(pull("https://github.com/o/r/pull/5").into()),
                 why: vec!["review it".to_owned(), "merge it; plain".to_owned()],
             },
             Move {
@@ -617,6 +626,10 @@ fn every() -> Next {
             taken("M-0010", "dev-4"),
             taken("M-0011", "dev-9"),
         ],
+        rows: vec![
+            row_taken("T-0001/Talk", "dev-9"),
+            row_taken("T-0001/Files", "dev-4"),
+        ],
         conflicts: Vec::new(),
         conflicts_unread: false,
         behind: Some(Behind::Minutes(7)),
@@ -630,6 +643,15 @@ fn taken(id: &str, by: &str) -> TakenBy {
         id: id.parse().expect("an id"),
         by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
+        acts: Vec::new(),
+    }
+}
+
+/// The take of `row` by `by`.
+fn row_taken(row: &str, by: &str) -> RowTaken {
+    RowTaken {
+        row: row.parse().expect("a row"),
+        by: by.to_owned(),
     }
 }
 
@@ -672,6 +694,7 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
          taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
+         rows taken: T-0001/Talk by dev-9, T-0001/Files by dev-4\n\
          confirm: T-0071: .tasks/T-0071/intake.md:3: \"Yes, in place.\": said by ada to hold no decision: confirms \
          P-0007, \"Open them in place.\"; co decision confirm .tasks/T-0071/intake.md:3, or tell ada what it decides\n\
          confirm: T-0071: .tasks/T-0071/intake.md:5: \"Do that.\": said by ada to hold no decision: confirms P-0009, \
@@ -729,6 +752,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
+        rows: Vec::new(),
         behind: None,
         ..every()
     };
@@ -763,6 +787,52 @@ fn an_author_owes_a_fix_after_changes() {
     desk.verdict("security-auditor", Decision::Approve);
     assert_eq!(desk.moves("developer"), [desk.on_pr("its author")]);
     assert_eq!(desk.moves("team-lead"), []);
+}
+
+/// A branch that no request shows is named by its number: to who judges it, to its author after changes, and to the
+/// lead once it may merge. Breaks: name the requests alone; or ask GitHub who merges it, and nobody hears of it.
+#[test]
+fn a_change_without_a_request_waits_on_its_next_reader() {
+    let desk = Desk::open();
+    let change: ChangeId = "C-0001".parse().expect("a number");
+    let opened = ChangeOpened {
+        change,
+        repo: pull(URL).repo,
+        branch: "brakes".to_owned(),
+        base: commit_id("b"),
+        head: commit_id(HEAD),
+    };
+    desk.write("developer", opened);
+    let said = Message {
+        subject: Subject::Change(change),
+        sha: commit_id(HEAD),
+        role: "developer".into(),
+        required: vec![vec!["security-auditor".to_owned()]].into(),
+        name: "dry-developer".to_owned(),
+    };
+    desk.write("developer", said);
+    let owes = |key: &str| -> Vec<String> {
+        let moves = desk.moves(key).into_iter();
+        let on = moves.filter(|one| one.pr == Some(change.into()));
+        on.flat_map(|one| one.why).collect()
+    };
+    assert_eq!(
+        owes("security-auditor"),
+        ["your verdict (security-auditor missing)"]
+    );
+    assert!(owes("team-lead").is_empty());
+    let judge = |role: &str, decision| {
+        let judged = Verdict {
+            subject: Subject::Change(change),
+            ..verdict_of(role, decision)
+        };
+        desk.write(role, judged);
+    };
+    judge("security-auditor", Decision::Approve);
+    judge("team-lead", Decision::Changes);
+    assert_eq!(owes("developer"), ["its author"]);
+    judge("team-lead", Decision::Approve);
+    assert_eq!(owes("team-lead"), ["your merge"]);
 }
 
 /// A seat bound to a required group owes its verdict while the review waits on it.
@@ -850,6 +920,40 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(lead.unconfirmed, [unconfirmed]);
     assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
     assert_eq!(other.unconfirmed, []);
+}
+
+/// Breaks: show a take to everybody on the task; show the lead its own, and the manager none; or show each take there ever
+/// was.
+#[test]
+fn a_lead_sees_the_rows_taken_in_the_last_hour() {
+    let desk = Desk::open();
+    let take = |key: &str, row: &str| {
+        let taken = RowTake {
+            role: key.to_owned(),
+            member: format!("local_{key}"),
+            name: format!("dry-{key}"),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        desk.write(key, taken);
+    };
+    take("developer", "Talk");
+    take("team-lead", "Files");
+    let rows = |key: &str| {
+        let next = desk.next(key, None, &mut NoCarry);
+        next.expect("the moves").rows
+    };
+    let row = |row: &str| format!("{}/{row}", desk.task);
+    assert_eq!(
+        rows("team-lead"),
+        [row_taken(&row("Talk"), "dry-developer")]
+    );
+    assert_eq!(rows("manager"), [row_taken(&row("Files"), "dry-team-lead")]);
+    assert_eq!(rows("developer"), []);
+    desk.folder.clock().pass(Duration::from_secs(60 * 60 + 1));
+    assert_eq!(rows("team-lead"), []);
 }
 
 /// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
@@ -1525,6 +1629,7 @@ fn a_merged_pr_drops() {
                 stacked_on: None,
                 into_default: true,
                 by_itself: false,
+                landed: None,
                 methods: ALL_METHODS,
             },
         )]

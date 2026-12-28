@@ -22,6 +22,7 @@ use crate::{
     },
     known::Known,
     lines::is_public,
+    links::Links,
     lints::Lints,
     loaded::{
         self,
@@ -37,6 +38,7 @@ use crate::{
     script,
     symbol::Symbol,
     testcode::TestCode,
+    tests::Tests,
     texts::{
         Files,
         MOST_TEXT,
@@ -186,9 +188,10 @@ impl Index {
         compiled: &Compiled,
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
+        let at = commit.clone();
         let files = Files {
             clone,
-            commit: &commit,
+            commit: &at,
             runner,
         };
         let texts = files.texts_within([RULES], MOST_TEXT)?;
@@ -231,9 +234,9 @@ impl Index {
         index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items, &served));
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());
-        let files = compiled.facts.values().flatten();
+        let facts = compiled.facts.values().flatten();
         index.files = Some(
-            files
+            facts
                 .flat_map(|facts| facts.files.iter().cloned())
                 .collect(),
         );
@@ -252,6 +255,12 @@ impl Index {
         let no_code = compiled.unread.iter().map(|(folder, unread)| {
             (format!("The code below `{folder}` was not read"), unread)
         });
+        let mut lacks = index.gaps.clone();
+        lacks.extend(
+            no_tests
+                .clone()
+                .map(|(what, unread)| format!("{what}: {}.", unread.why)),
+        );
         for (what, unread) in no_tests.chain(no_code) {
             index.gaps.push(format!("{what}: {}.", unread.why));
             if unread.by_code {
@@ -259,6 +268,21 @@ impl Index {
             }
         }
         index.gaps.extend(unruled);
+        if !compiled.others {
+            let links = Links::of(&compiled.facts, &crates);
+            let mut tests = Tests::of(
+                &links,
+                &files,
+                index.files.iter().flatten(),
+                &compiled.features,
+            )?;
+            tests.lacks.extend(lacks);
+            let left_out = compiled.left_out().into_iter().filter(|(_, test)| *test);
+            tests.left_out = left_out
+                .map(|(item, _)| (item.file.clone(), item.name.clone()))
+                .collect();
+            index.tests = Some(tests);
+        }
         Ok(match compiled.others {
             true => index.cut(),
             false => index,
@@ -275,6 +299,7 @@ impl Index {
             outside: None,
             lints: None,
             shapes: None,
+            tests: None,
             source: Source::Run,
         }
     }

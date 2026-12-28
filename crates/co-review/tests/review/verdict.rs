@@ -65,6 +65,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        numbered,
         pull,
         subject,
     },
@@ -82,6 +83,7 @@ use co_review::{
         CompanyError,
     },
     diff::{
+        self,
         DiffAsk,
         Whole,
     },
@@ -465,7 +467,7 @@ impl OnPr9 for Task {
 fn live_at(files: &[&str], base: Option<&str>) -> Live {
     Live {
         head: commit_id(HEAD),
-        base: "main".into(),
+        base: Some("main".to_owned()),
         state: PrState::Open,
         draft: false,
         read: Read::Head(AtHead {
@@ -882,7 +884,8 @@ fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Out
 }
 
 /// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
-/// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
+/// message, with a warning for one that is older than the finding or speaks of something else, by neither name of the
+/// change. Breaks: take a word from
 /// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
 /// its id alone.
 #[test]
@@ -970,6 +973,17 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     );
     let astray = format!("\n  Warning: it names neither {URL} nor {}", bench.task);
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
+    for body in numbered(URL) {
+        bench
+            .folder
+            .append(&bench.task, &member("developer"), body, None)?;
+    }
+    again()?;
+    approve("peer", &lead)?;
+    let thread = bench.folder.root().join(&bench.task);
+    let thread = fs::read_to_string(thread.join("threads/C-0001.md"))?;
+    let last = thread.trim_end().lines().last().ok_or("no thread")?;
+    assert!(last.contains("leaves it open in M-0007"), "{last}");
     again()?;
     let linked = PrLinked {
         url: pull(URL).into(),
@@ -980,7 +994,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         .append(&bench.task, &member("team-lead"), linked.into(), None)?;
     assert_eq!(
         approve("peer", &lead).refused(),
-        format!("M-0007 is from the author of {URL}, who decides no finding on it")
+        "M-0007 is from the author of C-0001, who decides no finding on it"
     );
     Ok(())
 }
@@ -2199,12 +2213,12 @@ impl Clone {
         since: bool,
         on_behalf: Option<&str>,
     ) -> Result<String, CompanyError> {
-        let pr = self.pr();
+        let change = diff::Change::try_from(&self.pr())?;
         let clone = self.checkout();
         self.bench.co(key).diff(&DiffAsk {
-            pr: &pr,
+            change: &change,
             clone: &clone,
-            whole: &Whole::of(&pr, &clone)?,
+            whole: &Whole::of(&change, &clone)?,
             since,
             on_behalf,
         })

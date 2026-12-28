@@ -1,6 +1,7 @@
 //! co-callers' suite: a change of a small program, and the ways from it up to the commands, hooks, duties and files that
 //! reach it.
 
+mod affected;
 mod code;
 mod compiled;
 mod contracts;

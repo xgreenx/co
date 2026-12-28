@@ -48,7 +48,7 @@ impl Ahead for KeptCarry {
             let look = |carry: &mut Carry<'_>| {
                 carry.expect(&asked);
                 while let Some((task, pr)) = prs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(error) = task.turns(carry).turn(pr) {
+                    if let Err(error) = task.turns(carry).turn(*pr) {
                         tracing::debug!(%error, %pr, "co_store::task::ahead: a PR was not read ahead");
                     }
                 }

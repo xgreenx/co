@@ -1,4 +1,4 @@
-//! `co pr diff`: a pull request's change as its reviewer reads it.
+//! `co pr diff`: a change as its reviewer reads it.
 
 use std::{
     env,
@@ -12,6 +12,8 @@ use std::{
 use clap::Args;
 use co_callers::Shelf;
 use co_core::{
+    ChangeName,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
@@ -35,11 +37,15 @@ use co_review::{
     },
     company::Company,
     diff::{
+        Change,
         DiffAsk,
         Whole,
     },
 };
-use co_store::store::ReadStore;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 
 use crate::{
     Checked,
@@ -53,19 +59,20 @@ use crate::{
     },
 };
 
-/// The PR's change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
-/// of its title, description or thread. A file that the `.gitattributes` of the default branch mark
+/// A change as a seat reviews it: its base, head, merge base, files and diff from a clone, and none
+/// of its title, description or thread. A file of a PR that the `.gitattributes` of the default branch mark
 /// `linguist-generated` is named with its size, in place of its text.
 #[derive(Debug, Args)]
 pub struct DiffArgs {
-    /// PR link. A push has none: `co pr push` without --seen prints its change.
-    #[arg(value_parser = DiffArgs::pull_request)]
-    pr: PullRequestRef,
-    /// A clone of the PR's repository; default: the current directory. A commit it lacks is fetched beside it.
+    /// PR link, or the number of a change without one: C-0001. A push has none: `co pr push` without --seen prints its
+    /// change.
+    #[arg(value_parser = DiffArgs::named)]
+    change: ChangeName,
+    /// A clone of its repository; default: the current directory. A commit of a PR that it lacks is fetched beside it.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
-    /// Only the change since the head of your own last typed verdict on the PR, while your since-reads in a row
-    /// stay at most 3 and within 30% of the PR's patch; past that, or with no such verdict, the whole change under a
+    /// Only what changed since the head of your own last typed verdict on it, while your since-reads in a row
+    /// stay at most 3 and within 30% of the whole patch; past that, or with no such verdict, the whole change under a
     /// line that says why.
     #[arg(long)]
     since: bool,
@@ -87,15 +94,23 @@ impl Command for DiffArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let github = place.github()?.with_reserve();
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.showing()?;
+        let pr = match self.found(&co)? {
+            Found::Branch(change) => {
+                let clone = Checkout::at(cwd.join(&self.clone));
+                ctx.out.print(self.read(&co, &change, &clone)?.said())?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Found::Request(pr) => pr,
+        };
+        let github = place.github()?.with_reserve();
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
         let followed = InClone::at(place, &cwd.join(&self.clone));
         ctx.out.print(self.diff(
-            &co,
+            (&co, &pr),
             acting,
             (&github, &source, followed),
             (&cwd, &place.state_dir()?),
@@ -104,9 +119,73 @@ impl Command for DiffArgs {
     }
 }
 
+/// What the name of a change stands for.
+enum Found {
+    /// A branch that no pull request shows.
+    Branch(Change),
+    /// A pull request.
+    Request(PullRequestRef),
+}
+
+/// A change as it was read, with what its reader is told beside it.
+struct Told {
+    whole: Whole,
+    text: String,
+    /// What it is for, or why that did not read; none for its author, and for who has no role in its task.
+    handed: Option<String>,
+}
+
+impl Told {
+    /// All of it, what it is for first.
+    fn said(self) -> String {
+        self.handed.unwrap_or_default() + &self.text
+    }
+}
+
 impl DiffArgs {
-    /// A PR link; a push is sent to the command that prints its change.
-    fn pull_request(text: &str) -> Result<PullRequestRef, String> {
+    /// What was named; a number whose change has a pull request stands for that one.
+    fn found(&self, co: &Company<'_, ReadStore>) -> Result<Found, Refusal> {
+        let subject = match &self.change {
+            ChangeName::PullRequest(pr) => return Ok(Found::Request(pr.clone())),
+            number @ ChangeName::Number(_) => number.subject(),
+        };
+        let listing = co.store.tasks()?;
+        let found = listing.iter().find_map(|task| {
+            let branch = task.unshown(&subject).map(Change::from).map(Found::Branch);
+            branch.or_else(|| task.link_of(&subject).map(Found::Request))
+        });
+        found.ok_or_else(|| Refusal::new(format!("{subject} is no change of any task.")))
+    }
+
+    /// `change` as it reads in `clone`.
+    fn read(
+        &self,
+        co: &Company<'_, ReadStore>,
+        change: &Change,
+        clone: &Checkout,
+    ) -> Result<Told, Refusal> {
+        let whole = Whole::of(change, clone)?;
+        let asked = DiffAsk {
+            change,
+            clone,
+            whole: &whole,
+            since: self.since,
+            on_behalf: self.on_behalf.as_deref(),
+        };
+        let text = co.diff(&asked)?;
+        // The change is read all the same where what it is for does not read.
+        let handed = co.handed(&asked).unwrap_or_else(|why| {
+            Some(format!("what this change is for did not read: {why}\n"))
+        });
+        Ok(Told {
+            whole,
+            text,
+            handed,
+        })
+    }
+
+    /// A PR link or a change's number; a push is sent to the command that prints its change.
+    fn named(text: &str) -> Result<ChangeName, String> {
         match text.parse::<Subject>() {
             Ok(Subject::Push(push)) => Err(format!(
                 "{push} has no pull request: `co pr push {push} --sha <commit> --from <clone>` without --seen prints its \
@@ -121,52 +200,37 @@ impl DiffArgs {
     /// `acting` gives, or why they were not put: the change is read all the same.
     pub fn diff<'c>(
         self,
-        co: &Company<'_, ReadStore>,
+        (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
         (cwd, state): (&Path, &Path),
     ) -> Result<String, Refusal> {
-        let DiffArgs {
-            pr,
-            clone,
-            since,
-            on_behalf,
-        } = self;
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits)
+        let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
-        let whole = Whole::of(&pull, clone.checkout())?;
-        let asked = DiffAsk {
-            pr: &pull,
-            clone: clone.checkout(),
-            whole: &whole,
-            since,
-            on_behalf: on_behalf.as_deref(),
-        };
-        let mut change = co.diff(&asked)?;
+        let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
         // The daemon parses no stranger's text, so what the lints find in a request from outside the company is read here.
         if pull.outside() {
-            change.push_str(&match LintRules::of(co.build) {
+            told.text.push_str(&match LintRules::of(co.build) {
                 Ok(rules) => {
                     let shelf =
                         Shelf::of(state, &pr.repo).telling(pr.number, &pull.head_sha)?;
-                    whole.linted_here((&pr.repo, clone.checkout().path()), &shelf, &rules)
+                    told.whole.linted_here(
+                        (&pr.repo, clone.checkout().path()),
+                        &shelf,
+                        &rules,
+                    )
                 }
                 Err(why) => format!("the lints did not read this request: {why}\n"),
             });
         }
-        // The change is read all the same where what it is for does not read.
-        let change = match co.handed(&asked) {
-            Ok(Some(handed)) => handed + &change,
-            Ok(None) => change,
-            Err(why) => format!("what this change is for did not read: {why}\n{change}"),
-        };
+        let change = told.said();
         let followed = followed.map(|one| one.over(clone.checkout(), &pull));
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
         let put = acting().and_then(|co| {
-            Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?)
+            Ok(co.ask_reader(github, &pull, callers, self.on_behalf.as_deref())?)
         });
         Ok(match put {
             Ok(None) => change,

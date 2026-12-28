@@ -93,7 +93,7 @@ impl Answer<ResolveRoute> for Resolving {
                             ))
                         }
                         (true, false) => Kind::Notice,
-                        (false, true) => Kind::Ask,
+                        (false, true) => Kind::Question,
                         (false, false) => Kind::Answer,
                     },
                     no_deadline: false,
@@ -198,7 +198,7 @@ impl Sending {
         answer: Outgoing,
         files: Vec<Attached>,
     ) -> Result<Resolved, Refusal> {
-        if matches!(answer.kind, Kind::Ask) {
+        if answer.kind.asks() {
             return Err(Refusal::new(
                 "the owner has no queue for --ask: send the answer without it, and ask in its words",
             ));
@@ -289,10 +289,14 @@ impl Sending {
     ) -> Result<SentTo, Refusal> {
         let member = asking.member.as_str();
         let to = to.as_str();
-        let sender = self.room.read(|mailroom| {
-            mailroom
-                .open_ask(member, item)
-                .map(|ask| ask.sender.clone())
+        let (sender, kind) = self.room.read(|mailroom| {
+            mailroom.open_ask(member, item).map(|ask| {
+                let kind = match ask.wants_words() {
+                    true => Kind::Question,
+                    false => Kind::Ask,
+                };
+                (ask.sender.clone(), kind)
+            })
         })?;
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
@@ -318,7 +322,7 @@ impl Sending {
         let handed = Outgoing {
             address: taker,
             text,
-            kind: Kind::Ask,
+            kind,
             no_deadline: false,
             merge: None,
         };

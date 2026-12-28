@@ -15,7 +15,6 @@ use co_core::{
     At,
     Clock,
     MemberName,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
@@ -45,6 +44,7 @@ use co_shown::{
     Line,
     Screens,
 };
+use co_store::task::Task;
 use serde::{
     Deserialize,
     Serialize,
@@ -194,11 +194,8 @@ impl Serves for RequestMerges {
         });
         // A hold outlives the merge or the close of its request in the log.
         let settled: HashSet<PullRequestRef> = self.staff.read(|index, _| {
-            let settled = index.tasks().flat_map(|task| &task.settled);
-            settled
-                .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .filter_map(|(name, _)| name.pull_request().cloned())
-                .collect()
+            let settled = index.tasks().flat_map(Task::settled_prs);
+            settled.map(|(pr, _)| pr.clone()).collect()
         })?;
         let open: Vec<PrHold> = holds
             .into_iter()

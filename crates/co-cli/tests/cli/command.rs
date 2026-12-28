@@ -738,6 +738,7 @@ fn read_ask() -> Item {
         from: member_name("dev-2"),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
+        left: Vec::new(),
     }
 }
 
@@ -1216,6 +1217,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr first oven --because w",
                 "pr apart oven --because w",
+                "change take",
+                "change take C-0001",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
                 "pr propose https://github.com/ada/company/pull/9 --none busy",
@@ -1245,6 +1248,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait show 1",
                 "word show W-0001",
                 "callers of",
+                "callers tests",
                 "callers traces",
                 "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
@@ -1424,6 +1428,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff quiet on",
                 "staff rest dev-1 --because w",
                 "pr design T-0001/Menu --role security-auditor",
+                "change open T-0001 --body-file -",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",

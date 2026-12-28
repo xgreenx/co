@@ -19,7 +19,6 @@ use co_core::{
     At,
     Clock,
     MemberName,
-    PrState,
     PullRequestRef,
     Refusal,
     Repo,
@@ -48,6 +47,7 @@ use co_shown::{
     Line,
     Screens,
 };
+use co_store::task::Task;
 use jiff::{
     Span,
     Timestamp,
@@ -392,11 +392,9 @@ impl Serves for RecentRuns {
         let told = self.checks.told(since);
         let known: HashSet<&PullRequestRef> = told.iter().map(|told| &told.pr).collect();
         let (settled, titles, mut links) = self.staff.read(|index, _| {
-            let settled = index.tasks().flat_map(|task| &task.settled);
-            let settled: HashSet<PullRequestRef> = settled
-                .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .filter_map(|(name, _)| name.pull_request().cloned())
-                .collect();
+            let settled = index.tasks().flat_map(Task::settled_prs);
+            let settled: HashSet<PullRequestRef> =
+                settled.map(|(pr, _)| pr.clone()).collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
             let titles: BTreeMap<String, String> = titled
                 .map(|task| (task.id.clone(), task.title.clone()))
@@ -407,7 +405,7 @@ impl Serves for RecentRuns {
             for task in index.open().chain(closed) {
                 let shown = task.prs.iter();
                 let shown =
-                    shown.filter_map(|(name, by)| Some((name.pull_request()?, by)));
+                    shown.filter_map(|(name, by)| Some((task.shown_by(name)?, by)));
                 for (pr, by) in shown.filter(|(pr, _)| known.contains(pr)) {
                     links.entry(pr.clone()).or_insert_with(|| Linked {
                         task: task.id.clone(),

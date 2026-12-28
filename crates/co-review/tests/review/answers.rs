@@ -8,6 +8,9 @@ use std::{
 };
 
 use co_core::{
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     PrOutside,
     PrRow,
     PrSettled,
@@ -719,7 +722,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         Ok(case
             .desk
             .co(key)
-            .stays_draft(&case.github, pr, case.linted.as_ref())?
+            .stays_draft(&case.github, pr, &NoCallers, case.linted.as_ref())?
             .unwrap_or_default())
     };
     let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
@@ -744,6 +747,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
     let why = case.desk.co("developer").stays_draft(
         &case.github,
         &other,
+        &NoCallers,
         case.linted.as_ref(),
     )?;
     let why = why.ok_or("a request of no task is held back")?;
@@ -1173,9 +1177,12 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     };
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = || {
-        case.desk
-            .co("developer")
-            .stays_draft(&case.github, pr, case.linted.as_ref())
+        case.desk.co("developer").stays_draft(
+            &case.github,
+            pr,
+            &NoCallers,
+            case.linted.as_ref(),
+        )
     };
     let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
         let words = LookWords {
@@ -1255,9 +1262,12 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
     case.desk.write_as("local_developer", of_row)?;
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = || {
-        case.desk
-            .co("developer")
-            .stays_draft(&case.github, pr, case.linted.as_ref())
+        case.desk.co("developer").stays_draft(
+            &case.github,
+            pr,
+            &NoCallers,
+            case.linted.as_ref(),
+        )
     };
     assert!(stays()?.is_some(), "its work is there");
     let seat = PrTagged {
@@ -1275,8 +1285,8 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
 #[test]
 fn a_reviewer_that_linked_a_request_from_outside_is_asked_its_questions() -> Outcome {
     let case = Case::by_role()?;
-    let own = case.before("developer").expect_err("the author");
-    assert!(own.to_string().starts_with("you wrote "), "{own}");
+    let own = case.before("developer")?.ok_or("nothing for the author")?;
+    assert!(own.starts_with("You wrote "), "{own}");
 
     case.by_outsider()?;
 
@@ -1298,9 +1308,12 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
     assert_eq!(case.link("developer", None)?, "");
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     assert_eq!(
-        case.desk
-            .co("developer")
-            .stays_draft(&case.github, pr, case.linted.as_ref())?,
+        case.desk.co("developer").stays_draft(
+            &case.github,
+            pr,
+            &NoCallers,
+            case.linted.as_ref()
+        )?,
         None
     );
     let answered = case
@@ -1817,6 +1830,18 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
     Ok(())
 }
 
+/// Break: refuse the author, and it asks once more with the link command.
+#[test]
+fn an_author_reads_its_own_questions_before_a_verdict() -> Outcome {
+    let case = Case::by_role()?;
+    let (_, sets) = SETS.split_once("[[set]]").ok_or("no set")?;
+    case.set("questions.toml", &format!("{ROLES}[[set]]{sets}"))?;
+    let linked = case.link("developer", None)?;
+    assert!(linked.contains("simpler"), "{linked}");
+    assert_eq!(case.before("developer")?, Some(linked));
+    Ok(())
+}
+
 /// Breaks: put a role's questions to the author, or another role's to a reviewer; print more than the limit; record a
 /// second time what one reviewer was asked at one head.
 #[test]
@@ -1838,11 +1863,11 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
         "{auditor}"
     );
     assert!(!auditor.contains("reads"), "{auditor}");
-    let own = case
-        .before("developer")
-        .expect_err("the author")
-        .to_string();
-    assert!(own.starts_with("you wrote "), "{own}");
+    let own = case.before("developer")?.ok_or("asked nothing")?;
+    assert_eq!(
+        own,
+        format!("You wrote {URL}, and nothing is asked of you.\n")
+    );
 
     assert_eq!(case.before("peer")?, Some(asked));
     assert_eq!(
@@ -1977,6 +2002,19 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
     let pr = case.github.prs.get_mut(URL).ok_or("the request")?;
     pr.state = PrState::Merged;
     assert_eq!(read(&case, "peer")?, None, "it is merged");
+    Ok(())
+}
+
+/// Break: refuse by the first reason alone, and the reviewer sends its verdict once for each.
+#[test]
+fn a_refusal_names_the_author_s_answers_and_the_reviewer_s_own_questions() -> Outcome {
+    let case = Case::open("held")?;
+    case.set("questions.toml", ROLES)?;
+    case.set("scopes.toml", SCOPES)?;
+    case.link("developer", Some(&ANSWERS))?;
+    let refused = case.refused(&[])?;
+    assert!(refused.contains("silent of calls"), "{refused}");
+    assert!(refused.contains("of your role have no answer"), "{refused}");
     Ok(())
 }
 
@@ -2184,5 +2222,30 @@ fn the_changed_files_are_read_in_one_call() -> Outcome {
         texts,
         [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]
     );
+    Ok(())
+}
+
+/// A request that shows a change is asked the same under both names. Break: look for the questions of a link alone.
+#[test]
+fn a_verdict_by_the_change_s_number_waits_for_the_same_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    let change = ChangeId::after(0);
+    let opened = ChangeOpened {
+        change,
+        repo: pull(URL).repo,
+        branch: "brakes".to_owned(),
+        base: case.head.clone(),
+        head: case.head.clone(),
+    };
+    case.desk.write_as("developer", opened)?;
+    let shown = ChangeShown {
+        change,
+        url: pull(URL),
+    };
+    case.desk.write_as("developer", shown)?;
+    let by_link = case.own_refused("peer", &[], &[])?;
+    assert!(by_link.contains("2 question(s)"), "{by_link}");
+    case.nine = Subject::Change(change);
+    assert_eq!(case.own_refused("peer", &[], &[])?, by_link);
     Ok(())
 }

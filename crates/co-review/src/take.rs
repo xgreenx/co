@@ -27,6 +27,7 @@ use co_store::{
 };
 
 use crate::{
+    company::AskedQuestions,
     last_row::Board,
     wanted::Wanted,
 };
@@ -61,6 +62,8 @@ pub(crate) struct Taking<'a> {
     /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
     /// stop.
     pub(crate) board: Option<&'a Board<'a>>,
+    /// What the write asked and read already.
+    pub(crate) asked: &'a AskedQuestions,
 }
 
 /// A task's answer to a take of one of its plan rows.
