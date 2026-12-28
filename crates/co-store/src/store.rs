@@ -78,8 +78,10 @@ use thiserror::Error;
 
 use crate::{
     index::Index,
+    order::Orders,
     plan::Plan,
     roster::Roster,
+    steps::RowSteps,
     task::Task,
 };
 
@@ -514,7 +516,11 @@ pub struct ReadStore {
     /// The roster, as the last ask for it found it, with how its file stood just before.
     roster: Mutex<Option<Kept<Roster>>>,
     /// Each task's plan as its file held it at the last ask, by the task's id, with how the file stood just before.
-    read_plans: Mutex<HashMap<String, Kept<Plan>>>,
+    read_plans: Mutex<HashMap<String, Option<Kept<Plan>>>>,
+    /// The steps of each task's rows, kept the same way.
+    read_steps: Mutex<HashMap<String, Option<Kept<RowSteps>>>>,
+    /// The orders that work is offered in, kept the same way.
+    read_orders: Mutex<Option<Kept<Orders>>>,
     /// What each thread that decides a write to hand over read so far.
     seen: Mutex<HashMap<ThreadId, Seen>>,
     /// When the first commit of a line was made, by its file and the line: a later commit changes nothing of it.
@@ -552,6 +558,8 @@ impl ReadStore {
             plans: Mutex::default(),
             roster: Mutex::default(),
             read_plans: Mutex::default(),
+            read_steps: Mutex::default(),
+            read_orders: Mutex::default(),
             seen: Mutex::default(),
             lines_added: Mutex::default(),
         }

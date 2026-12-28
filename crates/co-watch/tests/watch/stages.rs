@@ -517,12 +517,12 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
         ..finished(Some(URL), HEAD)
     };
     reads.line.join(since(20));
-    // The first ask reads the plan.
+    // The first ask reads the plan and the steps.
     reads.serve(Ask::default()).expect("the store reads");
     let (stages, cost) = Cost::of(&github(), || {
         reads.serve(Ask::default()).expect("the store reads")
     });
-    assert_eq!(cost.used.files, 1, "its steps.jsonl, and no run");
+    assert_eq!(cost.used.files, 0, "no run");
     let time = stages.rows.values().next().and_then(|row| row.time);
     let parts = time.expect("a time").parts_at(at(34));
     let minutes = |minutes: Minutes| minutes.0;
@@ -885,6 +885,26 @@ fn a_row_s_time_is_the_same_a_minute_later() {
     );
 }
 
+/// A board of what members work on next tells of each row what the page does, but for its time. Break: count the time there
+/// too; leave out the steps.
+#[test]
+fn a_board_hears_everything_of_a_row_but_its_time() {
+    let epic = Epic::open();
+    epic.timed(
+        "| task | owner | points | state |\n|---|---|---|---|\n\
+         | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n",
+    );
+    epic.takes("Oven");
+    let reads = epic.reads(github());
+    let mut shown = reads.serve(Ask::default()).expect("the store reads");
+    let timed = |stages: &Stages| stages.rows.values().any(|row| row.time.is_some());
+    assert!(timed(&shown), "{shown:#?}");
+    for row in shown.rows.values_mut() {
+        row.time = None;
+    }
+    assert_eq!(reads.untimed().expect("the store reads"), shown);
+}
+
 /// A row taken again after its last merge uses none of its time while nothing new is open, and tells how long ago it
 /// merged; a request opened after that take starts its time. Breaks: count the wait for a version as used; or let the old
 /// merge end the time of the new request.
@@ -1015,17 +1035,23 @@ fn a_start_asks_github_nothing_for_each_merge() {
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
 }
 
-/// Break: read a task's log for the steps of its rows, which the store holds already.
+/// Breaks: read the steps again where nothing changed; or read a task's log for the steps of its rows, which the store
+/// holds already.
 #[test]
-fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
+fn an_ask_reads_the_steps_that_changed_and_no_log() {
     let epic = Epic::open();
     let reads = epic.reads(github());
     let first = reads.serve(Ask::default()).expect("the store reads");
-    let (again, cost) = Cost::of(&github(), || {
-        reads.serve(Ask::default()).expect("the store reads")
-    });
-    assert_eq!(again.stage_of("Oven"), first.stage_of("Oven"));
-    assert_eq!(cost.used.files, 1, "its steps.jsonl");
+    let files = || {
+        let (again, cost) = Cost::of(&github(), || {
+            reads.serve(Ask::default()).expect("the store reads")
+        });
+        assert_eq!(again.stage_of("Oven"), first.stage_of("Oven"));
+        cost.used.files
+    };
+    assert_eq!(files(), 0);
+    epic.does("Print it");
+    assert_eq!(files(), 1, "its steps.jsonl");
 }
 
 /// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that

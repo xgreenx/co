@@ -24,7 +24,15 @@ use super::{
     TaskFile,
 };
 use crate::{
+    order::{
+        OrderError,
+        Orders,
+    },
     plan::Plan,
+    steps::{
+        RowSteps,
+        StepsError,
+    },
     store::{
         CURRENT,
         StoreError,
@@ -185,6 +193,17 @@ pub trait Tasks {
         Ok(Arc::new(Plan::from(
             self.text(task_id, TaskFile::Plan)?.as_str(),
         )))
+    }
+
+    /// The steps of a task's rows with the marks of its members alone, without a last line cut short; none where the file
+    /// is missing.
+    fn steps(&self, task_id: &str) -> Result<Arc<RowSteps>, StepsError> {
+        RowSteps::read(self, task_id).map(Arc::new)
+    }
+
+    /// The orders that work is offered in.
+    fn orders(&self) -> Result<Arc<Orders>, OrderError> {
+        Orders::read(self).map(Arc::new)
     }
 
     /// The text of the file spelt `path`, empty when it is missing.

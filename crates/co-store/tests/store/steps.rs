@@ -35,6 +35,7 @@ use co_store::{
         Steps,
         StepsError,
     },
+    task::Tasks as _,
 };
 use jiff::SignedDuration;
 
@@ -368,8 +369,7 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     store
         .write(|write| write.add_task_rows(&seen.task, slice::from_ref(&mark), "steps"))
         .expect("a mark");
-    let held =
-        RowSteps::written(store.reading().as_ref(), &seen.task).expect("they read");
+    let held = store.steps(&seen.task).expect("they read");
     let lines = StepRow::moved(
         AT.parse().expect("a time"),
         "local_b",
