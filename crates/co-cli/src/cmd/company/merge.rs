@@ -430,7 +430,7 @@ impl MergeArgs {
                     refused.push(why);
                     if unread {
                         let head = Head {
-                            pr: pr.clone(),
+                            name: pr.clone().into(),
                             sha: sha.clone(),
                         };
                         out.print(format_args!("{pr}: {}\n", place.merge_turn(&head)))?;

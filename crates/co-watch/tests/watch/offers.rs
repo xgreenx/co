@@ -95,6 +95,7 @@ use co_watch::{
         OfferNews,
         Offers,
     },
+    openchanges::Here,
     prs::Hears as _,
     turns::TurnServed,
 };
@@ -205,6 +206,7 @@ impl Desk {
             state: tasks.suite().root().to_owned(),
             build: Build::at(tasks.suite().root().join("build")),
             reviewed: Arc::new(Unknown),
+            here: Here { places: Vec::new() },
             writes: Mutex::default(),
         });
         let news = OfferNews::of(Arc::clone(&room));

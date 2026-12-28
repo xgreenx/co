@@ -18,6 +18,8 @@ use co_callers::{
     Shelf,
 };
 use co_core::{
+    ChangeName,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     Repo,
@@ -43,6 +45,10 @@ use co_lints::{
     Sides,
 };
 use co_review::diff::Whole;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 use co_watch::{
     lints::{
         Contracts,
@@ -170,17 +176,33 @@ impl Company<'_> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `pr` that the tool keeps from a lint which refuses. None is said of a request from outside, which no merge
-    /// waits for.
+    /// The files of `change` that the tool keeps from a lint which refuses; `store` tells what stands behind a number. None
+    /// is said of a request from outside, which no merge waits for, and of a number that no task gave.
     pub(crate) fn unread_by_tool(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
+        store: &ReadStore,
     ) -> Result<UnreadFiles, Refusal> {
-        let folder = Path::new(".");
-        let request = self
-            .github()?
-            .pull_request(Some(&pr.to_string()), None, folder)?;
-        let Some(change) = LintAsk::of(&request) else {
+        let of_request = |pr: &PullRequestRef| -> Result<Option<LintAsk>, Refusal> {
+            let folder = Path::new(".");
+            let github = self.github()?;
+            let request = github.pull_request(Some(&pr.to_string()), None, folder)?;
+            Ok(LintAsk::of(&request))
+        };
+        let ask = match change.pull_request() {
+            Some(pr) => of_request(pr)?,
+            None => {
+                let (tasks, subject) = (store.tasks()?, change.subject());
+                let task = tasks.task_of(&subject);
+                match task.and_then(|task| task.link_of(&subject)) {
+                    Some(pr) => of_request(&pr)?,
+                    None => task
+                        .and_then(|task| task.unshown(&subject))
+                        .map(LintAsk::of_change),
+                }
+            }
+        };
+        let Some(change) = ask else {
             return Ok(UnreadFiles::default());
         };
         Ok(self.linted_at(&change)?.unread_by_tool(&self.lint_rules()?))
@@ -189,7 +211,7 @@ impl Company<'_> {
     /// When the build of the index of `pr`'s head comes, for its author: before what nobody waits for from now on.
     pub(crate) fn turn(&self, pr: &PullRequest) -> BuildTurn {
         let head = Head {
-            pr: pr.reference.clone(),
+            name: pr.reference.clone().into(),
             sha: pr.head_sha.clone(),
         };
         self.turn_by::<TurnRoute>(&head, JUDGED)

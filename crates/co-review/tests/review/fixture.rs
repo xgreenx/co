@@ -25,6 +25,7 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeName,
     Clock,
     CompanyRoles,
     Config,
@@ -204,7 +205,7 @@ pub(crate) struct Looked(pub(crate) RefCell<Option<Gap>>);
 impl HeadLints for &Looked {
     fn stops(
         &self,
-        _: &PullRequestRef,
+        _: &ChangeName,
         _: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {

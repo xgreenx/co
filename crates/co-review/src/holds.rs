@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     MANAGER,
     PullRequestRef,
     Refusal,
@@ -34,11 +35,11 @@ pub trait Holds {
 
 /// Who tells what the lints keep from its merge.
 pub trait HeadLints {
-    /// Why `pr` does not merge at `head` by what they say of it, where `passed` are the files let pass; none where they keep
+    /// Why `change` does not merge at `head` by what they say of it, where `passed` are the files let pass; none where they keep
     /// nothing. An error where nobody tells.
     fn stops(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal>;
@@ -66,12 +67,12 @@ impl Holds for Untold {
 impl HeadLints for Untold {
     fn stops(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         _: &Sha,
         _: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
         Err(Refusal::new(format!(
-            "whether the lints read {pr} is not known here."
+            "whether the lints read {change} is not known here."
         )))
     }
 }

@@ -1,8 +1,9 @@
 //! Files that the lints can't read, let pass by a team lead.
 
 use co_core::{
+    ChangeName,
     LintsPassed,
-    PullRequestRef,
+    NamesChange,
     Refusal,
     UnreadFiles,
 };
@@ -17,11 +18,11 @@ use crate::company::{
     CompanyError,
 };
 
-/// Files that a team lead lets pass on a request.
+/// Files that a team lead lets pass on a request or a change.
 #[derive(Clone, Debug)]
 pub struct LintsPass {
-    /// The request.
-    pub pr: PullRequestRef,
+    /// Which.
+    pub change: ChangeName,
     /// The files.
     pub files: Vec<String>,
     /// Why they can't wait for the mend.
@@ -42,7 +43,7 @@ impl LintsPass {
                 };
                 return Err(Refusal::new(format!(
                     "no fault of the tool keeps {file} of {} from a lint: {known}.",
-                    self.pr
+                    self.change
                 )));
             };
             passed.0.insert(file.clone(), lints.clone());
@@ -52,9 +53,12 @@ impl LintsPass {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The files of `pr` that its merge waits for no lint at, with these lints.
-    pub fn lints_passed(&self, pr: &PullRequestRef) -> Result<UnreadFiles, CompanyError> {
-        Ok(self.store.as_ref().tasks()?.lints_passed(pr))
+    /// The files of `change` that its merge waits for no lint at, with these lints.
+    pub fn lints_passed(
+        &self,
+        change: &impl NamesChange,
+    ) -> Result<UnreadFiles, CompanyError> {
+        Ok(self.store.as_ref().tasks()?.lints_passed(change))
     }
 }
 
@@ -68,7 +72,7 @@ impl Company<'_> {
     ) -> Result<UnreadFiles, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let task = self.taggable(write, &pass.pr)?;
+            let task = self.taggable(write, &pass.change)?;
             let files = pass.of(unread)?;
             let words: Vec<&str> = pass.because.split_whitespace().collect();
             if words.is_empty() {
@@ -78,7 +82,7 @@ impl Company<'_> {
                 .into());
             }
             let passed = LintsPassed {
-                url: pass.pr.clone().into(),
+                url: pass.change.clone().into(),
                 files: files.clone(),
                 because: words.join(" "),
             };

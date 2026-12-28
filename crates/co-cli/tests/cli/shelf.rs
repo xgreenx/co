@@ -176,6 +176,7 @@ impl<G: GitHub + Send + Sync> Company<G> {
                     ),
                     protocol: "file",
                     login: FetchLogin::Nobody,
+                    checkouts: Default::default(),
                 },
                 forks: Arc::default(),
             },

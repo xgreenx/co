@@ -676,32 +676,33 @@ impl Company<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The open task an open PR belongs to, for its team lead.
+    /// The open task an open PR or change belongs to, for its team lead.
     pub(crate) fn taggable(
         &self,
         write: &Write<'_>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Result<Task, CompanyError> {
         let task = self.of_open_pr(write, pr)?;
         self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
         Ok(task)
     }
 
-    /// The open task an open PR belongs to.
+    /// The open task an open PR or change belongs to.
     fn of_open_pr(
         &self,
         write: &Write<'_>,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> Result<Task, CompanyError> {
         let listing = write.tasks()?;
         let open = |owner: &&Task| {
             owner.open() && owner.prs.contains_key(pr) && !owner.settled.contains_key(pr)
         };
-        let Some(owner) = listing.task_of(&pr.into()).filter(open) else {
-            return Err(Refusal::new(format!(
-                "{pr} is no open PR of an open task; link it first."
-            ))
-            .into());
+        let Some(owner) = listing.task_of(&pr.subject()).filter(open) else {
+            let not = match pr.name() {
+                ChangeName::PullRequest(_) => "PR of an open task; link it first",
+                ChangeName::Number(_) => "change of an open task",
+            };
+            return Err(Refusal::new(format!("{pr} is no open {not}.")).into());
         };
         Ok(write.load(&owner.id)?)
     }

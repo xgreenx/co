@@ -1,8 +1,8 @@
 name: Release
 
-# Builds `co` for macOS on Apple's chips from every commit pushed to main, beside its tests, and puts it into a release
-# once `ci` passed: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state
-# of main, marked as a pre-release. A version waits for the stranger's way too, which `scripts/stranger` goes.
+# Builds `co` for macOS on Apple's chips where a push to main changes the number in crates/co-cli/Cargo.toml, beside its
+# tests, and puts this version into a release once `ci` and the stranger's way passed, which `scripts/stranger` goes. With
+# `MAIN_PUBLISHES` each other push is built too: the latest state of main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -21,7 +21,7 @@ env:
   VERSIONS_PUBLISH: 'yes'
   # `yes`: each state of main is built and publishes itself, but for those that come while a version is on its way. `no`: a
   # push that changes no number builds nothing.
-  MAIN_PUBLISHES: 'yes'
+  MAIN_PUBLISHES: 'no'
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -579,9 +579,9 @@ jobs:
             echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      # One that a company serves has lost its mark as a pre-release, and stays.
+      # A version deletes them too, since no state of main may come after it. One that a company serves has lost its mark as
+      # a pre-release, and stays.
       - name: Delete the states of main that are older than a day
-        if: needs.number.outputs.version == 'no'
         run: |
           gh release list --limit 200 --json tagName,isDraft,isPrerelease,createdAt --jq '
               .[] | select(.tagName | test("^main-[0-9a-f]{8}$"))
