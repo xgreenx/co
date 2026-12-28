@@ -55,6 +55,7 @@ use co_github::{
     MergeStatus,
     Note,
     ReviewDecision,
+    ReviewState,
     RollupState,
     RunStatus,
     Touched,
@@ -93,6 +94,7 @@ use crate::{
     merge::{
         Down,
         github,
+        review,
     },
 };
 
@@ -1116,6 +1118,40 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     let mut unlisted = Complete::open()?;
     unlisted.desk = Desk::open()?.approved(URL)?;
     assert_eq!(unlisted.found()?.standing(), Standing::ByHand);
+    Ok(())
+}
+
+/// Breaks: count what a person asked for as settled by a person's merge; or tell the author to mend what only that person
+/// lifts, and the other way round where a rule of the branch counts it.
+#[test]
+fn a_line_on_which_a_person_asked_for_changes_names_who_clears_it() -> Outcome {
+    let by_a_rule = "its author clears it";
+    let by_a_word = "read it, then merge by hand or have it cleared";
+    for (decision, clears) in [
+        (None, by_a_word),
+        (Some(ReviewDecision::ChangesRequested), by_a_rule),
+    ] {
+        let mut vetoed = Complete::open()?;
+        let veto = vec![review(1, ReviewState::ChangesRequested)];
+        vetoed.github.posted.insert(URL.to_owned(), veto);
+        if decision.is_some() {
+            let states = &mut vetoed.github.merge_state;
+            let merge = states.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.status = MergeStatus::Blocked;
+            merge.decision = decision;
+        }
+        let told = format!(
+            "bo asked for changes on {URL}; each lifts it on GitHub first. ({clears})"
+        );
+        let standing = vetoed.found()?.standing();
+        assert!(
+            matches!(&standing, Standing::Left { why, .. } if *why == [told.as_str()]),
+            "{standing:?}"
+        );
+        vetoed.line()?.by_itself = None;
+        let hand = vetoed.found()?.by_hand(&vetoed.mains);
+        assert_eq!(hand, Some(Hand::Missing(told)));
+    }
     Ok(())
 }
 
