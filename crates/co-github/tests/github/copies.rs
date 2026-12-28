@@ -1044,6 +1044,8 @@ fn several_who_ask_of_a_pair_at_once_start_one_git() {
     assert_eq!(forks, 1);
 
     let copies = Copies::of(mirrors);
+    // The first compare asks git for its version too.
+    copies.compared(&name, (&before, &after)).expect("told");
     let started = Used::so_far().programs;
     copies.compared(&name, (&before, &between)).expect("told");
     let alone = Used::so_far().programs - started;
