@@ -592,6 +592,19 @@ impl Reviewed for Unread {
     }
 }
 
+/// Requests at whose look the daemon dies.
+struct Dies;
+
+impl Reviewed for Dies {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        BTreeSet::new()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        panic!("the daemon dies")
+    }
+}
+
 /// Breaks: leave what the builds of a repository out of work left; or remove any before the open requests are known.
 #[test]
 fn builds_are_kept_for_the_repositories_in_work_alone() {
@@ -1590,7 +1603,7 @@ fn main_branches_go_by_the_last_push_to_a_request() {
 }
 
 /// Breaks: compile a main branch before anybody works there, or that of a repository of no project; wait for a request; take a
-/// push or a run for nothing where a pass fails or the daemon starts anew; let go what a build left while somebody works there;
+/// push or a run for nothing where the daemon dies or starts anew; let go what a build left while somebody works there;
 /// or follow it for good.
 #[test]
 fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
@@ -1621,6 +1634,10 @@ fn a_repository_is_in_work_for_days_after_a_run_or_a_push_without_a_request() {
     desk.run("a/ran", 1);
     desk.run("d/theirs", 1);
     news.hear(&Desk::push("b/pushed", "topic"));
+    let mut dies = anew();
+    dies.reviewed = Arc::new(Dies);
+    let pass = AssertUnwindSafe(|| dies.pass(&mut KeepsNothing, Desk::at(2)));
+    assert!(panic::catch_unwind(pass).is_err(), "it heard the push");
     // The requests are not read yet, as after a start.
     let mut unread = anew();
     unread.reviewed = Arc::new(Unread);
