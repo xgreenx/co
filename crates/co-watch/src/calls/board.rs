@@ -135,6 +135,9 @@ pub struct OpenSeat {
     /// Whether its call waits for the answer about the request's design. A member may take it all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Whether none of those who may take it is here.
+    #[serde(skip)]
+    pub nobody: bool,
     /// What is said of it.
     #[serde(skip)]
     pub(crate) words: Words,
@@ -179,7 +182,7 @@ impl From<&OpenSeat> for NeededReview {
                 since,
             },
             None if seat.waits => ReviewStands::WaitsForDesign,
-            None if seat.able.is_empty() => ReviewStands::NobodyCan,
+            None if seat.nobody || seat.able.is_empty() => ReviewStands::NobodyCan,
             None => ReviewStands::Free { since },
         };
         NeededReview {

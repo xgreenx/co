@@ -1477,6 +1477,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             asked: call.asked,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             waits: waits && call.to.is_none() && !call.nobody,
+            nobody: call.nobody,
             words,
         };
         Seated { call, shows, tells }

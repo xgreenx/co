@@ -1351,12 +1351,6 @@ fn the_reviews_of_a_request_show_how_each_stands_and_who_reads() {
     seats.github(Told { sha: NEXT, ..READY });
     seats.called();
     shows(&seats, [&read(SECOND, later), &read(LEAD, later)], 1);
-
-    let last = "2026-12-17T10:35:00Z";
-    seats.desk.at(last);
-    seats.is(LEAD, "team-lead", Presence::Off);
-    seats.called();
-    shows(&seats, [&free(last), &ReviewStands::NobodyCan], 1);
 }
 
 /// Break: take the first request of the list, and the one that waits longest goes on waiting.
@@ -1384,7 +1378,8 @@ fn a_take_without_a_link_gets_the_seat_that_waited_longest() {
 }
 
 /// Breaks: call a member whose limits say that it takes no review; or leave a seat that nobody can fill without a word,
-/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back.
+/// or with one at each pass; or take the word about it for the lead's own call, which is then taken back; or show the
+/// page that the seat is free.
 #[test]
 fn a_seat_that_nobody_can_fill_is_the_leads_once() {
     let mut seats = Seats::of(READY);
@@ -1403,12 +1398,21 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         1,
         "{calls:?}"
     );
+    let stands = |seats: &Seats| {
+        let reviews = seats.duty.board.reviews().remove(&pull(URL)).unwrap();
+        let mut of_role = reviews.into_iter().filter(|one| one.group == ["developer"]);
+        of_role.next().unwrap().stands
+    };
+    assert_eq!(stands(&seats), ReviewStands::NobodyCan);
+    let told = seats.desk.room.moves(Part::Seats);
     for _ in 0..2 {
         assert_eq!(seats.called(), Vec::<String>::new());
         assert_eq!(seats.open(LEAD), 1, "the word about the seat");
     }
     seats.is(FIRST, "developer", Presence::Idle);
     assert_eq!(seats.called(), [FIRST]);
+    assert!(matches!(stands(&seats), ReviewStands::Free { .. }));
+    assert_eq!(seats.desk.room.moves(Part::Seats), told + 1);
     assert_eq!(
         seats.open(LEAD),
         0,
