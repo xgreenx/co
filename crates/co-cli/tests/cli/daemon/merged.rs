@@ -157,8 +157,8 @@ impl Alone {
     }
 }
 
-/// Breaks: read who merges from the checkout's files, or from the change that is to be merged; or merge a place that a lint
-/// refuses.
+/// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
+/// refuses; or keep to itself which files no lint read.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     let company = Alone::open()?;
@@ -166,9 +166,9 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     let gate = company.own.join("build/approvals.toml");
     let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
     fs::write(&gate, &wider)?;
-    let large = format!("function page() {{\n{}}}\n", "  go();\n".repeat(201));
-    fs::write(company.own.join("page.ts"), large)?;
-    git(&company.own, &["add", "page.ts"]);
+    fs::write(company.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+    fs::write(company.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+    git(&company.own, &["add", "a.ts", "b.ts"]);
     git(&company.own, &["commit", "-qam", "A developer merges"]);
     let head = git(&company.own, &["rev-parse", "HEAD"]).trim().to_owned();
     let before = git(&company.main, &["rev-parse", "main"]);
@@ -218,11 +218,14 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     refuses("manager", "local_dev");
     let lints = company.main.join("build/lints.toml");
     let stood = fs::read_to_string(&lints)?;
-    fs::write(&lints, "[lint.growing-function]\nmode = \"refuse\"\n")?;
-    refuses("page.ts:1: `page`", "local_boss");
-    fs::write(&lints, stood)?;
+    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+    refuses("value-written-twice, b.ts:1", "local_boss");
+    fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
     let merged = merge("local_boss");
     assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
+    let unread = "the compiler's lints look at the commits of pull requests alone";
+    assert!(merged.out.contains(unread), "{}", merged.out);
+    fs::write(&lints, stood)?;
     assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), head);
     assert_eq!(fs::read_to_string(&edited)?, wider);
     Ok(())
