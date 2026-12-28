@@ -891,8 +891,8 @@ impl Judge {
     }
 }
 
-/// Breaks: go by the folders; name another draft at the next ask; send every branch into one; send one into a draft that waits
-/// in line while another does not; or ask its author first.
+/// Breaks: go by the folders; name another draft at the next ask, or once one more is open; send every branch
+/// into one; send one into a draft that waits in line while another does not; or ask its author first.
 #[test]
 fn a_change_goes_into_the_draft_of_its_files_or_into_any_one() {
     let three = [drafts(3, "a.rs"), drafts(4, "b.rs"), drafts(12, "net/c.rs")];
@@ -910,6 +910,11 @@ fn a_change_goes_into_the_draft_of_its_files_or_into_any_one() {
     };
     let first = sent();
     assert_eq!(first, sent());
+    let four = Crowding::new([&three[..], &[drafts(20, "e.rs")]].concat());
+    for (branch, before) in branches.iter().zip(&first) {
+        let now = four.judge.sends(branch, &["net/d.rs"], true);
+        assert!(now == *before || now == Some(20), "{branch}: {now:?}");
+    }
     let named: BTreeSet<Option<u64>> = first.into_iter().collect();
     assert_eq!(named, [Some(3), Some(4), Some(12)].into());
 
@@ -1035,6 +1040,13 @@ fn a_change_that_no_draft_takes_in_gets_a_fourth() {
     let workflow = |n: u64| drafts(n, ".github/workflows/ci.yml");
     let crowding = Crowding::new(vec![workflow(3), workflow(4), workflow(12)]);
     assert_eq!(crowding.judge.drafted(&["d.rs"], ""), None);
+    let crowding = Crowding::new(vec![
+        drafts(3, "a.rs"),
+        drafts(4, "b.rs"),
+        drafts(12, "c.rs"),
+    ]);
+    let own = [".github/workflows/ci.yml"];
+    assert_eq!(crowding.judge.drafted(&own, ""), None);
 }
 
 /// Break: let a change into a design, which has reviews of its own.
