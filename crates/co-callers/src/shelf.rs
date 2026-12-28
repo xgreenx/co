@@ -1126,11 +1126,6 @@ impl TraceShelf {
         path.pack(&bytes)
     }
 
-    /// Whether those of `head` are kept.
-    pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
-        Ok(self.path(head).is_there()? || self.path_of_part(head).is_there()?)
-    }
-
     /// Whether those of `head` are to be made from its index, of which `note` tells: none are kept, or only those by an index
     /// that lacked something else than this one does.
     pub fn is_due(&self, head: &Sha, note: &Note) -> Result<bool, ShelfError> {

@@ -683,7 +683,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
         .set(|given| given.refuses = Some("error: no".to_owned()));
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    assert!(!desk.traces().holds(&head).expect("a look"));
+    assert!(desk.traces().read(&head).expect("a look").is_none());
     fs::rename(&origin, origin.with_extension("away")).expect("moved");
     duty.pass(&mut KeepsNothing, Desk::at(1))
         .expect("nothing is fetched again");
@@ -990,7 +990,7 @@ fn a_head_that_changes_no_code_is_not_compiled() {
         };
         let why = shelf.why(&head).expect("a look");
         assert_eq!(why, Some(Why::Untouched), "ours: {is_ours}");
-        assert!(!desk.traces().holds(&head).expect("a look"));
+        assert!(desk.traces().read(&head).expect("a look").is_none());
 
         fs::rename(&origin, origin.with_extension("away")).expect("moved");
         assert_eq!(pass(&head, 1).len(), 1, "nothing is fetched again");
@@ -1254,7 +1254,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     let kept =
         [&shelf, &shelf.stranger_s(7)].map(|one| one.holds(&head).expect("a look"));
     assert_eq!(kept, [false, true]);
-    assert!(desk.traces().holds(&head).expect("a look"));
+    assert!(desk.traces().read(&head).expect("a look").is_some());
 }
 
 /// Strangers' requests beside those of ours, each at a head of its own.
@@ -1543,7 +1543,7 @@ fn a_request_whose_base_is_gone_is_compared_with_main() {
         .expect("it is read");
     assert!(kept.base.is_some(), "a commit of main");
     let traces = TraceShelf::of(desk.state.path(), &desk.pr());
-    assert!(traces.holds(&head).expect("a look"));
+    assert!(traces.read(&head).expect("a look").is_some());
 }
 
 /// Two repositories whose main branches have no index, each with one request.

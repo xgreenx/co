@@ -800,7 +800,7 @@ fn every_way_is_kept_and_read_again() {
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 
-    assert!(!kept.holds(&head).expect("a look"));
+    assert!(kept.read(&head).expect("a look").is_none());
     kept.keep(&traces).expect("kept");
     let traces = kept.read(&head).expect("read").expect("it is kept");
     let mut told: Vec<String> = traces.each("size").map(|way| way.told()).collect();

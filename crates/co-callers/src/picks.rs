@@ -347,17 +347,21 @@ impl<'c> Change<'c> {
         self.pieces.get(file).map_or(&[], Vec::as_slice)
     }
 
-    /// Whether the nearest package around `file` is one whose code was read.
+    /// Whether a package that was read holds `file`, and none that was not read lies between them.
     fn is_read(&self, file: &str) -> bool {
-        let mut folders = Path::new(file).ancestors().skip(1);
-        let nearest = folders.find(|folder| {
+        let Some((home, _)) = self.links.home_of(file) else {
+            return false;
+        };
+        let mut nearer = Path::new(file)
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != Path::new(home));
+        !nearer.any(|folder| {
             let manifest = folder.join(MANIFEST);
             manifest
                 .to_str()
                 .is_some_and(|manifest| self.ids.0.contains_key(manifest))
-        });
-        let home = self.links.home_of(file).map(|(home, _)| Path::new(home));
-        home.is_some() && home == nearest
+        })
     }
 
     /// Whether `file` is code of an example that no test is compiled with: a run of the tests starts none by itself.

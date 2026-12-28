@@ -701,27 +701,32 @@ fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
 /// nothing of a change of its code, though a test may start what is built of it.
 #[test]
 fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
-    let apart = [
-        (
-            "tool/Cargo.toml",
-            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
-        ),
-        TOOL_LOCK,
-        ("tool/src/lib.rs", ""),
-    ];
-    let base = Base::of(&[&FILES[..], &apart].concat())?;
-    let index = String::from_utf8(base.index.written()?)?;
-    assert!(
-        index.contains("The code below `tool/` was not read"),
-        "{index}"
-    );
-    let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
-    assert!(
-        matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
-        "{found:?}"
-    );
-    let found = base.affected(&Change(apart[2].0, "", "pub fn new() {}\n"))?;
-    assert_eq!(found.unread, [apart[2].0]);
+    // One lies beside the packages that were read, one inside of one.
+    for folder in ["tool", "kit/tool"] {
+        let [manifest, lock, code] = ["Cargo.toml", "Cargo.lock", "src/lib.rs"]
+            .map(|file| format!("{folder}/{file}"));
+        let apart = [
+            (
+                manifest.as_str(),
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
+            ),
+            (lock.as_str(), TOOL_LOCK.1),
+            (code.as_str(), ""),
+        ];
+        let base = Base::of(&[&FILES[..], &apart].concat())?;
+        let index = String::from_utf8(base.index.written()?)?;
+        assert!(
+            index.contains(&format!("The code below `{folder}/` was not read")),
+            "{index}"
+        );
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
+            "{found:?}"
+        );
+        let found = base.affected(&Change(&code, "", "pub fn new() {}\n"))?;
+        assert_eq!(found.unread, [code]);
+    }
     Ok(())
 }
 
