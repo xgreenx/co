@@ -1470,6 +1470,41 @@ fn a_crate_that_does_not_compile_leaves_the_others_of_its_workspace() -> Outcome
     Ok(())
 }
 
+/// Break: tell the same reason once for each crate that needs the broken one.
+#[test]
+fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
+    let program = Program::new()?;
+    let names = ["a", "b", "c", "d"];
+    for name in names {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlend = {{ path = \"../lend\" }}\n"
+        );
+        program.write(&format!("{name}/Cargo.toml"), &manifest)?;
+        program.write(&format!("{name}/src/lib.rs"), "")?;
+    }
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\", \"lend\", \"whole\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\", \"shop\"]\nresolver = \"3\"\n",
+    )?;
+    program.write(
+        "whole/Cargo.toml",
+        "[package]\nname = \"whole\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write("whole/src/lib.rs", "pub fn stands() {}\n")?;
+    program.write("lend/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    program.lock()?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let line = r#""gaps":["No code was read of `a`, `b`, `c` and 2 more: error[E0425]"#;
+    assert!(index.contains(line), "{index}");
+    assert!(
+        index.contains(r#"at lend/src/lib.rs:2:5."],"unread""#),
+        "{index}"
+    );
+    // Each stands by itself for whoever compares two commits.
+    assert!(index.contains("The code below `d` was not read"), "{index}");
+    Ok(())
+}
+
 /// Break: call a whole package missing for one program of it.
 #[test]
 fn a_program_that_does_not_compile_leaves_its_library() -> Outcome {

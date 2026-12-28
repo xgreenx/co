@@ -246,6 +246,11 @@ impl Index {
     /// Tells that a part of the commit is missing: `what`, a sentence without its full stop, and `why`.
     pub(crate) fn leave_out(&mut self, what: String, why: NoPart) {
         self.gaps.push(format!("{what}: {why}."));
+        self.miss(what, why);
+    }
+
+    /// The same without the line that tells it.
+    pub(crate) fn miss(&mut self, what: String, why: NoPart) {
         match why {
             NoPart::InCommit(why) => {
                 self.unread.insert(what, why);

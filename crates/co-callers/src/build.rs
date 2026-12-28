@@ -2,6 +2,7 @@
 
 use crate::{
     Kind,
+    NoPart,
     Place,
     Source,
     commands::Commands,
@@ -245,32 +246,19 @@ impl Index {
                 "The calls of what a build script writes are missing, such as those of `{name}`."
             )
         }));
-        let no_tests = compiled.no_tests.iter().map(|(folder, why)| {
-            let what = match folder.as_str() {
-                "" => "None of the tests was read".to_owned(),
-                file if file.ends_with(".rs") => {
-                    format!("The tests of `{file}` were not read")
-                }
-                folder => format!("None of the tests below `{folder}` was read"),
-            };
-            (what, why)
-        });
-        let no_code = compiled.unread.iter().map(|(folder, why)| {
-            let what = match folder.as_str() {
-                "" => "The code of the top folder was not read".to_owned(),
-                file if file.ends_with(".rs") => {
-                    format!("The code of `{file}` was not read")
-                }
-                folder => format!("The code below `{folder}` was not read"),
-            };
-            (what, why)
-        });
-        let missing = no_tests.chain(no_code);
+        let missing = [
+            (Part::Tests, &compiled.no_tests),
+            (Part::Code, &compiled.unread),
+        ];
         let mut lacks = index.gaps.clone();
-        // A test in what was not read may reach anything.
-        lacks.extend(missing.clone().map(|(what, why)| format!("{what}: {why}.")));
-        for (what, why) in missing {
-            index.leave_out(what, why.clone());
+        for (part, places) in missing {
+            let told = part.told(places);
+            // A test in what was not read may reach anything.
+            lacks.extend(told.iter().cloned());
+            index.gaps.extend(told);
+            for (place, why) in places {
+                index.miss(part.missing(place), why.clone());
+            }
         }
         let other_rust = compiled.other_rust.iter();
         index
@@ -307,6 +295,63 @@ impl Index {
             tests: None,
             source: Source::Run,
         }
+    }
+}
+
+/// What of a package or a workspace was not read.
+#[derive(Clone, Copy)]
+enum Part {
+    Code,
+    Tests,
+}
+
+impl Part {
+    /// How many places that are missing for one reason get a sentence each.
+    const EACH: usize = 3;
+
+    /// That it is missing at `place`, a folder or the first file of a crate: a sentence without its full stop.
+    fn missing(self, place: &str) -> String {
+        match (self, place) {
+            (Part::Code, "") => "The code of the top folder was not read".to_owned(),
+            (Part::Tests, "") => "None of the tests was read".to_owned(),
+            (Part::Code, file) if file.ends_with(".rs") => {
+                format!("The code of `{file}` was not read")
+            }
+            (Part::Tests, file) if file.ends_with(".rs") => {
+                format!("The tests of `{file}` were not read")
+            }
+            (Part::Code, folder) => format!("The code below `{folder}` was not read"),
+            (Part::Tests, folder) => {
+                format!("None of the tests below `{folder}` was read")
+            }
+        }
+    }
+
+    /// The same of all `places`, each with its reason: a sentence for each, or one for many that share a reason.
+    fn told(self, places: &BTreeMap<String, NoPart>) -> Vec<String> {
+        let mut by_reason = BTreeMap::<String, Vec<&str>>::new();
+        for (place, why) in places {
+            by_reason.entry(why.to_string()).or_default().push(place);
+        }
+        let told = by_reason.into_iter().flat_map(|(why, places)| {
+            let what = match places.split_at_checked(Part::EACH) {
+                Some((first, more)) if !more.is_empty() => {
+                    let first: Vec<String> =
+                        first.iter().map(|place| format!("`{place}`")).collect();
+                    let part = match self {
+                        Part::Code => "code",
+                        Part::Tests => "tests",
+                    };
+                    let (first, more) = (first.join(", "), more.len());
+                    vec![format!("No {part} was read of {first} and {more} more")]
+                }
+                _ => places.iter().map(|place| self.missing(place)).collect(),
+            };
+            what.into_iter()
+                .map(move |what| format!("{what}: {why}."))
+                .collect::<Vec<_>>()
+        });
+        told.collect()
     }
 }
 
