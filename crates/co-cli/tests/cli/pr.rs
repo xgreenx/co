@@ -2009,7 +2009,6 @@ fn a_join_asks_whether_both_go_together() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
     let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.plans();
-    joining.links_for_a_row(URL);
     joining.case.home = short_home();
     let row = format!("{}/Bread", joining.case.task);
     let fits = FitsAsk {
@@ -2057,7 +2056,8 @@ fn a_join_asks_whether_both_go_together() {
     let told = joining.case.inbox("developer");
     assert!(
         matches!(told.as_slice(), [one] if one.contains(because)),
-        "{told:?}"
+        "{told:?} {}",
+        ran.err
     );
 }
 
