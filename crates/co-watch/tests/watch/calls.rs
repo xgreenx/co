@@ -433,7 +433,7 @@ impl Seats {
         self.write(
             AUTHOR,
             Message {
-                subject: Subject::Change(change),
+                subject: Subject::Change(change).into(),
                 sha: commit_id(head),
                 role: "developer".into(),
                 required: required.into(),
@@ -682,7 +682,7 @@ fn a_change_that_no_request_shows_calls_its_reviewers() {
     assert!(ask.contains("`co verdict T-0001 C-0001 --sha"), "{ask}");
 
     let approve = Verdict {
-        subject: Subject::Change("C-0001".parse().unwrap()),
+        subject: Subject::Change("C-0001".parse().unwrap()).into(),
         name: name(FIRST),
         ..verdict_of("developer", Decision::Approve)
     };
@@ -1673,7 +1673,7 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
         changes: String::new(),
         because: None,
         back: Some("Another row comes first.".to_owned()),
-        handed_on: BTreeMap::from([(pull(URL).into(), "dry-peer".to_owned())]),
+        handed_on: BTreeMap::from([(pull(URL).into(), "dry-peer".to_owned())]).into(),
     };
     seats.write(AUTHOR, left);
     seats.write(FIRST, linked(URL));

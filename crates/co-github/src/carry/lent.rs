@@ -59,7 +59,7 @@ impl Route for CarryRoute {
 }
 
 /// A question about a request.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CarryAsk {
     /// The request.
     pub pr: PullRequestRef,
@@ -71,7 +71,7 @@ pub struct CarryAsk {
 }
 
 /// What a carry is asked, as [`Carries`] has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CarryQuestion {
     /// [`Carries::heads`].

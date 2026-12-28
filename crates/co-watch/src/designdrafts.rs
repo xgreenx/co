@@ -44,7 +44,10 @@ use co_messages::{
 use co_store::{
     index::Index,
     roster::Roster,
-    task::Turn,
+    task::{
+        Of,
+        Turn,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -421,7 +424,7 @@ impl Called {
                 let Some(since) = task.design_called(pr) else {
                     continue;
                 };
-                let rows = task.rows_of(pr).to_vec();
+                let rows = task.rows_of(pr, Of::Design).to_vec();
                 let stops = roster.ended_holds.iter();
                 let ended = stops
                     .filter(|stop| stop.holds_request(&task.id, &rows))

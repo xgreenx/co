@@ -11,6 +11,7 @@ use co_store::{
     roster::Member,
     store::ReadStore,
     task::{
+        Of,
         Task,
         Tasks as _,
     },
@@ -102,7 +103,8 @@ impl Group<'_> {
         let (Some(left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
             return Vec::new();
         };
-        let requested = |row: &Row| task.open_requests_of(row.id()).next().is_some();
+        let requested =
+            |row: &Row| task.open_requests_of(row.id(), Of::Work).next().is_some();
         if requested(first) {
             return Vec::new();
         }
@@ -188,7 +190,7 @@ impl SmallRows<'_> {
         let group = Group {
             task,
             first: &first.row,
-            left: self.board.in_work(member).left(),
+            left: self.board.now(member).in_work().left(),
             routing: self.routing,
         };
         Ok(group.beside(free.map(|free| free.row).collect()))

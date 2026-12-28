@@ -54,9 +54,13 @@ impl Task {
     }
 
     /// A help in its PR's thread: when, who, how long and what; the file's title first in a new file.
-    pub(crate) fn help_entry(at: At, help: &PrHelped, new: bool) -> String {
-        let start = Task::thread_title(&help.url, new);
-        format!("{start}\n## {at} · helped by {help}\n")
+    pub(crate) fn help_entry(
+        at: At,
+        (change, help): (&ChangeName, &PrHelped),
+        new: bool,
+    ) -> String {
+        let start = Task::thread_title(change, new);
+        format!("{start}\n## {at} · helped by {}\n", help.help)
     }
 
     /// The first line of the thread of `pr`, where its file is `new`.
@@ -74,7 +78,7 @@ impl Task {
         text: &str,
         new: bool,
     ) -> String {
-        let start = Task::thread_title(entry.subject(), new);
+        let start = Task::thread_title(entry.subject().of(self).first().as_ref(), new);
         let header = self.heading(entry);
         // White space, and the four separators U+001C to U+001F, which Unicode does not count as white space.
         match text.trim_matches(|c: char| {
@@ -183,7 +187,7 @@ impl Page<'_> {
         let task = self.task;
         let judged = task
             .verdicts()
-            .map(|v| task.first_name(&v.body.subject).into_owned());
+            .map(|v| v.body.subject.of(task).first().into_owned());
         let subjects: IndexSet<Subject> =
             task.prs.keys().map(Subject::from).chain(judged).collect();
         if subjects.is_empty() {
@@ -233,7 +237,7 @@ impl Page<'_> {
             ]);
             for recorded in task
                 .verdicts()
-                .filter(|v| *task.first_name(&v.body.subject) == subject)
+                .filter(|v| *v.body.subject.of(task).first() == subject)
             {
                 let verdict = recorded.body;
                 let sha = verdict.sha.as_ref().map_or("", ShortSha::short_sha);

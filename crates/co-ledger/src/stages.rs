@@ -7,8 +7,10 @@ use std::{
 
 use co_core::{
     At,
-    PrHelped,
+    ChangeName,
+    HelpGiven,
     PullRequestRef,
+    Stored,
     TaskId,
     TimePart,
     daemon::Route,
@@ -177,7 +179,7 @@ pub struct Standing {
     pub drafts: Vec<PullRequestRef>,
     /// What members did for its requests beside a review, in the order told.
     #[serde(default)]
-    pub helps: Vec<PrHelped>,
+    pub helps: Vec<HelpGiven>,
     /// When something of it last changed in the tasks' logs.
     pub moved: Option<At>,
 }
@@ -239,10 +241,13 @@ impl Standing {
     pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
         let own = tasks.flat_map(|task| {
             let requests = &self.requests;
-            let is_own = |url| requests.iter().any(|pr| task.is_one(pr, url));
+            let is_own = |url: &Stored<ChangeName>| {
+                let first = url.of(task).first();
+                requests.iter().any(|pr| task.is_one(pr, first.as_ref()))
+            };
             task.helps.iter().filter(move |help| is_own(&help.body.url))
         });
-        self.helps = own.map(|help| help.body.clone()).collect();
+        self.helps = own.map(|help| help.body.help.clone()).collect();
         self
     }
 

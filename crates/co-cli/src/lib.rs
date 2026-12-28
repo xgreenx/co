@@ -16,6 +16,7 @@ pub mod cmd {
     pub mod awaited;
     pub mod aws;
     pub mod callers;
+    pub(crate) mod changed;
     pub mod claude;
     pub mod company;
     pub mod compiles;

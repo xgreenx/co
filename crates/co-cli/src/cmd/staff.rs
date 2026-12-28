@@ -18,6 +18,7 @@ use co_core::{
     Clock,
     CompanySession,
     DecisionId,
+    DoingRoute,
     Home,
     HookRoom,
     LauncherRecord,
@@ -312,10 +313,15 @@ impl CliCommand for StaffArgs {
                         + "\n"
                 } else {
                     let names = ctx.company.build().role_names();
-                    staff.table(
-                        &names
-                            .map_err(|e| Refusal::new(format!("co staff list: {e}")))?,
-                    )
+                    let names =
+                        names.map_err(|e| Refusal::new(format!("co staff list: {e}")))?;
+                    let doing =
+                        daemon::ask::<DoingRoute>(ctx.company.daemon()?, &(), ANSWER)
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(%error, "co staff list: what each member has to do did not read, so the list says nothing of it");
+                                BTreeMap::new()
+                            });
+                    staff.table(&names, &doing)
                 };
                 ctx.out
                     .write_all(printed.as_bytes())

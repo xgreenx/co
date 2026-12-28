@@ -878,7 +878,7 @@ impl Watched {
         let manager = session("local_manager");
         let closed = folder.create("A review", &manager).id;
         let reviewed = Verdict {
-            subject: subject(&pr(12)),
+            subject: subject(&pr(12)).into(),
             sha: Some(commit_id(HEAD)),
             beside: beside.map(str::to_owned),
             ..verdict_of("developer", Decision::Changes)
@@ -1450,7 +1450,7 @@ impl Links for TaskFolder {
             .expect("an assignment");
         for role in ["release-operator", "manager"] {
             let verdict = Verdict {
-                subject: subject(release),
+                subject: subject(release).into(),
                 sha: Some(commit_id(MERGE)),
                 ..verdict_of(role, decision)
             };
@@ -2281,7 +2281,7 @@ fn a_push_that_only_merged_the_base_asks_no_reviewer_to_look_again() {
 fn a_push_asks_nobody_for_another_verdict_beside_the_seats() {
     let judged = |folder: &TaskFolder, task: &Task| {
         let beside = Verdict {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: Some(commit_id(BEFORE)),
             beside: Some("takes no reviews (a word)".to_owned()),
             ..verdict_of("architect", Decision::Changes)
@@ -5272,7 +5272,7 @@ impl Landed<'_> {
             folder.log_staff(&[managing("local_boss")]);
             folder.link(&task.id, url);
             let approve = Verdict {
-                subject: subject(url),
+                subject: subject(url).into(),
                 sha: Some(commit_id(HEAD)),
                 checks: before
                     .checks
