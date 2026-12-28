@@ -519,6 +519,7 @@ impl Workspace {
         facts.files.retain_mut(ours);
         facts.left_out.retain_mut(|item| ours(&mut item.file));
         facts.finds.retain_mut(|find| ours(&mut find.file));
+        facts.free.retain_mut(|free| ours(&mut free.file));
         facts.stored.retain_mut(|of| ours(&mut of.file));
         facts.shapes.retain_mut(|of| ours(&mut of.file));
         facts.runs.retain_mut(|run| ours(&mut run.file));

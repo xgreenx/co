@@ -2,6 +2,7 @@
 
 mod asks;
 mod copies;
+mod free;
 mod packages;
 mod places;
 mod stored;
@@ -14,10 +15,12 @@ pub use self::asks::{
 use self::{
     asks::Asks,
     copies::Copied,
+    free::Values,
     stored::Changes as _,
     uncalled::Uncalled,
 };
 pub(crate) use self::{
+    free::TypeRow,
     packages::{
         Lock,
         Module,
@@ -39,10 +42,12 @@ use crate::{
         Index,
         Item,
     },
+    rules::Rules,
     testcode::TestCode,
 };
 use co_facts::{
     Find,
+    Free,
     Stored,
 };
 use serde::{
@@ -102,14 +107,13 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `packages` are the project's own rows
-    /// of what asks.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's own words.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
         (items, served): (&[Item], &[bool]),
         named: &Elsewhere,
-        packages: &[Package],
+        rules: &Rules,
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
@@ -122,8 +126,12 @@ impl Lints {
         let finds: BTreeSet<&Find> =
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
+        let values = Values(&rules.types);
+        let free: BTreeSet<&Free> =
+            with_scripts().flat_map(|facts| &facts.free).collect();
+        finds.extend(free.into_iter().filter_map(|free| values.finds(free)));
         let packages = Packages {
-            own: packages,
+            own: &rules.package,
             leads: &compiled.leads,
         };
         let asks = Asks::of(&compiled.facts, known, packages);
