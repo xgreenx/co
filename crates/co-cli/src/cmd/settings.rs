@@ -98,6 +98,10 @@ use co_watch::{
     hook::IssueWatch,
     pace::Budget,
     runners::Runners,
+    unreleased::{
+        Switch,
+        Unreleased,
+    },
     watched::WatchedRows,
     weekly::WeeklyRuns,
 };
@@ -521,6 +525,8 @@ pub enum Setting {
     Times,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// Why each switch that is off is off, and who turns it on.
+    Unreleased,
     /// How a version of `co` is tried, and looked at once it serves.
     Version,
     /// The tool servers of a woken member.
@@ -541,7 +547,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 43] = [
+    pub const ALL: [Setting; 44] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -583,6 +589,7 @@ impl Setting {
         Setting::Tests,
         Setting::Times,
         Setting::Triggers,
+        Setting::Unreleased,
         Setting::Version,
         Setting::Wake,
     ];
@@ -631,6 +638,7 @@ impl Setting {
             Setting::Tests => "tests.toml",
             Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Unreleased => Unreleased::FILE,
             Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
         }
@@ -663,6 +671,7 @@ impl Setting {
             | Setting::Tests
             | Setting::Times
             | Setting::Triggers
+            | Setting::Unreleased
             | Setting::Wake => Read::AtEachUse,
             Setting::Alerts
             | Setting::App
@@ -725,6 +734,27 @@ impl Setting {
             .collect())
     }
 
+    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false`, and each `mode` that is
+    /// `off`.
+    pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
+        let file = self.file();
+        let mut off = Switch::modes(build, file)?;
+        let Some(said) = build.read_if_there::<toml::Table>(file)? else {
+            return Ok(off);
+        };
+        let stands = self.switches().iter();
+        let stands = stands.map(|switch| (*switch, said.get(*switch)));
+        let is_off = |stands: &Option<&toml::Value>| {
+            stands.is_none_or(|value| value.as_bool() == Some(false))
+        };
+        off.extend(
+            stands
+                .filter(|(_, stands)| is_off(stands))
+                .map(|(switch, stands)| Switch::of(file, switch, stands)),
+        );
+        Ok(off)
+    }
+
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
         if !self.needed() && !build.path().join(self.file()).try_exists()? {
@@ -776,6 +806,7 @@ impl Setting {
             Setting::Tests => drop(Runners::of(build)?),
             Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Unreleased => drop(Unreleased::of(build)?),
             Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }

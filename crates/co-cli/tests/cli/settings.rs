@@ -2675,6 +2675,61 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask no entry for a switch that is off; ask one of a company without the file; or leave an entry whose switch is on.
+#[test]
+fn a_switch_that_is_off_has_its_entry() -> Outcome {
+    let checkout = Checkout::open()?;
+    let build = checkout.0.path().join("build");
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let faults = || -> Result<Vec<String>, Box<dyn Error>> {
+        let found = Found::at(checkout.0.path(), &home, &env, &StaffRoll::Unread)?;
+        let faults = found.wrong().iter();
+        let faults = faults.filter(|fault| fault.starts_with("build/unreleased.toml"));
+        Ok(faults.cloned().collect())
+    };
+    assert_eq!(faults()?, Vec::<String>::new());
+
+    let shell = build.join("shell.toml");
+    fs::write(&shell, "closed = false\n")?;
+    let entries = build.join("unreleased.toml");
+    fs::write(&entries, "")?;
+    let missing = faults()?;
+    let off = [
+        "`asks_split` of routing.toml",
+        "`asks_steps` of routing.toml",
+        "`closed` of shell.toml",
+    ];
+    for switch in off {
+        let named = missing.iter().filter(|fault| fault.contains(switch));
+        assert_eq!(named.count(), 1, "{switch}: {missing:?}");
+    }
+    assert_eq!(missing.len(), off.len(), "{missing:?}");
+
+    let entry = |file: &str, key: &str| {
+        format!(
+            "[[feature]]\nname = \"{key}\"\ndoes = \"a\"\nwhy = \"b\"\nneeds = \"c\"\nby = \"d\"\n\
+             switch = {{ file = \"{file}\", key = \"{key}\", off = false }}\n"
+        )
+    };
+    let all = ["asks_split", "asks_steps"]
+        .map(|key| entry("routing.toml", key))
+        .concat()
+        + &entry("shell.toml", "closed");
+    fs::write(&entries, all)?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    fs::write(&shell, "closed = true\n")?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: closed is on, by `closed` of shell.toml: take its entry out"
+        ]
+    );
+    fs::write(&shell, "closed = false\n")?;
+    fs::remove_file(&entries)?;
+    assert_eq!(faults()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
 /// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
 /// left for unknown.
