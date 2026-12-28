@@ -558,6 +558,34 @@ impl NamedTests {
             .then_some(named)
     }
 
+    /// The first crate or test file that it names and that none of `programs` is, as nextest names them.
+    pub fn lacking<'p>(
+        &self,
+        programs: impl Iterator<Item = &'p str> + Clone,
+    ) -> Option<&str> {
+        let is = |program: &str, package: Option<&String>, suite: Option<&String>| {
+            let (own, file) = program.split_once("::").unwrap_or((program, ""));
+            package.is_none_or(|package| own == package)
+                && suite.is_none_or(|suite| file == suite)
+        };
+        let has = |package: Option<&String>, suite: Option<&String>| {
+            programs.clone().any(|program| is(program, package, suite))
+        };
+        let among = |suite: &String| match self.packages.is_empty() {
+            true => has(None, Some(suite)),
+            false => self
+                .packages
+                .iter()
+                .any(|package| has(Some(package), Some(suite))),
+        };
+        let packages = self
+            .packages
+            .iter()
+            .find(|package| !has(Some(package), None));
+        let lacking = packages.or_else(|| self.suites.iter().find(|suite| !among(suite)));
+        lacking.map(String::as_str)
+    }
+
     /// Whether the test `name` of `program`, as nextest names the two, is among those it picks.
     pub fn picks(&self, program: &str, name: &str) -> bool {
         let (package, suite) = match program.split_once("::") {

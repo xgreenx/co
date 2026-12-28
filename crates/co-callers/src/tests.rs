@@ -103,13 +103,13 @@ pub struct Affected {
     pub head: Sha,
     /// They.
     pub picked: Picked,
-    /// How many tests there are.
-    pub all: usize,
+    /// The tests that there are, by that list and by the change.
+    pub known: BTreeSet<Test>,
     /// Whether a record of what each test ran there is among what tells them.
     pub recorded: bool,
-    /// The tests that the compiler left out where the index was made, by file and name: whether one is affected is not
-    /// known.
-    pub left_out: Vec<(String, String)>,
+    /// The tests that the compiler left out where the index was made, by file and name, each as nextest names it, where the
+    /// text of its file tells: whether one is affected is not known.
+    pub left_out: BTreeMap<(String, String), Option<Test>>,
     /// The files that it changes and that are neither built nor named by any code: a test that puts the path of one together
     /// as it runs is not known.
     pub unread: Vec<String>,
@@ -153,13 +153,14 @@ impl Picked {
         }
     }
 
-    /// Those that are among these and among `other`, with why these are.
-    pub(crate) fn and(self, other: Picked) -> Picked {
+    /// Those that are among these and among `other`, with why these are. One that `other` could not pick stays, since it is not
+    /// among the tests `known` there.
+    pub(crate) fn and(self, other: Picked, known: &BTreeSet<Test>) -> Picked {
         match (self, other) {
             (Picked::All(_), some) | (some, Picked::All(_)) => some,
             (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
                 let also: BTreeSet<Test> = also.into_iter().collect();
-                tests.retain(|test| also.contains(test));
+                tests.retain(|test| also.contains(test) || !known.contains(test));
                 Picked::Some { tests, whole }
             }
         }

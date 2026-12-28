@@ -256,7 +256,7 @@ fn a_run_until_one_fails_ends_at_the_first() -> Outcome {
     bench.commit(&[(SETTINGS, "")])?;
     let mut what = bench.run(&["cargo", "test", "--workspace", "--no-fail-fast"])?;
     let picked = PickedTests::of(["it_stands".to_owned()].into(), 9);
-    what.picked = picked.map(PickedTests::until_one_fails);
+    (what.picked, what.trial) = (picked, true);
     assert_eq!(
         what.said(),
         "cargo test --workspace (1 of 9 tests, until one fails)"

@@ -418,8 +418,16 @@ impl Base {
 
     /// Keeps the same index for `commit`, whose code has the same lines.
     fn lists(&self, commit: &Sha) -> Outcome {
+        self.lists_as(commit, &[])
+    }
+
+    /// The same with other names in place of some.
+    fn lists_as(&self, commit: &Sha, names: &[(&str, &str)]) -> Outcome {
         let index = serde_json::to_string(&self.index)?;
-        let index = index.replace(self.index.commit().as_str(), commit.as_str());
+        let mut index = index.replace(self.index.commit().as_str(), commit.as_str());
+        for (name, other) in names {
+            index = index.replace(name, other);
+        }
         Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
     }
 
@@ -533,7 +541,7 @@ fn whatever_a_test_names_is_run_by_it() -> Outcome {
         ("drop(13)", "drop(33)", "a_step_is_gone"),
     ] {
         let found = base.affected(&Change(KIT_LIB, old, new))?;
-        assert_eq!(found.all, 22);
+        assert_eq!(found.known.len(), 22);
         let Picked::Some { tests, whole } = found.picked else {
             return Err(format!("{old}: all").into());
         };
@@ -856,7 +864,7 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
         ),
     ] {
         let found = base.affected(&change)?;
-        assert_eq!(found.all, 23, "{program} {name}");
+        assert_eq!(found.known.len(), 23, "{program} {name}");
         let Picked::Some { tests, .. } = found.picked else {
             return Err(format!("{program}: all").into());
         };
@@ -867,7 +875,7 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
         assert_eq!(tests, [(program, name)]);
     }
     let found = base.affected(&Change(KIT_KIT, stands, ""))?;
-    assert_eq!(found.all, 21);
+    assert_eq!(found.known.len(), 21);
     assert!(
         matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
         "{found:?}"
@@ -901,10 +909,17 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     );
     let named = |one: &Test| one.name == "it_runs_elsewhere";
     assert!(tests.iter().any(named), "{found:?}");
-    assert_eq!((found.all, found.left_out.len()), (23, 0), "{found:?}");
+    assert_eq!(
+        (found.known.len(), found.left_out.len()),
+        (23, 0),
+        "{found:?}"
+    );
     let other = base.affected(&Change(KIT_LIB, "drop(7)", "drop(27)"))?;
     let place = (KIT_LIB.to_owned(), "it_runs_elsewhere".to_owned());
-    assert_eq!((other.all, other.left_out), (22, vec![place]));
+    assert_eq!(
+        (other.known.len(), other.left_out.into_keys().collect()),
+        (22, vec![place])
+    );
     let itself = base.picked(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     assert_eq!(itself, ["it_runs_elsewhere"]);
     let gone = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
@@ -1188,7 +1203,7 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, and any other
+/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, drop a test that the commit's list alone knows, and any other
 /// what the whole commit picks; or go past what the tests of main ran.
 #[test]
 fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
@@ -1230,6 +1245,11 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
         ),
     ])?;
     assert!(!picked(&taken)?.contains(&both[1].to_owned()));
+
+    // Such as one that a macro makes: main's list can't tell that the commit brings it.
+    let own = "a_macro_brings_it";
+    base.lists_as(&commit, &[(both[1], own)])?;
+    assert!(picked(&taken)?.contains(&own.to_owned()));
     Ok(())
 }
 

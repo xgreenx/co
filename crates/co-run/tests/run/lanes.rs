@@ -421,8 +421,8 @@ fn a_command_that_picks_tests_says_which() {
     }
 }
 
-/// Breaks: narrow a run that names its tests, or one with a word that chooses others; or take a test of another file or crate for one
-/// of those named.
+/// Breaks: narrow a run that names its tests, or one with a word that chooses others; take a test of another file or crate for one
+/// of those named; or find a name that no program has.
 #[test]
 fn a_run_of_whole_test_files_is_known_from_one_that_names_its_tests() {
     let picks = |line: &str| {
@@ -450,6 +450,20 @@ fn a_run_of_whole_test_files_is_known_from_one_that_names_its_tests() {
         ("cargo test -p engine", "engine engine::one engine::two"),
     ] {
         assert_eq!(picks(line).as_deref(), Some(picked), "{line}");
+    }
+    let lacks = |line: &str| {
+        let named = NamedTests::by_files(&words(line))?;
+        let lacking = named.lacking(["engine", "engine::one", "wheel::two"].into_iter());
+        lacking.map(str::to_owned)
+    };
+    for (line, lacking) in [
+        ("cargo test --workspace --test one --test two", None),
+        ("cargo test --workspace --test one --test tow", Some("tow")),
+        ("cargo test -p engine --test two", Some("two")),
+        ("cargo test -p engine@0.1", Some("engine@0.1")),
+        ("cargo test --workspace", None),
+    ] {
+        assert_eq!(lacks(line).as_deref(), lacking, "{line}");
     }
     for line in [
         "cargo test --workspace --test one it_stands",

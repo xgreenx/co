@@ -2592,6 +2592,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         ("Cargo.toml", "[package]\nname = \"engine\"\n"),
         ("README.md", "An engine.\n"),
         ("src/lib.rs", lib),
+        ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
         ("tests/engine.rs", tests),
     ] {
         fs::write(clone.join(file), text).expect("a file");
@@ -2670,16 +2671,19 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let said = case.passes("ada", &of("engine", &[]));
     assert!(said.contains("1 of 2 tests run, those that"), "{said}");
     case.ended(5);
-    let said = case.passes("ada", &of("other", &[]));
-    assert!(
-        said.contains("none of those that this command names of the 2"),
-        "{said}"
-    );
     let picked = "cargo test --workspace --test engine -- --exact reads_one\n";
     assert!(case.journal().ends_with(picked));
+    // Cargo itself says that there is no such file.
+    let said = case.passes("ada", &of("other", &[]));
+    assert!(said.contains("the list has no test in `other`"), "{said}");
+    case.ended(6);
+    assert!(
+        case.journal()
+            .ends_with("cargo test --workspace --test other\n")
+    );
 
     // A trial is held against the commit of the folder.
-    clone.commit_all("one is three");
+    let commit = clone.commit_all("one is three");
     let trial = [
         "add",
         "--trial",
@@ -2701,13 +2705,30 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
             && said.contains("ends at the first that fails"),
         "{said}"
     );
-    case.ended(6);
+    case.ended(7);
     assert!(
         case.journal()
             .ends_with("\ncargo test --workspace -- --exact reads_one\n")
     );
-    let said = case.passes("ada", &of("other", &["--trial"]));
-    assert!(said.contains("No test notices it."), "{said}");
+    let said = case.refused("ada", &of("other", &["--trial"]));
+    assert!(said.contains("the list has no test in `other`"), "{said}");
+    let own = TWO_TESTS.replace("COMMIT", &commit);
+    let own = Index::read(own.as_bytes()).expect("an index");
+    Shelf::of(&state, &repo).keep(&own, None).expect("kept");
+    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
+    fs::write(clone.join("src/lib.rs"), beside).expect("a file");
+    let said = case.passes("ada", &of("engine", &["--trial"]));
+    assert!(
+        said.contains("none of those that this command names of the 2")
+            && said.contains("No test notices it."),
+        "{said}"
+    );
+    let said = case.refused("ada", &trial);
+    assert!(
+        said.contains("not known is the test it_wakes in src/mac.rs"),
+        "{said}"
+    );
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     let said = case.refused("ada", &[&trial[..], &["--", "--nocapture"]].concat());
     assert!(
         said.contains("which tests the trial can affect is not known"),
@@ -2729,7 +2750,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("no code names 1 of the changed files"),
         "{said}"
     );
-    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 6);
+    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 7);
     let named = [
         "add",
         "--all",

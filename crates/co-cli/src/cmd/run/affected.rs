@@ -3,6 +3,7 @@
 use co_callers::{
     Picked,
     Shelf,
+    Test,
 };
 use co_core::{
     Refusal,
@@ -84,7 +85,8 @@ impl Choice {
                 )));
             }
             tracing::debug!(%why, "co run: no tests are picked");
-            Ok(Choice::All(format!("all tests run: {why}\n")))
+            let of = if named.whole_crates() { "" } else { " of those files" };
+            Ok(Choice::All(format!("all tests{of} run: {why}\n")))
         })
     }
 
@@ -116,7 +118,11 @@ impl Choice {
                 base.short_sha()
             )));
         };
-        let all = affected.all;
+        let all = affected.known.len();
+        let programs = affected.known.iter().map(|test| test.program.as_str());
+        if let Some(lacking) = named.lacking(programs) {
+            return Err(Refusal::new(format!("the list has no test in `{lacking}`")));
+        }
         let since = match asks.trial {
             true => format!("the commit {}", commit.short_sha()),
             false => format!("main at {}", affected.since.short_sha()),
@@ -126,6 +132,36 @@ impl Choice {
             Picked::Some { tests, whole } => (tests, whole),
         };
         tests.retain(|test| named.picks(&test.program, &test.name));
+        let beyond: Vec<&(String, String)> = affected
+            .left_out
+            .iter()
+            .filter(|(_, test)| {
+                let picks = |test: &Test| named.picks(&test.program, &test.name);
+                test.as_ref().is_none_or(picks)
+            })
+            .map(|(place, _)| place)
+            .collect();
+        if asks.trial
+            && tests.is_empty()
+            && !(beyond.is_empty() && affected.unread.is_empty())
+        {
+            let beyond = beyond
+                .iter()
+                .map(|(file, name)| format!("the test {name} in {file}"));
+            let unread = affected.unread.iter();
+            let unread = unread
+                .map(|file| format!("a test that reads {file}, which no code names"));
+            let all: Vec<String> = beyond.chain(unread).collect();
+            let more = match all.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            let shown = all[..all.len().min(SHOWN)].join(", ");
+            return Err(Refusal::new(format!(
+                "no known test reaches what differs from the commit {}, and not known is {shown}{more}",
+                commit.short_sha()
+            )));
+        }
         let unread = match affected.unread.len() {
             0 => String::new(),
             many => format!(
@@ -133,7 +169,7 @@ impl Choice {
                  run for it: `co callers tests` names them\n"
             ),
         };
-        let unknown = match affected.left_out.len() {
+        let unknown = match beyond.len() {
             0 => unread,
             many => format!(
                 "not known of {many} more, which are not compiled where the index was made, and they do not run: \
@@ -163,10 +199,6 @@ impl Choice {
                 "what differs from {since} can affect {count} of the {all}, more than a run is told of"
             )));
         };
-        let picked = match asks.trial {
-            true => picked.until_one_fails(),
-            false => picked,
-        };
         let first = format!(
             "{count} of {all} tests run, those that what differs from {since} can affect. {ends}"
         );
@@ -176,6 +208,8 @@ impl Choice {
     }
 }
 
+/// How many tests that are not known a refusal names.
+const SHOWN: usize = 5;
 /// How the caller gets every test all the same.
 const EVERY: &str =
     "`--all \"<why>\"` runs every one, with those in the comments of the code";

@@ -927,6 +927,7 @@ impl AddArgs {
                 .and_then(|front| front.part),
             in_turn: None,
             picked,
+            trial: self.trial,
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
@@ -1310,6 +1311,7 @@ impl HoldArgs {
             github: None,
             in_turn: None,
             picked: None,
+            trial: false,
             adder: Adder::default(),
         })?;
         Ok(format!(

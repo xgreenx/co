@@ -701,7 +701,8 @@ impl Shelf {
     /// where no list tells it.
     ///
     /// The code of main tells it by both: a test that neither `commit` nor `tree` affects there goes alike on the two, also
-    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that.
+    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that, and adds the tests that
+    /// main's does not know.
     pub fn picked_since(
         &self,
         clone: &Path,
@@ -721,8 +722,10 @@ impl Shelf {
             }));
         };
         let own = tests.picked(clone, tree, None, runner)?;
+        let mut known = before.known;
+        known.extend(after.known);
         Ok(Some(Affected {
-            picked: own.picked.and(of_main),
+            picked: own.picked.and(of_main, &known),
             ..own
         }))
     }

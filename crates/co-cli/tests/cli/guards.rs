@@ -174,6 +174,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             part: None,
             in_turn: Some(turn),
             picked: None,
+            trial: false,
             adder: Adder::default(),
             github: None,
         },
