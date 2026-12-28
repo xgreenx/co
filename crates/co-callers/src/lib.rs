@@ -80,6 +80,7 @@ pub use fence::{
 };
 pub use fenced::FencedError;
 pub use index::{
+    Cut,
     Index,
     MAKER,
 };

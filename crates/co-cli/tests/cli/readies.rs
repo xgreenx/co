@@ -64,6 +64,7 @@ use co_watch::{
         Marks as _,
         Stands,
     },
+    guests::Guests,
     lints::{
         Linter,
         LintsServed,
@@ -172,6 +173,11 @@ impl Draft {
                         forks: Arc::default(),
                     })),
                     reader: Reader(Arc::new(Program(reads.to_vec()))),
+                    guests: {
+                        let program = Program(reads.to_vec());
+                        let reads = move || Ok(Reader(Arc::new(program.clone())));
+                        Arc::new(Guests::by(reads))
+                    },
                     state: at("state"),
                     build: build.clone(),
                 },

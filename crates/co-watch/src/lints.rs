@@ -14,7 +14,10 @@ use std::{
         PathBuf,
     },
     sync::Arc,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_callers::{
@@ -22,6 +25,7 @@ use co_callers::{
     Brought,
     Files,
     Shelf,
+    ShelfError,
 };
 use co_core::{
     Build,
@@ -49,6 +53,7 @@ use co_lints::{
     Find,
     Gap,
     Lint,
+    LintMode,
     LintRules,
     Linted,
     LintsError,
@@ -80,6 +85,10 @@ use crate::{
         RETRY,
         Tell,
     },
+    guests::{
+        FromOutside as _,
+        Guests,
+    },
     mergelooks::HearsLints,
     offers::OfferNews,
 };
@@ -107,14 +116,20 @@ const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the compiler's lints while a head waits for its build.
 const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
+const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's after those that are ready";
 /// What is said of them where a head waits for a build that no pass makes.
-const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
+const NOBODY: &str =
+    "no open task links the request, so its head has no build that they wait for";
+/// What is said of the guards of the contracts that a request changes which is not known to be ours.
+const NO_TESTS: &str = "the guards of the contracts: not checked, since tests run without them only where a request is known to be ours";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
 /// What is said of a changed file that the compiler did not read, where the change is not why.
 const NOT_READ: &str = "the compiler does not read it before the change or after it";
+
+/// What is said of a changed file that git can't be asked for.
+const UNASKED: &str = "its path has a line break in it, or is no text";
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -123,6 +138,8 @@ pub struct Linter {
     pub copies: Arc<Copies>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
+    /// Parses those of a request that is not known to be ours.
+    pub guests: Arc<Guests>,
     /// The folder below which the indexes of who calls whom are kept.
     pub state: PathBuf,
     /// The settings, which say what each lint does.
@@ -144,6 +161,9 @@ pub enum LintError {
     /// The settings do not read.
     #[error(transparent)]
     Rules(#[from] LintsError),
+    /// What the build of a head from outside gave does not read.
+    #[error(transparent)]
+    Shelf(#[from] ShelfError),
 }
 
 /// What an index tells of a change, as the lints' own finds.
@@ -219,13 +239,20 @@ impl ByIndex for Linted {
 }
 
 impl Linter {
-    /// What the lints say of the change of `repo` from where `head` left `base`, which has its build by `built`.
+    /// What the lints say of the change of `repo`, in its request `number` where that is known, from where `head` left `base`, which has its build by `built`. The texts of
+    /// one that is not known to be ours are parsed in a fence, and nothing in the answer to it is more than a name or a
+    /// sentence. Its guards are not tried.
     pub fn linted(
         &self,
-        repo: &Repo,
+        (repo, number): (&Repo, Option<u64>),
         (base, head): (&Sha, &Sha),
         built: HeadBuild,
     ) -> Result<Linted, LintError> {
+        let shelf = Shelf::of(&self.state, repo);
+        let shelf = match number {
+            Some(number) => shelf.telling(number, head)?,
+            None => shelf,
+        };
         let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
@@ -233,8 +260,12 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                let mut linted =
-                    Linter::read((&rules, &self.reader), clone, (start, head), sides)?;
+                let mut linted = match built.is_ours() {
+                    true => {
+                        Linter::read((&rules, &self.reader), clone, (start, head), sides)?
+                    }
+                    false => self.read_fenced(&rules, clone, (start, head), sides)?,
+                };
                 let touched: BTreeSet<&str> = compare
                     .files
                     .iter()
@@ -245,15 +276,53 @@ impl Linter {
                     base: start.clone(),
                     head: head.clone(),
                 };
-                let shelf = Shelf::of(&self.state, repo);
                 Linter::by_compiler(
                     (&shelf, &rules, built),
                     &asked,
                     &touched,
                     &mut linted,
                 );
-                Ok(linted)
+                if built.is_ours() {
+                    return Ok(linted);
+                }
+                linted.outside = true;
+                let guard = Lint::UNTESTED_GUARD;
+                if rules.mode(guard.name) != LintMode::Off
+                    && touched.iter().any(|file| guard.reads(file))
+                {
+                    linted.by_hand.push(NO_TESTS.to_owned());
+                }
+                Ok(linted.cut())
             })?
+    }
+
+    /// The same as [`Linter::read`] of a change by somebody else, whose texts are parsed in a fence. Without one no text is.
+    fn read_fenced<'p>(
+        &self,
+        rules: &LintRules,
+        clone: &Path,
+        ends: (&Sha, &Sha),
+        sides: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> Result<Linted, LintError> {
+        let sides: Vec<_> = sides
+            .into_iter()
+            .filter(|(_, new)| rules.read(new))
+            .collect();
+        if sides.is_empty() {
+            return Ok(Linted::default());
+        }
+        let read = |reader: &Reader| {
+            Linter::read((rules, reader), clone, ends, sides.iter().copied())
+        };
+        self.guests.one(read).unwrap_or_else(|error| {
+            let why = "the text of a request from outside is read in a sandbox alone";
+            let gap = Gap::Tool(format!("{why}: {error}"));
+            let mut linted = Linted::default();
+            for (_, path) in &sides {
+                linted.miss_text(rules, path, &gap);
+            }
+            Ok(linted)
+        })
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
@@ -295,7 +364,7 @@ impl Linter {
                 return;
             }
             Ok(Brought::NotYet) => match built {
-                HeadBuild::Soon => Gap::NotYet(NOT_YET.to_owned()),
+                HeadBuild::Soon | HeadBuild::Unsure => Gap::NotYet(NOT_YET.to_owned()),
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
             },
@@ -315,17 +384,19 @@ impl Linter {
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
     /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
     /// repository are read where a lint runs that compares the change with them. A change or a repository that is too large,
-    /// or whose comparison fails, is a gap at each file that a lint was due at.
+    /// or whose comparison fails, is a gap at each file that a lint was due at, and so is a path that git can't be asked for.
     pub fn read<'p>(
         (rules, reader): (&LintRules, &Reader),
         clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
-        let sides: Vec<(&str, &str)> = sides
+        // git is asked a path a line, and one that is no text has lost its bytes.
+        let is_no_ask = |path: &str| path.contains(['\n', char::REPLACEMENT_CHARACTER]);
+        let (unasked, sides): (Vec<_>, Vec<(&str, &str)>) = sides
             .into_iter()
             .filter(|(_, new)| rules.read(new))
-            .collect();
+            .partition(|(old, new)| is_no_ask(old) || is_no_ask(new));
         let runner = System::default();
         let files = |commit| Files {
             clone,
@@ -340,7 +411,7 @@ impl Linter {
             let why = format!(
                 "the change was not read: its files have {total} bytes, and at most {MOST} are read"
             );
-            for (_, path) in &sides {
+            for (_, path) in unasked.iter().chain(&sides) {
                 linted.miss_text(rules, path, &Gap::Tool(why.clone()));
             }
             return Ok(linted);
@@ -363,6 +434,9 @@ impl Linter {
         let too_long = Gap::Tool(format!("it has over {} bytes", Tree::LONGEST));
         for (_, path) in &long {
             linted.miss_text(rules, path, &too_long);
+        }
+        for (_, path) in &unasked {
+            linted.miss_text(rules, path, &Gap::Tool(UNASKED.to_owned()));
         }
         let paths_changed: Vec<&str> = edited.iter().map(|file| file.path).collect();
         let over_tree = rules.over_tree(&paths_changed);
@@ -415,12 +489,11 @@ pub struct LintAsk {
 }
 
 impl LintAsk {
-    /// That of `pr`; none where its base was not read, and for a stranger's, whose text is not parsed.
+    /// That of `pr`; none where its base was not read.
     pub fn of(pr: &PullRequest) -> Option<LintAsk> {
-        let base = pr.base_sha.clone().filter(|_| !pr.outside())?;
         Some(LintAsk {
             repo: pr.reference.repo.clone(),
-            base,
+            base: pr.base_sha.clone()?,
             head: pr.head_sha.clone(),
             pr: Some(pr.reference.clone()),
         })
@@ -444,8 +517,25 @@ pub enum HeadBuild {
     Soon,
     /// Once nothing of ours waits: a stranger wrote it.
     Last,
-    /// Never, as far as whoever asks waits for it.
+    /// Nobody knows yet, nor whose it is.
+    Unsure,
+    /// Never, as far as whoever asks waits for it. Whose it is nobody knows either.
     Never,
+}
+
+impl HeadBuild {
+    /// When that of `request` is.
+    fn of(request: &UnderReview) -> HeadBuild {
+        match request.ours {
+            true => HeadBuild::Soon,
+            false => HeadBuild::Last,
+        }
+    }
+
+    /// Whether the head is known to be ours.
+    fn is_ours(self) -> bool {
+        self == HeadBuild::Soon
+    }
 }
 
 /// Answers [`LintRoute`].
@@ -457,13 +547,13 @@ pub struct LintsServed {
 }
 
 impl LintsServed {
-    /// When the head of `pr` is built: soon where it is under review and no stranger's. While that is not known it may be.
+    /// When the head of `pr` is built, by the requests under review.
     fn builds(&self, pr: &PullRequestRef) -> HeadBuild {
-        let open = self.reviewed.under_review(&pr.repo);
-        match open.is_none_or(|open| open.iter().any(|one| one.pr == *pr && one.ours)) {
-            true => HeadBuild::Soon,
-            false => HeadBuild::Never,
-        }
+        let Some(open) = self.reviewed.under_review(&pr.repo) else {
+            return HeadBuild::Unsure;
+        };
+        let one = open.iter().find(|one| one.pr == *pr);
+        one.map_or(HeadBuild::Never, HeadBuild::of)
     }
 }
 
@@ -475,8 +565,10 @@ impl Serves for LintsServed {
         let built = ask
             .pr
             .as_ref()
-            .map_or(HeadBuild::Soon, |pr| self.builds(pr));
-        self.linter.linted(&ask.repo, (&ask.base, &ask.head), built)
+            .map_or(HeadBuild::Unsure, |pr| self.builds(pr));
+        let number = ask.pr.as_ref().map(|pr| pr.number);
+        self.linter
+            .linted((&ask.repo, number), (&ask.base, &ask.head), built)
     }
 }
 
@@ -488,7 +580,8 @@ pub trait ToDraft: Send + Sync {
 
 /// The duty: it keeps what the lints say of the last commit of each request, by which that merges or not, and by which its team
 /// lead hears what the tool can't read, of a draft too. A ready one whose later push adds what they refuse, or what they can't read for its own fault, goes back to a draft at the pass
-/// after the one that told its author why.
+/// after the one that told its author why. One from outside is read after ours, and its merge asks the same: it is never made a
+/// draft, and its author hears nothing.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -508,6 +601,8 @@ pub struct Lints<G> {
     pub judged: Arc<dyn HearsLints>,
     /// Whether the last pass could not read a head.
     pub again: bool,
+    /// After how long a pass begins with no other head from outside, so that it waits for the last of them alone.
+    pub outside: Duration,
 }
 
 /// The last commit of each open request of which its author heard all that the lints refuse, by its link.
@@ -539,8 +634,7 @@ impl<G> Lints<G> {
     ) -> Vec<(UnderReview, Builds)> {
         let mut due = Vec::new();
         for request in open {
-            let shelf = Shelf::of(&self.linter.state, &request.pr.repo);
-            match Builds::of(&shelf, &request.head) {
+            match Builds::of(&self.linter.state, &request) {
                 Ok(builds) if self.looks.is_due(&request, &builds, now) => {
                     due.push((request, builds));
                 }
@@ -569,7 +663,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
 
     /// A head that can't be read keeps none of the others back, and is read at a later pass, as is one of which they did not
     /// read all, once that may have changed. A repository whose requests are not known yet keeps none of the others back
-    /// either: its own wait. A stranger's is not read, as for [`LintAsk::of`].
+    /// either: its own wait. Those from outside have their time at each, and the rest their turn at the next.
     fn pass(
         &mut self,
         told: &mut LintsTold,
@@ -594,10 +688,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         self.looks
             .keep_only((repos, unknown.clone()), &open, &rules);
         let mut due = open;
-        due.retain(|request| request.ours);
+        due.sort_by_key(|request| (!request.ours, !request.ours && request.draft));
         let ready: Vec<UnderReview> = due
             .iter()
-            .filter(|request| !request.draft)
+            .filter(|request| request.ours && !request.draft)
             .cloned()
             .collect();
         let links: Vec<String> =
@@ -616,15 +710,22 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
         let authors = self.staff.authors()?;
         let mut tells = Vec::new();
+        // Since when those from outside are read.
+        let mut since: Option<Instant> = None;
         for (request, builds) in due {
+            if !request.ours
+                && since.get_or_insert_with(Instant::now).elapsed() >= self.outside
+            {
+                break;
+            }
             let Some(tips) = tips.get(&request.pr) else {
                 self.again = true;
                 continue;
             };
             let linted = self.linter.linted(
-                &request.pr.repo,
+                (&request.pr.repo, Some(request.pr.number)),
                 (&tips.base.tip, &request.head),
-                HeadBuild::Soon,
+                HeadBuild::of(&request),
             );
             let linted = match linted {
                 Ok(linted) => linted,
@@ -641,7 +742,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             // One message says all of a commit, so it waits for the first build.
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
-            let is_new = !request.draft && is_whole && !is_told;
+            let is_new = request.ours && !request.draft && is_whole && !is_told;
             // One that nobody can be told of stays ready, and its merge waits.
             if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
                 && let Some(author) = authors.get(&request.pr)

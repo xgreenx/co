@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    path::Path,
     sync::{
         Arc,
         Mutex,
@@ -63,9 +64,11 @@ pub(crate) struct Builds {
 }
 
 impl Builds {
-    /// Those of `head` on `shelf`.
-    pub(crate) fn of(shelf: &Shelf, head: &Sha) -> Result<Builds, ShelfError> {
-        let head = shelf.note(head)?;
+    /// Those of the head of `request`, below `state`.
+    pub(crate) fn of(state: &Path, request: &UnderReview) -> Result<Builds, ShelfError> {
+        let shelf = Shelf::of(state, &request.pr.repo);
+        let told = shelf.clone().telling(request.pr.number, &request.head)?;
+        let head = told.note(&request.head)?;
         let base = head.as_ref().and_then(|note| note.base.as_ref());
         let base = base.map(|base| shelf.note(base)).transpose()?;
         Ok(Builds {
@@ -213,8 +216,7 @@ impl HeadLooks {
     }
 
     /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
-    /// nothing, which is all that is said of a stranger's request and of a repository that nobody watches. One that opened
-    /// since their last pass waits.
+    /// nothing, which is all that is said of a repository that nobody watches. One that opened since their last pass waits.
     pub fn stops(
         &self,
         pr: &PullRequestRef,
@@ -234,9 +236,6 @@ impl HeadLooks {
             said,
             fault,
         } = look;
-        if !request.ours {
-            return None;
-        }
         match said {
             Some(said) if request.head == *head => said.linted.stops(&said.rules, passed),
             None if request.head == *head => match fault {

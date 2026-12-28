@@ -4,6 +4,13 @@ use co_fixtures::github::APP_LOGIN;
 use std::{
     fs,
     path::Path,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
 };
 
 use co_callers::{
@@ -64,7 +71,7 @@ const TREES: &str = include_str!("../../../co-callers/tests/callers/guards/trees
 
 /// Breaks: say nothing where no machine tries them; ask before the run has ended; ask about a guard that a test noticed;
 /// add a second run for the same files; take one that died for one that tried them; ask where a test set the block or a
-/// contract reads it; or start a compiler in the clone of who asks.
+/// contract reads it; start a compiler in the clone of who asks; or try them where the daemon does not know the request as ours.
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
@@ -79,11 +86,18 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         home: case.home.path(),
         tasks: case.folder.root(),
     };
-    daemon.serve(|asked: Request<Box<RawValue>>| match asked.route.as_str() {
-        LintRoute::NAME => Answer::of(&Linted::default()),
-        // Its queue is empty.
-        _ => Answer::of(&[(); 0]),
-    });
+    let outside = Arc::new(AtomicBool::new(true));
+    let is_outside = Arc::clone(&outside);
+    daemon.serve(
+        move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
+            LintRoute::NAME => Answer::of(&Linted {
+                outside: is_outside.load(Ordering::Relaxed),
+                ..Linted::default()
+            }),
+            // Its queue is empty.
+            _ => Answer::of(&[(); 0]),
+        },
+    );
     // Without the file only what refuses is asked.
     fs::write(company.at("build/lints.toml"), "").expect("the settings");
     let clone = tempfile::tempdir().expect("a clone");
@@ -108,7 +122,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     fs::write(clone.join("chain/src/Vault.sol"), VAULT).expect("a contract");
     clone.commit_paths(&["chain"], "a vault");
     let head = clone.head();
-    // The lints read no request from outside the company.
+    // Nobody runs the tests of a request from outside the company.
     let author = Author {
         login: APP_LOGIN,
         is_bot: true,
@@ -129,6 +143,9 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
     };
+    let said = link();
+    assert!(!said.contains("the guards"), "{said}");
+    outside.store(false, Ordering::Relaxed);
     let said = link();
     assert!(
         said.contains("- `./chain/`: the guards: no other machine takes the runs of"),

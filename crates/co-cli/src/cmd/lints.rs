@@ -1,29 +1,26 @@
-//! What the lints say of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
-//! outside the company, and the process in which either reads the files.
+//! What the lints say of a pull request: the daemon's answer, with the guards of its contracts where it is ours, and the
+//! process in which the daemon reads the files.
 
 use std::{
-    collections::BTreeSet,
     env,
     io::{
         self,
         Write,
     },
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
     sync::Arc,
     time::Duration,
 };
 
 use clap::Args;
-use co_callers::{
-    Asked,
-    Shelf,
-};
+use co_callers::Shelf;
 use co_core::{
     PullRequestRef,
     Refusal,
-    Repo,
-    Sha,
     System,
     UnreadFiles,
     daemon::ask,
@@ -41,15 +38,17 @@ use co_lints::{
     Reader,
     Sides,
 };
-use co_review::diff::Whole;
 use co_watch::{
+    guests::{
+        GuestTexts,
+        Guests,
+        READ,
+    },
     lints::{
         Contracts,
         Given,
-        HeadBuild,
         LintAsk,
         LintRoute,
-        Linter,
     },
     turns::{
         Head,
@@ -89,12 +88,16 @@ impl WithoutGuards for Linted {
 }
 
 impl Company<'_> {
-    /// What the lints say of `pr`; none where they don't read it.
+    /// What the lints say of `pr`; none where its base was not read. The tests of its contracts run here for a request of ours
+    /// alone.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
         let Some(change) = LintAsk::of(pr) else {
             return Ok(None);
         };
         let mut linted = self.linted_at(&change)?;
+        if linted.outside || pr.outside() {
+            return Ok(Some(linted));
+        }
         let folder = env::current_dir()
             .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
@@ -144,13 +147,12 @@ impl Company<'_> {
         }))
     }
 
-    /// What they say of `change`, which nobody outside the company wrote.
+    /// What the daemon says of `change`.
     pub(crate) fn linted_at(&self, change: &LintAsk) -> Result<Linted, Refusal> {
         Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
     }
 
-    /// The files of `pr` that the tool keeps from a lint which refuses. None is said of a request from outside, which no merge
-    /// waits for.
+    /// The files of `pr` that the tool keeps from a lint which refuses.
     pub(crate) fn unread_by_tool(
         &self,
         pr: &PullRequestRef,
@@ -181,65 +183,33 @@ impl Company<'_> {
     }
 }
 
-/// The lint over a request by a person outside the company, which the daemon does not parse: its reviewer's command
-/// reads it from the reviewer's clone.
-pub(crate) trait LintsHere {
-    /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
-    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a
-    /// time limit, so a text that ends it stops nothing. What a compiler finds tells the build of the head, on `shelf`.
-    fn linted_here(&self, of: (&Repo, &Path), shelf: &Shelf, rules: &LintRules)
-    -> String;
+/// What the lints say at the end of `co pr diff`.
+pub(crate) trait ToPost {
+    /// Each place that a lint which asks or refuses by `rules` finds, and what did not read, for its reviewer to post; empty for
+    /// a change that no lint reads.
+    fn to_post(self, rules: &LintRules) -> String;
 }
 
-impl LintsHere for Whole {
-    fn linted_here(
-        &self,
-        of: (&Repo, &Path),
-        shelf: &Shelf,
-        rules: &LintRules,
-    ) -> String {
-        let touched: BTreeSet<&str> = self.paths().collect();
-        if !touched
-            .iter()
-            .any(|path| rules.read(path) || Lint::is_compiled(path))
-        {
-            return String::new();
-        }
-        let read = (|| {
-            let reader = FreeFunctionsArgs::reader()
-                .map_err(|e| format!("this binary's path: {e}"))?;
-            let (start, head) = self.sides();
-            let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
-            let (start, head) = (sha(start)?, sha(head)?);
-            let sides = self.paths().map(|path| (path, path));
-            let mut linted = Linter::read((rules, &reader), of.1, (&start, &head), sides)
-                .map_err(|e| e.to_string())?;
-            let asked = Asked {
-                clone: of.1,
-                base: start,
-                head,
-            };
-            Linter::by_compiler(
-                (shelf, rules, HeadBuild::Last),
-                &asked,
-                &touched,
-                &mut linted,
-            );
-            Ok::<Linted, String>(linted)
-        })();
-        match read.map(|linted| linted.held(rules).to_string()) {
-            Ok(says) if says.is_empty() => {
-                "the lints find nothing in what this request adds\n".to_owned()
-            }
-            Ok(says) => format!(
+impl ToPost for Linted {
+    fn to_post(self, rules: &LintRules) -> String {
+        let is_read = !self.looks.is_empty();
+        let by_hand = self.by_hand().map_or_else(String::new, |by_hand| {
+            format!("look at these by hand, which no lint tries:\n{by_hand}")
+        });
+        let says = match self.held(rules).to_string() {
+            says if !says.is_empty() => format!(
                 "what the lints find in what this request adds, to post with your review:\n{says}"
             ),
-            Err(why) => format!("the lints did not read this request: {why}\n"),
-        }
+            _ if is_read => {
+                "the lints find nothing in what this request adds\n".to_owned()
+            }
+            _ => String::new(),
+        };
+        says + &by_hand
     }
 }
 
-/// `co free-functions`: what the daemon and the reviewer's `co pr diff` start to have the files of a change parsed.
+/// `co free-functions`: what the daemon starts to have the files of a change parsed.
 #[derive(Debug, Args)]
 pub struct FreeFunctionsArgs {}
 
@@ -254,6 +224,15 @@ impl FreeFunctionsArgs {
             Self::NAME.to_owned(),
         ];
         Ok(Reader(Arc::new(Program(words))))
+    }
+
+    /// The same for the requests from outside, which it reads in a fence whose own folder is `folder`.
+    pub(crate) fn guests(folder: PathBuf) -> io::Result<Guests> {
+        let program = env::current_exe()?;
+        Ok(Guests::by(move || {
+            let words = vec![Self::NAME.to_owned()];
+            GuestTexts::reader(&folder, (&program, words), READ)
+        }))
     }
 
     /// Answers as a process that reads nothing but its standard input; 1 with `co: <why>` where that does not read.

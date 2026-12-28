@@ -3,6 +3,7 @@ use std::sync::Arc;
 use co_core::Refusal;
 use co_watch::{
     callersindex::Reviewed,
+    guests::READ,
     lints::Lints,
 };
 
@@ -41,6 +42,7 @@ impl Starting<'_> {
             merges: merges.clone(),
             judged: Arc::new(merge_looks.clone()),
             again: false,
+            outside: READ,
         })
     }
 }

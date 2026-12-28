@@ -29,12 +29,6 @@ use std::{
 };
 
 use clap::Parser;
-use co_callers::{
-    Index,
-    NoIndex,
-    Shelf,
-    Why,
-};
 use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
     Handed,
@@ -47,7 +41,6 @@ use co_core::{
     Build,
     ChangeName,
     Created,
-    Home,
     LintsPassed,
     NamesChange as _,
     PrLinked,
@@ -60,7 +53,6 @@ use co_core::{
     daemon::{
         Request,
         Route as _,
-        StoreId,
     },
 };
 use co_fixtures::{
@@ -1248,14 +1240,15 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
-/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
-/// or the App's has it; or leave out that the build is still to come, or why there is none.
+/// Breaks: end no request's diff with what the lints say, or that of the App's too; leave out what they did not read, what
+/// somebody looks at by hand, or that nobody tells; say that they looked at a change that they do not read; or try the guards of
+/// a stranger's contracts here.
 #[test]
-fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
-    let case = Case::new();
+fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
+    let case = Case::alone();
     let checkout = Checkout::on(BRANCH);
-    let base = checkout.commit("a.rs", "struct Row;\n");
-    let head = checkout.commit("a.rs", "struct Row;\nfn next(row: &Row) {}\n");
+    let base = checkout.commit("a.sol", "contract A {}\n");
+    let head = checkout.commit("a.sol", "contract A { uint a; }\n");
     let clone = checkout.path().display().to_string();
     let read = |author: Author<'_>| {
         case.gh_by(&head, &base, &author);
@@ -1271,69 +1264,77 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         login: "stranger",
         is_bot: false,
     };
-    let early = read(stranger);
-    assert!(early.contains("once nothing of ours waits"), "{early}");
-    let id = StoreId::of(case.folder.root()).expect("the store");
-    let state = Home::at(case.home.path()).state_dir(&id);
-    let shelf = Shelf::of(&state, &pull(NEW).repo);
-    let why = Why::Hindered("error: the code does not compile here".to_owned());
-    let commit = head.parse().expect("a commit");
-    shelf
-        .keep_none(&commit, None, NoIndex::Never(why))
-        .expect("kept");
-    let unbuilt = read(stranger);
-    let why = "to post with your review:\n- `a.rs`: the compiler's lints did not look: error: the code does not compile here";
-    assert!(unbuilt.contains(why), "{unbuilt}");
-    for (commit, finds) in [
-        (&base, ""),
+    let unheard = read(stranger);
+    assert!(
+        unheard.contains("the lints did not read this request: "),
+        "{unheard}"
+    );
+
+    let lint: LintName = "free-function".parse().expect("a lint's name");
+    let looked = Linted {
+        looks: [(lint.clone(), BTreeMap::new())].into(),
+        ..Linted::default()
+    };
+    let mut found = looked.clone();
+    found.finds.push(Found {
+        lint,
+        file: "a.sol".to_owned(),
+        find: Find {
+            line: 1,
+            key: "a".to_owned(),
+            says: "a stands apart".to_owned(),
+        },
+    });
+    found.by_hand.push("the guards: not checked".to_owned());
+    let unread = missed(Gap::Tool("the system starts no sandbox here".to_owned()));
+    let says = Arc::new(Mutex::new(Linted::default()));
+    let told = Arc::clone(&says);
+    let head_asked = head.clone();
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Box<RawValue>>| {
+        if asked.route != LintRoute::NAME {
+            return Answer::refused("no word");
+        }
+        let ask: LintAsk = serde_json::from_str(asked.ask.get()).expect("a change");
+        assert_eq!(ask.head.as_str(), head_asked);
+        assert_eq!(ask.pr.expect("the request").to_string(), NEW);
+        Answer::of(&*told.lock().expect("the answer"))
+    });
+    let to_post = "to post with your review:\n- ";
+    for (linted, ends) in [
+        (Linted::default(), None),
+        (looked, Some("the lints find nothing in what".to_owned())),
         (
-            &head,
-            r#"{"file":"a.rs","line":2,"lint":"free-function","key":"next","says":"fn next belongs on Row"}"#,
+            found,
+            Some(format!(
+                "{to_post}a.sol:1: a stands apart\nlook at these by hand, which no lint tries:\n- the guards: not checked\n"
+            )),
+        ),
+        (
+            unread,
+            Some(format!(
+                "{to_post}`a/c.rs`: the system starts no sandbox here"
+            )),
         ),
     ] {
-        let index = format!(
-            r#"{{"commit":"{commit}","items":[],
-                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        *says.lock().expect("the answer") = linted;
+        let outside = read(stranger);
+        assert_eq!(outside.contains("the lints"), ends.is_some(), "{outside}");
+        assert!(outside.contains(&ends.unwrap_or_default()), "{outside}");
+        assert!(
+            !outside.contains("the guards of the contracts"),
+            "{outside}"
         );
-        let index = Index::read(index.as_bytes()).expect("an index");
-        shelf.keep(&index, None).expect("kept");
     }
-    let outside = read(stranger);
-    let found = "- a.rs:2: fn next belongs on Row";
-    assert!(outside.contains(found), "{outside}");
     let ours = read(Author {
         login: APP_LOGIN,
         is_bot: true,
     });
-    assert!(ours.contains("+fn next(row: &Row) {}"), "{ours}");
+    assert!(ours.contains("+contract A { uint a; }"), "{ours}");
     assert!(!ours.contains("the lint"), "{ours}");
-}
-
-/// Break: lint a request from outside that adds no Rust, and its diff ends with a line on free functions that it can't
-/// have.
-#[test]
-fn a_diff_of_a_request_from_outside_without_rust_says_nothing_of_the_lint() {
-    let case = Case::new();
-    let checkout = Checkout::on(BRANCH);
-    let base = checkout.commit("a.py", "def row():\n    pass\n");
-    let head = checkout.commit("a.py", "def next_row():\n    pass\n");
-    case.gh_by(
-        &head,
-        &base,
-        &Author {
-            login: "stranger",
-            is_bot: false,
-        },
-    );
-    let clone = checkout.path().display().to_string();
-    let ran = case.co(
-        "developer",
-        &["pr", "diff", NEW, "--clone", &clone],
-        case.home.path(),
-    );
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert!(ran.out.contains("+def next_row():"), "{}", ran.out);
-    assert!(!ran.out.contains("the lint"), "{}", ran.out);
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
@@ -2796,7 +2797,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
-            by_hand: Vec::new(),
+            ..Linted::default()
         },
         missed(Gap::NotYet("its build has not come".to_owned())),
         missed(Gap::Tool("a crate can't be fetched".to_owned())),

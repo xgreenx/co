@@ -19,6 +19,7 @@ use std::{
 };
 
 use co_callers::{
+    FenceError,
     Index,
     MainBranch,
     NoIndex,
@@ -77,6 +78,7 @@ use co_watch::{
         Duty as _,
         Tell,
     },
+    guests::Guests,
     lints::{
         HeadLooks,
         LintAsk,
@@ -130,6 +132,18 @@ impl Answers for SlowOverTree {
     }
 }
 
+/// Reads nothing: whoever asks it has the wrong reader.
+struct Nobody;
+
+impl Answers for Nobody {
+    fn answer(&self, _: Vec<u8>) -> Result<Done, RunError> {
+        Err(RunError::Timeout {
+            program: "nobody".to_owned(),
+            deadline: Duration::ZERO,
+        })
+    }
+}
+
 /// A repository of the company whose requests nobody has read yet.
 const UNREAD: &str = "a/unread";
 
@@ -177,6 +191,10 @@ pub(crate) struct Case {
     judged: Arc<Judged>,
     build: Build,
     now: Timestamp,
+    /// Whether the system starts a fence.
+    fences: bool,
+    /// How long a pass begins with heads from outside.
+    outside: Duration,
 }
 
 /// The requests that were turned back into drafts, by their links.
@@ -241,6 +259,8 @@ impl Case {
             told: LintsTold::default(),
             build: Build::compiled(),
             now: Timestamp::UNIX_EPOCH,
+            fences: true,
+            outside: Duration::from_secs(60),
         };
         fs::create_dir_all(case.origin()).expect("the repository");
         case.origin().init(TRUNK);
@@ -342,7 +362,12 @@ impl Case {
     /// Keeps what the build of `head` finds.
     pub(crate) fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
-        self.shelf().keep(&index, Some(&self.base)).expect("kept");
+        let mut shelf = self.shelf();
+        let open = self.open.0.lock().expect("the requests").clone();
+        if let Some(stranger_s) = open.iter().flatten().find(|one| !one.ours) {
+            shelf = shelf.stranger_s(stranger_s.pr.number);
+        }
+        shelf.keep(&index, Some(&self.base)).expect("kept");
     }
 
     /// Keeps that the tool can't build `head`, nor the commit where its branch began, so the change is not why.
@@ -376,6 +401,23 @@ impl Case {
         }
     }
 
+    /// The fence, where the system starts one.
+    fn guests(&self) -> Arc<Guests> {
+        let fences = self.fences;
+        Arc::new(Guests::by(move || match fences {
+            true => Ok(Reader(Arc::new(Here))),
+            false => Err(FenceError::NoSandbox("inside another".to_owned())),
+        }))
+    }
+
+    /// Its request was opened by somebody outside the company, or from a fork.
+    fn from_outside(&self) {
+        let mut open = self.open.0.lock().expect("the requests");
+        for request in open.iter_mut().flatten() {
+            request.ours = false;
+        }
+    }
+
     fn linter(&self) -> Linter {
         Linter {
             copies: Arc::new(Copies::of(Mirrors {
@@ -388,6 +430,7 @@ impl Case {
                 forks: Arc::default(),
             })),
             reader: Reader(Arc::new(Here)),
+            guests: self.guests(),
             state: self.state(),
             build: self.build.clone(),
         }
@@ -481,6 +524,7 @@ impl Case {
             merges: self.merges.clone(),
             judged: Arc::clone(&self.judged) as Arc<dyn HearsLints>,
             again: false,
+            outside: self.outside,
         };
         let tells = duty.pass(&mut self.told, self.now).expect("a pass");
         (tells, duty.again)
@@ -574,8 +618,8 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     );
 }
 
-/// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while
-/// the requests are not known.
+/// Breaks: let a request wait for a build that no pass makes, as one that no task links; or end the wait of a stranger's, or
+/// while the requests are not known.
 #[test]
 fn a_head_that_nobody_builds_does_not_wait() {
     let case = Case::new();
@@ -589,7 +633,7 @@ fn a_head_that_nobody_builds_does_not_wait() {
     for (requests, waits) in [
         (Some(known), true),
         (None, true),
-        (Some(vec![stranger_s]), false),
+        (Some(vec![stranger_s]), true),
         (Some(Vec::new()), false),
     ] {
         *open() = requests.clone();
@@ -1121,18 +1165,6 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
         not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
         "it goes into another branch"
     );
-    case.base = base;
-    let mut open = case.open.0.lock().expect("the requests");
-    open.iter_mut()
-        .flatten()
-        .for_each(|request| request.ours = false);
-    drop(open);
-    case.pass(&mended);
-    assert_eq!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
-        None,
-        "nothing reads a stranger's"
-    );
 }
 
 /// A change to one file breaks another one, which it leaves alone. Breaks: blame the tool for it; or let it merge, since the
@@ -1262,25 +1294,184 @@ fn a_head_that_can_not_be_read_is_read_later() {
     assert_eq!(case.pass(&head).0.len(), 1);
 }
 
-/// Break: read each request under review whose branch is the repository's own, whoever opened it.
-#[test]
-fn a_stranger_s_request_from_the_repository_s_own_branch_is_passed_over() {
-    let mut case = Case::new();
-    let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
-    let mut open = case.open.0.lock().expect("the requests");
-    open.iter_mut()
-        .flatten()
-        .for_each(|request| request.ours = false);
-    drop(open);
-    assert_eq!(case.pass(&head), (Vec::new(), false));
-    assert_eq!(case.told, LintsTold::default(), "it was not read");
+/// The text of a function `name` that is large.
+fn large(name: &str) -> String {
+    format!("function {name}() {{\n{}}}\n", "  go();\n".repeat(201))
 }
 
-/// Break: read a stranger's request too.
+/// Breaks: parse the text of a request outside the fence that is a stranger's, that is not known yet, or that no list has; or
+/// parse ours in it.
 #[test]
-fn a_stranger_s_request_is_not_read() {
-    let of = |login: &str, bot| {
-        LintAsk::of(&PullRequest {
+fn only_a_request_known_to_be_ours_is_read_outside_the_fence() {
+    let case = Case::new();
+    let head = case.push("a.ts", &large("f"));
+    let open = || case.open.0.lock().expect("the requests");
+    let ours = open().clone();
+    case.from_outside();
+    let stranger_s = open().clone();
+    let bare = Linter {
+        reader: Reader(Arc::new(Nobody)),
+        ..case.asks()
+    };
+    for (requests, is_ours) in [
+        (ours, true),
+        (stranger_s, false),
+        (None, false),
+        (Some(Vec::new()), false),
+    ] {
+        *open() = requests.clone();
+        let linted = case.said_by(&bare, &head);
+        assert_eq!(linted.finds.is_empty(), is_ours, "{requests:?}: {linted:?}");
+        assert_eq!(linted.outside, !is_ours, "{requests:?}");
+    }
+}
+
+/// Breaks: parse a stranger's text without a fence; keep still about it; let its merge through unread; or keep it once a team
+/// lead let the file pass.
+#[test]
+fn without_a_fence_a_stranger_s_text_is_unread_and_keeps_its_merge() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let refuse = "[lint.growing-function]\nmode = \"refuse\"\n";
+    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+    let head = case.push("a.ts", &large("f"));
+    case.from_outside();
+    case.fences = false;
+    assert_eq!(case.pass(&head).0, Vec::new(), "its author hears nothing");
+    let pr = URL.parse().expect("a pull request");
+    let Some(Gap::Tool(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    else {
+        panic!("nobody read it")
+    };
+    assert!(
+        why.contains("`a.ts`: ") && why.contains("in a sandbox alone"),
+        "{why}"
+    );
+    assert_eq!(case.looks.stops(&pr, &head, &case.unread()), None);
+}
+
+/// Breaks: let a stranger's request merge before the lints looked, or with a find of one that refuses; or make it a draft, or
+/// write to anybody of it, as is done of ours.
+#[test]
+fn a_find_keeps_the_merge_of_a_stranger_s_request_and_nobody_is_told() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.from_outside();
+    let pr = URL.parse().expect("a pull request");
+    case.pass(&head);
+    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "no build: {stop:?}");
+    case.built(&head, &[NEXT]);
+    for _ in 0..3 {
+        assert_eq!(case.pass(&head).0, Vec::new());
+    }
+    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    else {
+        panic!("it has a place that a lint refuses")
+    };
+    assert!(why.contains("fn next belongs on Row"), "{why}");
+    assert_eq!(case.turned(), Vec::<String>::new());
+    assert_eq!(case.told, LintsTold::default());
+
+    let mended = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
+    case.from_outside();
+    case.built(&mended, &[]);
+    case.pass(&mended);
+    let stop = case.looks.stops(&pr, &mended, &UnreadFiles::default());
+    assert_eq!(stop, None);
+}
+
+/// Breaks: begin with a head from outside once their time of the pass is over, which ours would wait for; or stop with ours
+/// then too.
+#[test]
+fn heads_from_outside_have_their_own_time_of_a_pass() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[]);
+    case.outside = Duration::ZERO;
+    let pr = URL.parse().expect("a pull request");
+    let stops = |case: &Case| case.looks.stops(&pr, &head, &UnreadFiles::default());
+    case.pass(&head);
+    assert_eq!(stops(&case), None, "ours is read");
+    case.looks = HeadLooks::default();
+    case.from_outside();
+    case.pass(&head);
+    assert!(
+        matches!(stops(&case), Some(Gap::NotYet(_))),
+        "its turn waits"
+    );
+    case.outside = Duration::from_secs(60);
+    case.pass(&head);
+    assert_eq!(stops(&case), None);
+}
+
+/// Break: hand on what a stranger wrote as it stands, so that a line of theirs stands in our answer as one of ours: the name of
+/// a file, of a function, or why a file was not read.
+#[test]
+fn what_a_stranger_wrote_comes_out_cut() {
+    let case = Case::new();
+    case.write("onchain/lo\\ng.sol", &" ".repeat(1024 * 1024 + 1));
+    case.write("onchain/ne\nw.sol", "contract New {}\n");
+    let head = case.push("a\\b.ts", &large(&"f".repeat(10_000)));
+    case.from_outside();
+    let linted = case.said_by(&case.asks(), &head);
+    let files: BTreeSet<&str> = linted
+        .looks
+        .values()
+        .flat_map(|gaps| gaps.keys())
+        .chain(linted.finds.iter().map(|found| &found.file))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        files,
+        ["ab.ts", "onchain/long.sol", "onchain/new.sol"].into()
+    );
+    let whys = linted.looks.values().flat_map(|gaps| gaps.values());
+    let mut said: Vec<&str> = whys.map(Gap::why).collect();
+    for found in &linted.finds {
+        said.extend([&*found.find.key, &*found.find.says]);
+    }
+    assert!(said.iter().any(|one| one.len() == 1000), "{said:?}");
+    for one in said {
+        assert!(one.len() <= 1000 && !one.contains(['\n', '\\']), "{one}");
+    }
+}
+
+/// Break: pass over a file that git can't be asked for, so that code in it stands unread and nobody hears of it.
+#[test]
+fn a_file_whose_path_has_a_line_break_is_told_as_unread() {
+    let case = Case::new();
+    let head = case.push("a\nb.ts", &large("f"));
+    let linted = case.said_by(&case.asks(), &head);
+    let unread = linted.unread().expect("a line");
+    assert!(
+        unread.contains("its path has a line break in it"),
+        "{unread}"
+    );
+}
+
+/// Breaks: say nothing of the guards that nobody tries for a stranger's contracts; or count that as a file unread, which keeps
+/// its merge and has it read again and again.
+#[test]
+fn the_guards_of_a_stranger_s_contracts_are_left_to_who_reads_them() {
+    let case = Case::new();
+    let head = case.push_built("onchain/here.sol", "contract Here {}\n");
+    assert_eq!(case.said_by(&case.asks(), &head).by_hand(), None);
+    case.from_outside();
+    let linted = case.said_by(&case.asks(), &head);
+    let by_hand = linted.by_hand().expect("a line");
+    assert!(
+        by_hand.contains("the guards of the contracts: not checked"),
+        "{by_hand}"
+    );
+    assert!(!linted.has_gaps(), "{linted:?}");
+}
+
+/// Break: ask nothing of a request by somebody outside the company, so that no lint stands in the way of it.
+#[test]
+fn the_lints_are_asked_of_whoever_s_request() {
+    for (login, bot) in [("stranger", false), ("the-app", true)] {
+        let ask = LintAsk::of(&PullRequest {
             reference: URL.parse().expect("a pull request"),
             head_sha: commit_id("a"),
             base: TRUNK.to_owned(),
@@ -1291,11 +1482,8 @@ fn a_stranger_s_request_is_not_read() {
             head_branch: "topic".to_owned(),
             base_sha: Some(commit_id("b")),
             draft: true,
-        })
-    };
-    assert_eq!(of("stranger", false), None);
-    assert_eq!(
-        of("the-app", true).expect("it is read").head,
-        commit_id("a")
-    );
+        });
+        let ask = ask.expect("its base is known");
+        assert_eq!((ask.head, ask.base), (commit_id("a"), commit_id("b")));
+    }
 }

@@ -25,9 +25,20 @@ struct Kept(TempDir);
 impl Kept {
     /// What a reader with `time` says of files that now have these texts.
     fn read(&self, time: Duration, files: &[(String, &str)]) -> Outcome<Linted> {
-        let program = Path::new(env!("CARGO_BIN_EXE_co"));
-        let words = vec!["free-functions".to_owned()];
-        let reader = GuestTexts::reader(self.0.path(), (program, words), time)?;
+        let words = ["free-functions"];
+        self.read_by((env!("CARGO_BIN_EXE_co"), &words), time, files)
+    }
+
+    /// The same by another `program` with its words.
+    fn read_by(
+        &self,
+        (program, words): (&str, &[&str]),
+        time: Duration,
+        files: &[(String, &str)],
+    ) -> Outcome<Linted> {
+        let words = words.iter().map(|&word| word.to_owned()).collect();
+        let program = (Path::new(program), words);
+        let reader = GuestTexts::reader(self.0.path(), program, time)?;
         let files: Vec<Edited<'_>> = files
             .iter()
             .map(|(path, after)| Edited {
@@ -41,7 +52,7 @@ impl Kept {
     }
 }
 
-/// A text that nests deep enough to end whoever parses it.
+/// A text that nests deep, which takes a while.
 fn deep() -> String {
     let depth = 200_000;
     format!("const a = {}1{};", "(".repeat(depth), ")".repeat(depth))
@@ -64,17 +75,33 @@ fn this_program_reads_in_the_fence() -> Outcome {
     let told = kept.read(READ, &files)?;
     let found: Vec<&str> = told.finds.iter().map(|one| one.file.as_str()).collect();
     assert_eq!(found, ["next.ts"], "{told}");
-    let unread = told.unread().unwrap_or_default();
-    assert!(
-        unread.contains("- `deep.ts`: it nests too deep"),
-        "{unread}"
-    );
+    assert_eq!(told.unread(), None, "{told}");
     Ok(())
 }
 
-/// Breaks: give each file that ends the reader a time of its own; or keep the next request from its turn.
+/// Breaks: fail with a reader that ends by a signal at each file, which has the request read again and again; or keep the next
+/// one from its turn.
 #[test]
-fn files_that_each_end_the_reader_end_with_its_time() -> Outcome {
+fn files_that_each_end_the_reader_are_unread_and_the_next_request_is_served() -> Outcome {
+    let kept = Kept(tempfile::tempdir()?);
+    let files: Vec<_> = (0..50).map(|n| (format!("{n}.ts"), "f();\n")).collect();
+    let ends = ("/bin/bash", &["-c", "kill -ABRT $$"][..]);
+    let told = kept.read_by(ends, READ, &files)?;
+    let unread = told.unread().unwrap_or_default();
+    assert!(
+        unread.contains(" and 45 more: it nests too deep"),
+        "{unread}"
+    );
+
+    let large = large();
+    let next = kept.read(READ, &[("next.ts".to_owned(), &*large)])?;
+    assert_eq!(next.finds.len(), 1, "{next}");
+    Ok(())
+}
+
+/// Break: give each file a time of its own.
+#[test]
+fn files_that_take_long_share_the_time_of_their_request() -> Outcome {
     let kept = Kept(tempfile::tempdir()?);
     let (deep, large) = (deep(), large());
     let last = ("last.ts".to_owned(), &*large);

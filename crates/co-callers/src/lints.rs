@@ -41,9 +41,6 @@ use std::collections::{
     HashSet,
 };
 
-/// The most letters of what a lint says of a place, which others may have written.
-const MOST: usize = 1000;
-
 /// What the lints find in a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Lints {
@@ -79,8 +76,8 @@ impl Index {
         finds.sort_unstable();
         for find in &mut finds {
             find.file.cut();
-            find.key.cut_to(MOST);
-            find.says.cut_to(MOST);
+            find.key.cut_says();
+            find.says.cut_says();
         }
         Some(finds)
     }
