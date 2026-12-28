@@ -53,7 +53,10 @@ use co_usage::{
     Verdicts,
     document::TaskSpend,
     lines::Reader,
-    log::Log as Read,
+    log::{
+        Log as Read,
+        LogReader,
+    },
     prices::FILE,
     refs::Words,
 };
@@ -850,9 +853,11 @@ impl Reading for Read {
         let grown = self.cursor.grow(
             path,
             size,
-            piece,
-            &Prices::default(),
-            &mut Reader::default(),
+            LogReader {
+                reader: &mut Reader::default(),
+                piece,
+                prices: &Prices::default(),
+            },
         );
         self.cursor = grown.cursor;
         self.add(&grown.entries, &mut Words::default());

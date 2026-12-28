@@ -10,6 +10,7 @@ use co_usage::{
         Cursor,
         Entry,
         Kind,
+        LogReader,
         PIECE,
     },
 };
@@ -34,9 +35,11 @@ impl Reads {
         let grown = Cursor::of(kind).grow(
             &path,
             u64::MAX,
-            PIECE,
-            &Prices::default(),
-            &mut Reader::default(),
+            LogReader {
+                reader: &mut Reader::default(),
+                piece: PIECE,
+                prices: &Prices::default(),
+            },
         );
         let reads = Reads {
             cursor: grown.cursor,

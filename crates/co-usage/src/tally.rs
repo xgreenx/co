@@ -67,6 +67,7 @@ use crate::{
         Grown,
         Kind,
         Log,
+        LogReader,
         PIECE,
     },
     mail::Mail,
@@ -494,7 +495,15 @@ impl Tally {
     fn grow(&self, path: &Path, cursor: &Cursor, prices: &Prices) -> Grown {
         let size = fs::symlink_metadata(path).map_or(0, |meta| meta.len());
         self.count(1);
-        cursor.grow(path, size, self.piece, prices, &mut self.reader())
+        cursor.grow(
+            path,
+            size,
+            LogReader {
+                reader: &mut self.reader(),
+                piece: self.piece,
+                prices,
+            },
+        )
     }
 
     /// Reads `path` to its end, a piece at a time, keeping each piece's read.

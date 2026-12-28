@@ -101,6 +101,17 @@ pub struct Grown {
 /// The bytes of a log read in one piece: more than its longest line.
 pub const PIECE: u64 = 64 * 1024 * 1024;
 
+/// What a log is read with.
+#[derive(Debug)]
+pub struct LogReader<'r> {
+    /// What holds the bytes of a piece.
+    pub reader: &'r mut Reader,
+    /// The bytes that one read takes, such as [`PIECE`].
+    pub piece: u64,
+    /// What the tokens cost.
+    pub prices: &'r Prices,
+}
+
 impl Cursor {
     /// A new log's cursor for a log of `kind`.
     pub fn of(kind: Kind) -> Cursor {
@@ -144,17 +155,15 @@ impl Cursor {
         }
     }
 
-    /// Reads the piece of `path` past it with `reader`, up to `piece` bytes and the line that piece ends inside (a Kimi
-    /// Code log skips a line longer than a piece), of a log `size` bytes long. A subagent's meta is read again once its
-    /// transcript is read to its end. `prices` say what its tokens cost.
-    pub fn grow(
-        &self,
-        path: &Path,
-        size: u64,
-        piece: u64,
-        prices: &Prices,
-        reader: &mut Reader,
-    ) -> Grown {
+    /// Reads the piece of `path` past it with `by`, up to the line that the piece ends inside (a Kimi Code log skips a line
+    /// longer than a piece), of a log `size` bytes long. A subagent's meta is read again once its transcript is read to
+    /// its end.
+    pub fn grow(&self, path: &Path, size: u64, by: LogReader<'_>) -> Grown {
+        let LogReader {
+            reader,
+            piece,
+            prices,
+        } = by;
         let whole = self.kind() != Kind::Wire;
         let read = reader.read(path, self.offset(), piece, whole);
         let done = read.end >= size || read.end == self.offset();
