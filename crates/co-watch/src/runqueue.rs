@@ -29,6 +29,7 @@ use co_run::{
     HostedEnd,
     NamedTests,
     Runs,
+    RunsError,
     Whole,
 };
 
@@ -65,57 +66,34 @@ struct Logs<'a> {
     kept: Option<&'a Runs>,
 }
 
-/// A job's log.
-struct Log {
-    job: u64,
-    text: String,
-    /// Whether it was kept before.
-    kept: bool,
-}
-
-impl Log {
-    /// How the tests that `named` picks ended by all of `logs`; none where one stands in none of them.
-    fn results(logs: &[Log], named: &NamedTests) -> Option<Results> {
-        let texts: Vec<&str> = logs.iter().map(|log| log.text.as_str()).collect();
-        JobLog(&texts.join("\n")).results(named)
-    }
-}
-
 impl Logs<'_> {
-    /// Those of `jobs` of `repo`, each asked beside the others. What is kept and does not read is asked again.
-    fn of(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<Vec<Log>, GitHubError> {
-        let read = |github: &dyn GitHub, job: &&JobAttempt| {
-            let job = job.id;
-            let kept = self.kept.and_then(|runs| {
-                runs.job_log(job)
-                    .inspect_err(|error| tracing::warn!(%error, "co_watch::runqueue: a kept log did not read"))
-                    .ok()?
-            });
-            if let Some(text) = kept {
-                return Ok(Log {
-                    job,
-                    text,
-                    kept: true,
-                });
-            }
-            let text = github.job_log(repo, job)?;
-            Ok(Log {
-                job,
-                text,
-                kept: false,
-            })
-        };
-        self.github.each_at_once(jobs, read).into_iter().collect()
+    /// The log of `job` of `repo`: the kept one, else GitHub's, which is kept once it is whole. A folder that fails costs an
+    /// ask, no answer.
+    fn read(
+        &self,
+        github: &dyn GitHub,
+        repo: &Repo,
+        job: u64,
+    ) -> Result<String, GitHubError> {
+        let warned = |error: &RunsError| tracing::warn!(%error, job, "co_watch::runqueue: a job's log is not kept");
+        let kept = self.kept.map(|runs| runs.job_log(job).inspect_err(warned));
+        if let Some(Ok(Some(log))) = kept {
+            return Ok(log);
+        }
+        let log = github.job_log(repo, job)?;
+        // GitHub may tell less of a job that ended this moment.
+        if let Some(runs) = self.kept.filter(|_| JobLog(&log).is_whole()) {
+            runs.keep_job_log(job, &log).inspect_err(warned).ok();
+        }
+        Ok(log)
     }
 
-    /// Keeps those of `logs` that are not; one that is not written is asked for again.
-    fn keep(&self, logs: &[Log]) {
-        for log in logs.iter().filter(|log| !log.kept) {
-            let kept = self.kept.map(|runs| runs.keep_job_log(log.job, &log.text));
-            if let Some(Err(error)) = kept {
-                tracing::warn!(%error, "co_watch::runqueue: a log was not kept");
-            }
-        }
+    /// Those of `jobs` in one text, each read beside the others.
+    fn all(&self, repo: &Repo, jobs: &[&JobAttempt]) -> Result<String, GitHubError> {
+        let read =
+            |github: &dyn GitHub, job: &&JobAttempt| self.read(github, repo, job.id);
+        let logs = self.github.each_at_once(jobs, read).into_iter();
+        Ok(logs.collect::<Result<Vec<_>, _>>()?.join("\n"))
     }
 }
 
@@ -270,18 +248,10 @@ impl Said {
             return Ok(Said::Silent(run));
         }
         // A test that `named` picks may stand in the log of any of them.
-        let mut read = logs.of(&run.repo, tests)?;
-        let mut results = Log::results(&read, named);
-        if results.is_none() && read.iter().any(|log| log.kept) {
-            // GitHub may have told less of a job that had ended that moment.
-            let github = logs.github;
-            read = Logs { github, kept: None }.of(&run.repo, tests)?;
-            results = Log::results(&read, named);
-        }
-        let Some(results) = results else {
+        let log = logs.all(&run.repo, tests)?;
+        let Some(results) = JobLog(&log).results(named) else {
             return Ok(Said::Silent(run));
         };
-        logs.keep(&read);
         // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
         if !failed.is_empty() && results.failed.is_empty() && named.whole_crates() {
             return Ok(Said::Red { run, jobs: failed });

@@ -607,6 +607,54 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a script that finds the folders above for a reader of its whole package, though it says what it is built
+/// again for; or leave out what it reads in a folder above, or names in what it says.
+#[test]
+fn a_build_script_reads_what_it_says_that_it_is_built_again_for() -> Outcome {
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"in/kit\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "in/kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "in/kit/build.rs",
+            "fn main() {
+    println!(\"cargo::rerun-if-changed=build.rs\");
+    println!(\"cargo::rerun-if-changed=forms/one.txt\");
+    let home = std::env::var_os(\"CARGO_MANIFEST_DIR\").unwrap_or_default();
+    let top = std::path::Path::new(&home).ancestors().nth(2);
+    let sample = top.map(|top| top.join(\"sample\")).unwrap_or_default();
+    println!(\"cargo::rerun-if-changed={}\", sample.display());
+}
+",
+        ),
+        (
+            "in/kit/src/lib.rs",
+            "#[test]\nfn a_note_is_read() {\n    assert!(!include_str!(\"../note.txt\").is_empty());\n}\n\n#[test]\nfn it_stands() {}\n",
+        ),
+        ("in/kit/note.txt", "a note\n"),
+        ("in/kit/other.txt", "other\n"),
+        ("in/kit/forms/one.txt", "a form\n"),
+        ("sample/two.txt", "a sample\n"),
+    ])?;
+    let of_the_note = base.picked(&Change("in/kit/note.txt", "a ", "the "))?;
+    assert_eq!(of_the_note, ["a_note_is_read"]);
+    let of_none = base.picked(&Change("in/kit/other.txt", "other", "else"))?;
+    assert!(of_none.is_empty(), "{of_none:?}");
+    for file in ["in/kit/forms/one.txt", "sample/two.txt"] {
+        let found = base.affected(&Change(file, "a ", "the "))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, whole } if tests.len() == 2 && whole.len() == 1),
+            "{file}: {found:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Break: look for the callers of a macro that the compiler starts: who calls it does not name it in what is compiled.
 #[test]
 fn a_macro_of_the_compiler_s_picks_every_test() -> Outcome {
