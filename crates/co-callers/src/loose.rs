@@ -13,7 +13,8 @@ use std::{
 /// A file's text.
 #[derive(Debug, Default)]
 pub(crate) struct Page<'t> {
-    /// The lines of each piece by its number, without comments: those of a piece inside it are that one's.
+    /// The lines of each piece by its number, as they stand: those of a piece inside it are that one's. A comment counts, as
+    /// a line of a text may look like one, and a macro reads those before an item; not the one before a function.
     pub(crate) own: BTreeMap<u32, Vec<&'t str>>,
     /// What belongs to none.
     pub(crate) loose: BTreeSet<Loose>,
@@ -41,6 +42,9 @@ pub(crate) struct Import {
     pub(crate) public: bool,
 }
 
+/// The lines that close a block or the call of a macro.
+const CLOSES: [&str; 6] = ["}", "};", ")", ");", "]", "];"];
+
 /// The first line of the innermost pieces that a line belongs to and their last one, with their numbers.
 type Innermost = (Option<(u32, Reverse<u32>)>, Vec<u32>);
 
@@ -49,6 +53,8 @@ struct Lines<'t> {
     lines: Vec<&'t str>,
     /// The pieces that each line belongs to, the innermost ones.
     owners: Vec<Vec<u32>>,
+    /// The functions among them.
+    functions: BTreeSet<u32>,
 }
 
 impl<'t> Page<'t> {
@@ -71,7 +77,14 @@ impl<'t> Page<'t> {
             }
         }
         let owners = innermost.into_iter().map(|(_, owners)| owners).collect();
-        Lines { lines, owners }.read()
+        let functions = pieces.iter().filter(|(_, piece)| piece.is_function());
+        let functions = functions.map(|(number, _)| *number).collect();
+        Lines {
+            lines,
+            owners,
+            functions,
+        }
+        .read()
     }
 }
 
@@ -101,8 +114,8 @@ impl<'t> Lines<'t> {
         let depth = |line: &str| line.len() - line.trim_start().len();
         let opened = self.lines.get(at).copied().map_or(0, depth);
         let below = self.lines.iter().enumerate().skip(at + 1);
-        let mut closes =
-            below.filter(|(_, line)| line.trim() == "}" && depth(line) == opened);
+        let mut closes = below
+            .filter(|(_, line)| CLOSES.contains(&line.trim()) && depth(line) == opened);
         closes.next().map_or(self.lines.len(), |(line, _)| line + 1)
     }
 
@@ -118,20 +131,33 @@ impl<'t> Lines<'t> {
         // The attributes that wait for what they stand before.
         let mut attributes: Vec<&str> = Vec::new();
         let mut at = 0;
+        // Behind the last call of a macro, whose lines are taken together.
+        let mut called = 0;
         while at < self.lines.len() {
             let line = self.line(at);
-            if line.is_empty() || line.starts_with("//") {
-                at += 1;
-                continue;
-            }
             let owners = self.owners(at);
             if !owners.is_empty() {
                 for owner in owners {
+                    let begun = page.own.contains_key(owner);
+                    if !begun && self.functions.contains(owner) && line.starts_with("//")
+                    {
+                        continue;
+                    }
                     let own = page.own.entry(*owner).or_default();
                     own.append(&mut attributes.clone());
-                    own.push(line);
+                    own.extend(self.lines.get(at));
                 }
                 attributes.clear();
+                at += 1;
+                continue;
+            }
+            // A macro may read what is written before its call's parts, and so may one before an item that it makes.
+            if line.starts_with("///") {
+                attributes.push(line);
+                at += 1;
+                continue;
+            }
+            if line.is_empty() || line.starts_with("//") {
                 at += 1;
                 continue;
             }
@@ -146,6 +172,12 @@ impl<'t> Lines<'t> {
                 .and_then(|word| word.split_once(") "));
             let word = word.map_or(line, |(_, word)| word);
             let bare = word.trim_start_matches("pub ");
+            if ["use ", "mod ", "impl ", "impl<", "unsafe impl "]
+                .iter()
+                .any(|head| bare.starts_with(head))
+            {
+                attributes.retain(|line| !line.starts_with("///"));
+            }
             let with = |statement: Vec<&str>, attributes: &mut Vec<&str>| {
                 let all: Vec<&str> = attributes.drain(..).chain(statement).collect();
                 all.join(" ")
@@ -194,9 +226,21 @@ impl<'t> Lines<'t> {
                 at = end;
             } else if attributes.is_empty() && bare.starts_with("mod ") {
                 at += 1;
+            } else if line.is_call() {
+                let end = self.block_end(at);
+                let own = (at..end).filter(|at| self.owners(*at).is_empty());
+                let own: Vec<&str> =
+                    own.filter_map(|at| self.lines.get(at).copied()).collect();
+                let own = with(vec![&own.join("\n")], &mut attributes);
+                page.loose.insert(Loose::Other(own));
+                // The pieces that it makes have lines of their own.
+                at += 1;
+                called = end;
             } else {
-                page.loose
-                    .insert(Loose::Other(with(vec![line], &mut attributes)));
+                if at >= called {
+                    page.loose
+                        .insert(Loose::Other(with(vec![line], &mut attributes)));
+                }
                 at += 1;
             }
         }
@@ -204,6 +248,23 @@ impl<'t> Lines<'t> {
             page.loose.insert(Loose::Other(attributes.join(" ")));
         }
         page
+    }
+}
+
+/// The first line of a statement.
+trait Calls {
+    /// Whether it calls a macro over several lines.
+    fn is_call(&self) -> bool;
+}
+
+impl Calls for str {
+    fn is_call(&self) -> bool {
+        let opens = self.ends_with(['{', '(', '[']);
+        opens
+            && self.split_once('!').is_some_and(|(name, _)| {
+                let mut letters = name.chars();
+                letters.all(|letter| letter.is_alphanumeric() || "_:".contains(letter))
+            })
     }
 }
 
