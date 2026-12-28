@@ -66,6 +66,19 @@ const LINES: &[Line] = &[
         }],
     },
     Line {
+        of: "app-approvals",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "who opened each request, all in one call",
+            },
+        ],
+        again: &[],
+    },
+    Line {
         of: "lead-last",
         first: &[
             LOG,
@@ -107,6 +120,11 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "left-rows",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "look-tells",
         first: &[LOG, STAMP],
         again: &[],
     },

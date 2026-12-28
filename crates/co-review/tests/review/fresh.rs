@@ -282,6 +282,8 @@ fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
     let seen = LookEnded {
         row: "A".to_owned(),
         found: Found::Works("the page shows both rows".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     };
     desk.write_as("dev-two", seen)?;
     assert_eq!(desk.awaiting()?, []);

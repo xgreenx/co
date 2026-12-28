@@ -21,6 +21,7 @@ use co_core::{
     Refusal,
     Sha,
 };
+use co_sys::Bytes;
 
 use super::fetch::Sum;
 use crate::cmd::daemon::compiler::Carried;
@@ -29,6 +30,8 @@ use crate::cmd::daemon::compiler::Carried;
 const GIT: Duration = Duration::from_secs(60);
 /// What the clippy that a program carries is built from.
 const CLIPPY: [&str; 2] = ["clippy", "crates/co-facts"];
+/// The most memory that a build takes: with ten processors it holds 7 GB, and more with more of them.
+const MEMORY: Bytes = Bytes(24 * Bytes::GB);
 
 /// What builds a version here.
 #[derive(Clone, Copy)]
@@ -37,6 +40,8 @@ pub struct Here<'h> {
     pub history: &'h Path,
     /// The version's folder. Both builds go on below it, each in a folder of its own, and write nowhere else.
     pub folder: &'h Path,
+    /// The compiler that the version names.
+    pub compiler: Compiler,
     /// The compiler's folder, by its path without links.
     pub toolchain: &'h Path,
     /// The clippy that the program that runs carries.
@@ -68,7 +73,7 @@ impl Here<'_> {
         Ok(Built {
             sum: Sum::of(&program),
             program,
-            compiler: Compiler::SERVES,
+            compiler: self.compiler,
         })
     }
 
@@ -100,15 +105,21 @@ impl Here<'_> {
             clone: self.history,
             commit,
             folder,
+            compiler: self.compiler,
             toolchain: self.toolchain,
-            bounds: Bounds::default(),
+            bounds: Bounds {
+                memory: MEMORY,
+                ..Bounds::default()
+            },
             runner: self.runner,
         }
     }
 
-    /// Whether the clippy that serves is built from what `commit` holds. A commit that git does not know differs.
+    /// Whether the clippy that serves is built from what `commit` holds, by the compiler that it links. A commit that git does not know differs.
     fn keeps_clippy(&self, commit: &Sha) -> Result<bool, MakeError> {
-        let Some(serves) = self.serves.filter(|_| !self.carried.packed.is_empty()) else {
+        let carries =
+            self.compiler == Compiler::SERVES && !self.carried.packed.is_empty();
+        let Some(serves) = self.serves.filter(|_| carries) else {
             return Ok(false);
         };
         let words = [

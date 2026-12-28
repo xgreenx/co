@@ -825,6 +825,33 @@ mod held {
         assert_eq!(JobLog(log).failures(), named);
     }
 
+    /// Breaks: name the first error alone; take the place of the next error for one that has none; name a test again that its
+    /// panic names; or say nothing of a log without a place.
+    #[test]
+    fn a_log_names_each_place_that_failed_once() {
+        let clippy = "error: unused `lamp`\n  --> src/lamp.rs:3:7\n   |\n\nerror[E0308]: mismatched\n types\n  --> \
+                      src/bulb.rs:9:1\nerror: unused `lamp`\n  --> src/lamp.rs:3:7\nerror: could not compile `lamps`\n\nerror: \
+                      build failed\n";
+        assert_eq!(
+            JobLog(clippy).places(),
+            [
+                "src/lamp.rs:3:7 error: unused `lamp`",
+                "src/bulb.rs:9:1 error[E0308]: mismatched"
+            ]
+        );
+        let tests = "test links::name ... FAILED\ntest links::wait ... FAILED\n\nthread 'links::name' (71) panicked at \
+                     tests/links.rs:4:5:\nassertion failed: lit\nnote: run with `RUST_BACKTRACE=1`\n";
+        assert_eq!(
+            JobLog(tests).places(),
+            [
+                "tests/links.rs:4:5 links::name: assertion failed: lit",
+                "links::wait"
+            ]
+        );
+        let other = "one\n\ntwo\n";
+        assert_eq!(JobLog(other).places(), ["one", "two"]);
+    }
+
     /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
     #[test]
     fn every_end_but_a_pass_or_a_leak_is_a_failure() {

@@ -40,6 +40,7 @@ use co_core::{
 };
 use co_github::{
     Act,
+    Approval,
     AskAgain,
     Carry,
     Copies,
@@ -120,6 +121,12 @@ use co_store::{
     task::Tasks as _,
 };
 use co_watch::{
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Looked as Approved,
+        Rounds,
+    },
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
@@ -301,6 +308,13 @@ impl Judges for LiveLooks {
         Ok(self
             .company(&set)
             .whose(&*self.github, &self.buttons(), &files, line)?)
+    }
+}
+
+impl Rounds for LiveLooks {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        let set = self.settings.now();
+        Ok(self.company(&set).approval(&*self.github, pr)?)
     }
 }
 
@@ -695,6 +709,35 @@ impl Daemon {
             news,
             judged: Judged::default(),
         })
+    }
+
+    /// What gives the App's approvals and takes them back; none where the company has no App.
+    pub fn app_approvals(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        news: ApprovalNews,
+    ) -> Result<Option<AppApprovals<Gh, CompanyDoers, LiveLooks>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let github = self.github();
+        let folder = self.home.state_dir(&self.id);
+        Ok(Some(AppApprovals {
+            staff: Arc::clone(staff),
+            settings: self.settings.clone(),
+            acting: CompanyDoers::installed(
+                &github,
+                &self.build,
+                &self.settings,
+                &self.home,
+                &folder,
+            )?,
+            rounds: self.looks(room, &github, Arc::clone(staff) as _),
+            github,
+            news,
+            looked: Approved::default(),
+        }))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

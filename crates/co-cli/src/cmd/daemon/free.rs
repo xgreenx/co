@@ -33,12 +33,17 @@ use co_watch::{
     standings::OpenRequests,
 };
 
-use super::pressing::LiveLooks;
+use super::{
+    moving::Moving,
+    pressing::LiveLooks,
+};
 
 /// The free rows of the member that asks.
 pub struct Free {
     /// The company over the daemon's mailroom.
     pub looks: LiveLooks,
+    /// What moves the members' rows on.
+    pub moving: Moving,
 }
 
 impl Answer<FreeRoute> for Free {
@@ -50,7 +55,8 @@ impl Answer<FreeRoute> for Free {
             claude: None,
         };
         let roster = company.store.roster()?;
-        let free = company.free_rows(company.standing(&roster)?)?;
+        let member = company.standing(&roster)?;
+        let free = company.free_rows(member, &self.moving.of(member)?)?;
         Ok(free.to_string())
     }
 }

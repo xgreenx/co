@@ -49,6 +49,7 @@ use std::{
     thread,
     time::{
         Duration,
+        Instant,
         SystemTime,
     },
 };
@@ -60,6 +61,7 @@ use co_core::{
     Refusal,
     System,
     SystemClock,
+    TaskId,
     company::Settings,
 };
 use co_fixtures::{
@@ -69,6 +71,7 @@ use co_fixtures::{
 };
 use co_run::{
     Adder,
+    Cleared,
     End,
     Entry,
     Files,
@@ -88,6 +91,7 @@ use co_run::{
     Runs,
     RunsError,
     Sends,
+    Silence,
     Standing,
     Starts,
     State,
@@ -360,6 +364,7 @@ impl Machine {
             part: None,
             in_turn: None,
             picked: None,
+            push: None,
             trial: false,
             adder: Adder::default(),
             github: None,
@@ -571,6 +576,26 @@ fn two_of_a_clone_never_overlap_and_hold_no_other_clone_s_back() {
     );
 }
 
+/// Break: count a push that goes on by the time of its commit, which a clock ahead of this one may have made.
+#[test]
+fn a_push_that_goes_on_has_its_commit_cleared_whenever_that_was_made() {
+    let machine = Machine::new();
+    let commit = "a".repeat(40).parse().expect("a commit");
+    let repo = "acme/tool".parse().expect("a repository");
+    let clone = machine.clone();
+    let what = What::by_itself((&repo, &clone, &commit), vec!["git".to_owned()]);
+    let place = machine.runs.add(what, SystemClock.now().into());
+    let (id, place) = place.map(|place| (place.id(), place)).expect("a place");
+    let (mut turn, _log) = place.taken(&machine.runs).expect("its turn");
+    turn.clears(Cleared::Passed).expect("written");
+    let later = At::from(SystemClock.now() + SignedDuration::from_hours(1));
+    let cleared = machine.runs.cleared(&repo, &commit, later);
+    let cleared = cleared
+        .expect("the runs")
+        .map(|(entry, how)| (entry.id, how));
+    assert_eq!(cleared, Some((id, Cleared::Passed)));
+}
+
 /// Breaks: begin before the turn; wait in another lane than the runs of this machine; let the next run begin beside the work; end it with nothing said.
 #[test]
 fn work_of_this_process_takes_a_turn_as_a_run_does() {
@@ -703,20 +728,29 @@ fn only_the_runs_asked_for_are_read() {
     assert_eq!([only(0), only(third + 1)], [vec![third], vec![]]);
 }
 
-/// Break: keep no run in `Runs::queued` that is over, and each look reads every run there was.
+/// Breaks: keep no run in `Runs::queued` that is over, and each look reads every run there was; leave out the row that a run
+/// is for; or tell of a run that names no task.
 #[test]
 fn a_look_for_a_member_s_runs_reads_one_that_is_over_once() {
     let machine = Machine::new();
     let ended = machine.add(machine.what(&["true"]));
     machine.ended(ended);
-    let going = machine.add(machine.talking("going"));
+    let task: TaskId = "T-0001".parse().expect("a task");
+    let going = machine.add(What {
+        task: Some(task.clone()),
+        row: Some("Menu".to_owned()),
+        ..machine.talking("going")
+    });
     machine.started("going");
+    // It waits behind that one, for no task.
+    machine.add(machine.what(&["true"]));
+    let menu = BTreeSet::from([(task, Some("Menu".to_owned()))]);
     let mut over = Over::default();
     let mut queued = |owner| machine.runs.queued(owner, &mut over).expect("the runs");
-    assert_eq!(queued("Ada"), BTreeSet::from([None]));
+    assert_eq!(queued("Ada"), menu);
     fs::write(machine.path(&format!("runs/{ended}.json")), "no run").expect("a file");
     let ((), warned) = Warnings::during(|| {
-        assert_eq!(queued("Ada"), BTreeSet::from([None]));
+        assert_eq!(queued("Ada"), menu);
         assert_eq!(queued("Bea"), BTreeSet::new());
         machine.go("going");
         machine.ended(going);
@@ -921,6 +955,8 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     let entry = Entry {
         place: None,
         slow_server: None,
+        cleared: None,
+        tells: None,
         shut: None,
         ..machine.runs.one(first).expect("the run").entry
     };
@@ -1486,6 +1522,12 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
         (Lane::Away, None, None)
     );
     assert!(seen.shut.is_some());
+    // Its silence counts from the first look at it, and a run that goes ends it.
+    let (mut silence, now) = (Silence::default(), Instant::now());
+    let minute = Duration::from_secs(60);
+    let one = |id: u64| machine.runs.one(id).expect("the run");
+    let lasts = [now, now + minute].map(|at| silence.lasts(&[one(waits)], at));
+    assert_eq!(lasts, [Duration::ZERO, minute]);
 
     // A word about nothing new asks nobody.
     machine.go("news");
@@ -1493,6 +1535,8 @@ fn a_run_for_another_machine_alone_waits_until_that_one_may_answer() {
     fs::remove_file(&closed).expect("it opens");
     let new = machine.add_with(only("new"), &[(AWAY, &script)]);
     machine.started("new");
+    let both = [one(waits), one(new)];
+    assert_eq!(silence.lasts(&both, now + minute), Duration::ZERO);
     machine.go("news");
     machine.go("new");
     machine.started("waits");

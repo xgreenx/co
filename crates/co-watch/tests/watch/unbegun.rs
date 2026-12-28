@@ -234,6 +234,7 @@ impl Asks {
             follows: None,
             offer: false,
             wake: None,
+            about: None,
         };
         room.add(vec![Record::Sent(ask)]).unwrap();
     }

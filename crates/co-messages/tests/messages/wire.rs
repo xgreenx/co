@@ -86,6 +86,7 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         kind: Kind::Offer,
         no_deadline: false,
         merge: None,
+        about: None,
     };
     let written = serde_json::to_string(&offer).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

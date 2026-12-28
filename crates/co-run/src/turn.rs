@@ -79,6 +79,7 @@ use crate::{
     },
     picked::PickedTests,
     programs::NAMED,
+    push::Cleared,
     quiet::Quiet,
     runs::{
         GRACE,
@@ -401,6 +402,18 @@ impl Turn {
             false => End::Failed(None),
         };
         self.end(end, clock)
+    }
+
+    /// Writes what lets the commit of this push go.
+    pub fn clears(&mut self, cleared: Cleared) -> Result<(), TurnError> {
+        self.entry.cleared = Some(cleared);
+        Ok(self.runs.write(&self.entry)?)
+    }
+
+    /// The same, whose owner reads `text` of its end.
+    pub fn telling(mut self, text: String) -> Turn {
+        self.entry.tells = Some(text);
+        self
     }
 
     fn end(mut self, end: End, clock: &impl Clock) -> Result<End, TurnError> {

@@ -120,6 +120,10 @@ use co_messages::{
     },
 };
 use co_review::{
+    at_rest::{
+        Moves,
+        MovesRoute,
+    },
     merge::{
         FilesRoute,
         MergeRequest,
@@ -300,6 +304,9 @@ impl Case {
             }
             if asked.route == RaisedRoute::NAME {
                 return Answer::of(&TaskQuestions::default());
+            }
+            if asked.route == MovesRoute::NAME {
+                return Answer::of(&Moves::default());
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));

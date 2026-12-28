@@ -396,7 +396,7 @@ impl<'s> Store<'s> {
                     Some(FOR_GOOD.iter().any(|sentence| said.contains(sentence)))
                 }
                 // It passed a bound of the fence, and would again.
-                Err(RunError::Failed { .. }) => Some(true),
+                Err(RunError::Failed { .. } | RunError::PastBound(_)) => Some(true),
                 Err(_) => Some(false),
             };
             match for_good {

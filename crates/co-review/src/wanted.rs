@@ -19,6 +19,7 @@ use co_store::{
 
 use crate::{
     allowance::InWork,
+    at_rest::Moves,
     before_code::PointsTaken,
 };
 
@@ -34,6 +35,8 @@ pub struct Wanted {
     pub said: TakeSaid,
     /// How it builds the points of the owner that they name.
     pub points: Vec<AnsweredPoint>,
+    /// What moves the member's rows on beside its own work, so that those keep it from none.
+    pub moves: Moves,
 }
 
 impl From<&str> for Wanted {

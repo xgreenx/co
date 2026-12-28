@@ -1757,6 +1757,38 @@ fn a_merge_waits_for_what_the_lints_say_of_its_last_commit() -> Outcome {
     Ok(())
 }
 
+/// Breaks, each in turn: tell of no refused merge that its lints alone kept it; tell so of one that merged, that lacks a
+/// review too, or that its author mends; or of one by a member who may merge nothing.
+#[test]
+fn a_refused_merge_tells_whether_the_lints_alone_kept_it() -> Outcome {
+    let approved = Desk::open()?.approved(URL)?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(Reading::from(LATER.parse::<At>()?)),
+        decision: None,
+        reverts: None,
+    };
+    let unread = |desk: &Desk, key: &str, gap: Option<Gap>| -> Outcome<bool> {
+        desk.lints.0.replace(gap);
+        let github = github();
+        let mut co = desk.co(key);
+        let mut attempts =
+            co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        Ok(attempts.next().ok_or("the attempt")?.unread)
+    };
+    let waits = || Some(Gap::NotYet("its build waits".to_owned()));
+    assert!(unread(&approved, "team-lead", waits())?);
+    assert!(!unread(&approved, "peer", waits())?);
+    let mends = Some(Gap::Author("`a.rs` does not compile".to_owned()));
+    assert!(!unread(&approved, "team-lead", mends)?);
+    assert!(!unread(&approved, "team-lead", None)?);
+    assert!(!unread(&Desk::open()?, "team-lead", waits())?);
+    Ok(())
+}
+
 /// Breaks: let another member than the team lead pass a file, or one that no fault of the tool keeps; take a pass without a
 /// reason; or ask nothing of the store at the merge.
 #[test]

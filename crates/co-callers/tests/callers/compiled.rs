@@ -18,6 +18,7 @@ use std::{
         Output,
     },
     sync::LazyLock,
+    time::Duration,
 };
 
 use co_callers::{
@@ -29,6 +30,7 @@ use co_callers::{
     Compiler,
     Index,
     NoPart,
+    NoWorkspace,
     Opened,
     Reaches,
     Readers,
@@ -1603,6 +1605,36 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     Ok(())
 }
 
+/// Breaks: try a build again that took more than the fence lets it, or give up one that ran out of time.
+#[test]
+fn a_build_past_a_bound_of_the_fence_lies_in_the_commit_and_one_past_its_time_does_not() {
+    let past = || RunError::PastBound("it took more memory".to_owned());
+    let slow = || RunError::Timeout {
+        program: "cargo".to_owned(),
+        deadline: Duration::from_secs(1),
+    };
+    let cases: [(&dyn Fn() -> RunError, bool); 2] = [(&past, true), (&slow, false)];
+    for (ended, lies) in cases {
+        let nothing = CompileError::from(NoWorkspace::Run(ended()));
+        for refused in [CompileError::from(ended()), nothing] {
+            assert_eq!(refused.lies_in_commit(), lies, "{refused:?}");
+        }
+        let part = NoPart::from(ended());
+        assert_eq!(matches!(part, NoPart::InCommit(_)), lies, "{part:?}");
+    }
+}
+
+/// Breaks: move co to another compiler without the folder of its clippy, or without the one that reads the projects.
+#[test]
+fn co_names_the_compiler_that_serves_and_holds_its_clippy() -> Outcome {
+    let co = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let named = Compiler::named_in(&fs::read_to_string(co.join("rust-toolchain.toml"))?)?;
+    assert_eq!(named, Compiler::SERVES);
+    let clippy = co.join("clippy").join(named.version()).join("Cargo.toml");
+    assert!(clippy.is_file(), "{}", clippy.display());
+    Ok(())
+}
+
 /// Break: say that nobody calls it.
 #[test]
 fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
@@ -1751,7 +1783,7 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     let program = Program::new()?;
     program.indexed()?;
     // A new clone has other times, which count for nothing.
-    let fresh = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let fresh = std::time::SystemTime::now() + Duration::from_secs(5);
     for (file, _) in FILES {
         let path = program.clone.path().join(file);
         fs::File::options()
