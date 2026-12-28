@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-/// Two entries carry the same steps, with other names for what they take.
+/// Two entries carry the same steps, with other names for what they take, and one of `Chest` does too.
 contract Vault {
     mapping(address => uint256) public held;
     uint256 public total;
@@ -30,6 +30,28 @@ contract Vault {
         total -= value;
         moves += 1;
         emit Moved(msg.sender, value, total);
+    }
+}
+
+/// A third entry of the same steps, in another contract.
+contract Chest {
+    mapping(address => uint256) public held;
+    uint256 public total;
+    uint256 public moves;
+
+    event Moved(address indexed who, uint256 amount, uint256 total);
+
+    error Nothing();
+    error TooMuch(uint256 held);
+
+    function spend(uint256 sum) external {
+        if (sum == 0) revert Nothing();
+        uint256 left = held[msg.sender];
+        if (left < sum) revert TooMuch(left);
+        held[msg.sender] = left - sum;
+        total -= sum;
+        moves += 1;
+        emit Moved(msg.sender, sum, total);
     }
 }
 

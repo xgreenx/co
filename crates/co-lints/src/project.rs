@@ -17,6 +17,7 @@ use crate::{
         Script,
         Stands as _,
     },
+    tree::Tree,
 };
 
 /// A value that the text itself holds, under a name of the file.
@@ -136,10 +137,12 @@ pub struct Project {
 }
 
 impl Project {
-    /// The project that `files` make, each a path and its text. What is no script is passed over, and so is a file that
-    /// does not read.
+    /// The project that `files` make, each a path and its text. What is no script is passed over, and so are a test, whose
+    /// values are its own samples, and a file that does not read.
     pub fn of<'t>(files: impl IntoIterator<Item = (&'t str, &'t str)>) -> Project {
-        let read = files.into_iter().filter(|(path, _)| Script::is_at(path));
+        let read = files
+            .into_iter()
+            .filter(|(path, _)| Script::is_at(path) && !Tree::is_test(path));
         let modules = read.filter_map(|(path, text)| {
             let script = Script::of(path, text).ok()?;
             Some((path.to_owned(), Arc::new(script.module())))

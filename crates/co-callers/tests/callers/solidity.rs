@@ -8,6 +8,7 @@ use crate::{
 };
 use co_callers::{
     Asked,
+    Find,
     Index,
     Shelf,
     Whose,
@@ -24,7 +25,19 @@ fn brought(file: (&str, &str)) -> Vec<String> {
 }
 
 /// The same where the files `there` stand already.
-fn brought_beside(there: &[(&str, &str)], (path, text): (&str, &str)) -> Vec<String> {
+fn brought_beside(there: &[(&str, &str)], file: (&str, &str)) -> Vec<String> {
+    let lines: Vec<&str> = file.1.lines().collect();
+    finds(there, file)
+        .iter()
+        .map(|find| {
+            let line = lines[find.line as usize - 1].trim();
+            format!("{} {} | {line}", find.lint, find.key)
+        })
+        .collect()
+}
+
+/// What a change finds that adds the file `path` with `text` where the files `there` stand already, by line.
+fn finds(there: &[(&str, &str)], (path, text): (&str, &str)) -> Vec<Find> {
     let clone = Clone::printing(TREES);
     let there = [&[("src/Bare.sol", "")], there].concat();
     let read = |files: &[(&str, &str)]| {
@@ -36,14 +49,7 @@ fn brought_beside(there: &[(&str, &str)], (path, text): (&str, &str)) -> Vec<Str
     let finds = after.brings(&before, &BTreeSet::from([touched.as_str()]));
     let mut finds = finds.expect("the lints looked");
     finds.sort_by_key(|find| find.line);
-    let lines: Vec<&str> = text.lines().collect();
     finds
-        .iter()
-        .map(|find| {
-            let line = lines[find.line as usize - 1].trim();
-            format!("{} {} | {line}", find.lint, find.key)
-        })
-        .collect()
 }
 
 /// Breaks: name branches that stand once, twice in one function alone, or two in a row, one that asks about two values
@@ -70,16 +76,26 @@ fn branches_that_two_functions_repeat_are_named_in_both() {
     );
 }
 
-/// Breaks: name the ways of a token, which move the amount the other way round; or one copy without the other.
+/// Breaks: name the ways of a token, which move the amount the other way round; one copy without the others; or one place
+/// of several alone.
 #[test]
-fn a_body_that_stands_twice_is_named_at_both_places() {
-    let finds = brought(("src/Copies.sol", include_str!("solidity/src/Copies.sol")));
+fn a_body_that_stands_again_is_named_at_each_place() {
+    let copies = ("src/Copies.sol", include_str!("solidity/src/Copies.sol"));
     assert_eq!(
-        finds,
+        brought(copies),
         [
             "copied-block Vault::take | function take(uint256 amount) external {",
             "copied-block Vault::burn | function burn(uint256 value) external {",
+            "copied-block Chest::spend | function spend(uint256 sum) external {",
         ]
+    );
+    let finds = finds(&[], copies);
+    assert_eq!(
+        finds.first().map(|find| find.says.as_str()),
+        Some(
+            "`Vault::take` does what `Vault::burn` does at chain/src/Copies.sol:25 and `Chest::spend` does at \
+             chain/src/Copies.sol:47"
+        )
     );
 }
 

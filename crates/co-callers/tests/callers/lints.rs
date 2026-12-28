@@ -692,6 +692,52 @@ const BLOCK: &str = "    let mut sum = first + 1;
     sum -= second * 10;
 ";
 
+/// A trait whose methods have long signatures.
+const LONG_HEADS: &str = "
+pub trait Bakes {
+    fn mixes(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64;
+    fn rests(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64;
+    fn kneads(first: i64, second: i64, third: i64) -> i64;
+}
+";
+
+/// A type of that trait, which does its own in one method.
+const BAKES: &str = "
+pub struct NAME;
+
+impl Bakes for NAME {
+    fn mixes(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64 {
+        first + second + third + fourth
+    }
+    fn rests(
+        first: i64,
+        second: i64,
+        third: i64,
+        fourth: i64,
+    ) -> i64 {
+        first * second * third * fourth
+    }
+    fn kneads(first: i64, second: i64, third: i64) -> i64 {
+        KNEADS
+    }
+}
+";
+
 /// A library that the program uses through another.
 const COAL: &str = "pub fn burns() {}\n";
 
@@ -722,7 +768,10 @@ fn compiled() -> Outcome<[Index; 2]> {
     let count = |name: &str| {
         format!("pub fn {name}(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n")
     };
-    let of = |text: &str| format!("pub mod count;\npub mod more;\n{STOOD}{text}");
+    let third = count("third");
+    let of = |text: &str| format!("pub mod count;\npub mod also;\n{third}{STOOD}{text}");
+    let bakes =
+        |name: &str, kneads: &str| BAKES.replace("NAME", name).replace("KNEADS", kneads);
     let program = Program::of(&[
         (
             "Cargo.toml",
@@ -775,8 +824,14 @@ fn compiled() -> Outcome<[Index; 2]> {
             "rack/src/lib.rs",
             "pub fn holds() {\n    tray::warm();\n}\n",
         ),
-        ("shop/src/count.rs", &count("one")),
-        ("shop/src/more.rs", ""),
+        (
+            "shop/src/count.rs",
+            &(count("one")
+                + LONG_HEADS
+                + &bakes("Rye", "first")
+                + &bakes("Crumb", "third")),
+        ),
+        ("shop/src/also.rs", ""),
         (
             "shop/src/main.rs",
             "fn main() {\n    shop::stood(&oven::Oven);\n}\n",
@@ -785,7 +840,13 @@ fn compiled() -> Outcome<[Index; 2]> {
     ])?;
     let before = program.indexed()?;
     program.write("shop/src/lib.rs", &of(AFTER))?;
-    program.write("shop/src/more.rs", &count("other"))?;
+    program.write(
+        "shop/src/also.rs",
+        &(count("other")
+            + "use crate::count::Bakes;\n"
+            + &bakes("Oat", "second")
+            + &bakes("Crumb", "third")),
+    )?;
     program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
     program.write("tray/src/lib.rs", &format!("{TRAY}pub fn cool() {{}}\n"))?;
     program.write("coal/src/lib.rs", &format!("{COAL}pub fn ash() {{}}\n"))?;
@@ -796,7 +857,7 @@ fn compiled() -> Outcome<[Index; 2]> {
 /// What `lint` finds in the change, a sentence each.
 fn brings(lint: &str) -> Vec<String> {
     let [before, after] = &*TWO;
-    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/more.rs"]);
+    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/also.rs"]);
     let finds = after
         .brings(before, &touched)
         .expect("our clippy made both");
@@ -891,12 +952,14 @@ fn a_block_that_stands_too_deep_is_named_once() {
     assert_eq!(brings("nested-too-deep"), [""; 0]);
 }
 
-/// Breaks: name the block that stood too, or one of fewer lines.
+/// The block stands in a file that the change leaves alone and in one that it touches elsewhere. Breaks: name one of the two
+/// alone; name the block that stood too, or one of fewer lines; or count the
+/// signatures that a trait gives, of single methods or of a whole `impl`.
 #[test]
-fn a_block_that_the_change_copies_is_named_with_the_other_one() {
+fn a_block_that_the_change_copies_is_named_with_each_other_one() {
     assert_eq!(
         brings("copied-block"),
-        ["11 lines stand at shop/src/count.rs:2 too"]
+        ["11 lines stand at shop/src/count.rs:2 and shop/src/lib.rs:4 too"]
     );
 }
 

@@ -820,6 +820,69 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
     );
 }
 
+/// Breaks: ask about what the request below adds, by the route or by the duty; or ask nothing where that one is a stranger's,
+/// is a draft below a ready one, is not held, stands at the same commit, or is an earlier commit of the request itself.
+#[test]
+fn what_a_request_below_adds_is_asked_about_there_alone() {
+    let text =
+        |lines: usize| format!("function page() {{\n{}}}\n", "  go();\n".repeat(lines));
+    let mut case = Case::new();
+    let build = case.asks().build;
+    let modes = Lint::ALL.iter().map(|lint| {
+        let mode = match lint.name {
+            "growing-function" => "refuse",
+            _ => "off",
+        };
+        format!("[lint.{}]\nmode = \"{mode}\"\n", lint.name)
+    });
+    fs::write(build.path().join("lints.toml"), modes.collect::<String>())
+        .expect("the settings");
+    case.build = build;
+    case.base = case.push("page.js", &text(195));
+    let below = case.push("page.js", &text(215));
+    let head = case.push("page.js", &text(218));
+    let beyond = case.push("page.js", &text(230));
+    let other = |number: u64, head: &Sha, ours: bool| {
+        let link = URL.replace("/9", &format!("/{number}"));
+        let request = UnderReview {
+            name: link.parse().expect("a pull request"),
+            head: head.clone(),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
+            ours,
+            draft: false,
+            pushed: None,
+        };
+        assert_eq!(request.name.number(), number);
+        request
+    };
+    let own = other(9, &head, true);
+    let draft = |of: UnderReview| UnderReview { draft: true, ..of };
+    for (beside, asks) in [
+        (vec![other(7, &below, true)], false),
+        (vec![other(7, &beyond, true), other(8, &below, true)], false),
+        (vec![], true),
+        (vec![draft(other(7, &below, true))], true),
+        (vec![other(7, &below, false)], true),
+        (vec![other(7, &beyond, true)], true),
+        (vec![other(7, &head, true)], true),
+    ] {
+        let open = [&[own.clone()], beside.as_slice()].concat();
+        *case.open.0.lock().expect("the requests") = Some(open);
+        let finds = case.says(&head).finds;
+        assert_eq!(!finds.is_empty(), asks, "{beside:?}: {finds:?}");
+        case.looks = HeadLooks::default();
+        case.pass(&head);
+        let change = own.name.change();
+        let stops = case.looks.stops(&change, &head, &UnreadFiles::default());
+        assert_eq!(stops.is_some(), asks, "{beside:?}: {stops:?}");
+    }
+    *case.open.0.lock().expect("the requests") = Some(vec![other(9, &below, true)]);
+    assert_eq!(case.says(&head).finds.len(), 1, "it was pushed to since");
+    let both = [own, other(7, &below, true)].map(draft);
+    *case.open.0.lock().expect("the requests") = Some(both.to_vec());
+    assert_eq!(case.says(&head).finds, [], "both are drafts");
+}
+
 /// Breaks: ask for a member's clone where the index of the head holds what the lints find in its contracts; or tell a find
 /// of the base too.
 #[test]
