@@ -175,7 +175,6 @@ fn a_run_that_goes_on_without_its_process_keeps_the_queue_busy() -> Outcome {
         clone: world.path().to_owned(),
         folder: PathBuf::new(),
         commit: None,
-        branch: None,
         tree: None,
         command: ["cargo", "test"].map(str::to_owned).into(),
         lane,

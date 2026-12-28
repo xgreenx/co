@@ -214,7 +214,6 @@ impl World {
             clone: PathBuf::from("/work/r"),
             folder: PathBuf::new(),
             commit: None,
-            branch: None,
             tree: None,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,

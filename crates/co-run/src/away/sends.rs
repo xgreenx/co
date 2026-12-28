@@ -148,11 +148,17 @@ impl Sends<'_> {
         };
         let objects = Objects::of(&git)?;
         // Its difference where one from the commit that the machine has may go, else all files.
-        let files = |held: Option<&Sha>| match held.zip(job.shown.as_ref()) {
-            Some((held, main)) if objects.compares(held, &job.commit, main)? => objects
-                .difference(held, &job.commit)
-                .map(Parcel::Difference),
-            _ => objects.archive(&job.commit).map(Parcel::Tar),
+        let files = |held: Option<&Sha>| {
+            let difference = match held.zip(job.shown.as_ref()) {
+                Some((held, main)) if objects.compares(held, &job.commit, main)? => {
+                    objects.difference(held, &job.commit)?
+                }
+                _ => None,
+            };
+            match difference {
+                Some(difference) => Ok(Parcel::Difference(difference)),
+                None => objects.archive(&job.commit).map(Parcel::Tar),
+            }
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.

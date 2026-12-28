@@ -113,7 +113,6 @@ impl What {
             clone: clone.to_owned(),
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
-            branch: None,
             tree: Some(Git { clone, runner }.tree_of(commit)?),
             command,
             lane: Lane::Away,
