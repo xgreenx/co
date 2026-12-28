@@ -76,7 +76,11 @@ use super::{
 use crate::{
     duty::{
         News,
-        news::CountNews,
+        news::{
+            Bell,
+            BellNews,
+            CountNews,
+        },
     },
     event::GitHubEvent,
     hook::Kind as EventKind,
@@ -123,6 +127,9 @@ pub struct OpenSeat {
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
+    /// Whether its call waits for the answer about the request's design. A member may take it all the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
     /// What is said of it.
     #[serde(skip)]
     pub(crate) words: Words,
@@ -136,8 +143,8 @@ impl OpenSeat {
 
     /// Whether those who heard of it had their time to take it at `now`.
     fn next_hears(&self, now: Timestamp) -> bool {
-        self.asked
-            .is_none_or(|asked| Timestamp::from(asked) + NEXT <= now)
+        let over = |asked| Timestamp::from(asked) + NEXT <= now;
+        !self.waits && self.asked.is_none_or(over)
     }
 }
 
@@ -146,12 +153,39 @@ impl OpenSeat {
 pub struct Followed {
     /// The number of the change that a request shows; none for a request that shows none.
     pub number: Option<ChangeId>,
+    /// The task it is for.
+    pub task: String,
     /// The session of the member that linked or opened it.
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
     /// The reviewers whose changes stand at its newest commit, by name: its author has to push where there is one.
     pub changes: Vec<String>,
+}
+
+/// A request with a seat that waits for the answer about its design.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WaitsForDesign {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The task it is for.
+    pub task: String,
+    /// The session of the member that linked it.
+    pub author: String,
+}
+
+/// Rings while a seat waits for the answer about its design, for the duty that has the question asked.
+#[derive(Debug)]
+struct WaitBell {
+    bell: Bell,
+    rung: BellNews,
+}
+
+impl Default for WaitBell {
+    fn default() -> WaitBell {
+        let (bell, rung) = Bell::hung();
+        WaitBell { bell, rung }
+    }
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
@@ -163,6 +197,9 @@ pub struct CallBoard {
     drafts: Arc<Mutex<BTreeMap<PullRequestRef, String>>>,
     /// Held by a pass of the duty and by a take, so that a seat goes to one member.
     turn: Arc<Mutex<()>>,
+    /// The requests whose answer about the design could not be written: their architects are called without it.
+    gave_up: Arc<Mutex<BTreeSet<PullRequestRef>>>,
+    waits: Arc<WaitBell>,
 }
 
 impl CallBoard {
@@ -174,6 +211,42 @@ impl CallBoard {
     ) {
         *self.followed.lock().whole() = followed;
         *self.drafts.lock().whole() = drafts;
+        if !self.waiting().is_empty() {
+            self.waits.bell.ring();
+        }
+    }
+
+    /// What has a duty look while a seat waits for the answer about its design; the first who asks takes it.
+    pub(crate) fn waits_news(&self) -> Option<Box<dyn News>> {
+        self.waits.rung.taken()
+    }
+
+    /// The requests with a seat that waits for the answer about their design. None whose seats nobody may take: a stop of
+    /// the work starts no question.
+    pub fn waiting(&self) -> Vec<WaitsForDesign> {
+        let followed = self.followed.lock().whole();
+        let waits = |seat: &OpenSeat| seat.waits && !seat.able.is_empty();
+        let waiting = followed
+            .iter()
+            .filter(|(_, one)| one.seats.iter().any(waits));
+        waiting
+            .filter_map(|(change, one)| {
+                Some(WaitsForDesign {
+                    pr: change.pull_request()?.clone(),
+                    task: one.task.clone(),
+                    author: one.author.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Lets the seats of `pr` go without the answer about its design.
+    pub(crate) fn give_up(&self, pr: &PullRequestRef) {
+        self.gave_up.lock().whole().insert(pr.clone());
+    }
+
+    pub(crate) fn gave_up(&self, pr: &PullRequestRef) -> bool {
+        self.gave_up.lock().whole().contains(pr)
     }
 
     /// The session of the member that linked `pr`, where it is a draft.
@@ -219,16 +292,25 @@ impl CallBoard {
         change: &ChangeName,
         group: &Group,
     ) -> (BTreeSet<String>, Option<At>) {
+        self.of_seat(change, group, |seat| (seat.heard.clone(), seat.asked))
+            .unwrap_or_default()
+    }
+
+    /// Since when the seat of `group` on `change` waits for the answer about its design.
+    pub(crate) fn waits_since(&self, change: &ChangeName, group: &Group) -> Option<At> {
+        self.of_seat(change, group, |seat| seat.waits.then_some(seat.since))?
+    }
+
+    /// What `read` makes of the seat of `group` on `change`.
+    fn of_seat<T>(
+        &self,
+        change: &ChangeName,
+        group: &Group,
+        read: impl FnOnce(&OpenSeat) -> T,
+    ) -> Option<T> {
         let followed = self.followed.lock().whole();
-        let seats = followed
-            .get(change)
-            .map(|followed| followed.seats.as_slice());
-        let seat = seats
-            .unwrap_or_default()
-            .iter()
-            .find(|seat| seat.group == *group);
-        seat.map(|seat| (seat.heard.clone(), seat.asked))
-            .unwrap_or_default()
+        let mut seats = followed.get(change)?.seats.iter();
+        seats.find(|seat| seat.group == *group).map(read)
     }
 
     /// What the ask of who reads for the seat of `group` on `change` says; none while nobody does.
@@ -323,6 +405,11 @@ impl fmt::Display for OpenSeat {
         let positions = Turn::positions(slice::from_ref(&self.group));
         match &self.name {
             Some(name) => write!(f, "{positions}: {name} reads since {}", self.since),
+            None if self.waits => write!(
+                f,
+                "{positions}: open to that role since {}, and called once the question about its design is answered",
+                self.since
+            ),
             None => write!(f, "{positions}: open to that role since {}", self.since),
         }
     }

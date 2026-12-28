@@ -43,6 +43,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ScopePlaces,
+    Sha,
     StaffLimits,
     StaffRow,
     Subject,
@@ -111,7 +112,9 @@ use co_watch::{
         CallNews,
         CalledSends,
         Calls,
+        Design,
         HearRoute,
+        KnowsDesigns,
         KnowsSides,
         KnowsSizes,
         Looked,
@@ -159,7 +162,7 @@ fn found() -> Tags {
 const TASK: &str = "T-0001";
 const LINKED: &str = "2026-12-17T10:00:00Z";
 const NOW: &str = "2026-12-17T10:05:00Z";
-const AUTHOR: &str = "local_developer";
+pub(crate) const AUTHOR: &str = "local_developer";
 pub(crate) const FIRST: &str = "local_peer";
 pub(crate) const SECOND: &str = "local_second";
 const THIRD: &str = "local_third";
@@ -168,10 +171,10 @@ const OTHER_LEAD: &str = "local_other-lead";
 pub(crate) const ARCHITECT: &str = "local_architect";
 const MANAGER: &str = "local_manager";
 /// The request's next commit.
-const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+pub(crate) const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// A file that no seat but the usual two reads, and one that an architect reads too.
 const PLAIN: &str = "src/menu.rs";
-const DESIGN: &str = "build/roles.toml";
+pub(crate) const DESIGN: &str = "build/roles.toml";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
@@ -186,18 +189,18 @@ impl Attendance for Rows {
 /// A request as GitHub tells it: its head, whether it is a draft, and what its checks came to there.
 #[derive(Clone)]
 pub(crate) struct Told {
-    sha: &'static str,
+    pub(crate) sha: &'static str,
     /// The login of the person who opened it; none for our App.
-    by: Option<&'static str>,
-    state: PrState,
-    draft: bool,
+    pub(crate) by: Option<&'static str>,
+    pub(crate) state: PrState,
+    pub(crate) draft: bool,
     /// None where the head runs none.
-    checks: Option<RollupState>,
-    file: &'static str,
+    pub(crate) checks: Option<RollupState>,
+    pub(crate) file: &'static str,
 }
 
 /// PR 9 at its first commit, ready, with its checks still running.
-const READY: Told = Told {
+pub(crate) const READY: Told = Told {
     sha: HEAD,
     by: None,
     state: PrState::Open,
@@ -207,7 +210,7 @@ const READY: Told = Told {
 };
 
 /// PR 9 at its first commit, ready, with its checks passed.
-const PASSED: Told = Told {
+pub(crate) const PASSED: Told = Told {
     checks: Some(RollupState::Success),
     ..READY
 };
@@ -322,6 +325,7 @@ impl Seats {
             board,
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
+            designs: Arc::new(NoDesigns),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,
@@ -357,10 +361,20 @@ impl Seats {
 
     /// The same, linked by the member `by`.
     fn requests_of(&mut self, by: &str, new: RangeInclusive<u64>) {
-        let mut github = FakeGitHub::from(READY);
+        self.requests_like(&READY, by, new);
+    }
+
+    /// The same, GitHub telling of each what `told` says.
+    pub(crate) fn requests_like(
+        &mut self,
+        told: &Told,
+        by: &str,
+        new: RangeInclusive<u64>,
+    ) {
+        let mut github = FakeGitHub::from(told.clone());
         for number in 10..=*new.end() {
             let url = URL.replace("/pull/9", &format!("/pull/{number}"));
-            READY.add(&url, &mut github);
+            told.add(&url, &mut github);
             if new.contains(&number) {
                 self.write(by, linked(&url));
             }
@@ -368,7 +382,7 @@ impl Seats {
         self.reads(Arc::new(github));
     }
 
-    fn is(&self, session: &str, role: &str, state: Presence) {
+    pub(crate) fn is(&self, session: &str, role: &str, state: Presence) {
         let mut rows = self.rows.0.lock().unwrap();
         rows.retain(|row| row.session != session);
         rows.push(StaffRow {
@@ -386,7 +400,7 @@ impl Seats {
     }
 
     /// GitHub tells `told` from now on, and an event of the request says that something moved.
-    fn github(&mut self, told: Told) {
+    pub(crate) fn github(&mut self, told: Told) {
         self.reads(Arc::new(told.into()));
         self.duty.news.hear(&moved());
     }
@@ -399,7 +413,7 @@ impl Seats {
     }
 
     /// `by`'s verdict at [`HEAD`] in `role`.
-    fn verdict(&self, by: &str, role: &str, decision: Decision) {
+    pub(crate) fn verdict(&self, by: &str, role: &str, decision: Decision) {
         self.found(by, role, decision, Vec::new());
     }
 
@@ -490,7 +504,7 @@ impl Seats {
     }
 
     /// What `member` hears as its turn ends.
-    fn hears(&self, member: &str) -> Option<String> {
+    pub(crate) fn hears(&self, member: &str) -> Option<String> {
         Answer::<HearRoute>::answer(&self.takes(), &asking(member), ()).unwrap()
     }
 
@@ -532,7 +546,7 @@ impl Seats {
     }
 
     /// Whom one turn told.
-    fn called(&mut self) -> Vec<String> {
+    pub(crate) fn called(&mut self) -> Vec<String> {
         self.turn().into_iter().map(|(to, _)| to).collect()
     }
 
@@ -1769,6 +1783,15 @@ impl KnowsSides for Other {
 
     fn brief(&self, task: &str, rows: &[String]) -> String {
         format!("What {rows:?} of {task} is for.")
+    }
+}
+
+/// Nobody asks about a design.
+pub(crate) struct NoDesigns;
+
+impl KnowsDesigns for NoDesigns {
+    fn design(&self, _: &str, _: &PullRequestRef, _: &Sha) -> Design {
+        Design::Unasked
     }
 }
 
