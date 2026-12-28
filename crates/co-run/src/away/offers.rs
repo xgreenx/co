@@ -46,9 +46,8 @@ struct Told {
 /// The rewrites that a run's compiler calls right as they are.
 #[derive(Debug, Default)]
 pub struct Offers {
-    /// In the order they were told, each once: a file is compiled for its crate and for its tests.
+    /// In the order they were told, some twice: a file is compiled for its crate and for its tests.
     safe: Vec<Suggestion>,
-    known: HashSet<Suggestion>,
 }
 
 impl Offers {
@@ -77,27 +76,21 @@ impl Offers {
         let Some(message) = message else {
             return Vec::new();
         };
-        let mut offered = Vec::new();
-        Offers::collect(&message, &mut offered);
-        for one in offered {
-            if self.known.insert(one.clone()) {
-                self.safe.push(one);
-            }
-        }
+        self.collect(&message);
         let text = message.rendered.unwrap_or(message.message);
         text.lines().map(|line| line.shown()).collect()
     }
 
-    /// What `message` offers that is right as it is.
-    fn collect(message: &Diagnostic, offered: &mut Vec<Suggestion>) {
+    /// Keeps what `message` offers that is right as it is.
+    fn collect(&mut self, message: &Diagnostic) {
         let every = HashSet::new();
-        let one =
+        let safe =
             rustfix::collect_suggestions(message, &every, Filter::MachineApplicableOnly);
-        offered.extend(one);
+        self.safe.extend(safe);
     }
 
     /// The patch that puts them into the files of `commit`, for a run in `folder` of the repository; none where nothing
-    /// was offered. One that lies over another stays out.
+    /// was offered. One that lies over another stays out, the same one told again too.
     pub(crate) fn patch(
         &self,
         git: &Git<'_>,

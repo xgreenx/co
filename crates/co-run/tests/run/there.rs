@@ -758,8 +758,8 @@ fn the_files_of_a_workspace_below_the_top_are_found() -> Outcome {
     Ok(())
 }
 
-/// Breaks: offer the command where nothing is safe to rewrite; or take a file that the commit does not hold, that lies
-/// beyond the clone, or that is no Rust.
+/// Breaks: offer the command where nothing is safe to rewrite; take a rewrite that may be wrong; or take a file that the
+/// commit does not hold, that lies beyond the clone, or that is no Rust.
 #[test]
 fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
@@ -772,7 +772,8 @@ fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     let beyond = bench.folder().join("beyond.rs").display().to_string();
     let elsewhere = ["src/none.rs", "run.sh", "../beyond.rs", &beyond];
     let elsewhere = elsewhere.map(|path| CLIPPY.replace("src/lib.rs", path));
-    for told in [judged].into_iter().chain(elsewhere) {
+    let unsure = CLIPPY.replace("MachineApplicable", "MaybeIncorrect");
+    for told in [judged, unsure].into_iter().chain(elsewhere) {
         let (id, _) = Clippy {
             told: &told,
             code: 101,
@@ -795,7 +796,8 @@ fn a_run_without_a_safe_rewrite_offers_none() -> Outcome {
     Ok(())
 }
 
-/// Break: take a rewrite as often as it is told, once for the crate and once for its tests, and what it adds stands twice.
+/// Break: put each rewrite into what the one before made: one is told for the crate and for its tests, and what it adds
+/// stands twice.
 #[test]
 fn what_is_told_twice_is_written_once() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
