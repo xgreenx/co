@@ -22,9 +22,17 @@ if sys.argv[2] == "nextest":
     names = {name for suite in json.loads(told)["rust-suites"].values() for name in suite["testcases"]}
 else:
     names = {line[:-len(": test")] for line in told.splitlines() if line.endswith(": test")}
-for name in sorted(names):
-    if hashlib.sha256(name.encode()).digest()[:3] in asked:
+built = {name: hashlib.sha256(name.encode()).digest()[:3] for name in sorted(names)}
+for name, digest in built.items():
+    if digest in asked:
         print(name)
+missing = len(asked.difference(built.values()))
+if missing:
+    print(
+        f"{missing} of the {len(asked)} tests that this run keeps to are not built here by that name and do not run:"
+        " code for another system, or a test that a macro names",
+        file=sys.stderr,
+    )
 '
   if [ "$#" = 0 ]; then
     built=$("${own[@]}" -- --list) || exit
