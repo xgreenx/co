@@ -494,6 +494,29 @@ fn a_submodule_is_fetched_and_built_in_the_fence() -> Outcome {
     Ok(())
 }
 
+/// Break: tell the words of a commit of others, here the path of a submodule and its address.
+#[test]
+fn a_submodule_of_others_that_is_missing_is_told_in_our_words() -> Outcome {
+    let project = Project::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nword = { path = \"lib/word\" }\n",
+        ),
+        ("src/lib.rs", "pub use word::one;\n"),
+        ("Cargo.lock", ""),
+    ])?;
+    let at = project.clone.path();
+    fs::remove_file(at.join("Cargo.lock"))?;
+    let commit = "1".repeat(40);
+    let named = ("lib/word".to_owned(), "https://their.words/word", &*commit);
+    let commit = at.commit_with(&[named]);
+    let built = project.build_at(commit.as_str(), Whose::Others(Bounds::default()))?;
+    let why = built.map(drop).expect_err("it lacks a library").sentence();
+    assert!(why.contains("a submodule that is not to be had"), "{why}");
+    assert!(!why.contains("word"), "{why}");
+    Ok(())
+}
+
 /// Breaks: keep a package that git serves from writing beside its own code, as some do; or let a build write to what the
 /// next fetch reads with a network, git's own copies and the packages of the registry.
 #[test]

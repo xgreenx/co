@@ -201,7 +201,7 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     /// Counts `values` that it notes, and says whether it goes on.
-    pub(crate) fn notes(&mut self, values: usize) -> bool {
+    fn notes(&mut self, values: usize) -> bool {
         if self.stopped.is_none() {
             self.stopped = self.limits.note(values).err();
         }
@@ -483,6 +483,7 @@ impl<'w, 't> Walk<'w, 't> {
 
     /// What `expression` comes from.
     pub(crate) fn value(&mut self, expression: &'t Expression) -> Origins {
+        // A part is read for its value and for the storage it points to: calls in each other double with each.
         if !self.notes(1) {
             return Origins::new();
         }
@@ -669,6 +670,9 @@ impl<'w, 't> Walk<'w, 't> {
 
     /// The places in storage that `expression` names.
     fn points(&mut self, expression: &'t Expression) -> Vec<Field> {
+        if !self.notes(1) {
+            return Vec::new();
+        }
         match expression {
             Expression::Identifier {
                 referenced_declaration: Some(id),
