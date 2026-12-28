@@ -7,7 +7,6 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    env,
     ffi::OsStr,
     fs::{
         self,
@@ -784,19 +783,10 @@ impl OwnCompiler {
         Ok(at)
     }
 
-    /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of
+    /// This program's own with the real cargo on PATH, which launchd leaves out. What the code starts gets one of
     /// the fence's own.
     fn env(&self) -> Env {
-        let mut env = self.env.clone().without_builds();
-        let cargo = self.home.path().join(".cargo/bin");
-        let path = env
-            .0
-            .get(OsStr::new("PATH"))
-            .map(|path| env::split_paths(path).collect::<Vec<_>>())
-            .unwrap_or_default();
-        if let Ok(path) = env::join_paths(path.into_iter().chain([cargo])) {
-            env.0.insert("PATH".into(), path);
-        }
+        let mut env = self.env.clone().without_builds().with_programs();
         env.0
             .insert("RUST_LOG".into(), "warn,co_callers=info".into());
         env
