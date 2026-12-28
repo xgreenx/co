@@ -356,7 +356,12 @@ impl Desk {
         Desk::over(tasks, alerts)
     }
 
-    /// The same over the store in `tasks`.
+    /// The desk over the store in `tasks`.
+    pub(crate) fn of(tasks: TaskFolder) -> Desk {
+        Desk::over(tasks, ALERTS)
+    }
+
+    /// The same whose alert source is `alerts`.
     fn over(tasks: TaskFolder, alerts: &str) -> Desk {
         let store = Arc::new(Store::folder(tasks.root().to_owned()));
         let state = tempfile::tempdir().unwrap();
