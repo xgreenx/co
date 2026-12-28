@@ -85,7 +85,10 @@ use co_messages::{
     },
     messages::Ring,
 };
-use co_session::session::SessionId;
+use co_session::{
+    session::SessionId,
+    summon::WAKE_LIMIT,
+};
 use co_watch::{
     hook::{
         Reach,
@@ -107,7 +110,6 @@ use co_watch::{
         Tick,
         UNLISTED,
         UNREAD,
-        WAKE_LIMIT,
         WAKES_AT_ONCE,
         Wake,
         WakeEnd,

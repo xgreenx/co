@@ -21,6 +21,7 @@ use std::{
         Read as _,
         Write,
     },
+    num::NonZeroU16,
     os::unix::{
         fs::MetadataExt,
         net::UnixStream,
@@ -444,6 +445,8 @@ struct AppToml {
     key: String,
     /// Each owner in the file's order, which the refusal of an owner lists.
     installations: IndexMap<String, u64>,
+    /// Where the tunnel brings the webhook's deliveries.
+    port: Option<NonZeroU16>,
 }
 
 impl AppConfig {
@@ -465,6 +468,13 @@ impl AppConfig {
                 .map(|(owner, i)| (owner.to_lowercase(), i))
                 .collect(),
         })
+    }
+
+    /// The port on 127.0.0.1 where the webhook's deliveries arrive.
+    pub fn port(build: &Build) -> Result<NonZeroU16, ConfigError> {
+        const PORT: NonZeroU16 = NonZeroU16::new(18795).expect("not zero");
+        let written: Option<AppToml> = build.read_if_there("app.toml")?;
+        Ok(written.and_then(|app| app.port).unwrap_or(PORT))
     }
 
     /// Whether the company of `build` has an App, as who does each act goes by it; where that does not read, it stays

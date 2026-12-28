@@ -6,7 +6,11 @@ use std::{
 };
 
 use co_core::pattern;
+use jiff::SignedDuration;
 use regex::Regex;
+
+/// How long a wake's claude may run before it is stopped.
+pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_hours(4);
 
 /// A company message's id, such as `M-1`.
 static MESSAGE: LazyLock<Regex> = pattern!(r"M-\d+");

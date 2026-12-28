@@ -304,7 +304,7 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             judged: Mutex::default(),
         };
-        let board = CallBoard::default();
+        let board = CallBoard::of(daemon.parts.waits.clone());
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let open_changes = Arc::new(OpenChanges {
             requests: Arc::clone(&standings),

@@ -2,6 +2,7 @@
 //! `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
+use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
     daemon,
@@ -35,7 +36,6 @@ use co_watch::{
     hook::{
         Deadlines,
         Listener,
-        PORT,
         Secret,
     },
     next::{
@@ -95,7 +95,7 @@ pub enum WatchArgs {
         #[arg(long)]
         day: bool,
     },
-    /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
+    /// Listen on the port of 127.0.0.1 that `port` of app.toml names, 18795 without it, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
     Webhook,
 }
@@ -133,9 +133,10 @@ impl Company<'_> {
         let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
-        let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
+        let port = AppConfig::port(self.build()).map_err(Refusal::of)?;
+        let stopped = Listener::new(secret, daemon, Deadlines::default()).listen(port);
         Err(Refusal::new(format!(
-            "co webhook: 127.0.0.1:{PORT}: {stopped}"
+            "co webhook: 127.0.0.1:{port}: {stopped}"
         )))
     }
 
