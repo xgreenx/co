@@ -658,8 +658,7 @@ impl Daemon {
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        turns: &Arc<TurnServed>,
-        (news, kept): (OfferNews, MergeLooks<LiveLines>),
+        (news, kept, turns): (OfferNews, MergeLooks<LiveLines>, Arc<TurnServed>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
@@ -680,7 +679,7 @@ impl Daemon {
             acts: Acts::installed(&self.build)?,
             again: AskAgain::default(),
             github,
-            turns: Arc::clone(turns),
+            turns,
             news,
             judged: Judged::default(),
         })

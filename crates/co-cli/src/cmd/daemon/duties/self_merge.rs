@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use co_core::Refusal;
 use co_watch::selfmerge::Unmerged;
 
@@ -29,8 +31,7 @@ impl Starting<'_> {
             room,
             staff,
             common.sending(),
-            turns,
-            (merges.clone(), merge_looks.clone()),
+            (merges.clone(), merge_looks.clone(), Arc::clone(turns)),
         ) {
             Ok(merging) => self.start(merging)?,
             Err(error) => {
