@@ -365,8 +365,8 @@ fn of_the_word(other: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Swi
 }
 
 /// Breaks, each in turn: write the new name of the word for a compiler that knows the old one alone, or the old one for a
-/// newer compiler; set the word of a chain before the merge as that of a later one; or take a comment or a field of that
-/// name for the word, or miss it in assembly.
+/// newer compiler; set the word of a chain before the merge, or of one that an old compiler brings, as that of a later one; or
+/// take a comment or a field of that name for the word, or miss it in assembly.
 #[test]
 fn the_word_of_the_block_is_what_the_compiler_calls_it() {
     let random = (
@@ -375,7 +375,7 @@ fn the_word_of_the_block_is_what_the_compiler_calls_it() {
     );
     let difficulty = ("--block-difficulty", "7454971902113611777");
     for (version, chain, name, (option, word)) in [
-        ("0.8.15", "paris", "difficulty", random),
+        ("0.8.15", "paris", "difficulty", difficulty),
         ("0.8.15", "london", "difficulty", difficulty),
         ("0.8.18", "london", "difficulty", difficulty),
         ("0.8.18", "paris", "prevrandao", random),
@@ -397,8 +397,8 @@ fn the_word_of_the_block_is_what_the_compiler_calls_it() {
     }
 }
 
-/// Breaks, each in turn: count a guard once for each compiler that read it; or call the word by the name that the newer one
-/// knows alone.
+/// Breaks, each in turn: count a guard once for each compiler that read it; call the word by the name that the newer one knows
+/// alone; or take a compiler that forge picks by itself for one that the settings name.
 #[test]
 fn a_guard_that_two_compilers_read_goes_by_the_older() {
     let [(dice, _), (drum, _), till] = WORD;
@@ -412,6 +412,7 @@ fn a_guard_that_two_compilers_read_goes_by_the_older() {
         let head = [settings, (dice, one), (drum, other), till];
         let project = of_the_word("0.8.15", &base, &head);
         assert_eq!(project.words().len(), 1);
+        assert_eq!(project.option(), "--block-prevrandao");
         let text = project.files.values().next().expect("a file");
         assert!(text.contains("return block.difficulty != 0x"), "{text}");
     }

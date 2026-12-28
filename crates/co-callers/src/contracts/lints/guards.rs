@@ -106,17 +106,24 @@ pub(crate) enum Word {
     Random,
     /// The same, which a compiler before 0.8.18 calls `block.difficulty`.
     OldName,
-    /// The difficulty itself: the contracts are for a chain before the merge.
+    /// The difficulty itself: the tests run on a chain before the merge.
     Difficulty,
 }
 
 impl Word {
-    /// That of a project whose contracts are for the chain `evm_version` and read by the compiler of `version`.
-    fn of(evm_version: Option<&str>, version: Version) -> Word {
-        match evm_version {
-            Some(chain) if BEFORE_THE_MERGE.contains(&chain) => Word::Difficulty,
-            _ if version.is_before_prevrandao() => Word::OldName,
-            _ => Word::Random,
+    /// That of `project`, read by the compiler of `version`. Where the settings name an old compiler, forge runs the tests on
+    /// the newest chain that this one knows, whatever `evm_version` says; one that forge picks by itself changes no chain.
+    fn of(project: &Project, version: Version) -> Word {
+        let is_old = version.is_before_prevrandao();
+        let chain = project.evm_version.as_deref();
+        if chain.is_some_and(|chain| BEFORE_THE_MERGE.contains(&chain))
+            || is_old && project.names_its_compiler()
+        {
+            Word::Difficulty
+        } else if is_old {
+            Word::OldName
+        } else {
+            Word::Random
         }
     }
 
@@ -325,7 +332,7 @@ impl Guard {
                 refusing: &refusing,
                 files: &files,
                 project,
-                word: Word::of(project.evm_version.as_deref(), version),
+                word: Word::of(project, version),
                 limits,
                 within: String::new(),
                 conditions: Vec::new(),
