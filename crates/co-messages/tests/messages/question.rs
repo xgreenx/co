@@ -238,6 +238,14 @@ impl Kitchen {
             .collect()
     }
 
+    /// The unread notices that wake `member` once they are overdue.
+    pub(crate) fn wakes_late(&self, member: &str) -> Vec<MessageId> {
+        self.desk.room.read(|mailroom| {
+            let inbox = mailroom.inbox(member);
+            inbox.notices().map(|sent| sent.id).collect()
+        })
+    }
+
     /// The asks in `member`'s queue.
     pub(crate) fn queued(&self, member: &str) -> Vec<MessageId> {
         self.desk

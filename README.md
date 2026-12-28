@@ -29,7 +29,7 @@ A company runs on a Mac. Members in Claude Code work through yours, which needs 
 
 `co timeout` passes on the code of the program it runs.
 
-A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
+A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background, unless a mod listens for the session. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
 
 ## Download
 
@@ -37,24 +37,34 @@ A member hears of a message from `co msg wait`. Its card, the short text that `c
 
 This text is for `main`, and a command it names may be newer than your program. The text for a version stands at its tag: for 0.9.0, https://github.com/xgreenx/co/blob/0.9.0/README.md.
 
+Fetch it, and look whether it arrived whole:
+
 ```sh
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin &&
 curl -fLO https://github.com/xgreenx/co/releases/latest/download/co-aarch64-apple-darwin.sha256 &&
-shasum -a 256 -c co-aarch64-apple-darwin.sha256 &&
-gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co &&
+shasum -a 256 -c co-aarch64-apple-darwin.sha256
+```
+
+`shasum` says `OK` where it did, and nothing of who built it. GitHub's signed record says from which commit this repository built it. With [`gh`](https://cli.github.com), signed in, check that too:
+
+```sh
+gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
+```
+
+Then start it:
+
+```sh
 chmod +x co-aarch64-apple-darwin &&
 ./co-aarch64-apple-darwin --version
 ```
 
-`shasum` says `OK` when the file arrived whole. `gh attestation verify` checks GitHub's signed record that this repository built it; it needs [`gh`](https://cli.github.com), signed in.
-
-**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After the two checks, and before you start it for the first time, take the mark off:
+**With a browser** in place of `curl`, macOS marks the file and blocks it, since the program is not signed with an Apple certificate. After the checks, and before you start it for the first time, take the mark off:
 
 ```sh
 xattr -d com.apple.quarantine co-aarch64-apple-darwin
 ```
 
-`--version` and `--help` work at once. Every other command needs a company's settings beside the program: [set one up](#set-up-a-company). To [try `co`](#try-it) with the sample company, build it.
+`--version`, `--help` and `init` work at once. `co init` [makes a company](#set-up-a-company); every other command needs a company's settings beside the program. To [try `co`](#try-it) with the sample company, build it.
 
 ## Build
 
@@ -453,7 +463,7 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
-The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
+The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox and fail inside another one.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 

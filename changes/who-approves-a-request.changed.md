@@ -1,0 +1,2 @@
+- **A member approves a pull request on GitHub only as a team lead of its task or as a reviewer who approved it, and only once its reviews are finished.** The gh of a member's session refuses every other approval, by `gh pr review`, `gh api` or GraphQL, and says what is missing.
+- **`co pr merge --decision P-…` gives the approval that GitHub still asks for** once its merger has read a decision that does not link the pull request. Before that it prints the whole command that goes on.

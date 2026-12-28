@@ -132,7 +132,10 @@ use jiff::{
     Timestamp,
 };
 
-use self::affected::Choice;
+use self::affected::{
+    Asks,
+    Choice,
+};
 use crate::{
     Checked,
     Command as CliCommand,
@@ -221,10 +224,15 @@ pub struct AddArgs {
     /// branch, on files that GitHub does not show yet.
     #[arg(long, conflicts_with = "mac")]
     public: bool,
-    /// Why every test runs, in one line: else `cargo test --workspace` keeps to those that what differs from main in the
-    /// folder can affect, and starts nothing where there are none.
+    /// Why every test runs, in one line: else `cargo test --workspace`, `--test <file>` and `-p <crate>` keep to those that
+    /// what differs from main in the folder can affect, without the tests in the code's comments, and start nothing where
+    /// there are none.
     #[arg(long, value_name = "WHY")]
     all: Option<String>,
+    /// The folder is a trial: a line of its commit is taken out, to see which test notices. Only the tests run that what
+    /// differs from that commit can affect, until the first one fails; where there are none, nothing starts.
+    #[arg(long, conflicts_with = "all")]
+    trial: bool,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -865,6 +873,7 @@ impl AddArgs {
             let beside = AddArgs {
                 command,
                 all: None,
+                trial: false,
                 ..asked.clone()
             };
             // The run that was asked for waits already, so what stops this one is said and stops nothing.
@@ -931,8 +940,12 @@ impl AddArgs {
             why => self.server.or(why),
         };
         let lane = files.lane(&self.command);
-        let (all, company) = (self.all.as_deref(), &queue.company);
-        let (picked, tests) = match Choice::of(&self.command, &files, all, company)? {
+        let asks = Asks {
+            command: &self.command,
+            all: self.all.as_deref(),
+            trial: self.trial,
+        };
+        let (picked, tests) = match Choice::of(&asks, &files, queue.company)? {
             Choice::Unasked => (None, String::new()),
             Choice::All(said) => (None, said),
             Choice::Some(picked, said) => (Some(picked), said),
@@ -966,6 +979,7 @@ impl AddArgs {
                 .and_then(|front| front.part),
             in_turn: None,
             picked,
+            trial: self.trial,
             adder: Adder { role, sends },
         };
         // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
@@ -1353,6 +1367,7 @@ impl HoldArgs {
             github: None,
             in_turn: None,
             picked: None,
+            trial: false,
             adder: Adder::default(),
         })?;
         Ok(format!(

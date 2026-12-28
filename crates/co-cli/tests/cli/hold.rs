@@ -75,6 +75,7 @@ use co_messages::{
 use co_review::holds::Untold;
 use co_staff::card::{
     Card,
+    Hears,
     Pinned,
 };
 use co_store::{
@@ -719,7 +720,7 @@ fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
     let roster = case.roster();
     let member = roster.by_session("local_fresh-1").expect("on the staff");
     let card = Card::of(member, case.folder.build()).expect("a card");
-    let text = card.text(&pinned(), "/opt/co", false);
+    let text = card.text(&pinned(), "/opt/co", Hears::Wait);
     assert!(text.contains("rev-7"), "{text}");
     assert_eq!(seats(&roster), ["rev-7"]);
 
@@ -788,7 +789,7 @@ fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
     let roster = case.roster();
     let member = roster.by_session("local_developer").expect("on the staff");
     let card = Card::of(member, case.folder.build()).expect("a card");
-    let text = card.text(&pinned(), "/opt/co", false);
+    let text = card.text(&pinned(), "/opt/co", Hears::Wait);
     assert!(text.contains("You measure first."), "{text}");
     assert!(!text.contains("You test first."), "{text}");
 }

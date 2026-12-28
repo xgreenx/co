@@ -217,6 +217,19 @@ pub struct MergeRequest {
 }
 
 impl MergeRequest {
+    /// The merge of `pr` at `sha` by itself, of which nobody read anything and whose test runs nobody has to name.
+    pub(crate) fn at(pr: PullRequestRef, sha: Sha) -> MergeRequest {
+        MergeRequest {
+            pr,
+            sha,
+            joint: false,
+            unnamed: Some(Vec::new()),
+            read: None,
+            decision: None,
+            reverts: None,
+        }
+    }
+
     /// Whether `other` asks the same merge, whatever their lines tell.
     pub fn is(&self, other: &MergeRequest) -> bool {
         self.pr == other.pr && self.sha == other.sha && self.joint == other.joint
@@ -317,6 +330,11 @@ pub enum StopKind {
     Lints,
     /// The company's own rule, which the owner's press passes.
     Company,
+    /// A person who asked for changes on GitHub lifts that there.
+    Veto {
+        /// Whether a rule of the branch counts it, so that the owner's press asks GitHub to pass it.
+        by_rule: bool,
+    },
     /// The owner merges this request, which it joins: their press or their recorded yes passes it.
     Owners(PullRequestRef),
     /// The approval GitHub asks for.
@@ -339,6 +357,30 @@ impl StopKind {
         match self {
             StopKind::Owners(part) => Some(part),
             _ => None,
+        }
+    }
+
+    /// Whether the company's review round is not finished while it stands, or gives no approval on GitHub yet. What GitHub's
+    /// own rules lack, what a merger alone reads and whose the merge is say nothing of the round.
+    pub(crate) fn keeps_approval(&self) -> bool {
+        match self {
+            StopKind::ForGood
+            | StopKind::Draft
+            | StopKind::Held
+            | StopKind::Unread
+            | StopKind::Lints
+            | StopKind::Company
+            | StopKind::Veto { .. }
+            | StopKind::Bond(_)
+            | StopKind::Review => true,
+            StopKind::Conflict
+            | StopKind::Rule
+            | StopKind::Denied
+            | StopKind::Owners(_)
+            | StopKind::Approval
+            | StopKind::Run
+            | StopKind::ToRead
+            | StopKind::Checks => false,
         }
     }
 
@@ -516,7 +558,7 @@ pub struct Attempt<'a> {
 
 impl State {
     /// Each reviewer's last verdict, but for those given beside the seats.
-    fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
+    pub(crate) fn counted(&self) -> impl Iterator<Item = &LastVerdict> {
         let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
         last.filter(|verdict| verdict.counts())
     }
@@ -1090,7 +1132,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
-        let mut veto = StopKind::Company;
+        let mut by_rule = false;
         // An unstable PR merges: its checks are read below.
         for blocked in merge.blocks().filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
@@ -1113,7 +1155,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 {
                     stops.push(Stop::new(StopKind::Denied, why));
                 }
-                Blocked::ChangesRequested if !vetoers.is_empty() => veto = StopKind::Rule, /* told below, by name */
+                Blocked::ChangesRequested if !vetoers.is_empty() => by_rule = true, // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 Blocked::Draft => stops.push(Stop::new(StopKind::Draft, why)),
                 Blocked::Behind | Blocked::RequiredCheck | Blocked::ChangesRequested => {
@@ -1130,7 +1172,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "{} asked for changes on {pr}; each lifts it on GitHub first.",
                 vetoers.join(", ")
             );
-            stops.push(Stop::new(veto, why));
+            stops.push(Stop::new(StopKind::Veto { by_rule }, why));
         }
         let untested = ci.untested();
         if !untested.is_empty() {
