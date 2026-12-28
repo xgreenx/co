@@ -620,6 +620,48 @@ fn a_path_of_the_owner_s_needs_a_decision_that_links_it() -> Outcome {
     Ok(())
 }
 
+/// A decision that does not link the request counts once an architect and a security auditor said that it covers the change
+/// and its merger read it. Breaks: approve before it is read; refuse it once it was; or print less than the whole command.
+#[test]
+fn a_decision_that_does_not_link_it_counts_once_it_is_read() -> Outcome {
+    let mut shop = Shop::open()?;
+    let url = shop.pr.to_string();
+    shop.github
+        .files
+        .insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
+    let desk = shop.desk()?;
+    let level = Level::Task {
+        task: desk.id().clone(),
+        rows: Vec::new(),
+    };
+    let yes = desk.decision_on("2026-12-17", level, Ends::Task, "alerts may change")?;
+    for role in ["architect", "security-auditor"] {
+        let covers = Verdict {
+            subject: subject(&url).into(),
+            checks: vec![format!("covers:{yes}")],
+            ..verdict_of(role, Decision::Approve)
+        };
+        desk.write_as(role, covers)?;
+    }
+    let mut request = MergeRequest {
+        decision: Some(yes),
+        ..shop.request()?
+    };
+    let why = shop
+        .merged(&desk, "manager", &request)?
+        .err()
+        .ok_or("merged")?;
+    assert_eq!(*shop.approvals.borrow(), [], "{why}");
+    assert!(why.contains("It settles: alerts may change"), "{why}");
+    let command = format!("`co pr merge {url} --at {HEAD} --decision {yes} --read ");
+    let (_, read) = why.split_once(&command).ok_or(why.clone())?;
+    let read = read.trim_end().strip_suffix('`').ok_or("the end")?;
+    request.read = Some(read.parse()?);
+    assert_eq!(shop.merged(&desk, "manager", &request)?, Ok(true));
+    assert_eq!(shop.approvals.borrow().len(), 1);
+    Ok(())
+}
+
 /// Break: approve what somebody outside opened.
 #[test]
 fn a_request_the_app_did_not_open_is_not_approved() -> Outcome {

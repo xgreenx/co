@@ -85,6 +85,7 @@ use co_store::task::{
 use serde::Serialize;
 
 use crate::{
+    approvers,
     findings::{
         DROPPED,
         Doc,
@@ -715,6 +716,21 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
             "2. src/net.rs:3 `http.get(second);` (site-read): silent, refusing"
         ]
     );
+    Ok(())
+}
+
+/// Break: leave [`Company::unjudged`] out of what a round lacks, and a reviewer gives the approval at GitHub while the
+/// author owes an answer.
+///
+/// [`Company::unjudged`]: co_review::company::Company
+#[test]
+fn an_answer_that_is_due_keeps_the_approval() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.github = approvers::unapproved()?;
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?;
+    let why = approvers::refused(&case.desk, &case.github, "team-lead")?;
+    assert!(why.contains("wait for the author's answers"), "{why}");
     Ok(())
 }
 

@@ -38,6 +38,7 @@ use co_review::{
 use crate::{
     answers::Case,
     approval::Shop,
+    approvers,
     fixture::{
         Outcome,
         SECOND_REPO,
@@ -407,6 +408,19 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
         let why = why.to_string();
         assert!(why.contains("holds `compared`"), "{set}, {field}: {why}");
     }
+    Ok(())
+}
+
+/// Break: leave the bonds out of what a round lacks, and a reviewer gives the approval at GitHub before anybody compared.
+#[test]
+fn a_side_that_nobody_compared_keeps_the_approval() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = approvers::unapproved()?;
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    let why = approvers::refused(&case.desk, &case.github, "team-lead")?;
+    assert!(why.contains("its author has yet to compare"), "{why}");
     Ok(())
 }
 

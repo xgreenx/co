@@ -3,6 +3,7 @@
 
 use std::{
     ffi::OsString,
+    fs,
     io::{
         self,
         Read as _,
@@ -16,6 +17,7 @@ use std::{
 use tempfile::TempDir;
 
 use co_command::shim::{
+    Approving,
     Expanded,
     GhAlias,
     GhCall,
@@ -62,7 +64,7 @@ impl Judge {
     fn new() -> Judge {
         let dir = tempfile::tempdir().expect("a folder");
         let gh = dir.path().join("gh");
-        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nfirst: pr \$1\nopen: pr ready\n";
+        let aliases = r"mm: pr merge\nm: mm\nsh: '!gh pr merge 9'\nv: pr view\nself: self\npr zz: pr view\npr lock: pr view\nrepo autolink zz: pr view\nok: pr review -a\nfirst: pr \$1\nopen: pr ready\n";
         gh.script(&format!(
             "#!/bin/sh\n[ -z \"$GH_CONFIG_DIR$XDG_CONFIG_HOME\" ] || exit 0\n[ \"$1 $2\" = 'alias list' ] && printf \"{aliases}\"\n"
         ))
@@ -441,4 +443,103 @@ fn gh_expands_its_own_commands_aliases_and_extensions() {
         expand(&["copilot-x", "run"]),
         Expanded::Extension("copilot-x".to_owned())
     );
+}
+
+/// Each form of an approval is read, with the pull request that gh would approve. Breaks: read the flags as words alone, so
+/// that `-ab` or a text named `-R` hides one; take a `-R` that is a text for the repository; leave out a form of `gh api`; or
+/// take a comment for an approval.
+#[test]
+fn a_call_that_approves_tells_which_pull_request() {
+    let judge = Judge::new();
+    let (gh, cwd) = (judge.gh.display().to_string(), judge.cwd());
+    let acts = Acts::read(Path::new("no folder"), true);
+    let env = Env::of(&[("GH_REPO", "acme/folder")]);
+    fs::write(Path::new(&cwd).join("event"), "APPROVE\n").expect("a file");
+    let shim = Shim {
+        real: &gh,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &acts,
+    };
+    let approves = |args: &[&str], stdin: &str| {
+        let (approving, input) = shim
+            .approving(&words(args), None, &mut stdin.as_bytes())
+            .expect("a call");
+        if let Some(mut input) = input {
+            let mut kept = String::new();
+            input.read_to_string(&mut kept).expect("the kept input");
+            assert_eq!(kept, stdin, "{args:?}");
+        }
+        approving
+    };
+    let of = |link: &str| Some(Approving::Of(link.parse().expect("a link")));
+    let shop = of("https://github.com/acme/shop/pull/9");
+    let folder = of("https://github.com/acme/folder/pull/9");
+    let line = |line: &str| approves(&line.split(' ').collect::<Vec<_>>(), "");
+    for given in [
+        "pr review 9 --approve -R Acme/shop",
+        "pr review -a 9 -RAcme/shop",
+        "pr review -ab text #9 --repo=acme/shop",
+        "-R acme/shop pr review 9 --approve=true",
+        "pr review https://github.com/acme/shop/pull/9 -a -R acme/other",
+        "pr review https://github.com/acme/shop/pull/9/files -a",
+        "ok 9 -R acme/shop",
+        "api repos/Acme/shop/pulls/9/reviews -f event=APPROVE",
+        "api repos/acme/shop/pulls/9/reviews -f body=x -F event=@event",
+        "api repos/acme/shop/pulls/9/reviews/4/events -f event=approve",
+        "api -X POST repos/acme/shop/pulls/9/reviews?event=APPROVE&body=x",
+        "api -X POST https://api.github.com/repos/acme/shop/pulls/9/reviews?event=%41PPROVE",
+    ] {
+        assert_eq!(line(given), shop, "{given}");
+    }
+    for given in [
+        "pr review 9 -a",
+        "pr review 9 -a -b -Racme/shop",
+        "pr review 9 -b -R -a",
+    ] {
+        assert_eq!(line(given), folder, "{given}");
+    }
+    let body = ["api", "repos/acme/shop/pulls/9/reviews", "--input", "-"];
+    for text in [
+        r#"{"event": "\u0041PPROVE"}"#,
+        r#"{"event": "COMMENT", "event": "APPROVE"}"#,
+    ] {
+        assert_eq!(approves(&body, text), shop, "{text}");
+    }
+    let mutation = "query=mutation { addPullRequestReview(input: {pullRequestId: 1, event: APPROVE}) { clientMutationId } }";
+    let by_variable = "query=mutation($e: PullRequestReviewEvent!) { submitPullRequestReview(input: {event: $e}) { clientMutationId } }";
+    for given in [
+        &["pr", "review", "--approve"][..],
+        &["pr", "review", "a-branch", "-a"],
+        &[
+            "api",
+            "repositories/7/pulls/9/reviews",
+            "-f",
+            "event=APPROVE",
+        ],
+        &[
+            "api",
+            "repos/{owner}/{repo}/pulls/9/reviews",
+            "-f",
+            "event=APPROVE",
+        ],
+        &["api", "graphql", "-f", mutation],
+        &["api", "graphql", "-f", by_variable, "-f", "e=APPROVE"],
+    ] {
+        assert_eq!(approves(given, ""), Some(Approving::Untold), "{given:?}");
+    }
+    for given in [
+        "pr review 9 --comment --body --approve",
+        "pr review 9 -cb -a",
+        "pr review 9 --request-changes -b x",
+        "pr review 9 --approve=false -c -b x",
+        "pr review 9 -c -b x -- -a",
+        "pr comment 9 --body APPROVE",
+        "api repos/acme/shop/pulls/9/reviews",
+        "api repos/acme/shop/pulls/9/reviews -f event=COMMENT -f body=approved",
+        "api repos/acme/shop/issues/9/comments -f body=APPROVE",
+    ] {
+        assert_eq!(line(given), None, "{given}");
+    }
 }
