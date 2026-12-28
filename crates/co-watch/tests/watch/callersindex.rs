@@ -51,6 +51,7 @@ use co_github::{
     Source,
 };
 use co_run::{
+    Adder,
     Lane,
     Runs,
     What,
@@ -386,6 +387,7 @@ impl Desk {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         };
         drop(
