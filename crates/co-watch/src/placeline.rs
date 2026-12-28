@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeSet,
+    mem,
     ops::Range,
     path::PathBuf,
     sync::{
@@ -200,6 +201,9 @@ pub struct Finished {
     /// Whether its last commit waits for the build that the lints read: it wants no place until then.
     #[serde(default)]
     pub unbuilt: bool,
+    /// Whether its author heard that how it stands could not be read.
+    #[serde(default)]
+    pub unread: bool,
 }
 
 /// What a look at the free places brings.
@@ -298,6 +302,7 @@ impl Finished {
             apart: None,
             asked: false,
             unbuilt: false,
+            unread: false,
         }
     }
 
@@ -415,7 +420,6 @@ impl Finished {
 
     /// A push at `now` made it work again, but for one whose author has a place.
     fn pushed(&mut self, now: At) {
-        self.asked = false;
         self.unbuilt = false;
         self.works = self.told.is_none().then_some(now);
         self.moves(now);
@@ -574,6 +578,16 @@ impl Finished {
             "**{what} stays a draft:** {why}\n\nIt keeps its place in line. Mend that, then ask once more: {how}."
         );
         Tell::ask(self.member.clone(), text, Wake::Now)
+    }
+
+    /// What its author hears where `why` kept the daemon from reading how it stands.
+    pub(crate) fn is_unread(&self, why: &str) -> Tell {
+        let (what, how) = self.goes_in_by();
+        let text = format!(
+            "**{what} waits still:** whether it may be ready could not be read: {why}\n\nIt keeps its place in line and is \
+             looked at again each minute. Where that goes on, ask once more: {how}."
+        );
+        Tell::notice(self.member.clone(), text, Wake::Now)
     }
 
     /// What its author hears once one of the `most` places of its repository is free.
@@ -994,6 +1008,15 @@ impl PlaceLine {
     /// The last commit of `change` is built, so it waits for a place alone.
     pub(crate) fn built(&self, change: &Finished) {
         self.of_same_head(change, |one| one.unbuilt = false);
+    }
+
+    /// How `change` stands could not be read. Answers whether its author is to hear of it: once for each time that they ask.
+    pub(crate) fn unread(&self, change: &Finished) -> bool {
+        let mut is_first = false;
+        self.of_same_head(change, |one| {
+            is_first = !mem::replace(&mut one.unread, true);
+        });
+        is_first
     }
 
     /// Something besides a place keeps `change` a draft from `now` on: whoever is next in line gets its place.

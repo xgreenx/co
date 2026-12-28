@@ -169,7 +169,7 @@ fn asking(member: &str) -> Asking {
 
 /// What marks drafts ready: how each stands, why none is marked, and those it marked.
 struct Marking {
-    stands: Mutex<Stands>,
+    stands: Mutex<Result<Stands, String>>,
     fails: Mutex<Option<String>>,
     marked: Mutex<Vec<PullRequestRef>>,
 }
@@ -177,7 +177,7 @@ struct Marking {
 impl Default for Marking {
     fn default() -> Marking {
         Marking {
-            stands: Mutex::new(Stands::Free),
+            stands: Mutex::new(Ok(Stands::Free)),
             fails: Mutex::default(),
             marked: Mutex::default(),
         }
@@ -186,7 +186,8 @@ impl Default for Marking {
 
 impl Marks for Marking {
     fn stands(&self, _: &PullRequestRef, _: &Sha) -> Result<Stands, Refusal> {
-        Ok(self.stands.lock().expect("how they stand").clone())
+        let stands = self.stands.lock().expect("how they stand").clone();
+        stands.map_err(Refusal::new)
     }
 
     fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
@@ -810,7 +811,7 @@ impl Crowding {
 
     /// From now on each draft stands so.
     fn stand(&self, stands: Stands) {
-        *self.marks.stands.lock().expect("how they stand") = stands;
+        *self.marks.stands.lock().expect("how they stand") = Ok(stands);
     }
 
     /// The requests marked ready so far.
@@ -927,6 +928,68 @@ fn a_draft_held_back_at_its_place_gives_it_to_the_next_in_line() {
         panic!("the next in line hears: {told:?}")
     };
     assert!(next.contains("is free for your branch `oven`"), "{next}");
+}
+
+/// Break: lose the line where the version before kept it, which knew no draft that waits for its build.
+#[test]
+fn a_line_of_the_version_before_is_read() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    crowding.judge.0.line.join(waits(None, "oven"));
+    let file = crowding.desk.tasks.root().join(PlaceLine::FILE);
+    let text = fs::read_to_string(&file).expect("the line");
+    let since = r#","asked":false,"unbuilt":false,"unread":false"#;
+    let before = text.replace(since, "");
+    assert_ne!(text, before, "{text}");
+    fs::write(&file, before).expect("the line");
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    assert_eq!(crowding.in_line(), ["oven"]);
+}
+
+/// Break: look after a push for the build of a commit that its author did not ask for.
+#[test]
+fn a_push_ends_the_wait_for_the_build_until_its_author_asks_again() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
+    crowding.judge.0.line.join(Finished {
+        ran_out: true,
+        asked: true,
+        unbuilt: true,
+        ..waits(Some(URL), "change-9")
+    });
+    crowding.pushes("change-9");
+    crowding.stand(Stands::Held("a/b.rs:2: fn next belongs on Row".to_owned()));
+    assert_eq!(crowding.told(), []);
+    crowding.stand(Stands::Free);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+
+    assert!(crowding.asks_ready(true).is_some());
+    assert_eq!(crowding.told().len(), 1);
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
+/// Breaks: leave its author waiting without a word; tell them at each look; or take it out of the line, though a later look
+/// may read it.
+#[test]
+fn an_author_hears_once_that_the_draft_was_not_read() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
+    assert!(crowding.asks_ready(true).is_some());
+    let unread = Err("git fetched no commit".to_owned());
+    *crowding.marks.stands.lock().expect("how they stand") = unread;
+    let told = crowding.told();
+    let [(member, text)] = told.as_slice() else {
+        panic!("its author hears: {told:?}")
+    };
+    assert_eq!(member, "local_developer");
+    assert!(
+        text.contains("git fetched no commit") && text.contains("gh pr ready"),
+        "{text}"
+    );
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+
+    crowding.stand(Stands::Free);
+    assert_eq!(crowding.told().len(), 1);
+    assert_eq!(crowding.marked(), [pull(URL)]);
 }
 
 /// Break: say nothing, or that it is ready, where GitHub did not take the mark.
@@ -1096,6 +1159,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         apart: None,
         asked: false,
         unbuilt: false,
+        unread: false,
     }
 }
 

@@ -442,6 +442,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         apart: None,
         asked: false,
         unbuilt: false,
+        unread: false,
     }
 }
 
