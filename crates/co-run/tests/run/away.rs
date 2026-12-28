@@ -1267,9 +1267,13 @@ exit 1
 fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outcome {
     let bench = Bench::open()?;
     let run = bench.run(&["forge", "test"])?;
-    let laid = [("forge".to_owned(), FORGE.to_owned())].into();
-    let (tree, laid) =
-        InTurn::trees(&System::default(), &bench.clone, &bench.head()?, &laid)?;
+    let laid_files = [("forge".to_owned(), FORGE.to_owned())].into();
+    let (tree, laid) = InTurn::trees(
+        &System::default(),
+        &bench.clone,
+        &bench.head()?,
+        &laid_files,
+    )?;
     assert_eq!(Some(tree), run.tree);
     let turn = InTurn {
         tree: laid,
@@ -1289,6 +1293,19 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
     assert!(command(&job).ends_with("in-turn --word 0 1 2 3 -- forge test"));
     let forge = format!("{}:forge", job.commit);
     assert_eq!(bench.git(&["show", &forge])?, FORGE.trim());
+    // The daemon adds such a run from a copy without files, which names no other repository.
+    let bare = bench.folder.path().join("bare.git");
+    let bare_text = bare.to_string_lossy();
+    bench.git(&["clone", "-q", "--bare", ".", &bare_text])?;
+    bench.git(&["-C", &bare_text, "remote", "remove", "origin"])?;
+    let (_, laid_there) =
+        InTurn::trees(&System::default(), &bare, &bench.head()?, &laid_files)?;
+    assert_eq!(laid_there, turn.tree);
+    let there = What {
+        clone: bare,
+        ..run.clone()
+    };
+    assert_eq!(bench.job(&there)?.command, job.command);
 
     let folder = tempfile::tempdir()?;
     let forge = folder.path().join("forge");
