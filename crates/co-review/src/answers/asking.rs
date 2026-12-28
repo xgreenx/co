@@ -335,7 +335,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
                 Some(Answer::NoIndex {
-                    why: Some(Why::NoCode),
+                    why: Some(Why::NoCode | Why::Untouched),
                     ..
                 }) => None,
                 Some(Answer::NoIndex { head, why }) => {

@@ -417,6 +417,24 @@ impl Desk {
         head
     }
 
+    /// A commit on `branch` of `origin`, which request 7 has for its head, that changes a text and the version of a dependency.
+    fn texts(origin: &Path, branch: &str) -> Sha {
+        let origin = origin.to_owned();
+        if branch != "trunk" {
+            origin.run(&["checkout", "--quiet", "-B", branch]);
+        }
+        for file in ["README.md", "Cargo.lock"] {
+            let text = fs::read_to_string(origin.join(file)).unwrap_or_default();
+            fs::write(origin.join(file), text + "# more\n").expect("written");
+        }
+        let commit: Sha = origin.commit_all("texts").parse().expect("a commit");
+        if branch != "trunk" {
+            origin.run(&["update-ref", "refs/pull/7/head", commit.as_str()]);
+            origin.run(&["checkout", "--quiet", "trunk"]);
+        }
+        commit
+    }
+
     fn traces_of(head: &Sha) -> Traces {
         let text = format!(
             r#"{{"form":1,"head":"{head}","index":"{head}","items":[],"calls":[]}}"#
@@ -678,6 +696,79 @@ fn a_commit_without_a_workspace_is_not_compiled() {
         assert_eq!(last, Some(whole.to_string()), "{file}");
     }
     assert_eq!(desk.missing(), None);
+}
+
+/// Breaks: compile a head whose request changes a text or the version of a dependency alone, or the commit that it began from;
+/// say nothing of why it has no index; look at it at each pass; or leave the next head alone, which changes code.
+#[test]
+fn a_head_that_changes_no_code_is_not_compiled() {
+    for is_ours in [true, false] {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let request = |head: &Sha| match is_ours {
+            true => desk.request(head),
+            false => desk.stranger_s(head),
+        };
+        let head = Desk::texts(&origin, "wider");
+        let main = Desk::merged(&origin, 3);
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        let mut pass = |head: &Sha, minutes| {
+            duty.reviewed = Arc::new(Open(vec![request(head)]));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            Yard::ends(&duty);
+            let asked = desk.compiler.asked().into_iter();
+            asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+        };
+        assert_eq!(pass(&head, 0), [main.to_string()], "not even {first}");
+        let shelf = match is_ours {
+            true => desk.shelf(),
+            false => desk.shelf().stranger_s(7),
+        };
+        let why = shelf.why(&head).expect("a look");
+        assert_eq!(why, Some(Why::Untouched), "ours: {is_ours}");
+        assert!(!desk.traces().holds(&head).expect("a look"));
+
+        fs::rename(&origin, origin.with_extension("away")).expect("moved");
+        assert_eq!(pass(&head, 1).len(), 1, "nothing is fetched again");
+        fs::rename(origin.with_extension("away"), &origin).expect("moved");
+        let next = Desk::head(&origin, 2);
+        assert_eq!(pass(&next, 2), [&main, &next].map(ToString::to_string));
+    }
+}
+
+/// Breaks: compile main for a text or for the version of a dependency; leave it alone for good, and a request with code has
+/// nothing to be compared with; or leave it alone though code changed before the last commit.
+#[test]
+fn main_is_compiled_for_code_or_once_a_request_with_code_needs_it() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let rests = Desk::commit("b");
+    desk.settle(&rests);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&rests));
+    let mut pass = |head: &Sha, minutes| {
+        duty.reviewed = Arc::new(Open(vec![desk.request(head)]));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let asked = desk.compiler.asked().into_iter();
+        asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+    };
+    let mut all = vec![first.to_string()];
+    assert_eq!(pass(&rests, 0), all);
+    let texts = Desk::texts(&origin, "trunk");
+    assert_eq!(pass(&rests, 10), all, "a text and a version");
+    assert_eq!(desk.missing(), None);
+
+    let head = Desk::head(&origin, 2);
+    all.extend([&texts, &head].map(ToString::to_string));
+    assert_eq!(pass(&head, 11), all, "a request with code begins there");
+
+    let code = Desk::merged(&origin, 3);
+    let last = Desk::texts(&origin, "trunk");
+    all.push(last.to_string());
+    assert_eq!(pass(&head, 20), all, "code came before {last}, in {code}");
 }
 
 /// Breaks: leave a repository without Rust alone; or take scripts beside a `Cargo.toml` without a lock file for nothing.
