@@ -895,9 +895,11 @@ impl Build<'_> {
             },
         }
         let mut compiled = so_far.compiled;
-        // Of a workspace that may be read at another time it is not known which folders are its own.
+        // Of a workspace that may be read at another time it is not known which folders are its own. Where none was read, the
+        // commit that mends it takes up each folder.
         let mut unread = compiled.unread.values().chain(compiled.apart.values());
-        if unread.all(|why| matches!(why, NoPart::InCommit(_)))
+        if !so_far.done.is_empty()
+            && unread.all(|why| matches!(why, NoPart::InCommit(_)))
             && let Err(error) = self.keep(&so_far.kept)
         {
             tracing::warn!(%error, "the incremental folders that no build takes up stay");
