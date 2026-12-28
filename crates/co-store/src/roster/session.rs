@@ -52,6 +52,9 @@ pub enum SessionError {
 impl Refuses for SessionError {}
 
 impl Session {
+    /// The variables that name a session.
+    pub const VARIABLES: [&str; 2] = [HOST_SESSION, CLAUDE];
+
     /// The forms [`Session::is_id`] takes, for a refusal to name.
     pub const ID_FORMS: &str =
         "a local_… id from the desktop app or a headless Claude session's id";

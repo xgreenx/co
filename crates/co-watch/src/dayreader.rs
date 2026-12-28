@@ -20,6 +20,7 @@ use co_core::{
     Build,
     ConfigError,
     Home,
+    Live,
     MANAGER,
     Refusal,
     Replace as _,
@@ -31,6 +32,7 @@ use co_messages::messages::{
     room::Room,
 };
 use co_reader::{
+    CharacterPrice,
     Day,
     DayReader,
     DayText,
@@ -50,6 +52,10 @@ use co_store::{
     store::ReadStore,
 };
 use co_sys::OwnFolder as _;
+use co_usage::prices::{
+    Prices,
+    Unpriced,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -94,6 +100,8 @@ pub struct ReadDays<S> {
     pub home: Home,
     /// What reads a day.
     pub reader: DayReader,
+    /// What a model's tokens cost.
+    pub prices: Live<Prices>,
 }
 
 /// What the duty keeps between passes.
@@ -110,6 +118,9 @@ pub enum DayError {
     /// The settings do not read.
     #[error(transparent)]
     Settings(#[from] ConfigError),
+    /// The model has no price.
+    #[error(transparent)]
+    Unpriced(#[from] Unpriced),
     /// The members do not read.
     #[error(transparent)]
     Members(#[from] Refusal),
@@ -348,7 +359,8 @@ impl<S: Staffed> ReadDays<S> {
             return Ok(None);
         }
         rows.extend(self.messages(&directory, from, end)?);
-        Ok(Some(Day::of(rows, &left_out).text(self.day.dollars)))
+        let price = CharacterPrice::by(&self.prices.now(), &self.model)?;
+        Ok(Some(Day::of(rows, &left_out).text(price, self.day.dollars)))
     }
 }
 

@@ -623,6 +623,15 @@ const typedOf = (type) => {
   if (ast.isUnionTypeNode(type) || ast.isIntersectionTypeNode(type)) return type.types.map(typedOf).find(Boolean)
   if (ast.isParenthesizedTypeNode(type)) return typedOf(type.type)
   if (ast.isTypeQueryNode(type)) return declaredOf(meaning(ast.isQualifiedName(type.exprName) ? type.exprName.right : type.exprName))
+  if (ast.isImportTypeNode(type)) {
+    const { qualifier, argument, isTypeOf } = type
+    const name = qualifier && ast.isQualifiedName(qualifier) ? qualifier.right : qualifier
+    const own = name && meaning(name)
+    const from = ast.isLiteralTypeNode(argument) && ast.isStringLiteral(argument.literal) ? argument.literal.text : undefined
+    const of = own && !isLibrary(own) ? declaredOf(own) : packageAt(from, name?.text ?? 'default')
+    // `typeof` gives what stands there and not a value of that type, so its call goes by its own name.
+    return of ? (isTypeOf ? of : { module: of.module }) : undefined
+  }
   if (!ast.isTypeReferenceNode(type)) return undefined
   const [one] = type.typeArguments ?? []
   const wraps = one && ast.isIdentifier(type.typeName) ? type.typeName.text : undefined

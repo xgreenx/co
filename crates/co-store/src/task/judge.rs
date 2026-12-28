@@ -31,6 +31,7 @@ use co_github::{
     FileDiff,
     GitHub,
     GitHubError,
+    Proof,
 };
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -268,7 +269,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
     }
 
     /// The four facts GitHub proves of a pinned line's move: it changes that one line and nothing else, its new commit is
-    /// on main of the line's repository, only ahead of the one it named, and every check passed there.
+    /// on main of the line's repository, only ahead of the one it named, and every check passed there, or passed on the
+    /// same files before the merge ([`Commit::prove_early`]).
     fn moved(&self, repo: &Repo, files: &[FileDiff]) -> Result<Pin, GitHubError> {
         let pinned = |file: &FileDiff| {
             self.table
@@ -299,16 +301,17 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             repo: line.of.clone(),
             rev: to,
         };
-        match commit.prove(self.github) {
-            Ok(()) => {}
+        let proof = match commit.prove_early(self.github) {
+            Ok(proof) => proof,
             Err(CommitError::Unread { error, .. }) => return Err(*error),
             Err(why) => return Ok(Pin::Unproven(why.to_string())),
-        }
+        };
         Ok(Pin::Proven(Proven {
             path: line.path.clone(),
             key: line.key.clone(),
             from,
             commit,
+            proof,
             // `requires = []` asks for no review: an empty group would wait for an approve nobody can give.
             groups: Some(line.requires.clone())
                 .filter(|group| !group.is_empty())
@@ -396,6 +399,8 @@ pub struct Proven {
     pub from: Sha,
     /// The commit it names now.
     pub commit: Commit,
+    /// On what that one is proven.
+    pub proof: Proof,
     /// The review groups the move needs in place of all others.
     pub groups: Vec<Group>,
 }
@@ -407,6 +412,7 @@ impl fmt::Display for Proven {
             key,
             from,
             commit,
+            proof,
             ..
         } = self;
         writeln!(
@@ -419,7 +425,7 @@ impl fmt::Display for Proven {
             f,
             "- it is only ahead of {from}, the commit the line named;"
         )?;
-        writeln!(f, "- every check passed there;")?;
+        writeln!(f, "- {proof};")?;
         write!(f, "- each merge since {from} had its reviews.")
     }
 }

@@ -627,7 +627,7 @@ impl Turn {
                 command
             }
             (Starts::Copy(copies), Some(tree)) => {
-                let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
+                let copy = copies.at(what, self.entry.place.unwrap_or(1));
                 match copy.command(what, tree, &words) {
                     Ok(command) => {
                         output = Some(copy.into_output());

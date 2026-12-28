@@ -31,7 +31,6 @@ use co_ledger::{
         Stages,
     },
 };
-use co_messages::messages::room::Room;
 use co_review::{
     bonds::Bonds,
     company::Company,
@@ -69,7 +68,13 @@ use serde::{
     Serialize,
 };
 
-use crate::cmd::daemon::pressing::ReadStages;
+use crate::cmd::daemon::{
+    moving::{
+        Moving,
+        RoomMoves,
+    },
+    pressing::ReadStages,
+};
 
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
@@ -419,10 +424,10 @@ pub struct KeptPages<G> {
     pub build: Build,
     /// The tasks.
     pub store: Arc<ReadStore>,
-    /// Holds the questions that keep a task from closing.
-    pub room: Arc<Room>,
     /// How far each open row is.
     pub stages: Arc<StageReads<G>>,
+    /// What moves the members' rows on.
+    pub moving: Moving,
 }
 
 impl<G: Send + Sync> KeptPages<G> {
@@ -430,8 +435,12 @@ impl<G: Send + Sync> KeptPages<G> {
         let closed = self.build.closed_tasks()?;
         Ok(Pages {
             company: Company {
-                questions: Box::new(&*self.room),
+                questions: Box::new(&*self.moving.room),
                 stages: Box::new(ReadStages(&self.stages)),
+                moves: Box::new(RoomMoves {
+                    store: &self.store,
+                    moving: &self.moving,
+                }),
                 ..Company::watcher(&set.config, &set.build, &*self.store)
             },
             stages: Box::new(|asked| self.stages.serve(asked)),

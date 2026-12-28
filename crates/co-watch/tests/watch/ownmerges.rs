@@ -66,6 +66,8 @@ impl Case {
             .insert(URL.to_owned(), ci_at(HEAD, None, "menu", "main"));
         let landed = Landed {
             commit: commit_id(LANDED),
+            tree: commit_id(LANDED),
+            parent: None,
             pr: Some(pr),
         };
         github.merged_in.insert(COMPANY.to_owned(), vec![landed]);
@@ -130,7 +132,17 @@ fn every_other_commit_is_named_with_why() {
         (
             Case::with(|case| {
                 let commit = commit_id(LANDED);
-                merged_in(case, vec![Landed { commit, pr: None }]);
+                let tree = commit.clone();
+                let pr = None;
+                merged_in(
+                    case,
+                    vec![Landed {
+                        commit,
+                        tree,
+                        parent: None,
+                        pr,
+                    }],
+                );
             }),
             "no pull request brought it",
         ),

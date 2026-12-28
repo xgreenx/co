@@ -113,6 +113,7 @@ use super::{
         Tries,
     },
     turn::Turn,
+    unpinned::Takes,
 };
 use crate::{
     Checked,
@@ -489,6 +490,7 @@ impl CliCommand for VersionArgs {
                 page: &tell,
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
+                takes: Takes::Served,
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

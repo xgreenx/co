@@ -316,7 +316,7 @@ fn issue_watch() -> IssueWatch {
 fn watched_issues() -> WatchedIssues {
     WatchedIssues {
         rows: vec![issue_watch()],
-        model: "a-model".into(),
+        model: "claude-opus-5-6".into(),
     }
 }
 
@@ -578,6 +578,7 @@ impl Worker {
                     program: PathBuf::from("claude"),
                     env: Env::default(),
                     folder: PathBuf::from("/"),
+                    prices: Live::default(),
                 },
                 sends: notify.clone(),
                 clock: Arc::new(on.clock.clone()),

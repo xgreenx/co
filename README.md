@@ -208,6 +208,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
+| [`prices.toml`](crates/co-fixtures/build/prices.toml) | what a million tokens of a model cost, beside [the list prices of the usual ones](crates/co-usage/src/prices.toml) |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
@@ -255,11 +256,30 @@ ln -s ../build/company.toml /path/to/company/bin/co-current.toml
 ```
 A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
 
+**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. 0.11.0 and the versions before it can't update themselves: from one of them go on with the program before, `/path/to/company/bin/co-<name> update`. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
+
+A company that `co init` of 0.11.0 or an earlier one made does the first step by hand, since that program ends there with an error of git's. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest, move it over `bin/co-current`, and run `bin/co-current settings lay` and `bin/co-current settings lay --hooks`.
+
+**A version of the company's choice:** to have every change of the version reviewed like code, name it in `build/co/Cargo.toml`. `co update` then installs that one alone, once GitHub, by the login of `gh`, says that the checks of its commit passed. The commit and the SHA-256 stand on the release's page.
+```toml
+[package]
+name = "company"
+version = "0.1.0"
+
+[package.metadata.co]
+version = "0.11.0"
+commit = "<the release's commit, 40 characters>"
+sha256.aarch64-apple-darwin = "<its SHA-256>"
+
+[dependencies]
+co-cli = { git = "https://github.com/xgreenx/co", rev = "<the same commit>" }
+```
+
 `co settings check` lists all that is wrong in the settings, the hooks of `.claude/settings.json`, the briefs and the short texts, and asks each line of `build/expected.toml`: there you write what your own settings must answer, with a word on each kind of line in the sample's. It ends with 3 where something is wrong.
 
 `co settings` names the first setting that is wrong. With all of them right it prints the files whose change the daemon takes as it runs once `co update` asks, and those that need its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
+The sample's `.gitignore` keeps the programs, their link, the prompts' exports and the tasks out of git.
 
 ### Role prompts
 
@@ -422,7 +442,7 @@ A `git push` of a member has its commit checked there first and ends with code 7
 
 ### Model files
 
-`co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
+`co recall` finds the members' notes by their words. To find them by meaning too, run the command that `co settings` prints for the search by meaning: it brings the files of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a), or of the model that `[model]` of [`memory.toml`](crates/co-fixtures/build/memory.toml) names.
 
 ## Set up a project in Rust
 
@@ -442,6 +462,7 @@ It says what the project gets and what is still missing; it then ends with 3. It
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
 - **A package that asks a network or a database** goes there too, as `[[package]]` with the `name` of the crate that defines the call and the `calls` that ask: `ask-in-loop` then names a loop that calls one for each item. A package of npm is a `[[module]]` there, by its name without what follows it in an import, with `default` for a call of the package itself and, in `gives`, those of its `calls` that answer with a client. The usual ones are known, in [this file](crates/co-callers/src/lints/packages.toml).
+- **A type of another package whose form misleads** goes there as `[[type]]`, with the `name` as `<crate>::<name>`, whether it is a `value` and `why`. `free-function` names a function whose first parameter is an object. A value is a type of another package that has a comparison or is made of a list, such as a text, a number or a list; a record with public fields is none. `clippy/check.sh` reads no such row.
 - **A new version of `co`** whose clippy or `co-facts` changed reads each main branch and each open pull request anew, and compiles every crate of the project once more for it. What the version before read serves until then.
 - **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried again after an hour.
 - **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source.
@@ -469,7 +490,7 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
-The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox and fail inside another one.
+The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox, or a program that refuses to run inside one, and fail inside a sandbox.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 

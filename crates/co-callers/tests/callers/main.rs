@@ -8,6 +8,7 @@ mod compiled;
 mod contracts;
 mod doors;
 mod form;
+mod free;
 mod guards;
 mod holes;
 mod lints;

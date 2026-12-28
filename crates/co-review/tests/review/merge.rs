@@ -604,7 +604,7 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
             .merge(github.merging(), slice::from_ref(&request), |_, _| ())
             .next();
         let merged = attempt.ok_or("the attempt")?.merged?;
-        match (merged.unnamed.as_slice(), told) {
+        match (merged.told.as_slice(), told) {
             ([], None) => {}
             ([line], Some(told)) => assert!(line.contains(told), "{line}"),
             (lines, _) => return Err(format!("{file} {unnamed:?}: {lines:?}").into()),
@@ -816,6 +816,44 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
         read: Some(LATER.parse()?),
     };
     assert!(read.by("manager")?.is_ok());
+    Ok(())
+}
+
+/// Breaks, each in turn: ask to read a check that no rule requires; or tell nothing of it.
+#[test]
+fn a_check_that_no_rule_requires_is_told_and_holds_no_merge() -> Outcome {
+    for (state, told) in [
+        (RollupState::Failure, "these checks failed: browsers"),
+        (RollupState::Pending, "checks still running"),
+    ] {
+        let desk = Desk::open()?.approved(URL)?.later();
+        let github = with(|ci, merge, _| {
+            merge.status = MergeStatus::Unstable;
+            ci.state = Some(state);
+            ci.required = vec!["ci".to_owned()];
+            ci.passed = ci.required.clone();
+            let browsers = vec!["browsers".to_owned()];
+            match state {
+                RollupState::Failure => ci.failing = browsers,
+                _ => ci.running = browsers,
+            }
+        })?;
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: Some(Vec::new()),
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let mut co = desk.co("manager");
+        let attempt = co
+            .merge(github.merging(), slice::from_ref(&request), |_, _| ())
+            .next();
+        let merged = attempt.ok_or("the attempt")?.merged?;
+        assert_eq!(merged.told, [told], "{state}");
+    }
     Ok(())
 }
 

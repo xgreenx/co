@@ -395,6 +395,22 @@ pub struct Compare {
 }
 
 impl Compare {
+    /// The same list of files, which holds none of their patches.
+    pub(crate) fn without_patches(&self) -> Compare {
+        let files = self.files.iter().map(|file| FileDiff {
+            filename: file.filename.clone(),
+            status: file.status.clone(),
+            previous_filename: file.previous_filename.clone(),
+            blob: file.blob.clone(),
+            patch: None,
+            changes: file.changes,
+        });
+        Compare {
+            files: files.collect(),
+            merge_base: self.merge_base.clone(),
+        }
+    }
+
     /// Each file's path, and its old path where it was renamed.
     pub fn paths(&self) -> BTreeSet<&str> {
         self.files.iter().flat_map(FileDiff::paths).collect()
@@ -826,6 +842,19 @@ impl Ci {
                 self.state,
                 Some(RollupState::Pending | RollupState::Expected)
             )
+    }
+
+    /// Whether the check `name` ran at the head and passed, in the newest run of each workflow that has it. GitHub counts a
+    /// skipped one as passed; here it is not.
+    pub fn has_passed(&self, name: &str) -> bool {
+        let mut named = self.checks.iter().filter(|check| check.name == name);
+        let passed = |check: &HeadCheck| {
+            let outcome = Some(Outcome::Passed);
+            matches!(check.stands, CheckStands::Ended { outcome: told, .. } if told == outcome)
+        };
+        named
+            .next()
+            .is_some_and(|first| passed(first) && named.all(passed))
     }
 
     /// Whether a commit status that is settled is among its checks: no event tells when it changes.

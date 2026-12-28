@@ -39,6 +39,12 @@ pub enum GitHubError {
         /// What it printed on stderr, trimmed.
         stderr: String,
     },
+    /// Nobody is signed in to `gh`, so it asked nothing.
+    #[error("`{command}` asked nothing: nobody is signed in to `gh` here")]
+    SignedOut {
+        /// The command line, as typed.
+        command: String,
+    },
     /// The command gave no answer: it did not start, or ran past its deadline and was ended.
     #[error("`{command}` failed: {source}")]
     Run {
@@ -239,6 +245,7 @@ impl GitHubError {
             | Self::Untold(_)
             | Self::Late(_)
             | Self::OwnersLogin
+            | Self::SignedOut { .. }
             | Self::Unasked => false,
             _ => true,
         }
@@ -246,6 +253,18 @@ impl GitHubError {
 }
 
 impl GitHubError {
+    /// Whether this machine has nobody to ask GitHub as: no `gh`, or nobody who is signed in to it.
+    pub fn nobody_signed_in(&self) -> bool {
+        match self {
+            Self::SignedOut { .. } => true,
+            Self::Run {
+                source: RunError::Spawn { source, .. },
+                ..
+            } => source.kind() == ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+
     /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
     /// the two, nor whether another login would see it.
     pub(crate) fn hidden(&self) -> bool {
