@@ -2704,6 +2704,44 @@ fn what_waits_is_counted_from_the_branch() {
     );
 }
 
+/// Breaks: ask git where both refs name one commit; or take two refs that no file tells of for one commit.
+#[test]
+fn git_is_asked_what_waits_unless_both_refs_name_one_commit() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let logs = Arc::clone(&asked);
+    let counting = Watched::new(move |call: &Call<'_>| {
+        if call.sub == "log" && call.names("--not") {
+            logs.fetch_add(1, Ordering::Relaxed);
+        }
+        call.run()
+    });
+    clones
+        .store(&main, Writers::Any)
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["real".to_owned()])
+        })
+        .expect("the write");
+    let store = Store::branch(main.join(".tasks"), Writers::Any, counting);
+    let waiting = || {
+        let waiting = store.unpublished().expect("the count");
+        waiting.map(|waiting| waiting.count)
+    };
+    assert!(waiting().is_some(), "origin has no such branch");
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    git(
+        &main.join(".tasks"),
+        &["push", "-q", "origin", "HEAD:refs/heads/tasks"],
+    );
+    git(&main, &["fetch", "-q", "origin"]);
+    assert_eq!(waiting(), None);
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    fs::remove_file(main.join(".git/refs/heads/tasks")).expect("a loose ref");
+    fs::remove_file(main.join(".git/refs/remotes/origin/tasks")).expect("a loose ref");
+    assert!(store.unpublished().is_err(), "nothing tells of either");
+}
+
 /// A commit time git prints as no time is an error, never a commit unpublished since 1970.
 #[test]
 fn an_unpublished_commit_whose_time_reads_as_none_is_an_error() {

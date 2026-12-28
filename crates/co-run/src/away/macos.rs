@@ -19,6 +19,7 @@ use co_core::{
     Ancestry as _,
     Fork,
     GitDir,
+    SANDBOX_TESTS,
     Sha,
     Whole as _,
     pattern,
@@ -265,6 +266,13 @@ impl MacCode {
             .chain(module.and_then(OsStr::to_str));
         MacCode::of_suite(file, &tests.suites)
             && items.any(|item| tests.names.iter().any(|name| MacCode::picks(name, item)))
+    }
+
+    /// Whether `file` of a test program lies in its module [`SANDBOX_TESTS`], or is that.
+    pub(crate) fn is_of_sandbox(file: &str) -> bool {
+        MacCode::module(file)
+            .split("::")
+            .any(|module| module == SANDBOX_TESTS)
     }
 
     /// Whether `file` belongs to one of the test programs `suites`, or to any where there are none.
