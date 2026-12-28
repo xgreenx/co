@@ -25,15 +25,19 @@ use crate::compiled::Written as _;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// The build script of the program: it names the commit as the real one does.
+/// The build script of the program: it asks git for the commit and its time, as the real one does.
 const NAMES: &str = r#"
 use std::{env, process::Command};
 
 fn main() {
     assert!(env::var_os("CO_OF_MAIN").is_some());
-    let told = Command::new("git").args(["rev-parse", "--short=8", "HEAD"]).output().unwrap();
-    assert!(told.status.success(), "{}", String::from_utf8_lossy(&told.stderr));
-    println!("cargo::rustc-env=COMMIT={}", String::from_utf8(told.stdout).unwrap().trim());
+    let told = |words: &[&str]| {
+        let told = Command::new("git").args(words).output().unwrap();
+        assert!(told.status.success(), "{}", String::from_utf8_lossy(&told.stderr));
+        String::from_utf8(told.stdout).unwrap().trim().to_owned()
+    };
+    println!("cargo::rustc-env=COMMIT={}", told(&["rev-parse", "--short=8", "HEAD"]));
+    assert!(!told(&["show", "--no-patch", "--format=%cI", "HEAD"]).is_empty());
     tries();
 }
 "#;
@@ -50,7 +54,7 @@ fn tries() {
     for file in [
         version.join("record.toml"),
         version.join("co"),
-        version.join("clippy/code/clippy/1.100.1/src/main.rs"),
+        version.join("clippy/code/clippy").join(SERVED).join("src/main.rs"),
         build.join("co-clippy.gz"),
         build.join("carried/co-clippy"),
         build.join("code/crates/co-cli/src/main.rs"),
@@ -135,6 +139,8 @@ impl Version {
                 "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
             )
         };
+        let served = Compiler::SERVES.version();
+        let tries = format!("const SERVED: &str = \"{served}\";\n{tries}");
         let program = format!(
             "{}[[bin]]\nname = \"co\"\npath = \"src/main.rs\"\n",
             package("co-cli")
@@ -149,22 +155,24 @@ impl Version {
             ("crates/co-cli/build.rs", &format!("{NAMES}{tries}")),
             ("crates/co-cli/src/main.rs", &format!("{PROGRAM}{before}")),
             ("clippy/fetch.sh", FETCH),
-            (
-                "clippy/1.100.1/Cargo.toml",
-                &format!("[workspace]\n{}", package("co-clippy")),
-            ),
-            ("clippy/1.100.1/rust-toolchain.toml", &chosen),
-            (
-                "clippy/1.100.1/.cargo/config.toml",
-                "[env]\nRUSTC_BOOTSTRAP = \"1\"\n",
-            ),
-            ("clippy/1.100.1/build.rs", BUILDS_CLIPPY),
-            ("clippy/1.100.1/src/main.rs", CLIPPY),
         ] {
             at.put(file, text)?;
         }
+        let clippy = at.join("clippy").join(served);
+        for (file, text) in [
+            (
+                "Cargo.toml",
+                format!("[workspace]\n{}", package("co-clippy")).as_str(),
+            ),
+            ("rust-toolchain.toml", &chosen),
+            (".cargo/config.toml", "[env]\nRUSTC_BOOTSTRAP = \"1\"\n"),
+            ("build.rs", BUILDS_CLIPPY),
+            ("src/main.rs", CLIPPY),
+        ] {
+            clippy.put(file, text)?;
+        }
         at.lock()?;
-        at.join("clippy/1.100.1").lock()?;
+        clippy.lock()?;
         let commit = at.commit_all("a version").parse()?;
         Ok(Version {
             clone,
@@ -213,7 +221,9 @@ fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcom
     let source = version
         .kept
         .path()
-        .join("clippy/code/clippy/1.100.1/src/main.rs");
+        .join("clippy/code/clippy")
+        .join(Compiler::SERVES.version())
+        .join("src/main.rs");
     assert_eq!(fs::read_to_string(source)?, CLIPPY);
     Ok(())
 }
