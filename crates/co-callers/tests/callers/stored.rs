@@ -44,11 +44,33 @@ pub struct Asked {
     pub had: u8,FIELD
     pub shared: Shared,
     pub within: Within,
+    pub doubted: Doubted,
+}
+
+pub trait Parts {
+    fn parts(&self);
+}
+
+#[automatically_derived]
+impl Parts for Asked {
+    fn parts(&self) {
+        serde::write(&self.within);
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Within {
     pub had: u8,FIELD
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Doubted {
+    pub had: u8,FIELD
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Ungiven {
+    pub doubted: Doubted,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -263,7 +285,7 @@ impl Asks for str {
     }
 }
 
-/// Break: ask about a type that only a route holds, itself or by another one.
+/// Breaks: ask about a type that only a route holds, itself or by another one; or take what a derive writes for the code's own.
 #[test]
 fn what_goes_over_a_socket_alone_is_not_asked_about() {
     assert!(!"Asked".is_asked(), "{:?}", *ASKED);
@@ -271,12 +293,13 @@ fn what_goes_over_a_socket_alone_is_not_asked_about() {
 }
 
 /// Breaks: pass over a type that a route holds and a file too, by a type that is stored; one that the code gives to serde
-/// itself; or one that nothing is known to store.
+/// itself; or one that nothing is known to store, or that lies in such a one.
 #[test]
 fn what_a_route_and_a_file_share_is_asked_about() {
     assert!("Shared".is_asked(), "{:?}", *ASKED);
     assert!("Sent".is_asked(), "{:?}", *ASKED);
     assert!("Unsaved".is_asked(), "{:?}", *ASKED);
+    assert!("Doubted".is_asked(), "{:?}", *ASKED);
 }
 
 /// Break: ask about what stands in a file whose name another number changes, or what only that holds.
@@ -319,6 +342,12 @@ pub struct Ignored { pub dev: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Newer { pub dev: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Emptied { pub dev: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Strange { pub dev: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Whole { pub dev: u8, pub disk: Option<u8> }
@@ -364,6 +393,12 @@ pub struct Ignored { pub dev: u8, pub disk: u8 }
 pub struct Newer { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct Emptied { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Strange { pub dev: u8, pub disk: u8 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Whole { pub dev: u8, pub disk: u8 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -395,13 +430,18 @@ pub struct Part { pub part: u8 }
 ";
 
 /// The texts of the version before, each by its type.
-const TEXTS: [(&str, &str); 11] = [
+const TEXTS: [(&str, &str); 13] = [
     ("tests/stored/shop.Take.json", "{\"dev\": 1}\n"),
     ("tests/stored/shop.Unread.json", "{\"dev\": 1}\n"),
     ("tests/stored/shop.Ignored.json", "{\"dev\": 1}\n"),
     (
         "tests/stored/shop.Newer.json",
         "{\"dev\": 1, \"disk\": 2}\n",
+    ),
+    ("tests/stored/shop.Emptied.json", "{}\n"),
+    (
+        "tests/stored/shop.Strange.json",
+        "{\"dev\": 1, \"odd\": 2}\n",
     ),
     (
         "tests/stored/shop.Whole.json",
@@ -427,6 +467,8 @@ fn an_older_one_reads() {
     let texts = [
         include_str!(\"stored/shop.Take.json\"),
         include_str!(\"stored/shop.Newer.json\"),
+        include_str!(\"stored/shop.Emptied.json\"),
+        include_str!(\"stored/shop.Strange.json\"),
         include_str!(\"stored/shop.Whole.json\"),
         include_str!(\"stored/shop.Turned.json\"),
         include_str!(\"stored/shop.Kinds.jsonl\"),
@@ -435,7 +477,7 @@ fn an_older_one_reads() {
         include_str!(\"stored/shop.Loose.json\"),
         include_str!(\"stored/shop.Flat.json\"),
     ];
-    assert_eq!(texts.len(), 9);
+    assert_eq!(texts.len(), 11);
 }
 
 #[test]
@@ -494,10 +536,11 @@ fn a_text_that_no_running_test_names_shows_nothing() {
     }
 }
 
-/// Breaks: take a text of the new form for one of the old; or one of the old form that has the field.
+/// Breaks: take a text of the new form for one of the old, or one that lacks a field which the old form needs or has one that it
+/// does not know; or one of the old form that has the field.
 #[test]
 fn a_text_that_does_not_show_the_change_is_named() {
-    for of in ["Newer", "Whole"] {
+    for of in ["Newer", "Whole", "Emptied", "Strange"] {
         let [asked, shown] = told(of);
         let why = format!(
             "(`tests/stored/shop.{of}.json` holds none of the version before without `disk`)"
