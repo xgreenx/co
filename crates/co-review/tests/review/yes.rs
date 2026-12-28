@@ -833,8 +833,8 @@ fn the_state_asks_nobody_to_name_a_decision_that_links_the_request_or_holds_no_m
 /// a check may give to the company; or tell it once more after the decision is named.
 #[test]
 fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outcome {
-    let desk = Desk::asking()?;
-    let pr: PullRequestRef = URL.parse()?;
+    let (desk, _, pr) = Desk::path_of_the_owners()?;
+    let owners = "alerts/a.yaml";
     let asked = |member: &str, file: &str| -> Outcome<Option<String>> {
         let task = desk.store().load(desk.id().as_str())?;
         let files = [file.to_owned()];
@@ -843,15 +843,15 @@ fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outco
             .decision_to_name(&task, (&pr, member), &files))
     };
     let author = "local_developer";
-    let says = asked(author, "CODEOWNERS")?.ok_or("nothing asked")?;
-    let names = format!("`co pr link {} {URL} --decision P-…`", desk.id());
+    let says = asked(author, owners)?.ok_or("nothing asked")?;
+    let names = format!("`co pr link {} {pr} --decision P-…`", desk.id());
     assert!(says.contains(&names), "{says}");
-    assert_eq!(asked("local_peer", "CODEOWNERS")?, None);
-    assert_eq!(asked(author, ".github/dependabot.yml")?, None);
+    assert_eq!(asked("local_peer", owners)?, None);
+    assert_eq!(asked(author, "live/a.yaml")?, None);
     assert!(
         desk.co("developer")
             .decides(desk.id(), &pr, desk.say_yes()?)?
     );
-    assert_eq!(asked(author, "CODEOWNERS")?, None);
+    assert_eq!(asked(author, owners)?, None);
     Ok(())
 }

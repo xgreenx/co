@@ -90,9 +90,6 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Decision,
-    Ends,
-    Level,
-    Reach,
     Wanted,
 };
 use co_lints::{
