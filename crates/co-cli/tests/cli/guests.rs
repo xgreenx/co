@@ -61,9 +61,14 @@ fn this_program_reads_in_the_fence() -> Outcome {
         ("deep.ts".to_owned(), &*deep),
         ("next.ts".to_owned(), &*large),
     ];
-    let told = kept.read(READ, &files)?.to_string();
-    assert!(told.contains("- next.ts:1: `f`"), "{told}");
-    assert!(told.contains("`deep.ts`: it nests too deep"), "{told}");
+    let told = kept.read(READ, &files)?;
+    let found: Vec<&str> = told.finds.iter().map(|one| one.file.as_str()).collect();
+    assert_eq!(found, ["next.ts"], "{told}");
+    let unread = told.unread().unwrap_or_default();
+    assert!(
+        unread.contains("- `deep.ts`: it nests too deep"),
+        "{unread}"
+    );
     Ok(())
 }
 
@@ -80,7 +85,7 @@ fn files_that_each_end_the_reader_end_with_its_time() -> Outcome {
     let told = kept.read(Duration::from_secs(2), &files)?;
     assert!(told.finds.is_empty(), "{told}");
     let unread = told.unread().unwrap_or_default();
-    assert!(unread.contains("`last.ts`"), "{unread}");
+    assert!(unread.contains(" and 96 more: "), "all 101: {unread}");
 
     let next = kept.read(READ, &[last])?;
     assert_eq!(next.finds.len(), 1, "{next}");
