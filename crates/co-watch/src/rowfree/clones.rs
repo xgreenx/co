@@ -15,10 +15,12 @@ use std::{
 use co_core::{
     CommandRunner,
     GitDir,
+    Home,
     OthersClone,
     PushRef,
     Refusal,
     Repo,
+    company::places,
 };
 use co_github::NotFound;
 use jiff::Timestamp;
@@ -31,6 +33,8 @@ const DEEP: usize = 2;
 /// The clones in one member's work folder.
 pub(crate) struct Clones<'r> {
     folder: PathBuf,
+    /// The home that the checkouts of local projects stand below.
+    home: &'r Home,
     runner: &'r dyn CommandRunner,
 }
 
@@ -106,10 +110,12 @@ impl<'r> Clones<'r> {
     pub(crate) fn of(
         work: &Path,
         name: &str,
+        home: &'r Home,
         runner: &'r dyn CommandRunner,
     ) -> Clones<'r> {
         Clones {
             folder: work.join(name),
+            home,
             runner,
         }
     }
@@ -163,8 +169,10 @@ impl<'r> Clones<'r> {
     pub(crate) fn worked(&self, repos: &[Repo]) -> Result<Vec<Worked>, Refusal> {
         let mut found = Vec::new();
         for path in self.paths()?.clones {
-            let origin = self.git(&path, &["remote", "get-url", "origin"])?;
-            let Some(repo) = origin.and_then(|url| Repo::of_remote(&url)) else {
+            let clone = GitDir::of(&path);
+            let Some(repo) =
+                clone.and_then(|clone| clone.repository(places(), self.home))
+            else {
                 continue;
             };
             if repos.is_empty() || repos.contains(&repo) {

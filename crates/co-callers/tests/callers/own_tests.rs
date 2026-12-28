@@ -2,6 +2,7 @@
 
 use co_callers::{
     Files,
+    FoundTests,
     OwnTests,
     OwnTestsError,
 };
@@ -13,6 +14,14 @@ use crate::code::write;
 
 /// The commands of a commit that holds `files`, each with the folder it starts in.
 fn told(files: &[(&str, &str)]) -> Result<Vec<(String, String)>, OwnTestsError> {
+    let own = found(files)?.own.into_iter();
+    Ok(own
+        .map(|OwnTests { folder, command }| (folder, command))
+        .collect())
+}
+
+/// The projects of such a commit.
+fn found(files: &[(&str, &str)]) -> Result<FoundTests, OwnTestsError> {
     let folder = TempDir::new().expect("a folder");
     folder.path().init("trunk");
     for (file, text) in files {
@@ -21,15 +30,11 @@ fn told(files: &[(&str, &str)]) -> Result<Vec<(String, String)>, OwnTestsError> 
     let commit = folder.path().commit_all("a change");
     // What the checkout holds beside the commit counts for nothing.
     write(folder.path(), "foundry.toml", "");
-    let own = OwnTests::of(&Files {
+    OwnTests::of(&Files {
         clone: folder.path(),
         commit: &commit.parse().expect("a commit"),
         runner: &System::default(),
-    })?;
-    Ok(own
-        .into_iter()
-        .map(|OwnTests { folder, command }| (folder, command))
-        .collect())
+    })
 }
 
 const TESTED: &str = r#"{"scripts":{"test":"vitest run"}}"#;
@@ -116,4 +121,35 @@ fn a_package_without_tests_names_no_command_and_a_broken_one_is_refused() {
             .starts_with("web/package.json does not read"),
         "{broken}"
     );
+}
+
+/// Breaks: pass over a project in a language without a known command; pass over one below a folder of tests; name a
+/// member of a workspace, an installed package or a library of contracts; name a project below one of
+/// its language; or let one at the top hide another language below it.
+#[test]
+fn a_project_that_no_command_tests_is_named_by_its_folder() {
+    let told = found(&[
+        ("Cargo.toml", ""),
+        ("Cargo.lock", ""),
+        ("crates/shop/tests/help/Cargo.toml", ""),
+        ("crates/shop/tests/old/Cargo.toml", ""),
+        ("crates/shop/tests/old/Cargo.lock", ""),
+        ("pyproject.toml", ""),
+        ("api/plugins/setup.py", ""),
+        ("relay/go.mod", "module relay"),
+        ("tests/page/package.json", TESTED),
+        ("tests/page/part/package.json", TESTED),
+        ("web/node_modules/tests/package.json", TESTED),
+        ("contracts/foundry.toml", ""),
+        ("contracts/lib/std/test/package.json", TESTED),
+    ])
+    .expect("the projects");
+    let unknown: Vec<(&str, &str)> = told
+        .unknown
+        .iter()
+        .map(|(folder, file)| (folder.as_str(), file.as_str()))
+        .collect();
+    assert_eq!(unknown, [("", "pyproject.toml"), ("relay/", "go.mod")]);
+    let beside: Vec<&str> = told.beside.iter().map(String::as_str).collect();
+    assert_eq!(beside, ["crates/shop/tests/old/", "tests/page/"]);
 }

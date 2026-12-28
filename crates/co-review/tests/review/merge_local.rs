@@ -552,6 +552,85 @@ fn every_test_of_each_project_runs_before_a_merge() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a row of one folder silence the command of another; merge a project whose tests `co` does not know; print a
+/// row that drops the command found beside it; ask for tests where a row says that there are none; or merge without a word
+/// about what a row of the whole repository, or a folder of tests, left out.
+#[test]
+fn a_row_of_a_folder_speaks_of_that_folder_alone() -> Outcome {
+    let of_folder = |folder: &str, run: &str| {
+        format!(
+            "\n[[gate.merge.tested]]\nrepo = \"this.computer/shop\"\nfolder = \"{folder}\"\nrun = \"{run}\"\n"
+        )
+    };
+    let merged = |rows: &str| -> Outcome<(String, Option<LocalMerge>)> {
+        let mut shop = Shop::over(Desk::open()?.asking_every_test(rows)?, SHOP)?;
+        shop.pushes("Cargo.toml", "")?;
+        shop.pushes("api/Cargo.toml", "")?;
+        shop.pushes("api/Cargo.lock", "")?;
+        shop.pushes("api/pyproject.toml", "")?;
+        shop.pushes("tests/page/package.json", "{}")?;
+        let change = shop.reviewed()?;
+        let run = EndedRun {
+            id: 7,
+            passed: true,
+        };
+        shop.asks.run = Some((shop.git(&["rev-parse", "brakes^{tree}"]), run));
+        match shop.clears("team-lead", change) {
+            Ok(cleared) => {
+                let asked = shop.asks.asked.take();
+                let asked: Vec<String> = asked
+                    .iter()
+                    .map(|(folder, command)| {
+                        let folder: PathBuf = folder.components().collect();
+                        format!("{}: {command}", folder.display())
+                    })
+                    .collect();
+                Ok((asked.join(", "), Some(cleared.told())))
+            }
+            Err(why) => Ok((why.to_string(), None)),
+        }
+    };
+    let left =
+        |told: Option<LocalMerge>| told.and_then(|told| told.unasked).unwrap_or_default();
+
+    let (why, _) = merged("")?;
+    assert!(why.contains("the tests of `api/pyproject.toml`"), "{why}");
+    let both = [
+        of_folder("api", "cargo test --workspace"),
+        of_folder("api", "<the command of its tests>"),
+    ];
+    assert!(why.contains(&both.concat()), "{why}");
+
+    let rows = both
+        .concat()
+        .replace("<the command of its tests>", "make test");
+    let (asked, told) = merged(&rows)?;
+    assert_eq!(
+        asked,
+        "api: cargo test --workspace, api: make test, : cargo test --workspace"
+    );
+    let told = left(told);
+    assert!(told.contains("the tests of `tests/page`"), "{told}");
+    assert!(!told.contains("in place of"), "{told}");
+
+    let none = [of_folder("api", ""), of_folder("tests/page", "")].concat();
+    let (asked, told) = merged(&none)?;
+    assert_eq!(asked, ": cargo test --workspace");
+    assert_eq!(left(told), "");
+
+    let (asked, told) = merged(TESTED)?;
+    assert_eq!(asked, "");
+    assert_eq!(told.map(|told| told.runs), Some(Vec::new()));
+    let (asked, told) = merged(&TESTED.replace("build/**", "**"))?;
+    assert_eq!(asked, ": make test");
+    let told = left(told);
+    assert!(
+        told.contains("in place of `cargo test --workspace` at the top and of `cargo test --workspace` in `api`"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Breaks: ask a named row for nothing at a request; take a run that failed; tell a member to run a stranger's code; or call
 /// a commit tested of which no row asks a run.
 #[test]
@@ -594,7 +673,15 @@ fn a_head_stands_by_the_runs_that_its_files_ask_for() -> Outcome {
     for (passed, is_tested) in [(false, false), (true, true)] {
         shop.asks.run = Some((tree.clone(), EndedRun { id: 7, passed }));
         let stands = stands(&shop, &built, false)?;
-        assert_eq!(stands == Tested::Passed(vec![7]), is_tested, "{stands}");
+        assert_eq!(
+            stands
+                == Tested::Passed {
+                    runs: vec![7],
+                    left: None
+                },
+            is_tested,
+            "{stands}"
+        );
     }
     Ok(())
 }

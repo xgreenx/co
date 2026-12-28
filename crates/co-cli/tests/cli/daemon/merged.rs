@@ -73,7 +73,10 @@ struct Alone {
     /// What it calls its main branch.
     trunk: &'static str,
     main: PathBuf,
+    /// Where dev-1 works.
     own: PathBuf,
+    /// Where the reviewers read.
+    reads: PathBuf,
 }
 
 impl Alone {
@@ -115,8 +118,26 @@ impl Alone {
             _elsewhere: elsewhere,
             trunk,
             main,
+            reads: own.clone(),
             own,
         })
+    }
+
+    /// dev-1 works in a clone of the main checkout from here on, on a branch of the name that the work tree's has; the
+    /// reviewers read in another clone.
+    fn clones(mut self) -> Alone {
+        let main = self.main.to_string_lossy();
+        let [own, reads] = ["clone", "reads"].map(|name| {
+            let clone = self.lab.home.path().join(name);
+            git(
+                &self.main,
+                &["clone", "-q", &main, &clone.to_string_lossy()],
+            );
+            clone
+        });
+        git(&own, &["switch", "-q", "-C", "wider"]);
+        (self.own, self.reads) = (own, reads);
+        self
     }
 
     /// The installed program as the daemon of the store, with the watcher's duties and no GitHub. It says on its errors that it serves.
@@ -276,7 +297,10 @@ impl Alone {
             &review,
         ];
         for reviewer in ["local_peer", "local_lead"] {
-            let read = self.co(reviewer, &self.own, "", &read);
+            let shown = self.co(reviewer, &self.reads, "", &["pr", "diff", "C-0001"]);
+            assert_eq!(shown.code, Some(0), "{}{}", shown.out, shown.err);
+            assert!(shown.out.contains("a.ts"), "{}", shown.out);
+            let read = self.co(reviewer, &self.reads, "", &read);
             assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
         }
         self.lands(task)
@@ -341,4 +365,43 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
 #[test]
 fn a_change_goes_into_a_main_branch_of_another_name() -> Result<(), Box<dyn Error>> {
     Alone::open("trunk")?.merges_by_its_main_branch()
+}
+
+/// Breaks: know a project by its own checkout and work trees alone; read the change in the reader's clone alone, which lacks
+/// it; look for the commit in the author's clone, which no reviewer, lint
+/// or merge reads; or hold it by the branch, which stands at another commit there.
+#[test]
+fn a_change_goes_from_a_clone_of_the_project_into_its_main_branch()
+-> Result<(), Box<dyn Error>> {
+    Alone::open("main")?.clones().merges_by_its_main_branch()
+}
+
+/// Breaks: hold a commit that was refused so that the mended one can't be opened; or take the branch of one clone for that of
+/// another.
+#[test]
+fn a_refused_opening_from_a_clone_leaves_the_next_one_free() -> Result<(), Box<dyn Error>>
+{
+    let alone = Alone::open("main")?.clones();
+    let task = alone.task()?;
+    let _serving = alone.serving()?;
+    let open = |text: &str| {
+        let args = ["change", "open", &task, "--body-file", "-"];
+        alone.co("local_dev", &alone.own, text, &args)
+    };
+    fs::write(alone.own.join("a.ts"), "export const lamp = 1;\n")?;
+    git(&alone.own, &["add", "a.ts"]);
+    git(&alone.own, &["commit", "-qm", "A lamp"]);
+    let refused = open(" ");
+    assert!(refused.err.contains("text is empty"), "{}", refused.err);
+    git(&alone.own, &["commit", "-q", "--amend", "-m", "One lamp"]);
+    let opened = open("A lamp.");
+    assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
+    let head = git(&alone.own, &["rev-parse", "HEAD"]);
+    let held = format!("refs/co/changes/{}", head.trim());
+    assert_eq!(git(&alone.main, &["rev-parse", &held]), head);
+    assert_eq!(
+        git(&alone.main, &["rev-parse", "wider"]).trim(),
+        alone.head()
+    );
+    Ok(())
 }

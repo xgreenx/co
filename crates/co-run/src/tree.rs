@@ -25,6 +25,7 @@ use co_core::{
     CommandRunner,
     Env,
     GitDir,
+    Home,
     NotASha,
     Refusal,
     Refuses,
@@ -32,6 +33,7 @@ use co_core::{
     RunError,
     Sha,
     System,
+    company::places,
 };
 use jiff::Timestamp;
 
@@ -110,14 +112,11 @@ impl Files {
         }
     }
 
-    /// The files of the clone `folder` is in. The clone's own index stays as it is.
-    pub fn of(folder: &Path) -> Result<Files, TreeError> {
-        let git =
-            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
-        let clone = git.checkout().to_owned();
+    /// The tree of the files that stand in the checkout `clone` now. The clone's own index stays as it is.
+    pub fn tree_in(clone: &Path) -> Result<Sha, TreeError> {
         let spare = tempfile::tempdir()?;
         let index = spare.path().join("index");
-        let own = Files::git(&clone, None, &["rev-parse", "--git-path", "index"])?;
+        let own = Files::git(clone, None, &["rev-parse", "--git-path", "index"])?;
         let own = clone.join(own.trim());
         if own.exists() {
             // A copy keeps what git knows of unchanged files, so it reads only the others. By the index's time git tells
@@ -129,14 +128,21 @@ impl Files {
                 .open(&index)?
                 .set_modified(written)?;
         }
-        Files::git(&clone, Some(index.as_os_str()), &["add", "-A"])?;
-        let tree = Files::git(&clone, Some(index.as_os_str()), &["write-tree"])?
-            .trim()
-            .parse()?;
+        Files::git(clone, Some(index.as_os_str()), &["add", "-A"])?;
+        let tree = Files::git(clone, Some(index.as_os_str()), &["write-tree"])?;
+        Ok(tree.trim().parse()?)
+    }
+
+    /// The files of the clone `folder` is in, whose repository may stand below `home`.
+    pub fn of(folder: &Path, home: &Home) -> Result<Files, TreeError> {
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let clone = git.checkout().to_owned();
+        let tree = Files::tree_in(&clone)?;
         let within = Files::git(folder, None, &["rev-parse", "--show-prefix"])?;
         Ok(Files {
             folder: PathBuf::from(within.trim_end_matches(['\n', '/'])),
-            repo: git.origin(),
+            repo: git.repository(places(), home),
             commit: Files::git(&clone, None, &["rev-parse", "--verify", "HEAD^{commit}"])
                 .ok()
                 .and_then(|id| id.trim().parse().ok()),
@@ -145,8 +151,12 @@ impl Files {
         })
     }
 
-    /// The files of `commit` in the clone `folder` is in, asked for at its top.
-    pub fn at(folder: &Path, commit: Sha) -> Result<Files, TreeError> {
+    /// The files of `commit` in the clone `folder` is in, a clone of `repo`, asked for at its top.
+    pub fn at(
+        folder: &Path,
+        repo: Option<Repo>,
+        commit: Sha,
+    ) -> Result<Files, TreeError> {
         let git =
             GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
@@ -154,7 +164,7 @@ impl Files {
         let tree = Files::git(&clone, None, &["rev-parse", "--verify", &tree])?;
         Ok(Files {
             folder: PathBuf::new(),
-            repo: git.origin(),
+            repo,
             commit: Some(commit),
             tree: tree.trim().parse()?,
             clone,

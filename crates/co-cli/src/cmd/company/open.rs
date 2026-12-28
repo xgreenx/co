@@ -12,6 +12,7 @@ use co_core::{
     ChangeName,
     GitDir,
     Refusal,
+    Repo,
     Sha,
     ShortSha as _,
     TaskId,
@@ -136,6 +137,28 @@ impl Command for OpenArgs {
 }
 
 impl crate::Company<'_> {
+    /// The checkout of `repo`; none unless it is a project of this computer.
+    fn checkout_of(&self, repo: &Repo) -> Result<Option<Checkout>, Refusal> {
+        let Some(place) = places().iter().find(|place| place.repo == *repo) else {
+            return Ok(None);
+        };
+        Ok(Some(Checkout::at(place.folder(&self.records_home()?))))
+    }
+
+    /// Where a change of `repo` without a pull request is read, which goes from the first of `commits` to the last: `clone`
+    /// where it holds them, else the project's checkout, which holds what each clone opened.
+    pub(crate) fn holding(
+        &self,
+        clone: Checkout,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<Checkout, Refusal> {
+        if clone.holds_all(commits) {
+            return Ok(clone);
+        }
+        Ok(self.checkout_of(repo)?.unwrap_or(clone))
+    }
+
     /// The branch that `folder` stands on, from where it left the repository's main branch to its newest commit.
     pub fn branch_in(&self, folder: &Path) -> Result<Branch, Refusal> {
         let git = self.git()?;
@@ -146,8 +169,16 @@ impl crate::Company<'_> {
             ));
         }
         let FoundRepo { repo, main } = self.repository_in(folder)?;
-        let clone = Checkout::at(folder);
-        let head = clone.resolve("HEAD")?;
+        let own = Checkout::at(folder);
+        let head = own.resolve("HEAD")?;
+        // Everybody reads a local project's change in its checkout, whose main branch no clone follows.
+        let clone = match self.checkout_of(&repo)? {
+            Some(checkout) => {
+                checkout.hold_opened(folder, &head.parse().map_err(Refusal::of)?)?;
+                checkout
+            }
+            None => own,
+        };
         let tip = clone.resolve(&main.in_clone()).map_err(|_| {
             Refusal::new(format!(
                 "this clone of {repo} has no {}, whose name {} gives as the default branch's: fetch it first.",
@@ -179,7 +210,7 @@ impl crate::Company<'_> {
                 NotFound::NoOrigin => format!(
                     "{why}, so co does not know whose change this is: open it from a clone of one of the task's repositories."
                 ),
-                NotFound::NoMain(_) => format!("{why}."),
+                NotFound::NoMain(_) | NotFound::Either(_) => format!("{why}."),
             })
         })
     }

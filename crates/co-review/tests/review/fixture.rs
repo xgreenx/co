@@ -228,7 +228,10 @@ pub(crate) struct RunsOf(
 impl Default for RunsOf {
     fn default() -> RunsOf {
         RunsOf(
-            RefCell::new(tested::Tested::Passed(vec![7])),
+            RefCell::new(tested::Tested::Passed {
+                runs: vec![7],
+                left: None,
+            }),
             RefCell::default(),
         )
     }
@@ -714,6 +717,11 @@ impl Desk {
             .or_default();
         security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
+    }
+
+    /// The company has `roles` alone, each of which reviews.
+    pub(crate) fn has_roles<'r>(&mut self, roles: impl IntoIterator<Item = &'r str>) {
+        self.config.roles = CompanyRoles::of(roles.into_iter().map(|role| (role, false)));
     }
 
     /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.

@@ -147,6 +147,48 @@ fn a_clone_names_the_default_branch_that_origin_told_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: know a clone by GitHub's address alone; follow one folder alone, or go round for ever; or tell two addresses apart
+/// by how they are reached.
+#[test]
+fn a_clone_is_of_the_repository_that_its_origin_leads_to() -> Outcome {
+    let suite = Clone::open()?;
+    let main = suite.main();
+    let [copy, second] = ["copy", "second"].map(|name| suite.suite.root().join(name));
+    main.run(&["clone", "-q", ".", &copy.display().to_string()]);
+    copy.run(&["clone", "-q", ".", &second.display().to_string()]);
+    let is_one = |clone: &PathBuf| -> Outcome<bool> {
+        let (own, its) = (GitDir::of(clone), GitDir::of(&suite.tree()));
+        let (own, its) = own.zip(its).ok_or("git files that answer")?;
+        assert_eq!(own.same_repository(&its), its.same_repository(&own));
+        Ok(own.same_repository(&its))
+    };
+    let folder = main.display().to_string();
+    for origin in [&folder, &format!("file://{folder}"), "../company"] {
+        copy.run(&["remote", "set-url", "origin", origin]);
+        assert!(is_one(&copy)?, "{origin}");
+        assert!(is_one(&second)?, "a clone of that clone");
+    }
+    let https = "https://gitlab.com/ada/shop.git";
+    copy.run(&["remote", "set-url", "origin", https]);
+    assert!(!is_one(&copy)?, "the checkout has no origin");
+    main.run(&["remote", "add", "origin", "git@gitlab.com:ada/shop.git"]);
+    for (origin, same) in [
+        (https, true),
+        ("https://ada@gitlab.com/ada/shop/", true),
+        ("ssh://git@gitlab.com/ada/shop", true),
+        ("https://gitlab.com/ada/lamp", false),
+        ("https://example.com/ada/shop", false),
+        ("../second", false),
+    ] {
+        copy.run(&["remote", "set-url", "origin", origin]);
+        assert_eq!(is_one(&copy)?, same, "{origin}");
+    }
+    main.run(&["remote", "set-url", "origin", "git@github.com:ada/shop.git"]);
+    copy.run(&["remote", "set-url", "origin", "https://github.com/ada/shop"]);
+    assert!(is_one(&copy)?);
+    Ok(())
+}
+
 /// Y-h: the build's main checkout starts no process where the checkout's files answer, and asks git where they do
 /// not. Break: ask git first.
 #[test]

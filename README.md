@@ -70,7 +70,7 @@ xattr -d com.apple.quarantine co-aarch64-apple-darwin
 
 You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. A company needs git 2.42 or later, and Apple's may be older: `brew install git` brings a newer one. Git needs your `user.name` and `user.email`: `co` commits too.
 
-`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too.
+`co` works on a Mac. On Linux it builds, its tests run, the sample's first task opens and its page shows the sign-in. The daemon answers commands from Linux 6.5 on; an older kernel can't tell it who calls, so it refuses each command that asks it, the sign-in too. No code is indexed on Linux: `co callers` and the page's graph find nothing there.
 
 ```sh
 git clone https://github.com/xgreenx/co && cd co
@@ -180,7 +180,7 @@ Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-
 
 A change goes the same way in the company and in each project. The developer takes the first task's row with `co take T-0001 First`. Then `co change open T-0001 --body-file <what it changes and why>` on the change's branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
 
-**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
+**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`, one for each folder; the refusal prints the row ready to copy. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
 
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.
 

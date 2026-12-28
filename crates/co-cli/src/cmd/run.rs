@@ -54,7 +54,10 @@ use co_core::{
     SystemClock,
     TEAM_LEAD,
     TaskId,
-    company::PUBLIC_REPOSITORIES,
+    company::{
+        PUBLIC_REPOSITORIES,
+        places,
+    },
 };
 use co_github::{
     ActionsRun,
@@ -645,7 +648,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(git) = GitDir::of(folder) else {
             return Ok(None)
         };
-        let Some(repo) = git.origin().filter(|repo| lanes.sends(repo).is_some()) else {
+        let Some(repo) = git
+            .repository(places(), &self.company.records_home()?)
+            .filter(|repo| lanes.sends(repo).is_some())
+        else {
             return Ok(None);
         };
         Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
@@ -939,7 +945,7 @@ impl AddArgs {
             Some(_) => None,
         };
         Ok(Ground {
-            files: Files::of(&folder)?,
+            files: Files::of(&folder, &queue.company.records_home()?)?,
             look,
             heads: HeadAsk::default(),
         })

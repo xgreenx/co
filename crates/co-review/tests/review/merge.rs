@@ -899,7 +899,10 @@ fn a_request_without_any_check_merges_once_its_tests_passed() -> Outcome {
     assert!(!told.contains("\ntests: "), "{told}");
     assert_eq!(desk.tests.1.take(), []);
 
-    desk.tests.0.replace(Tested::Passed(vec![7]));
+    desk.tests.0.replace(Tested::Passed {
+        runs: vec![7],
+        left: None,
+    });
     let (told, refused) = attempt(&desk, &bare()?)?;
     assert_eq!(refused, None);
     assert!(

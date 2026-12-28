@@ -350,7 +350,7 @@ fn a_branch_that_cannot_be_a_change_is_refused() -> Outcome {
     assert_eq!(
         desk.opens_change("peer", &good).refused(),
         format!(
-            "branch brakes is C-0001, which {author} opened: its author alone opens it again."
+            "branch brakes is C-0001, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
         )
     );
     Ok(())

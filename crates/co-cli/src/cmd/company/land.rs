@@ -64,6 +64,9 @@ impl fmt::Display for Told {
             runs => {
                 let runs: Vec<String> = runs.iter().map(u64::to_string).collect();
                 writeln!(f, "Passed on its files: run {}.", runs.join(", "))?;
+                if let Some(left) = unasked {
+                    writeln!(f, "{left}")?;
+                }
             }
         }
         if let Some(told) = settings {

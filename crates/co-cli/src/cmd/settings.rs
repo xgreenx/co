@@ -370,7 +370,8 @@ impl Command for SettingsArgs {
             Some(Alone::Project { folder }) => {
                 let refused =
                     |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
-                let set_up = RustProject::at(&folder, &System::default())
+                let home = ctx.company.records_home()?;
+                let set_up = RustProject::at((&folder, &home), &System::default())
                     .map_err(|e| refused(&e))?
                     .set_up(&build)
                     .map_err(|e| refused(&e))?;
