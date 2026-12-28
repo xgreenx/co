@@ -1348,8 +1348,9 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lints_say() {
         is_bot: true,
     });
     assert!(of_an_app.contains(to_post), "{of_an_app}");
+    // The App of the company that the settings name.
     let ours = read(Author {
-        login: APP_LOGIN,
+        login: "app/lin-app",
         is_bot: true,
     });
     assert!(ours.contains("+contract A { uint a; }"), "{ours}");
