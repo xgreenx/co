@@ -4,11 +4,13 @@
 use std::{
     collections::HashMap,
     fmt::Debug,
+    num::NonZeroUsize,
     path::Path,
     sync::{
         Arc,
         Mutex,
         RwLock,
+        RwLockWriteGuard,
     },
     time::{
         Duration,
@@ -27,6 +29,8 @@ use super::{
     Compares,
     Entered as _,
     KEPT_PATCHES,
+    Weighed,
+    Weighs,
     told::ToldFiles,
 };
 use crate::github::{
@@ -51,6 +55,11 @@ const FETCH: Duration = Duration::from_secs(60);
 
 /// How long a repository whose fetch ran out of time is asked of GitHub alone: each fetch would wait as long again.
 const LATE_REST: Duration = Duration::from_secs(60 * 60);
+
+/// How many texts of files are kept, those of files that are not there too.
+const KEPT_TEXTS: NonZeroUsize = NonZeroUsize::new(16_384).expect("not zero");
+/// How many bytes they and their paths hold at most.
+const KEPT_BYTES: usize = 16 << 20;
 
 /// Who tells of commits in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
@@ -152,6 +161,17 @@ pub struct Copies {
     commits: Kept<Commits>,
     /// How many they are.
     ahead: Kept<u64>,
+    /// The text of each file that was read, none for one that is not there, by its commit and path: it never changes.
+    texts: Mutex<Weighed<At, Option<Arc<str>>>>,
+}
+
+/// A path of a repository at a commit.
+type At = (Repo, Sha, String);
+
+impl Weighs<At> for Option<Arc<str>> {
+    fn weight(&self, (_, _, path): &At) -> usize {
+        path.len() + self.as_ref().map_or(0, |text| text.len())
+    }
 }
 
 impl Copies {
@@ -169,14 +189,16 @@ impl Copies {
             holds: Kept::new(),
             commits: Kept::new(),
             ahead: Kept::new(),
+            texts: Mutex::new(Weighed::of(KEPT_TEXTS, KEPT_BYTES)),
         }
     }
 
-    /// The same, where the compares kept in memory hold up to `patches` bytes of patches.
+    /// The same, where memory holds up to `bytes` of the compares' patches, and as many of the texts.
     #[cfg(feature = "test-helpers")]
-    pub fn holding(self, patches: usize) -> Copies {
+    pub fn holding(self, bytes: usize) -> Copies {
         Copies {
-            compares: Mutex::new(Compares::of(KEPT, patches)),
+            compares: Mutex::new(Compares::of(KEPT, bytes)),
+            texts: Mutex::new(Weighed::of(KEPT_TEXTS, bytes)),
             ..self
         }
     }
@@ -333,27 +355,27 @@ impl Copies {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
         let copy = self.mirrors.of(repo).within(self.fetch);
         let reading = turn.read().whole();
-        let (held, seen) = (tell(&copy)?, *reading);
+        let (held, mut seen) = (tell(&copy)?, *reading);
         drop(reading);
         if let Some(told) = held {
             return Ok(told);
         }
-        let mut fetching = turn.write().whole();
-        // Whoever fetched meanwhile may have brought them.
-        let brought = if *fetching == seen {
-            None
-        } else {
-            tell(&copy)?
-        };
-        let brought = match brought {
-            Some(told) => Some(told),
-            None => {
+        let brought = loop {
+            let mut fetching = turn.write().whole();
+            let fetches = *fetching == seen;
+            if fetches {
                 *fetching += 1;
                 self.fetch_of(repo, &copy, of)?;
-                tell(&copy)?
             }
+            // Whoever fetched meanwhile may have brought them. To tell may take long, and keeps no other reader waiting.
+            let reading = RwLockWriteGuard::downgrade(fetching);
+            let brought = tell(&copy)?;
+            if fetches || brought.is_some() {
+                break brought;
+            }
+            seen = *reading;
+            drop(reading);
         };
-        drop(fetching);
         brought.ok_or_else(|| {
             let of: Vec<&str> = of.iter().map(|one| one.as_str()).collect();
             GitHubError::Shape {
@@ -406,12 +428,23 @@ impl TellsCompares for Copies {
             return Ok(kept);
         }
         self.lists.or(repo, (base, head), || {
-            self.told(repo, &[base, head], |copy| copy.listed(base, head))
-                .map(Arc::new)
+            self.told(repo, &[base, head], |copy| {
+                match self.filed(copy, repo, (base, head))? {
+                    Some(filed) => Ok(Some(Arc::new(filed.without_patches()))),
+                    None => Ok(copy.listed(base, head)?.map(Arc::new)),
+                }
+            })
         })
     }
 
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+        let forks = &self.mirrors.forks;
+        let fork = forks
+            .of(repo, (newer, older))
+            .or_else(|| forks.of(repo, (older, newer)));
+        if let Some(fork) = fork {
+            return Ok(fork == *older);
+        }
         self.holds.or(repo, (newer, older), || {
             self.told(repo, &[newer, older], |copy| copy.holds(newer, older))
         })
@@ -453,6 +486,24 @@ impl TellsCompares for Copies {
         commit: &Sha,
         paths: &[&str],
     ) -> Result<HashMap<String, Option<String>>> {
-        self.told(repo, &[commit], |copy| copy.texts(commit, paths))
+        let at = |path: &str| (repo.clone(), commit.clone(), path.to_owned());
+        let kept = {
+            let mut kept = self.texts.enter();
+            // One that lacks is asked for with all the others: what one read may give is bounded for them together.
+            let texts = paths.iter().map(|path| {
+                let text = kept.get(&at(path))?;
+                Some(((*path).to_owned(), text.as_deref().map(str::to_owned)))
+            });
+            texts.collect::<Option<HashMap<_, _>>>()
+        };
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let texts = self.told(repo, &[commit], |copy| copy.texts(commit, paths))?;
+        let mut kept = self.texts.enter();
+        for (path, text) in &texts {
+            kept.put(at(path), text.as_deref().map(Arc::from));
+        }
+        Ok(texts)
     }
 }

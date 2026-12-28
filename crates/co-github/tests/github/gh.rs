@@ -452,6 +452,36 @@ mod changed_files {
         );
     }
 
+    /// Two entries of a list that GitHub gave: a file that only moved has no patch. Breaks: name a field otherwise than
+    /// GitHub does; or ask a patch of each file.
+    #[test]
+    fn a_requests_files_read_as_github_lists_them() {
+        let list = include_str!("fixtures/files.json");
+        let script = ScriptedGh::new(&[Answer::ok(list)]);
+        let files = script
+            .gh()
+            .pr_files(&URL.parse().expect("a PR link"))
+            .expect("the files");
+        let [moved, changed] = &files[..] else {
+            panic!("{files:?}");
+        };
+        assert_eq!(moved.status, "renamed");
+        assert_eq!(
+            moved.filename,
+            "crates/co-callers/tests/callers/sandbox/making.rs"
+        );
+        assert_eq!(
+            moved.previous_filename.as_deref(),
+            Some("crates/co-callers/tests/callers/making.rs")
+        );
+        assert_eq!((moved.changes, &moved.patch), (0, &None));
+        assert_eq!(changed.status, "modified");
+        assert_eq!((changed.changes, &changed.previous_filename), (2, &None));
+        assert!(changed.blob.is_some());
+        let patch = changed.patch.as_deref().unwrap_or_default();
+        assert!(patch.starts_with("@@ -34,6 +34,7 @@"), "{patch}");
+    }
+
     /// GitHub lists a link that becomes a file as `removed` and as `added`, and counts it once. Break: the entries
     /// counted in place of the paths, and no verdict on such a merged PR is ever recorded.
     #[test]
@@ -536,6 +566,21 @@ fn a_failing_call_is_an_error_with_its_stderr() {
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
         "{found:?}"
     );
+}
+
+/// Breaks: read `gh`'s own exit code for a missing login as any other failure, or any other one, or no `gh`, for it.
+#[test]
+fn a_machine_that_nobody_signed_in_is_told_from_a_call_that_fails() {
+    let script = ScriptedGh::new(&[
+        Answer {
+            code: 4,
+            ..Answer::failed("To get started with GitHub CLI, please run:  gh auth login")
+        },
+        Answer::failed("HTTP 502"),
+    ]);
+    let found = [(); 2].map(|()| script.gh().parents(&repo("o/r"), &sha(HEAD)));
+    let nobody = found.map(|found| found.is_err_and(|error| error.nobody_signed_in()));
+    assert_eq!(nobody, [true, false]);
 }
 
 /// GitHub's own words of a head, each list over all its pages. Breaks: read the first page alone; take a rule without

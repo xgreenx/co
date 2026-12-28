@@ -23,10 +23,7 @@ use co_github::{
     Copies,
     Mirrors,
 };
-use co_roles::roles::{
-    EXPORT,
-    PROMPTS,
-};
+use co_roles::roles::AGENTS;
 use co_store::settings::Settings;
 use co_usage::Jobs;
 use co_watch::{
@@ -119,14 +116,18 @@ impl Desk {
         self.case.home.path().join("bin")
     }
 
-    /// The architect's card of main's newest commit is there.
+    /// main's newest commit holds the architect's card, which nobody asked for yet; the checkout holds another text.
     fn with_card(self) -> Desk {
         let main = self.case.folder.suite().root();
-        let head =
-            fs::read_to_string(main.join(".git/refs/heads/main")).expect("a commit");
-        let cards = main.join(EXPORT).join(format!("{}{PROMPTS}", head.trim()));
-        fs::create_dir_all(&cards).expect("a folder");
-        fs::write(cards.join("architect.md"), "You are an architect.").expect("a card");
+        // The desk has a link to the sample's roles there.
+        fs::remove_file(main.join(".claude")).expect("the link");
+        fs::create_dir_all(main.join(AGENTS)).expect("a folder");
+        let card = main.join(AGENTS).join("architect.md");
+        fs::write(&card, "You are an architect.").expect("a card");
+        git(main, &["add", AGENTS]);
+        git(main, &["commit", "-q", "-m", "the card"]);
+        git(main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        fs::write(&card, "Not merged yet.").expect("another card");
         self
     }
 
@@ -148,7 +149,7 @@ impl Desk {
     }
 }
 
-/// Breaks: ask with another card than the architect's of main's newest commit, or without saying how it gets there; keep
+/// Breaks: ask with another card than the architect's of main's newest commit, or only once somebody laid it; keep
 /// no answer, and the same question is asked again; send the architect the shape without the answer, or somebody else both; or keep silent about a proposal that nobody settled.
 #[test]
 fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
@@ -159,7 +160,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
     assert!(nobody.to_string().contains("is no architect"), "{nobody}");
 
     let refused = desk.words_to("arch-5").expect_err("no card is there");
-    assert!(refused.to_string().contains("`co roles card`"), "{refused}");
+    assert!(refused.to_string().contains("architect.md"), "{refused}");
     let desk = desk.with_card();
 
     let told = desk.words_to("arch-5").expect("an answer");
@@ -344,7 +345,7 @@ fn the_daemon_has_the_code_of_a_request_read_and_keeps_the_answer() {
     assert_eq!(station.design(true), Design::Waits);
     let failed = station.asks().ask(&station.of);
     let why = failed.failed.as_deref().unwrap_or_default();
-    assert!(why.contains("the architect's card"), "{why}");
+    assert!(why.contains("architect.md"), "{why}");
     assert_eq!(
         (failed.row.as_str(), failed.head),
         ("Oven", Some(station.head.clone()))

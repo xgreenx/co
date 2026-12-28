@@ -100,6 +100,7 @@ use co_review::{
         StopKind,
         Trunk,
     },
+    tested::Tested,
 };
 use co_store::{
     roster::Change,
@@ -850,6 +851,72 @@ fn a_head_whose_tests_have_not_started_does_not_merge() -> Outcome {
     Ok(())
 }
 
+/// Breaks: merge a head that no server and no run of this computer tested; ask about one on which a check ran or that must
+/// pass one; merge one of which no test is asked without a word; or leave out of `co pr state` what the merge stops at.
+#[test]
+fn a_request_without_any_check_merges_once_its_tests_passed() -> Outcome {
+    let attempt =
+        |desk: &Desk, github: &FakeGitHub| -> Outcome<(String, Option<String>)> {
+            let request = MergeRequest {
+                pr: URL.parse()?,
+                sha: HEAD.parse()?,
+                joint: false,
+                unnamed: None,
+                read: None,
+                decision: None,
+                reverts: None,
+            };
+            let mut co = desk.co("manager");
+            let mut attempts =
+                co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+            let Attempt { state, merged, .. } = attempts.next().ok_or("the attempt")?;
+            let told = state.ok_or("where it stood")?.to_string();
+            Ok((told, merged.err().map(|why| why.to_string())))
+        };
+    let desk = Desk::open()?.approved(URL)?;
+    let bare = || with(|ci, _, _| ci.state = None);
+    let why = "its files ask for a run of `make test`, and none ended on them.";
+    desk.tests.0.replace(Tested::Owed(why.to_owned()));
+    let (told, refused) = attempt(&desk, &bare()?)?;
+    assert!(told.contains(&format!("\ntests: {why}\n")), "{told}");
+    let refused = refused.ok_or("it merged untested")?;
+    assert!(refused.contains(why), "{refused}");
+    let asked = desk.tests.1.take();
+    assert!(!asked.is_empty());
+    for head in asked {
+        assert_eq!((head.pr, head.sha), (URL.parse()?, HEAD.parse()?));
+        assert_eq!(head.task.as_ref(), Some(&desk.task));
+        assert!(!head.fork);
+    }
+
+    let (told, refused) = attempt(&desk, &github())?;
+    assert_eq!(refused, None, "a check ran");
+    assert!(!told.contains("\ntests: "), "{told}");
+    let waits = with(|ci, _, _| {
+        (ci.state, ci.required) = (None, vec!["ci".to_owned()]);
+    })?;
+    let (told, _) = attempt(&desk, &waits)?;
+    assert!(!told.contains("\ntests: "), "{told}");
+    assert_eq!(desk.tests.1.take(), []);
+
+    desk.tests.0.replace(Tested::Passed(vec![7]));
+    let (told, refused) = attempt(&desk, &bare()?)?;
+    assert_eq!(refused, None);
+    assert!(
+        told.contains("\ntests: passed on its files: run 7\n"),
+        "{told}"
+    );
+
+    let desk = Desk::open()?.asking_no_run()?.approved(URL)?;
+    let (told, refused) = attempt(&desk, &bare()?)?;
+    assert_eq!(refused, None);
+    assert!(
+        told.contains("\ntests: no test was asked: no row "),
+        "{told}"
+    );
+    Ok(())
+}
+
 #[test]
 fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
@@ -1363,7 +1430,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
             (refused, _) => {
                 return Err(
                     format!("{role} {decision:?} {sha} {check}: {refused:?}").into()
-                )
+                );
             }
         }
     }
@@ -1747,6 +1814,7 @@ fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pas
     let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
     let pass = |file: &str, because: &str| LintsPass {
         change: URL.parse().expect("a pull request"),
+        sha: None,
         files: vec![file.to_owned()],
         because: because.to_owned(),
     };
@@ -1767,6 +1835,35 @@ fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pas
         .pass_lints(&pass("a.rs", why), &unread)?;
     assert_eq!(passed, unread);
     assert!(merge()?.is_ok());
+    Ok(())
+}
+
+/// Break: let a file of a request from outside pass at each later push, where nobody read what else it brings.
+#[test]
+fn a_file_let_pass_at_one_commit_keeps_the_merge_of_the_next() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let gap = Gap::Tool("it does not build".to_owned());
+    desk.lints.0.replace(Some(gap));
+    let lints = ["free-function".to_owned()].into();
+    let unread = UnreadFiles([("a.rs".to_owned(), lints)].into());
+    let merges_once_passed_at = |sha: Sha| -> Outcome<bool> {
+        let pass = LintsPass {
+            change: URL.parse()?,
+            sha: Some(sha),
+            files: vec!["a.rs".to_owned()],
+            because: "I read it".to_owned(),
+        };
+        desk.co("team-lead").pass_lints(&pass, &unread)?;
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: Some(LATER.parse()?),
+        };
+        Ok(merge.by("team-lead")?.is_ok())
+    };
+    assert!(!merges_once_passed_at("e".repeat(40).parse()?)?);
+    assert!(merges_once_passed_at(HEAD.parse()?)?);
     Ok(())
 }
 

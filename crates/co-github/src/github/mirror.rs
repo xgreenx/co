@@ -32,6 +32,7 @@ use co_core::{
     IfThere as _,
     PrState,
     PullRequestRef,
+    RefFiles,
     Repo,
     RunError,
     Sha,
@@ -1134,7 +1135,11 @@ impl Mirror<'_> {
         }
     }
 
+    /// The commit that `name` stands for: a ref is read from its file, and git asked for any other word.
     fn commit(&self, name: &str) -> Result<Sha> {
+        if let Some(commit) = RefFiles(&self.path).commit(name) {
+            return Ok(commit);
+        }
         let printed =
             self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
         self.sha(printed.trim())

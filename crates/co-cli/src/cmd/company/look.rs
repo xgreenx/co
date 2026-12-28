@@ -14,7 +14,6 @@ use co_core::{
 };
 use co_messages::queue::QueueCheck;
 use co_review::{
-    company::Company,
     last_look::{
         OpenLooks,
         Rest,
@@ -171,15 +170,16 @@ impl Command for LookArgs {
         let settled = match what {
             What::Take(LookedRow { id, row }) => {
                 let (task, row) = co.take_look(&id, &row)?;
-                let parts = Company::parts_to_see(&task, &row)?;
+                let parts = task.parts_left(&row);
                 let row = row.id();
                 out.print(format_args!(
-                    "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"` ends the look, \
-                     `co look fails` opens it again, and `co look waits` says what has to happen first.\n"
+                    "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"{}` ends the look, \
+                     `co look fails` opens it again, and `co look waits` says what has to happen first.\n",
+                    parts.options()
                 ))?;
                 if !parts.is_empty() {
                     out.print(format_args!(
-                        "Say what you saw of each part, with `--seen \"<numbers, as 1,3-5>=<what it showed>\"`; one without a word goes \
+                        "Say what you saw of each part; one `--seen` may answer for several, as `1,3-5=<what it showed>`. One without a word goes \
                          to the row's team lead:\n{parts}"
                     ))?;
                 }

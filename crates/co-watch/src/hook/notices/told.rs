@@ -1,11 +1,15 @@
 //! What a notice tells, in its words, and what it is told once for.
 
-use crate::hook::linked::{
-    Linked,
-    Since as _,
+use crate::{
+    hook::linked::{
+        Linked,
+        Since as _,
+    },
+    unsaid::Unsaid,
 };
 use co_core::{
     At,
+    DecisionId,
     Sha,
     ShortSha as _,
 };
@@ -65,6 +69,8 @@ pub(crate) enum Topic {
     Passed(Sha),
     /// Every review in at a head.
     Complete(Sha),
+    /// A no at a head to the decision by which it is to merge.
+    Denied { head: Sha, id: DecisionId },
     /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
     Red { head: Sha, failed: Option<At> },
 }
@@ -108,6 +114,12 @@ pub(crate) enum Told {
     Draft { head: Sha },
     /// Every review is in at `head`, whose CI passed or which runs none; and what is left to do, in words.
     Complete { head: Sha, left: String },
+    /// Who says at `head` that the decision by which it is to merge does not cover it; and the command that names another.
+    Denied {
+        head: Sha,
+        denied: Unsaid,
+        names: String,
+    },
 }
 
 impl Told {
@@ -124,6 +136,7 @@ impl Told {
             | Told::Commented { .. }
             | Told::Committed { .. }
             | Told::Complete { .. }
+            | Told::Denied { .. }
             | Told::Red { .. } => Wake::Now,
         }
     }
@@ -145,6 +158,10 @@ impl Told {
             },
             Told::Committed { link, .. } => Topic::Commit(link.clone()),
             Told::Complete { head, .. } => Topic::Complete(head.clone()),
+            Told::Denied { head, denied, .. } => Topic::Denied {
+                head: head.clone(),
+                id: denied.id,
+            },
             Told::Draft { head } => Topic::Passed(head.clone()),
             Told::Red { head, failed, .. } => Topic::Red {
                 head: head.clone(),
@@ -246,6 +263,15 @@ impl Told {
             Told::Complete { head, left } => {
                 format!("{task}: {url} at {}: {left}", head.short_sha())
             }
+            Told::Denied {
+                head,
+                denied,
+                names,
+            } => format!(
+                "{task}: {url} at {} does not merge by {denied}. Their review in the thread says what the decision lacks. \
+                 Leave that out of the change, or name another decision: `{names}`.",
+                head.short_sha()
+            ),
         }
     }
 }

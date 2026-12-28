@@ -12,6 +12,7 @@ use co_core::{
     Decision,
     Group,
     MergesWithoutOwner,
+    PrDecided,
     PrLinked,
     PrState,
     StaffLimits,
@@ -62,7 +63,10 @@ use co_watch::{
     },
 };
 
-use crate::duties::Desk;
+use crate::{
+    covers::Asks,
+    duties::Desk,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of the 17th at 10:00.
 const TASK: &str = "T-0001";
@@ -119,6 +123,7 @@ fn groups(roles: &[&str]) -> Vec<Group> {
 struct Merges {
     desk: Desk,
     github: Arc<FakeGitHub>,
+    yes: Asks,
 }
 
 impl Merges {
@@ -134,6 +139,7 @@ impl Merges {
         Merges {
             desk: Desk::planned(&[]),
             github: Arc::new(github),
+            yes: Asks::of(true),
         }
     }
 
@@ -183,6 +189,7 @@ impl Merges {
             room: Arc::clone(&self.desk.room),
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
+            yes: Arc::new(self.yes.clone()),
             known: Known::new(self.desk.tasks.root().join("known")),
             unread: false,
         }
@@ -316,6 +323,47 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
     let line =
         format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
+/// Breaks, each in turn: tell the managers that it waits for the owner while others have yet to say whether his decision
+/// covers it; wait for a word that nobody asks for; or tell it though the decisions did not read.
+#[test]
+fn a_pr_whose_decision_waits_for_a_word_says_so() {
+    let deciding = |asks: Option<bool>| {
+        let mut merges = Merges::approved();
+        let theirs = vec!["CODEOWNERS".to_owned()];
+        merges.github().files.insert(URL.into(), theirs);
+        let named = PrDecided {
+            url: pull(URL).into(),
+            decision: "P-0001".parse().unwrap(),
+        };
+        merges.write("developer", named);
+        merges.yes.set(asks);
+        merges
+    };
+    let owners = format!("{OWNER}'s merge");
+
+    // What did not read is told at the next turn.
+    let merges = deciding(None);
+    assert_eq!(merges.told(DUE), vec![]);
+    merges.yes.set(Some(true));
+    let waits = merges.waits();
+    let yes = format!("a yes to {OWNER}'s decision P-0001: ");
+    assert!(waits.starts_with(&yes), "{waits}");
+    assert_eq!(waits.matches("nobody reviewed it").count(), 2, "{waits}");
+    assert!(!waits.contains(&owners), "{waits}");
+
+    assert_eq!(deciding(Some(false)).waits(), owners);
+
+    let said = deciding(Some(true));
+    for role in ["architect", "security-auditor"] {
+        let verdict = Verdict {
+            checks: vec!["covers:P-0001".into()],
+            ..verdict_of(role, Decision::Approve)
+        };
+        said.write(role, verdict);
+    }
+    assert_eq!(said.waits(), owners);
 }
 
 /// Break: judge by the repo alone, and its lead is asked for a merge line; tell it though its files were not read, and a

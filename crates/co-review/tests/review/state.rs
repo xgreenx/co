@@ -61,13 +61,16 @@ use co_review::{
 };
 use co_store::task::NoCarry;
 
-use crate::fixture::{
-    Desk,
-    Outcome,
-    Refused,
-    SECOND_REPO,
-    Told,
-    approve,
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused,
+        SECOND_REPO,
+        Told,
+        approve,
+    },
+    merge::with,
 };
 
 /// A PR no task links.
@@ -117,7 +120,7 @@ impl Answers {
     }
 
     /// The GitHub that gives these answers of `url`.
-    fn github(self, url: &str) -> Outcome<FakeGitHub> {
+    pub(crate) fn github(self, url: &str) -> Outcome<FakeGitHub> {
         let activity = Activity {
             pushed: Some(PUSHED.parse()?),
             notes: self.notes,
@@ -390,7 +393,8 @@ impl Desk {
 }
 
 /// What was kept of GitHub's answers prints as those answers do, or not at all. Breaks, each in turn: leave out the path
-/// that waits for a check, the people's words or the holds; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
+/// that waits for a check, the people's words or the holds; name the two who say that a decision covers it where the merge is
+/// the company's; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
 /// whose path waits in a repository with a pinned line.
 #[test]
 fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
@@ -405,7 +409,7 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         "team-lead",
         approve(&url, "team-lead", &["team-lead", "developer"]),
     )?;
-    let (live, other) = ("live/shop.yaml", "other/shop.yaml");
+    let (live, other) = ("live/shop.yaml", "docs/shop.yaml");
     let github = |path: &str, now: PrState| -> Outcome<FakeGitHub> {
         let mut answers = Answers::passing();
         answers.merge.state = now;
@@ -415,6 +419,11 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         Ok(github)
     };
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold_on(&url)?]);
+    let yes = desk.say_yes()?;
+    assert!(
+        desk.co("developer")
+            .decides(desk.id(), &url.parse()?, yes)?
+    );
     for (path, waits) in [(live, true), (other, false)] {
         let github = github(path, PrState::Open)?;
         let answered = desk
@@ -423,6 +432,11 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
             .to_string();
         assert_eq!(
             answered.contains(&format!("{live}: it is {OWNER}'s")),
+            waits,
+            "{answered}"
+        );
+        assert_eq!(
+            answered.contains(&format!("covers:{yes}")),
             waits,
             "{answered}"
         );
@@ -875,5 +889,17 @@ fn a_request_s_state_names_who_helped_with_it() -> Outcome {
         state.contains("\nhelped by dry-team-lead, 10 min: merged main in\n"),
         "{state}"
     );
+    Ok(())
+}
+
+/// Break: answer from memory for a request that owes a test run, whose base is not kept, and it reads as if none were.
+#[test]
+fn what_was_kept_tells_nothing_of_a_request_that_owes_a_test_run() -> Outcome {
+    let bare = with(|ci, _, _| ci.state = None)?;
+    let told = |desk: Desk| desk.approved(URL)?.remembers(&bare, URL, NoCarry);
+    let owes = Desk::open()?.asking_every_test("")?;
+    assert_eq!(told(owes)?, None);
+    let kept = told(Desk::open()?.asking_no_run()?)?.ok_or("what was kept")?;
+    assert!(kept.contains("\ntests: no test was asked: "), "{kept}");
     Ok(())
 }

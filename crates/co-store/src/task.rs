@@ -4,6 +4,7 @@ mod ahead;
 mod back;
 mod by_change;
 mod clock;
+mod covers;
 mod file;
 mod judge;
 mod judged;
@@ -12,6 +13,7 @@ mod linked_request;
 mod missing;
 mod named;
 mod owners;
+mod passed;
 mod pins;
 mod read;
 mod recall;
@@ -80,7 +82,6 @@ use co_core::{
     TEAM_LEAD,
     TaskId,
     Told,
-    UnreadFiles,
     Verdict,
     WATCHER,
     WordId,
@@ -122,6 +123,12 @@ pub use co_github::{
     MergeState,
     NoCarry,
 };
+pub use covers::{
+    Instead,
+    Lacks,
+    Uncovered,
+    WordAsked,
+};
 pub use file::TaskFile;
 pub use judge::{
     Approvals,
@@ -141,6 +148,7 @@ pub use last_look::{
     Later,
     LookWait,
     Looker,
+    PartsLeft,
     RowLook,
 };
 pub use linked_request::{
@@ -160,6 +168,7 @@ pub use owners::{
     Moves,
     Owners,
 };
+pub use passed::PassedFiles;
 pub use read::{
     Listing,
     LoadError,
@@ -508,7 +517,7 @@ pub struct Task {
     /// What is told of a linked PR's tag beside its importance, by importance.
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
-    pub lints_passed: ByChange<UnreadFiles>,
+    pub lints_passed: ByChange<PassedFiles>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -592,16 +601,22 @@ impl Task {
         if !matches!(created, Some(Body::Created(_))) {
             return Err(TaskError::Uncreated);
         }
-        let mut task = Task {
+        let task = Task {
             id: id.to_owned(),
             events: Vec::with_capacity(events.len()),
             ..Task::default()
         };
-        for (number, event) in (1..).zip(events) {
-            task.apply(event)
+        task.grown(events)
+    }
+
+    /// This task with `events`, the next ones of its log.
+    pub(crate) fn grown(mut self, events: Vec<Arc<Event>>) -> Result<Task, TaskError> {
+        for event in events {
+            let number = self.events.len() + 1;
+            self.apply(event)
                 .map_err(|source| TaskError::Step { number, source })?;
         }
-        Ok(task)
+        Ok(self)
     }
 
     pub(crate) fn apply(&mut self, mut event: Arc<Event>) -> Result<(), StepError> {
@@ -796,6 +811,12 @@ impl Task {
                 let merged = mend.mends.of(&*self).first().into_owned();
                 self.request_becomes(&url, |request| request.repairs(merged));
             }
+            Body::PrDecided(decided) => {
+                let url = decided.url.of(&*self).first().into_owned();
+                self.request_becomes(&url, |request| {
+                    request.decides(decided.decision);
+                });
+            }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());
                 let given: Vec<usize> = self
@@ -860,10 +881,7 @@ impl Task {
             }
             Body::LintsPassed(passed) => {
                 let url = passed.url.of(&*self).first().into_owned();
-                self.lints_passed
-                    .entry(url)
-                    .or_default()
-                    .join(&passed.files);
+                self.lints_passed.entry(url).or_default().join(passed);
             }
             Body::PrUntagged(untagged) => {
                 let url = untagged.url.of(&*self).first().into_owned();

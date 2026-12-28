@@ -50,6 +50,7 @@ use crate::{
         Unlinted,
     },
     plain::Plain as _,
+    tested::Tested,
 };
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -118,11 +119,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
         let checks = standing.ci.required_checks();
-        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out. Where
-        // none is asked for either, the settings check stands for them, once the settings take it and it is made below.
+        // Where GitHub runs no check, the runs that passed on its files stand for them, and `stops` tells one that is owed.
+        // Where none is asked for either, the settings check stands for them, once the settings take it and it is made below.
         let merge = &self.config.approvals.merge;
-        let only_settings =
-            matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
+        let only_settings = matches!(checks, RequiredChecks::Absent(_))
+            && !merge.asks_runs(&pr.repo)
+            && !matches!(state.tests, Some(Tested::Passed(_)));
         let unchecked = match &checks {
             RequiredChecks::Absent(required) => {
                 !required.is_empty() || only_settings && !merge.takes_settings_check()

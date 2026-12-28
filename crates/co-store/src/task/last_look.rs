@@ -46,7 +46,8 @@ pub struct LastLook {
     pub holder: Option<Looker>,
     /// What it waits for, as whoever had it last said: what it has to see had not happened yet.
     pub waits: Option<LookWait>,
-    /// The parts of the row that were seen since it opened: it is about the others alone.
+    /// The parts of the row that were seen, by it or by the look before at the same requests, where that did not see the row
+    /// work whole: it is about the others alone.
     pub seen: Vec<PartSeen>,
 }
 
@@ -124,6 +125,11 @@ pub struct EndedLook {
 }
 
 impl EndedLook {
+    /// Whether it saw its row work whole.
+    fn is_settled(&self) -> bool {
+        !self.found.fails() && self.unsaid.is_empty()
+    }
+
     /// What it showed of the part `says` of its row, as the end of a line; nothing where it does not name that part.
     pub fn of_part(&self, says: &str) -> String {
         if self.unsaid.iter().any(|part| part == says) {
@@ -133,6 +139,34 @@ impl EndedLook {
         shown.map_or(String::new(), |part| {
             format!("; seen: {}", part.saw.one_line())
         })
+    }
+}
+
+/// The parts of a row that an open look still has to see, each with its number among all; none of a row of one part.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartsLeft(Vec<(usize, String)>);
+
+impl PartsLeft {
+    /// Whether there is none to answer for apart.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// What `co look works` takes to answer for each, a blank before each: ` --seen "2=<what it showed>"`.
+    pub fn options(&self) -> String {
+        let numbers = self.0.iter().map(|(number, _)| number);
+        numbers
+            .map(|number| format!(" --seen \"{number}=<what it showed>\""))
+            .collect()
+    }
+}
+
+impl fmt::Display for PartsLeft {
+    /// A line each: `2. It prints.`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0
+            .iter()
+            .try_for_each(|(number, says)| writeln!(f, "{number}. {says}"))
     }
 }
 
@@ -214,13 +248,11 @@ impl Task {
         row: &str,
         requests: impl IntoIterator<Item = &'r N>,
     ) -> bool {
-        match self.row_looks.get(row) {
-            Some(RowLook::Failed(look) | RowLook::Over(look)) if look.found.fails() => {
-                let mut requests = requests.into_iter();
-                requests.all(|pr| look.requests.iter().any(|one| self.is_one(pr, one)))
-            }
-            _ => false,
-        }
+        let failed = self.ended_look(row).filter(|look| look.found.fails());
+        failed.is_some_and(|look| {
+            let mut requests = requests.into_iter();
+            requests.all(|pr| look.requests.iter().any(|one| self.is_one(pr, one)))
+        })
     }
 
     /// What whoever may take `row` reads of it where a look found that it does not work and nobody took it since: that it is
@@ -333,6 +365,18 @@ impl Task {
         parts
     }
 
+    /// The parts of `row` that its open look still has to see.
+    pub fn parts_left(&self, row: &Row) -> PartsLeft {
+        let parts = self.looked_parts(row);
+        let look = self.open_look(row.id()).filter(|_| parts.len() > 1);
+        let left = look.map(|look| {
+            let unseen = |says: &str| look.seen.iter().all(|part| part.says != says);
+            let parts = (1..).zip(parts).filter(|(_, says)| unseen(says));
+            parts.collect()
+        });
+        PartsLeft(left.unwrap_or_default())
+    }
+
     /// The last look at `row`, once it ended with what it showed.
     pub fn ended_look(&self, row: &str) -> Option<&EndedLook> {
         match self.row_looks.get(row)? {
@@ -348,7 +392,7 @@ impl Task {
             .row_looks
             .keys()
             .filter_map(|row| Some((row.as_str(), self.ended_look(row)?)));
-        ended.filter(|(_, look)| look.found.fails() || !look.unsaid.is_empty())
+        ended.filter(|(_, look)| !look.is_settled())
     }
 
     /// The open look at the row that `named` gives, to change it.
@@ -374,18 +418,22 @@ impl Task {
     pub(crate) fn hears_of_look(&mut self, event: &Event, member: &str) {
         match &event.body {
             Body::LookOpened(opened) => {
+                let row = Row::id_of(&opened.row).to_owned();
+                let requests: BTreeSet<ChangeName> = opened
+                    .requests
+                    .of(&*self)
+                    .map(|pr| pr.first().into_owned())
+                    .collect();
+                let last = self
+                    .ended_look(&row)
+                    .filter(|last| !last.is_settled() && last.requests == requests);
                 let look = LastLook {
-                    requests: opened
-                        .requests
-                        .of(&*self)
-                        .map(|pr| pr.first().into_owned())
-                        .collect(),
+                    seen: last.map_or(Vec::new(), |last| last.shown.clone()),
+                    requests,
                     opened: event.at,
                     holder: None,
                     waits: None,
-                    seen: Vec::new(),
                 };
-                let row = Row::id_of(&opened.row).to_owned();
                 self.row_looks.insert(row, RowLook::Open(look));
             }
             Body::LookLater(later) => {

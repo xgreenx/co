@@ -43,6 +43,24 @@ pub struct GitDir {
     pub(crate) common: PathBuf,
 }
 
+/// The refs of a git folder that work trees share, or that has none, by its files: nothing above the folder is looked at.
+#[derive(Clone, Copy, Debug)]
+pub struct RefFiles<'g>(pub &'g Path);
+
+impl RefFiles<'_> {
+    /// The commit that a ref names; none where [`GitDir::commit`] gives none.
+    pub fn commit(&self, reference: &str) -> Option<Sha> {
+        if let Some(text) = fs::read_to_string(self.0.join(reference)).if_there().ok()? {
+            return text.trim_end().parse().ok();
+        }
+        let packed = fs::read_to_string(self.0.join(PACKED_REFS)).ok()?;
+        packed.lines().find_map(|line| {
+            let (id, name) = line.split_once(' ')?;
+            (name == reference).then(|| id.parse().ok())?
+        })
+    }
+}
+
 impl GitDir {
     /// The git folders of the checkout holding `path`, found as git finds them: the nearest `.git` up from it, then a
     /// linked work tree's `gitdir:` line and its `commondir`. None for a layout these files do not answer, such as a
@@ -128,16 +146,6 @@ impl GitDir {
     /// `packed-refs`. None where neither holds a commit id for it: a symbolic ref, an unreadable file, or a ref git
     /// keeps elsewhere.
     pub fn commit(&self, reference: &str) -> Option<Sha> {
-        if let Some(text) = fs::read_to_string(self.common.join(reference))
-            .if_there()
-            .ok()?
-        {
-            return text.trim_end().parse().ok();
-        }
-        let packed = fs::read_to_string(self.common.join(PACKED_REFS)).ok()?;
-        packed.lines().find_map(|line| {
-            let (id, name) = line.split_once(' ')?;
-            (name == reference).then(|| id.parse().ok())?
-        })
+        RefFiles(&self.common).commit(reference)
     }
 }

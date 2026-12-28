@@ -5,12 +5,14 @@
 mod away;
 mod builds;
 mod cache;
+mod copies;
 mod door;
 mod kept;
 mod lanes;
 mod machine;
 mod nextest;
 mod there;
+mod trials;
 
 use std::{
     cell::Cell,
@@ -313,6 +315,7 @@ impl Machine {
         What {
             clone: files.clone,
             commit: files.commit,
+            of_commit: false,
             tree: Some(files.tree),
             ..self.talking(name)
         }
@@ -352,6 +355,7 @@ impl Machine {
             clone: files.clone,
             folder: files.folder,
             commit: files.commit,
+            of_commit: false,
             tree: Some(files.tree),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,

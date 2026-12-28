@@ -93,20 +93,27 @@ impl Duty for LintGaps {
                     let Some(task) = index.task_of(&change.subject()).ok().flatten() else {
                         continue;
                     };
-                    let mut quiet = told.told.get(&link).cloned().unwrap_or_default();
-                    quiet.join(task.lints_passed.get(&change).unwrap_or(&UnreadFiles::default()));
+                    let passed = task.lints_passed.get(&change);
+                    let passed = passed.map(|passed| passed.at(&head)).unwrap_or_default();
+                    // A file that passes at this commit alone is told again at the next.
+                    let mut heard = told.told.remove(&link).unwrap_or_default();
+                    heard.leave(&passed);
+                    let mut quiet = heard.clone();
+                    quiet.join(&passed);
                     let stood = before.get(&link).is_some_and(|before| files.is_in(before));
                     let gap = self.looks.stops(&change, &head, &quiet);
-                    let Some(gap @ Gap::Tool(_)) = gap.filter(|_| stood) else {
-                        continue;
-                    };
-                    let lead = task.lead(&gone).unwrap_or(MANAGER).to_owned();
-                    let text = format!(
-                        "**{link} waits for a fault of the tool,** which its author can't mend: {}",
-                        gap.told(&change)
-                    );
-                    tells.push(Tell::ask(lead, text, Wake::Now));
-                    told.told.entry(link).or_default().join(&files);
+                    if let Some(gap @ Gap::Tool(_)) = gap.filter(|_| stood) {
+                        let lead = task.lead(&gone).unwrap_or(MANAGER).to_owned();
+                        let text = format!(
+                            "**{link} waits for a fault of the tool,** which its author can't mend: {}",
+                            gap.told(&change)
+                        );
+                        tells.push(Tell::ask(lead, text, Wake::Now));
+                        heard.join(&files);
+                    }
+                    if !heard.0.is_empty() {
+                        told.told.insert(link, heard);
+                    }
                 }
                 tells
             })

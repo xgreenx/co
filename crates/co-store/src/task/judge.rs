@@ -45,8 +45,8 @@ use super::{
 /// What the tasks that link a pull request say of its merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
-    /// Each check that an approve counted at its head says, by its reviewer's role.
-    checks: Vec<(String, String)>,
+    /// The checks that each approve counted at its head says, by its reviewer's role.
+    approves: BTreeMap<String, Vec<String>>,
     /// The task that asks the owner about each of its merges.
     asking: Option<String>,
 }
@@ -54,9 +54,8 @@ pub struct Said {
 impl Said {
     /// Whether an approve of `role` says `check`.
     pub fn holds(&self, role: &str, check: &str) -> bool {
-        self.checks
-            .iter()
-            .any(|(by, said)| by == role && said == check)
+        let checks = self.approves.get(role);
+        checks.is_some_and(|checks| checks.iter().any(|said| said == check))
     }
 
     /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
@@ -65,6 +64,57 @@ impl Said {
             Ruling::Company => self.company(),
             owner => owner,
         }
+    }
+
+    /// Whether the merge of a change of `files` in `repo` is the owner's by `table`, whatever the roles that did not approve
+    /// yet say.
+    pub fn is_owners(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> bool {
+        self.at_best(table, repo, files) != Ruling::Company
+    }
+
+    /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
+    pub fn at_best(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> Ruling {
+        self.over(table.ruling(repo, files, |role, check| {
+            !self.approves.contains_key(role) || self.holds(role, check)
+        }))
+    }
+
+    /// Whose merge a change of `files` in `repo` is by `table` and by what the approves say; the owner's where the list may be
+    /// cut short. `pin` tells the facts of a pinned line's move, asked only where the table leaves the merge to the owner.
+    pub fn ruled(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: Option<&[FileDiff]>,
+        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
+    ) -> Result<Ruling, GitHubError> {
+        let Some(files) = files else {
+            return Ok(Ruling::Owner(Critical::Unlisted));
+        };
+        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
+        let ruling = table.ruling(repo, &changed, |role, check| self.holds(role, check));
+        let asked = matches!(
+            ruling,
+            Ruling::Owner(Critical::Path {
+                why: HeldBy::Asked { .. },
+                ..
+            })
+        );
+        Ok(match ruling {
+            Ruling::Company => self.company(),
+            _ if asked && pin(files)?.groups().is_some() => self.company(),
+            ruling => ruling,
+        })
     }
 
     /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
@@ -95,13 +145,10 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         let approves = last
             .into_iter()
             .filter(|(_, last)| last.decision == Decision::Approve);
-        let checks = approves.flat_map(|(role, last)| {
-            last.checks
-                .iter()
-                .map(move |check| (role.to_owned(), check.clone()))
-        });
         Ok(Said {
-            checks: checks.collect(),
+            approves: approves
+                .map(|(role, last)| (role.to_owned(), last.checks.clone()))
+                .collect(),
             asking: tasks
                 .into_iter()
                 .find(|task| task.asks_owner(pr))
@@ -177,38 +224,8 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         files: Option<&[FileDiff]>,
         approvals: &dyn Approvals,
     ) -> Result<Ruling, GitHubError> {
-        self.ruled(pr, said, files, |files| {
+        said.ruled(self.table, &pr.repo, files, |files| {
             self.pin(&pr.repo, files, approvals)
-        })
-    }
-
-    /// Whose merge a change of `files` is, as [`Judge::over`] has it, with the facts of a pinned line's move from `pin`,
-    /// asked only where the table leaves the merge to the owner.
-    pub fn ruled(
-        &self,
-        pr: &PullRequestRef,
-        said: &Said,
-        files: Option<&[FileDiff]>,
-        pin: impl FnOnce(&[FileDiff]) -> Result<Pin, GitHubError>,
-    ) -> Result<Ruling, GitHubError> {
-        let Some(files) = files else {
-            return Ok(Ruling::Owner(Critical::Unlisted));
-        };
-        let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        let ruling = self
-            .table
-            .ruling(&pr.repo, &changed, |role, check| said.holds(role, check));
-        let asked = matches!(
-            ruling,
-            Ruling::Owner(Critical::Path {
-                why: HeldBy::Asked { .. },
-                ..
-            })
-        );
-        Ok(match ruling {
-            Ruling::Company => said.company(),
-            _ if asked && pin(files)?.groups().is_some() => said.company(),
-            ruling => ruling,
         })
     }
 

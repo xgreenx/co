@@ -6,7 +6,6 @@
 //! own; one whose answer only takes too long goes.
 
 use std::{
-    env,
     ffi::OsString,
     io::{
         self,
@@ -113,6 +112,37 @@ impl Words {
     }
 }
 
+/// Who pushes.
+struct Pusher {
+    /// The member's name, or the session's id where it is no member.
+    name: String,
+    session: String,
+}
+
+impl Pusher {
+    /// `owner` of a run that pushes by itself, else the session that runs the command.
+    fn of(
+        company: &Company<'_>,
+        store: &ReadStore,
+        owner: Option<&str>,
+    ) -> Result<Pusher, Refusal> {
+        let Some(owner) = owner else {
+            return Ok(Pusher {
+                name: company.caller(store)?,
+                session: company.session()?.id.clone(),
+            });
+        };
+        let roster = store.roster()?;
+        let session = roster
+            .member(owner)
+            .map_or(owner, |member| member.session.as_str());
+        Ok(Pusher {
+            name: owner.to_owned(),
+            session: session.to_owned(),
+        })
+    }
+}
+
 /// Why the stop holds a push.
 pub(crate) enum Held {
     /// It is refused.
@@ -187,21 +217,22 @@ impl From<Refusal> for Unasked {
 }
 
 impl Held {
-    /// Why `call` is refused; none where it is no push, or one the stop lets go. One it cannot place goes, and standard
-    /// error says so.
+    /// Why `call`, run in `cwd`, is refused; none where it is no push, or one the stop lets go. One it cannot place goes,
+    /// and standard error says so. It is a push of `owner`'s, whose run makes it, else of the session that runs the command.
     pub(crate) fn by_the_stop(
         company: &Company<'_>,
-        call: &GitCall,
+        (call, cwd): (&GitCall, &Path),
+        owner: Option<&str>,
     ) -> Result<Option<Refusal>, Refusal> {
-        let cwd = env::current_dir()
-            .map_err(|error| Refusal::new(format!("this process's folder: {error}")))?;
-        let held = match Words::of(call, &cwd) {
+        let held = match Words::of(call, cwd) {
             Words::Other => None,
             Words::Unplaced(why) => Some(Held::Unplaced(why.to_owned())),
-            Words::Push(push) => Held::of(company, &push).unwrap_or_else(|error| {
-                tracing::warn!(%error, "the stop is not asked, so the push goes");
-                None
-            }),
+            Words::Push(push) => {
+                Held::of(company, &push, owner).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the stop is not asked, so the push goes");
+                    None
+                })
+            }
         };
         Ok(match held {
             None => None,
@@ -225,9 +256,14 @@ impl Held {
     }
 
     /// How the stop stands to `push`: none where it goes on.
-    fn of(company: &Company<'_>, push: &Push) -> Result<Option<Held>, Refusal> {
+    fn of(
+        company: &Company<'_>,
+        push: &Push,
+        owner: Option<&str>,
+    ) -> Result<Option<Held>, Refusal> {
         let store = company.reader()?;
-        let Some(stopped) = Stopped::standing(store, &company.caller(store)?)? else {
+        let pusher = Pusher::of(company, store, owner)?;
+        let Some(stopped) = Stopped::standing(store, &pusher.name)? else {
             return Ok(None);
         };
         let addresses = company
@@ -242,7 +278,7 @@ impl Held {
             || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
         for repo in &repos {
-            match Held::to(company, store, &stopped, (repo, push)) {
+            match Held::to((company, store), &stopped, (repo, push), &pusher.session) {
                 Ok(Some(refused @ (Held::Refused(_) | Held::Unread(_)))) => {
                     return Ok(Some(refused))
                 }
@@ -253,15 +289,15 @@ impl Held {
         failed.map_or(Ok(told), Err)
     }
 
-    /// How `stopped` stands to `push` at `repo`, one of the repositories that it goes to: none where it goes on.
+    /// How `stopped` stands to `push` of the session `pusher` at `repo`, one of the repositories that it goes to: none
+    /// where it goes on.
     fn to(
-        company: &Company<'_>,
-        store: &ReadStore,
+        (company, store): (&Company<'_>, &ReadStore),
         stopped: &Stopped,
         (repo, push): (&Repo, &Push),
+        pusher: &str,
     ) -> Result<Option<Held>, Refusal> {
-        let Some(held) = InReach::of(store, stopped, (repo, &company.session()?.id))?
-        else {
+        let Some(held) = InReach::of(store, stopped, (repo, pusher))? else {
             return Ok(None);
         };
         match (

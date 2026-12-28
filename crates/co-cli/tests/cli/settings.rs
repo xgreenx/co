@@ -123,6 +123,9 @@ use crate::ran::{
     short_home,
 };
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The build of an installed program, as its name holds it.
@@ -179,7 +182,10 @@ impl Installed {
 
     /// This suite's `co` under `name`.
     fn named(name: &str) -> Result<Installed, Box<dyn Error>> {
-        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+        // Beside the program, which a hard link needs. Cargo makes the folder, and not everybody starts these tests by it.
+        let beside = env!("CARGO_TARGET_TMPDIR");
+        fs::create_dir_all(beside)?;
+        let dir = tempfile::tempdir_in(beside)?;
         fs::create_dir(dir.path().join("bin"))?;
         let installed = Installed(dir, name.to_owned());
         fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
@@ -2049,7 +2055,7 @@ fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
 /// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
 /// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
 #[test]
-fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
+fn a_kept_folder_that_is_gone_is_named() -> Outcome {
     let home = tempfile::tempdir()?;
     fs::create_dir_all(home.path().join("work/ada"))?;
     let installed = Installed::with(&settings("office"))?;
@@ -2070,10 +2076,9 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         assert!(!said.is_empty(), "{args:?}: {errors}");
         Ok(said)
     };
-    let gone =
-        "nothing goes while the settings keep what is not there: work/bob, work/eve\n";
+    let gone = "the settings keep what is not there, which holds nothing back: work/bob, work/eve\n";
     for (args, before) in [
-        (&["disk"][..], "A run would stop: "),
+        (&["disk"][..], "build/disk.toml: "),
         (
             &["settings", "check", "."][..],
             "Nothing wrong: build/disk.toml: ",
@@ -2082,7 +2087,7 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
         assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
         let held = said("\"work/ada\"", args)?;
-        assert!(!held.contains("nothing goes"), "{held}");
+        assert!(!held.contains("the settings keep"), "{held}");
     }
     Ok(())
 }
@@ -2303,56 +2308,6 @@ fn shut_place() -> Result<(TempDir, Installed), Box<dyn Error>> {
     fs::write(build.join("shell.toml"), table)?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
     Ok((home, installed))
-}
-
-/// Breaks: take a sandboxed process for a terminal where no session names it; or for the lead whom its environment names.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_sandboxed_process_that_no_session_names_is_neither_a_terminal_nor_a_lead() -> Outcome
-{
-    let (home, installed) = shut_place()?;
-    let tasks = tempfile::tempdir()?;
-    let staff = tasks.path().join(FOLDER);
-    fs::create_dir(&staff)?;
-    let hire = hired(
-        "2026-12-17T09:00:00+00:00",
-        "local_team-lead",
-        "team-lead",
-        "team-lead",
-    );
-    fs::write(staff.join("events.jsonl"), hire + "\n")?;
-    let check = |mut co: Command, lead: bool| -> Result<_, Box<dyn Error>> {
-        co.args(["lock", "check", "--paths"])
-            .env("HOME", home.path())
-            .env("CO_STORE", tasks.path())
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove(HOST_SESSION);
-        if lead {
-            co.env(HOST_SESSION, "local_team-lead");
-        }
-        let ran = co.output()?;
-        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
-        Ok((ran.status.code(), said))
-    };
-    for lead in [false, true] {
-        let (code, said) = check(Command::new(installed.program()?), lead)?;
-        assert!(
-            code == Some(3) && said.contains("out leads out of it"),
-            "{lead}, {code:?}: {said}"
-        );
-
-        let mut held = Command::new("/usr/bin/sandbox-exec");
-        held.args(["-p", "(version 1)(allow default)"])
-            .arg(installed.program()?);
-        let (code, said) = check(held, lead)?;
-        assert!(
-            code == Some(1)
-                && said.contains("ask a team lead to run it")
-                && !said.contains("shut"),
-            "{lead}, {code:?}: {said}"
-        );
-    }
-    Ok(())
 }
 
 /// Breaks: take a store that is there and does not open for none; or refuse where none stands yet.

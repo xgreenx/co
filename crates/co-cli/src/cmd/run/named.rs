@@ -55,6 +55,6 @@ impl Queue<'_, '_> {
         let measures = front.transpose()?.is_some_and(|front| front.alone);
         let repo = files.repo.as_ref();
         let is_named_only = repo.is_some_and(|repo| lanes.names_by_hand(repo));
-        Ok(!is_named_only || asked.trial || asked.mac.is_some() || measures)
+        Ok(!is_named_only || asked.tries() || asked.mac.is_some() || measures)
     }
 }
