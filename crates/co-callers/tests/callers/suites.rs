@@ -203,6 +203,28 @@ fn a_test_is_red_that_fails_again_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: wait for a result of a test that is marked `ignore`; or take a program for passed that ran none.
+#[test]
+fn an_ignored_test_is_not_waited_for() -> Outcome {
+    let tests = ["sandbox::a", "sandbox::b"];
+    let ends = |ran: usize, ignored: usize| {
+        format!(
+            "printf '\\ntest result: ok. {ran} passed; 0 failed; {ignored} ignored; 0 measured\\n'"
+        )
+    };
+    let results = Place::new()?.run(&tests, &ends(1, 1))??;
+    assert!(
+        results.red.is_empty() && results.left.is_empty(),
+        "{results:?}"
+    );
+    let none = Place::new()?.run(&tests, &ends(0, 2))?;
+    assert!(
+        matches!(none, Err(SuiteError::Unfinished { .. })),
+        "{none:?}"
+    );
+    Ok(())
+}
+
 /// Breaks: take a program without such a test for one that passed; or one that ended midway, or that ran fewer tests.
 #[test]
 fn a_program_without_a_result_of_each_test_tells_nothing() -> Outcome {
