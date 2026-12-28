@@ -3,7 +3,12 @@
 use crate::{
     facts::{
         Crates,
+        Made,
         Target,
+    },
+    manifests::{
+        LOCK,
+        MANIFEST,
     },
     testcode::TestCode,
     tests::Test,
@@ -28,6 +33,12 @@ use std::collections::{
     HashMap,
 };
 
+/// What cargo and nextest read at the root of a workspace alone.
+const OF_A_ROOT: [&str; 3] = [MANIFEST, LOCK, ".config/nextest.toml"];
+/// What rustup looks for from the folder where a command runs upwards, and the folder of cargo's settings, of which the same
+/// holds.
+const OF_ALL_BELOW: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+const CARGO_S: &str = ".cargo/";
 /// By this name a test finds a program of its package: cargo sets it as the test is compiled.
 const PROGRAM: &str = "CARGO_BIN_EXE_";
 /// The functions of the standard library that start another program.
@@ -39,7 +50,18 @@ pub(crate) struct Links {
     /// They.
     pub(crate) pieces: Vec<Piece>,
     /// The package of each folder that holds one.
-    pub(crate) packages: BTreeMap<String, String>,
+    pub(crate) packages: BTreeMap<String, Home>,
+}
+
+/// A package.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Home {
+    /// Its name.
+    pub(crate) name: String,
+    /// The folder of its workspace.
+    pub(crate) workspace: String,
+    /// What cargo makes of its code, each by its first file.
+    pub(crate) targets: BTreeMap<String, Made>,
 }
 
 /// A function, a constant, a type, a trait or a macro.
@@ -130,6 +152,16 @@ impl Digested for [u8] {
 impl Links {
     pub(crate) fn of(crates: &BTreeMap<Target, Vec<Facts>>, known: &Crates<'_>) -> Links {
         let mut making = Making::default();
+        for target in crates.keys() {
+            let home = making.links.packages.entry(target.home.clone());
+            let home = home.or_insert_with(|| Home {
+                name: target.package.clone(),
+                workspace: target.workspace.clone(),
+                targets: BTreeMap::new(),
+            });
+            home.targets
+                .insert(target.root.clone(), target.made.clone());
+        }
         let all = || {
             let targets = crates.iter().enumerate();
             // No test leads there, and what one uses its package's code does not.
@@ -163,7 +195,45 @@ impl Links {
         });
         holds
             .max_by_key(|(folder, _)| folder.len())
-            .map(|(folder, package)| (folder.as_str(), package.as_str()))
+            .map(|(folder, package)| (folder.as_str(), package.name.as_str()))
+    }
+
+    /// The workspaces, by their folders, that are built or run otherwise where `file` differs: that at whose root it stands,
+    /// or for a file that cargo and rustup look for in each folder above too, those of its folder and below.
+    pub(crate) fn governed_by(&self, file: &str) -> BTreeSet<&str> {
+        let ends = |name: &str| {
+            let folder = file.strip_suffix(name)?;
+            (folder.is_empty() || folder.ends_with('/')).then_some(folder)
+        };
+        let mut found = self.workspaces();
+        if let Some(root) = OF_A_ROOT.iter().find_map(|name| ends(name)) {
+            found.retain(|folder| *folder == root.trim_end_matches('/'));
+            return found;
+        }
+        let settings = file.match_indices(CARGO_S).map(|(at, _)| &file[..at]);
+        let settings = settings
+            .filter(|above| above.is_empty() || above.ends_with('/'))
+            .last();
+        match settings.or_else(|| OF_ALL_BELOW.iter().find_map(|name| ends(name))) {
+            Some(above) => found.retain(|folder| {
+                format!("{folder}/").starts_with(above) || above.is_empty()
+            }),
+            None => found.clear(),
+        }
+        found
+    }
+
+    /// The folders of the workspaces.
+    pub(crate) fn workspaces(&self) -> BTreeSet<&str> {
+        let homes = self.packages.values();
+        homes.map(|home| home.workspace.as_str()).collect()
+    }
+
+    /// The names that several packages have, which one workspace can't hold.
+    pub(crate) fn names_of_several(&self) -> BTreeSet<&str> {
+        let mut seen = BTreeSet::new();
+        let names = self.packages.values().map(|home| home.name.as_str());
+        names.filter(|name| !seen.insert(*name)).collect()
     }
 
     pub(crate) fn piece(&self, number: u32) -> Option<&Piece> {
@@ -197,8 +267,6 @@ impl Links {
 impl Making {
     /// Takes in the pieces of a crate.
     fn take(&mut self, target: &Target, facts: &Facts) {
-        let folder = target.folder().to_owned();
-        self.links.packages.insert(folder, target.package.clone());
         for item in &facts.items {
             let next = u32::try_from(self.links.pieces.len()).unwrap_or(u32::MAX);
             let number = *self.numbers.entry(target.symbol(item)).or_insert(next);
@@ -283,7 +351,7 @@ impl Making {
                 && item.kind == Kind::Function
                 && !item.place.contains('#')
             {
-                piece.test = Some(target.tested_as());
+                piece.test = Some(target.made.tested_as(&target.package));
             }
         }
     }
@@ -324,42 +392,6 @@ impl Named for str {
         self.split(|letter: char| {
             !(letter.is_alphanumeric() || letter == '_' || letter == ':')
         })
-    }
-}
-
-impl Target {
-    /// The folder of its package.
-    fn folder(&self) -> &str {
-        let below = ["src/", "tests/", "benches/", "examples/"];
-        let ends = below
-            .iter()
-            .filter_map(|below| match self.root.find(below) {
-                Some(0) => Some(0),
-                _ => self.root.rfind(&format!("/{below}")),
-            });
-        let ends = ends.min().or_else(|| self.root.rfind('/'));
-        self.root.get(..ends.unwrap_or(0)).unwrap_or_default()
-    }
-
-    /// Its test program, as nextest names it.
-    fn tested_as(&self) -> String {
-        let below = self.root.strip_prefix(self.folder()).unwrap_or(&self.root);
-        let below = below.trim_start_matches('/');
-        let named = |folder: &str| {
-            let below = below.strip_prefix(folder)?;
-            let name = below.split('/').next()?;
-            Some(name.trim_end_matches(".rs"))
-        };
-        match (named("tests/"), named("src/bin/"), named("examples/")) {
-            (Some(name), ..) => format!("{}::{name}", self.package),
-            (_, Some(name), _) => format!("{}::bin/{name}", self.package),
-            (.., Some(name)) => format!("{}::example/{name}", self.package),
-            _ if self.library => self.package.clone(),
-            _ if self.package.replace('-', "_") == self.name => {
-                format!("{0}::bin/{0}", self.package)
-            }
-            _ => format!("{}::bin/{}", self.package, self.name),
-        }
     }
 }
 

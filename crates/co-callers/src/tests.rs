@@ -33,6 +33,7 @@ use std::{
     },
     iter,
     mem,
+    path::Path,
 };
 
 /// The variable by which code finds the files of its package.
@@ -113,6 +114,38 @@ pub struct Affected {
     /// The files that it changes and that are neither built nor named by any code: a test that puts the path of one together
     /// as it runs is not known.
     pub unread: Vec<String>,
+    /// The folder of the workspace of each package, by the package.
+    pub workspaces: BTreeMap<String, String>,
+}
+
+impl Affected {
+    /// Leaves out the tests that cargo does not run in `folder`, those of other workspaces than the one that it lies in; how
+    /// many of those the change can affect, by the folders of their workspaces.
+    pub fn keep_to(&mut self, folder: &Path) -> BTreeMap<String, usize> {
+        let around = self.workspaces.values();
+        let around = around.filter(|root| folder.starts_with(root));
+        let mut others = BTreeMap::new();
+        let Some(own) = around.max_by_key(|root| root.len()).cloned() else {
+            return others;
+        };
+        let elsewhere = |test: &Test| {
+            let package = test.program.split("::").next()?;
+            self.workspaces.get(package).filter(|root| **root != own)
+        };
+        self.known.retain(|test| elsewhere(test).is_none());
+        self.left_out
+            .retain(|_, test| test.as_ref().and_then(elsewhere).is_none());
+        if let Picked::Some { tests, .. } = &mut self.picked {
+            tests.retain(|test| match elsewhere(test) {
+                Some(root) => {
+                    *others.entry(root.clone()).or_default() += 1;
+                    false
+                }
+                None => true,
+            });
+        }
+        others
+    }
 }
 
 /// Which tests a change can affect.
@@ -187,9 +220,15 @@ impl Tests {
         let scripts = links.packages.iter().filter_map(|(folder, package)| {
             let text = scripts.get(&script(folder))?;
             let lines: Vec<&str> = text.lines().collect();
-            Some((package.clone(), paths.read_by_script(&lines, folder)))
+            Some((package.name.clone(), paths.read_by_script(&lines, folder)))
         });
         let scripts = scripts.collect();
+        let lacks = links.names_of_several().into_iter().map(|name| {
+            format!(
+                "Several packages are named `{name}`, and their tests are not told apart."
+            )
+        });
+        let lacks = lacks.collect();
         for (piece, reads) in links.pieces.iter_mut().zip(read) {
             piece.reads = reads;
         }
@@ -198,7 +237,7 @@ impl Tests {
             links,
             scripts,
             left_out: BTreeSet::new(),
-            lacks: Vec::new(),
+            lacks,
         })
     }
 

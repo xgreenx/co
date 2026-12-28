@@ -120,12 +120,13 @@ impl Choice {
                 shelf.picked(clone, &base, head, &system)
             }
         }?;
-        let Some(affected) = affected else {
+        let Some(mut affected) = affected else {
             return Err(Refusal::new(format!(
                 "no commit of main at or before {} has a list of its tests",
                 base.short_sha()
             )));
         };
+        let others = affected.keep_to(&files.folder);
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());
         if let Some(lacking) = named.lacking(programs) {
@@ -171,6 +172,17 @@ impl Choice {
                 commit.short_sha()
             )));
         }
+        let others: String = others
+            .iter()
+            .map(|(root, many)| {
+                let at = match root.as_str() {
+                    "" => "at the top of the clone".to_owned(),
+                    root => format!("in `{root}/`"),
+                };
+                let (lie, them) = if *many == 1 { ("lies", "it") } else { ("lie", "them") };
+                format!("{many} that it can affect {lie} in the workspace {at}: run {them} from there\n")
+            })
+            .collect();
         let unread = match affected.unread.len() {
             0 => String::new(),
             many => format!(
@@ -179,10 +191,10 @@ impl Choice {
             ),
         };
         let unknown = match beyond.len() {
-            0 => unread,
+            0 => unread + &others,
             many => format!(
                 "not known of {many} more, which are not compiled where the index was made, and they do not run: \
-                 `co callers tests` names them\n{unread}"
+                 `co callers tests` names them\n{unread}{others}"
             ),
         };
         let of = match named.whole_crates() && named.packages.is_empty() {
@@ -194,6 +206,9 @@ impl Choice {
             affected.left_out.len() - beyond.len(),
         );
         let none = match elsewhere {
+            (0, 0) if !others.is_empty() => {
+                "None that runs in this folder notices it".to_owned()
+            }
             (0, 0) => {
                 "No test notices it. Not looked at are those in the comments of the code"
                     .to_owned()

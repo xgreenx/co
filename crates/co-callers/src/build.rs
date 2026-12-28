@@ -849,7 +849,7 @@ impl<'c, 's> Items<'c, 's> {
                     })
                 });
                 let name = match words {
-                    "" => program(&known.at.file, symbol.package),
+                    "" => self.program(item).unwrap_or(symbol.package),
                     words => words,
                 };
                 entries.push((item, kind, name.to_owned(), tested));
@@ -861,7 +861,7 @@ impl<'c, 's> Items<'c, 's> {
                 let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
                 entries.push((item, kind, name, started.contains(&of)));
             } else if self.is_main(item) {
-                let name = program(&known.at.file, symbol.package).to_owned();
+                let name = self.program(item).unwrap_or(symbol.package).to_owned();
                 entries.push((item, Kind::Command, name, true));
             }
         }
@@ -910,6 +910,17 @@ impl<'c, 's> Items<'c, 's> {
             item.entry = Some((kind, name));
             item.tested = tested;
         }
+    }
+
+    /// The program that holds `item`, as cargo names it; none for code of a library. Where the code was read, not compiled,
+    /// the folder in which cargo looks for programs tells it.
+    pub(crate) fn program(&self, item: u32) -> Option<&str> {
+        if let Some(known) = self.code.known {
+            return known.program(self.symbols.get(item as usize)?);
+        }
+        let file = &self.items.get(item as usize)?.at.file;
+        let (_, below) = file.split_once("src/bin/")?;
+        below.split(['/', '.']).next()
     }
 
     /// Whether a program begins at the item.
@@ -1150,14 +1161,6 @@ impl<'c, 's> Items<'c, 's> {
         }
         started
     }
-}
-
-/// The program that the file `file` of `package` belongs to, as cargo names it.
-pub(crate) fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
-    let own = file
-        .split_once("src/bin/")
-        .and_then(|(_, rest)| rest.split(['/', '.']).next());
-    own.unwrap_or(package)
 }
 
 /// Whether `file` is a package's build script, or a module of that name.
