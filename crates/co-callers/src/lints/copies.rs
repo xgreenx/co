@@ -181,8 +181,13 @@ impl Copied {
     }
 
     /// The blocks that a change adds, where `before` stood without it and `after` with it: one find for those of a file that
-    /// stand in the same others. One between two files that shared a block before is an edit of that.
-    pub(crate) fn added(before: &[Copied], after: &[Copied]) -> Vec<Find> {
+    /// stand in the same others. One between two files that shared a block before is an edit of that. Another file has to be
+    /// one that `is_known`.
+    pub(crate) fn added(
+        before: &[Copied],
+        after: &[Copied],
+        is_known: &dyn Fn(&str) -> bool,
+    ) -> Vec<Find> {
         // How often each block stands, in all files and in each.
         let times = |all: &[Copied]| {
             let mut times: HashMap<(Option<String>, u64), u32> = HashMap::new();
@@ -207,7 +212,8 @@ impl Copied {
             let mut stands = one.stands.iter();
             grew(None, one)
                 && grew(Some(one.file.clone()), one)
-                && stands.any(|of| !shared.contains(&shares(one, of)))
+                && stands
+                    .any(|of| is_known(&of.file) && !shared.contains(&shares(one, of)))
         });
         let blocks = new.map(|one| {
             let block = Block {

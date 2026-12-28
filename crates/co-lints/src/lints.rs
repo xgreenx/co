@@ -51,6 +51,9 @@ pub struct Lint {
     pub reads: &'static [&'static str],
     /// How the names of the files end that a compiler reads for it.
     pub compiled: &'static [&'static str],
+    /// Whether it asks that compiler for types or for what a name means. One that does not finds the same where the
+    /// compiler's parser alone read the file.
+    pub needs_types: bool,
     /// How it finds places.
     pub finds: Finds,
 }
@@ -102,6 +105,7 @@ impl Lint {
         starts: LintMode::Told,
         reads: &[],
         compiled: RUST,
+        needs_types: true,
         finds: Finds::InChange,
     };
     /// A check of a contract that no test misses. Whoever runs the tests without it finds it.
@@ -111,6 +115,7 @@ impl Lint {
         starts: LintMode::Told,
         reads: CONTRACTS,
         compiled: &[],
+        needs_types: false,
         finds: Finds::InChange,
     };
     /// Every lint.
@@ -121,6 +126,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -129,6 +135,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: Script::READS,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
@@ -137,6 +144,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: CONTRACTS,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
@@ -145,6 +153,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -153,6 +162,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
@@ -161,6 +171,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: Script::READS,
             compiled: CONTRACTS,
+            needs_types: false,
             finds: Finds::InTree(|tree| {
                 let [project, before] = tree.projects();
                 project.new_doubles(before)
@@ -173,6 +184,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -181,6 +193,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: Tongue::ENDINGS,
             compiled: &[".rs", ".sol"],
+            needs_types: false,
             finds: Finds::InTree(|tree| tree.copied()),
         },
         Lint {
@@ -189,6 +202,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: Script::READS,
             compiled: &[],
+            needs_types: false,
             finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
         },
         Lint {
@@ -197,6 +211,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: CONTRACTS,
             compiled: &[],
+            needs_types: false,
             finds: Finds::InTree(|tree| tree.untested()),
         },
         Lint {
@@ -205,6 +220,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
@@ -213,6 +229,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
+            needs_types: false,
             finds: Finds::InChange,
         },
         Lint {
@@ -221,6 +238,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -229,6 +247,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: Lint::RUST_AND_SCRIPTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -237,6 +256,7 @@ impl Lint {
             starts: LintMode::Off,
             reads: &[],
             compiled: RUST,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -245,6 +265,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -253,6 +274,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint {
@@ -261,6 +283,7 @@ impl Lint {
             starts: LintMode::Told,
             reads: &[],
             compiled: CONTRACTS,
+            needs_types: true,
             finds: Finds::InChange,
         },
         Lint::UNTESTED_GUARD,

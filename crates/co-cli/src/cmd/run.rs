@@ -78,6 +78,8 @@ use co_run::{
     Goes,
     Host,
     Job,
+    KeptPrograms,
+    Lacking,
     Lane,
     Lanes,
     Look,
@@ -142,6 +144,7 @@ use crate::{
     Command as CliCommand,
     Company,
     Context,
+    cmd::lock::LockArgs,
 };
 
 mod affected;
@@ -169,6 +172,9 @@ const TRIES: &str = "it tests the change without each of its rules";
 const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 /// How long its Linux machines have for a whole run, before the other machine takes it.
 const SHARED: SignedDuration = SignedDuration::from_mins(40);
+
+/// The variable by which rustup takes another toolchain than the one a repository names.
+const TOOLCHAIN: &str = "RUSTUP_TOOLCHAIN";
 
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
@@ -710,6 +716,46 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(ExitCode::from(relayed.code()))
     }
 
+    /// What the toolchain of `what` lacks on this machine where the lock keeps rustup from fetching it; none where all is
+    /// there, or where rustup may fetch it. What does not read is said in a warning, and rustup judges at the run.
+    fn lacks(&self, what: &What) -> Option<Lacking> {
+        self.lacking(what)
+            .inspect_err(|error| tracing::warn!(%error, "co run: whether the toolchain is there is not known"))
+            .unwrap_or_default()
+    }
+
+    /// The same, or why that is not known.
+    fn lacking(&self, what: &What) -> Result<Option<Lacking>, Refusal> {
+        // The variable has rustup pass the repository's file over.
+        let is_cargo = what
+            .command
+            .first()
+            .is_some_and(|program| program == "cargo");
+        if !is_cargo || self.company.var(TOOLCHAIN).is_some() {
+            return Ok(None);
+        }
+        let home = self.company.home()?;
+        let toolchains = KeptPrograms::toolchains_of(home);
+        // The lock holds members alone.
+        let Some(role) = &what.adder.role else {
+            return Ok(None);
+        };
+        let closed = LockArgs::table(self.company)?.is_some_and(|lock| {
+            lock.on
+                && lock.who.holds(&what.owner, role.as_str())
+                && lock.keeps(&toolchains, home.path())
+        });
+        if !closed {
+            return Ok(None);
+        }
+        let Some(pinned) = what.pinned()? else {
+            return Ok(None);
+        };
+        pinned
+            .lacking(&toolchains)
+            .map_err(|error| Refusal::new(format!("{}: {error}", toolchains.display())))
+    }
+
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
     fn script(
         &self,
@@ -1132,6 +1178,11 @@ impl AddArgs {
             _ if linux => Goes::There,
             sent => sent,
         };
+        let is_here =
+            lane != Lane::Away || matches!(goes, Goes::Here(_)) && what.server.is_none();
+        if is_here && let Some(lacks) = queue.lacks(&what) {
+            return Err(Refusal::new(format!("not queued: {lacks}")));
+        }
         let here = match goes {
             Goes::There => String::new(),
             Goes::Here(why) if what.server.is_some() => {
@@ -1476,6 +1527,13 @@ impl TurnArgs {
                     })
             {
                 tracing::warn!(%error, "co run: programs of ended runs stay");
+            }
+            // The other machine may have sent it back, and the toolchain may have gone while it waited.
+            if turn.lane() != Lane::Away
+                && let Some(lacks) = queue.lacks(&what)
+            {
+                turn.unstarted(lacks.to_string(), &SystemClock)?;
+                return Ok(ExitCode::SUCCESS);
             }
             let starts = match &lanes {
                 Some(lanes) => queue.starts(what.repo.as_ref(), turn.lane(), lanes)?,

@@ -187,6 +187,8 @@ pub(crate) struct Sources<'s> {
     pub(crate) remappings: &'s [String],
     /// The chain's rules they are written for; the compiler's own without one.
     pub(crate) evm_version: Option<&'s str>,
+    /// Whether it only parses them: then it asks for no file that they import, and gives no type.
+    pub(crate) are_parsed: bool,
 }
 
 /// What solc is asked.
@@ -208,6 +210,9 @@ struct Settings<'a> {
     remappings: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     evm_version: Option<&'a str>,
+    /// The last of its steps; it takes all without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_after: Option<&'static str>,
     /// For each file, for what of it, which outputs.
     output_selection: BTreeMap<&'static str, BTreeMap<&'static str, [&'static str; 1]>>,
 }
@@ -341,6 +346,7 @@ impl Solc {
             settings: Settings {
                 remappings: sources.remappings,
                 evm_version: sources.evm_version,
+                stop_after: sources.are_parsed.then_some("parsing"),
                 output_selection: [("*", [("", [TREE])].into())].into(),
             },
         };

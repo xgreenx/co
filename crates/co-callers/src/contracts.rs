@@ -47,6 +47,7 @@ use crate::{
             Id,
             Node,
             Role,
+            Span,
         },
     },
     fence::{
@@ -72,6 +73,8 @@ use co_core::{
     Refuses,
     RunError,
     SolidityPath as _,
+    pattern,
+    regex::Regex,
 };
 use std::{
     cell::Cell,
@@ -84,8 +87,12 @@ use std::{
     fs,
     io,
     path::Path,
+    sync::LazyLock,
     time::Instant,
 };
+
+/// The short names of numbers.
+static SHORT: LazyLock<Regex> = pattern!(r"\b(u?int)\b");
 
 /// How often a compiler is asked about the same files, each time without those that it found a fault in.
 const MOST_ASKED: usize = 10;
@@ -303,7 +310,12 @@ impl Reader for Contracts<'_> {
         let refused: Vec<(String, Vec<String>, NoPart)> = refused
             .map(|left| (left.what, left.each, left.why.part(others, self.home)))
             .collect();
-        if index.items.is_empty() && !refused.is_empty() {
+        // What was parsed is worth an index where the cause lies in the contracts, so that no other try reads more.
+        let by_code = |why: &NoPart| matches!(why, NoPart::InCommit(_));
+        let is_final = refused.iter().all(|(_, _, why)| by_code(why))
+            && commit.whole.missing.values().all(by_code);
+        let is_told = is_final && !said.parsed.is_empty();
+        if index.items.is_empty() && !refused.is_empty() && !is_told {
             let whys = refused.into_iter().map(|(_, _, why)| why);
             // With a library that comes later the contracts may be read.
             let missing = commit.whole.missing.into_values();
@@ -335,6 +347,9 @@ impl Contracts<'_> {
             && Folders::of(paths).hold_projects(paths)
     }
 }
+
+/// The files that a compiler could not read, with the reason of the first.
+type LeftOut = (Vec<String>, NoContracts);
 
 /// Contracts that were not read.
 struct Left {
@@ -371,6 +386,60 @@ impl Commit<'_> {
         said: &mut Said,
     ) -> Result<Vec<Left>, NoContracts> {
         let project = Project::read(folder, (self.paths, self.folders), &mut self.whole)?;
+        let mut own = Said::default();
+        let refused = match self.compile(&project, index, &mut own) {
+            Err(why @ NoContracts::Part(NoPart::ForNow(_))) => return Err(why),
+            told => told,
+        };
+        // Why a compiler left them out is told, so a parser that refuses them too has nothing to add.
+        if let Err(why @ NoContracts::Part(NoPart::ForNow(_))) =
+            self.parse(&project.parsed(), &mut own)
+        {
+            return Err(why);
+        }
+        said.join(own);
+        refused
+    }
+
+    /// Has the contracts of `project` parsed alone where a compiler left one of them out. What the lints find then that need no
+    /// types stands for all of them, so that a block in one that compiles is known in one that does not.
+    fn parse(&self, project: &Project, said: &mut Said) -> Result<(), NoContracts> {
+        let path = |file: &String| format!("{}{file}", project.folder);
+        if project
+            .own
+            .iter()
+            .all(|file| said.read.contains(&path(file)))
+        {
+            return Ok(());
+        }
+        let mut parsed = Said::default();
+        let limits = Limits::of(self.fence, &self.quoted);
+        for Pass { files, solc } in project.passes(&self.installed, &limits)? {
+            let Ok(solc) = solc else { continue };
+            let mut project = project.part(&files);
+            let trees = match self.asked(&mut project, solc) {
+                Ok((trees, _)) => trees,
+                Err(NoContracts::Part(why)) => return Err(why.into()),
+                Err(_) => continue,
+            };
+            let nodes = trees.nodes.iter().map(|(path, tree)| (path.as_str(), tree));
+            let code = Code::of(nodes, &project.own, (self.fence, &self.quoted))?;
+            let laid = Laid::of(&project, &code, &self.tests);
+            parsed.join(Look::at(&laid, &trees.nodes).tell_parsed()?);
+        }
+        said.join_parsed(parsed);
+        Ok(())
+    }
+
+    /// Adds `project` to `index` as the compilers read it, and what the lints find in it to `said`; tells what was not read,
+    /// with the reason.
+    fn compile(
+        &self,
+        project: &Project,
+        index: &mut Index,
+        said: &mut Said,
+    ) -> Result<Vec<Left>, NoContracts> {
+        let folder = &project.folder;
         let lacks = project.lacking.as_ref().map(|lacking| {
             let files = match lacking.files {
                 1 => "1 file of contracts was".to_owned(),
@@ -427,6 +496,7 @@ impl Commit<'_> {
             texts: &project.texts,
             remappings: project.remappings(),
             evm_version: project.evm_version.as_deref(),
+            are_parsed: project.is_parsed,
         };
         let Some(fence) = self.fence else {
             return solc.trees(&sources, self.empty, self.runner);
@@ -438,20 +508,18 @@ impl Commit<'_> {
         solc.trees(&sources, self.empty, &fence.lets(may, self.runner))
     }
 
-    /// Adds the files of `project` to `index` as `solc` reads them, and what the lints find in them to `said`. Those in which
-    /// it finds a fault are left out with all that import them, and told with the first fault.
-    fn read(
+    /// The trees of `project` as `solc` reads it. The files in which it finds a fault are left out with all that import them,
+    /// and told with the first fault.
+    fn asked(
         &self,
-        mut project: Project,
+        project: &mut Project,
         solc: &Solc,
-        (index, known): (&mut Index, &mut Known),
-        said: &mut Said,
-    ) -> Result<Option<(Vec<String>, NoContracts)>, NoContracts> {
+    ) -> Result<(Trees, Option<LeftOut>), NoContracts> {
         let mut left = Vec::new();
         let mut first: Option<Refused> = None;
         let mut asked = 1;
         let trees = loop {
-            let (code, says, files) = match self.trees(&project, solc) {
+            let (code, says, files) = match self.trees(project, solc) {
                 Err(SolcError::Refused { code, says, files }) => (code, says, files),
                 told => break told?,
             };
@@ -475,6 +543,19 @@ impl Commit<'_> {
             }
         };
         let left = first.map(|refused| (left, NoContracts::Refused(refused)));
+        Ok((trees, left))
+    }
+
+    /// Adds the files of `project` to `index` as `solc` reads them, and what the lints find in them to `said`; tells those
+    /// that were left out, with the reason.
+    fn read(
+        &self,
+        mut project: Project,
+        solc: &Solc,
+        (index, known): (&mut Index, &mut Known),
+        said: &mut Said,
+    ) -> Result<Option<LeftOut>, NoContracts> {
+        let (trees, left) = self.asked(&mut project, solc)?;
         let project = &project;
         let folder = &project.folder;
         let nodes = trees.nodes.iter().map(|(path, tree)| (path.as_str(), tree));
@@ -608,11 +689,28 @@ impl<'c, 't> Laid<'c, 't> {
         let beside = around.own.iter().filter(|other| **other != id);
         let mut beside = beside.filter_map(|other| self.code.declared.get(other));
         let several = beside.any(|other| other.node.called() == own);
-        let takes: Vec<&str> = one.node.takes().collect();
+        let takes = one.node.parameters();
+        let takes: Vec<String> = takes
+            .map(|node| self.written_type(one.file, node))
+            .collect();
         Some(match several {
             true => format!("{contract}::{own}({})", takes.join(",")),
             false => format!("{contract}::{own}"),
         })
+    }
+
+    /// The type that the variable `node` of `file` is written with; `uint` is the short word for `uint256`.
+    fn written_type(&self, file: &str, node: &Node) -> String {
+        let Some(Span { start, length, .. }) = node.at(Role::Type).map(|of| of.src)
+        else {
+            return String::new();
+        };
+        let text = self.project.texts.get(file);
+        let text = text.and_then(|text| text.get(start..start + length));
+        let words = text.unwrap_or_default().split_whitespace();
+        let text = words.collect::<Vec<_>>().join(" ");
+        let whole = SHORT.replace_all(&text, "${1}256");
+        whole.into_owned()
     }
 
     /// The place of the declaration `id`, and its lines, its comment's included.

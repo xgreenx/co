@@ -83,6 +83,7 @@ use rustc_middle::{
         },
     },
 };
+use rustc_session::Session;
 use rustc_span::{
     ExpnId,
     ExpnKind,
@@ -615,8 +616,20 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
     }
 
     fn lines(self, span: Span) -> (String, u32, u32) {
+        self.sess.lines(span)
+    }
+}
+
+/// Where code stands.
+pub(crate) trait Lines {
+    /// The file of `span`, its first line and its last.
+    fn lines(&self, span: Span) -> (String, u32, u32);
+}
+
+impl Lines for Session {
+    fn lines(&self, span: Span) -> (String, u32, u32) {
         let span = span.source_callsite();
-        let map = self.sess.source_map();
+        let map = self.source_map();
         let (begins, ends) = (
             map.lookup_char_pos(span.lo()),
             map.lookup_char_pos(span.hi()),

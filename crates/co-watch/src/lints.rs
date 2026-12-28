@@ -27,6 +27,7 @@ use co_callers::{
     IN_LOOP,
     NOT_KNOWN,
     Shelf,
+    Unseen,
     is_script,
 };
 use co_core::{
@@ -216,14 +217,42 @@ pub trait ByIndex {
 
 /// What no compiler read for them.
 trait MissCompiled {
-    /// Adds that each lint of `rules` that a compiler reads files for missed those among `files`, for `gap`.
-    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap);
+    /// Adds that each lint of `rules` that a compiler reads files for missed those among `files` that it did not see, for `gap`.
+    fn miss_compiled(
+        &mut self,
+        rules: &LintRules,
+        files: &BTreeMap<&str, Unseen>,
+        gap: &Gap,
+    );
+}
+
+/// The lints that did not see a file, one by one.
+trait Misses {
+    /// Whether `lint` is among them.
+    fn has(self, lint: &Lint) -> bool;
+}
+
+impl Misses for Unseen {
+    fn has(self, lint: &Lint) -> bool {
+        match self {
+            Unseen::ByTypes => lint.needs_types,
+            Unseen::ByAll => true,
+        }
+    }
 }
 
 impl MissCompiled for Linted {
-    fn miss_compiled(&mut self, rules: &LintRules, files: &BTreeSet<&str>, gap: &Gap) {
+    fn miss_compiled(
+        &mut self,
+        rules: &LintRules,
+        files: &BTreeMap<&str, Unseen>,
+        gap: &Gap,
+    ) {
         for lint in rules.compiled() {
-            for file in files.iter().filter(|file| lint.reads_compiled(file)) {
+            let own = files
+                .iter()
+                .filter(|(file, by)| lint.reads_compiled(file) && by.has(lint));
+            for (file, _) in own {
                 self.miss(lint.name(), file, gap.clone());
             }
         }
@@ -419,7 +448,11 @@ impl Linter {
                 fault,
             }) => {
                 for lint in rules.compiled() {
-                    let own = finds.iter().filter(|find| find.lint == lint.name);
+                    let own = finds.iter().filter(|find| {
+                        // What it did not see before the change may have stood there.
+                        let unseen = unread.get(&find.file);
+                        find.lint == lint.name && !unseen.is_some_and(|by| by.has(lint))
+                    });
                     linted.by_index(lint, own.cloned());
                 }
                 if rules.compiled().any(|lint| lint.name == IN_LOOP) {
@@ -427,14 +460,23 @@ impl Linter {
                         .by_hand
                         .extend(NotKnown::among(&finds).map(|one| one.to_string()));
                 }
-                let unread: BTreeSet<&str> = unread.iter().map(String::as_str).collect();
-                let (files, gap) = match fault {
-                    // What a change breaks may stand in a file that it leaves alone.
-                    Some(why) if unread.is_empty() => (touched, Gap::Author(why)),
-                    Some(why) => (&unread, Gap::Author(why)),
-                    None => (&unread, Gap::Tool(NOT_READ.to_owned())),
+                let mut files: BTreeMap<&str, Unseen> = unread
+                    .iter()
+                    .map(|(file, by)| (file.as_str(), *by))
+                    .collect();
+                let gap = match fault {
+                    Some(why) => {
+                        // What a change breaks may stand in a file that it leaves alone.
+                        if files.is_empty() {
+                            files.extend(
+                                touched.iter().map(|file| (*file, Unseen::ByTypes)),
+                            );
+                        }
+                        Gap::Author(why)
+                    }
+                    None => Gap::Tool(NOT_READ.to_owned()),
                 };
-                return linted.miss_compiled(rules, files, &gap);
+                return linted.miss_compiled(rules, &files, &gap);
             }
             Ok(Brought::Nothing) => {
                 for lint in rules.compiled() {
@@ -457,7 +499,8 @@ impl Linter {
             }
             Err(error) => Gap::Tool(format!("the compiler's lints: {error}")),
         };
-        linted.miss_compiled(rules, touched, &gap);
+        let unseen = touched.iter().map(|file| (*file, Unseen::ByAll));
+        linted.miss_compiled(rules, &unseen.collect(), &gap);
     }
 
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed

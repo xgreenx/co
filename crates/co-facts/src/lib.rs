@@ -8,7 +8,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    io::Read,
+};
 
 mod blocks;
 mod cases;
@@ -29,6 +32,64 @@ pub const CODE: &str = env!("CO_FACTS_CODE");
 pub const MAKER: &str = "CO_MAKER";
 /// The ending of the file, which stands beside what the compiler made of the crate.
 pub const ENDING: &str = "facts";
+
+/// The word by which a clippy only parses the files that its standard input names, by a [`ParseAsk`], and answers with a
+/// [`Parsed`].
+pub const PARSES: &str = "--co-parses";
+
+/// Files to be parsed, whatever crate they are of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParseAsk {
+    /// The edition of their code, such as `2024`.
+    pub edition: String,
+    /// They, by the folder that the clippy starts in.
+    pub files: Vec<String>,
+}
+
+impl ParseAsk {
+    /// The ask as a clippy is given it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The ask that `given` holds.
+    pub fn read(given: impl Read) -> serde_json::Result<ParseAsk> {
+        serde_json::from_reader(given)
+    }
+}
+
+/// What files hold as they are written, read without their crate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Parsed {
+    /// Those that are code.
+    pub files: Vec<String>,
+    /// What the lints find in them that need no type and no name's meaning.
+    pub finds: Vec<Find>,
+    /// Their code in pieces, those that follow one another in one list.
+    pub runs: Vec<Run>,
+    /// Those that do not parse, or that are not there.
+    pub unread: Vec<String>,
+}
+
+impl Parsed {
+    /// The answer as a clippy gives it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The answer that `bytes` hold.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Parsed> {
+        serde_json::from_slice(bytes)
+    }
+
+    /// Takes in what `more` files hold.
+    pub fn join(&mut self, more: Parsed) {
+        self.files.extend(more.files);
+        self.finds.extend(more.finds);
+        self.runs.extend(more.runs);
+        self.unread.extend(more.unread);
+    }
+}
 
 /// A crate as it was compiled, its tests in it or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

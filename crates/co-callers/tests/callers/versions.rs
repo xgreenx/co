@@ -62,7 +62,7 @@ struct Location<'r> {
 }
 
 /// The answer of a solc that finds a fault in `file`, or in none.
-fn fault(file: Option<&str>, message: &str) -> String {
+pub(crate) fn fault(file: Option<&str>, message: &str) -> String {
     let refused = Refused {
         errors: [Fault {
             message,
@@ -99,7 +99,7 @@ impl Clone {
 
     /// Puts a solc of `version` there, which keeps its words and answers `trees`; or the first of `unless` whose word stands in
     /// what it is asked.
-    fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
+    pub(crate) fn answers(&self, version: &str, trees: &str, unless: &[(&str, &str)]) {
         let kept = format!(".svm/{version}");
         let home = self.home.path();
         write(home, &format!("{kept}/trees.json"), trees);
@@ -308,8 +308,11 @@ fn what_solc_refuses_leaves_the_others() {
         let each = format!(r#""The contracts in `{file}` were not read":"#);
         assert!(index.contains(&each), "{each}: {index}");
     }
-    let why = clone.read(&clone.alone(&faulty)).expect_err("no index");
-    assert!(why.to_string().contains("Undeclared"), "{why}");
+    let alone = clone.index(&faulty).text();
+    assert!(
+        alone.contains(said) && !alone.contains("New::sell"),
+        "{alone}"
+    );
 }
 
 /// Breaks: say of what a newer solc refuses nothing of an older one; or say it where the pragma or the settings allow none.
@@ -458,9 +461,10 @@ fn contracts_that_all_import_each_other_are_not_held_for_each() {
         .map(|name| (name.as_str(), "import \"./Hub.sol\";\n"))
         .collect();
     files.push(("contracts/Hub.sol", &hub));
-    let refused = clone.read(&clone.alone(&files)).expect_err("too many");
-    let said = "the contracts lead to each other in more than 2000000 ways";
-    assert_eq!(refused.to_string(), said);
+    let index = clone.index(&files);
+    let said =
+        "were not read: the contracts lead to each other in more than 2000000 ways.";
+    assert!(index.text().contains(said));
 }
 
 /// Breaks: blame a change for what was missing before it: for some of the contracts or crates of which more were, or for the
