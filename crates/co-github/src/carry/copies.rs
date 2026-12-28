@@ -192,11 +192,12 @@ impl Copies {
         }
     }
 
-    /// The same, where the compares kept in memory hold up to `patches` bytes of patches.
+    /// The same, where memory holds up to `bytes` of the compares' patches, and as many of the texts.
     #[cfg(feature = "test-helpers")]
-    pub fn holding(self, patches: usize) -> Copies {
+    pub fn holding(self, bytes: usize) -> Copies {
         Copies {
-            compares: Mutex::new(Compares::of(KEPT, patches)),
+            compares: Mutex::new(Compares::of(KEPT, bytes)),
+            texts: Mutex::new(Weighed::of(KEPT_TEXTS, bytes)),
             ..self
         }
     }

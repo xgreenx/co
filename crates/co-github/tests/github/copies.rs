@@ -1415,6 +1415,23 @@ fn a_text_is_asked_of_git_once() {
     assert_eq!((programs, texts), (2, [Some("one\n"), Some("b\n")]));
 }
 
+/// Breaks: keep every text that was read; or count the text alone, without its path.
+#[test]
+fn the_texts_that_are_kept_take_so_many_bytes_at_most() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    shelf.write("b.txt", "two\n");
+    let head = shelf.commit("start");
+    // One of them with its path takes 9.
+    let copies = shelf.copies().holding(10);
+    let asks = |path| started(|| copies.texts(&repo(REPO), &head, &[path]).is_ok()).0;
+    assert!(asks("a.txt") > 0);
+    assert_eq!(asks("a.txt"), 0);
+    assert!(asks("b.txt") > 0);
+    assert_eq!(asks("b.txt"), 0);
+    assert!(asks("a.txt") > 0, "it left for the other");
+}
+
 /// The place of a ref is a file of the copy itself. Breaks: ask git for it; or look for a checkout above the copy, whose
 /// branch has the same name.
 #[test]
