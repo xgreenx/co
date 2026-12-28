@@ -434,7 +434,8 @@ test('each package goes by its own settings', () => {
   assert.deepEqual(unused(files), [LEFT('a'), LEFT('b')])
 })
 
-// Break: ask the settings at the top where those of the package lead nowhere.
+// Breaks, each in turn: ask the settings at the top where those of the package lead nowhere; or those of a package that the
+// top refers to for a script outside it.
 test('the settings at the top say nothing of a package with its own', () => {
   const files = {
     'tsconfig.json': PATHS,
@@ -444,6 +445,9 @@ test('the settings at the top say nothing of a package with its own', () => {
   }
   assert.deepEqual(depart('low/main.ts', files), [])
   assert.deepEqual(depart('low/main.ts', { ...files, 'low/tsconfig.json': '{ "extends": "../tsconfig.json" }' }), ['src/`util.ts`/depart.'])
+  // Nor do those of a package say anything of what stands outside it.
+  const outside = { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./low" }] }', 'low/tsconfig.json': PATHS, 'low/src/util.ts': files['src/util.ts'], 'main.ts': files['low/main.ts'] }
+  assert.deepEqual(depart('main.ts', outside), [])
 })
 
 // Break: take the library that the settings at the top name for that of every package.

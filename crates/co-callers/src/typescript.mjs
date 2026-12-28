@@ -166,7 +166,8 @@ const programOf = (files, entries) => {
   const program = shot.operation.createdPrograms[0]
   return { program, checker: shot.getProject(program.id)?.checker ?? program.checker }
 }
-/** Where the names lead that the project's files load, each by the settings of its file; an empty `result` for nowhere. */
+/** Where the names lead that the project's files load, each by the settings of its file. The program knows
+ * no settings, so a name that is missing here leads nowhere. */
 const resolutions = () => {
   const files = given.filter((file) => SCRIPT.test(file))
   const { program } = programOf(files, [])
@@ -179,11 +180,11 @@ const resolutions = () => {
       const key = JSON.stringify([folder, moduleName])
       for (const one of all) {
         const question = JSON.stringify([one, key])
-        if (out.get(key)?.result.resolvedFileName) break
+        if (out.has(key)) break
         if (asked.has(question)) continue
         asked.add(question)
         const resolvedFileName = resolverOf(one).resolveModuleName(moduleName, folder).resolvedModule?.resolvedFileName
-        out.set(key, { moduleName, containingDirectory: folder, result: resolvedFileName ? { resolvedFileName } : {} })
+        if (resolvedFileName) out.set(key, { moduleName, containingDirectory: folder, result: { resolvedFileName } })
       }
     }
   }
