@@ -24,6 +24,7 @@ use co_ledger::decisions::{
     Wanted,
 };
 use co_messages::question::Whom;
+use co_review::answers::NoCallers;
 use co_store::{
     log::LogRow as _,
     raised::Answer,
@@ -182,7 +183,9 @@ impl Case {
     fn held_back(&self) -> Outcome<String> {
         let pr = self.github.prs.get(URL).ok_or("the request")?;
         let co = self.desk.co("developer");
-        Ok(co.stays_draft(&self.github, pr, None)?.unwrap_or_default())
+        Ok(co
+            .stays_draft(&self.github, pr, &NoCallers, None)?
+            .unwrap_or_default())
     }
 
     /// A merge of PR 9 needs a review of the developer, the team lead and the architect.
@@ -359,6 +362,28 @@ fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
             .contains("is yours, and its author judges none of its answers"),
         "{own}"
     );
+    Ok(())
+}
+
+/// Break: let the lead judge the points of a request it opened, though another member wrote its row; nobody could, since
+/// the lead's own approve fills no seat.
+#[test]
+fn an_architect_judges_the_points_of_a_request_that_the_lead_opened() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    case.desk.write_as("team-lead", linked)?;
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("team-lead", row)?;
+    case.link("team-lead", Some(&AS_ASKED))?;
+    assert_eq!(case.approve("architect", &HELD)?, "");
     Ok(())
 }
 

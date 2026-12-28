@@ -4,6 +4,7 @@
 //! rows, the merges by themselves, the reminders, the weekly runs, the company's own checks, the approved PRs still open, the PRs that conflict, the board's PRs, the
 //! webhook listener, and how a request is read and answered, driven through the crate's public types.
 
+mod acted;
 mod alerts;
 mod alsochanged;
 mod approved;
@@ -21,6 +22,7 @@ mod deadline;
 mod deployedimage;
 mod deploys;
 mod designdrafts;
+mod diskclean;
 mod diskspace;
 mod dockerkeep;
 mod dockertests;

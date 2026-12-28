@@ -13,6 +13,9 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     Clock,
     Config,
     Created,
@@ -46,6 +49,7 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use crate::{
+    Prepared,
     Suite,
     clock::Hands,
 };
@@ -113,7 +117,19 @@ pub struct TaskFolder {
 impl TaskFolder {
     /// A new empty folder under a temporary suite, its clock at [`AT`].
     pub fn open() -> TaskFolder {
+        TaskFolder::of(Suite::open().expect("a temporary folder"))
+    }
+
+    /// A copy of the folder of tasks `part` in `prepared`, its clock at [`AT`].
+    pub fn copied(prepared: &Prepared, part: &str) -> TaskFolder {
         let suite = Suite::open().expect("a temporary folder");
+        prepared
+            .copy_part(part, &suite.root().join("tasks"))
+            .expect("the prepared tasks");
+        TaskFolder::of(suite)
+    }
+
+    fn of(suite: Suite) -> TaskFolder {
         let clock = Hands::at(Stopped.now());
         let store = Store::folder(suite.root().join("tasks")).with_clock(clock.clone());
         let build = Build::compiled();
@@ -186,6 +202,14 @@ impl TaskFolder {
         };
         self.store
             .append(task_id, |_| Ok::<_, LoadError>(body.clone()), writer, text)
+    }
+
+    /// [`URL`] shows the change `C-0001` of `task_id`, which `member` opened.
+    pub fn numbers(&self, task_id: &str, member: &str) {
+        for body in numbered(URL) {
+            self.append(task_id, &session(member), body, None)
+                .expect("a change with its request");
+        }
     }
 
     /// The store the folder is.
@@ -325,6 +349,19 @@ pub fn linked(url: &str) -> Body {
         author: String::new(),
     }
     .into()
+}
+
+/// The change `C-0001`, opened, then shown by the pull request at `url`.
+pub fn numbered(url: &str) -> [Body; 2] {
+    let (change, url) = (ChangeId::after(0), pull(url));
+    let opened = ChangeOpened {
+        change,
+        repo: url.repo.clone(),
+        branch: "brakes".into(),
+        base: commit_id(BASE_TIP),
+        head: commit_id(HEAD),
+    };
+    [opened.into(), ChangeShown { change, url }.into()]
 }
 
 /// The team lead's blocker `id` to the manager.

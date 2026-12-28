@@ -1,8 +1,10 @@
 //! Whether a PR merges now, and how.
 
 use co_core::{
+    At,
     PrState,
     PullRequestRef,
+    Sha,
 };
 use serde::{
     Deserialize,
@@ -17,6 +19,7 @@ use crate::github::{
     pull_request::{
         MergeMethods,
         MergeState,
+        MergedAs,
     },
     state::{
         MergeStatus,
@@ -41,6 +44,9 @@ pub(crate) struct MergeStateRaw {
     base_ref: Option<Heading>,
     /// None while nobody set it to merge by itself.
     pub(crate) auto_merge_request: Option<IgnoredAny>,
+    /// None while it is not merged.
+    merged_at: Option<At>,
+    merge_commit: Option<MergeCommit>,
     pub(crate) base_repository: BaseRepository,
 }
 
@@ -62,6 +68,12 @@ impl MergeStateRaw {
     pub(crate) fn based_on_default(&self) -> bool {
         self.base_ref_name == self.base_repository.default_branch_ref.name
     }
+}
+
+/// The commit that a merge made.
+#[derive(Debug, Deserialize)]
+struct MergeCommit {
+    oid: Sha,
 }
 
 /// A branch, with the open PRs it heads.
@@ -114,6 +126,13 @@ impl From<MergeStateRaw> for MergeState {
             rebaseable: raw.can_be_rebased,
             state: raw.state,
             by_itself: raw.auto_merge_request.is_some(),
+            landed: raw
+                .merged_at
+                .zip(raw.merge_commit)
+                .map(|(at, commit)| MergedAs {
+                    at,
+                    commit: commit.oid,
+                }),
         }
     }
 }

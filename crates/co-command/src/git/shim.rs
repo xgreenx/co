@@ -292,6 +292,15 @@ impl GitShim<'_> {
 
     /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
     fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
+        Ok(System::default().run(&self.question(call, question)?)?)
+    }
+
+    /// `question` to git, with the options of `call`, on the settings that `call` runs with.
+    pub fn question(
+        &self,
+        call: &GitCall,
+        question: &[&str],
+    ) -> Result<Command<'static>, GitShimError> {
         let mut words = Vec::new();
         for word in iter::once(self.real.as_os_str())
             .chain(call.own().iter().map(OsString::as_os_str))
@@ -304,6 +313,6 @@ impl GitShim<'_> {
         words.extend(question.iter().map(|word| (*word).to_owned()));
         let mut env = self.env();
         env.0.remove(OsStr::new(CONFIG_FILE));
-        Ok(System::default().run(&Command::new(words, TIMEOUT).env(env))?)
+        Ok(Command::new(words, TIMEOUT).env(env))
     }
 }

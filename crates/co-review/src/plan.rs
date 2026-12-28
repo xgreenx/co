@@ -631,7 +631,8 @@ impl Planned {
     }
 
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]).
+    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]). Where none is, only what the member
+    /// builds by ([`RowChange::to_build`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (
             Plan::from(self.before.as_str()),
@@ -646,10 +647,15 @@ impl Planned {
                 let named: Vec<RowChange> = named.cloned().collect();
                 let rows: Vec<Row> =
                     named.iter().map(|change| change.row.clone()).collect();
-                (!named.is_empty()).then(|| Changed {
+                let new = after.new_to(&before, &rows, name);
+                let rows = match new {
+                    true => named,
+                    false => named.into_iter().filter_map(RowChange::to_build).collect(),
+                };
+                (!rows.is_empty()).then(|| Changed {
                     member: member.clone(),
-                    new: after.new_to(&before, &rows, name),
-                    rows: named,
+                    new,
+                    rows,
                 })
             })
             .collect()

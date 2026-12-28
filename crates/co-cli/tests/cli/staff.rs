@@ -329,6 +329,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
         from: from.clone(),
         at,
         review: None,
+        left: Vec::new(),
     };
     let unread = Item::Unread {
         id: "M-200009".parse()?,

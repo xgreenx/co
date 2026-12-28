@@ -29,6 +29,7 @@ use co_watch::{
         ApartRoute,
         CrowdRoute,
         FirstRoute,
+        PlaceRoute,
         ThroughRoute,
     },
     duty::Records,
@@ -165,6 +166,10 @@ impl Common<'_> {
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<PlaceRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),
             )),

@@ -13,7 +13,8 @@ use std::{
 
 use co_core::{
     Decision,
-    PullRequestRef,
+    NamesChange,
+    Repo,
     RoleKey,
     ShortSha as _,
     Verdict,
@@ -42,7 +43,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    diff::DiffAsk,
+    diff::{
+        Change,
+        DiffAsk,
+    },
     split::Owned,
     verdict::Reviewer,
 };
@@ -92,7 +96,7 @@ impl<'t> Others<'t> {
     /// Those of `pr` beside `member`, who gave a verdict in `role`; none for its author, whose they are to mend.
     pub fn on(
         task: &'t Task,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         member: &str,
         role: &RoleKey,
     ) -> Others<'t> {
@@ -100,7 +104,7 @@ impl<'t> Others<'t> {
         if task.self_reviewer(pr) == Some(member) {
             return Others { asking };
         }
-        for entry in task.thread(&pr.into()) {
+        for entry in task.thread(&pr.subject()) {
             if let Some(verdict) = entry.verdict() {
                 asking.retain(|(who, last)| {
                     last.role != verdict.role || !verdict.lifts.contains_key(*who)
@@ -153,38 +157,39 @@ impl fmt::Display for Others<'_> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the reviewer that asks for a change reads before it; none for its author, and for who has no role in its task.
     pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
-        let DiffAsk { pr, whole, .. } = *asked;
+        let DiffAsk { change, whole, .. } = *asked;
+        let name = &change.name;
         let Reviewer {
             task,
             member,
             role,
             others,
-        } = match self.reviewer(&pr.reference, asked.on_behalf) {
+        } = match self.reviewer(name, asked.on_behalf) {
             Ok(reviewer) => reviewer,
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
-        if task.self_reviewer(&pr.reference) == Some(member.as_str()) {
+        if task.self_reviewer(name) == Some(member.as_str()) {
             return Ok(None);
         }
         let files: Vec<&str> = whole.files.lines().collect();
         let size = Size::of(&whole.diff);
-        let seat = self.seat(&pr.reference, &role, &files);
-        let purpose = self.purpose((&task, &others), &pr.reference, &files)?;
+        let seat = self.seat(&change.repo, &role, &files);
+        let purpose = self.purpose((&task, &others), change, &files)?;
         let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();
         let approver = Approver {
             config: self.config,
             task: &task,
-            pr: &pr.reference,
+            pr: name,
+            repo: &change.repo,
             member: &member,
             role: &role,
             files: &paths,
         };
-        let back =
-            match approver.asked() && self.seated(&task, &pr.reference, role.as_str())? {
-                true => format!("{}\n", approver.offer()),
-                false => String::new(),
-            };
+        let back = match approver.asked() && self.seated(&task, name, role.as_str())? {
+            true => format!("{}\n", approver.offer()),
+            false => String::new(),
+        };
         Ok(Some(format!(
             "{seat}; files: {}, {size}\n{purpose}{back}",
             files.len()
@@ -192,9 +197,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// As what a reader in `role` reads a change of `files`, and for which of them where not for each.
-    fn seat(&self, pr: &PullRequestRef, role: &RoleKey, files: &[&str]) -> String {
+    fn seat(&self, repo: &Repo, role: &RoleKey, files: &[&str]) -> String {
         let holds = |files: &[String]| {
-            let groups = self.config.routing.review_groups(pr.repo.as_str(), files);
+            let groups = self.config.routing.review_groups(repo.as_str(), files);
             groups
                 .iter()
                 .flatten()
@@ -220,7 +225,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     fn purpose(
         &self,
         (task, others): (&Task, &[Task]),
-        pr: &PullRequestRef,
+        change: &Change,
         files: &[&str],
     ) -> Result<String, CompanyError> {
         let store = self.store.as_ref();
@@ -232,7 +237,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task.title,
             aim.unwrap_or_default()
         );
-        let named = task.rows_of(pr);
+        let named = task.rows_of(&change.name);
         let mut owned = Vec::new();
         for one in iter::once(task).chain(others) {
             let plan = store.plan(&one.id)?;
@@ -240,7 +245,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 true => String::new(),
                 false => format!(" of {} \"{}\"", one.id, one.title),
             };
-            for id in one.rows_of(pr) {
+            for id in one.rows_of(&change.name) {
                 let row = plan.one_row(id);
                 owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
                 let _ = match row {
@@ -269,7 +274,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let beside: Vec<&str> = files
             .iter()
             .copied()
-            .filter(|file| !owned.iter().any(|owned| owned.owns(&pr.repo, file)))
+            .filter(|file| !owned.iter().any(|owned| owned.owns(&change.repo, file)))
             .collect();
         if !owned.is_empty() && !beside.is_empty() {
             let _ = writeln!(
@@ -279,7 +284,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             );
         }
         let rows: Vec<RowName> = named.iter().filter_map(|id| id.parse().ok()).collect();
-        match self.decided_in(task, &rows, &pr.repo)? {
+        match self.decided_in(task, &rows, &change.repo)? {
             None => {
                 lines += &format!(
                     "{OWNER}'s decisions do not read now: `co decision list {}`\n",

@@ -85,6 +85,7 @@ impl Home {
             rules: &self.rules,
             home: self.folder.path(),
             runner: &Docker("/disk: 2 KiB (2048 bytes) trimmed\n"),
+            unpressed: None,
         };
         let run = Run {
             disk: &disk,
@@ -242,6 +243,7 @@ fn a_cache_goes_once_nobody_fetches_into_it() {
     home.rules.caches = vec![Cache {
         path: PathBuf::from("cache/crates"),
         locks: vec!["cache/.lock".into()],
+        by_press: false,
     }];
     let seen = home.kind(KindName::Caches);
     let lock = File::open(home.path("cache/.lock")).expect("the lock");
@@ -264,6 +266,7 @@ fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
     home.rules.caches = vec![Cache {
         path: PathBuf::from("cache"),
         locks: Vec::new(),
+        by_press: false,
     }];
     let ran = home.free(&[home.kind(KindName::Caches)]);
     assert_eq!(ran.stays, []);
@@ -288,6 +291,7 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
         rules: &home.rules,
         home: home.folder.path(),
         runner: &System::default(),
+        unpressed: None,
     };
     let run = Run {
         disk: &disk,

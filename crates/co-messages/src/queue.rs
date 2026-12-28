@@ -47,6 +47,10 @@ use crate::{
         },
         self_merges::StartedMerge,
     },
+    msg::acted::{
+        Acts,
+        Named,
+    },
 };
 
 /// One open item in a member's queue.
@@ -63,6 +67,9 @@ pub enum Item {
         at: At,
         /// The review that answers it, when one pull request's does.
         review: Option<ReviewAsk>,
+        /// What it names that the member has not written on yet, once it wrote on another part of it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<Named>,
     },
     /// A message to the member that it has not read: reading it clears the item.
     Unread {
@@ -123,11 +130,14 @@ pub struct ReviewAsk {
     pub sender: String,
 }
 
-/// Where the daemon reads which closed tasks a member owes its answer on what it learned.
+/// Where the daemon reads what the tasks say of the asks and the answers a member owes.
 pub trait Owing: Send + Sync {
     /// The closed tasks whose close left the member with session `member` owing its
     /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
+
+    /// What all members wrote at `since` or later on what an ask can name.
+    fn acts(&self, since: At) -> Result<Acts, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the

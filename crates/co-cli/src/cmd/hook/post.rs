@@ -537,7 +537,7 @@ impl PostHook {
                                 .map(|received| Brought::message(&received.message.text)),
                         );
                         if !shown.is_empty() {
-                            let messages = shown.to_string();
+                            let messages = lines.messages(&conversation, &shown);
                             room.take(&format!("{messages}{GAP}"));
                             let heard = lines.heard(
                                 ctx.company.build(),

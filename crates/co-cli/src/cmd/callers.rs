@@ -87,10 +87,12 @@ use crate::{
 };
 
 mod followed;
+mod tests;
 mod traces;
 mod uses;
 
 use followed::Change;
+use tests::TestsArgs;
 use traces::TracesArgs;
 use uses::{
     Neighbours,
@@ -110,6 +112,8 @@ pub enum CallersArgs {
     /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
     /// other repositories: a command, an option, a field or a word that is read.
     Uses(UsesArgs),
+    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them.
+    Tests(TestsArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
@@ -506,6 +510,7 @@ impl Command for CallersArgs {
                 return traces.tell(ctx).map(|()| ExitCode::SUCCESS)
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
+            CallersArgs::Tests(tests) => tests.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
             CallersArgs::Make(make) => return make.make(ctx),
         };

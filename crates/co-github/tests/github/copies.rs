@@ -937,6 +937,37 @@ fn what_git_told_of_two_commits_is_told_again_without_it() {
     assert!(unasked.is_err(), "nobody asked for this pair: {unasked:?}");
 }
 
+/// Who reads in the copy again gets the kept compare without git, and a copy made anew is given the commits first.
+/// Breaks: compare at each reading; or take the kept compare for a copy that was made anew, and it lacks what is read.
+#[test]
+fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew() {
+    let shelf = Shelf::open();
+    let [before, between, after] = shelf.two_changes();
+    let copies = shelf.copies();
+    let name = repo(REPO);
+    let read = || {
+        copies.reading(&name, (&before, &after), |folder, start, compare| {
+            let holds = |commit: &Sha| {
+                let mut asked = command(folder);
+                asked.args(["cat-file", "-e", commit.as_str()]);
+                asked.status().expect("git runs").success()
+            };
+            (compare.clone(), holds(start) && holds(&after))
+        })
+    };
+    let (first, held) = read().expect("git tells it");
+    assert!(held);
+    fs::remove_dir_all(shelf.copy()).expect("it stood");
+    // Another question makes the copy anew, and brings its own two commits alone.
+    let other = copies.compare(&name, (&before, &between));
+    other.expect("git tells it");
+    assert_eq!(read().expect("it is fetched again"), (first.clone(), true));
+    let objects = shelf.copy().join("objects");
+    fs::rename(&objects, shelf.copy().join("away")).expect("they stood");
+    fs::rename(shelf.origin(), shelf.root.path().join("away")).expect("it stood");
+    assert_eq!(read().expect("it is kept"), (first, false));
+}
+
 /// A list asked without its lines is kept too, and never told as a compare with them. Break: keep both in one place.
 #[test]
 fn a_list_that_is_kept_is_no_compare() {

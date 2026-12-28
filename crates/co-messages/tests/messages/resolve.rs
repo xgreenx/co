@@ -107,6 +107,7 @@ use co_messages::{
         room::Room,
     },
     msg::{
+        acted::Acts,
         answer_files::AnswerFiles,
         delivered::Deliveries,
         reads::Reading,
@@ -239,6 +240,10 @@ pub(crate) struct OwesNone;
 impl Owing for OwesNone {
     fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+
+    fn acts(&self, _: At) -> Result<Acts, Refusal> {
+        Ok(Acts::default())
     }
 }
 
@@ -1253,6 +1258,7 @@ fn lead_s(id: MessageId, at: At) -> Item {
         from: member_name("lead-1"),
         at,
         review: None,
+        left: Vec::new(),
     }
 }
 
@@ -1587,6 +1593,7 @@ fn a_hand_moves_the_ask_to_the_member_who_takes_it() {
         from: member_name("me"),
         at: desk.at(),
         review: None,
+        left: Vec::new(),
     };
     assert_eq!(desk.open(OTHER), [taken]);
     assert_eq!(
@@ -2209,6 +2216,36 @@ fn an_answer_that_asks_one_back_stays_open_for_its_reader() {
     assert_eq!(desk.open(ME), [lead_s(second, desk.at())]);
 }
 
+/// Breaks: drop the flag from a message that answers nothing, and a verdict ends the question; hand it on as a plain ask.
+#[test]
+fn a_new_message_may_ask_for_words_and_keeps_that_when_handed_on() {
+    let desk = Desk::new();
+    desk.gate(BOSS, Gate::On).expect("the manager's gate");
+    let question = Outgoing {
+        address: "me".to_owned(),
+        text: format!("is {PR} the right base?"),
+        kind: Kind::Question,
+        no_deadline: false,
+        merge: None,
+    };
+    let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &question)
+        .expect("a question");
+    let logged = desk.room.logged(sent.id);
+    assert!(logged.wants_words() && logged.prompts() && !logged.closes());
+    assert_eq!(
+        desk.open(ME),
+        [lead_s(sent.id, desk.at())],
+        "it names no review that answers it"
+    );
+    let hand = Resolve::Hand {
+        item: sent.id,
+        to: member_name("other"),
+        text: "yours".to_owned(),
+    };
+    let handed = desk.resolved(ME, hand).id;
+    assert!(desk.room.logged(handed).wants_words());
+}
+
 /// Break: take any id for the reader's own, and an order that names a stranger's message closes unread by its sender.
 #[test]
 fn an_answer_to_what_its_reader_never_sent_the_caller_stays_open() {
@@ -2224,6 +2261,7 @@ fn an_answer_to_what_its_reader_never_sent_the_caller_stays_open() {
         from: member_name("me"),
         at: desk.at(),
         review: None,
+        left: Vec::new(),
     };
     assert_eq!(desk.open(LEAD), [mine]);
 }

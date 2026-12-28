@@ -8,6 +8,7 @@ use crate::{
     NoPart,
     Opened,
     checkout::CheckoutError,
+    dependencies::Features,
     facts::Target,
     fence::{
         Bounds,
@@ -208,6 +209,8 @@ struct Message {
     target: Option<Built>,
     #[serde(default)]
     filenames: Vec<PathBuf>,
+    #[serde(default)]
+    features: BTreeSet<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -312,6 +315,8 @@ pub struct Compiled {
     pub(crate) facts: BTreeMap<Target, Vec<Facts>>,
     /// The package of each crate without facts, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
+    /// The features that each package was built with.
+    pub(crate) features: Features,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
@@ -576,12 +581,18 @@ impl Build<'_> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
-        if message.reason != "compiler-artifact"
-            || built.kind.iter().any(|kind| kind == "custom-build")
-        {
+        if message.reason != "compiler-artifact" {
             return Ok(());
         }
-        let (package, name) = (package(&id).to_owned(), built.name.replace('-', "_"));
+        let (package, version) = package(&id);
+        let package = package.to_owned();
+        let known = (package.clone(), version.to_owned());
+        let known = into.features.entry(known).or_default();
+        known.extend(message.features);
+        if built.kind.iter().any(|kind| kind == "custom-build") {
+            return Ok(());
+        }
+        let name = built.name.replace('-', "_");
         let root = workspace.within(&built.src_path);
         let Some(root) = root.filter(|_| workspace.members.contains(&id)) else {
             // A registry's package may lie in the repository too, copied by `cargo vendor`.
@@ -836,11 +847,12 @@ impl Said for str {
     }
 }
 
-/// The package that cargo's `<where from>#<name>@<version>` names; without a name it is the folder's.
-fn package(id: &str) -> &str {
+/// The name and the version of the package that cargo's `<where from>#<name>@<version>` names; without a name it is the
+/// folder's or the git repository's, which stands before the `?rev=…`.
+fn package(id: &str) -> (&str, &str) {
     let (from, after) = id.rsplit_once('#').unwrap_or((id, ""));
-    match after.split_once('@') {
-        Some((name, _)) => name,
-        None => from.rsplit('/').next().unwrap_or(from),
-    }
+    after.split_once('@').unwrap_or_else(|| {
+        let from = from.split('?').next().unwrap_or(from);
+        (from.rsplit('/').next().unwrap_or(from), after)
+    })
 }

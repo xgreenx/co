@@ -32,6 +32,11 @@ const TALLY: Grows = Grows {
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
+        of: "acted",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "start",
         first: &[
             Grows {
@@ -439,6 +444,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     (
         "deploys",
         "it asks for the runs of a workflow, which the tests' company has none of",
+    ),
+    (
+        "disk-clean",
+        "it reads the disk's folders, whatever tasks there are",
     ),
     (
         "follow-main",

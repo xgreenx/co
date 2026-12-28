@@ -477,16 +477,17 @@ impl Findings {
         &self.lifts
     }
 
-    /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
+    /// Each reason why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
     /// the findings `before` (none unless it was a `changes`), or none.
     pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
+        let mut why = Vec::new();
         if self.components.is_empty() {
-            return Some(Refusal::new(
+            why.push(Refusal::new(
                 "components is empty: list each component the diff can affect",
             ));
         }
         if let Some(fence) = VerdictText::new(&self.text(None, &[])).unpaired() {
-            return Some(Refusal::new(format!(
+            why.push(Refusal::new(format!(
                 "the thread text opens a fence it never closes: {:?}: close it in the finding or component that \
                  opens it",
                 fence.trim_end()
@@ -494,30 +495,29 @@ impl Findings {
         }
         for (number, finding) in (1..).zip(&self.findings) {
             if !finding.reaches(files) {
-                return Some(Refusal::new(format!(
+                why.push(Refusal::new(format!(
                     "finding {number}: where {:?} names no file of the diff: name the file:line, or the file of the \
                      diff whose caller reaches the code",
                     finding.place.0
                 )));
             }
         }
-        if let Some(why) = self.unjudged(&self.prior, "your own", files, before) {
-            return Some(why);
-        }
+        why.extend(self.unjudged(&self.prior, "your own", files, before));
         let kept = self
             .findings
             .iter()
             .filter(|finding| finding.tags().kept())
             .count();
         match self.decision.0 {
-            Decision::Approve if kept > 0 => Some(Refusal::new(format!(
+            Decision::Approve if kept > 0 => why.push(Refusal::new(format!(
                 "approve with {kept} finding(s) that count (realistic, or a small fix): the decision is changes"
             ))),
-            Decision::Changes if kept == 0 => Some(Refusal::new(
+            Decision::Changes if kept == 0 => why.push(Refusal::new(
                 "changes with no finding that counts (realistic, or a small fix): name one, or the decision is approve",
             )),
-            _ => None,
+            _ => {}
         }
+        why.into_iter().reduce(Refusal::and)
     }
 
     /// Why `lift` does not judge each finding of `before`, the last `changes` of the member it names, as `prior` has to

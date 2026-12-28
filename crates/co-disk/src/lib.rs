@@ -17,6 +17,7 @@ mod log;
 mod look;
 mod rules;
 mod run;
+mod unpressed;
 mod users;
 
 pub use log::{
@@ -38,6 +39,14 @@ pub use rules::{
     DiskRules,
 };
 pub use run::Run;
+pub use unpressed::{
+    ByItself,
+    CameTo,
+    Closes,
+    FreesItself,
+    IsClosed,
+    Unpressed,
+};
 pub use users::{
     Container,
     Open,

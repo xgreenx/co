@@ -1,6 +1,6 @@
-//! The trial of a program on a store of its own, before anybody is served by it: a manager and two members send, wait,
-//! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
-//! ticks. It starts no claude and reaches neither GitHub nor the company's store.
+//! The trial of a program on a store of its own, before anybody is served by it: the gate holds a take and the end of a
+//! turn, a request is linked and gets its verdict, the ringer ticks, and a manager and two members send, wait, read and
+//! answer. It starts no claude and reaches neither GitHub nor the company's store.
 
 use std::{
     collections::BTreeSet,
@@ -394,10 +394,11 @@ impl Place<'_> {
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
         let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
-        self.wait().map_err(|why| in_step("wait", why))?;
         self.gate().map_err(|why| in_step("gate", why))?;
         self.verdict().map_err(|why| in_step("verdict", why))?;
         self.ringer().map_err(|why| in_step("ringer", why))?;
+        // Last: its answer takes five seconds, which the failure of another step need not wait for.
+        self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
         Ok(())
     }

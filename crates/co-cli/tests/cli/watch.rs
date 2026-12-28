@@ -128,6 +128,7 @@ fn next_prints_the_callers_moves_and_asks() {
         from: member_name("dev-4"),
         at: "2026-12-18T10:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
+        left: Vec::new(),
     };
     case.daemon(vec![ask]);
 

@@ -169,6 +169,19 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
+    typed("developer", "change open $TASK --body-file -")
+        .given("The brakes hold on a wet road.")
+        .may(&[
+            PLANS,
+            grows(
+                What::Looks,
+                2,
+                "the time of each task's log: for the number that is next, and for the row that it takes",
+            ),
+            VERDICTS,
+            GH_AND_GIT,
+        ])
+        .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
@@ -332,11 +345,12 @@ pub(super) const ASKS: &[Asks] = &[
     asks(
         "developer",
         "pr state $PR",
-        &["pr.state", "pr.settings", "calls.read"],
+        &["pr.state", "pr.settings", "calls.read", "pr.place"],
     ),
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks("developer", "change take", &["calls.take"]),
     asks(
         "developer",
         "pr propose $PR --none busy",
@@ -384,6 +398,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "callers keep",
     "callers make",
     "callers of",
+    "callers tests",
     "callers traces",
     "cargo",
     "claude",

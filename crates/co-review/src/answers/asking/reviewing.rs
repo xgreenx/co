@@ -161,7 +161,8 @@ pub(crate) struct Asker {
 
 impl Company<'_, Store> {
     /// The questions of its role put to this session before its verdict on the pull request at `at`, and recorded as
-    /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither.
+    /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither. The
+    /// author reads what `co pr link` asks it.
     pub fn ask_reviewer(
         &self,
         github: &impl GitHub,
@@ -182,11 +183,11 @@ impl Company<'_, Store> {
         }
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
-            return Err(Refusal::new(format!(
-                "you wrote {}: a reviewer is asked the questions of its role, its author by co pr link.",
-                at.pr
-            ))
-            .into());
+            let asked = self.ask_author(github, at, None, false)?.text;
+            return Ok(Some(match asked.is_empty() {
+                true => format!("You wrote {}, and nothing is asked of you.\n", at.pr),
+                false => asked,
+            }));
         };
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let mut asked = self.put(at, &questions, &asker)?;

@@ -10,7 +10,6 @@ use co_core::{
     Decision,
     PullRequestRef,
     RoleKey,
-    Subject,
 };
 use co_store::task::Task;
 use jiff::{
@@ -213,14 +212,14 @@ impl Work<'_> {
         for event in &task.events {
             let at = Timestamp::from(event.at);
             if let Body::PrSettled(end) = &event.body
-                && let Some(pr) = end.url.pull_request()
+                && let Some(pr) = task.shown_by(&end.url)
             {
                 settled.insert(pr, at);
             }
             let Body::Verdict(verdict) = &event.body else {
                 continue
             };
-            let Subject::PullRequest(pr) = &verdict.subject else {
+            let Some(pr) = task.request_of(&verdict.subject) else {
                 continue;
             };
             let member = task.member_id(&event.session);

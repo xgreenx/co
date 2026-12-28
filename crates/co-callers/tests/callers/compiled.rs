@@ -511,7 +511,7 @@ pub(crate) trait Written {
     /// Writes `text` to `file` in it.
     fn put(&self, file: &str, text: &str) -> Outcome;
 
-    /// Writes the `Cargo.lock` of the workspace in it.
+    /// Writes the `Cargo.lock` of the workspace in it, by the one that stands there.
     fn lock(&self) -> Outcome;
 }
 
@@ -524,7 +524,7 @@ impl Written for Path {
 
     fn lock(&self) -> Outcome {
         let made = Command::new(env!("CARGO"))
-            .args(["generate-lockfile", "--offline"])
+            .args(["metadata", "--offline", "--format-version", "1"])
             .current_dir(self)
             .output()?;
         assert!(
@@ -1566,9 +1566,15 @@ impl Pot {
 }
 ";
     program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
-    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.path(),
+        base: index.commit().clone(),
+        head: index.commit().clone(),
+    };
+    let gaps = index.reaches(&asked, None, &System::default())?.gaps;
     let gap = "The calls of what a build script writes are missing, such as those of `shop::made::made_0`.";
-    assert_eq!(index.matches(gap).count(), 1, "{index}");
+    assert_eq!(gaps, [gap]);
     Ok(())
 }
 

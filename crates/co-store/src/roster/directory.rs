@@ -123,7 +123,7 @@ impl Directory {
         for task in tasks {
             if task.open() {
                 let own = |name: &ChangeName| {
-                    let pr = name.pull_request()?;
+                    let pr = task.shown_by(name)?;
                     Some((pr.clone(), task.self_reviewer(pr)?.to_owned()))
                 };
                 directory.authors.extend(task.prs.keys().filter_map(own));
