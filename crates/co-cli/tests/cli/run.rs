@@ -843,6 +843,36 @@ fn a_whole_run_that_github_would_answer_waits_for_it() {
     case.ended(1);
 }
 
+/// Break: have each run of one call ask GitHub for the jobs of the same commit.
+#[test]
+fn one_call_asks_github_for_the_jobs_of_a_commit_once() {
+    let beside = "beside = [{ with = \"cargo test -p engine\", run = \"cargo test -p engine brakes\" }]";
+    let (_company, case) = Case::scripted(beside);
+    case.tested("success", None);
+    let (gh, asked) = (case.path("bin/gh"), case.path("asked"));
+    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    // A run's own process asks again at its turn, so each line names the process that asks.
+    let notes = format!("#!/bin/sh\necho \"$PPID $*\" >> '{}'\n", asked.display());
+    gh.script(&script.replacen("#!/bin/sh\n", &notes, 1))
+        .expect("the stand-in gh");
+    let said = case.passes(
+        "ada",
+        &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
+    );
+    assert!(
+        said.contains("run 1 waits") && said.contains("run 2 waits"),
+        "{said}"
+    );
+    case.ended(1);
+    case.ended(2);
+    let asked = fs::read_to_string(asked).expect("what gh was asked");
+    let mut lines: Vec<&str> = asked.lines().collect();
+    let all = lines.len();
+    lines.sort_unstable();
+    lines.dedup();
+    assert!(all >= 2 && lines.len() == all, "{asked}");
+}
+
 /// Break: ask GitHub for a measurement too, and it ends without a number.
 #[test]
 fn a_run_that_goes_alone_never_takes_githubs_answer() {

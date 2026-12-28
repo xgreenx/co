@@ -34,6 +34,7 @@ use co_watch::{
     runqueue::{
         Answer,
         Asked,
+        HeadJobs,
         Said,
     },
     runwatch::{
@@ -130,10 +131,11 @@ impl Case {
         let asked = Asked {
             ci: &ci,
             repo: &self.repo,
-            commit: &self.commit,
             command: &command,
         };
-        asked.said(&self.github).expect("an answer")
+        let jobs =
+            HeadJobs::of(&self.github, &self.repo, &self.commit).expect("the jobs");
+        asked.said(&jobs, &self.github).expect("an answer")
     }
 
     fn link(&self, id: u64) -> RunRef {
@@ -323,6 +325,17 @@ fn the_newest_run_and_the_last_attempt_count() {
     let jobs = [("ci", 1, Some(Conclusion::Failure)), ("ci", 2, None)];
     case.run(20, RunEvent::PullRequest, &jobs);
     assert_eq!(case.said(WHOLE), Said::Going(case.link(20)));
+}
+
+/// Each run is asked at once. Break: have one that GitHub does not tell of take the answer of a newer one.
+#[test]
+fn an_older_run_that_does_not_read_costs_no_answer() {
+    let mut case = Case::new();
+    let passed = [("ci", 1, Some(Conclusion::Success))];
+    case.run(10, RunEvent::PullRequest, &passed);
+    case.run(20, RunEvent::PullRequest, &passed);
+    case.github.attempts.remove(&(REPO.to_owned(), 10));
+    assert_eq!(case.said(WHOLE), case.passed(20));
 }
 
 /// Break: name every test, and a crate's hundreds fill the line.

@@ -1,7 +1,10 @@
 //! `co run`: the machine's one queue of builds and tests.
 
 use std::{
-    cell::Cell,
+    cell::{
+        Cell,
+        OnceCell,
+    },
     collections::BTreeMap,
     fmt,
     fs,
@@ -56,6 +59,8 @@ use co_messages::{
 };
 use co_run::{
     Away,
+    Begun,
+    Ci,
     End,
     Entry,
     Files,
@@ -108,6 +113,7 @@ use co_watch::{
     runqueue::{
         Answer,
         Asked,
+        HeadJobs,
         Said,
     },
 };
@@ -444,34 +450,37 @@ impl<'c, 'e> Queue<'c, 'e> {
         }
     }
 
-    /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
-    /// result is this machine's time.
-    fn github(&self, what: &What, lanes: &Lanes) -> Result<Option<Said>, Refusal> {
-        if what.alone {
-            return Ok(None);
+    /// The jobs of GitHub that may answer `what`; none where only a Mac answers it, or it goes alone: its result is then this
+    /// machine's time.
+    fn answers<'w>(what: &'w What, lanes: &'w Lanes) -> Option<(&'w Repo, &'w Ci)> {
+        // Linux has no test that a Mac of GitHub's runs, whatever else the words pick there.
+        if what.alone || what.mac.is_some() || what.github == Some(Host::Mac) {
+            return None;
         }
-        let (Some(repo), None) = (&what.repo, &what.mac) else {
+        let repo = what.repo.as_ref()?;
+        Some((repo, lanes.ci(repo, &what.command)?))
+    }
+
+    /// What GitHub's jobs say of the run, by those that `heads` asks for; none where they do not answer it.
+    fn github(
+        &self,
+        what: &What,
+        lanes: &Lanes,
+        heads: &HeadAsk,
+    ) -> Result<Option<Said>, Refusal> {
+        let Some((repo, ci)) = Queue::answers(what, lanes) else {
             return Ok(None);
         };
-        let Some(ci) = lanes.ci(repo, &what.command) else {
-            return Ok(None);
-        };
-        // Linux has no such test, whatever else the words pick there.
-        if self.hosted(what, lanes)? {
-            return Ok(None);
-        }
-        let Some(commit) = what.committed()? else {
+        let Some(asked) = heads.begun(self, what, repo)? else {
             return Ok(Some(Said::Unseen));
         };
+        let came = asked.came().ok_or_else(|| {
+            Refusal::new("the thread that asks GitHub for its jobs panicked")
+        })?;
+        let jobs = came.as_ref().map_err(Refusal::clone)?;
         let command = &what.command;
-        let asked = Asked {
-            ci,
-            repo,
-            commit,
-            command,
-        };
-        let said = asked.said(&self.company.github()?);
-        said.map(Some).map_err(Refusal::from)
+        let said = Asked { ci, repo, command }.said(jobs, &self.company.github()?);
+        said.map(Some).map_err(Refusal::of)
     }
 
     /// Where `what` runs, by the settings of what may leave. Without them the script finds out at the run's turn.
@@ -724,12 +733,52 @@ impl fmt::Display for Added {
     }
 }
 
+/// The jobs of the commit that the files are, asked for once, on a thread of its own.
+#[derive(Default)]
+struct HeadAsk(OnceCell<Option<Begun<Result<HeadJobs, Refusal>>>>);
+
+impl HeadAsk {
+    /// Asks for those of `what`, unless that is done; none where its files are no commit's.
+    fn begun(
+        &self,
+        queue: &Queue<'_, '_>,
+        what: &What,
+        repo: &Repo,
+    ) -> Result<Option<&Begun<Result<HeadJobs, Refusal>>>, Refusal> {
+        if let Some(begun) = self.0.get() {
+            return Ok(begun.as_ref());
+        }
+        let begun = match what.committed()? {
+            Some(commit) => {
+                let github = queue.company.github()?;
+                let (repo, commit) = (repo.clone(), commit.clone());
+                Some(Begun::by(move || {
+                    HeadJobs::of(&github, &repo, &commit).map_err(Refusal::of)
+                }))
+            }
+            None => None,
+        };
+        Ok(self.0.get_or_init(|| begun).as_ref())
+    }
+}
+
+/// What the runs of one call share.
+struct Ground {
+    /// The files as they were at its start.
+    files: Files,
+    /// What GitHub shows of their repository.
+    look: Option<Look>,
+    /// What its jobs say of them.
+    heads: HeadAsk,
+}
+
 impl AddArgs {
     /// Adds the run, and behind it those that the settings put beside it.
     fn run(self, queue: &Queue<'_, '_>) -> Result<Added, Refusal> {
         let lanes = Lanes::of(queue.company.build())?;
         let asked = self.clone();
-        let (repo, added) = self.add(queue, &lanes)?;
+        let ground = OnceCell::new();
+        let (repo, added) = self.add(queue, &lanes, &ground)?;
         let (repo, mut said) = match (repo, added) {
             (Some(repo), Added::Queued(said)) => (repo, said),
             (_, added) => return Ok(added),
@@ -741,7 +790,7 @@ impl AddArgs {
                 ..asked.clone()
             };
             // The run that was asked for waits already, so what stops this one is said and stops nothing.
-            let line = match beside.add(queue, &lanes) {
+            let line = match beside.add(queue, &lanes, &ground) {
                 Ok((_, beside)) => format!("beside it `{words}`: {beside}"),
                 Err(why) => format!("beside it `{words}` does not run: {why}\n"),
             };
@@ -750,11 +799,27 @@ impl AddArgs {
         Ok(Added::Queued(said))
     }
 
-    /// Adds this one alone; gives the repository it runs in, where that is known.
+    /// What the runs of this call share, as it is now.
+    fn ground(&self, queue: &Queue<'_, '_>, lanes: &Lanes) -> Result<Ground, Refusal> {
+        let folder = std::env::current_dir()
+            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let look = match self.mac {
+            None => queue.look(&folder, lanes)?,
+            Some(_) => None,
+        };
+        Ok(Ground {
+            files: Files::of(&folder)?,
+            look,
+            heads: HeadAsk::default(),
+        })
+    }
+
+    /// Adds this one alone, over `shared`; gives the repository it runs in, where that is known.
     fn add(
         self,
         queue: &Queue<'_, '_>,
         lanes: &Lanes,
+        shared: &OnceCell<Ground>,
     ) -> Result<(Option<Repo>, Added), Refusal> {
         lanes.admits(&self.command)?;
         let front = self
@@ -762,13 +827,14 @@ impl AddArgs {
             .as_deref()
             .map(|reason| lanes.front(reason))
             .transpose()?;
-        let folder = std::env::current_dir()
-            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let look = match self.mac {
-            None => queue.look(&folder, lanes)?,
-            Some(_) => None,
+        let ground = match shared.get() {
+            Some(ground) => ground,
+            None => {
+                let ground = self.ground(queue, lanes)?;
+                shared.get_or_init(|| ground)
+            }
         };
-        let files = Files::of(&folder)?;
+        let files = ground.files.clone();
         self.mac
             .as_deref()
             .map(|reason| lanes.stays(reason, files.repo.as_ref()))
@@ -808,6 +874,12 @@ impl AddArgs {
                 .and_then(|front| front.part),
             in_turn: None,
         };
+        // Its answer takes the longest, so all else goes on beside it. What fails here is told where the answer is read.
+        if let Some((repo, _)) = Queue::answers(&what, lanes)
+            && let Err(error) = ground.heads.begun(queue, &what, repo)
+        {
+            tracing::debug!(%error, "co run: GitHub's jobs are not asked for yet");
+        }
         if queue.hosted(&what, lanes)? {
             what.github = Some(Host::Mac);
             what.server.get_or_insert_with(|| SANDBOXED.to_owned());
@@ -839,27 +911,6 @@ impl AddArgs {
             "in the folder itself: change no file there before it starts, or it may not start, and keep the folder until \
              it ends"
         };
-        let github = match queue.github(&what, lanes) {
-            Ok(Some(Said::Answered(answer))) => {
-                return Ok((what.repo, Added::Answered(answer)))
-            }
-            said => {
-                // A request's own check gives the answer soon.
-                if lanes.shares_out(&what) && !matches!(said, Ok(Some(Said::Going(_)))) {
-                    what.github = Some(Host::Linux);
-                }
-                let wait = match &said {
-                    Ok(Some(Said::Unseen)) => {
-                        Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
-                    }
-                    Ok(Some(Said::Going(run))) => Some(format!("tests them now: {run}")),
-                    _ => None,
-                };
-                wait.map(|why| lanes.leaves_to_ci(&what, &why))
-                    .transpose()?;
-                Told(said).to_string()
-            }
-        };
         let new = match (&what.repo, lanes.leaving()) {
             (Some(repo), Some(leaves))
                 if lane == Lane::Away && leaves.changes_of(repo) =>
@@ -875,23 +926,49 @@ impl AddArgs {
                 new.join(", ")
             ),
         };
-        let mut look = look;
-        let mut goes = |what: &What| match &first {
+        let goes = |what: &What| match &first {
             Starts::There(sends) => {
-                sends.goes(what, SystemClock.now().into(), look.take())
+                sends.goes(what, SystemClock.now().into(), ground.look.clone())
             }
             _ => queue.goes(what, lanes),
         };
-        let mut shared = String::new();
-        if what.github == Some(Host::Linux)
-            && let Goes::Here(why) | Goes::Not(why) = goes(&what)
-        {
-            what.github = None;
-            shared = format!("GitHub's Linux machines do not take it: {why}\n");
+        let shares = lanes.shares_out(&what);
+        if shares {
+            what.github = Some(Host::Linux);
         }
-        let goes = match what.github {
-            Some(Host::Linux) => Goes::There,
-            _ => goes(&what),
+        let mut sent = goes(&what);
+        let github = match queue.github(&what, lanes, &ground.heads) {
+            Ok(Some(Said::Answered(answer))) => {
+                return Ok((what.repo, Added::Answered(answer)))
+            }
+            said => {
+                // A request's own check gives the answer soon.
+                if shares && matches!(said, Ok(Some(Said::Going(_)))) {
+                    what.github = None;
+                    sent = goes(&what);
+                }
+                let wait = match &said {
+                    Ok(Some(Said::Unseen)) => {
+                        Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
+                    }
+                    Ok(Some(Said::Going(run))) => Some(format!("tests them now: {run}")),
+                    _ => None,
+                };
+                wait.map(|why| lanes.leaves_to_ci(&what, &why))
+                    .transpose()?;
+                Told(said).to_string()
+            }
+        };
+        let mut shared = String::new();
+        let linux = what.github == Some(Host::Linux);
+        let goes = match sent {
+            Goes::Here(why) | Goes::Not(why) if linux => {
+                what.github = None;
+                shared = format!("GitHub's Linux machines do not take it: {why}\n");
+                goes(&what)
+            }
+            _ if linux => Goes::There,
+            sent => sent,
         };
         let here = match goes {
             Goes::There => String::new(),
@@ -1160,7 +1237,7 @@ impl TurnArgs {
                 .then(|| Lanes::of(queue.company.build()))
                 .transpose()?;
             if let Some(lanes) = &lanes {
-                match queue.github(&what, lanes) {
+                match queue.github(&what, lanes, &HeadAsk::default()) {
                     Ok(Some(Said::Answered(answer))) => {
                         turn.answered(answer.to_string(), &SystemClock)?;
                         return Ok(ExitCode::SUCCESS);

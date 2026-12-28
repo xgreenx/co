@@ -3,6 +3,9 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    panic,
+    sync::Arc,
+    thread,
 };
 
 use co_core::{
@@ -15,6 +18,7 @@ use co_github::{
     GitHub,
     GitHubError,
     JobAttempt,
+    Part,
     RunEvent,
     RunStatus,
 };
@@ -45,10 +49,63 @@ pub struct Asked<'a> {
     pub ci: &'a Ci,
     /// The repository.
     pub repo: &'a Repo,
-    /// The commit its files are.
-    pub commit: &'a Sha,
     /// The command's words.
     pub command: &'a [String],
+}
+
+/// The jobs of a commit's runs for a pull request, the newest run first.
+pub struct HeadJobs(Vec<(u64, Result<Jobs, Arc<GitHubError>>)>);
+
+impl HeadJobs {
+    /// Those of `commit`, each run asked beside the others.
+    pub fn of(
+        github: &dyn GitHub,
+        repo: &Repo,
+        commit: &Sha,
+    ) -> Result<HeadJobs, GitHubError> {
+        let runs = github.head_runs(repo, commit)?;
+        let mut runs: Vec<_> = runs
+            .iter()
+            .filter(|run| run.event == RunEvent::PullRequest)
+            .map(|run| run.id)
+            .collect();
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        let jobs = github.each_at_once(&runs, |github, id| {
+            github.job_attempts(repo, *id).map(Jobs::of)
+        });
+        let jobs = jobs.into_iter().map(|jobs| jobs.map_err(Arc::new));
+        Ok(HeadJobs(runs.into_iter().zip(jobs).collect()))
+    }
+}
+
+/// Asks GitHub for many at once.
+trait AtOnce {
+    /// What `ask` gives for each of `of`, in their order, each on a thread of its own.
+    fn each_at_once<A: Sync, T: Send>(
+        &self,
+        of: &[A],
+        ask: impl Fn(&dyn GitHub, &A) -> T + Sync,
+    ) -> Vec<T>;
+}
+
+impl AtOnce for dyn GitHub + '_ {
+    fn each_at_once<A: Sync, T: Send>(
+        &self,
+        of: &[A],
+        ask: impl Fn(&dyn GitHub, &A) -> T + Sync,
+    ) -> Vec<T> {
+        let (ask, part) = (&ask, &Part::here());
+        thread::scope(|threads| {
+            let asked: Vec<_> = of
+                .iter()
+                .map(|one| threads.spawn(move || part.clone().does(|| ask(self, one))))
+                .collect();
+            asked
+                .into_iter()
+                .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
+                .collect()
+        })
+    }
 }
 
 /// What the jobs say of a command.
@@ -151,8 +208,10 @@ impl Said {
         }
         // A test that `named` picks may stand in the log of any of them.
         let mut logs = String::new();
-        for job in tests {
-            logs.push_str(&github.job_log(&run.repo, job.id)?);
+        let read =
+            |github: &dyn GitHub, job: &&JobAttempt| github.job_log(&run.repo, job.id);
+        for log in github.each_at_once(tests, read) {
+            logs.push_str(&log?);
             logs.push('\n');
         }
         let Some(results) = JobLog(&logs).results(named) else {
@@ -294,24 +353,21 @@ impl Jobs {
 }
 
 impl Asked<'_> {
-    /// What the jobs of the commit's newest run for a pull request say.
-    pub fn said(&self, github: &dyn GitHub) -> Result<Said, GitHubError> {
-        let runs = github.head_runs(self.repo, self.commit)?;
-        let mut runs: Vec<_> = runs
-            .iter()
-            .filter(|run| run.event == RunEvent::PullRequest)
-            .map(|run| run.id)
-            .collect();
-        runs.sort_unstable_by(|a, b| b.cmp(a));
-        for id in runs {
-            let jobs = Jobs::of(github.job_attempts(self.repo, id)?);
+    /// What `jobs`, those of the commit that its files are, say by its newest run.
+    pub fn said(
+        &self,
+        jobs: &HeadJobs,
+        github: &dyn GitHub,
+    ) -> Result<Said, Arc<GitHubError>> {
+        for (id, jobs) in &jobs.0 {
+            let jobs = jobs.as_ref().map_err(Arc::clone)?;
             // A repository has other workflows, whose runs say nothing of its tests.
-            if jobs.0.contains_key(&self.ci.check) || self.tests(&jobs).is_some() {
+            if jobs.0.contains_key(&self.ci.check) || self.tests(jobs).is_some() {
                 let run = RunRef {
                     repo: self.repo.clone(),
-                    id,
+                    id: *id,
                 };
-                return self.of(run, &jobs, github);
+                return self.of(run, jobs, github).map_err(Arc::new);
             }
         }
         Ok(Said::Unseen)

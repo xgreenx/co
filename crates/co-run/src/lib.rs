@@ -11,6 +11,7 @@
 )]
 
 mod away;
+mod begun;
 mod builds;
 mod cache;
 mod copies;
@@ -50,6 +51,7 @@ pub use away::{
     Tests,
     Whole,
 };
+pub use begun::Begun;
 pub use builds::PastBuilds;
 pub use cache::{
     CachePort,
