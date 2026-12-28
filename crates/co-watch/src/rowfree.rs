@@ -319,7 +319,9 @@ impl<'l> Taken<'l> {
     fn run(&self) -> Option<Entry> {
         let own = |run: &Entry| {
             let of = run.what.task.as_ref().map(ToString::to_string);
-            run.what.owner == self.by && of.as_deref() == Some(&self.task.id)
+            run.what.owner == self.by
+                && run.what.is_awaited()
+                && of.as_deref() == Some(&self.task.id)
         };
         self.look.runs.borrow_mut().find(self.at()?, own)
     }

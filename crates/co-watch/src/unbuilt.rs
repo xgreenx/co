@@ -1,4 +1,4 @@
-//! The author of a request whose head does not build hears what the compiler said.
+//! The author of a request whose head does not build hears what the compiler said, where no lint tells it.
 
 use std::{
     collections::{
@@ -17,7 +17,9 @@ use co_callers::{
 use co_core::{
     Refusal,
     Sha,
+    UnreadFiles,
 };
+use co_lints::Gap;
 use co_messages::{
     members::KeptStaff,
     messages::record::Wake,
@@ -39,6 +41,7 @@ use crate::{
         PassError,
         Tell,
     },
+    lints::HeadLooks,
 };
 
 /// How often the kept reasons are looked at: that asks nobody anything.
@@ -52,6 +55,8 @@ pub struct Unbuilt {
     pub reviewed: Arc<dyn Reviewed>,
     /// The tasks, which name the authors.
     pub staff: Arc<KeptStaff>,
+    /// What the lints said of each head: where its fault keeps one from a changed file, their own duty tells the author.
+    pub looks: HeadLooks,
 }
 
 /// The head of each open request, by its link, whose author heard that it does not build.
@@ -90,7 +95,16 @@ impl Duty for Unbuilt {
                 let shelf = Shelf::of(&self.state, &request.pr.repo);
                 shelf.fault(&request.head).map_err(Refusal::of)
             };
-            if !is_told && let Some(why) = fault()? {
+            let by_lints = || {
+                let stop =
+                    self.looks
+                        .stops(&request.pr, &request.head, &UnreadFiles::default());
+                matches!(stop, Some(Gap::Author(_) | Gap::NotYet(_)))
+            };
+            if !is_told
+                && !by_lints()
+                && let Some(why) = fault()?
+            {
                 unbuilt.push((request, why));
             }
         }
@@ -107,7 +121,7 @@ impl Duty for Unbuilt {
                     Compiler::SERVES.version(),
                     request.head
                 );
-                tells.push(Tell::ask(author.clone(), text, Wake::Now));
+                tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
             }
             told.0.insert(link, request.head.clone());
         }

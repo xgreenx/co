@@ -31,6 +31,7 @@ use co_core::{
     PrTagged,
     PullRequestRef,
     Sha,
+    UnreadFiles,
     Verdict,
     company::OWNER,
     daemon::{
@@ -89,13 +90,16 @@ use co_github::{
 };
 use co_lints::Gap;
 use co_messages::queue::HeldPr;
-use co_review::merge::{
-    Attempt,
-    MergeRequest,
-    Merging,
-    Reading,
-    StopKind,
-    Trunk,
+use co_review::{
+    lints_pass::LintsPass,
+    merge::{
+        Attempt,
+        MergeRequest,
+        Merging,
+        Reading,
+        StopKind,
+        Trunk,
+    },
 };
 use co_store::{
     roster::Change,
@@ -1681,6 +1685,54 @@ fn a_merge_waits_for_what_the_lints_say_of_its_last_commit() -> Outcome {
         assert!(refused.contains(gap.why()), "{refused}");
     }
     desk.lints.0.replace(None);
+    assert!(merge()?.is_ok());
+    Ok(())
+}
+
+/// Breaks: let another member than the team lead pass a file, or one that no fault of the tool keeps; take a pass without a
+/// reason; or ask nothing of the store at the merge.
+#[test]
+fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pass()
+-> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    desk.lints
+        .0
+        .replace(Some(Gap::Tool("no such crate".to_owned())));
+    let merge = || {
+        let github = github();
+        let merge = Merge {
+            desk: &desk,
+            github: &github,
+            read: Some(LATER.parse()?),
+        };
+        merge.by("team-lead")
+    };
+    let refused = merge()?.expect_err("nothing read it");
+    assert!(refused.contains("co pr pass"), "{refused}");
+
+    let lints = |lint: &str| [lint.to_owned()].into();
+    let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
+    let pass = |file: &str, because: &str| LintsPass {
+        pr: URL.parse().expect("a pull request"),
+        files: vec![file.to_owned()],
+        because: because.to_owned(),
+    };
+    let why = "the crate comes tomorrow";
+    for (key, pass) in [
+        ("developer", pass("a.rs", why)),
+        ("team-lead", pass("b.rs", why)),
+        ("team-lead", pass("a.rs", " ")),
+    ] {
+        assert!(
+            desk.co(key).pass_lints(&pass, &unread).is_err(),
+            "{key}: {pass:?}"
+        );
+    }
+    assert!(merge()?.is_err());
+    let passed = desk
+        .co("team-lead")
+        .pass_lints(&pass("a.rs", why), &unread)?;
+    assert_eq!(passed, unread);
     assert!(merge()?.is_ok());
     Ok(())
 }

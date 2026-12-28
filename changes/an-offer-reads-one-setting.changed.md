@@ -1,1 +1,0 @@
-- **The end of a turn takes less time:** to offer a row, `co` reads only the file that holds the question before its code, and no longer compiles the expressions of `scopes.toml` each time.

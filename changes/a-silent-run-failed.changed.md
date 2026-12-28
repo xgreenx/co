@@ -1,1 +1,0 @@
-- **The end of a row asks about a run that was ended for its silence or its time,** as about any other that failed.

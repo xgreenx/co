@@ -169,8 +169,8 @@ fn a_finish_ends_the_row_says_what_starts_and_asks_what_the_member_learned() {
     );
 }
 
-/// Breaks: count another member's runs, those of another row, those that ended before the take, or one that picks tests by
-/// name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
+/// Breaks: count another member's runs, those of another row, those that ended before the take, one that nobody waits for, or
+/// one that picks tests by name; or leave the queue out, and a row whose tests ended red five times ends without a word. Count a time in which two
 /// runs waited twice, or another's waits.
 #[test]
 fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited() {
@@ -191,13 +191,21 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
             3 => r#"{"over":"PT1H"}"#,
             _ => r#"{"failed":101}"#,
         };
+        // Nobody waits for one that gets its words in turn.
+        let turn = match id {
+            23 => format!(
+                r#""in_turn":{{"tree":"{}","option":"--word","first":"0","words":["1"]}},"#,
+                "a".repeat(40)
+            ),
+            _ => String::new(),
+        };
         let words: Vec<String> =
             words.split(' ').map(|word| format!("{word:?}")).collect();
         let at = |minutes| At::from(added + SignedDuration::from_mins(minutes));
         let (words, started, ended) = (words.join(","), at(4), at(7));
         let entry = format!(
             r#"{{"v":1,"id":{id},"owner":"{owner}","task":"{task}","row":"{row}","clone":"/clone","folder":"",
-                "command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
+                {turn}"command":[{words}],"lane":"main","alone":false,"added":"{}","started":"{started}","ended":"{ended}",
                 "end":{end}}}"#,
             at(0)
         );
@@ -250,6 +258,13 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         "A",
         "cargo test",
         now + SignedDuration::from_mins(3),
+    );
+    red(
+        23,
+        "dev-9",
+        "A",
+        "cargo test",
+        now + SignedDuration::from_mins(20),
     );
     let asked = case.co("dev-9", &end, "");
     assert_eq!(asked.code, Some(1), "{}", asked.out);

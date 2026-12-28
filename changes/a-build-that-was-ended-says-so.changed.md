@@ -1,1 +1,0 @@
-- **A build of an index that a signal ended says which one.** Its reason was a line of its log, as if that step had failed.

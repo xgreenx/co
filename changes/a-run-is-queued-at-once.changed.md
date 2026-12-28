@@ -1,1 +1,0 @@
-- **`co run add` asks each thing once.** GitHub is asked for its jobs while the rest goes on, for all runs of the commit at once, and the runs that the settings put beside the first share the answer. The code for macOS alone is searched once.

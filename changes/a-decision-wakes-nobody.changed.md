@@ -1,1 +1,0 @@
-- **A new decision wakes nobody,** be it for the company, a task or a row: each member it holds for reads it beside the next message, command or start, once. Where it takes the place of another and holds no longer for a member's open row, that member reads there that the old one is over. `co decision add` prints `told:` for each such line, and `woken:` no more.

@@ -8,6 +8,7 @@ use co_core::{
     Refusal,
     Sha,
     TaskId,
+    UnreadFiles,
 };
 use co_ledger::stages::Stages;
 use co_lints::Gap;
@@ -33,8 +34,14 @@ pub trait Holds {
 
 /// Who tells what the lints keep from its merge.
 pub trait HeadLints {
-    /// Why `pr` does not merge at `head` by what they say of it; none where they keep nothing. An error where nobody tells.
-    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal>;
+    /// Why `pr` does not merge at `head` by what they say of it, where `passed` are the files let pass; none where they keep
+    /// nothing. An error where nobody tells.
+    fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal>;
 }
 
 /// Who tells how far the open rows are, which says whether their members have something to write.
@@ -57,7 +64,12 @@ impl Holds for Untold {
 }
 
 impl HeadLints for Untold {
-    fn stops(&self, pr: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
+    fn stops(
+        &self,
+        pr: &PullRequestRef,
+        _: &Sha,
+        _: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
         Err(Refusal::new(format!(
             "whether the lints read {pr} is not known here."
         )))
