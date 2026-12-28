@@ -1503,7 +1503,10 @@ fn a_session_starts_no_daemon_of_the_company() {
         .expect("co runs");
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        !ran.status.success()
+            && said.contains(
+                "launchd or a terminal of your own starts the company's daemon"
+            ),
         "{said}"
     );
 }
