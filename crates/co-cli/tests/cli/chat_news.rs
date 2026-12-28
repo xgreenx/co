@@ -14,6 +14,7 @@ use co_cli::cmd::slack::news::Happened;
 use co_core::{
     Body,
     Clock as _,
+    Event,
     KeptBack,
     PrLinked,
     PrSettled,
@@ -163,9 +164,9 @@ fn a_request_linked_anew_later_is_no_news() -> Outcome {
     given.writes(linked())?;
     let mut task = given.office.company.store().load(given.id.as_str())?;
     let told = Happened::all(&task);
-    let mut anew = task.events.last().ok_or("no event")?.clone();
+    let mut anew = Event::clone(task.events.last().ok_or("no event")?);
     anew.at = (given.office.clock.now() + SignedDuration::from_hours(1)).into();
-    task.events.push(anew);
+    task.events.push(anew.into());
     assert_eq!(told.len(), 2, "{told:?}");
     assert_eq!(Happened::all(&task), told);
     Ok(())

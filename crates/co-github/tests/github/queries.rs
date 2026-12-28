@@ -1200,30 +1200,81 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 /// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
-/// The settings name what tests a head by its repository and its base branch. Break: name it for every branch, or for
-/// every repository.
+/// GitHub's answer for the checks of a request into `main` of a repository whose default branch is `default`.
+fn into_main(default: &str) -> Answer {
+    let named =
+        |branch: &str| format!("\"defaultBranchRef\": {{ \"name\": {branch:?} }}");
+    Answer::ok(CANCELLED.replace(&named("main"), &named(default)))
+}
+
+/// The settings name what tests a head that goes into the default branch of its repository. Break: name it for every
+/// branch, or for every repository.
 #[test]
-fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
+fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_repository() {
     let pr = reference("https://github.com/acme/site/pull/31");
-    let row = |repo: &str, branch: &str, job: &str| {
-        let row = "[[main]]\nrepo = \"REPO\"\nbranch = \"BRANCH\"\nworkflows = { \"ci.yml\" = \"JOB\" }\nrepair = \"30m\"\n";
-        row.replace("REPO", repo)
-            .replace("BRANCH", branch)
-            .replace("JOB", job)
+    let row = |repo: &str, job: &str| {
+        format!(
+            "[[main]]\nrepo = {repo:?}\nworkflows = {{ \"ci.yml\" = {job:?} }}\nrepair = \"30m\"\n"
+        )
     };
-    let rows = [
-        row("acme/site", "main", "whole"),
-        row("acme/site", "next", "other"),
-        row("acme/tools", "main", "tools"),
-    ];
+    let rows = [row("acme/site", "whole"), row("acme/tools", "tools")];
     let mains = MainRow::read(&rows.concat()).expect("the rows");
-    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
-    let checks = script
-        .gh()
-        .testing_by(move || mains.clone())
-        .checks(slice::from_ref(&pr))
-        .and_then(Answers::whole);
-    assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
+    for (default, tests) in [("main", vec!["whole"]), ("next", vec![])] {
+        let script = ScriptedGh::new(&[into_main(default), annotated(&[])]);
+        let mains = mains.clone();
+        let checks = script
+            .gh()
+            .testing_by(move || mains.clone())
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole);
+        assert_eq!(checks.expect("the checks")[&pr].tests, tests, "{default}");
+    }
+}
+
+/// Two rows of one repository name the same branch, whatever each says. Break: take the jobs of both.
+#[test]
+fn a_repository_has_one_row() {
+    let row = |branch: &str| {
+        format!(
+            "[[main]]\nrepo = \"acme/site\"\nbranch = {branch:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"30m\"\n"
+        )
+    };
+    let refused = MainRow::read(&[row("main"), row("release")].concat())
+        .expect_err("two rows")
+        .to_string();
+    assert!(
+        refused.contains("names acme/site twice") && refused.contains("default branch"),
+        "{refused}"
+    );
+}
+
+/// The checks that the settings require for a repository stand in place of those that the rules of its default branch name at
+/// GitHub. A row that names none, one of another repository, and a request into another branch leave GitHub's; a branch that
+/// the row names decides nothing. Break: add them to GitHub's, or read each row for every base.
+#[test]
+fn the_settings_name_the_required_checks_over_github() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let required = |repo: &str, default: &str, named: &str| {
+        let row = format!(
+            "[[main]]\nrepo = {repo:?}\nworkflows = {{}}\nrepair = \"30m\"\n{named}"
+        );
+        let mains = MainRow::read(&row).expect("the row");
+        let script = ScriptedGh::new(&[into_main(default), annotated(&[])]);
+        let checks = script
+            .gh()
+            .testing_by(move || mains.clone())
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole);
+        checks.expect("the checks")[&pr].required.clone()
+    };
+    let named = "required = [\"docs\"]\n";
+    let at_github = required("acme/site", "main", "");
+    assert!(!at_github.is_empty() && at_github != ["docs"]);
+    assert_eq!(required("acme/site", "main", named), ["docs"]);
+    let elsewhere = format!("branch = \"next\"\n{named}");
+    assert_eq!(required("acme/site", "main", &elsewhere), ["docs"]);
+    assert_eq!(required("acme/site", "next", named), at_github);
+    assert_eq!(required("acme/tools", "main", named), at_github);
 }
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
@@ -1435,10 +1486,10 @@ fn a_fresh_head_waits_for_its_first_workflow() {
     );
 }
 
-/// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
-/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
-/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
-/// change stand in place of the others.
+/// The required checks alone say how a head stands: the ones the rules require; without rules each that ran,
+/// whatever it is called; and beside them the ones that test the change. Break: read the rollup's own state; take one
+/// check for the only one by its name; count a check the head does not run yet as passed, a required one or one that
+/// tests the change; or let those that test the change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> {
@@ -1460,8 +1511,8 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
         ),
         (
             head(&[], &["macos"], &[], &["ci"]),
-            RequiredChecks::Passed,
-            "passed",
+            RequiredChecks::Failed(names(&["macos"])),
+            "FAILED: macos",
         ),
         (
             head(&[], &[], &[], &["site"]),
@@ -1529,8 +1580,8 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
                 tests: names(&["ci"]),
                 ..head(&[], &["site"], &[], &["DCO", "ci"])
             },
-            RequiredChecks::Passed,
-            "passed",
+            RequiredChecks::Failed(names(&["site"])),
+            "FAILED: site",
         ),
         (
             Ci {

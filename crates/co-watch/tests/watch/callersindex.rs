@@ -67,7 +67,6 @@ use co_watch::{
         Compiles,
         IndexNews,
         KeepsNothing,
-        Main,
         Pace,
         Place,
         Reviewed,
@@ -77,6 +76,7 @@ use co_watch::{
     duty::Duty as _,
     event::GitHubEvent,
     hook::Kind,
+    mainnames::MainNames,
     prs::Hears as _,
     turns::{
         Head,
@@ -323,11 +323,8 @@ impl Desk {
         let head = Desk::commit("b");
         self.settle(&head);
         let mut duty = self.duty(FakeGitHub::new(), slice::from_ref(&head));
-        let main = Main {
-            name: "as-it-was".to_owned(),
-            asked: Desk::at(0),
-        };
-        duty.mains.insert(self.repo.clone(), main);
+        duty.mains
+            .keep(self.repo.clone(), "as-it-was".to_owned(), Desk::at(0));
         duty
     }
 
@@ -359,7 +356,7 @@ impl Desk {
             runs: self.runs(),
             heard,
             compiler: Arc::new(self.compiler.clone()),
-            mains: BTreeMap::new(),
+            mains: MainNames::default(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,
@@ -1683,6 +1680,41 @@ fn a_refused_author_waits_for_no_finished_request() {
     let wait = wait.expect("an answer").expect("it waits");
     assert_eq!(wait.to_string(), "its build is next");
     assert_eq!(queue.pass(&open), [4, 3, 2, 1]);
+}
+
+/// Breaks, each in turn: build the head that a merge waits for as any other; take its author's refusal there for the ask;
+/// keep the place for a draft again, or for a later push; or lose it at the next judgement.
+#[test]
+fn what_a_merge_alone_waits_for_is_built_before_all_others() {
+    let mut queue = Queue::new();
+    let now = Desk::at(100);
+    let merges = queue.draft("p/q", 1, Some(1));
+    let later = queue.draft("a/b", 2, Some(2));
+    let pushed = queue.draft("a/b", 3, Some(3));
+    let refused = queue.draft("p/q", 4, Some(4));
+    let again = queue.draft("a/b", 5, Some(0));
+    let drafts = [&merges, &later, &pushed, &refused, &again].map(Clone::clone);
+    let served = queue.served(&drafts);
+    // Its author was refused at this head, before it was ready.
+    served.serve(Head::of(&merges)).expect("an answer");
+    served.serve(Head::of(&refused)).expect("an answer");
+    served.merge_waits(&Head::of(&merges), now).expect("kept");
+    for at in [101, 102] {
+        let at = Desk::at(at);
+        served.merge_waits(&Head::of(&later), at).expect("kept");
+        served.merge_waits(&Head::of(&merges), at).expect("kept");
+    }
+    for lost in [&pushed, &again] {
+        served.merge_waits(&Head::of(lost), now).expect("kept");
+    }
+    let pushed = queue.draft("a/b", 3, Some(5));
+    let ready = |draft: &UnderReview| UnderReview {
+        draft: false,
+        ..draft.clone()
+    };
+    let open = [&pushed, &later, &merges].map(ready);
+    let open: Vec<_> = [again, refused].into_iter().chain(open).collect();
+    assert_eq!(queue.pass(&open), [1, 2, 4, 3, 5]);
 }
 
 /// The daemon ends between the build of a request's base and that of its head. Breaks: have a restart cost the request its

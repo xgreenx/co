@@ -59,6 +59,7 @@ use co_github::{
 use co_lints::{
     Answers,
     Gap,
+    Lint,
     LintRules,
     Linted,
     Reader,
@@ -175,7 +176,7 @@ pub(crate) struct Case {
     merges: OfferNews,
     turned: Arc<Turned>,
     judged: Arc<Judged>,
-    build: Build,
+    pub(crate) build: Build,
     now: Timestamp,
 }
 
@@ -242,6 +243,7 @@ impl Case {
             build: Build::compiled(),
             now: Timestamp::UNIX_EPOCH,
         };
+        case.build = case.refuses();
         fs::create_dir_all(case.origin()).expect("the repository");
         case.origin().init(TRUNK);
         case.write("onchain/program/src/lib.rs", "pub fn old(row: &Row) {}\n");
@@ -284,7 +286,9 @@ impl Case {
     /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
     fn push_twice(&mut self) -> Sha {
         self.build = self.asks().build;
-        let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
+        let refuse = ["value-written-twice", "free-function"]
+            .map(|lint| format!("[lint.{lint}]\nmode = \"refuse\"\n"))
+            .concat();
         fs::write(self.root().join("build/lints.toml"), refuse).expect("the settings");
         self.write("a.ts", "export const lamp = '#123ABC';\n");
         self.write("b.ts", "export const ink = '#123ABC';\n");
@@ -343,6 +347,22 @@ impl Case {
     pub(crate) fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
         self.shelf().keep(&index, Some(&self.base)).expect("kept");
+    }
+
+    /// Settings by which the lint of free functions refuses, and no other runs.
+    fn refuses(&self) -> Build {
+        let build = self.root().join("refuses");
+        fs::create_dir_all(&build).expect("a folder");
+        let modes = Lint::ALL.iter().map(|lint| {
+            let mode = match lint.name {
+                "free-function" => "refuse",
+                _ => "off",
+            };
+            format!("[lint.{}]\nmode = \"{mode}\"\n", lint.name)
+        });
+        let modes: String = modes.collect();
+        fs::write(build.join("lints.toml"), modes).expect("the settings");
+        Build::at(build)
     }
 
     /// Keeps that the tool can't build `head`, nor the commit where its branch began, so the change is not why.
@@ -802,7 +822,7 @@ fn what_is_too_large_is_not_read_and_said() {
     assert!(linted.looked().next().is_some(), "no approve waits for it");
 }
 
-/// Breaks: leave the old name of a renamed file out.
+/// Breaks: leave the old name of a renamed file out, for a pull request or for a change that none shows.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
     let mut case = Case::new();
@@ -811,9 +831,17 @@ fn a_file_that_is_renamed_adds_nothing() {
     case.base = case.push("site/old.ts", ink);
     fs::remove_file(case.origin().join("site/old.ts")).expect("it was there");
     let head = case.push("site/rows.ts", ink);
-    assert_eq!(case.said_by(&case.asks(), &head).finds, []);
+    let linter = case.asks();
+    let rules = LintRules::of(&linter.build).expect("the settings");
+    let unshown = |head: &Sha| {
+        let linted = linter.unshown(&rules, &case.origin(), (&case.base, head));
+        linted.expect("the lints looked").finds
+    };
+    assert_eq!(case.said_by(&linter, &head).finds, []);
+    assert_eq!(unshown(&head), []);
     let more = case.push("site/more.ts", &ink.replace("ink", "more"));
-    assert_eq!(case.said_by(&case.asks(), &more).finds.len(), 1);
+    assert_eq!(case.said_by(&linter, &more).finds.len(), 1);
+    assert_eq!(unshown(&more).len(), 1);
 }
 
 /// Breaks: tell of a head at each pass; or tell somebody else than the author.

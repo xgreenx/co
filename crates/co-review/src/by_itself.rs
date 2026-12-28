@@ -253,9 +253,9 @@ impl Leaves {
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
-            Leaves::Red { branch, .. } => !mains.iter().any(|row| {
-                row.stops_merges && row.repo == *repo && row.branch == *branch
-            }),
+            Leaves::Red { .. } => !mains
+                .iter()
+                .any(|row| row.stops_merges && row.repo == *repo),
             Leaves::Unlinked
             | Leaves::NoLine
             | Leaves::NoCommit(_)
@@ -336,9 +336,7 @@ impl Leaves {
         spared: impl Fn(&str) -> bool,
     ) -> Result<Vec<Leaves>, GitHubError> {
         let branch = ahead.branch(github, repo)?;
-        let rows = mains
-            .iter()
-            .filter(|row| row.repo == *repo && row.branch == branch);
+        let rows = mains.iter().filter(|row| row.repo == *repo);
         let workflows: Vec<_> = rows.flat_map(|row| &row.workflows).collect();
         if workflows.is_empty() {
             return Ok(vec![Leaves::Unwatched(branch)]);
@@ -486,6 +484,9 @@ impl Found {
         }
         match merge {
             Some(complete) if leaves.is_empty() => Standing::Merges(Box::new(complete)),
+            _ if !leaves.is_empty() && leaves.iter().all(Leaves::is_unread) => {
+                Standing::Unread
+            }
             _ if leaves.iter().any(|why| {
                 matches!(why, Leaves::Work(_) | Leaves::Unsettled) || why.is_unread()
             }) =>

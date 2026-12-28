@@ -78,6 +78,10 @@ use crate::{
         Read,
         ReadFirst,
     },
+    round::{
+        HasSeat,
+        Second,
+    },
     step::Seen,
 };
 
@@ -114,6 +118,8 @@ pub struct Judgment<'a> {
     pub clone: Option<&'a Checkout>,
     /// Since when the session has the review.
     pub taken: Option<At>,
+    /// Who has a seat of the change now.
+    pub reading: &'a [HasSeat],
 }
 
 /// A message a typed review names, as the messages log holds it.
@@ -619,6 +625,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(on_pr) => self.beside(&task, on_pr.change)?,
             None => None,
         };
+        let staff = self.store.as_ref().roster()?;
+        let second = pr.zip(sha).filter(|_| beside.is_none());
+        let second = second.map(|(on_pr, sha)| Second {
+            task: &task,
+            pr: on_pr.change,
+            member: &member,
+            role: &role,
+            sha,
+            newest: on_pr.live.is_some_and(|live| live.head == *sha),
+            staff: &staff,
+            reading: asked.reading,
+        });
+        if let Some(why) = second.as_ref().and_then(Second::refusal) {
+            return Err(why.into());
+        }
         // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
         if seated
             && asked.typed.is_none()
@@ -662,7 +683,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = write.plan(task_id)?;
-            let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
             let own_name =
                 own_name.or_else(|| task.names.get(&member).map(String::as_str));
@@ -673,7 +693,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 member: &member,
                 name: own_name.unwrap_or_default(),
                 role: &role,
-                head: sha,
                 files: &head.files,
                 beside: beside.is_some(),
             };
@@ -770,6 +789,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
+        }
+        let judges = |by: &str| lifts.contains_key(by);
+        if let Some(why) = second.and_then(|second| second.unjudged(judges)) {
+            return Err(why.into());
         }
         let (mut required, mut base_sha) = (Vec::new(), None);
         if let (Some(on_pr), Some(sha)) = (pr, sha) {

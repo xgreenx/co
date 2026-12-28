@@ -19,11 +19,16 @@ use co_core::{
     Home,
     Refusal,
     Sha,
+    UnreadFiles,
     Whole as _,
     company::{
         REPOSITORY,
         places,
     },
+};
+use co_lints::{
+    Gap,
+    LintRules,
 };
 use co_messages::answer::{
     Answer,
@@ -51,6 +56,8 @@ use co_store::{
     store::Store,
 };
 
+use co_watch::lints::Linter;
+
 use super::pressing::LiveLooks;
 use crate::{
     cmd::settings::head::HeadCheck,
@@ -67,6 +74,8 @@ pub struct LocalMerges {
     pub main: PathBuf,
     /// The home that every checkout is below.
     pub home: Home,
+    /// Reads what a change adds.
+    pub linter: Linter,
     /// Held from the first look at a change until its end is written.
     pub line: Mutex<()>,
 }
@@ -106,6 +115,18 @@ impl AsksBeforeMerge for Asks<'_> {
             staff: &**store,
         };
         check.merging_own(change, head)
+    }
+
+    /// The merge waits for no build and no other try: what keeps a lint from reading is told, but for the change itself.
+    fn lints(&self, clone: &Path, sides: (&Sha, &Sha)) -> Result<Files, Refusal> {
+        let linter = &self.merges.linter;
+        let rules = LintRules::of(&linter.build).map_err(Refusal::of)?;
+        let linted = linter.unshown(&rules, clone, sides).map_err(Refusal::of)?;
+        Ok(match linted.stops(&rules, &UnreadFiles::default()) {
+            Some(Gap::Author(why)) => Files::Faulty(why),
+            Some(Gap::Tool(why) | Gap::NotYet(why)) => Files::Pass(why),
+            None => Files::Clean("the lints find nothing".to_owned()),
+        })
     }
 }
 
