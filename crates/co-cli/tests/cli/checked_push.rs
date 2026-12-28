@@ -539,6 +539,25 @@ fn a_stop_that_comes_during_the_checks_holds_the_push() {
     assert_eq!(pushes.tip(LIGHTS), "");
 }
 
+/// Break: send the commit past the clone's hook.
+#[test]
+fn a_hook_that_refuses_after_the_checks_holds_the_push() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("--workspace");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes
+        .clone()
+        .join(".git/hooks/pre-push")
+        .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
+        .expect("a hook");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(tells.contains("a word of ours"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
 /// Breaks: check a commit again that passed; or take one that failed for one that passed.
 #[test]
 fn a_commit_that_passed_goes_at_once() {
