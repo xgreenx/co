@@ -701,8 +701,8 @@ impl Shelf {
     /// where no list tells it.
     ///
     /// The code of main tells it by both: a test that neither `commit` nor `tree` affects there goes alike on the two, also
-    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that, and adds the tests that
-    /// main's does not know.
+    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that, and adds
+    /// the tests that main's does not know.
     pub fn picked_since(
         &self,
         clone: &Path,
@@ -716,8 +716,24 @@ impl Shelf {
         };
         let of_main = before.picked.or(after.picked);
         let Some(tests) = self.tests(commit)? else {
+            let ids = |commit| {
+                let files = Files {
+                    clone,
+                    commit,
+                    runner,
+                };
+                files.ids()
+            };
+            let (was, now) = (ids(commit)?.0, ids(tree)?.0);
+            let unread: BTreeSet<String> = before
+                .unread
+                .into_iter()
+                .chain(after.unread)
+                .filter(|file| was.get(file) != now.get(file))
+                .collect();
             return Ok(Some(Affected {
                 picked: of_main,
+                unread: unread.into_iter().collect(),
                 ..after
             }));
         };

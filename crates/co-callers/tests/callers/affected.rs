@@ -1253,6 +1253,33 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask main which files of a trial no code names: one that the trial takes back is none there, and one that the commit alone
+/// brings is.
+#[test]
+fn a_trial_tells_the_unread_files_that_it_changes_itself() -> Outcome {
+    let mut files = FILES.to_vec();
+    files.extend([("notes/one.txt", "one\n"), ("notes/two.txt", "one\n")]);
+    let base = Base::of(&files)?;
+    let (clone, runner) = (base.program.path(), System::default());
+    let laid = |one: &str, two: &str| -> Outcome<Sha> {
+        base.program.write("notes/one.txt", one)?;
+        base.program.write("notes/two.txt", two)?;
+        Ok(clone.commit_all("notes").parse()?)
+    };
+    let commit = laid("two\n", "two\n")?;
+    let tree = laid("one\n", "two\n")?;
+    let unread = || -> Outcome<Vec<String>> {
+        let found =
+            base.shelf
+                .picked_since(clone, (&base.commit, &commit), &tree, &runner)?;
+        Ok(found.ok_or("no list")?.unread)
+    };
+    assert_eq!(unread()?, ["notes/one.txt"], "without a list of the commit");
+    base.lists(&commit)?;
+    assert_eq!(unread()?, ["notes/one.txt"]);
+    Ok(())
+}
+
 /// The packages of [`Workspace`], each with what its manifest says beside its name.
 struct Workspace<'t> {
     top: &'t str,

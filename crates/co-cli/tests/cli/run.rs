@@ -2576,7 +2576,7 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
-/// Breaks: run all of a test file, or start one that the change does not reach; hold a trial against main, let it go on past the first
+/// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
 /// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
 /// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
@@ -2712,15 +2712,28 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     );
     let said = case.refused("ada", &of("other", &["--trial"]));
     assert!(said.contains("the list has no test in `other`"), "{said}");
-    let own = TWO_TESTS.replace("COMMIT", &commit);
-    let own = Index::read(own.as_bytes()).expect("an index");
-    Shelf::of(&state, &repo).keep(&own, None).expect("kept");
+    // By the commit's own list `two` has its test in another file.
+    let of_two = r#""first":6,"last":9,
+     "test":"engine::engine""#;
+    let own = TWO_TESTS
+        .replace("COMMIT", &commit)
+        .replace(of_two, &of_two.replace("::engine", "::wheel"));
+    let keeps = |own: &str| {
+        let own = Index::read(own.as_bytes()).expect("an index");
+        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
+    };
+    keeps(&own);
+    let said = case.passes("ada", &of("wheel", &["--trial"]));
+    assert!(
+        said.contains("Of the tests of other files 1 can, and 1 are not known"),
+        "{said}"
+    );
     let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
     assert!(
         said.contains("none of those that this command names of the 2")
-            && said.contains("No test notices it."),
+            && said.contains("Of the tests of other files 0 can, and 1 are not known"),
         "{said}"
     );
     let said = case.refused("ada", &trial);
@@ -2728,6 +2741,9 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
+    keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    let said = case.passes("ada", &trial);
+    assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     let said = case.refused("ada", &[&trial[..], &["--", "--nocapture"]].concat());
     assert!(

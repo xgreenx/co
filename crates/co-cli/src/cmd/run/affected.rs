@@ -132,6 +132,7 @@ impl Choice {
             Picked::All(why) => return Err(Refusal::new(why)),
             Picked::Some { tests, whole } => (tests, whole),
         };
+        let reached = tests.len();
         tests.retain(|test| named.picks(&test.program, &test.name));
         let beyond: Vec<&(String, String)> = affected
             .left_out
@@ -181,11 +182,22 @@ impl Choice {
             true => "the",
             false => "those that this command names of the",
         };
-        let (ends, no_more) = match asks.trial {
-            true => (
-                "The run ends at the first that fails.",
-                "No test notices it.",
+        let elsewhere = (
+            reached - tests.len(),
+            affected.left_out.len() - beyond.len(),
+        );
+        let none = match elsewhere {
+            (0, 0) => {
+                "No test notices it. Not looked at are those in the comments of the code"
+                    .to_owned()
+            }
+            (can, unknown) => format!(
+                "None of these notices it. Of the tests of other files {can} can, and {unknown} are not known: leave out \
+                 `--test` and `-p`"
             ),
+        };
+        let (ends, no_more) = match asks.trial {
+            true => ("The run ends at the first that fails.", none.as_str()),
             false => (EVERY, EVERY),
         };
         if tests.is_empty() {
