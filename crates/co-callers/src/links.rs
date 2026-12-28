@@ -61,7 +61,9 @@ pub(crate) struct Piece {
     pub(crate) for_tests: bool,
     /// What it uses.
     pub(crate) uses: BTreeSet<u32>,
-    /// A digest of everything that the compiler found by the names in it, the code of others too.
+    /// A digest of everything that the compiler found by the names in it, the code of others too. A piece that lacks it
+    /// differs from each that has one.
+    #[serde(default)]
     pub(crate) means: u64,
     /// What it calls by a trait, on a type that only the running program knows.
     pub(crate) by_trait: BTreeSet<u32>,

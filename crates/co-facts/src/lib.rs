@@ -288,6 +288,7 @@ pub struct Item {
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
     /// A digest of what its names from the standard library mean, by their paths: `uses` leaves them out.
+    #[serde(default)]
     pub standard: u64,
     /// Whom each of its loops over items calls for one of them and waits for: not what a loop inside it calls, nor what may
     /// end the loop or decides its next call. A loop whose number of items the code says is none.
