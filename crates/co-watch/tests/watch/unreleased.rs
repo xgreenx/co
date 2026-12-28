@@ -207,7 +207,7 @@ fn a_mode_that_is_left_out_is_off_at_the_top_of_a_file_alone() {
         listed("outside.toml", "mode", &texts),
         [true, true, true, false]
     );
-    // Without the file nobody is asked; with it a lint does what it starts with.
+    // Without the file, too, a lint does what it starts with.
     let listed = |lint: &str| {
         let texts = ["", "off", "told"].map(|mode| match mode {
             "" => format!("[lint.{lint}]\n"),
@@ -216,7 +216,7 @@ fn a_mode_that_is_left_out_is_off_at_the_top_of_a_file_alone() {
         let texts = texts.each_ref().map(String::as_str);
         listed("lints.toml", &format!("lint.{lint}.mode"), &texts)
     };
-    assert_eq!(listed("ask-in-loop"), [true, false, true, false]);
+    assert_eq!(listed("ask-in-loop"), [false, false, true, false]);
     assert_eq!(listed("program-start"), [true, true, true, false]);
 }
 

@@ -40,9 +40,10 @@ added = ['Serialize']
 fn sets_that_do_not_fit_together_are_refused() -> Outcome {
     let suite = Suite::open()?;
     let at = suite.root();
+    fs::write(at.join("lints.toml"), "asked = false\n")?;
     assert!(
         Questions::of(&Build::at(at))?.is_none(),
-        "a company without the file"
+        "a company without the file, whose lints ask nobody"
     );
     fs::write(at.join("scopes.toml"), SCOPES)?;
     fs::write(at.join("questions.toml"), SETS)?;

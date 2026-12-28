@@ -420,7 +420,7 @@ It says what the project gets and what is still missing; it then ends with 3. It
 
 | What the project gets | Where it comes from |
 |---|---|
-| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.100.1 --profile minimal`, and the project nothing |
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left where `lints.toml` says `refuse`, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.100.1 --profile minimal`, and the project nothing |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, once the project stands in `projects.toml`, and passes over what changes no code. The main branch is read while a pull request is open there, and for four days after a member ran something in a clone or a branch was pushed; a folder kept for each request makes the next commit compile only what it changed |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 

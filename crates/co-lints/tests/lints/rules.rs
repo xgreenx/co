@@ -43,19 +43,20 @@ fn each_lint_has_a_name_of_its_own() {
     }
 }
 
-/// Breaks: ask where a company has no settings, or says that nobody is asked; drop a lint that refuses there; pass over a name that no lint
-/// has; or take the words of the settings for nothing.
+/// Breaks: ask nobody where a company has no settings, or refuse something there; run a lint where nobody is asked; pass
+/// over a name that no lint has; or take the words of the settings for nothing.
 #[test]
 fn the_settings_say_what_a_lint_does() {
     let none = tempfile::tempdir().expect("a folder");
     let none = LintRules::of(&Build::at(none.path())).expect("no settings");
-    assert!(!none.ask() && !none.hold());
-    assert_eq!(none.mode("free-function"), LintMode::Refuse);
-
-    let started = rules("").expect("they read");
-    assert!(started.ask() && !started.hold());
-    assert_eq!(started.mode("free-function"), LintMode::Refuse);
-    assert_eq!(started.mode("of-a-later-version"), LintMode::Off);
+    for started in [none, rules("").expect("they read")] {
+        assert!(started.ask() && !started.hold());
+        for lint in Lint::ALL {
+            assert_eq!(started.mode(lint.name), lint.starts, "{}", lint.name);
+            assert_ne!(lint.starts, LintMode::Refuse, "{}", lint.name);
+        }
+        assert_eq!(started.mode("of-a-later-version"), LintMode::Off);
+    }
 
     let asks = "[lint.free-function]\nmode = \"ask\"\nquestion = \"Whose is it?\"\n";
     let asks = rules(asks).expect("they read");
@@ -76,7 +77,9 @@ fn the_settings_say_what_a_lint_does() {
     let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
     let nobody = nobody.expect("they read");
     assert!(!nobody.ask() && !nobody.hold());
-    assert_eq!(nobody.mode("free-function"), LintMode::Refuse);
+    for lint in Lint::ALL {
+        assert_eq!(nobody.mode(lint.name), LintMode::Off, "{}", lint.name);
+    }
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
 }
