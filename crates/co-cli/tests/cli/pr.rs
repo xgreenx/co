@@ -2244,7 +2244,8 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+                Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
