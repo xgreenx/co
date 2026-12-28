@@ -100,6 +100,14 @@ impl<'s> Missing<'s> {
         parts.into_iter().find(|part| part.to_string() == sentence)
     }
 
+    /// The part that `sentence` tells, where it lies in one of `lacked`.
+    pub(crate) fn inside(
+        sentence: &'s str,
+        lacked: &[Missing<'_>],
+    ) -> Option<Missing<'s>> {
+        Missing::of(sentence).filter(|part| lacked.iter().any(|one| one.holds(*part)))
+    }
+
     fn language(self) -> Language {
         match self {
             Missing::Language(language) => language,
@@ -120,7 +128,7 @@ impl<'s> Missing<'s> {
     }
 
     /// Whether `other` lies in it: with the code its tests are missing too.
-    pub(crate) fn holds(self, other: Missing<'_>) -> bool {
+    fn holds(self, other: Missing<'_>) -> bool {
         let is_of = match self {
             Missing::Tests(_) => matches!(other, Missing::Tests(_)),
             Missing::Beside(_) => matches!(other, Missing::Beside(_)),

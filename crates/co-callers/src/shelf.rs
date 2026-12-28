@@ -857,26 +857,9 @@ impl Shelf {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
             Reading::Index { unread, .. } => {
-                let lacked: Vec<Missing<'_>> =
-                    before.keys().filter_map(|part| Missing::of(part)).collect();
-                // The files that the base read, once a part has to be held against them.
-                let mut read = None;
                 let mut by_reason = BTreeMap::<String, Vec<String>>::new();
-                for (part, why) in unread {
-                    let mut was_missing = before.contains_key(&part);
-                    let inside = Missing::of(&part)
-                        .filter(|part| lacked.iter().any(|one| one.holds(*part)));
-                    if let Some(inside) = inside.filter(|_| !was_missing) {
-                        if read.is_none() {
-                            read = Some(bases.read(base)?.and_then(|index| index.files));
-                        }
-                        // The base may have read a package inside of a folder whose own was missing.
-                        let mut read = read.iter().flatten().flatten();
-                        was_missing = !read.any(|file| inside.covers(file));
-                    }
-                    if !was_missing {
-                        by_reason.entry(why).or_default().push(part);
-                    }
+                for (part, why) in bases.broken(base, &before, unread)? {
+                    by_reason.entry(why).or_default().push(part);
                 }
                 let new: Vec<String> = by_reason
                     .into_iter()
@@ -885,6 +868,32 @@ impl Shelf {
                 (!new.is_empty()).then(|| new.join("\n"))
             }
         })
+    }
+
+    /// Those of the parts `unread` by a change that `base` did read, which itself lacked those of `before`.
+    fn broken(
+        &self,
+        base: &Sha,
+        before: &BTreeMap<String, String>,
+        mut unread: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, ShelfError> {
+        unread.retain(|part, _| !before.contains_key(part));
+        let lacked: Vec<Missing<'_>> =
+            before.keys().filter_map(|part| Missing::of(part)).collect();
+        if unread
+            .keys()
+            .all(|part| Missing::inside(part, &lacked).is_none())
+        {
+            return Ok(unread);
+        }
+        // Inside of a folder whose own code was missing the base may have read a package.
+        let read = self.read(base)?.and_then(|index| index.files);
+        let read = read.unwrap_or_default();
+        unread.retain(|part, _| {
+            Missing::inside(part, &lacked)
+                .is_none_or(|part| read.iter().any(|file| part.covers(file)))
+        });
+        Ok(unread)
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
