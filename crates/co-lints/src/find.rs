@@ -188,6 +188,14 @@ impl Linted {
         self.looks.values().any(|gaps| !gaps.is_empty())
     }
 
+    /// Whether a lint that refuses by `rules` still waits for a build or a look, so that it may find more in the change.
+    pub fn waits(&self, rules: &LintRules) -> bool {
+        let refusing = self.looks.iter();
+        let mut refusing =
+            refusing.filter(|(lint, _)| rules.mode(lint.as_str()) == LintMode::Refuse);
+        refusing.any(|(_, gaps)| gaps.values().any(|gap| matches!(gap, Gap::NotYet(_))))
+    }
+
     /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
     /// fault of its own, or has not looked so far. A lint that refuses nothing keeps nothing.
     pub fn stops(&self, rules: &LintRules) -> Option<Gap> {
