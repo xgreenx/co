@@ -684,8 +684,8 @@ impl<G: GitHub> RowPlans<'_, G> {
         let (change, line) = (one.change(), &self.crowd.line);
         let in_line = line.piece(&one.pr.repo, &one.branch);
         let rows = self.counted(&self.rows(Some(&one.pr), &[]));
-        let rows = Counted::kept(in_line.as_ref().map_or(&[], |one| &one.rows), rows);
         let own = change.piece(rows, Some(one.lines));
+        let own = own.as_in_line(in_line.as_ref());
         Piece {
             alone: own.alone || in_line.is_some_and(|one| one.alone),
             ..own
@@ -841,16 +841,16 @@ impl<G: GitHub> Crowd<G> {
             let rows = plans.counted(&rows.collect::<Vec<_>>());
             let piece = Piece {
                 changes: 1 + own.map_or(0, |own| own.change().joined()),
-                rows: Counted::kept(in_line.as_ref().map_or(&[], |one| &one.rows), rows),
+                rows,
                 lines: ask.lines,
                 workflow: Piece::has_workflow(&ask.files),
                 // Its author joins it, whatever its text says; a team lead's word and a repair stand in line.
-                alone: in_line.map_or_else(
+                alone: in_line.as_ref().map_or_else(
                     || own.is_some_and(|own| own.change().mends().is_some()),
                     |one| one.alone,
                 ),
             };
-            let fits = look.fits(into, &[piece]);
+            let fits = look.fits(into, &[piece.as_in_line(in_line.as_ref())]);
             fits.err().map(|why| why.to_string())
         })?)
     }
