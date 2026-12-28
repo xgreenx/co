@@ -526,7 +526,7 @@ impl Standing {
         }
     }
 
-    /// The head's checks: the ones that failed or run by name, the ones billing kept from starting apart. Once the required
+    /// The head's checks: the ones that failed or run by name, the ones GitHub never started apart. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
     pub(crate) fn checks(&self) -> String {
         let required = self.ci.required_checks();
@@ -543,13 +543,11 @@ impl Standing {
             let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
             (!names.is_empty()).then(|| format!("{what}: {}", names.join(", ")))
         };
-        let parts: Vec<String> = [
-            named("failed", failed),
-            named("never started, billing", refused),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let parts: Vec<String> =
+            [named("failed", failed), named("never started", refused)]
+                .into_iter()
+                .flatten()
+                .collect();
         match (parts.is_empty(), self.ci.state) {
             (true, Some(_)) if !cancelled.is_empty() => {
                 let cancelled = named("cancelled", cancelled).unwrap_or_default();

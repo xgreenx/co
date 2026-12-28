@@ -714,7 +714,7 @@ fn a_merged_pr_says_nothing_of_merging() -> Outcome {
 }
 
 #[test]
-fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
+fn checks_name_each_failure_and_what_never_started() -> Outcome {
     let desk = Desk::open()?;
     let mut answers = Answers::passing();
     answers.ci.draft = true;
@@ -727,7 +727,7 @@ fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
         "{printed}"
     );
     assert!(
-        printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
+        printed.contains("\nchecks: failed: lint; never started: e2e\n"),
         "{printed}"
     );
     let mut answers = Answers::passing();

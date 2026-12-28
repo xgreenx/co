@@ -61,7 +61,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
-    Brought,
+    Arrived,
     Carry,
     Ci,
     GitHub as _,
@@ -1151,7 +1151,7 @@ fn a_start_asks_github_nothing_for_each_merge() {
             Ok(true)
         }
 
-        fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
+        fn brought(&self, _: &str) -> Result<Vec<Arrived>, GitHubError> {
             Ok(Vec::new())
         }
     }

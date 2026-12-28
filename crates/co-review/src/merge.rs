@@ -654,25 +654,29 @@ impl State {
             })
     }
 
-    /// What the checks still owe: the failed ones by name, those billing kept from starting aside, that they failed
-    /// where GitHub names none, or that some run.
+    /// What the checks still owe: the failed ones by name, those that GitHub never started apart, that they failed where
+    /// GitHub names none, or that some run.
     fn owed_checks(&self) -> Option<String> {
         let ci = &self.standing.ci;
-        let failed: Vec<&str> = ci
+        let (unstarted, failed): (Vec<&str>, Vec<&str>) = ci
             .failing
             .iter()
-            .filter(|name| !ci.refused.contains(name))
             .map(String::as_str)
+            .partition(|name| ci.refused.iter().any(|refused| refused == name));
+        let named = [
+            ("these checks failed", failed),
+            ("GitHub never started these", unstarted),
+        ];
+        let mut owed: Vec<String> = named
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(what, names)| format!("{what}: {}", names.join(", ")))
             .collect();
+        if !owed.is_empty() && !ci.running.is_empty() {
+            owed.push(format!("still running: {}", ci.running.join(", ")));
+        }
         match ci.state {
-            _ if !failed.is_empty() && !ci.running.is_empty() => Some(format!(
-                "these checks failed: {}; still running: {}",
-                failed.join(", "),
-                ci.running.join(", ")
-            )),
-            _ if !failed.is_empty() => {
-                Some(format!("these checks failed: {}", failed.join(", ")))
-            }
+            _ if !owed.is_empty() => Some(owed.join("; ")),
             _ if ci.red() => {
                 Some("its checks failed, and GitHub doesn't say which".to_owned())
             }

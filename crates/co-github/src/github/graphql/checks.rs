@@ -235,9 +235,13 @@ fn first_of_each<N: Eq + Hash + Into<String>>(
 }
 
 impl Ci {
-    /// From one PR of the Checks fragment and the ids of the check runs GitHub `refused` to start for the account's
-    /// billing, as they stand at `now`; None for a PR with no commit.
-    pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>, now: At) -> Option<Self> {
+    /// From one PR of the Checks fragment and the ids of the jobs that GitHub never started, `unstarted`, as
+    /// they stand at `now`; None for a PR with no commit.
+    pub(crate) fn of(
+        raw: ChecksRaw,
+        unstarted: &HashSet<String>,
+        now: At,
+    ) -> Option<Self> {
         let commit = raw.head.nodes.into_iter().next()?.commit;
         let rollup = commit.status_check_rollup.as_ref();
         let to_come = commit.to_come(now);
@@ -249,7 +253,12 @@ impl Ci {
         };
         let contexts = rollup.map(Rollup::newest).unwrap_or_default();
         let runs = || contexts.iter().copied();
-        let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
+        let refused = |c: &Context| {
+            !c.cancelled() && c.run().is_some_and(|run| unstarted.contains(run))
+        };
+        // Two workflows may each run a check of one name.
+        let ran_and_failed =
+            |name: &str| runs().any(|c| c.name() == name && c.failed() && !refused(c));
         let failed_itself =
             |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
         let failed = || {
@@ -261,12 +270,14 @@ impl Ci {
             draft: raw.is_draft,
             state,
             failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(runs().filter(|c| refused(c)).map(Context::name)),
+            refused: first_of_each(
+                runs()
+                    .filter(|c| refused(c))
+                    .map(Context::name)
+                    .filter(|name| !ran_and_failed(name)),
+            ),
             failed: failed().min(),
-            last_owed: runs()
-                .filter(|c| !refused(c))
-                .filter_map(Context::owed)
-                .max(),
+            last_owed: runs().filter_map(Context::owed).max(),
             cancelled: first_of_each(
                 runs()
                     .filter(|c| c.cancelled())

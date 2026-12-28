@@ -25,14 +25,19 @@ use co_core::{
     Whole as _,
     company::PROGRAM_REPOSITORY,
 };
-use co_fixtures::tasks::{
-    linked,
-    session,
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        commit_id,
+        linked,
+        session,
+    },
 };
 use co_github::{
+    Arrived,
     Beside as _,
-    Brought,
     GitHubError,
+    Landed,
     Part,
     Work,
 };
@@ -83,6 +88,24 @@ impl Changed {
     fn request(n: u64) -> String {
         format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
     }
+
+    /// The commit that request `n` became.
+    fn commit(n: u64) -> Sha {
+        commit_id(&format!("{n}"))
+    }
+
+    /// GitHub, which tells the request of each.
+    fn github() -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        let landed = [8, 7].map(|n| Landed {
+            commit: Changed::commit(n),
+            pr: Some(Changed::request(n).parse().expect("a request")),
+        });
+        github
+            .merged_in
+            .insert(PROGRAM_REPOSITORY.to_string(), landed.to_vec());
+        github
+    }
 }
 
 impl Program for Changed {
@@ -90,15 +113,15 @@ impl Program for Changed {
         Ok(true)
     }
 
-    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
+    fn brought(&self, before: &str) -> Result<Vec<Arrived>, GitHubError> {
         if before != "aaaa" {
             return Err(GitHubError::Shape {
                 what: "the copy".to_owned(),
                 answer: "it lacks the commit".to_owned(),
             });
         }
-        let brought = |n, file: &str| Brought {
-            pr: Changed::request(n).parse().expect("a request"),
+        let brought = |n, file: &str| Arrived {
+            commit: Changed::commit(n),
             files: vec![file.to_owned()],
         };
         Ok(vec![
@@ -138,14 +161,20 @@ impl Kitchen {
     }
 
     /// The duty of `version`, started at `until`.
-    fn duty(&self, version: &str, until: Timestamp) -> Costs {
+    fn duty(&self, version: &str, until: Timestamp) -> Costs<FakeGitHub> {
         let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let serving = Serving {
             version: version.to_owned(),
             commit: Some("bbbb".to_owned()),
             program: Some(Arc::new(Changed)),
         };
-        Costs::of(&self.home(), serving, staff, until)
+        Costs::of(
+            Arc::new(Changed::github()),
+            &self.home(),
+            serving,
+            staff,
+            until,
+        )
     }
 
     fn stretches(&self) -> Vec<Stretch> {
@@ -393,7 +422,7 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
     assert_eq!(kitchen.stretches(), []);
 
     let mut duty = kitchen.duty("1.0", at(0));
-    let mut pass = |duty: &mut Costs, now| {
+    let mut pass = |duty: &mut Costs<FakeGitHub>, now| {
         assert_eq!(duty.pass(&mut told, now).expect("a pass"), [])
     };
     pass(&mut duty, at(0) + MINUTE * 3);

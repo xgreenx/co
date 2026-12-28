@@ -1,0 +1,9 @@
+# What tells whether a failed check run is a job that GitHub never started. The Checks fragment's read asks it afterwards,
+# for the failed check runs alone: asked there, its steps cost GitHub's rate limit one connection for each check.
+fragment Unstarted on CheckRun {
+  id
+  databaseId
+  detailsUrl
+  steps(first: 1) { totalCount }
+  checkSuite { workflowRun { databaseId } }
+}

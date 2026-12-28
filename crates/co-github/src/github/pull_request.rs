@@ -708,12 +708,12 @@ pub struct Ci {
     pub state: Option<RollupState>,
     /// The name of each check that failed.
     pub failing: Vec<String>,
-    /// The name of each failed check run GitHub never started, for the account's billing: some of `failing`.
+    /// The name of each failed check that is a job GitHub never started, with none of that name that ran: some of `failing`.
     pub refused: Vec<String>,
     /// When the first of the failing checks that ran ended: later once a rerun of them fails, the same while more fail
     /// beside it. None when none failed or GitHub gives no time.
     pub failed: Option<At>,
-    /// When the newest of the checks that failed or still run came to be so: a failed one that ran ended, one that runs
+    /// When the newest of the checks that failed or still run came to be so: a failed one ended, one that runs
     /// started. None when there is none or GitHub gives no time.
     pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
@@ -959,8 +959,7 @@ impl Ci {
         }
     }
 
-    /// Whether a check that ran failed: red, unless every failing check is a run GitHub never started, for the
-    /// account's billing.
+    /// Whether a check that ran failed: red, unless every failing check is a job GitHub never started.
     pub fn red(&self) -> bool {
         let refused = !self.failing.is_empty()
             && self.failing.iter().all(|name| self.refused.contains(name));
