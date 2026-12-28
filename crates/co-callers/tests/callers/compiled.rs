@@ -1217,18 +1217,23 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
         let named = commit.map(|commit| cups.commits[commit].as_str());
         let named = named.map(|commit| ("lib/cups".to_owned(), Cups::ADDRESS, commit));
         let commit = program.path().commit_with(named.as_slice());
-        let made = program.build().run(&commit, on).map(drop);
-        Ok(made.map_err(|error| error.to_string()))
+        let index = match program.build().index(&commit, on) {
+            Err(error) => return Ok(Err(error.to_string())),
+            Ok(index) => String::from_utf8(index.written()?)?,
+        };
+        // The submodule is a crate of the same workspace, so it is read where the one that names it is not.
+        Ok(match index.contains("was not read") {
+            true => Err(index),
+            false => Ok(()),
+        })
     };
     let (served, nowhere) = (cups.served(), Machine::default());
     let empties = "pub fn one() {\n    cups::empties();\n}\n";
     assert_eq!(built(FILLS, Some(0), &served)?, Ok(()));
     assert_eq!(built(empties, Some(1), &served)?, Ok(()));
     // Both are there now, so nothing is asked of GitHub.
-    assert!(
-        built(FILLS, Some(1), &nowhere)?.is_err(),
-        "it has that name no more"
-    );
+    let part = built(FILLS, Some(1), &nowhere)?.expect_err("it has that name no more");
+    assert!(part.contains("error[E0425]"), "{part}");
     assert!(
         built(empties, None, &nowhere)?.is_err(),
         "nothing of it stays"
