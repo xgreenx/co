@@ -218,7 +218,7 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
 }
 
 /// Breaks: send the tar where the clone holds the machine's commit, of a pushed commit or of changes; start a difference
-/// from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
+/// from a commit beside the line; ask the run's commit alone, and not the trunk; or send the empty one.
 #[test]
 fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let bench = Bench::open()?;
@@ -275,18 +275,19 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         let sent = ran(bench.run(&TEST)?, other)?;
         assert!(sent.starts_with(b"tar\n"), "{other}");
     }
-    let main = bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
+    let newest =
+        bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
     let shown = bench.shown().display().to_string();
     bench.git(&[
         "push",
         "-q",
         "--no-verify",
         &shown,
-        &format!("{main}:refs/heads/main"),
+        &format!("{newest}:refs/heads/trunk"),
     ])?;
     assert!(
-        ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"),
-        "main holds it"
+        ran(bench.run(&TEST)?, &newest)?.starts_with(b"diff\n"),
+        "the newest state of the trunk holds it"
     );
     // A file's own line that reads like git's word for packed bytes is text.
     let tree = bench.edited("kept.txt", "not pushed\nGIT binary patch\n")?;
@@ -533,7 +534,7 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         !said.contains(&format!("run-{id} ")),
         "everybody reads the name: {said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -553,7 +554,7 @@ fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
         said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
         "{said}"
     );
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
@@ -599,7 +600,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
         at: SystemClock.now().into(),
     };
     assert!(queue.runs.take_out(id, &out, GRACE)?);
-    assert_eq!(bench.branches()?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
     Ok(())
 }
 
