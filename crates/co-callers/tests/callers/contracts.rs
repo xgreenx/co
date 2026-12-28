@@ -168,8 +168,13 @@ impl Clone {
     /// One whose compiler prints `trees` of whatever it is asked.
     pub(crate) fn printing(trees: &str) -> Clone {
         let clone = Clone::new();
-        write(clone.home.path(), &format!("{KEPT}/trees.json"), trees);
+        clone.prints(trees);
         clone
+    }
+
+    /// From now on its compiler prints `trees`.
+    pub(crate) fn prints(&self, trees: &str) {
+        write(self.home.path(), &format!("{KEPT}/trees.json"), trees);
     }
 
     /// A commit of a project that holds `files`, by their paths in it, and no other.
@@ -237,6 +242,7 @@ impl Clone {
             program: nowhere,
             clippy: nowhere,
             compiler: Compiler::SERVES,
+            toolchain: None,
             typescript,
             whose,
             opened: Opened::default(),

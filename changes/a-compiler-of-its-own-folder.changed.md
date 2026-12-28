@@ -1,0 +1,1 @@
+- **On a Mac with Apple's chip, `co update` and the index of callers compile with a compiler that `co` lays itself,** in `toolchains` of the update's folder, from the archives of the Rust project and by their SHA-256. The first use fetches about 216 MB and takes 1.1 GB of the disk. A machine with another system keeps the compiler that rustup has.

@@ -30,9 +30,11 @@ use co_core::{
     Event,
     Fix,
     GateName,
+    Globs,
     Group,
     Joined,
     MANAGER,
+    PathRule,
     PrLinked,
     PrRow,
     PrState,
@@ -41,6 +43,8 @@ use co_core::{
     Sha,
     Subject,
     Tags,
+    TakeSaid,
+    Taken,
     Trigger,
     Verdict,
 };
@@ -666,6 +670,59 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
         })
         .collect();
     assert_eq!(settles, [PrState::Closed]);
+    Ok(())
+}
+
+/// Breaks: keep what the link said once the files say otherwise, and code pushed to a design leaves its row open for ever,
+/// or a design that lost its code ends the row.
+#[test]
+fn the_files_at_the_last_verdict_say_whether_a_merge_ends_the_row() -> Outcome {
+    let (design, code) = ("designs/T-0001-Menu/design.md", "src/menu.rs");
+    let ends = [
+        ([&[design][..], &[design, code]], true),
+        ([&[design, code], &[design]], false),
+    ];
+    for (heads, ended) in ends {
+        let mut bench = Bench::seated(&[])?;
+        bench.config.routing.paths.push(PathRule {
+            repo: REPO.to_owned(),
+            globs: Globs::new(vec!["designs/**".to_owned()])?,
+            importance: "design".to_owned(),
+        });
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: member("developer").id,
+            name: "dev-1".to_owned(),
+            row: "Menu".to_owned(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let of_row = PrRow {
+            url: pull(URL).into(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        };
+        let author = member("developer");
+        for body in [taken.into(), of_row.into()] {
+            bench.folder.append(&bench.task, &author, body, None)?;
+        }
+        for (files, state) in heads.into_iter().zip([PrState::Open, PrState::Merged]) {
+            bench.github.add(URL, HEAD, files);
+            bench.github.prs.get_mut(URL).ok_or("the PR")?.state = state;
+            let judged = Judgment {
+                decision: Some(Decision::Changes),
+                note: "read",
+                ..bench.ask()
+            };
+            let task = bench.verdict("team-lead", judged)?;
+            let is_design = files == [design];
+            assert_eq!(task.is_design(&pull(URL)), is_design, "{files:?}, {state}");
+            assert_eq!(task.rows_of(&pull(URL), Of::Any), ["Menu"], "{files:?}");
+        }
+        let task = bench.folder.store().load(&bench.task)?;
+        assert_eq!(task.merged_rows(None).contains_key("Menu"), ended);
+    }
     Ok(())
 }
 

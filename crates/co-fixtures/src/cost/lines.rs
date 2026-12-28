@@ -446,6 +446,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
     (
+        "design-asks",
+        "it starts a claude for each request that waits for an answer",
+    ),
+    (
         "disk-clean",
         "it reads the disk's folders, whatever tasks there are",
     ),
@@ -489,6 +493,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it reads one file, and what the hooks told the daemon",
     ),
     ("power", "it asks the machine for its battery"),
+    (
+        "recordings",
+        "it reads the queue and two folders for each repository in work, and asks git where one of these or main moved, whatever tasks there are",
+    ),
     ("safeguards", "it reads transcripts"),
     (
         "slow-builds",

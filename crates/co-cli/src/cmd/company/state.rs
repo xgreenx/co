@@ -7,6 +7,8 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Ancestry as _,
+    Holds,
     NamesChange as _,
     PrState,
     PullRequestRef,
@@ -14,11 +16,7 @@ use co_core::{
     Sha,
     daemon::ask,
 };
-use co_github::{
-    Ancestry as _,
-    GitHub as _,
-    Holds,
-};
+use co_github::GitHub as _;
 use co_messages::queue::QueueCheck;
 use co_review::{
     change::Checkout,

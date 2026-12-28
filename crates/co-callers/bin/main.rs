@@ -95,6 +95,7 @@ impl WritesCompiled for Whose {
             program: &program,
             clippy: &compiler.clippy_beside(&program),
             compiler,
+            toolchain: None,
             typescript: &ScriptPrograms::place(home.path()),
             whose: self,
             opened: Opened::default(),

@@ -28,7 +28,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
-mod shape;
+pub(crate) mod shape;
 mod state;
 mod step;
 mod tag;
@@ -466,11 +466,7 @@ impl Post<'_, '_> {
             .and_then(|text| self.tell(member, text, Kind::Ask));
         Post::landed(briefed, format!("the brief to {member} on {}", task.id));
         let role = task.members.get(member).map_or("", String::as_str);
-        let leads = task
-            .members
-            .iter()
-            .filter(|(lead, held)| *held == TEAM_LEAD && *lead != member);
-        for (lead, _) in leads {
+        for lead in task.team_leads().filter(|lead| *lead != member) {
             let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
                 self.tell(lead, text, Kind::Notice),
@@ -723,6 +719,11 @@ impl Post<'_, '_> {
                 "the lints did not read all of {request}:\n{unread}"
             ))?;
         }
+        if let Some(by_hand) = linted.by_hand() {
+            self.out.print(format_args!(
+                "look at these by hand in {request}, which no lint tries:\n{by_hand}"
+            ))?;
+        }
         Ok(Some(linted))
     }
 
@@ -751,19 +752,7 @@ impl Post<'_, '_> {
             manager = called(MANAGER)
         );
         self.out.print(format_args!("{text}\n"))?;
-        let holding = |role: &str| -> Vec<&str> {
-            let members = task
-                .members
-                .iter()
-                .filter(|(member, held)| *held == role && *member != linker);
-            members.map(|(member, _)| member.as_str()).collect()
-        };
-        let leads = holding(TEAM_LEAD);
-        let to = match leads.is_empty() {
-            true => holding(MANAGER),
-            false => leads,
-        };
-        for member in to {
+        for member in task.leading(|member| member != linker) {
             Post::landed(
                 self.tell(member, text.clone(), Kind::Notice),
                 format!("the notice to {member} that {url} routed {id}"),
@@ -1023,10 +1012,9 @@ struct Writer {
 impl Writer {
     fn of(task: &Task, session: &Session) -> Writer {
         let session = task.member_of(session).unwrap_or(&session.id);
-        let role = task.members.get(session).map(String::as_str);
         Writer {
             session: session.to_owned(),
-            leads: matches!(role, Some(TEAM_LEAD | MANAGER)),
+            leads: task.heads().any(|head| head == session),
         }
     }
 }

@@ -245,7 +245,7 @@ impl<'t> Resting<'t> {
         for (author, branches) in unclear {
             let left = tasks.iter().filter(|task| task.open()).flat_map(|task| {
                 let left = waits.rows(&task.id).iter().filter(|row| {
-                    row.unfinished()
+                    row.open()
                         && author.may_send(task, row)
                         && Next::of(&waits.state(&task.id, row), &[], None) == Next::Write
                         && !hold.is_some_and(|hold| hold.stops(task, row))
@@ -568,7 +568,7 @@ impl<G> StageReads<G> {
                 Ok(read) => drop(steps.insert(&task.id, read)),
                 Err(error) => told.fails(&error),
             }
-            for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
+            for row in waits.rows(&task.id).iter().filter(|row| row.open()) {
                 let requests: Vec<&PullRequestRef> = task.links_of(row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|pr| task.merged(**pr));

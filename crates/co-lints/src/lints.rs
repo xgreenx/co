@@ -102,7 +102,7 @@ impl Lint {
     /// A check of a contract that no test misses. Whoever runs the tests without it finds it.
     pub const UNTESTED_GUARD: Lint = Lint {
         name: "untested-guard",
-        question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+        question: "With this guard off, every test still passes. Do you add a test, or is it right so? You decide.",
         starts: LintMode::Told,
         reads: CONTRACTS,
         compiled: &[],

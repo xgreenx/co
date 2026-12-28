@@ -24,6 +24,7 @@ others=(--fail-fast)
 # The machine ends the job after half an hour, what came before this script included, and with it what is told here.
 end=1500
 echo "in turn: ${#words[@]}"
+[ -z "$known" ] || echo "left out $known"
 for ((n = 1; n < ${#words[@]}; n++)); do
   left=$((end - SECONDS))
   if ((left <= 0)); then

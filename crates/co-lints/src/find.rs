@@ -108,6 +108,9 @@ pub struct Linted {
     pub finds: Vec<Found>,
     /// What did not read, a line each with why; nothing is said of that.
     pub unread: Vec<String>,
+    /// What no lint can look at in such a change, a line each: somebody does it by hand.
+    #[serde(default)]
+    pub by_hand: Vec<String>,
     /// Whether some have not looked yet and will, once the head is built.
     #[serde(default)]
     pub waits: bool,
@@ -126,6 +129,7 @@ impl Linted {
         self.read.extend(other.read);
         self.finds.extend(other.finds);
         self.unread.extend(other.unread);
+        self.by_hand.extend(other.by_hand);
         self.waits |= other.waits;
         self.unbuilt |= other.unbuilt;
         self
@@ -179,7 +183,16 @@ impl Linted {
 
     /// What did not read, a line each; none where all did.
     pub fn unread(&self) -> Option<String> {
-        let lines: String = self.unread.iter().map(|one| format!("- {one}\n")).collect();
+        Linted::lines(&self.unread)
+    }
+
+    /// What somebody looks at by hand, a line each; none where there is nothing.
+    pub fn by_hand(&self) -> Option<String> {
+        Linted::lines(&self.by_hand)
+    }
+
+    fn lines(all: &[String]) -> Option<String> {
+        let lines: String = all.iter().map(|one| format!("- {one}\n")).collect();
         (!lines.is_empty()).then_some(lines)
     }
 }

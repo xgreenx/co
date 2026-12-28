@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner as _,
     Done,
@@ -15,6 +16,7 @@ use co_core::{
     ORIGIN_MAIN,
     Refusal,
     Repo,
+    RunError,
     Sha,
     System,
     company::{
@@ -126,12 +128,21 @@ impl<'a> GitIn<'a> {
 
     /// git with `args` and `input`, ended however it ended.
     pub(crate) fn ended(&self, args: &[&str], input: &str) -> Result<Done, Refusal> {
+        self.runs(args, input)
+            .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))
+    }
+
+    fn runs(&self, args: &[&str], input: &str) -> Result<Done, RunError> {
         let git = Command::git(args, self.within)
             .cwd(self.folder)
             .env(self.env.clone())
             .input(input);
-        System::default()
-            .run(&git)
-            .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))
+        System::default().run(&git)
+    }
+}
+
+impl Ancestry for GitIn<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.runs(args, "")
     }
 }

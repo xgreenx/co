@@ -35,11 +35,13 @@ use clap::{
 };
 use co_core::{
     Acts,
+    Ancestry,
     Command,
     CommandRunner,
     Done,
     Env,
     Hex as _,
+    Holds,
     LOCAL_MAIN,
     ORIGIN_MAIN,
     Refusal,
@@ -55,10 +57,8 @@ use co_core::{
     },
 };
 use co_github::{
-    Ancestry,
     Commit,
     GitHub,
-    Holds,
 };
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
@@ -78,7 +78,13 @@ use crate::{
     Cli,
     Command as CliCommand,
     Context,
-    cmd::settings::Read,
+    cmd::{
+        settings::Read,
+        toolchain::{
+            OwnToolchain,
+            OwnToolchains,
+        },
+    },
 };
 use beside::{
     ACTS,
@@ -296,6 +302,7 @@ impl CliCommand for UpdateArgs {
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
             checkout: main,
+            toolchains: OwnToolchains::of(&builds),
             builds,
             github: &github,
             env: ctx.company.env(),
@@ -526,6 +533,8 @@ pub struct Update<'a> {
     pub env: &'a Env,
     /// Where it tells the managers what stopped it.
     pub tell: &'a dyn Tell,
+    /// Where the compiler lies that it starts; without it cargo is the one on PATH.
+    pub toolchains: Option<OwnToolchains>,
     /// The server of the owner's page.
     pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.

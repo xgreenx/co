@@ -311,7 +311,7 @@ impl Duty for Overtime {
             let rows = look.waits.rows(&task.id);
             // Rows taken together have one time, and one question.
             let mut takes: BTreeMap<Vec<&str>, Vec<&Row>> = BTreeMap::new();
-            for row in rows.iter().filter(|row| row.unfinished()) {
+            for row in rows.iter().filter(|row| row.open()) {
                 takes
                     .entry(task.taken_with(row.id()))
                     .or_default()

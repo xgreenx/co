@@ -231,7 +231,7 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items, &served));
+        index.lints = Some(Lints::of(compiled, &crates, &index.items, &served));
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());
         let facts = compiled.facts.values().flatten();

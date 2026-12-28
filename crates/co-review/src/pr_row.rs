@@ -241,7 +241,7 @@ impl Company<'_> {
         let roster = self.staff()?;
         if rows.is_empty() && pr.is_none_or(|pr| task.rows_of(pr, Of::Any).is_empty()) {
             let name = task.names.get(task.member_id(&self.session.id));
-            let mut own = plan.unfinished();
+            let mut own = plan.open_rows();
             own.retain(|row| name.is_some_and(|name| row.owned_by(name)));
             if let [only] = &own[..] {
                 rows.push(OpenRow {
@@ -257,7 +257,7 @@ impl Company<'_> {
         let begun: Vec<Row> = rows
             .iter()
             .filter(|_| takes)
-            .filter_map(|row| plan.unfinished_row(&row.id))
+            .filter_map(|row| plan.open_row(&row.id))
             .filter(Row::begins_with_link)
             .collect();
         let points = match self.before_code(&Built::of(&task, begun.iter()))? {
@@ -336,7 +336,7 @@ impl Company<'_> {
         named: &str,
     ) -> Result<Row, CompanyError> {
         let id = &task.id;
-        let mut rows = Plan::from(plan).unfinished();
+        let mut rows = Plan::from(plan).open_rows();
         let Some(at) = rows.iter().position(|row| row.id() == named) else {
             let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
             let ids = ids.join(", ");
@@ -552,7 +552,7 @@ impl Company<'_> {
         let Some(name) = task.names.get(member) else {
             return Ok(Vec::new());
         };
-        let mut own = self.store.plan(&task.id)?.unfinished();
+        let mut own = self.store.plan(&task.id)?.open_rows();
         own.retain(|row| row.owned_by(name));
         Ok(own)
     }
@@ -581,7 +581,7 @@ impl Company<'_> {
             }
             // A design stays that of its row, whoever writes it.
             let held = task.rows_of(pr, Of::Any);
-            if task.is_design(pr) {
+            if task.is_design(pr) && !held.is_empty() {
                 return Ok(RowOfPr::Named(held.to_vec()));
             }
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
@@ -595,7 +595,7 @@ impl Company<'_> {
                         return Ok(RowOfPr::Named(held.to_vec()));
                     }
                     let name = task.names.get(member).map_or("", String::as_str);
-                    let mut own = Plan::from(plan.as_str()).unfinished();
+                    let mut own = Plan::from(plan.as_str()).open_rows();
                     own.retain(|row| row.owned_by(name));
                     match <[Row; 1]>::try_from(own) {
                         Ok([row]) => (row, Vec::new()),
@@ -609,7 +609,7 @@ impl Company<'_> {
                 }
             };
             // What another member's change that was joined into it is for stays, whatever its author names.
-            let open = Plan::from(plan.as_str()).unfinished();
+            let open = Plan::from(plan.as_str()).open_rows();
             let own = task.names.get(member).map_or("", String::as_str);
             let others = |id: &&String| {
                 let taker = open

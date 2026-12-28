@@ -14,6 +14,7 @@ mod costs;
 mod crowded;
 mod days;
 mod deploys;
+mod design_asks;
 mod design_drafts;
 mod disk_clean;
 mod disk_space;
@@ -41,6 +42,7 @@ mod own_login;
 mod pace;
 mod passed_keys;
 mod power;
+mod recordings;
 mod releases;
 mod reminders;
 mod resolved;
@@ -170,6 +172,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.gripes(),
     },
     Timed {
+        names: &["design-asks"],
+        start: |starting| starting.design_asks(),
+    },
+    Timed {
         names: &["design-drafts"],
         start: |starting| starting.design_drafts(),
     },
@@ -288,6 +294,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["selfmerge", "unmerged"],
         start: |starting| starting.self_merge(),
+    },
+    Timed {
+        names: &["recordings"],
+        start: |starting| starting.recordings(),
     },
     Timed {
         names: &["slow-builds"],

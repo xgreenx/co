@@ -177,7 +177,7 @@ impl Expression {
     }
 
     /// The declaration it names.
-    fn names(&self) -> Option<Id> {
+    pub(crate) fn names(&self) -> Option<Id> {
         match self {
             Expression::Identifier {
                 referenced_declaration,

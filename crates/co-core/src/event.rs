@@ -409,6 +409,9 @@ pub struct ShapeAsked {
     /// The request whose code it read; none where it read a shape in words, before the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<Stored<ChangeName>>,
+    /// The commit of that request; none where the version that wrote it kept none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<Sha>,
     /// Its answer; none where none came in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -941,6 +944,15 @@ pub struct PrJoined {
     pub url: Stored<ChangeName>,
     /// The ids of the rows, in place of those named before.
     pub rows: Vec<String>,
+}
+
+/// What the files of a PR said it holds, read at its link and at each verdict on it, where the task took it for the other.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PrHolds {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// Whether they are designs and nothing else; the work of its rows otherwise.
+    pub design: bool,
 }
 
 /// A linked PR that repairs a merged one, for whose rows it is.
@@ -1592,6 +1604,7 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrJoined => "pr-joined",
+    PrHolds => "pr-holds",
     PrMends => "pr-mends",
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
@@ -1683,6 +1696,7 @@ impl Body {
             Body::PrSettled(body) => body.url.by_number(&number_of),
             Body::PrTagged(body) => body.url.by_number(&number_of),
             Body::PrUntagged(body) => body.url.by_number(&number_of),
+            Body::PrHolds(body) => body.url.by_number(&number_of),
             Body::PrMends(body) => {
                 body.url.by_number(&number_of);
                 body.mends.by_number(&number_of);

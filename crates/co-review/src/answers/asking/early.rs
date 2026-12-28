@@ -100,7 +100,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return false;
         };
         let here = |row: &Row| repo.is_none_or(|repo| task.works_in(row).contains(repo));
-        let rows = plan.unfinished();
+        let rows = plan.open_rows();
         name.is_some_and(|name| {
             rows.iter()
                 .any(|row| row.taker() == Some(name) && here(row))

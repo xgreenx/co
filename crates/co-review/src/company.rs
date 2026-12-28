@@ -639,6 +639,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task.role_of(&self.known(task, staff))
     }
 
+    /// Whether this session leads `task`: it is one of its team leads or managers, as the task knows it.
+    pub(crate) fn leads(&self, task: &Task, staff: &Roster) -> bool {
+        matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER))
+    }
+
     /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
     /// are named.
     pub(crate) fn member<'t>(

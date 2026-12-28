@@ -2,6 +2,7 @@
 //! reach it.
 
 mod affected;
+mod checkout;
 mod code;
 mod compiled;
 mod contracts;
@@ -18,6 +19,7 @@ mod opens;
 mod page;
 mod readers;
 mod scriptlints;
+mod sent;
 mod solidity;
 mod uses;
 

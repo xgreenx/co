@@ -5,7 +5,11 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Whole as _;
+use co_core::{
+    Ancestry as _,
+    Holds,
+    Whole as _,
+};
 use co_github::GitObjects;
 
 use super::{
@@ -50,13 +54,7 @@ impl Plans {
     /// These brought to the commit `sha`; read anew where `sha` does not go on from theirs.
     fn at(&self, sha: &str, git: &Git<'_>) -> Result<Plans, StoreError> {
         let from = match &self.sha {
-            Some(old)
-                if git
-                    .ask(&[OWN, "merge-base", "--is-ancestor", old, sha])?
-                    .succeeded() =>
-            {
-                Some(old)
-            }
+            Some(old) if git.holds(sha, old)? == Holds::Yes => Some(old),
             _ => None,
         };
         let mut texts = from.map(|_| self.texts.clone()).unwrap_or_default();

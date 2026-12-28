@@ -30,6 +30,7 @@ use co_callers::{
     NoPart,
     Opened,
     Reaches,
+    Readers,
     Whose,
 };
 use co_core::{
@@ -549,6 +550,11 @@ impl Program {
 
     /// That of `files`, each with its text.
     pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Program> {
+        Program::below("", files)
+    }
+
+    /// The same, whose workspace stands in `folder`.
+    pub(crate) fn below(folder: &str, files: &[(&str, &str)]) -> Outcome<Program> {
         let program = Program {
             clone: tempfile::tempdir()?,
             kept: tempfile::tempdir()?,
@@ -557,7 +563,7 @@ impl Program {
         for (file, text) in files {
             program.write(file, text)?;
         }
-        program.lock()?;
+        program.lock_in(folder)?;
         Ok(program)
     }
 
@@ -602,6 +608,7 @@ impl Program {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            toolchain: None,
             typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
             opened: Opened::default(),
@@ -644,6 +651,18 @@ impl Program {
     pub(crate) fn indexed(&self) -> Outcome<Index> {
         let commit = self.clone.path().commit_all("the program");
         self.index_of(&commit.parse()?)
+    }
+
+    /// The index of the clone as it is now, with the scripts that the programs in `place` read.
+    pub(crate) fn indexed_with(&self, place: &Path) -> Outcome<Index> {
+        let commit = self.clone.path().commit_all("the program").parse()?;
+        let build = Build {
+            typescript: place,
+            ..self.build()
+        };
+        let index =
+            Readers::of(build, self.kept.path()).index(&commit, &System::default());
+        Ok(index?)
     }
 
     /// The index of `commit`.
@@ -1983,6 +2002,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            toolchain: None,
             typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
             opened: Opened::default(),
