@@ -58,7 +58,7 @@ pub struct HeadChecks<G> {
     github: Arc<G>,
     room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
-    /// The repositories whose events come here.
+    /// The repositories whose events of checks come here.
     heard: Mutex<HashSet<Repo>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
@@ -89,7 +89,7 @@ struct Kept {
     stands: Stands,
     /// What GitHub last answered, and when it was asked; it stays when an event moves the PR.
     told: Option<(Box<Ci>, Timestamp)>,
-    /// Whether the events of its repository came here before that.
+    /// Whether an event of a check of its repository came here before that.
     followed: bool,
 }
 
@@ -172,12 +172,14 @@ impl<G> HeadChecks<G> {
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no
     /// more than once, unless a read began between.
     pub fn hear(&self, event: &GitHubEvent) -> Vec<PullRequestRef> {
-        self.heard.lock().whole().insert(event.repo.clone());
         if !matches!(
             event.kind,
             Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun
         ) {
             return Vec::new();
+        }
+        if event.kind != Kind::PullRequest {
+            self.heard.lock().whole().insert(event.repo.clone());
         }
         let head = event.head.as_ref();
         let mut kept = self.kept.lock().whole();
