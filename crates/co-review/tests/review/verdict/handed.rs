@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{
+    PrDecided,
     PrLook,
     PrRow,
     ReposAdded,
@@ -252,5 +253,34 @@ fn whoever_gave_a_verdict_reads_what_others_still_ask_to_change() -> Outcome {
     };
     let task = clone.typed("peer", &clone.heads[5], fixed)?;
     assert_eq!(read_by(&task, "team-lead", "team-lead"), "");
+    Ok(())
+}
+
+/// Breaks, each in turn: leave out what a merge by the owner's decision asks of an architect; ask it of a developer; or
+/// ask it of a decision that holds no more.
+#[test]
+fn an_architect_is_handed_the_decision_that_a_request_is_to_merge_by() -> Outcome {
+    let clone = Clone::open(100)?.for_a_row()?;
+    let by = |id: &str| -> Outcome {
+        let decided = PrDecided {
+            url: pr().into(),
+            decision: id.parse()?,
+        };
+        let developer = session("local_developer");
+        let Clone { bench, .. } = &clone;
+        bench
+            .folder
+            .append(&bench.task, &developer, decided.into(), None)?;
+        Ok(())
+    };
+    let asks = "approve with `--checks covers:";
+    let handed = |key| -> Outcome<String> { Ok(clone.handed(key)?.unwrap_or_default()) };
+    assert!(!handed("architect")?.contains(asks));
+    by("P-0005")?;
+    let told = handed("architect")?;
+    assert!(told.contains(&format!("{asks}P-0005`")), "{told}");
+    assert!(!handed("peer")?.contains(asks));
+    by("P-0099")?;
+    assert!(!handed("architect")?.contains(asks));
     Ok(())
 }
