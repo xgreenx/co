@@ -8,7 +8,10 @@ use std::collections::{
 use co_core::{
     Build,
     ConfigError,
+    Positions,
     Refuses,
+    SwitchPosition,
+    Switches,
 };
 use serde::{
     Deserialize,
@@ -389,6 +392,24 @@ impl Refuses for LintsError {}
 #[derive(Debug)]
 pub struct LintRules(Option<Settings>);
 
+impl Switches for LintRules {
+    fn switches(&self) -> Positions {
+        let LintRules(settings) = self;
+        let asked = ("asked".to_owned(), settings.is_some().into());
+        let lints = Lint::ALL.iter().map(|lint| {
+            let stands = match self.of_lint(lint) {
+                // One switch keeps them all from asking.
+                LintMode::Off if settings.is_none() => SwitchPosition::Told,
+                LintMode::Off => SwitchPosition::Off,
+                LintMode::Told => SwitchPosition::Told,
+                LintMode::Ask | LintMode::Refuse => SwitchPosition::On,
+            };
+            (format!("lint.{}.mode", lint.name), stands)
+        });
+        [asked].into_iter().chain(lints).collect()
+    }
+}
+
 impl LintRules {
     /// Those of the build folder.
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
@@ -403,13 +424,6 @@ impl LintRules {
     /// Whether the author of a change is asked about what they find.
     pub fn ask(&self) -> bool {
         self.0.is_some() && self.any(|mode| mode != LintMode::Off)
-    }
-
-    /// The lints that are off; none where nobody is asked, which is one switch for them all.
-    pub fn off(&self) -> Option<Vec<&'static Lint>> {
-        self.0.as_ref()?;
-        let off = |lint: &&Lint| self.of_lint(lint) == LintMode::Off;
-        Some(Lint::ALL.iter().filter(off).collect())
     }
 
     /// The lints that are not off and need nothing but the texts of the changed files.

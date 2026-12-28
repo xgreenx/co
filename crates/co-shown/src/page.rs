@@ -29,9 +29,11 @@ use co_core::{
     ConfigError,
     DecisionId,
     Orbit,
+    Positions,
     PullRequestRef,
     Refusal,
     Repo,
+    Switches,
     TaskId,
     Whole as _,
     from_text,
@@ -130,8 +132,30 @@ pub struct PageFile {
     stumbles: Option<String>,
 }
 
+impl Switches for PageFile {
+    fn switches(&self) -> Positions {
+        let PageFile {
+            site,
+            unnamed: _,
+            wishes: _,
+            platforms: _,
+            creatures: _,
+            sigils: _,
+            orbits: _,
+            quiet: _,
+            proxy: _,
+            speech: _,
+            stumbles: _,
+        } = self;
+        let sign_in = site.as_ref().and_then(|site| site.sign_in.as_ref());
+        let is_on = sign_in.is_some_and(|sign_in| !sign_in.providers.is_empty());
+        vec![("site.sign_in.providers".to_owned(), is_on.into())]
+    }
+}
+
 impl PageFile {
-    fn of(build: &Build) -> Result<PageFile, ConfigError> {
+    /// The file in `build`.
+    pub fn of(build: &Build) -> Result<PageFile, ConfigError> {
         build.read(FILE)
     }
 
