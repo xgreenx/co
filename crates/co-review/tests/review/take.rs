@@ -29,6 +29,7 @@ use co_review::{
         Freed,
         HandFile,
     },
+    pr_row::JoinInto,
 };
 use co_store::{
     Plan,
@@ -95,7 +96,9 @@ fn an_edit_of_the_files_cell_moves_no_taken_row() -> Outcome {
     fs::write(desk.path("plan.md"), edited)?;
     let joins = |repo: &str| -> Outcome<Vec<String>> {
         let into = format!("https://github.com/{repo}/pull/9").parse()?;
-        let joined = desk.co("dev-9").rows_to_join(&into, &[], None)?;
+        let joined =
+            desk.co("dev-9")
+                .rows_to_join(&into, &[], JoinInto::Open { at: None })?;
         Ok(joined.map_or_else(Vec::new, |joined| joined.rows))
     };
     assert_eq!(joins(SECOND_REPO)?, ["A"]);

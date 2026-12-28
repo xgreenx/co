@@ -85,16 +85,15 @@ impl Change<'_> {
         };
         let commit =
             |name: &str| name.len() >= 7 && name.bytes().all(|b| b.is_ascii_hexdigit());
-        let Some((what, name)) = self.branch.and_then(|branch| branch.split_once('-'))
-        else {
-            return false;
-        };
-        match (what, name.split_once('-')) {
-            ("co", Some(("main" | "back", rev))) => commit(rev),
-            ("co" | "version", None) => number(name),
-            ("page", None) => commit(name),
-            _ => false,
-        }
+        let after = |lead: &str| self.branch.and_then(|branch| branch.strip_prefix(lead));
+        ["version-", "co-"]
+            .into_iter()
+            .filter_map(after)
+            .any(number)
+            || ["co-main-", "co-back-", "page-"]
+                .into_iter()
+                .filter_map(after)
+                .any(commit)
     }
 
     /// Whether its text says why it needs a place of its own among the open ones.

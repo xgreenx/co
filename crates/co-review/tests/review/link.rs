@@ -63,6 +63,7 @@ use co_review::{
         Linking,
     },
     pr_row::{
+        JoinInto,
         JoinedRows,
         RowLine,
         RowOfPr,
@@ -1077,16 +1078,21 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
         rows: rows.iter().map(ToString::to_string).collect(),
     };
     let into = pull(URL);
-    let rows = desk.co("team-lead").rows_to_join(&into, &[], None)?;
+    let rows =
+        desk.co("team-lead")
+            .rows_to_join(&into, &[], JoinInto::Open { at: None })?;
     let rows: Vec<JoinedRows> = rows.into_iter().collect();
     assert_eq!(rows, [of_task(&["B"])]);
     let theirs = ["A".to_owned()];
-    let why = desk
-        .co("security-auditor")
-        .rows_to_join(&into, &theirs, None);
+    let why = desk.co("security-auditor").rows_to_join(
+        &into,
+        &theirs,
+        JoinInto::Open { at: None },
+    );
     assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
     assert_eq!(
-        desk.co("team-lead").rows_to_join(&into, &theirs, None)?,
+        desk.co("team-lead")
+            .rows_to_join(&into, &theirs, JoinInto::Open { at: None })?,
         Some(of_task(&["A"]))
     );
     assert_eq!(
@@ -1108,11 +1114,14 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     assert_eq!(kept, ["A", "B"]);
 
     desk.plan(&[a, b, c])?;
-    let why = desk.co("team-lead").rows_to_join(&into, &[], None);
+    let why = desk
+        .co("team-lead")
+        .rows_to_join(&into, &[], JoinInto::Open { at: None });
     assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
     let both = ["B".to_owned(), "C".to_owned()];
     assert_eq!(
-        desk.co("team-lead").rows_to_join(&into, &both, None)?,
+        desk.co("team-lead")
+            .rows_to_join(&into, &both, JoinInto::Open { at: None })?,
         Some(of_task(&["B", "C"]))
     );
     Ok(())

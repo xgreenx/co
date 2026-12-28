@@ -41,7 +41,10 @@ use co_messages::{
 };
 use co_review::{
     company::Company,
-    pr_row::JoinedRows,
+    pr_row::{
+        JoinInto,
+        JoinedRows,
+    },
 };
 use co_store::order::Subtask;
 use co_watch::crowded::{
@@ -182,7 +185,8 @@ impl Command for JoinArgs {
             None => {
                 let work = place.home()?.work();
                 let at = Tools::member_at(&cwd, &work);
-                let rows = co.rows_to_join(&url, &row, at.as_deref())?;
+                let rows =
+                    co.rows_to_join(&url, &row, JoinInto::Open { at: at.as_deref() })?;
                 rows.into_iter().collect()
             }
         };
@@ -322,7 +326,7 @@ impl JoinArgs {
                 "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
             )));
         }
-        let joined = Vec::from_iter(co.rows_to_join(url, named, None)?);
+        let joined = Vec::from_iter(co.rows_to_join(url, named, JoinInto::Merged)?);
         Ok(co.rows_go_along(&joined, (url, PrState::Merged))?)
     }
 }
