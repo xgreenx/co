@@ -2624,6 +2624,35 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     assert_eq!(heard_after("peer"), 1);
 }
 
+/// A change starts where its branch left the main branch that `origin` names, so commits that a local `main` holds alone are
+/// read with it. Breaks: look for the local one first; or for `origin/main` before the one that `origin` names.
+#[test]
+fn a_change_holds_the_commits_that_origin_lacks() {
+    let case = Case::new();
+    let checkout = Checkout::on("main");
+    let at = checkout.path();
+    checkout.commit("a.txt", "one\n");
+    at.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let base = checkout.commit("a.txt", "two\n");
+    at.run(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    let trunk = "refs/remotes/origin/trunk";
+    at.run(&["symbolic-ref", "refs/remotes/origin/HEAD", trunk]);
+    checkout.commit("own.txt", "mine\n");
+    at.run(&["switch", "-q", "-c", BRANCH]);
+    let origin = format!("https://github.com/{REPO}");
+    at.run(&["remote", "add", "origin", &origin]);
+    checkout.commit("b.txt", "two\n");
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
+    let words = ["change", "open", &case.task, "--body-file", &said];
+    let ran = case.co("developer", &words, &at);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let read = case.co("team-lead", &["pr", "diff", "C-0001"], &at).out;
+    let sides = format!("merge base: {base}\nfiles:\nb.txt\nown.txt\n");
+    assert!(read.contains(&sides), "{read}");
+}
+
 /// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
 /// Breaks: take an approve at another commit than its head; ask GitHub for a number; print all of it, or nothing of what it
 /// is for, to who read it before; or link the request beside the change.

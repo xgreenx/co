@@ -9,7 +9,10 @@ use co_callers::{
 use co_core::System;
 use co_fixtures::github::Repo as _;
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
 };
 
@@ -540,7 +543,7 @@ fn what_builds_everything_picks_every_test_and_a_text_none() -> Outcome {
 }
 
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; or let go of
-/// the lists that open requests need.
+/// the lists that open requests need, a stranger's among them.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -572,6 +575,16 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     };
     let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
     assert_eq!(names, ["the_program_runs"]);
+
+    let theirs = shelf.stranger_s(7);
+    theirs.keep(&program.index_of(&asked.head)?, Some(first.commit()))?;
+    let open = [(7, asked.head.clone())].into();
+    shelf.keep_only(&BTreeSet::new(), &open)?;
+    let told = theirs.affected(&asked, &System::default())?;
+    assert_eq!(
+        told.ok_or("no list of a stranger's")?.since,
+        *first.commit()
+    );
     Ok(())
 }
 

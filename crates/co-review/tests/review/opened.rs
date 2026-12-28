@@ -1,11 +1,17 @@
 //! `co change open`: a branch becomes a change of a task by its number, and its reviewers read it at its head.
 
+use std::{
+    fmt,
+    time::Duration,
+};
+
 use co_core::{
     ChangeId,
     ChangeName,
     Decision,
     NamesChange as _,
     PrLinked,
+    PullRequestRef,
     Sha,
     Subject,
     TEAM_LEAD,
@@ -20,6 +26,10 @@ use co_fixtures::{
         pull,
         verdict_of,
     },
+};
+use co_github::{
+    Carries,
+    Tips,
 };
 use co_review::{
     company::CompanyError,
@@ -422,5 +432,121 @@ fn a_second_link_of_a_change_is_refused() -> Outcome {
     );
     let other = desk.co("developer").link(&desk.task, &link(6, "lights"))?;
     assert_eq!(other.shows, None);
+    Ok(())
+}
+
+/// A carry whose base branch holds the base of no verdict, or of each.
+struct Based(bool);
+
+impl Carries for Based {
+    type Error = fmt::Error;
+    fn heads(&mut self, _: &PullRequestRef, _: &Sha) -> Result<Vec<Sha>, fmt::Error> {
+        Ok(Vec::new())
+    }
+    fn kept(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &Verdict,
+    ) -> Result<bool, fmt::Error> {
+        Ok(false)
+    }
+    fn on_base(&mut self, _: &PullRequestRef, _: &Verdict) -> Result<bool, fmt::Error> {
+        Ok(self.0)
+    }
+    fn reads_on(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Verdict,
+        _: &Verdict,
+    ) -> Result<bool, fmt::Error> {
+        Ok(true)
+    }
+    fn hold(&mut self, _: bool) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
+}
+
+/// An approve given on a change from a commit that the base branch does not hold counts nothing on its pull request.
+/// Break: count an approve wherever it was given from.
+#[test]
+fn an_approve_from_another_base_counts_nothing_on_the_request() -> Outcome {
+    let desk = Desk::open()?;
+    let change = desk
+        .opens_change("developer", &branch("brakes", HEAD)?)?
+        .change;
+    desk.judges(("team-lead", TEAM_LEAD), change, (Decision::Approve, HEAD))?;
+    let task = desk
+        .co("developer")
+        .link(&desk.task, &link(4, "brakes"))?
+        .task;
+    let (pr, head) = (pull(&url(4)), commit_id(HEAD));
+    for (holds, counted) in [(true, 1), (false, 0)] {
+        for by_number in [true, false] {
+            let mut carry = Based(holds);
+            let mut turns = task.turns(&mut carry);
+            let reviews = match by_number {
+                true => turns.reviews(&ChangeName::from(change), Some(&head))?,
+                false => turns.reviews(&pr, Some(&head))?,
+            };
+            assert_eq!(reviews.len(), counted, "{holds} {by_number}");
+        }
+    }
+    Ok(())
+}
+
+/// A request that is linked for a row before it shows a change opened without one brings its row along. Break: forget the
+/// rows of the link.
+#[test]
+fn the_rows_of_a_link_become_the_change_s() -> Outcome {
+    let desk = Desk::open()?;
+    let pr = pull(&url(4));
+    desk.write_as(
+        "developer",
+        PrLinked {
+            url: pr.clone().into(),
+            author: String::new(),
+        },
+    )?;
+    let author = desk.now()?.names["local_developer"].clone();
+    let rows = format!(
+        "| id | owner | files | state |\n|---|---|---|---|\n| A. work | {author} | a.rs | open |\n"
+    );
+    std::fs::write(desk.path(TaskFile::Plan.name()), rows)?;
+    let row = desk.co("developer").open_row(desk.id(), "A")?;
+    desk.co("developer")
+        .row_of(desk.id(), &pr.name(), Some(row))?;
+    let change = desk
+        .opens_change("developer", &branch("brakes", HEAD)?)?
+        .change;
+    let name = ChangeName::from(change);
+    assert!(desk.now()?.rows_of(&name).is_empty());
+    let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
+    assert_eq!(linked.shows, Some(change));
+    assert_eq!(linked.task.rows_of(&name), ["A"]);
+    assert_eq!(linked.task.prs_of("A"), [name]);
+    Ok(())
+}
+
+/// Who linked a request goes on as its author when it becomes the link of their change, whatever position its paths ask.
+/// Break: refuse a position that its paths ask to whoever linked it, as to one who corrects its author.
+#[test]
+fn an_author_whose_position_a_request_needs_shows_the_change_by_it() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("arch-b", "architect", "claude")?;
+    let change = desk
+        .opens_change("architect", &branch("brakes", HEAD)?)?
+        .change;
+    desk.write_as(
+        "architect",
+        PrLinked {
+            url: pull(&url(4)).into(),
+            author: String::new(),
+        },
+    )?;
+    let mut roles = link(4, "brakes");
+    roles.files = vec!["build/roles.toml".to_owned()];
+    let linked = desk.co("architect").link(&desk.task, &roles)?;
+    assert_eq!(linked.shows, Some(change));
     Ok(())
 }
