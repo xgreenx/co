@@ -3,6 +3,7 @@
 
 mod contracts;
 mod looks;
+mod tried;
 
 use std::{
     collections::{
@@ -89,12 +90,14 @@ pub use self::{
         Contracts,
         Given,
         NoClone,
+        Whose,
     },
     looks::{
         HeadLooks,
         LintStopsRoute,
         StopsAsk,
     },
+    tried::TriedGuards,
 };
 use looks::{
     Builds,
@@ -650,7 +653,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                     "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
                     request.head
                 );
-                tells.push(Tell::ask(author.clone(), text, Wake::Now));
+                tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
                 told.0.insert(link, request.head.clone());
             }
             let said = Said {

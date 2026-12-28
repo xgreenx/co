@@ -891,8 +891,8 @@ impl Runs {
             .filter(|_| took.len() >= USUAL_FROM))
     }
 
-    /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
-    /// task. `over` is what the caller found over before.
+    /// The tasks for which a run of the member named `owner`, who goes on after it, waits or goes on itself; none among them
+    /// for a run that names no task. `over` is what the caller found over before.
     pub fn queued(
         &self,
         owner: &str,
@@ -906,7 +906,7 @@ impl Runs {
         let of = seen.into_iter().filter(|run| stands(&run.state));
         let of = of
             .map(|run| run.entry.what)
-            .filter(|what| what.owner == owner);
+            .filter(|what| what.owner == owner && what.is_awaited());
         Ok(of.map(|what| what.task).collect())
     }
 
