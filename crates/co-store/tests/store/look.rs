@@ -16,6 +16,7 @@ use co_core::{
     LookTaken,
     LookWaits,
     PartEnd,
+    PartSeen,
     TakeSaid,
     Taken,
 };
@@ -91,6 +92,8 @@ impl Case {
         let ended = LookEnded {
             row: "Menu".into(),
             found,
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         };
         self.after("local_other", ended)
     }
@@ -239,8 +242,8 @@ fn what_a_look_saw_stands_after_it() {
     );
 }
 
-/// Breaks: say of a row that is done at its merge that it changes no program, while its look is open or once it ended; or
-/// tell of one row twice.
+/// Breaks: say of a row that is done at its merge that it changes no program, while its look is open or once it ended; tell
+/// of one row twice; or leave out what a sentence showed, or that nothing was said of it.
 #[test]
 fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
     let case = Case::new();
@@ -251,18 +254,23 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
         results: vec![ONE.into()],
         dropped: None,
         seen: None,
-        parts: vec![PartEnd {
-            says: "The page shows it.".into(),
-            row: None,
-        }],
+        parts: ["The page shows it.", "It prints."]
+            .map(|says| PartEnd {
+                says: says.into(),
+                row: None,
+            })
+            .into(),
         met: Vec::new(),
     };
-    let told = |task: &Task| {
+    let page = |task: &Task| {
         let store = case.folder.store();
         let store = store.reading();
         let index = store.index().expect("the index");
         let page = Page::of(store, &index, task, None, None).expect("the page");
-        let page = page.to_string();
+        page.to_string()
+    };
+    let told = |task: &Task| {
+        let page = page(task);
         let lines = page.lines().filter(|line| line.starts_with("  Menu: "));
         lines.map(str::to_owned).collect::<Vec<_>>()
     };
@@ -274,7 +282,23 @@ fn the_task_s_page_tells_what_the_look_at_a_done_row_saw() {
     assert_eq!(open.len(), 1, "{open:?}");
     assert!(open[0].contains("its last look is free since"), "{open:?}");
 
-    let task = case.ended(Found::Works("a guest read it".into()));
+    let looked = LookEnded {
+        row: "Menu".into(),
+        found: Found::Works("a guest read it".into()),
+        shown: vec![PartSeen {
+            says: "The page shows it.".into(),
+            saw: "both rows".into(),
+        }],
+        unsaid: vec!["It prints.".into()],
+    };
+    let task = case.after("local_other", looked);
+    let page = page(&task);
+    for part in [
+        "done: The page shows it.; seen: both rows\n",
+        "done: It prints.; nothing was said of it live\n",
+    ] {
+        assert!(page.contains(part), "{part}: {page}");
+    }
     let seen = told(&task);
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(

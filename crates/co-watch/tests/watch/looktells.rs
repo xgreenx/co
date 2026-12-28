@@ -11,6 +11,7 @@ use co_core::{
     LookEnded,
     LookOpened,
     LookWaits,
+    PartSeen,
     SeenOnce,
     TakeSaid,
     Taken,
@@ -68,6 +69,8 @@ impl Desk {
         self.says(LookEnded {
             row: "Menu".to_owned(),
             found: Found::Fails(saw.to_owned()),
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         });
     }
 
@@ -122,7 +125,7 @@ fn a_failed_look_is_told_to_the_lead_and_the_manager_once() {
     assert_eq!(desk.hears("2026-12-17T11:01:00Z").len(), 2);
 }
 
-/// Breaks: say that a done row is free, or that nobody has one that somebody took.
+/// Breaks: say that a done row is free or how it is looked at once more, or that nobody has one that somebody took.
 #[test]
 fn a_failed_look_says_who_takes_the_row() {
     let done = ("Menu: the page", "free (developer)", "done");
@@ -131,7 +134,10 @@ fn a_failed_look_says_who_takes_the_row() {
         "dry-peer (took; was free (developer))",
         "open",
     );
-    for (row, says) in [(done, "stands as done"), (taken, "dry-peer has the row.")] {
+    for (row, says) in [
+        (done, "`bin/co look again T-0001 Menu`"),
+        (taken, "dry-peer has the row."),
+    ] {
         let desk = looked(row);
         desk.fails("the second dish is missing");
         if row == taken {
@@ -148,6 +154,46 @@ fn a_failed_look_says_who_takes_the_row() {
         let told = desk.hears("2026-12-17T10:02:00Z");
         assert_eq!(told.len(), 2, "{says}");
         assert!(told[0].2.contains(says), "{told:?}");
+    }
+}
+
+/// Breaks: ask a lead how a row goes on that was given up since.
+#[test]
+fn a_failed_look_at_a_row_that_was_given_up_tells_nobody() {
+    let desk = looked(("Menu: the page", "free (developer)", "dropped"));
+    desk.fails("the second dish is missing");
+    assert_eq!(desk.hears("2026-12-17T10:02:00Z"), []);
+}
+
+/// Breaks: tell nobody of the part, or the managers beside; leave out what was seen of the others; or tell of a look that
+/// saw each.
+#[test]
+fn a_part_that_nothing_was_said_of_goes_to_the_lead() {
+    let done = ("Menu: the page", "free (developer)", "done");
+    for (unsaid, tells) in [(vec!["It prints.".to_owned()], 1), (Vec::new(), 0)] {
+        let desk = looked(done);
+        desk.says(LookEnded {
+            row: "Menu".to_owned(),
+            found: Found::Works("the page is there".to_owned()),
+            shown: vec![PartSeen {
+                says: "It opens.".to_owned(),
+                saw: "in a second".to_owned(),
+            }],
+            unsaid,
+        });
+        let told = desk.hears("2026-12-17T10:02:00Z");
+        assert_eq!(told.len(), tells, "{told:?}");
+        for (to, notice, text) in told {
+            assert_eq!((&*to, notice), (LEAD, false));
+            for part in [
+                "works, but was not seen whole",
+                "\n  - It opens. Seen: in a second\n",
+                "Nothing was said of: It prints.",
+                "`bin/co look again T-0001 Menu`",
+            ] {
+                assert!(text.contains(part), "{part}: {text}");
+            }
+        }
     }
 }
 
@@ -199,6 +245,8 @@ fn a_lead_gets_one_list_a_week() {
     desk.says(LookEnded {
         row: "Menu".to_owned(),
         found: Found::Works("both dishes show".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     });
     for (now, lists) in [
         ("2026-12-24T11:00:00Z", 0),

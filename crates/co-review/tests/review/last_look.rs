@@ -910,83 +910,146 @@ fn a_done_row_that_nobody_holds_opens_again_where_it_fails() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the look while a part has no word; forget what an earlier holder saw; ask of it again; take a number that is
-/// not there; or lose what a part showed.
+impl Desk {
+    /// Row A says `parts` and is done, with an open look that rel-1 has.
+    fn looks_at(&self, parts: &str) -> Outcome {
+        let plan = self.file("plan.md").replace("A. the gate", parts);
+        fs::write(self.path("plan.md"), plan)?;
+        self.co("manager").end_merged(self.id(), at_gate(&[ONE]))?;
+        self.co("rel-1").take_look(self.id(), "A")?;
+        Ok(())
+    }
+
+    /// The last look at row A, which ended: its words, each part with what it showed, and the parts without a word.
+    fn look_told(&self) -> Outcome<(String, Vec<String>, Vec<String>)> {
+        let task = self.store().load(&self.task)?;
+        let look = task.ended_look("A").ok_or("an ended look")?;
+        let (Found::Works(said) | Found::Fails(said)) = &look.found;
+        let shown = look
+            .shown
+            .iter()
+            .map(|part| format!("{} {}", part.says, part.saw));
+        Ok((said.clone(), shown.collect(), look.unsaid.clone()))
+    }
+}
+
+/// It works, by what `parts` say.
+fn seen(parts: &[&str]) -> Outcome<Saw> {
+    let parts = parts.iter().map(|part| part.parse());
+    Ok(Saw {
+        found: works(),
+        parts: Some(parts.collect::<Result<_, _>>()?),
+    })
+}
+
+const GATE: &str = "A. the gate opens. It shuts again. It rings.";
+
+/// Breaks: refuse the end while a part has no word; lose its name; paste what the parts showed into the member's words; or
+/// take a number that is not there.
 #[test]
-fn a_look_ends_with_what_was_seen_of_each_part() -> Outcome {
+fn a_look_ends_with_the_parts_that_nothing_was_said_of() -> Outcome {
     let desk = desk("free (developer)")?;
-    let parts = "A. the gate opens. It shuts again. It rings.";
-    let plan = desk.file("plan.md").replace("A. the gate", parts);
-    fs::write(desk.path("plan.md"), plan)?;
-    desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
-    let saw = |parts: &[&str]| -> Outcome<Saw> {
-        let parts = parts.iter().map(|part| part.parse());
-        Ok(Saw {
-            found: works(),
-            parts: Some(parts.collect::<Result<_, _>>()?),
-        })
-    };
-    let to_see = || -> Outcome<String> {
-        let task = desk.store().load(&desk.task)?;
-        let plan = desk.store().plan(&desk.task)?;
-        let row = plan.of_id("A").next().ok_or("the row")?;
-        Ok(Company::parts_to_see(&task, row)?)
-    };
+    desk.looks_at(GATE)?;
     let mut looker = desk.co("rel-1");
-    looker.take_look(desk.id(), "A")?;
-    let refused = looker.settle_look(desk.id(), "A", saw(&[])?).refused();
-    assert!(
-        refused.contains("\n2. It shuts again.\n3. It rings.\n"),
-        "{refused}"
-    );
     let refused = looker
-        .settle_look(desk.id(), "A", saw(&["1-2=yes"])?)
-        .refused();
-    assert!(refused.contains(":\n3. It rings.\n"), "{refused}");
-    let refused = looker
-        .settle_look(desk.id(), "A", saw(&["1-4=yes"])?)
+        .settle_look(desk.id(), "A", seen(&["1-4=yes"])?)
         .refused();
     assert!(refused.contains("has no part 4: there are 3"), "{refused}");
 
-    let bell = || SeenOnce::Event("somebody rings".to_owned());
-    let all = ["1-3=yes".parse()?];
-    let refused = looker
-        .look_waits(
-            desk.id(),
-            "A",
-            Rest {
-                on: "a guest",
-                seen: bell(),
-                shown: &all,
-            },
-        )
-        .refused();
-    assert!(refused.contains("co look works"), "{refused}");
-    let shown = ["1=it swung open".parse()?, "2=it fell shut".parse()?];
-    looker.look_waits(
-        desk.id(),
-        "A",
-        Rest {
-            on: "a guest",
-            seen: bell(),
-            shown: &shown,
-        },
-    )?;
-    assert_eq!(to_see()?, "3. It rings.\n");
-    assert!(desk.store().plan(&desk.task)?.open_row("A").is_none());
+    looker.settle_look(desk.id(), "A", seen(&["1-2=yes"])?)?;
+    let (said, shown, unsaid) = desk.look_told()?;
+    assert_eq!(said, SEEN);
+    assert_eq!(shown, ["the gate opens. yes", "It shuts again. yes"]);
+    assert_eq!(unsaid, ["It rings."]);
+    Ok(())
+}
 
-    let settled = desk.looks(saw(&[])?)?;
-    assert!(matches!(settled, Settled::Seen { .. }), "{settled:?}");
-    let task = desk.store().load(&desk.task)?;
-    let (_, look) = task.closing_looks()[0];
-    let Found::Works(told) = &look.found else {
-        return Err("it works".into());
+/// Breaks: forget what an earlier holder saw; ask of it again; wait with nothing left to see; or take the one part that is
+/// left for one without a word.
+#[test]
+fn a_look_goes_on_about_the_parts_that_nobody_saw() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.looks_at(GATE)?;
+    let waits = |shown: &[&str]| -> Outcome<Result<_, _>> {
+        let shown: Vec<SeenPart> = shown
+            .iter()
+            .map(|part| part.parse())
+            .collect::<Result<_, _>>()?;
+        let rest = Rest {
+            on: "a guest",
+            seen: SeenOnce::Event("somebody rings".to_owned()),
+            shown: &shown,
+        };
+        Ok(desk.co("rel-1").look_waits(desk.id(), "A", rest).map(drop))
     };
-    assert!(told.starts_with(SEEN), "{told}");
-    assert!(
-        told.contains("It shuts again. Seen: it fell shut"),
-        "{told}"
+    let refused = waits(&["1-3=yes"])?.refused();
+    assert!(refused.contains("co look works"), "{refused}");
+    waits(&["1=it swung open", "2=it fell shut"])??;
+    let task = desk.store().load(&desk.task)?;
+    let plan = desk.store().plan(&desk.task)?;
+    let row = plan.of_id("A").next().ok_or("the row")?;
+    assert_eq!(Company::parts_to_see(&task, row)?, "3. It rings.\n");
+    assert!(plan.open_row("A").is_none());
+
+    let settled = desk.looks(seen(&[])?)?;
+    assert!(matches!(settled, Settled::Seen { .. }), "{settled:?}");
+    let (_, shown, unsaid) = desk.look_told()?;
+    let rings = format!("It rings. {SEEN}");
+    assert_eq!(
+        shown,
+        [
+            "the gate opens. it swung open",
+            "It shuts again. it fell shut",
+            &rings
+        ]
     );
+    assert!(unsaid.is_empty(), "{unsaid:?}");
+    Ok(())
+}
+
+/// Break: end a look that failed without the parts that an earlier holder saw work.
+#[test]
+fn a_look_that_fails_keeps_what_was_seen_before() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.looks_at(GATE)?;
+    let rest = Rest {
+        on: "a guest",
+        seen: SeenOnce::Event("somebody rings".to_owned()),
+        shown: &["1=it swung open".parse()?],
+    };
+    desk.co("rel-1").look_waits(desk.id(), "A", rest)?;
+    desk.looks(Found::Fails("it does not ring".to_owned()))?;
+    let (said, shown, unsaid) = desk.look_told()?;
+    assert_eq!(said, "it does not ring");
+    assert_eq!(shown, ["the gate opens. it swung open"]);
+    assert!(unsaid.is_empty(), "{unsaid:?}");
+    Ok(())
+}
+
+/// Break: number a sentence that the row says twice as two parts, and an answer for both is refused.
+#[test]
+fn a_sentence_that_a_row_says_twice_is_one_part() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.looks_at("A. the gate opens. It rings. It rings.")?;
+    desk.co("rel-1")
+        .settle_look(desk.id(), "A", seen(&["1-2=yes"])?)?;
+    let (_, shown, unsaid) = desk.look_told()?;
+    assert_eq!(shown, ["the gate opens. yes", "It rings. yes"]);
+    assert!(unsaid.is_empty(), "{unsaid:?}");
+    Ok(())
+}
+
+/// Break: look again at a row that was given up, and a look that fails opens it for anybody.
+#[test]
+fn a_row_that_was_given_up_is_not_looked_at_again() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("dev-9").look_later(desk.id(), "A", "the bell")?;
+    let how = How::Dropped("nobody needs a gate");
+    desk.co("team-lead")
+        .finish(desk.id(), "A", how, None::<&FakeGitHub>)?;
+    let again = desk.co("dev-3").look_again(desk.id(), "A").map(drop);
+    let refused = again.refused();
+    assert!(refused.contains("was given up"), "{refused}");
     Ok(())
 }
 

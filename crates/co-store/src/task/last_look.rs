@@ -115,8 +115,25 @@ pub struct EndedLook {
     pub by: Option<String>,
     /// When it said so.
     pub at: At,
-    /// What it saw.
+    /// What it saw, all in all.
     pub found: Found,
+    /// What each part of the row showed.
+    pub shown: Vec<PartSeen>,
+    /// The parts of a row seen to work that nothing was said of.
+    pub unsaid: Vec<String>,
+}
+
+impl EndedLook {
+    /// What it showed of the part `says` of its row, as the end of a line; nothing where it does not name that part.
+    pub fn of_part(&self, says: &str) -> String {
+        if self.unsaid.iter().any(|part| part == says) {
+            return "; nothing was said of it live".to_owned();
+        }
+        let shown = self.shown.iter().find(|part| part.says == says);
+        shown.map_or(String::new(), |part| {
+            format!("; seen: {}", part.saw.one_line())
+        })
+    }
 }
 
 impl fmt::Display for EndedLook {
@@ -292,8 +309,8 @@ impl Task {
             .collect()
     }
 
-    /// The parts of `row` that a look at it answers for, seen or not: of a row that ended, the sentences it ended with that
-    /// no other row has; else each sentence of its text.
+    /// The parts of `row` that a look at it answers for, seen or not, each once: of a row that ended, the sentences it ended
+    /// with that no other row has; else each sentence of its text.
     pub fn looked_parts(&self, row: &Row) -> Vec<String> {
         let mut ends = self
             .events
@@ -303,23 +320,35 @@ impl Task {
                 Body::Finished(end) if end.row == row.id() => Some(&end.parts),
                 _ => None,
             });
-        match ends.next().filter(|parts| row.ended() && !parts.is_empty()) {
+        let mut parts = match ends.next().filter(|parts| row.ended() && !parts.is_empty())
+        {
             Some(parts) => {
                 let own = parts.iter().filter(|part| part.row.is_none());
                 own.map(|part| part.says.clone()).collect()
             }
             None => row.sentences(),
+        };
+        let mut once = BTreeSet::new();
+        parts.retain(|says| once.insert(says.clone()));
+        parts
+    }
+
+    /// The last look at `row`, once it ended with what it showed.
+    pub fn ended_look(&self, row: &str) -> Option<&EndedLook> {
+        match self.row_looks.get(row)? {
+            RowLook::Failed(look) | RowLook::Over(look) => Some(look),
+            RowLook::Open(_) | RowLook::Dropped(_) => None,
         }
     }
 
-    /// The last looks that found a row not to work, each with the row's id, also where somebody took it since.
-    pub fn failed_looks(&self) -> impl Iterator<Item = (&str, &EndedLook)> {
-        self.row_looks.iter().filter_map(|(row, look)| match look {
-            RowLook::Failed(look) | RowLook::Over(look) if look.found.fails() => {
-                Some((row.as_str(), look))
-            }
-            _ => None,
-        })
+    /// The last looks that found a row not to work, or that said nothing of a part of it, each with the row's id, also where
+    /// somebody took the row since.
+    pub fn unsettled_looks(&self) -> impl Iterator<Item = (&str, &EndedLook)> {
+        let ended = self
+            .row_looks
+            .keys()
+            .filter_map(|row| Some((row.as_str(), self.ended_look(row)?)));
+        ended.filter(|(_, look)| look.found.fails() || !look.unsaid.is_empty())
     }
 
     /// The open look at the row that `named` gives, to change it.
@@ -418,6 +447,8 @@ impl Task {
                     by: look.holder.map(|holder| holder.name),
                     at: event.at,
                     found: ended.found.clone(),
+                    shown: ended.shown.clone(),
+                    unsaid: ended.unsaid.clone(),
                 };
                 let look = if ended.found.fails() {
                     self.row_takes.shift_remove(row);

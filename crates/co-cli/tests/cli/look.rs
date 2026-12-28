@@ -37,7 +37,8 @@ fn a_done_row_alone_is_looked_at_again() {
     assert!(noted.contains("once more whether row Menu"), "{noted}");
 }
 
-/// Breaks: take the look without the numbers of the parts; end it while one has no word; or drop what `--seen` says.
+/// Breaks: take the look without the numbers of the parts; refuse its end while one has no word; or drop what
+/// `--seen` says.
 #[test]
 fn a_look_is_taken_and_ended_by_the_parts_of_its_row() {
     let desk = Desk::new();
@@ -57,13 +58,7 @@ fn a_look_is_taken_and_ended_by_the_parts_of_its_row() {
     let taken = look("take", &[]).expect("the look");
     assert!(taken.contains("\n2. It lists both dishes.\n"), "{taken}");
 
-    let refused = look("works", &["it works", "--seen", "1=it opened"]);
-    let refused = refused.expect_err("a refusal").to_string();
-    assert!(
-        refused.contains(":\n2. It lists both dishes.\n"),
-        "{refused}"
-    );
-    let parts = ["it works", "--seen", "1=it opened", "--seen", "2=both show"];
+    let parts = ["it works", "--seen", "1=it opened"];
     let noted = look("works", &parts).expect("the end of the look");
     assert!(noted.contains("row Menu of"), "{noted}");
     assert!(look("works", &parts).is_err(), "the look is over");

@@ -1187,6 +1187,8 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     says(Body::from(LookEnded {
         row: row(),
         found: Found::Fails("it stays cold".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     }));
     let cold = "that it does not work: it stays cold; is being written";
     oven(Stage::Working, "working", cold);

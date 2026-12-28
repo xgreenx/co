@@ -180,6 +180,8 @@ impl Looks for Kept {
         self.append(LookEnded {
             row: row.to_owned(),
             found: Found::Works(seen),
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         });
         Ok(())
     }
@@ -1298,6 +1300,8 @@ fn whoever_has_the_look_is_reminded_each_hour_until_it_ends() {
     case.log(LookEnded {
         row: "Menu".to_owned(),
         found: Found::Works("a guest read it".to_owned()),
+        shown: Vec::new(),
+        unsaid: Vec::new(),
     });
     case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |");
     assert_eq!((case.told(), open(&case)), (vec![], 0));

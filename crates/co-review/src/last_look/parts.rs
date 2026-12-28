@@ -9,7 +9,6 @@ use co_core::{
     Found,
     PartSeen,
     Refusal,
-    TaskId,
 };
 use co_store::{
     Row,
@@ -71,8 +70,6 @@ impl From<Found> for Saw {
 
 /// The parts of a row at the end of a look, by number.
 pub(crate) struct Parts {
-    /// The row's id.
-    row: String,
     /// Each part, with what an earlier holder of the look or this one saw of it.
     all: Vec<(String, Option<String>)>,
     /// What this one said.
@@ -98,13 +95,14 @@ impl Parts {
             .map(|says| (before(&says), says))
             .map(|(saw, says)| (says, saw))
             .collect();
-        let (id, count) = (row.id(), all.len());
+        let count = all.len();
         let mut now: Vec<PartSeen> = Vec::new();
         for part in told {
             for &number in &part.numbers.0 {
                 let Some((says, saw)) = all.get_mut(number - 1) else {
                     return Err(Refusal::new(format!(
-                        "row {id} of {} has no part {number}: there are {count}.",
+                        "row {} of {} has no part {number}: there are {count}.",
+                        row.id(),
                         task.id
                     )));
                 };
@@ -120,11 +118,7 @@ impl Parts {
                 });
             }
         }
-        Ok(Parts {
-            row: id.to_owned(),
-            all,
-            told: now,
-        })
+        Ok(Parts { all, told: now })
     }
 
     /// The parts that nobody saw yet, by number.
@@ -134,22 +128,22 @@ impl Parts {
             .map(|(number, (says, _))| (number, says.as_str()))
     }
 
-    /// What was seen all in all: what the member `said`, and what each part showed. Where one part alone is left and nothing
-    /// is told of it, `said` is of that part. Refused while another one is not seen.
-    pub(crate) fn whole(&self, said: &str, task: &TaskId) -> Result<String, Refusal> {
-        let (row, unseen) = (&self.row, self.unseen().count());
-        if unseen > 1 || (unseen == 1 && !self.told.is_empty()) {
-            return Err(Refusal::new(format!(
-                "say what you saw of each part; of these nothing is said yet:\n{self}\
-                 Add `--seen \"<numbers, as 1,3-5>=<what it showed>\"`, once or more. What cannot be seen yet: `co look waits \
-                 {task} {row} \"<for what>\" --at <time>` with a `--seen` for the others, and the look goes on about it \
-                 alone. The row stays as it is."
-            )));
+    /// What each part showed, and those that nothing is said of. Where one alone is left and nothing is told of it, what the
+    /// member `said` of the row is of that one; a row of one part has no more to say than that.
+    pub(crate) fn ends(self, said: &str) -> (Vec<PartSeen>, Vec<String>) {
+        let unseen = self.unseen().count();
+        if self.all.len() == 1 && unseen == 1 {
+            return (Vec::new(), Vec::new());
         }
-        let shown = self.all.iter().filter_map(|(says, saw)| {
-            Some(format!("\n- {says} Seen: {}", saw.as_ref()?))
-        });
-        Ok(format!("{said}{}", shown.collect::<String>()))
+        let rest = (unseen == 1 && self.told.is_empty()).then_some(said);
+        let (mut shown, mut unsaid) = (Vec::new(), Vec::new());
+        for (says, saw) in self.all {
+            match saw.or_else(|| rest.map(str::to_owned)) {
+                Some(saw) => shown.push(PartSeen { says, saw }),
+                None => unsaid.push(says),
+            }
+        }
+        (shown, unsaid)
     }
 }
 

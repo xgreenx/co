@@ -409,8 +409,14 @@ impl fmt::Display for SeenOnce {
 pub struct LookEnded {
     /// The row's id.
     pub row: String,
-    /// What was seen.
+    /// What was seen, all in all.
     pub found: Found,
+    /// What each part of the row showed, also to an earlier holder of the look.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<PartSeen>,
+    /// The parts of a row seen to work that nothing was said of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsaid: Vec<String>,
 }
 
 /// An agent with an architect's card and nothing else in mind was asked one question about the design of a plan row.

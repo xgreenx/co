@@ -506,7 +506,8 @@ impl Company<'_> {
     }
 
     /// Opens the look at the done row that `named` gives once more, about its merged requests, whatever the last one there
-    /// came to. Refused for an open row, whose last merge opens its look, and for one without a merged request.
+    /// came to. Refused for an open row, whose last merge opens its look, for one that was given up, and for one without a
+    /// merged request.
     pub fn look_again(
         &mut self,
         task_id: &TaskId,
@@ -519,6 +520,9 @@ impl Company<'_> {
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let refused =
                 |why: &str| Refusal::new(format!("row {} of {task_id} {why}", row.id()));
+            if row.dropped() {
+                return Err(refused("was given up, so nobody looks at it.").into());
+            }
             if !row.ended() {
                 return Err(refused("is open: its last merge opens its look.").into());
             }
@@ -695,7 +699,7 @@ impl Company<'_> {
 
     /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over
     /// once none of its requests is open, and one that does not is free for its role again, with the finding for whoever
-    /// takes it. Refused where whoever saw it work does not say what they saw of each of its parts.
+    /// takes it. The end names each part of a row that works of which nothing was said.
     pub fn settle_look(
         &mut self,
         task_id: &TaskId,
@@ -713,14 +717,15 @@ impl Company<'_> {
             let staff = self.staff()?;
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &staff, &row, look)?;
-            let (said, found) = match (&found, &told) {
+            let (shown, unsaid) = match (&found, &told) {
                 (Found::Works(_), Some(told)) => {
-                    let whole =
-                        Parts::of(&task, &row, look, told)?.whole(&said, task_id)?;
-                    self.clean(&whole)?;
-                    (whole.clone(), Found::Works(whole))
+                    let parts = Parts::of(&task, &row, look, told)?;
+                    for part in &parts.told {
+                        self.clean(&part.saw)?;
+                    }
+                    parts.ends(&said)
                 }
-                _ => (said.clone(), found.clone()),
+                _ => (look.seen.clone(), Vec::new()),
             };
             // One may have merged since the look opened. While another is open, the row is not among the merged ones.
             let results: Vec<String> = match task.merged_rows(None).get(row.id()) {
@@ -730,6 +735,8 @@ impl Company<'_> {
             let ended = LookEnded {
                 row: row.id().to_owned(),
                 found: found.clone(),
+                shown,
+                unsaid,
             };
             if !found.fails() {
                 let requests = Requests {
@@ -749,7 +756,7 @@ impl Company<'_> {
                 let before =
                     Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
                 self.append(write, task_id.as_str(), ended.into(), None)?;
-                let finished = Company::whole(&row, results, Some(said));
+                let finished = Company::whole(&row, results, Some(said.clone()));
                 let (_, by) = self.looker(&task, &staff);
                 let end = RowEnd {
                     row,

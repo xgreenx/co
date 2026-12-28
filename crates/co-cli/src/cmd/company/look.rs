@@ -49,7 +49,8 @@ pub struct LookArgs {
 enum What {
     /// Take the look at a row: it is yours until you say what you saw.
     Take(LookedRow),
-    /// It works, by what you saw of each part of the row. Refused while a request of the row is open.
+    /// It works, by what you saw of each part of the row; one that you say nothing of goes to the row's team lead. Refused
+    /// while a request of the row is open.
     Works(Working),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),
@@ -178,7 +179,8 @@ impl Command for LookArgs {
                 ))?;
                 if !parts.is_empty() {
                     out.print(format_args!(
-                        "Say what you saw of each part, with `--seen \"<numbers, as 1,3-5>=<what it showed>\"`:\n{parts}"
+                        "Say what you saw of each part, with `--seen \"<numbers, as 1,3-5>=<what it showed>\"`; one without a word goes \
+                         to the row's team lead:\n{parts}"
                     ))?;
                 }
                 return Ok(ExitCode::SUCCESS);
