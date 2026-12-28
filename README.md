@@ -59,7 +59,7 @@ gh attestation verify co-aarch64-apple-darwin --repo xgreenx/co
 xattr -d com.apple.quarantine co-aarch64-apple-darwin
 ```
 
-`--version` and `--help` work at once. Every other command needs a company's settings beside the program: [set one up](#set-up-a-company). To [try `co`](#try-it) with the sample company, build it.
+`--version`, `--help` and `init` work at once. `co init` [makes a company](#set-up-a-company); every other command needs a company's settings beside the program. To [try `co`](#try-it) with the sample company, build it.
 
 ## Build
 
