@@ -436,27 +436,31 @@ fn a_repository_whose_runs_stay_here_is_pushed_unchecked() {
     pushes.over(1);
 }
 
+/// The words after `co run` that add `command`.
+fn added(command: &str) -> Vec<&str> {
+    ["add", "--"]
+        .into_iter()
+        .chain(command.split_whitespace())
+        .collect()
+}
+
 /// Breaks: queue a whole run that a push makes; or refuse a test that its writer names, or a run that no push makes.
 #[test]
 fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
     let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
-    let add = |command: &str| {
-        let words = command.split_whitespace();
-        ["add", "--"].into_iter().chain(words).collect::<Vec<_>>()
-    };
     for (command, whole) in [
         ("cargo clippy -p engine", "Clippy"),
         ("cargo test --workspace --no-fail-fast", "the tests"),
         ("cargo test --workspace --test lamps", "the tests"),
         ("cargo test -p engine", "the tests"),
     ] {
-        let said = pushes.case.refused("ada", &add(command));
+        let said = pushes.case.refused("ada", &added(command));
         let runs = format!("`git push` runs {whole} by itself");
         assert!(said.contains(&runs), "{command}: {said}");
     }
     assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
     for (id, command) in [(1, "cargo test --test lamps a_name"), (2, "cargo check")] {
-        pushes.case.passes("ada", &add(command));
+        pushes.case.passes("ada", &added(command));
         pushes.over(id);
     }
 }
