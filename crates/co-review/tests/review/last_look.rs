@@ -28,7 +28,6 @@ use co_fixtures::{
 };
 use co_review::{
     at_rest::Moves,
-    company::Company,
     finish::{
         Done,
         How,
@@ -880,6 +879,26 @@ fn a_row_that_ends_by_hand_has_its_look() -> Outcome {
     Ok(())
 }
 
+/// The end and the look that it opens stand in one write. Breaks, each in turn: ask the row alone whether it ended;
+/// or take the look about the linked requests alone.
+#[test]
+fn the_daemon_takes_the_look_that_the_end_of_a_row_opens() -> Outcome {
+    let mut failed = desk("free (developer)")?;
+    failed.looks(Found::Fails("the gate is shut".into()))?;
+    failed.co("dev-9").take(failed.id(), alone("A"))?;
+    failed.applied_for("local_dev-9")?;
+    failed.ends_gate("dev-9", &[ONE.parse()?])?;
+    assert_eq!(failed.looked_at()?, named(&[ONE]));
+
+    let mut more = desk("free (developer)")?;
+    more.co("dev-9").look_later(more.id(), "A", "the bell")?;
+    more.merges_gate(NEXT)?;
+    more.applied_for("local_dev-9")?;
+    more.ends_gate("dev-9", &[NEXT.parse()?])?;
+    assert_eq!(more.looked_at()?, named(&[ONE, NEXT]));
+    Ok(())
+}
+
 /// Breaks: open a look at a row that was given up.
 #[test]
 fn a_row_that_is_given_up_has_no_look() -> Outcome {
@@ -991,7 +1010,7 @@ fn a_look_goes_on_about_the_parts_that_nobody_saw() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let plan = desk.store().plan(&desk.task)?;
     let row = plan.of_id("A").next().ok_or("the row")?;
-    assert_eq!(Company::parts_to_see(&task, row)?, "3. It rings.\n");
+    assert_eq!(task.parts_left(row).to_string(), "3. It rings.\n");
     assert!(plan.open_row("A").is_none());
 
     let settled = desk.looks(seen(&[])?)?;
@@ -1068,6 +1087,54 @@ fn a_done_row_is_looked_at_once_more_on_a_word() -> Outcome {
     assert_eq!(desk.looked_at()?, None);
     again()?;
     assert_eq!(desk.looked_at()?, named(&[ONE]));
+    Ok(())
+}
+
+/// Each line of `co look` that a member's command hands to the daemon, which applies it as it stands. Breaks: take one of
+/// them from the daemon alone; or, of a look that opens, take one at an open row, a second one, or one about a request that
+/// the row does not have.
+#[test]
+fn the_daemon_takes_what_a_member_says_of_a_look() -> Outcome {
+    let applied = |ended: bool, giver: &'static str| -> Outcome<Desk> {
+        let mut desk = desk("free (developer)")?;
+        if ended {
+            desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+        }
+        desk.applied_for(giver)?;
+        Ok(desk)
+    };
+    let opens = |desk: &Desk, by: &str, pr: &str| {
+        let taken = desk.write_as(by, at_gate(&[pr]));
+        taken.map_or_else(|why| why.to_string(), |()| String::new())
+    };
+    for ended in [false, true] {
+        let desk = applied(ended, "local_dev-9")?;
+        desk.co("dev-9").look_later(desk.id(), "A", "the bell")?;
+        let early = opens(&desk, "dev-9", ONE);
+        assert!(early.contains("is open"), "{early}");
+
+        let desk = applied(ended, "local_rel-1")?;
+        desk.co("rel-1").take_look(desk.id(), "A")?;
+        let rest = Rest {
+            on: "the bell",
+            seen: SeenOnce::Event("it rings".to_owned()),
+            shown: &[],
+        };
+        desk.co("rel-1").look_waits(desk.id(), "A", rest)?;
+        desk.looks(works())?;
+        desk.co("rel-1").look_again(desk.id(), "A")?;
+        assert_eq!(desk.looked_at()?, named(&[ONE]));
+        let second = opens(&desk, "rel-1", ONE);
+        assert!(second.contains("has an open look already"), "{second}");
+        let settled = desk.looks(Found::Fails("the gate is shut".into()))?;
+        assert!(matches!(settled, Settled::Freed { .. }), "{settled:?}");
+    }
+
+    let desk = applied(true, "local_rel-1")?;
+    desk.looks(works())?;
+    let other = opens(&desk, "rel-1", NEXT);
+    assert!(other.contains("is about its merged requests"), "{other}");
+    assert_eq!(opens(&desk, "rel-1", ONE), "");
     Ok(())
 }
 

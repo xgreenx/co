@@ -49,6 +49,7 @@ mod refusal;
 pub mod replace;
 mod role;
 mod row_id;
+mod sandbox_tests;
 mod scope;
 mod scoped;
 mod seen;
@@ -156,6 +157,7 @@ pub use event::{
     Pinned,
     PlanSplit,
     PointAnswered,
+    PrDecided,
     PrHeld,
     PrHelped,
     PrHolds,
@@ -211,7 +213,10 @@ pub use file_stamp::{
     FileStamp,
     LastChange,
 };
-pub use git_dir::GitDir;
+pub use git_dir::{
+    GitDir,
+    RefFiles,
+};
 pub use globs::Globs;
 pub use heard::{
     Seen,
@@ -286,6 +291,7 @@ pub use process::{
     Sessions,
     SessionsError,
     StartsAlone,
+    SteadyGit,
     System,
     UNSTARTED,
     Wakes,
@@ -329,6 +335,7 @@ pub use row_id::{
     RowIdError,
     WordId,
 };
+pub use sandbox_tests::SANDBOX_TESTS;
 pub use scope::{
     InScope,
     ScopeName,

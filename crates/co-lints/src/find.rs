@@ -318,6 +318,35 @@ impl Linted {
         (!lines.is_empty()).then(|| lines + Linted::WRONG)
     }
 
+    /// Whether each lint that was due has looked, so that none of them finds more by a later build or look.
+    pub fn is_whole(&self) -> bool {
+        self.looked().count() == self.looks.len()
+    }
+
+    /// The finds that keep nothing by `rules`: the question of each lint, then its places, a line each; none where there are
+    /// none.
+    pub fn asked(&self, rules: &LintRules) -> Option<String> {
+        let mut asked: BTreeMap<&str, String> = BTreeMap::new();
+        for found in &self.finds {
+            let lint = found.lint.as_str();
+            if let LintMode::Told | LintMode::Ask = rules.mode(lint)
+                && let Some(question) = rules.question(lint)
+            {
+                let lines = asked
+                    .entry(lint)
+                    .or_insert_with(|| format!("- {lint}: {question}\n"));
+                lines.push_str(&format!("  - {found}\n"));
+            }
+        }
+        (!asked.is_empty()).then(|| asked.into_values().collect())
+    }
+
+    /// Whether a find of it waits by `rules` for its author's answer.
+    pub fn asks(&self, rules: &LintRules) -> bool {
+        let mut finds = self.finds.iter();
+        finds.any(|found| rules.mode(found.lint.as_str()) == LintMode::Ask)
+    }
+
     /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.
     pub fn over_change(
         &mut self,

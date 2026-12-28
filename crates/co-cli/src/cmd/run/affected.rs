@@ -3,10 +3,13 @@
 use co_callers::{
     Picked,
     Shelf,
+    Since,
     Test,
 };
 use co_core::{
     Refusal,
+    Repo,
+    Sha,
     ShortSha as _,
     System,
 };
@@ -28,6 +31,10 @@ pub(crate) struct Asks<'a> {
     pub(crate) all: Option<&'a str>,
     /// Whether the folder is a trial of the commit that it stands on, which some test has to notice.
     pub(crate) trial: bool,
+    /// Whether it is over a commit of a clone that somebody else may have written.
+    pub(crate) of_commit: bool,
+    /// What tells the tests of a trial, where it was read for others too.
+    pub(crate) since: Option<&'a Since>,
 }
 
 /// What it runs of them, each kind with what its caller is told.
@@ -66,6 +73,13 @@ impl Choice {
         if let Some(why) = asks.all {
             return Ok(Choice::All(format!("all tests run: {why}\n")));
         }
+        // Without what the clone lacks a list would leave out tests, and git would fetch it by the clone's settings.
+        if asks.of_commit {
+            return Ok(Choice::All(
+                "all tests run: which of them a commit that you read can affect is not looked up\n"
+                    .to_owned(),
+            ));
+        }
         if asks.trial && files.is_committed()? {
             return Err(Refusal::new(
                 "nothing runs: the folder is as its commit has it. Commit the change first, then take the line out",
@@ -91,33 +105,62 @@ impl Choice {
         })
     }
 
+    /// The repository and the commit of `files`.
+    fn place(files: &Files) -> Result<(&Repo, &Sha), Refusal> {
+        files
+            .repo
+            .as_ref()
+            .zip(files.commit.as_ref())
+            .ok_or_else(|| {
+                Refusal::new(
+                    "its folder is in no clone of a repository of GitHub with a commit",
+                )
+            })
+    }
+
+    /// The lists of the repository of `files`, and the commit of main where theirs left it.
+    fn lists(files: &Files, company: &Company<'_>) -> Result<(Shelf, Sha), Refusal> {
+        let (repo, commit) = Choice::place(files)?;
+        let here = Here {
+            clone: files.clone.clone(),
+            repo: repo.clone(),
+        };
+        Ok((Shelf::of(&company.state_dir()?, repo), here.base(commit)?))
+    }
+
+    fn no_list(base: &Sha) -> Refusal {
+        Refusal::new(format!(
+            "no commit of main at or before {} has a list of its tests",
+            base.short_sha()
+        ))
+    }
+
+    /// What tells the tests of each trial of the commit of `files`.
+    pub(crate) fn since(files: &Files, company: &Company<'_>) -> Result<Since, Refusal> {
+        let (_, commit) = Choice::place(files)?;
+        let (shelf, base) = Choice::lists(files, company)?;
+        let since = shelf.since(&files.clone, (&base, commit), &System::default())?;
+        since.ok_or_else(|| Choice::no_list(&base))
+    }
+
     fn made(
         asks: &Asks<'_>,
         named: &NamedTests,
         files: &Files,
         company: &Company<'_>,
     ) -> Result<Choice, Refusal> {
-        let (Some(repo), Some(commit)) = (&files.repo, &files.commit) else {
-            return Err(Refusal::new(
-                "its folder is in no clone of a repository of GitHub with a commit",
-            ));
-        };
-        let here = Here {
-            clone: files.clone.clone(),
-            repo: repo.clone(),
-        };
-        let shelf = Shelf::of(&company.state_dir()?, repo);
-        let base = here.base(commit)?;
-        let (clone, system) = (&here.clone, System::default());
-        let affected = match asks.trial {
-            true => shelf.picked_since(clone, (&base, commit), &files.tree, &system),
-            false => shelf.picked(clone, &base, &files.tree, &system),
-        }?;
-        let Some(affected) = affected else {
-            return Err(Refusal::new(format!(
-                "no commit of main at or before {} has a list of its tests",
-                base.short_sha()
-            )));
+        let (_, commit) = Choice::place(files)?;
+        let system = System::default();
+        let affected = match (asks.since, asks.trial) {
+            (Some(since), _) => since.picked(&files.tree, &system)?,
+            (None, true) => {
+                Choice::since(files, company)?.picked(&files.tree, &system)?
+            }
+            (None, false) => {
+                let (shelf, base) = Choice::lists(files, company)?;
+                let picked = shelf.picked(&files.clone, &base, &files.tree, &system)?;
+                picked.ok_or_else(|| Choice::no_list(&base))?
+            }
         };
         let all = affected.known.len();
         let programs = affected.known.iter().map(|test| test.program.as_str());

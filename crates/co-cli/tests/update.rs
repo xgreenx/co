@@ -130,6 +130,7 @@ use co_cli::{
                 Tries,
             },
             turn::Turn,
+            unpinned::Takes,
             version::{
                 VersionArgs,
                 Way,
@@ -321,7 +322,7 @@ esac
 
 /// The system's curl, asked for the address in RELEASES in GitHub's place, where no certificate stands.
 const CURL: &str = r#"#!/bin/sh
-sed -e "s|https://github.com/|http://$RELEASES/|" -e 's|"=https"|"=http"|' | /usr/bin/curl "$@"
+sed -E -e "s#https://(api\.)?github.com/#http://$RELEASES/#" -e 's|"=https"|"=http"|' | /usr/bin/curl "$@"
 "#;
 
 /// A stand-in for git: the system's, and once it has named the commit's settings, the pull to the commit PULLED.
@@ -462,6 +463,8 @@ struct Checkout {
     env: Env,
     /// Where the compiler lies that an update starts; none has it start the one on PATH.
     toolchains: Option<OwnToolchains>,
+    /// Which program an update installs once the checkout pins none.
+    takes: Takes,
     /// What the page's server says; none has it serve what it is asked for.
     says: Mutex<Option<Served>>,
     /// Whether the update ends where it asks the page's server.
@@ -538,6 +541,7 @@ impl Checkout {
             launches,
             env,
             toolchains: None,
+            takes: Takes::default(),
             says: Mutex::new(None),
             ends: AtomicBool::new(false),
             reads: Mutex::new(BTreeMap::new()),
@@ -608,11 +612,16 @@ impl Checkout {
 
     /// Commits `text` as the settings, build/rust unchanged: the name of the binary built with them.
     fn settle(&self, text: &str) -> Tree {
+        self.set(text);
+        self.tree()
+    }
+
+    /// Commits `text` as the settings.
+    fn set(&self, text: &str) {
         fs::write(self.root.join("build").join("company.toml"), text)
             .expect("the settings");
         self.git(&["commit", "-qam", text]);
         self.merged();
-        self.tree()
     }
 
     /// Commits `text` as the limits, which the services read at their start and no build does.
@@ -702,6 +711,14 @@ impl Checkout {
         min_free: u64,
         records: impl IntoIterator<Item = (&'a str, (Commit, String))>,
     ) -> Ran {
+        let mut github = self.github(rev, vec![checked(rev)]);
+        let records = records.into_iter();
+        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
+        self.update_at(server, min_free, &github)
+    }
+
+    /// An update with GitHub's releases at `server`, where `github` reads the signed records.
+    fn update_at(&self, server: &Releases, min_free: u64, github: &FakeGitHub) -> Ran {
         let mut env = self.env.clone();
         env.0
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
@@ -712,10 +729,7 @@ impl Checkout {
             took: None,
             serving: None,
         };
-        let mut github = self.github(rev, vec![checked(rev)]);
-        let records = records.into_iter();
-        github.built_of = records.map(|(program, of)| (program.into(), of)).collect();
-        self.update_by(&env, &heard, min_free, &github)
+        self.update_by(&env, &heard, min_free, github)
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -899,6 +913,7 @@ impl Checkout {
             tell: heard,
             page: self,
             min_free,
+            takes: self.takes.clone(),
         };
         let launched = self.launches().len();
         let result = update.run(&mut out, &mut err);
@@ -1277,6 +1292,279 @@ fn the_first_update_puts_its_link_over_a_program_copied_by_hand() {
     assert_eq!(checkout.update(&[]).result, Ok(()));
     assert_eq!(checkout.serves(), format!("built {own}"));
     assert!(checkout.bin.join("co-current").is_symlink());
+}
+
+/// A release's page, as GitHub's REST interface gives it.
+#[derive(Serialize)]
+struct ReleasePage {
+    tag_name: String,
+    target_commitish: String,
+    assets: Vec<PageFile>,
+}
+
+/// A file of a release there.
+#[derive(Serialize)]
+struct PageFile {
+    name: String,
+    digest: Option<String>,
+}
+
+impl ReleasePage {
+    /// The answer that names `version`, with the SHA-256 of `program` for each of `platforms`.
+    fn answer(version: &str, program: &str, platforms: &[&str]) -> String {
+        let digest = format!("sha256:{}", hex::encode(Sha256::digest(program)));
+        let file = |name: String, digest: Option<&String>| PageFile {
+            name,
+            digest: digest.cloned(),
+        };
+        let programs = platforms.iter().flat_map(|platform| {
+            [
+                file(format!("co-{platform}"), Some(&digest)),
+                file(format!("co-{platform}.sha256"), None),
+            ]
+        });
+        let page = ReleasePage {
+            tag_name: version.to_owned(),
+            target_commitish: "a".repeat(40),
+            assets: programs.collect(),
+        };
+        Releases::holds(&serde_json::to_string(&page).expect("a page"))
+    }
+
+    /// The same for each platform a test runs on.
+    fn of(version: &str, program: &str) -> String {
+        let platforms = [
+            "aarch64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ];
+        ReleasePage::answer(version, program, &platforms)
+    }
+}
+
+impl Checkout {
+    /// A company as `co init` makes it: its files name no co, and `program` stands as a plain file at `bin/co-current`.
+    fn of_its_own(program: &str) -> Checkout {
+        let checkout = Checkout::open();
+        checkout.git(&["rm", "-rq", "build/rust"]);
+        checkout.git(&["commit", "-qm", "a company of its own"]);
+        checkout.merged();
+        checkout
+            .bin
+            .join("co-current")
+            .script(program)
+            .expect("the program");
+        checkout
+    }
+
+    /// An update that takes `takes`, with GitHub at `server`, where `github` reads the signed records.
+    fn takes(&mut self, takes: Takes, server: &Releases, github: &FakeGitHub) -> Ran {
+        self.takes = takes;
+        self.update_at(server, NO_DISK, github)
+    }
+
+    /// The name of the binary that is `program`, whatever release it came from, with HEAD's settings.
+    fn holds(&self, program: &str) -> Tree {
+        self.named(&hex::encode(Sha256::digest(program)))
+    }
+}
+
+/// The newest numbered version, for a program of version 0.1.0.
+fn newest() -> Takes {
+    Takes::Newest {
+        than: Some("0.1.0".parse().expect("a version")),
+    }
+}
+
+/// The signed records of [`RELEASED`] and [`WRONG`], built of the commit that a [`ReleasePage`] names.
+fn recorded() -> FakeGitHub {
+    let of = || (own(&"a".repeat(40)), RELEASES.to_owned());
+    let mut github = FakeGitHub::new();
+    github.built_of = [RELEASED, WRONG]
+        .map(|program| (program.into(), of()))
+        .into();
+    github
+}
+
+/// Breaks: ask for the newest where a version is named, or for a pin; write over the program that `co init` laid; name
+/// no way back; or say that it takes the version that serves.
+#[test]
+fn a_company_without_a_pin_takes_the_newest_version_and_goes_back() {
+    let mut checkout = Checkout::of_its_own(WRONG);
+    let github = recorded();
+    let server = Releases::open(vec![
+        ReleasePage::of("0.2.0", RELEASED),
+        Releases::holds(RELEASED),
+    ]);
+    let ran = checkout.takes(newest(), &server, &github);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built by GitHub");
+    let (new, old) = (checkout.holds(RELEASED), checkout.holds(WRONG));
+    assert_eq!(checkout.current(), format!("co-{new}"));
+    let asked = server.asked();
+    let page = format!("GET /repos/{PROGRAM_REPOSITORY}/releases/latest ");
+    assert!(asked[0].starts_with(&page), "{asked:?}");
+    let file = format!("GET /{PROGRAM_REPOSITORY}/releases/download/0.2.0/co-");
+    assert!(asked[1].starts_with(&file), "{asked:?}");
+    assert_eq!(checkout.git(&["status", "--porcelain"]), "");
+
+    let old = checkout.bin.join(format!("co-{old}"));
+    let back = format!("`{} update --to <version>`", old.display());
+    assert!(ran.out.contains(&back), "{}", ran.out);
+    let beside = fs::read_to_string(old.with_extension("toml")).expect("its settings");
+    assert_eq!(beside, "one");
+    let said = Command::new(&old).arg("version").output().expect("it runs");
+    assert_eq!(said.stdout, b"built of another version\n");
+
+    let server = Releases::open(vec![
+        ReleasePage::of("0.1.0", WRONG),
+        Releases::holds(WRONG),
+    ]);
+    let earlier = Takes::Version("0.1.0".parse().expect("a version"));
+    let ran = checkout.takes(earlier.clone(), &server, &github);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built of another version");
+    let page = format!("GET /repos/{PROGRAM_REPOSITORY}/releases/tags/0.1.0 ");
+    assert!(server.asked()[0].starts_with(&page), "{:?}", server.asked());
+
+    let server = Releases::open(vec![ReleasePage::of("0.1.0", WRONG)]);
+    let ran = checkout.takes(earlier, &server, &github);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert!(ran.out.contains("0.1.0 serves already"), "{}", ran.out);
+    assert_eq!(server.asked().len(), 1);
+}
+
+/// Breaks: ask GitHub, which gives no answer here; or name the binary by more than its program and its settings.
+#[test]
+fn new_settings_keep_the_version_of_a_company_without_a_pin() {
+    let mut checkout = Checkout::of_its_own(WRONG);
+    let silent = Releases::open(Vec::new());
+    for settings in ["one", "two"] {
+        checkout.set(&format!("{settings} "));
+        let ran = checkout.takes(Takes::Served, &silent, &recorded());
+        assert_eq!(ran.result, Ok(()), "{}", ran.err);
+        let its = format!("co-{}", checkout.holds(WRONG));
+        assert_eq!(checkout.current(), its);
+        let beside = checkout.beside();
+        assert_eq!(
+            beside.get(&format!("{its}.toml")),
+            Some(&format!("{settings} "))
+        );
+        assert_eq!(checkout.serves(), "built of another version");
+    }
+}
+
+/// Break: name a kept program by the pin that it came by.
+#[test]
+fn a_company_that_drops_its_pin_keeps_its_program() {
+    let mut checkout = Checkout::of_its_own(WRONG);
+    let rev = checkout.release(&release_of(RELEASED));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    let ran = checkout.fetch(&rev, &server, NO_DISK);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    checkout.git(&["rm", "-rq", "build/co"]);
+    checkout.git(&["commit", "-qm", "no pin"]);
+    checkout.merged();
+    let ran = checkout.takes(Takes::Served, &server, &recorded());
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built by GitHub");
+    assert_eq!(
+        checkout.current(),
+        format!("co-{}", checkout.holds(RELEASED))
+    );
+}
+
+/// Breaks: take a state of main for a version; go back to an older one; or fetch the program that serves.
+#[test]
+fn no_newer_version_leaves_the_one_that_serves() {
+    for (named, program) in [
+        ("main-aaaaaaaa", RELEASED),
+        ("0.0.9", RELEASED),
+        ("0.1.0", RELEASED),
+        ("0.1.0", WRONG),
+    ] {
+        let mut checkout = Checkout::of_its_own(WRONG);
+        let server = Releases::open(vec![ReleasePage::of(named, program)]);
+        let ran = checkout.takes(newest(), &server, &recorded());
+        assert_eq!(ran.result, Ok(()), "{named}: {}", ran.err);
+        assert!(ran.out.contains(named), "{}", ran.out);
+        assert_eq!(checkout.serves(), "built of another version", "{named}");
+        assert_eq!(server.asked().len(), 1, "{named}");
+    }
+}
+
+/// Breaks: take what comes under a version for its program; run it where GitHub's record names another commit; build it in
+/// place of a program that the version lacks; or touch the program that serves.
+#[test]
+fn a_version_that_is_not_proven_leaves_the_program_that_serves() {
+    let page = || ReleasePage::of("0.2.0", RELEASED);
+    let other = || Releases::holds("another program");
+    let elsewhere = || {
+        let mut github = recorded();
+        let built = (own(&"b".repeat(40)), RELEASES.to_owned());
+        github.built_of.insert(RELEASED.into(), built);
+        github
+    };
+    let nowhere = ReleasePage::answer("0.2.0", RELEASED, &["riscv64-unknown-elf"]);
+    let refused =
+        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    for (answers, github, step, why) in [
+        (
+            vec![page(), other(), other()],
+            recorded(),
+            Step::Other,
+            "SHA-256",
+        ),
+        (
+            vec![page(), Releases::holds(RELEASED)],
+            elsewhere(),
+            Step::Record,
+            "a record of",
+        ),
+        (vec![nowhere], recorded(), Step::Other, "has no program for"),
+        (vec![refused.to_owned()], recorded(), Step::Other, "403"),
+    ] {
+        let mut checkout = Checkout::of_its_own(WRONG);
+        let ran = checkout.takes(newest(), &Releases::open(answers), &github);
+        assert_eq!(ran.stopped(), Some(step), "{why}: {}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+        assert!(!checkout.bin.join("co-current").is_symlink(), "{why}");
+        assert_eq!(checkout.serves(), "built of another version", "{why}");
+        assert_eq!(checkout.builds(), 0, "{why}");
+    }
+}
+
+/// Break: stop where nobody is signed in to `gh`, or say nothing of it.
+#[test]
+fn a_company_whose_owner_has_no_account_updates_by_the_hash_alone() {
+    let mut checkout = Checkout::of_its_own(WRONG);
+    let server = Releases::open(vec![
+        ReleasePage::of("0.2.0", RELEASED),
+        Releases::holds(RELEASED),
+    ]);
+    let mut github = FakeGitHub::new();
+    github.signed_out = true;
+    let ran = checkout.takes(newest(), &server, &github);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built by GitHub");
+    assert!(ran.out.contains("nobody is signed in"), "{}", ran.out);
+}
+
+/// Break: install a version that is typed over the one that the company's files name.
+#[test]
+fn a_company_whose_files_name_its_co_takes_no_other_version() {
+    let mut checkout = Checkout::open();
+    let silent = Releases::open(Vec::new());
+    let typed = Takes::Version("0.1.0".parse().expect("a version"));
+    let refuses = |checkout: &mut Checkout, file: &str| {
+        let ran = checkout.takes(typed.clone(), &silent, &recorded());
+        assert_eq!(ran.stopped(), Some(Step::Other), "{}", ran.err);
+        let says = format!("{file} says which co this company runs");
+        assert!(ran.err.contains(&says), "{}", ran.err);
+    };
+    refuses(&mut checkout, "build/rust");
+    checkout.pin(&checkout.root.head());
+    refuses(&mut checkout, "build/co/Cargo.toml");
 }
 
 /// Break: build into a target folder that is not emptied, and the first pin's program is served.
@@ -2114,6 +2402,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 tell: &heard,
                 page: checkout,
                 min_free: 0,
+                takes: Takes::default(),
             };
             let mut err = Vec::new();
             let result = update.run(&mut Handed(says), &mut err);
@@ -2236,7 +2525,7 @@ fn copies_the_binary_cargo_names_under_a_target_triple() {
 #[test]
 fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
-    checkout.git(&["rm", "-rq", "build/rust"]);
+    checkout.git(&["rm", "-q", "--cached", "build/company.toml"]);
     checkout.git(&["commit", "-qm", "gone"]);
     let head = checkout.root.head();
 
@@ -2266,7 +2555,11 @@ impl Checkout {
             company: Company::new(env, Build::at(self.root.join("build")), SystemClock),
             out: &mut out,
         };
-        assert_eq!(ctx.run(UpdateArgs { only: Some(only) })?, ExitCode::SUCCESS);
+        let asked = UpdateArgs {
+            only: Some(only),
+            ..UpdateArgs::default()
+        };
+        assert_eq!(ctx.run(asked)?, ExitCode::SUCCESS);
         Ok(String::from_utf8(out).expect("text"))
     }
 }
@@ -2321,9 +2614,19 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
 }
 
 #[test]
-fn takes_no_arguments() {
+fn takes_a_version_or_keeps_the_one_that_serves() {
     assert!(Cli::try_parse_from(["co", "update"]).is_ok());
     assert!(Cli::try_parse_from(["co", "update", "now"]).is_err());
+    for (args, reads) in [
+        (&["--to", "0.2.0"][..], true),
+        (&["--keep"], true),
+        (&["--to", "0.2.0", "--keep"], false),
+        (&["--to", "the newest"], false),
+        (&["--keep", "duties"], false),
+    ] {
+        let parsed = Cli::try_parse_from([&["co", "update"], args].concat());
+        assert_eq!(parsed.is_ok(), reads, "{args:?}");
+    }
 }
 
 #[test]
@@ -4444,9 +4747,11 @@ impl Drafted for Offer<'_> {
         }
         let change = Change {
             own: None,
+            branch: Some(self.branch),
             files: &[],
             text: &self.text(),
         };
+        assert!(change.brings_version(), "{}: nothing joins it", self.branch);
         match change.alone() {
             true => Ok((self.branch.to_owned(), self.body.to_owned())),
             false => Err(Refusal::new(
@@ -4768,6 +5073,8 @@ struct Versions {
 struct ByMachine {
     /// Whether each passed its checks, the oldest commit first.
     passed: Vec<bool>,
+    /// The places of those whose checks go on.
+    checking: Vec<usize>,
     /// Whether main moves on to the branch `later` while a build waits for its turn.
     lands: bool,
     /// Why the next builds give no program, the last one first.
@@ -5135,6 +5442,7 @@ impl Versions {
                 tell: &heard,
                 page: &self.checkout,
                 min_free: 0,
+                takes: Takes::default(),
             },
             requests: self,
             trial: self,
@@ -5273,21 +5581,26 @@ impl ByMachine {
     /// Has `github` tell of it, whose main holds the commits `merged`, the newest first.
     fn at(&self, merged: &str, github: &mut FakeGitHub) {
         let commits: Vec<_> = merged.lines().rev().skip(1).collect();
-        let runs = commits
-            .iter()
-            .zip(&self.passed)
-            .filter(|(_, passed)| **passed)
-            .map(|(rev, _)| WorkflowRun {
-                id: 7,
-                workflow: "ci.yml".to_owned(),
-                head: sha(rev),
-                head_repo: PROGRAM_REPOSITORY.to_owned(),
-                url: String::new(),
-                started: Timestamp::UNIX_EPOCH.into(),
-                changed: Timestamp::UNIX_EPOCH.into(),
-                conclusion: Some(Conclusion::Success),
-                attempt: 1,
-            });
+        let runs =
+            commits
+                .iter()
+                .zip(&self.passed)
+                .enumerate()
+                .map(|(place, (rev, passed))| WorkflowRun {
+                    id: 7,
+                    workflow: "ci.yml".to_owned(),
+                    head: sha(rev),
+                    head_repo: PROGRAM_REPOSITORY.to_owned(),
+                    url: String::new(),
+                    started: Timestamp::UNIX_EPOCH.into(),
+                    changed: Timestamp::UNIX_EPOCH.into(),
+                    conclusion: match passed {
+                        true => Some(Conclusion::Success),
+                        false if self.checking.contains(&place) => None,
+                        false => Some(Conclusion::Cancelled),
+                    },
+                    attempt: 1,
+                });
         let repo: &str = &PROGRAM_REPOSITORY;
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
@@ -5419,6 +5732,43 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
         assert_eq!(versions.here.taken(), [versions.commits[built].clone()]);
         assert!(matches!(end, End::Opened(_)), "{end:?}");
     }
+}
+
+/// Two commits land one after the other, and the checks of the older one end first. Breaks: build the older one then; wait
+/// for checks that did not pass; wait too for a commit that lands later; or go by what an
+/// earlier build waited for.
+#[test]
+fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    // What a build of an earlier version waited for.
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("a folder");
+    let earlier = "a".repeat(40);
+    let reached = format!("{{\"named\":\"{earlier}\",\"tip\":\"{earlier}\"}}");
+    fs::write(folder.join("build-reached"), reached).expect("a file");
+    assert_eq!(versions.once(), End::Newest);
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    program.commit_all("five");
+    versions.here.passed = vec![true, false, false, false];
+    versions.here.checking = vec![3];
+    versions.once();
+    versions.puts_off("the disk is full");
+    assert_eq!(
+        versions.here.taken(),
+        [versions.commits[1].clone()],
+        "the newer one did not pass, and the third came later"
+    );
+    versions.once();
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    versions.here.passed = vec![true, false, true, false];
+    versions.here.checking.clear();
+    versions.end();
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
 }
 
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one

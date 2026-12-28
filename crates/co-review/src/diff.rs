@@ -124,7 +124,10 @@ impl Whole {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
                 Refusal::new(format!(
                     "{why}: {}",
-                    clone.fetch([change.base.as_str(), change.head.as_str()])
+                    clone.fetch(
+                        &change.repo,
+                        [change.base.as_str(), change.head.as_str()]
+                    )
                 ))
             }
             other => Refusal::of(other),

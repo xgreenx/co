@@ -180,7 +180,7 @@ Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-
 
 A change goes the same way in the company and in each project. The developer takes the first task's row with `co take T-0001 First`. Then `co change open T-0001 --body-file <what it changes and why>` on the change's branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
 
-**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`.
+**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`. On GitHub the checks of the pull request test it. Where none runs and GitHub requires none, `co pr merge` asks for such a run on the files of its last commit too, and `co pr state` names what is missing.
 
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.
 
@@ -253,11 +253,30 @@ ln -s ../build/company.toml /path/to/company/bin/co-current.toml
 ```
 A company whose program stands at `bin/co` moves it first, with its neighbours: `mv bin/co bin/co-current`, `mv bin/co.toml bin/co-current.toml` and, where it stands, `mv bin/co.acts bin/co-current.acts`. `settings lay` never writes over a program. The first `co update` puts its own link at `bin/co-current`; `bin/co-current.toml` may go then.
 
+**A newer version:** `bin/co update` in the company's folder takes the newest numbered release, checks its SHA-256 and, where `gh` is signed in, GitHub's signed record, and turns `bin/co-current` to it. A version that you try goes by its number, an older one too: `bin/co update --to <version>`. One that does not read the company's settings and tables is not taken, and the one that serves goes on. After each move `co` prints the full path of the program before, and that one leads back also where the new one does not start. 0.11.0 and the versions before it can't update themselves: from one of them go on with the program before, `/path/to/company/bin/co-<name> update`. After a merge git's hook runs `co update --keep`, which takes the new settings and leaves the version. A release has a program for a Mac with an Apple chip alone: on any other machine build the version and put it at `bin/co-current`.
+
+A company that `co init` of 0.11.0 or an earlier one made does the first step by hand, since that program ends there with an error of git's. In `.gitignore`, write `/bin/co-*` and `/bin/.co-*` in place of `/bin/co-current*`. [Download](#download) the newest, move it over `bin/co-current`, and run `bin/co-current settings lay` and `bin/co-current settings lay --hooks`.
+
+**A version of the company's choice:** to have every change of the version reviewed like code, name it in `build/co/Cargo.toml`. `co update` then installs that one alone, once GitHub, by the login of `gh`, says that the checks of its commit passed. The commit and the SHA-256 stand on the release's page.
+```toml
+[package]
+name = "company"
+version = "0.1.0"
+
+[package.metadata.co]
+version = "0.11.0"
+commit = "<the release's commit, 40 characters>"
+sha256.aarch64-apple-darwin = "<its SHA-256>"
+
+[dependencies]
+co-cli = { git = "https://github.com/xgreenx/co", rev = "<the same commit>" }
+```
+
 `co settings check` lists all that is wrong in the settings, the hooks of `.claude/settings.json`, the briefs and the short texts, and asks each line of `build/expected.toml`: there you write what your own settings must answer, with a word on each kind of line in the sample's. It ends with 3 where something is wrong.
 
 `co settings` names the first setting that is wrong. With all of them right it prints the files whose change the daemon takes as it runs once `co update` asks, and those that need its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
+The sample's `.gitignore` keeps the programs, their link, the prompts' exports and the tasks out of git.
 
 ### Role prompts
 
@@ -412,6 +431,8 @@ bin/co staff hire <its session id> reviewer --name rev-1
 
 `[leaves]` in [`lanes.toml`](crates/co-fixtures/build/lanes.toml) names the folder with the address and the keys of another machine, and which runs may go there. The queue of `co run add` sends them.
 
+A `git push` of a member has its commit checked there first and ends with code 75. The push goes out once the checks pass, and a message tells its end or each place that failed. `push` in the repository's row says which commands check it, and `git push -o unchecked="<why>"` sends it without them. Where it runs Clippy, the manager alone starts that by hand. With `by_hand = "named"` in that row a member starts only tests by their names before the push.
+
 ### Page
 
 [The owner's page](#the-owners-page) says what `co page` serves and to whom.
@@ -465,7 +486,7 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
-The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox and fail inside another one.
+The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd. Those in a module `sandbox` start a sandbox, or a program that refuses to run inside one, and fail inside a sandbox.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 

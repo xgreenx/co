@@ -55,6 +55,7 @@ use co_core::{
 use co_github::{
     GitHub,
     GitHubError,
+    KeptCarry,
     Mirror,
     Mirrors,
     Part,
@@ -323,6 +324,10 @@ pub struct CallersIndex<G> {
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
     pub mains: MainNames,
+    /// What GitHub's events told: a main branch that none moved is not fetched again.
+    pub carry: Arc<KeptCarry>,
+    /// The last fetch of the main branch of each.
+    pub fetched: BTreeMap<Repo, Fetched>,
     /// When the main branch of each was last looked at.
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
@@ -466,6 +471,15 @@ pub struct Newest {
     pub main: String,
     /// When it came.
     pub came: Timestamp,
+}
+
+/// The last fetch of a main branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetched {
+    /// The branch.
+    pub main: String,
+    /// When it was asked for, by [`KeptCarry::now`].
+    pub asked: Duration,
 }
 
 /// The newest commits of the branches that a request is compared with.
@@ -767,11 +781,20 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
         let main = self.main_of(repo, now)?;
-        let due = self.watched(repo).due(&main, now).inspect_err(|_| {
-            // It may have another name by now: the next look asks.
-            self.mains.forget(repo);
-        });
-        let Some(newest) = due? else {
+        let newest = match self.stood(repo, &main) {
+            Some(newest) => newest,
+            None => {
+                // A push while it is fetched may come too late for it.
+                let asked = self.carry.now();
+                let newest = self.watched(repo).fetch(&main).inspect_err(|_| {
+                    // It may have another name by now: the next look asks.
+                    self.mains.forget(repo);
+                })?;
+                self.fetched.insert(repo.clone(), Fetched { main, asked });
+                newest
+            }
+        };
+        let Some(newest) = self.watched(repo).due(newest, now)? else {
             self.looked.insert(repo.clone(), now);
             self.waits.remove(repo);
             return Ok(());
@@ -795,6 +818,15 @@ impl<G: GitHub> CallersIndex<G> {
         saved
             .and(built)
             .and(turns.save().map_err(CallersIndexError::from))
+    }
+
+    /// The newest commit of the branch `main` of `repo` in its copy, where no push moved the branch since it was fetched; none
+    /// where it is to be fetched, as where the copy let it go.
+    fn stood(&self, repo: &Repo, main: &str) -> Option<Sha> {
+        let last = self.fetched.get(repo).filter(|last| last.main == main)?;
+        self.carry
+            .stands(repo, main, last.asked)
+            .then(|| self.watched(repo).copy().base(main).ok())?
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
@@ -912,13 +944,18 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(gone)
     }
 
-    /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
-    /// kept, and no build is due. None is either where no code changed since the last index: the first request with code that
-    /// is compared with it has it built.
-    fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
+    /// Fetches the branch `main` alone: its newest commit.
+    fn fetch(&self, main: &str) -> Result<Sha, CallersIndexError> {
         let copy = self.copy();
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
-        let newest = copy.base(main)?;
+        Ok(copy.base(main)?)
+    }
+
+    /// `newest`, that of the main branch, where it is to be read. Where nothing can be read there, that is kept, and no build
+    /// is due. None is either where no code changed since the last index: the first request with code that is compared with it
+    /// has it built.
+    fn due(&self, newest: Sha, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
+        let copy = self.copy();
         let shelf = self.shelf();
         shelf.keep_main(&MainBranch::At(newest.clone()))?;
         if !shelf.is_due(&newest, now)? {

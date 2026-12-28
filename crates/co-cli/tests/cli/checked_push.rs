@@ -1,0 +1,869 @@
+//! `git push` through `co git`: a run checks the commit first and sends it once the checks passed, and `co run add`
+//! starts no Clippy beside it.
+
+use std::{
+    env,
+    fs,
+    path::PathBuf,
+    process::{
+        Command,
+        Output,
+    },
+};
+
+use co_cli::cmd::run::start::QUEUED;
+use co_core::{
+    Clock as _,
+    Home,
+    Sha,
+    SystemClock,
+};
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+    renamed::Renamed,
+};
+use co_run::{
+    Cleared,
+    Entry,
+    Files,
+    Runs,
+    State,
+};
+use jiff::SignedDuration;
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
+
+use crate::run::{
+    Case,
+    TWO_TESTS,
+};
+
+/// The checks of a push in these tests: two side by side, then the tests.
+const CHECKS: &str = "away = \"away\"\n\
+     push = [[\"cargo clippy --locked\", \"cargo test layers\"], [\"cargo test --workspace\"]]";
+/// What leaves a member the tests that they name.
+const NAMED: &str = "by_hand = \"named\"";
+const LIGHTS: &str = "refs/heads/lights";
+
+/// A company whose pushes of ada/engine are checked by a script in place of the other machine, a clone of it on the branch
+/// `lights`, one commit past the main one, and a folder that its pushes go to.
+struct Pushes {
+    company: Renamed,
+    case: Case,
+}
+
+impl Pushes {
+    fn new() -> Pushes {
+        Pushes::with(CHECKS)
+    }
+
+    fn with(setting: &str) -> Pushes {
+        let (company, case) = Case::scripted(setting);
+        let pushes = Pushes { company, case };
+        pushes.checks("exit 0");
+        let there = pushes.there();
+        fs::create_dir(&there).expect("a folder");
+        there.run(&["init", "-q", "--bare", "-b", "main"]);
+        let clone = pushes.clone();
+        fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("a manifest");
+        clone.commit_paths(&["Cargo.toml"], "the manifest");
+        clone.run(&["config", "remote.origin.pushurl", &there.to_string_lossy()]);
+        let main = clone.head();
+        clone.holds_origins("main", &main);
+        there.run(&["fetch", "-q", &clone.to_string_lossy(), "main:main"]);
+        clone.run(&["checkout", "-q", "-b", "lights"]);
+        pushes.commits("lamp");
+        pushes
+    }
+
+    fn clone(&self) -> PathBuf {
+        self.case.path("clone")
+    }
+
+    fn there(&self) -> PathBuf {
+        self.case.path("there")
+    }
+
+    /// Commits a file `name` in the clone; its commit.
+    fn commits(&self, name: &str) -> String {
+        fs::write(self.clone().join(name), name).expect("a file");
+        self.clone().commit_paths(&[name], name);
+        self.clone().head()
+    }
+
+    /// The other machine writes each command down and ends it as `does` says, a line of the shell with its words in `$*`.
+    fn checks(&self, does: &str) {
+        let journal = self.case.path("checked");
+        let script = format!(
+            "#!/bin/sh\nshift 4\necho \"$*\" >> '{}'\n{does}\n",
+            journal.display()
+        );
+        self.company.at("away").script(&script).expect("a script");
+    }
+
+    /// The commands that the other machine got, in their order; those of one step stand sorted.
+    fn checked(&self) -> Vec<String> {
+        let all = fs::read_to_string(self.case.path("checked")).unwrap_or_default();
+        let mut all: Vec<String> = all.lines().map(str::to_owned).collect();
+        for step in all.chunks_mut(3) {
+            let side = step.len().min(2);
+            step[..side].sort();
+        }
+        all
+    }
+
+    fn git(&self, words: &[&str]) -> Output {
+        let mut co = self.case.co(&self.clone(), "ada");
+        co.args(["git", "--"])
+            .args(words)
+            .output()
+            .expect("co runs")
+    }
+
+    /// What a push says that waits for its checks.
+    #[track_caller]
+    fn waits(&self, words: &[&str]) -> String {
+        let ran = self.git(words);
+        let said = String::from_utf8(ran.stderr).expect("text");
+        assert_eq!(ran.status.code(), Some(QUEUED.into()), "{words:?}: {said}");
+        said
+    }
+
+    /// What a push says that git makes at once.
+    #[track_caller]
+    fn goes(&self, words: &[&str]) -> String {
+        let ran = self.git(words);
+        let said = String::from_utf8(ran.stderr).expect("text");
+        assert!(ran.status.success(), "{words:?}: {said}");
+        said
+    }
+
+    /// What a push says that is refused.
+    #[track_caller]
+    fn refused(&self, words: &[&str]) -> String {
+        let ran = self.git(words);
+        let said = String::from_utf8(ran.stderr).expect("text");
+        let code = ran.status.code();
+        assert!(
+            ![Some(0), Some(QUEUED.into())].contains(&code),
+            "{words:?}: {said}"
+        );
+        said
+    }
+
+    /// The commit that the ref `name` holds there; nothing where it has no such ref.
+    fn tip(&self, name: &str) -> String {
+        self.there()
+            .git(&["rev-parse", "--verify", "--quiet", name])
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    }
+
+    fn runs(&self) -> Runs {
+        Runs::home(&Home::at(self.case.home.path())).expect("the queue")
+    }
+
+    /// The run `id` once it is over.
+    fn over(&self, id: u64) -> Entry {
+        self.case.ended(id);
+        self.runs().one(id).expect("the run").entry
+    }
+
+    /// What the owner of run `id` reads once it is over.
+    fn tells(&self, id: u64) -> String {
+        self.over(id).tells.expect("words of its end")
+    }
+
+    /// What a reviewer of the clone's commit is told of its checks.
+    fn told(&self) -> Option<String> {
+        let repo = "ada/engine".parse().expect("a repository");
+        let head: Sha = self.clone().head().parse().expect("a commit");
+        let since = Files::at(&self.clone(), &head)
+            .and_then(|files| files.committed_at(SystemClock.now()))
+            .expect("its time");
+        self.runs()
+            .checks_told(&repo, &head, since)
+            .expect("the runs")
+    }
+
+    /// Has each command whose words hold `part` wait until something is written into the pipe that this gives.
+    fn halts(&self, part: &str) -> PathBuf {
+        let pipe = self.case.path("goes-on");
+        if !pipe.exists() {
+            mkfifo(&pipe, Mode::S_IRWXU).expect("a pipe");
+        }
+        let there = self.case.path("asked");
+        if !there.exists() {
+            mkfifo(&there, Mode::S_IRWXU).expect("a pipe");
+        }
+        self.checks(&format!(
+            "case \"$*\" in *'{part}'*) echo up > '{}'; read code < '{}'; exit $code;; esac",
+            there.display(),
+            pipe.display()
+        ));
+        pipe
+    }
+
+    /// Waits until a command that [`Pushes::halts`] stops is there.
+    fn halted(&self) {
+        fs::read(self.case.path("asked")).expect("it is there");
+    }
+}
+
+/// Breaks: send the branch before its checks are over; start the tests beside Clippy; send what the branch holds by then;
+/// leave `-u` out; say nothing of the end; or ask the push's run, which no session starts, who runs it.
+#[test]
+fn a_push_sends_the_commit_it_checked_once_each_check_passed() {
+    let pushes = Pushes::new();
+    let commit = pushes.clone().head();
+    let goes_on = pushes.halts("clippy");
+    let said = pushes.waits(&["push", "-u", "origin", "HEAD"]);
+    assert!(said.contains("not pushed yet: run 1 checks "), "{said}");
+    pushes.halted();
+    assert_eq!(pushes.tip(LIGHTS), "");
+    let newer = pushes.commits("bulb");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert!(tells.contains(" to lights of ada/engine**"), "{tells}");
+    let owners = [1, 2, 3, 4].map(|id| pushes.over(id).what.owner);
+    assert_eq!(owners, ["ada"; 4]);
+    assert_eq!(pushes.tip(LIGHTS), commit);
+    assert_ne!(commit, newer);
+    let checks = [
+        "cargo clippy --locked",
+        "cargo test layers",
+        "cargo test --workspace",
+    ];
+    assert_eq!(pushes.checked(), checks);
+    let follows = |key: &str| {
+        let key = format!("branch.lights.{key}");
+        pushes.clone().run(&["config", "--get", &key])
+    };
+    assert_eq!([follows("remote"), follows("merge")], ["origin", LIGHTS]);
+}
+
+/// Breaks: start a test though Clippy failed; push all the same; or name one place alone.
+#[test]
+fn a_red_check_starts_no_later_one_and_pushes_nothing() {
+    let pushes = Pushes::new();
+    pushes.checks(
+        "case \"$*\" in *clippy*) printf 'error: unused `lamp`\\n  --> src/lamp.rs:3:7\\n   |\\n\\nerror: unused \
+         `bulb`\\n  --> src/bulb.rs:9:1\\n'; exit 101;; esac",
+    );
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    for place in [
+        "src/lamp.rs:3:7 error: unused `lamp`",
+        "src/bulb.rs:9:1 error: unused `bulb`",
+        "`cargo clippy --locked`: run ",
+    ] {
+        assert!(tells.contains(place), "{place}: {tells}");
+    }
+    assert!(!tells.contains("layers"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+    assert_eq!(
+        pushes.checked(),
+        ["cargo clippy --locked", "cargo test layers"]
+    );
+}
+
+/// Breaks: check the older commit to its end; leave one of its checks in the queue; or check the same commit twice.
+#[test]
+fn a_newer_commit_takes_the_place_of_the_one_under_way() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    let said = pushes.waits(&["push", "origin", "lights"]);
+    assert!(
+        said.contains("run 1 checks ") && said.contains(" since "),
+        "{said}"
+    );
+    let newer = pushes.commits("bulb");
+    pushes.checks("exit 0");
+    let said = pushes.waits(&["push", "origin", "lights"]);
+    assert!(said.contains("not pushed yet: run 4 checks "), "{said}");
+    for old in [1, 2] {
+        let state = pushes.runs().one(old).expect("the run").state;
+        assert!(matches!(state, State::Out { .. }), "{old}: {state}");
+    }
+    let tells = pushes.tells(4);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), newer);
+    drop(goes_on);
+}
+
+/// Break: take out the push alone, and its checks go on.
+#[test]
+fn a_push_taken_out_takes_its_checks_along() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes
+        .case
+        .passes("ada", &["out", "1", "--because", "another way"]);
+    for run in [1, 2] {
+        let state = pushes.runs().one(run).expect("the run").state;
+        assert!(matches!(state, State::Out { .. }), "{run}: {state}");
+    }
+    assert_eq!(pushes.tip(LIGHTS), "");
+    drop(goes_on);
+}
+
+/// Breaks: take the older push out and name no branch that it alone would have sent; or name one that the newer one sends.
+#[test]
+fn a_branch_that_the_newer_push_does_not_send_is_named() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    pushes.clone().run(&["branch", "lamps"]);
+    pushes.waits(&["push", "origin", "lights", "lamps"]);
+    pushes.halted();
+    pushes.commits("bulb");
+    pushes.checks("exit 0");
+    let said = pushes.waits(&["push", "origin", "lights"]);
+    let unsent = "nothing sends lamps any more";
+    assert!(said.contains(unsent), "{said}");
+    let state = pushes.runs().one(1).expect("the run").state;
+    assert!(state.to_string().contains(unsent), "{state}");
+    pushes.over(4);
+    drop(goes_on);
+}
+
+/// Breaks: refuse the newer push since the one under way is over by then; or name what that one sent as left behind.
+#[test]
+fn a_push_that_ends_while_the_newer_one_is_made_holds_nothing_up() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    // The push under way is known once git asks the remote for its refs.
+    let git = format!(
+        "#!/bin/sh\ncase \"$*\" in *ls-remote*) '{}' run out 2 --because over >&2 ;; esac\nPATH='{}' exec git \"$@\"\n",
+        pushes.company.at("bin/co").display(),
+        env::var("PATH").expect("a PATH")
+    );
+    pushes.case.path("bin/git").script(&git).expect("a git");
+    pushes.goes(&["push", "-o", "unchecked=first", "origin", "lights"]);
+    pushes.commits("bulb");
+    clone.run(&["branch", "lamps"]);
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights", "lamps"]);
+    pushes.halted();
+    clone.run(&["reset", "-q", "--hard", "main"]);
+    let newer = pushes.commits("other");
+    pushes.checks("exit 0");
+    let said = pushes.waits(&["push", "--force", "origin", "lights"]);
+    assert!(!said.contains("nothing sends"), "{said}");
+    let state = pushes.runs().one(2).expect("the run").state;
+    assert!(state.to_string().ends_with(": over"), "{state}");
+    pushes.over(5);
+    assert_eq!(pushes.tip(LIGHTS), newer);
+    drop(goes_on);
+}
+
+/// Breaks: leave a check out without a word; or say nothing where none is left.
+#[test]
+fn a_check_that_the_queue_does_not_start_is_named_at_the_push() {
+    let pushes = Pushes::with("away = \"away\"");
+    let lanes = pushes.company.at("build/lanes.toml");
+    let starts = |programs: &str| {
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        let (before, after) = settings.split_once("programs = [").expect("a list");
+        let (_, after) = after.split_once(']').expect("its end");
+        fs::write(&lanes, format!("{before}programs = [{programs}]{after}"))
+            .expect("the settings");
+    };
+    let clippy = "`cargo clippy --workspace --all-targets` checks no push here";
+    let tests = "`cargo test --workspace --no-fail-fast` checks no push here";
+    starts("\"cargo test\"");
+    let said = pushes.waits(&["push", "origin", "lights"]);
+    assert!(said.contains(clippy) && !said.contains(tests), "{said}");
+    let left = "`cargo clippy --workspace --all-targets` did not run, since";
+    let tells = pushes.tells(1);
+    assert!(tells.contains(left), "{tells}");
+    pushes.commits("bulb");
+    starts("\"cargo check\"");
+    let said = pushes.goes(&["push", "origin", "lights"]);
+    assert!(said.contains(clippy) && said.contains(tests), "{said}");
+}
+
+/// Breaks: look for what cleared a commit among the runs since the commit was made, by another clock than this one's; or read
+/// those that go on alone.
+#[test]
+fn a_commit_made_by_a_clock_ahead_of_this_one_is_sent_once() {
+    let pushes = Pushes::new();
+    let ahead = SystemClock.now() + SignedDuration::from_hours(24);
+    let amended = Command::new("git")
+        .args(["commit", "-q", "--amend", "-m", "tomorrow"])
+        .env("GIT_COMMITTER_DATE", ahead.to_string())
+        .current_dir(pushes.clone())
+        .status();
+    assert!(amended.expect("git runs").success());
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Pushed: "), "{tells}");
+    // The next run leaves those that are over behind.
+    pushes
+        .case
+        .passes("ada", &["add", "--", "cargo", "test", "lamps"]);
+    pushes.over(5);
+    assert!(pushes.told().is_some_and(|told| told.contains("in run 1")));
+    pushes.goes(&["push", "origin", "lights:lamps"]);
+}
+
+/// Breaks: say that each check passed where none ran; or have the next push of the commit look again.
+#[test]
+fn a_push_whose_checks_have_nothing_to_run_says_so() {
+    let pushes = Pushes::with("away = \"away\"\npush = [[\"cargo test --workspace\"]]");
+    let main = pushes.clone().run(&["rev-parse", "main"]);
+    let known = TWO_TESTS.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]");
+    pushes.case.keeps(&known.replace("COMMIT", &main));
+    pushes.waits(&["push", "origin", "lights"]);
+    let tells = pushes.tells(1);
+    assert!(
+        tells.starts_with("**Pushed: ")
+            && tells.contains("no check had anything to run on it"),
+        "{tells}"
+    );
+    assert_eq!(pushes.checked(), [""; 0]);
+    let told = pushes.told().expect("what cleared it");
+    assert_eq!(
+        told,
+        "no check had anything to run on this commit before its push, in run 1\n"
+    );
+    pushes.goes(&["push", "origin", "lights:lamps"]);
+}
+
+/// Breaks: read the commit of the first branch alone; or give a branch the commit of another.
+#[test]
+fn branches_at_one_commit_go_together_and_at_two_they_do_not() {
+    let pushes = Pushes::new();
+    let older = pushes.clone().head();
+    pushes.clone().run(&["branch", "lamps"]);
+    pushes.waits(&["push", "origin", "lights", "lamps"]);
+    pushes.over(1);
+    assert_eq!(pushes.tip(LIGHTS), older);
+    assert_eq!(pushes.tip("refs/heads/lamps"), older);
+    pushes.commits("bulb");
+    pushes.clone().run(&["branch", "bulbs", &older]);
+    let said = pushes.refused(&["push", "origin", "lights", "bulbs"]);
+    assert!(said.contains("Push each branch by itself"), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), older);
+}
+
+/// Break: ask git with the words of the push alone, and `-q` has it name no branch.
+#[test]
+fn a_push_that_is_to_be_quiet_is_checked_too() {
+    let pushes = Pushes::new();
+    for (id, quiet) in [(1, "-q"), (5, "--quiet")] {
+        let commit = pushes.commits(quiet.trim_start_matches('-'));
+        pushes.waits(&["push", quiet, "origin", "lights"]);
+        pushes.over(id);
+        assert_eq!(pushes.tip(LIGHTS), commit, "{quiet}");
+    }
+}
+
+/// Breaks: take the push under way out before the new one can start; or force over what the ref holds once the checks can
+/// start, whatever git compared.
+#[test]
+fn a_forced_push_over_another_commit_than_git_compared_leaves_the_one_under_way() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let older = clone.head();
+    pushes.goes(&["push", "-o", "unchecked=first", "origin", "lights"]);
+    pushes.commits("bulb");
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    clone.run(&["reset", "-q", "--hard", "main"]);
+    pushes.commits("other");
+    let hook = clone.join(".git/hooks/pre-push");
+    for changes in [format!("{LIGHTS} refs/heads/main"), format!("-d {LIGHTS}")] {
+        let there = pushes.there();
+        let script = format!(
+            "#!/bin/sh\ncat > /dev/null\nenv -u GIT_DIR git --git-dir='{}' update-ref {changes}\n",
+            there.display()
+        );
+        hook.script(&script).expect("a hook");
+        let said = pushes.refused(&["push", "--force", "origin", "lights"]);
+        assert!(said.contains("nothing was sent"), "{said}");
+        let state = pushes.runs().one(2).expect("the run").state;
+        assert!(state.open(), "{changes}: {state}");
+        there.run(&["update-ref", LIGHTS, &older]);
+    }
+    fs::write(goes_on, "1\n").expect("it fails");
+    pushes.over(2);
+}
+
+/// Break: have the branch that the clone stands on follow what another one is pushed to.
+#[test]
+fn the_branch_that_is_pushed_follows_and_no_other() {
+    let pushes = Pushes::new();
+    pushes.clone().run(&["branch", "lamps"]);
+    pushes.waits(&["push", "-u", "origin", "lamps"]);
+    let all = pushes.git(&["config", "--get-regexp", "^branch\\."]);
+    let all = String::from_utf8(all.stdout).expect("text");
+    assert_eq!(
+        all,
+        "branch.lamps.remote origin\nbranch.lamps.merge refs/heads/lamps\n"
+    );
+    pushes.over(1);
+}
+
+/// Breaks: push by a way of its own, which asks no stop; or ask it of the session that runs git, which is none.
+#[test]
+fn a_stop_that_comes_during_the_checks_holds_the_push() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("--workspace");
+    pushes.case.planned(
+        "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n\
+         | Brakes: its part | ada (took; was free (developer)) |  | 1 |  | open |\n",
+    );
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes.case.holds_but(&["Lights"]);
+    // The stop judges a push to GitHub alone, and holds it before git asks that address.
+    let address = "https://github.com/ada/engine.git";
+    pushes
+        .clone()
+        .run(&["remote", "set-url", "--push", "origin", address]);
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(tells.contains("nothing was sent: "), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// Break: send the commit past the clone's hook.
+#[test]
+fn a_hook_that_refuses_after_the_checks_holds_the_push() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("--workspace");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes
+        .clone()
+        .join(".git/hooks/pre-push")
+        .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
+        .expect("a hook");
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1);
+    assert!(tells.starts_with("**Not pushed: "), "{tells}");
+    assert!(tells.contains("a word of ours"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}
+
+/// Breaks: check a commit again that passed; or take one that failed for one that passed.
+#[test]
+fn a_commit_that_passed_goes_at_once() {
+    let pushes = Pushes::new();
+    pushes.checks("exit 1");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.over(1);
+    assert_eq!(pushes.told(), None);
+    pushes.checks("exit 0");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.over(4);
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+    let told = pushes.told().expect("what passed");
+    for check in [
+        "in run 4,",
+        "`cargo clippy --locked`",
+        "`cargo test --workspace`",
+    ] {
+        assert!(told.contains(check), "{check}: {told}");
+    }
+    let runs = pushes.runs().all().expect("the runs").len();
+    pushes.goes(&["push", "origin", "lights:lamps"]);
+    assert_eq!(pushes.tip("refs/heads/lamps"), pushes.clone().head());
+    assert_eq!(pushes.runs().all().expect("the runs").len(), runs);
+}
+
+/// Breaks: hand git the option; keep no reason; take none; or let the commit's next push go by it too.
+#[test]
+fn a_push_goes_unchecked_with_a_reason_that_stays() {
+    let pushes = Pushes::new();
+    let said = pushes.refused(&["push", "-o", "unchecked=", "origin", "lights"]);
+    assert!(said.contains("says why"), "{said}");
+    let why = "unchecked=main is red";
+    let said = pushes.goes(&["push", "-o", why, "origin", "lights"]);
+    assert!(
+        said.contains("this push is not checked: main is red"),
+        "{said}"
+    );
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+    let run = pushes.runs().one(1).expect("the run").entry;
+    assert_eq!(
+        run.cleared,
+        Some(Cleared::Unchecked("main is red".to_owned()))
+    );
+    let told = pushes.told().expect("the reason");
+    assert_eq!(told, "it was pushed unchecked: main is red\n");
+    assert_eq!(pushes.checked(), [""; 0]);
+    pushes.waits(&["push", "origin", "lights:lamps"]);
+    pushes.over(2);
+}
+
+/// Break: force without a lease, and the commit that somebody pushed during the checks is gone.
+#[test]
+fn a_forced_push_overwrites_no_commit_that_came_during_its_checks() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    pushes.goes(&["push", "-o", "unchecked=first", "origin", "lights"]);
+    let first = clone.head();
+    clone.run(&["commit", "-q", "--amend", "-m", "another lamp"]);
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(said.contains("rejected"), "{said}");
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "--force", "origin", "lights"]);
+    pushes.halted();
+    let theirs = clone.run(&["commit-tree", "-p", &first, "-m", "theirs", "HEAD^{tree}"]);
+    let to = pushes.there();
+    clone.run(&[
+        "push",
+        "-q",
+        &to.to_string_lossy(),
+        &format!("{theirs}:{LIGHTS}"),
+    ]);
+    fs::write(goes_on, "0\n").expect("it passes");
+    let tells = pushes.tells(1 + 1);
+    assert!(tells.contains("stale info"), "{tells}");
+    assert_eq!(pushes.tip(LIGHTS), theirs);
+    pushes.goes(&["push", "-f", "origin", "lights"]);
+    assert_eq!(pushes.tip(LIGHTS), clone.head());
+}
+
+/// Breaks: take what one branch holds there for what the other does; or ask for the first alone.
+#[test]
+fn branches_are_forced_together_each_over_what_it_holds() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    let first = ["push", "-o", "unchecked=first", "origin"];
+    pushes.goes(&[&first[..], &["lights"]].concat());
+    pushes.commits("bulb");
+    pushes.goes(&[&first[..], &["lights:lamps"]].concat());
+    let alone = clone.run(&["commit-tree", "-m", "alone", "HEAD^{tree}"]);
+    clone.run(&["reset", "-q", "--soft", &alone]);
+    pushes.waits(&["push", "--force", "origin", "lights", "lights:lamps"]);
+    pushes.over(1 + 2);
+    assert_eq!(pushes.tip(LIGHTS), alone);
+    assert_eq!(pushes.tip("refs/heads/lamps"), alone);
+}
+
+/// Breaks: ask for checks of what no check is for; or start some before the clone's hook searched the commits.
+#[test]
+fn a_push_of_no_branch_starts_no_check_and_one_that_the_hook_refuses_neither() {
+    let pushes = Pushes::new();
+    let clone = pushes.clone();
+    clone.run(&["tag", "v1"]);
+    let said = pushes.goes(&["push", "origin", "v1"]);
+    assert!(said.contains("this push is not checked: "), "{said}");
+    pushes.goes(&["push", "origin", "lights:main"]);
+    pushes.goes(&["push", "--dry-run", "origin", "lights"]);
+    pushes.goes(&["push", "-o", "unchecked=first", "origin", "lights"]);
+    pushes.goes(&["push", "origin", ":lights"]);
+    assert_eq!(pushes.tip(LIGHTS), "");
+    clone
+        .join(".git/hooks/pre-push")
+        .script("#!/bin/sh\necho 'a word of ours' >&2\nexit 1\n")
+        .expect("a hook");
+    let said = pushes.refused(&["push", "origin", "lights"]);
+    assert!(said.contains("a word of ours"), "{said}");
+    clone.run(&["branch", "bulbs", "main"]);
+    fs::remove_file(clone.join(".git/hooks/pre-push")).expect("no hook");
+    let said = pushes.refused(&["push", "origin", "lights", "bulbs"]);
+    assert!(said.contains("Push each branch by itself"), "{said}");
+    assert_eq!(pushes.checked(), [""; 0]);
+}
+
+/// Breaks: hold a push back whose runs no other machine takes; or refuse Clippy there.
+#[test]
+fn a_repository_whose_runs_stay_here_is_pushed_unchecked() {
+    let pushes = Pushes::with(&format!("push = [[\"cargo clippy\"]]\n{NAMED}"));
+    let said = pushes.goes(&["push", "origin", "lights"]);
+    assert!(
+        said.contains("the runs of its repository stay on this machine"),
+        "{said}"
+    );
+    assert_eq!(pushes.tip(LIGHTS), pushes.clone().head());
+    pushes.case.passes("ada", &["add", "--", "cargo", "clippy"]);
+    pushes.over(1);
+}
+
+/// The words after `co run` that add `command`.
+fn added(command: &str) -> Vec<&str> {
+    ["add", "--"]
+        .into_iter()
+        .chain(command.split_whitespace())
+        .collect()
+}
+
+/// Breaks: queue a whole run that a push makes; or refuse a test that its writer names, or a run that no push makes.
+#[test]
+fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
+    let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
+    for (command, whole) in [
+        ("cargo clippy -p engine", "Clippy"),
+        ("cargo test --workspace --no-fail-fast", "the tests"),
+        ("cargo test --workspace --test lamps", "the tests"),
+        ("cargo test -p engine", "the tests"),
+    ] {
+        let said = pushes.case.refused("ada", &added(command));
+        let runs = format!("`git push` runs {whole} by itself");
+        assert!(said.contains(&runs), "{command}: {said}");
+    }
+    assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+    for (id, command) in [(1, "cargo test --test lamps a_name"), (2, "cargo check")] {
+        pushes.case.passes("ada", &added(command));
+        pushes.over(id);
+    }
+}
+
+/// Breaks: hold the manager, a measurement, a trial, the trials of a folder or a test for this machine alone to the names; or refuse what no push
+/// runs, in another workspace of the clone or where the settings say nothing.
+#[test]
+fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
+    let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
+    let (whole, mac) = (["--", "cargo", "test"], ["add", "--mac", "macos"]);
+    let measures = ["add", "--front", "measurement"];
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = pushes.case.refused("ada", &trial);
+    assert!(said.contains("then take the line out"), "{said}");
+    let folder = pushes.clone().join("no-patches");
+    fs::create_dir(&folder).expect("a folder");
+    let folder = folder.display().to_string();
+    let trials = [&["add", "--trials", &folder][..], &whole, &["--workspace"]].concat();
+    let said = pushes.case.refused("ada", &trials);
+    assert!(said.contains("no `<name>.patch` is there"), "{said}");
+    for (id, name, add) in [
+        (1, "manager", &["add"][..]),
+        (2, "ada", &mac[..]),
+        (3, "ada", &measures[..]),
+    ] {
+        pushes.case.passes(name, &[add, &whole[..]].concat());
+        pushes.over(id);
+    }
+    let tools = pushes.clone().join("tools");
+    fs::create_dir(&tools).expect("a folder");
+    fs::write(tools.join("Cargo.toml"), "[workspace]\n").expect("a manifest");
+    let ran = pushes
+        .case
+        .run_in(&tools, "ada", &["add", "--", "cargo", "test"]);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    pushes.over(4);
+    let runs = |push: &str| format!("away = \"away\"\npush = {push}\n{NAMED}");
+    for (setting, commands) in [
+        (CHECKS.to_owned(), &["test"][..]),
+        (runs("[]"), &["clippy", "test"]),
+        (runs("[[\"cargo clippy\"]]"), &["test"]),
+    ] {
+        let pushes = Pushes::with(&setting);
+        for (id, command) in (1..).zip(commands) {
+            pushes.case.passes("ada", &["add", "--", "cargo", command]);
+            pushes.over(id);
+        }
+    }
+}
+
+/// Breaks: let Clippy go where the settings leave a member all tests, for a measurement or for this machine; or hold the
+/// manager to it.
+#[test]
+fn clippy_starts_by_hand_for_the_manager_alone() {
+    let clippy = ["--", "cargo", "clippy", "-p", "engine"];
+    for settings in [CHECKS.to_owned(), format!("{CHECKS}\n{NAMED}")] {
+        let pushes = Pushes::with(&settings);
+        for add in [
+            &["add"][..],
+            &["add", "--front", "measurement"],
+            &["add", "--mac", "macos"],
+        ] {
+            let said = pushes.case.refused("ada", &[add, &clippy].concat());
+            assert!(said.contains("`git push` runs Clippy by itself"), "{said}");
+        }
+        assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+        pushes
+            .case
+            .passes("manager", &[&["add"][..], &clippy].concat());
+        pushes.over(1);
+    }
+}
+
+/// Breaks: run again what passed on the commit; or say so of a command that the settings name since.
+#[test]
+fn what_passed_on_a_commit_before_its_push_runs_no_second_time() {
+    let pushes = Pushes::new();
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.over(1);
+    let layers = ["add", "--", "cargo", "test", "layers"];
+    let said = pushes.case.passes("ada", &layers);
+    assert!(said.contains("nothing runs: these words passed"), "{said}");
+    pushes.commits("bulb");
+    let said = pushes.case.passes("ada", &layers);
+    assert!(said.contains(" waits in the "), "{said}");
+    pushes.over(5);
+
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.over(6);
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let newer = settings.replacen(
+        "\"cargo test layers\"",
+        "\"cargo test layers\", \"cargo test lamps\"",
+        1,
+    );
+    assert_ne!(newer, settings);
+    fs::write(&lanes, newer).expect("the settings");
+    let said = pushes
+        .case
+        .passes("ada", &["add", "--", "cargo", "test", "lamps"]);
+    assert!(said.contains(" waits in the "), "{said}");
+    pushes.over(10);
+}
+
+/// Break: ask git what a push would send behind an option that lacks its value, which takes `--dry-run` for it.
+#[test]
+fn an_option_without_its_value_sends_nothing() {
+    let pushes = Pushes::new();
+    pushes
+        .there()
+        .run(&["config", "receive.advertisePushOptions", "true"]);
+    for option in ["-o", "--push-option", "-uo", "--push-opt", "--repo"] {
+        let said = pushes.refused(&["push", "origin", "lights", option]);
+        assert!(said.contains("requires a value"), "{option}: {said}");
+        assert_eq!(pushes.tip(LIGHTS), "", "{option}");
+    }
+    assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+}
+
+/// Breaks: write the words of a push into the queue as they were typed, checked or not; name the sign-in in the refusal; or
+/// let the branch follow a push that is refused.
+#[test]
+fn a_push_with_a_sign_in_among_its_words_is_written_nowhere() {
+    let pushes = Pushes::new();
+    let secret = "lamplight";
+    let header = &format!("http.extraHeader=lamp: {secret}");
+    pushes
+        .there()
+        .run(&["config", "receive.advertisePushOptions", "true"]);
+    let address = &format!("https://{secret}@example.com/a/b");
+    let unchecked = "unchecked=main is red";
+    for words in [
+        &["-c", header, "push", "-u", "origin", "lights"][..],
+        &["-c", header, "push", "-o", unchecked, "origin", "lights"],
+        &["push", "origin", "lights", "-o", address],
+    ] {
+        let said = pushes.refused(words);
+        assert!(said.contains("credential helper"), "{said}");
+        assert!(!said.contains(secret), "{said}");
+    }
+    assert_eq!(pushes.runs().all().expect("the runs").len(), 0);
+    let follows = pushes.git(&["config", "--get-regexp", "^branch\\."]);
+    assert_eq!(follows.stdout, b"");
+    assert_eq!(pushes.tip(LIGHTS), "");
+}

@@ -2,6 +2,10 @@
 
 use std::{
     collections::BTreeMap,
+    hash::{
+        DefaultHasher,
+        Hasher as _,
+    },
     sync::Arc,
 };
 
@@ -34,13 +38,45 @@ pub struct Shared {
     pub tasks: Vec<String>,
 }
 
-/// The closed parts of a task's log, which never change.
+/// The closed parts of a task's log, which never change, and what of the open one the task holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Closed {
     /// Their names, oldest first, but for one that a cut under way has written.
     pub(crate) parts: Vec<String>,
     /// How many of the task's events they hold: its first ones.
     pub(crate) events: usize,
+    /// The open part as it was read; none where its last line had no end.
+    pub(crate) open: Option<Lines>,
+}
+
+/// Whole lines at the start of a log's open part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lines {
+    bytes: usize,
+    digest: u64,
+}
+
+impl Lines {
+    /// Those of `data`; none where its last line has no end.
+    pub(crate) fn of(data: &[u8]) -> Option<Lines> {
+        let whole = data.last().is_none_or(|byte| *byte == b'\n');
+        whole.then(|| Lines {
+            bytes: data.len(),
+            digest: Self::digest(data),
+        })
+    }
+
+    /// What `data` holds after these lines; none where it does not begin with them.
+    pub(crate) fn rest<'d>(&self, data: &'d [u8]) -> Option<&'d [u8]> {
+        let (read, rest) = data.split_at_checked(self.bytes)?;
+        (Self::digest(read) == self.digest).then_some(rest)
+    }
+
+    fn digest(data: &[u8]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(data);
+        hasher.finish()
+    }
 }
 
 /// Every task that loads, by id, and why each one that does not load does not.
@@ -96,6 +132,17 @@ impl Index {
         Ok(index.tasks.get(id).map(Arc::clone))
     }
 
+    /// Whether it read the log of the task `id` before.
+    pub(crate) fn follows(&self, id: &str) -> bool {
+        self.stamps.contains_key(id)
+    }
+
+    /// The task `id`; none where its log does not load, or ends in a line without its end.
+    pub(crate) fn whole(&self, id: &str) -> Option<Arc<Task>> {
+        self.closed.get(id)?.open?;
+        self.tasks.get(id).map(Arc::clone)
+    }
+
     /// Reads the task `id`, whose log stood as `stamp` says just before.
     fn renew(
         &mut self,
@@ -103,17 +150,10 @@ impl Index {
         stamp: FileStamp,
         store: &ReadStore,
     ) -> Result<(), StoreError> {
-        let before = self
-            .tasks
-            .get(&id)
-            .map(|task| &**task)
-            .zip(self.closed.get(&id));
-        let read = store.kept(&id, before);
-        self.tasks.remove(&id);
         self.broken.remove(&id);
         self.stamps.remove(&id);
-        self.closed.remove(&id);
-        match read {
+        let before = self.tasks.remove(&id).zip(self.closed.remove(&id));
+        match store.kept(&id, before) {
             Ok((task, closed)) => {
                 self.tasks.insert(id.clone(), Arc::new(task));
                 self.closed.insert(id.clone(), closed);

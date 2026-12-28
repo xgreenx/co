@@ -28,7 +28,10 @@ use jiff::{
 use serde::Deserialize;
 
 use crate::{
-    log::Ran,
+    log::{
+        Gone,
+        Ran,
+    },
     look::KindName,
 };
 
@@ -165,8 +168,11 @@ pub trait FreesItself: Send + Sync {
     /// Begins a run, and answers when. None while a look or a run goes on, or the owner's stop stands.
     fn begin(&self) -> Result<Option<At>, Refusal>;
 
-    /// What the run that began at `began` came to.
+    /// What the run that began at `began` came to. It goes on until the look after it ended.
     fn came_to(&self, began: At) -> Result<CameTo, Refusal>;
+
+    /// What a press could free by the last look, each kind of which something would go; none where that look failed.
+    fn by_press(&self) -> Option<Vec<Gone>>;
 }
 
 /// What a run came to.

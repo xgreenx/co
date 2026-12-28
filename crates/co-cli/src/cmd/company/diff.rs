@@ -12,12 +12,14 @@ use std::{
 use clap::Args;
 use co_core::{
     ChangeName,
+    Clock as _,
     NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
     Subject,
     SubjectError,
+    SystemClock,
 };
 use co_github::{
     GitHub,
@@ -41,6 +43,10 @@ use co_review::{
         Whole,
     },
 };
+use co_run::{
+    Files,
+    Runs,
+};
 use co_store::{
     store::ReadStore,
     task::Tasks as _,
@@ -52,6 +58,7 @@ use crate::{
     Context,
     cmd::{
         callers::InClone,
+        daemon::copies::StateCopies,
         doers::FetchesAs as _,
         lints::ToPost as _,
         msg::Print,
@@ -67,7 +74,8 @@ pub struct DiffArgs {
     /// change.
     #[arg(value_parser = DiffArgs::named)]
     change: ChangeName,
-    /// A clone of its repository; default: the current directory. A commit of a PR that it lacks is fetched beside it.
+    /// The folder to read it in; default: the current directory. A commit of a PR that no clone of its repository holds there
+    /// is fetched from GitHub, and nothing is written to the folder.
     #[arg(long, default_value = ".")]
     clone: PathBuf,
     /// Only what changed since the head of your own last typed verdict on it, while your since-reads in a row
@@ -96,10 +104,12 @@ impl Command for DiffArgs {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.showing()?;
+        let runs = Runs::home(place.home()?)?;
         let pr = match self.found(&co)? {
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
-                ctx.out.print(self.read(&co, &change, &clone)?.said())?;
+                ctx.out
+                    .print(self.read(&co, &change, &clone, &runs)?.said())?;
                 return Ok(ExitCode::SUCCESS);
             }
             Found::Request(pr) => pr,
@@ -107,16 +117,21 @@ impl Command for DiffArgs {
         let github = place.github()?.with_reserve();
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
-        let followed = InClone::at(place, &cwd.join(&self.clone));
+        let followed = InClone::of(place, &pr.repo, &cwd.join(&self.clone));
         ctx.out.print(self.diff(
             (&co, &pr),
             acting,
             (&github, &source, followed),
-            (&cwd, |pull: &PullRequest| {
-                let rules = place.lint_rules()?;
-                let linted = place.linted_outside(pull)?;
-                Ok(linted.map(|linted| linted.to_post(&rules)))
-            }),
+            (
+                &cwd,
+                &place.state_dir()?,
+                |pull: &PullRequest| {
+                    let rules = place.lint_rules()?;
+                    let linted = place.linted_outside(pull)?;
+                    Ok(linted.map(|linted| linted.to_post(&rules)))
+                },
+                &runs,
+            ),
         )?)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -165,6 +180,7 @@ impl DiffArgs {
         co: &Company<'_, ReadStore>,
         change: &Change,
         clone: &Checkout,
+        runs: &Runs,
     ) -> Result<Told, Refusal> {
         let whole = Whole::of(change, clone)?;
         let asked = DiffAsk {
@@ -179,6 +195,17 @@ impl DiffArgs {
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
+        let checked = Files::at(clone.path(), &change.head)
+            .and_then(|files| files.committed_at(SystemClock.now()))
+            .map_err(Refusal::of)
+            .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
+        let handed = match (handed, checked) {
+            (Some(handed), Ok(Some(checks))) => Some(handed + &checks),
+            (Some(handed), Err(why)) => Some(format!(
+                "{handed}the checks of its push did not read: {why}\n"
+            )),
+            (handed, _) => handed,
+        };
         Ok(Told { text, handed })
     }
 
@@ -193,26 +220,38 @@ impl DiffArgs {
         }
     }
 
-    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
-    /// clone lacks one, from `source`. Behind that of a request from outside stands what `linted` tells of it, since its author
-    /// is not asked; one that our own login opened may be of a fork, which `linted` knows. At the end stand the questions its reader answers with a verdict, recorded in what
-    /// `acting` gives, or why they were not put: the change is read all the same.
+    /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where that
+    /// lacks one, from `source`, beside the daemon's copy in `state` where the folder is no clone of its repository. Behind
+    /// that of a request from outside stands what `linted` tells of it, since its author is not asked; one that our own login
+    /// opened may be of a fork, which `linted` knows. At the end stand the questions its reader answers with a verdict,
+    /// recorded in what `acting` gives, or why they were not put: the change is read all the same.
     pub fn diff<'c>(
         self,
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        (cwd, linted): (
+        (cwd, state, linted, runs): (
+            &Path,
             &Path,
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
+            &Runs,
         ),
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
+        let kept = StateCopies::of(state.to_owned()).read_by(&pr.repo);
+        let kept = kept.map(Checkout::at);
+        let clone = Checkout::at(cwd.join(&self.clone));
+        let clone = AtHand::anywhere(clone, kept, source, &pr.repo, &commits)
+            .map_err(|why| {
+                Refusal::new(format!(
+                    "GitHub did not hand over the commits of {pr}: {why}\nask again: `co pr diff {pr}`"
+                ))
+            })?
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
-        let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
+        let mut told =
+            self.read(co, &Change::try_from(&pull)?, clone.checkout(), runs)?;
         let is_ours = pull.author.opened_by_us();
         told.text.push_str(&match linted(&pull) {
             Ok(Some(says)) => says,

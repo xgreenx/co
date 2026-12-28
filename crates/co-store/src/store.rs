@@ -100,6 +100,7 @@ pub use live::LiveStore;
 pub use mark::MARK;
 pub use repository::Moved;
 pub use snapshot::Snapshot;
+use tasks::Followed;
 pub use tasks::Writer;
 pub use write::Write;
 pub use writing::Store;
@@ -505,6 +506,11 @@ pub struct ReadStore {
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
     /// Every task, as the last ask for all of them found it.
     index: Mutex<Arc<Index>>,
+    /// Whether every write of the store goes through this program: another one holds the lock, whose number then moves.
+    /// Such a store hands no write over, so a read that the index answers alone notes nothing for a hand-over.
+    applied: bool,
+    /// How the store stood when the index last looked at each log, where `applied`.
+    followed: Mutex<Option<Followed>>,
     /// Whether this store laid its branch's guard, once at its first write.
     guarded: OnceLock<()>,
     /// Who its commits are by, from the user's own git settings.
@@ -552,6 +558,8 @@ impl ReadStore {
             clock: Arc::new(SystemClock),
             writing: Mutex::default(),
             index: Mutex::default(),
+            applied: false,
+            followed: Mutex::default(),
             guarded: OnceLock::new(),
             identity: OnceLock::new(),
             committer: OnceLock::new(),
@@ -765,6 +773,9 @@ impl ReadStore {
         if !remote() || !self.git || !self.present()? {
             return Ok(None);
         }
+        if self.is_published() {
+            return Ok(None);
+        }
         let mut args = vec!["log", "--format=%cI"];
         args.extend(UNSEEN);
         let times = self.run(&args, None)?;
@@ -780,6 +791,13 @@ impl ReadStore {
             count: times.len(),
             since,
         }))
+    }
+
+    /// Whether the files of both refs name one commit. A ref that no file tells of leaves it to git.
+    fn is_published(&self) -> bool {
+        let refs = GitDir::of(&self.root)
+            .and_then(|git| git.commit(HEADS).zip(git.commit(SEEN)));
+        refs.is_some_and(|(own, seen)| own == seen)
     }
 
     /// git in the store's work tree with `env` alone, however it ended, holding no store lock: the publisher's.

@@ -686,3 +686,36 @@ fn a_name_that_the_base_holds_is_no_news() -> Outcome {
     );
     Ok(())
 }
+
+/// Breaks: have git fetch nothing for a push of the member's own, which is then refused; or fetch for a clone whose settings
+/// others may have written.
+#[test]
+fn a_clone_that_fetches_on_demand_is_searched_whole_but_where_others_wrote_it() -> Outcome
+{
+    let company = Company::new()?;
+    company.commit("held.md", OWNER, "co: a file")?;
+    let base = company.git(&["rev-parse", "HEAD"])?;
+    company.git(&["push", "-q", "origin", "HEAD:refs/heads/main"])?;
+    let remote = company.home.path().join("remote.git").display().to_string();
+    for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        company.git(&["-C", &remote, "config", key, "true"])?;
+    }
+    let partial = company.home.path().join("partial");
+    let (from, to) = (format!("file://{remote}"), partial.display().to_string());
+    let only = ["--no-checkout", "--filter=blob:none", "--branch=main"];
+    company.git(&[&["clone", "-q"], &only[..], &[&from, &to]].concat())?;
+
+    company.commit("new.md", OWNER, "co: a change")?;
+    let finds = company.finds("main")?;
+    assert!(!finds.is_empty());
+    // Some versions of git end with an error where they may not fetch, and others go on.
+    let _ = company.names()?.steady().news(&partial, &base, finds);
+    let held = company.git(&["rev-parse", &format!("{base}:held.md")])?;
+    let objects = ["rev-list", "--objects", "--missing=print", &base];
+    let objects = company.git(&[&["-C", &to], &objects[..]].concat())?;
+    assert!(objects.contains(&format!("?{held}")), "git fetched it");
+    let finds = company.finds("main")?;
+    let news = company.names()?.news(&partial, &base, finds)?;
+    assert_eq!(news.to_string(), "");
+    Ok(())
+}
