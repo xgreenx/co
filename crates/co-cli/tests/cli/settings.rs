@@ -1064,6 +1064,39 @@ fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave a folder that others write to the first act of a program; or hold back for one that is not there.
+#[test]
+fn the_folders_of_the_company_s_programs_are_looked_at() -> Outcome {
+    let checkout = Checkout::open()?;
+    let acts = checkout.0.path().join("build/acts");
+    let tools = checkout.1.path().join("tools");
+    fs::create_dir_all(&acts)?;
+    fs::create_dir(&tools)?;
+    fs::write(
+        acts.join("acts.toml"),
+        format!(
+            "[program]\npath = [\"{}\", \"/usr/bin\"]\n",
+            tools.display()
+        ),
+    )?;
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o775))?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(&faults[..], [one] if one.contains("build/acts/acts.toml: `path` of `[program]`") && one.contains("it can be written by other accounts")),
+        "{faults:?}"
+    );
+    fs::set_permissions(&tools, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    fs::remove_dir(&tools)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("is not there, so it is passed over"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// A session that the company's settings pay for ends at its price, so its model has one. Break: tell of it alone.
 #[test]
 fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
@@ -1075,7 +1108,7 @@ fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
         checkout.faults()
     };
     assert_eq!(
-        faults("acme-small")?,
+        faults("acme-small[1m]")?,
         [
             "- build/reader.toml: acme-small has no price, so nothing would end a session that costs too much: write it \
              into build/prices.toml"
@@ -1122,7 +1155,7 @@ fn the_model_that_finds_notes_is_one_that_the_search_runs() -> Outcome {
     fs::write(
         checkout.0.path().join("build/memory.toml"),
         format!(
-            "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\n"
+            "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
         ),
     )?;
     assert_eq!(checkout.faults()?, Vec::<String>::new());

@@ -1,5 +1,6 @@
 - **A company writes what a model costs:** a row of `build/prices.toml` adds a model or takes the place of the list price that
-  `co` has for it, and a change counts without a start. `co usage --prices` prints what counts.
+  `co` has for it, and a change counts without a start. `co usage --prices` prints what counts. Claude Code's own count, at the
+  vendor's list price, stays in what a job of `co agent` and a reading cost, and in the limit that ends a session.
 
   ```toml
   [page.own]

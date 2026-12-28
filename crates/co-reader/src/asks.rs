@@ -18,6 +18,7 @@ use co_usage::{
     prices::{
         Most,
         Prices,
+        PricesError,
         Unpriced,
     },
 };
@@ -88,6 +89,9 @@ pub enum AskError {
     /// The question did not write.
     #[error("the message's question: {0}")]
     Json(#[from] serde_json::Error),
+    /// The company's prices do not read.
+    #[error("the message's reader: {0}")]
+    Prices(#[from] PricesError),
     /// Its model has no price.
     #[error("the message's reader: {0}")]
     Unpriced(#[from] Unpriced),
@@ -107,8 +111,6 @@ pub struct Answerer {
     pub program: PathBuf,
     /// The model, by its id in a model call.
     pub model: String,
-    /// What its tokens cost.
-    pub prices: Prices,
     /// The key that pays.
     pub key: ApiKey,
     /// The sessions' home and working folder, which holds no sign-in.
@@ -118,15 +120,15 @@ pub struct Answerer {
 }
 
 impl Answerer {
-    /// What `message`, the writer's own words, wants. [`Ask::plain`] costs no session.
-    pub fn sort(&self, message: &str) -> Result<Ask, AskError> {
+    /// What `message`, the writer's own words, wants, where tokens cost `prices`. [`Ask::plain`] costs no session.
+    pub fn sort(&self, message: &str, prices: &Prices) -> Result<Ask, AskError> {
         if let Some(ask) = Ask::plain(message) {
             return Ok(ask);
         }
         let given = Given {
             message: cut(message.trim()),
         };
-        let command = Command::new(self.sorting()?, DEADLINE)
+        let command = Command::new(self.sorting(prices)?, DEADLINE)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&given)?);
@@ -137,11 +139,8 @@ impl Answerer {
 
     /// The sorting's command line, which every process of this user can read: it holds neither the message nor the
     /// key.
-    fn sorting(&self) -> Result<Vec<String>, Unpriced> {
-        let dollars = self
-            .prices
-            .most(&self.model, MOST)?
-            .map(|usd| usd.to_string());
+    fn sorting(&self, prices: &Prices) -> Result<Vec<String>, Unpriced> {
+        let dollars = prices.most(&self.model, MOST)?.map(|usd| usd.to_string());
         let bounds = Bounds {
             schema: SCHEMA,
             dollars: dollars.as_deref(),

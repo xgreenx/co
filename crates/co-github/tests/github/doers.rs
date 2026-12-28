@@ -1355,8 +1355,8 @@ fn a_page_is_free_once_its_start_ended_whoever_holds_a_copy_of_its_lock() {
     }
 }
 
-/// Breaks: leave the folders of `co` beside the company's; take one that others write, or one that is none; or give each
-/// program the time of `co`.
+/// Breaks: leave the folders of `co` beside the company's; take one that others write, or one that is none; refuse all for
+/// one that is not there or for a usual one, or search where the program runs with none left; or give each program the time of `co`.
 #[test]
 fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
     let mut company = Company::new(ScriptedGh::new(&[open()]).gh());
@@ -1407,10 +1407,45 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
     assert!(format!("{seen:?}").contains("it is no folder"), "{seen:?}");
     assert!(!shown.exists());
 
+    company.setup.path = path(&tools.join("gone"));
+    company
+        .setup
+        .path
+        .as_mut()
+        .expect("two folders")
+        .truncate(1);
+    let seen = start(&mut company);
+    assert!(
+        format!("{seen:?}").contains("none of its folders is there"),
+        "{seen:?}"
+    );
+    let parted = tools.join("a:b");
+    fs::create_dir(&parted).expect("a folder");
+    fs::set_permissions(&parted, Permissions::from_mode(0o755)).expect("its permissions");
+    symlink(&parted, tools.join("parted")).expect("a link");
+    company.setup.path = path(&tools.join("parted"));
+    let seen = start(&mut company);
+    assert!(
+        format!("{seen:?}").contains("`path` of `[program]`"),
+        "{seen:?}"
+    );
+    assert!(!shown.exists());
     company.setup.path = path(&tools);
+    let gone = SearchFolder::try_from(tools.join("gone")).expect("a whole path");
+    let usual =
+        SearchFolder::try_from(PathBuf::from("/opt/homebrew/bin")).expect("a whole path");
+    company
+        .setup
+        .path
+        .as_mut()
+        .expect("two folders")
+        .extend([gone, usual]);
     let seen = start(&mut company);
     let shown = fs::read_to_string(shown).unwrap_or_else(|e| panic!("{e}: {seen:?}"));
-    assert_eq!(shown, format!("{}:{}\n", tools.display(), more.display()));
+    assert_eq!(
+        shown,
+        format!("{}:{}:/opt/homebrew/bin\n", tools.display(), more.display())
+    );
 
     company.setup.path = None;
     company.program("sleep 60");

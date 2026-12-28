@@ -21,6 +21,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    Build,
     CommandRunner,
     Env,
     Refusal,
@@ -78,8 +79,8 @@ pub struct Answers {
     pub git: PathBuf,
     /// This program, which serves them.
     pub co: PathBuf,
-    /// What a model's tokens cost.
-    pub prices: Prices,
+    /// The company's settings, whose prices are read for each message: they change with the model that `slack.toml` names.
+    pub build: Build,
     /// The key that pays.
     pub key: ApiKey,
     /// The sessions' home, which holds no sign-in.
@@ -97,7 +98,6 @@ impl Answers {
             runner: Arc::clone(&self.runner),
             program: self.claude.clone(),
             model: settings.answers.model.clone(),
-            prices: self.prices.clone(),
             key: self.key.clone(),
             home: self.home.clone(),
             env: self.env.clone(),
@@ -131,7 +131,8 @@ impl Answers {
 
 impl Mind for Answers {
     fn sort(&self, message: &str, settings: &SlackSettings) -> Result<Ask, AskError> {
-        self.answerer(settings).sort(message)
+        let prices = Prices::of(&self.build)?;
+        self.answerer(settings).sort(message, &prices)
     }
 
     fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
@@ -170,7 +171,7 @@ impl Application {
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
-            prices: Prices::of(ctx.company.build()).map_err(|error| refused(&error))?,
+            build: ctx.company.build().clone(),
             key: ApiKey::read(&folder)
                 .map_err(|error| refused(&format_args!("the API key: {error}")))?,
             home: folder.join(SESSIONS),

@@ -140,20 +140,28 @@ impl Runnable for ProgramFile {
 }
 
 /// A folder that a program finds others in.
-trait Searched {
-    /// Where it leads, once nobody but this account and the machine's own can have put a program there.
-    fn ready(&self) -> Result<PathBuf, ActError>;
+pub trait Searched {
+    /// Where it leads, once nobody but this account and the machine's own can have put a program there; none where it is
+    /// not there. One of [`PATH`] is taken as it is, as it is without a word of the company.
+    fn ready(&self) -> Result<Option<PathBuf>, ActError>;
 }
 
 impl Searched for SearchFolder {
-    fn ready(&self) -> Result<PathBuf, ActError> {
+    fn ready(&self) -> Result<Option<PathBuf>, ActError> {
         let named: &Path = self.as_ref();
+        if PATH.iter().any(|usual| Path::new(usual) == named) {
+            return Ok(Some(named.to_owned()));
+        }
         let refused = |why: String| ActError::Program {
             file: named.to_owned(),
             why,
         };
         // The folder itself: a link to it could lead elsewhere once it is looked at.
-        let folder = fs::canonicalize(named).map_err(|e| refused(e.to_string()))?;
+        let folder = match fs::canonicalize(named) {
+            Ok(folder) => folder,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(refused(e.to_string())),
+        };
         let found = fs::metadata(&folder).map_err(|e| refused(e.to_string()))?;
         let owners = [0, geteuid().as_raw()];
         match found {
@@ -164,7 +172,7 @@ impl Searched for SearchFolder {
             _ if found.permissions().mode() & OTHERS_WRITE != 0 => {
                 Err(refused("it can be written by other accounts".into()))
             }
-            _ => Ok(folder),
+            _ => Ok(Some(folder)),
         }
     }
 }
@@ -246,18 +254,26 @@ impl Programs {
 
     /// All a program gets of an environment: none of it comes from whoever starts it.
     fn env(&self) -> Result<Env, ActError> {
+        let refused = |why: String| ActError::Program {
+            file: self.folder.clone(),
+            why: format!("`path` of `[program]`: {why}"),
+        };
         let path = match &self.setup.path {
             Some(own) => {
                 let own: Vec<PathBuf> = own
                     .iter()
-                    .map(SearchFolder::ready)
+                    .filter_map(|folder| folder.ready().transpose())
                     .collect::<Result<_, _>>()?;
+                // An empty list would have it search the folder it runs in.
+                if own.is_empty() {
+                    return Err(refused("none of its folders is there".to_owned()));
+                }
                 env::join_paths(own)
             }
             None => env::join_paths(PATH),
         };
-        // No folder of either holds what parts two.
-        let path = path.unwrap_or_default();
+        // A folder may lead to one whose name holds what parts two.
+        let path = path.map_err(|e| refused(e.to_string()))?;
         Ok(Env([
             ("PATH".into(), path),
             ("HOME".into(), self.home.clone().into_os_string()),

@@ -36,6 +36,7 @@ use co_core::{
 use co_reader::{
     ApiKey,
     Ask,
+    AskError,
     Shelf,
     SlackLevel,
 };
@@ -44,7 +45,6 @@ use co_slack::{
     Mind as _,
     SlackSettings,
 };
-use co_usage::Prices;
 
 use crate::shelf::LIMITS;
 
@@ -118,7 +118,7 @@ fn answers(
         key: "made-up-key".parse()?,
         home: home.to_owned(),
         env: Env::current(),
-        prices: Prices::of(&build)?,
+        build,
         approvals: Config::load(&Build::compiled())?.approvals,
     })
 }
@@ -168,6 +168,23 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
         word.contains("/opt/co") && word.contains("look") && word.contains("/opt/git")
     };
     assert!(replies.iter().any(served), "{replies:?}");
+    Ok(())
+}
+
+/// A model and its price that the company writes while the application runs. Break: keep the prices of its start.
+#[test]
+fn a_message_is_sorted_at_the_price_that_stands_there_now() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(Claude::default());
+    let answers = answers(runner, home.path())?;
+    let settings: SlackSettings = LIMITS.replace("a-model", "a-newer-model").parse()?;
+    let sorted = || answers.sort("Is the refund live?", &settings);
+    assert!(matches!(sorted(), Err(AskError::Unpriced(_))));
+
+    let file = home.path().join("build/prices.toml");
+    let both = fs::read_to_string(&file)?.replace("a-model", "a-newer-model");
+    fs::write(&file, both)?;
+    assert_eq!(sorted()?, Ask::Question);
     Ok(())
 }
 

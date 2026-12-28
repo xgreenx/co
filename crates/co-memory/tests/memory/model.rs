@@ -66,11 +66,17 @@ fn a_company_names_the_model_that_finds_its_notes() -> Result<(), Box<dyn Error>
         ("acme/small'; true '", SHA),
         ("acme/small", "main"),
     ] {
-        let table =
-            format!("[model]\nrepository = \"{name}\"\nrevision = \"{revision}\"\n");
+        let table = format!(
+            "[model]\nrepository = \"{name}\"\nrevision = \"{revision}\"\npooling = \"first\"\n"
+        );
         let (file, model) = written(&table)?;
         assert!(file.is_err() && model.is_err(), "{name} {revision}");
     }
+    let unsaid = written(&format!(
+        "[model]\nrepository = \"acme/small\"\nrevision = \"{SHA}\"\n"
+    ))?;
+    let refused = unsaid.1.expect_err("no word on the pooling").to_string();
+    assert!(refused.contains("pooling"), "{refused}");
     Ok(())
 }
 

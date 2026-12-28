@@ -205,7 +205,7 @@ fn a_company_s_row_takes_the_place_of_the_list_price_and_leaves_the_others() {
     assert_eq!(shipped, Prices::default());
 }
 
-/// Breaks: take a row without its page, a price below zero, one that is no number, or a key that says nothing.
+/// Breaks: take a row by the name of a window, which nothing finds, one without its page, a price below zero, one that is no number, or a key that says nothing.
 #[test]
 fn a_price_that_nobody_can_ask_is_refused_with_its_model_and_key() {
     let card = |output: &str| {
@@ -229,6 +229,10 @@ fn a_price_that_nobody_can_ask_is_refused_with_its_model_and_key() {
             "`output` of \"acme\" is NaN",
         ),
         (model("own", &long), "`output` of \"acme\" is -2"),
+        (
+            model("own", &plain).replace("[model.acme]", "[model.\"acme[1m]\"]"),
+            "write the row as `[model.\"acme\"]`",
+        ),
         (
             model("own", &format!("{plain}\nlnog = 1")),
             "unknown field `lnog`",

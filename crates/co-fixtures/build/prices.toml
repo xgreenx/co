@@ -1,7 +1,8 @@
 # What a model's tokens cost, in US dollars for a million of them. The usual models have their vendors' list prices without a line
 # here: `co usage --prices` prints what counts. A page or a model written here takes the whole place of the one of its name.
-# A changed price counts for the past too: every log is counted again. A model without a price counts its tokens, and each sum
-# names it. A model that the company runs itself may cost 0.
+# A changed price counts for the past too: every log is counted again. Claude Code's own count of dollars, at the vendor's list
+# price, stays in what a job of `co agent` and a reading cost, and in the limit that ends a session. A model without a price
+# counts its tokens, and each sum names it. A model that the company runs itself may cost 0.
 
 [page.own]
 url = "https://example.com/models"

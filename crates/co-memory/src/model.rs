@@ -33,11 +33,10 @@ static SHIPPED: LazyLock<Model> = LazyLock::new(|| {
 });
 
 /// How a text's vector is made of those of its word pieces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Pooling {
     /// It is that of the first piece.
-    #[default]
     First,
     /// It is the mean of all.
     Mean,
@@ -98,7 +97,6 @@ impl TryFrom<String> for ModelRepo {
 pub struct Model {
     repository: ModelRepo,
     revision: Sha,
-    #[serde(default)]
     pub(crate) pooling: Pooling,
 }
 

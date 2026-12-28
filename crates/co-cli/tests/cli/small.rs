@@ -271,6 +271,12 @@ impl Small {
                 ),
             }
         }
+        fs::write(
+            acts.join("acts.toml"),
+            format!("[program]\npath = [\"{}\"]\n", program.display()),
+        )?;
+        let refused = self.co(&run).expect_err("no folder").to_string();
+        assert!(refused.contains("it is no folder"), "{refused}");
         Ok(fs::remove_dir_all(&acts)?)
     }
 
@@ -310,7 +316,7 @@ impl Small {
         fs::write(
             &memory,
             format!(
-                "{usual}\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\n"
+                "{usual}\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\npooling = \"mean\"\n"
             ),
         )?;
         let ran = self.run(&["settings"])?;

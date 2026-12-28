@@ -72,14 +72,14 @@ impl CommandRunner for Claude {
 
 /// What `message` wants once claude answered `answer`, and the sessions that were started.
 fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen>) {
-    sort_at(message, answer, Prices::default())
+    sort_at(message, answer, (MODEL, Prices::default()))
 }
 
-/// The same where tokens cost `prices`.
+/// The same on `model`, where tokens cost `prices`.
 fn sort_at(
     message: &str,
     answer: &'static str,
-    prices: Prices,
+    (model, prices): (&str, Prices),
 ) -> (Result<Ask, AskError>, Vec<Seen>) {
     let claude = Arc::new(Claude {
         answer,
@@ -88,13 +88,12 @@ fn sort_at(
     let answerer = Answerer {
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
-        model: MODEL.to_owned(),
-        prices,
+        model: model.to_owned(),
         key: KEY.parse().expect("a key"),
         home: PathBuf::from("/answers"),
         env: Env::default(),
     };
-    let sorted = answerer.sort(message);
+    let sorted = answerer.sort(message, &prices);
     drop(answerer);
     let claude = Arc::into_inner(claude).expect("the only claude");
     (
@@ -174,23 +173,25 @@ fn prices(text: &str) -> Prices {
     Prices::of(&Build::at(build.path())).expect("prices")
 }
 
-/// Breaks: give a session the dollars of another model; end each session of a model that costs nothing; or start one of
+/// Breaks: give a session the dollars of another model, or those of a company's own price where claude counts at the list's;
+/// end each session of a model that costs nothing; or start one of
 /// a model whose price nobody knows.
 #[test]
 fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
     let kind = r#"{"kind":"task"}"#;
-    let own = |input: f64| {
+    let own = |model: &str, input: f64| {
         prices(&format!(
-            "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.\"{MODEL}\"]\npage = \"own\"\n\
+            "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.\"{model}\"]\npage = \"own\"\n\
              card = {{ input = {input:?}, write_5m = 0.0, write_1h = 0.0, read = 0.0, output = 0.0 }}\n"
         ))
     };
-    for (prices, dollars) in [
-        (Prices::default(), Some("0.02")),
-        (own(3.0), Some("0.3")),
-        (own(0.0), None),
+    for (model, prices, dollars) in [
+        (MODEL, Prices::default(), Some("0.02")),
+        (MODEL, own(MODEL, 3.0), Some("0.02")),
+        ("acme", own("acme", 3.0), Some("0.3")),
+        ("acme", own("acme", 0.0), None),
     ] {
-        let (sorted, seen) = sort_at("The login fails", kind, prices);
+        let (sorted, seen) = sort_at("The login fails", kind, (model, prices));
         assert_eq!(sorted.expect("a kind"), Ask::Task);
         let argv = &seen[0].argv;
         let given = argv
@@ -208,12 +209,11 @@ fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
         model: "a-model".to_owned(),
-        prices: Prices::default(),
         key: KEY.parse().expect("a key"),
         home: PathBuf::from("/answers"),
         env: Env::default(),
     };
-    let refused = answerer.sort("The login fails");
+    let refused = answerer.sort("The login fails", &Prices::default());
     assert!(matches!(refused, Err(AskError::Unpriced(_))), "{refused:?}");
     assert_eq!(claude.seen.lock().expect("an unpoisoned list").len(), 0);
 }
@@ -234,14 +234,15 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         runner: Arc::new(System::default()),
         program: claude.program(),
         model: MODEL.to_owned(),
-        prices: Prices::default(),
         key: KEY.parse().expect("a key"),
         home: home.path().to_owned(),
         env,
     };
 
     assert_eq!(
-        answerer.sort("The login fails").expect("a kind"),
+        answerer
+            .sort("The login fails", &Prices::default())
+            .expect("a kind"),
         Ask::Question
     );
 

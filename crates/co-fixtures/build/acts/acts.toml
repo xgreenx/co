@@ -19,7 +19,9 @@ comment = "app"
 push = "app"
 
 # How your programs run, each key as it is where it is left out: where they find other programs, and after how many seconds one
-# is ended with all it started. A folder that you name belongs to your account or to the machine, and nobody else writes it.
+# is ended with all it started. These six folders are taken as they are. Another one belongs to your account or to the machine,
+# and nobody else writes it, not even its group: `co settings check` names one that is refused. One that is not there is passed
+# over.
 [program]
 path = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 seconds = 120

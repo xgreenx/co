@@ -62,6 +62,7 @@ use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{
     Runnable as _,
+    Searched as _,
     SecondLook,
 };
 use co_ledger::{
@@ -390,6 +391,9 @@ impl Command for SettingsArgs {
                 let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
                 for program in acts.programs() {
                     program.ready(&folder).map_err(|e| refused(&e))?;
+                }
+                for searched in acts.program().path.iter().flatten() {
+                    searched.ready().map_err(|e| refused(&e))?;
                 }
                 return Ok(ExitCode::SUCCESS);
             }

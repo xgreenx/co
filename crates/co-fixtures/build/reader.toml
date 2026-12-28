@@ -7,10 +7,11 @@ dollars = 1.0
 "acme/site" = "acme/site"
 
 # The programs whose help it reads beside the usual ones: `<program> help <words>` for `asks = "help"`, `<program> <words> -h` for
-# `asks = "short"`, with so many words at the most. Name none that starts what stands behind its words, as `env` does.
-[program.just]
-asks = "short"
-words = 1
+# `asks = "short"`, with so many words at the most. Name none that starts what stands behind its words, as `env` and
+# `just` do.
+[program.rustup]
+asks = "help"
+words = 2
 
 # What the owner, the manager and the leads said in a day, read once by a session without a tool as the day ends at 05:00
 # UTC. Its list of what a program could do by itself goes to `<day>.md` in `folder`, under the home. Without this table

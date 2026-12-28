@@ -455,11 +455,11 @@ fn a_company_names_the_programs_whose_help_is_read() -> Result<(), Box<dyn Error
 
     let mut desk = Desk::open();
     desk.programs = written(
-        "[program.just]\nasks = \"short\"\nwords = 1\n[program.co]\nasks = \"short\"\nwords = 2\n",
+        "[program.rustup]\nasks = \"short\"\nwords = 1\n[program.co]\nasks = \"short\"\nwords = 2\n",
     )?;
     let listed = desk.world(|world| world.list());
     assert!(
-        listed.contains("cast, anvil or just, each with its"),
+        listed.contains("cast, anvil or rustup, each with its"),
         "{listed}"
     );
     let help = |command: &str| {
@@ -468,7 +468,7 @@ fn a_company_names_the_programs_whose_help_is_read() -> Result<(), Box<dyn Error
     assert_eq!(desk.answer(&help("co pr link")), "#1\nhelp of pr link -h\n");
     desk.refusal(&help("co pr link again"));
 
-    for name in ["\"../just\"", "\"-just\"", "\"bin/just\"", "\"\""] {
+    for name in ["\"../rustup\"", "\"-rustup\"", "\"bin/rustup\"", "\"\""] {
         let row = format!("[program.{name}]\nasks = \"help\"\nwords = 1\n");
         let refused = written(&row).expect_err(name).to_string();
         assert!(refused.contains("names no program"), "{refused}");

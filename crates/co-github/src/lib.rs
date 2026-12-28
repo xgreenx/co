@@ -44,6 +44,7 @@ pub use act::{
     program::{
         Programs,
         Runnable,
+        Searched,
     },
 };
 pub use carry::{

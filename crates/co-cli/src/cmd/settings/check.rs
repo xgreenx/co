@@ -30,6 +30,7 @@ use co_command::{
     },
 };
 use co_core::{
+    Acts,
     Build,
     Compaction,
     Config,
@@ -49,7 +50,10 @@ use co_core::{
     pattern,
 };
 use co_disk::DiskRules;
-use co_github::Mirror;
+use co_github::{
+    Mirror,
+    Searched as _,
+};
 use co_ledger::Guide;
 use co_memory::{
     Model,
@@ -163,7 +167,8 @@ impl fmt::Display for NoPrice<'_> {
         let NoPrice { row, model } = self;
         write!(
             f,
-            "{row} is {model}, a model whose price co does not know: write it into build/prices.toml"
+            "{row} is {model}, a model whose price co does not know: write it into build/prices.toml as {}",
+            Prices::name(model)
         )
     }
 }
@@ -196,6 +201,7 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
+        found.programs(&build);
         found.judges(&build);
         found.recall(&build, home);
         found.company(&root, &build, env);
@@ -432,6 +438,23 @@ impl Found {
         }
     }
 
+    /// The folders in which the company's own programs find others are ones that nobody else writes.
+    fn programs(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(acts) = Acts::of(&build.path().join("acts"), build) else {
+            return;
+        };
+        let what = format!("build/{}: `path` of `[program]`", Setting::Acts);
+        for folder in acts.program().path.iter().flatten() {
+            if let Some(None) = self.hold(&what, folder.ready()) {
+                self.told.push(format!(
+                    "{what}: {} is not there, so it is passed over",
+                    folder.as_ref().display()
+                ));
+            }
+        }
+    }
+
     /// The models whose sessions the company's settings pay for have a price: without one, nothing ends a session that
     /// costs too much.
     fn judges(&mut self, build: &Build) {
@@ -453,8 +476,10 @@ impl Found {
         ];
         for (file, model) in models {
             if let Some(model) = model.filter(|model| !prices.lists(model)) {
-                self.wrong
-                    .push(format!("build/{file}: {}", Unpriced(model)));
+                self.wrong.push(format!(
+                    "build/{file}: {}",
+                    Unpriced(Prices::name(&model).to_owned())
+                ));
             }
         }
     }

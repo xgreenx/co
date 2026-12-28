@@ -50,6 +50,16 @@ pub enum PricesError {
         /// The page it names.
         page: String,
     },
+    /// A model by the name of its window, which nothing looks up.
+    #[error(
+        "{FILE}: {model:?} names a window: write the row as `[model.{name:?}]`, which counts for every window"
+    )]
+    Window {
+        /// The model as it is written.
+        model: String,
+        /// The name that is looked up.
+        name: String,
+    },
     /// A price that nobody can ask.
     #[error(
         "{FILE}: `{key}` of {model:?} is {price}, and a price is a number from zero on"
@@ -181,9 +191,21 @@ impl Prices {
         Ok(prices)
     }
 
-    /// Refuses a model without its page, and a price below zero or none at all.
+    /// The name by which `model` is listed: without the size of its window at the end, as `[1m]`.
+    pub fn name(model: &str) -> &str {
+        model.split_once('[').map_or(model, |(name, _)| name)
+    }
+
+    /// Refuses a model by the name of its window, one without its page, and a price below zero or none at all.
     fn check(&self) -> Result<(), PricesError> {
         for (model, row) in &self.0.model {
+            let name = Prices::name(model);
+            if name != model {
+                return Err(PricesError::Window {
+                    model: model.clone(),
+                    name: name.to_owned(),
+                });
+            }
             if !self.0.page.contains_key(&row.page) {
                 return Err(PricesError::NoPage {
                     model: model.clone(),
@@ -205,10 +227,9 @@ impl Prices {
         Ok(())
     }
 
-    /// The row of `model`: a name with the size of its window at the end, as `[1m]`, is that of the model without.
+    /// The row of `model`, whatever its window.
     fn row(&self, model: &str) -> Option<&Model> {
-        let name = model.split_once('[').map_or(model, |(name, _)| name);
-        self.0.model.get(name)
+        self.0.model.get(Prices::name(model))
     }
 
     /// Whether `model` has a price.
@@ -223,15 +244,21 @@ impl Prices {
         Some(long.map_or(row.card, |long| long.card))
     }
 
-    /// What `most` costs on `model`, in dollars; none where the model's tokens are free, since a program ends each session
-    /// that may cost nothing.
+    /// What `most` costs on `model`, in dollars as claude counts them, which ends a session at them: at the list price where
+    /// there is one, else at the company's. None where the model's tokens are free, since a program ends each session that
+    /// may cost nothing.
     pub fn most(&self, model: &str, most: Most) -> Result<Option<f64>, Unpriced> {
         if !self.lists(model) {
-            return Err(Unpriced(model.to_owned()));
+            return Err(Unpriced(Prices::name(model).to_owned()));
         }
+        let listed = Prices::default();
+        let prices = match listed.lists(model) {
+            true => &listed,
+            false => self,
+        };
         let Most { input, output } = most;
         let usd = Tokens::counted(input, 0, 0, output)
-            .priced(self, model, 0)
+            .priced(prices, model, 0)
             .usd;
         Ok(Some(round4(usd)).filter(|usd| *usd > 0.0))
     }
