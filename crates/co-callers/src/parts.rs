@@ -1,6 +1,7 @@
 //! A Rust file by its parts, read without a compiler: what two states of it do not share.
 
 use proc_macro2::{
+    Group,
     Ident,
     Span,
     TokenStream,
@@ -28,6 +29,7 @@ use syn::{
     ItemMod,
     ItemTrait,
     ItemUse,
+    Signature,
     TraitItem,
     TraitItemFn,
     UseTree,
@@ -222,6 +224,12 @@ trait Calls {
     /// outermost alone, whose text holds the others. It is the whole code where a macro of the standard library is given an
     /// `impl`.
     fn calls(self) -> BTreeSet<String>;
+
+    /// What stands in brackets in it, but for what stands in brackets there, each with the macro that is given it.
+    fn groups(self) -> Vec<(Option<String>, Group)>;
+
+    /// Whether an `impl` stands in it outside of brackets.
+    fn has_impl(&self) -> bool;
 }
 
 impl Calls for TokenStream {
@@ -229,67 +237,79 @@ impl Calls for TokenStream {
         let mut found = BTreeSet::new();
         let mut open = vec![(false, self.clone())];
         while let Some((is_given, code)) = open.pop() {
-            let mut name: Option<String> = None;
-            let mut is_call = false;
-            for token in code {
-                match token {
-                    TokenTree::Group(given) => {
-                        let called = name.take().filter(|_| is_call);
-                        match called {
-                            Some(name) if !EXPRESSIONS.contains(&name.as_str()) => {
-                                found.insert(format!("{name}!{given}"));
-                            }
-                            called => {
-                                open.push((is_given || called.is_some(), given.stream()));
-                            }
-                        }
+            if is_given && code.has_impl() {
+                return BTreeSet::from([self.to_string()]);
+            }
+            for (called, given) in code.groups() {
+                let is_plain = |name: &String| EXPRESSIONS.contains(&name.as_str());
+                match called {
+                    Some(name) if !is_plain(&name) => {
+                        found.insert(format!("{name}!{given}"));
                     }
-                    TokenTree::Punct(mark) if mark.as_char() == '!' && name.is_some() => {
-                        is_call = true;
-                        continue;
-                    }
-                    TokenTree::Ident(ident) if is_given && ident == "impl" => {
-                        return BTreeSet::from([self.to_string()]);
-                    }
-                    TokenTree::Ident(ident) => name = Some(ident.to_string()),
-                    TokenTree::Punct(_) | TokenTree::Literal(_) => name = None,
+                    called => open.push((is_given || called.is_some(), given.stream())),
                 }
-                is_call = false;
             }
         }
         found
     }
+
+    fn groups(self) -> Vec<(Option<String>, Group)> {
+        let mut groups = Vec::new();
+        let mut name: Option<String> = None;
+        let mut is_call = false;
+        for token in self {
+            match token {
+                TokenTree::Group(given) => {
+                    groups.push((name.take().filter(|_| is_call), given));
+                }
+                TokenTree::Punct(mark) if mark.as_char() == '!' && name.is_some() => {
+                    is_call = true;
+                    continue;
+                }
+                TokenTree::Ident(ident) => name = Some(ident.to_string()),
+                TokenTree::Punct(_) | TokenTree::Literal(_) => name = None,
+            }
+            is_call = false;
+        }
+        groups
+    }
+
+    fn has_impl(&self) -> bool {
+        let mut tokens = self.clone().into_iter();
+        tokens.any(|token| matches!(token, TokenTree::Ident(ident) if ident == "impl"))
+    }
 }
 
-/// A function that may have a comment.
-trait Commented: Clone + ToTokens {
-    fn name(&self) -> &Ident;
+/// A function, wherever it stands.
+struct Function {
+    attributes: Vec<Attribute>,
+    /// What stands between them and its signature.
+    before: TokenStream,
+    signature: Signature,
+    body: Option<Block>,
+    at: Span,
+}
 
-    fn attributes(&mut self) -> &mut Vec<Attribute>;
-
-    fn body(&mut self) -> Option<&mut Block>;
-
-    /// Whether its value may stand in a type.
-    fn is_const(&self) -> bool;
-
-    /// Its tokens without that: nothing reads what it says.
-    fn uncommented(&self) -> TokenStream {
-        let mut own = self.clone();
-        own.attributes().retain(|one| !one.path().is_ident("doc"));
-        own.to_token_stream()
+impl Function {
+    /// Its tokens with this `body`, without a comment: nothing reads what it says.
+    fn uncommented(&self, body: Option<&Block>) -> TokenStream {
+        let read = self.attributes.iter();
+        let read = read.filter(|one| !one.path().is_ident("doc"));
+        let mut tokens: TokenStream = read.map(ToTokens::to_token_stream).collect();
+        tokens.extend(self.before.clone());
+        self.signature.to_tokens(&mut tokens);
+        body.to_tokens(&mut tokens);
+        tokens
     }
 
     /// The same without its body; none where that holds an item, where there is none, or where its value may stand in a type.
     fn head(&self) -> Option<TokenStream> {
-        let mut own = self.clone();
-        if own.is_const() {
+        if self.signature.constness.is_some() {
             return None;
         }
-        let body = own.body()?;
         let mut items = Items(false);
-        items.visit_block(body);
-        body.stmts.clear();
-        (!items.0).then(|| own.uncommented())
+        items.visit_block(self.body.as_ref()?);
+        (!items.0).then(|| self.uncommented(None))
     }
 }
 
@@ -302,57 +322,41 @@ impl Visit<'_> for Items {
     }
 }
 
-impl Commented for ItemFn {
-    fn name(&self) -> &Ident {
-        &self.sig.ident
-    }
-
-    fn is_const(&self) -> bool {
-        self.sig.constness.is_some()
-    }
-
-    fn attributes(&mut self) -> &mut Vec<Attribute> {
-        &mut self.attrs
-    }
-
-    fn body(&mut self) -> Option<&mut Block> {
-        Some(&mut self.block)
+impl From<&ItemFn> for Function {
+    fn from(own: &ItemFn) -> Function {
+        Function {
+            attributes: own.attrs.clone(),
+            before: own.vis.to_token_stream(),
+            signature: own.sig.clone(),
+            body: Some((*own.block).clone()),
+            at: own.span(),
+        }
     }
 }
 
-impl Commented for ImplItemFn {
-    fn name(&self) -> &Ident {
-        &self.sig.ident
-    }
-
-    fn is_const(&self) -> bool {
-        self.sig.constness.is_some()
-    }
-
-    fn attributes(&mut self) -> &mut Vec<Attribute> {
-        &mut self.attrs
-    }
-
-    fn body(&mut self) -> Option<&mut Block> {
-        Some(&mut self.block)
+impl From<&ImplItemFn> for Function {
+    fn from(own: &ImplItemFn) -> Function {
+        let mut before = own.vis.to_token_stream();
+        own.defaultness.to_tokens(&mut before);
+        Function {
+            attributes: own.attrs.clone(),
+            before,
+            signature: own.sig.clone(),
+            body: Some(own.block.clone()),
+            at: own.span(),
+        }
     }
 }
 
-impl Commented for TraitItemFn {
-    fn name(&self) -> &Ident {
-        &self.sig.ident
-    }
-
-    fn is_const(&self) -> bool {
-        self.sig.constness.is_some()
-    }
-
-    fn attributes(&mut self) -> &mut Vec<Attribute> {
-        &mut self.attrs
-    }
-
-    fn body(&mut self) -> Option<&mut Block> {
-        self.default.as_mut()
+impl From<&TraitItemFn> for Function {
+    fn from(own: &TraitItemFn) -> Function {
+        Function {
+            attributes: own.attrs.clone(),
+            before: TokenStream::new(),
+            signature: own.sig.clone(),
+            body: own.default.clone(),
+            at: own.span(),
+        }
     }
 }
 
@@ -501,14 +505,14 @@ impl Parts {
         });
     }
 
-    fn add_function(&mut self, within: Within<'_>, own: &impl Commented, is_test: bool) {
-        let key = within.key(&own.name(), Kind::Item);
-        let mut whole = own.clone();
-        self.add(key.clone(), &own.uncommented(), own.span());
+    fn add_function(&mut self, within: Within<'_>, own: &Function, is_test: bool) {
+        let key = within.key(&own.signature.ident, Kind::Item);
+        let whole = own.uncommented(own.body.as_ref());
+        self.add(key.clone(), &whole, own.at);
         if let Some(part) = self.parts.get_mut(&key).and_then(|own| own.last_mut()) {
             part.head = own.head().map(|head| head.to_string());
-            part.calls = own.to_token_stream().calls();
-            part.is_rewritten = within.is_rewritten || whole.attributes().rewrite();
+            part.calls = whole.calls();
+            part.is_rewritten = within.is_rewritten || own.attributes.rewrite();
             part.is_test = is_test;
         }
     }
@@ -524,7 +528,7 @@ impl Parts {
             Item::Impl(item) => return self.take_impl(within, item),
             Item::Trait(item) => return self.take_trait(within, item),
             Item::Fn(own) => {
-                return self.add_function(within, own, own.attrs.make_a_test());
+                return self.add_function(within, &own.into(), own.attrs.make_a_test());
             }
             Item::Mod(own) => {
                 // Who may see it changes nothing that runs.
@@ -610,7 +614,7 @@ impl Parts {
         for part in &item.items {
             let (name, text) = match part {
                 ImplItem::Fn(own) => {
-                    self.add_function(within, own, false);
+                    self.add_function(within, &own.into(), false);
                     continue;
                 }
                 ImplItem::Const(own) => (own.ident.to_string(), own.to_token_stream()),
@@ -640,7 +644,7 @@ impl Parts {
         for part in &item.items {
             let (name, text) = match part {
                 TraitItem::Fn(own) => {
-                    self.add_function(within, own, false);
+                    self.add_function(within, &own.into(), false);
                     continue;
                 }
                 TraitItem::Const(own) => (own.ident.to_string(), own.to_token_stream()),
