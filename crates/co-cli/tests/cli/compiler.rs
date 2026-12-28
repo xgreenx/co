@@ -782,7 +782,8 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     let world = tempfile::tempdir()?;
     let compiler = compiler(world.path(), &["acme/station/main"])?;
     fs::write(compiler.folder.join("acme/station/main/target/main"), "")?;
-    // In the place of the program that compiles: it tells what it finds, leaves something and goes on until it is stopped.
+    // In the place of the program that compiles: it tells what it finds, leaves something and goes on until it is stopped or the
+    // test is gone, whether or not somebody read that it began.
     let program = world.path().join("co");
     let goes_on = world.path().join("goes-on");
     // A pipe with a name: whoever reads it waits until the build began.
@@ -792,7 +793,7 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     fs::write(
         &program,
         script(&format!(
-            "finds=$(ls \"$3/target\")\ntouch \"$3/target/more\"\n[ -e {0} ] && echo > {1}\nwhile [ -e {0} ] && [ ! -e \"$3.stop\" ]; do sleep 0.01; done\nnever $finds",
+            "finds=$(ls \"$3/target\")\ntouch \"$3/target/more\"\n[ -e {0} ] && {{ echo > {1} & }}\nwhile [ -e {0} ] && [ ! -e \"$3.stop\" ] && kill -0 $PPID; do sleep 0.01; done\nkill $! 2> /dev/null\nnever $finds",
             goes_on.display(),
             begun.display()
         )),
