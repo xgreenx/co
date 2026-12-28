@@ -102,6 +102,7 @@ pub use lanes::{
     Places,
     ProgramRun,
     Renewal,
+    WholeRun,
 };
 pub use lent::{
     LentError,

@@ -21,6 +21,7 @@ use co_run::{
     NamedTests,
     Places,
     What,
+    WholeRun,
 };
 use jiff::SignedDuration;
 use tempfile::TempDir;
@@ -505,6 +506,58 @@ fn the_whole_run_of_a_command_is_asked_for_by_the_words_that_co_takes() {
     ] {
         assert_eq!(NamedTests::whole_run(words, "why"), asked);
     }
+}
+
+/// Breaks: take the name of a file, a crate or an option for the name of a test; miss a name behind an option's value; or take a
+/// run of ignored tests, a build or a list for one that a push makes.
+#[test]
+fn a_whole_run_is_known_from_the_tests_that_are_named() {
+    for (line, whole) in [
+        ("cargo clippy", Some(WholeRun::Clippy)),
+        (
+            "cargo clippy -p engine --all-targets --locked -- -D warnings",
+            Some(WholeRun::Clippy),
+        ),
+        ("cargo test", Some(WholeRun::Tests)),
+        (
+            "cargo test --workspace --no-fail-fast",
+            Some(WholeRun::Tests),
+        ),
+        ("cargo test --workspace --test one", Some(WholeRun::Tests)),
+        ("cargo test -p engine", Some(WholeRun::Tests)),
+        ("cargo test -p engine -- --nocapture", Some(WholeRun::Tests)),
+        (
+            "cargo test --test one -- --skip slow",
+            Some(WholeRun::Tests),
+        ),
+        ("cargo nextest run --workspace", Some(WholeRun::Tests)),
+        ("forge test --match-path a.t.sol", Some(WholeRun::Tests)),
+        (
+            "npx playwright test tests/a.spec.ts --project=laptop",
+            Some(WholeRun::Tests),
+        ),
+        (
+            "pnpm -C ts/packages/popup exec playwright test",
+            Some(WholeRun::Tests),
+        ),
+        ("cargo test --workspace --test one it_stands", None),
+        ("cargo test --test-threads 1 it_stands -- --exact", None),
+        ("cargo nextest run -p engine it_stands", None),
+        ("cargo nextest list", None),
+        ("forge test --match-test test_pays", None),
+        ("forge test --mt=test_pays", None),
+        ("npx playwright test tests/a.spec.ts -g pays", None),
+        ("npx playwright test --grep=pays", None),
+        ("cargo test --test one -- --ignored", None),
+        ("cargo test --workspace --no-run", None),
+        ("cargo check --workspace", None),
+        ("forge build", None),
+        ("all-tests", None),
+    ] {
+        assert_eq!(WholeRun::of(&words(line)), whole, "{line}");
+    }
+    let empty = ["cargo", "test", ""].map(str::to_owned);
+    assert_eq!(WholeRun::of(&empty), Some(WholeRun::Tests), "an empty name");
 }
 
 /// Breaks: leave out the list, the free programs or the words after `--`.

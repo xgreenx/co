@@ -40,6 +40,10 @@ use crate::{
     silent::Silent,
 };
 
+mod whole;
+
+pub use whole::WholeRun;
+
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 
