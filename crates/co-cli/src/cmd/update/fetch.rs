@@ -141,7 +141,7 @@ checked_text!(
 );
 
 impl Sum {
-    fn of(bytes: &[u8]) -> Sum {
+    pub(crate) fn of(bytes: &[u8]) -> Sum {
         Sum(hex::encode(Sha256::digest(bytes)))
     }
 }

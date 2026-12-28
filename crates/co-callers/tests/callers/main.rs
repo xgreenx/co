@@ -14,6 +14,8 @@ mod guards;
 mod holes;
 mod lints;
 mod loaded;
+#[cfg(target_os = "macos")]
+mod making;
 mod older;
 mod opens;
 mod page;
