@@ -10,7 +10,7 @@ use std::{
 };
 
 use co_core::{
-    PullRequestRef,
+    NamesChange,
     UnreadFiles,
     checked_text,
 };
@@ -131,13 +131,13 @@ impl Gap {
         }
     }
 
-    /// The same for `pr`, with how it goes on where neither time nor its author helps.
-    pub fn told(&self, pr: &PullRequestRef) -> String {
+    /// The same for `change`, with how it goes on where neither time nor its author helps.
+    pub fn told(&self, change: &impl NamesChange) -> String {
         match self {
             Gap::NotYet(why) | Gap::Author(why) => why.clone(),
             Gap::Tool(why) => format!(
                 "{why}\nIt is tried again by itself. A team lead of its task lets a file pass that can't wait for the mend: \
-                 `co pr pass {pr} --file <file> --because \"<why>\"`."
+                 `co pr pass {change} --file <file> --because \"<why>\"`."
             ),
         }
     }

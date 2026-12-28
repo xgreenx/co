@@ -85,20 +85,24 @@ impl Duty for Unbuilt {
             return Ok(Vec::new());
         };
         let open: Vec<UnderReview> = open.into_iter().flatten().collect();
-        let links: BTreeSet<String> =
-            open.iter().map(|request| request.pr.to_string()).collect();
+        let links: BTreeSet<String> = open
+            .iter()
+            .map(|request| request.name.to_string())
+            .collect();
         told.0.retain(|link, _| links.contains(link));
         let mut unbuilt = Vec::new();
         for request in open.iter().filter(|one| one.ours && !one.draft) {
-            let is_told = told.0.get(&request.pr.to_string()) == Some(&request.head);
+            let is_told = told.0.get(&request.name.to_string()) == Some(&request.head);
             let fault = || {
-                let shelf = Shelf::of(&self.state, &request.pr.repo);
+                let shelf = Shelf::of(&self.state, request.name.repo());
                 shelf.fault(&request.head, None).map_err(Refusal::of)
             };
             let by_lints = || {
-                let stop =
-                    self.looks
-                        .stops(&request.pr, &request.head, &UnreadFiles::default());
+                let stop = self.looks.stops(
+                    &request.name.change(),
+                    &request.head,
+                    &UnreadFiles::default(),
+                );
                 matches!(stop, Some(Gap::Author(_) | Gap::NotYet(_)))
             };
             if !is_told
@@ -114,8 +118,8 @@ impl Duty for Unbuilt {
         let authors = self.staff.authors()?;
         let mut tells = Vec::new();
         for (request, why) in unbuilt {
-            let link = request.pr.to_string();
-            if let Some(author) = authors.get(&request.pr) {
+            let link = request.name.to_string();
+            if let Some(author) = authors.get(&request.name.change()) {
                 let text = format!(
                     "**{link} does not build whole** with Rust {}, at {}: the lints and the call paths leave out what does not.\n{why}",
                     Compiler::SERVES.version(),

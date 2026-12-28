@@ -99,6 +99,7 @@ use co_watch::{
     mergelooks::MergeLooks,
     offers::OfferNews,
     onduty::OnDuty,
+    openchanges::OpenChanges,
     placeline::PlaceLine,
     program::{
         Built,
@@ -172,6 +173,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// Tells those, and the open changes of the repositories of this computer.
+    pub open_changes: Arc<OpenChanges>,
     /// Whose index is built next.
     pub turns: Arc<TurnServed>,
     /// The last looks that found nobody at rest.
@@ -255,7 +258,7 @@ impl<'d> Common<'d> {
         let (runs, runs_heard) =
             RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
-        let (indexes, indexes_heard) = IndexNews::of();
+        let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room));
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
             (Release::workflow(), Commit::CHECKS),
@@ -300,6 +303,11 @@ impl<'d> Common<'d> {
         };
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
+        let open_changes = Arc::new(OpenChanges {
+            requests: Arc::clone(&standings),
+            staff: Arc::clone(&staff),
+            here: daemon.here(),
+        });
         let checks = HeadChecks::of(github.clone(), Arc::clone(&room))
             .told_by(daemon.parts.hooks());
         let checks = Arc::new(checks);
@@ -374,9 +382,11 @@ impl<'d> Common<'d> {
             carried: Arc::new(carried),
             turns: Arc::new(TurnServed {
                 state: daemon.linter.state.clone(),
-                reviewed: Arc::clone(&standings) as _,
+                reviewed: Arc::clone(&open_changes) as _,
+                here: daemon.here(),
                 writes: Mutex::default(),
             }),
+            open_changes,
             standings,
             ripe: Arc::default(),
             checks,

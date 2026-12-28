@@ -100,6 +100,7 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     offers::OfferNews,
+    openchanges::Here,
     prs::Hears as _,
     selfmerge::{
         Judged,
@@ -357,6 +358,7 @@ impl Desk {
             turns: Arc::new(TurnServed {
                 state: tasks.suite().root().to_owned(),
                 reviewed: Arc::new(Unknown),
+                here: Here { places: Vec::new() },
                 writes: Mutex::default(),
             }),
             news: news.clone(),

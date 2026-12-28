@@ -91,7 +91,10 @@ use co_store::{
 use jiff::Timestamp;
 
 use crate::{
-    callersindex::UnderReview,
+    callersindex::{
+        ReviewBase,
+        UnderReview,
+    },
     event::{
         GitHubEvent,
         PrChange,
@@ -514,6 +517,11 @@ impl Told {
         self.behind.get(pr).copied().unwrap_or(self.at)
     }
 
+    /// Whether a look at GitHub ended, one that found no request too.
+    pub(crate) fn is_read(&self) -> bool {
+        self.at.is_some()
+    }
+
     /// Each repository of which it knows a request.
     pub(crate) fn repositories(&self) -> BTreeSet<Repo> {
         self.requests.keys().map(|pr| pr.repo.clone()).collect()
@@ -531,9 +539,9 @@ impl Told {
             .map(|(pr, one)| Some((pr, one.ci.as_ref()?, one.activity.as_ref())))
             .collect();
         let told = read?.into_iter().map(|(pr, ci, activity)| UnderReview {
-            pr: pr.clone(),
+            name: pr.clone().into(),
             head: ci.head.clone(),
-            base: ci.base.clone(),
+            base: ReviewBase::Branch(ci.base.clone()),
             ours: !ci.cross && ci.opener.opened_by_us(),
             draft: ci.draft,
             pushed: activity

@@ -27,6 +27,7 @@ use co_core::{
     Scope,
     Sha,
     Subject,
+    UnreadFiles,
     Verdict,
     company::{
         Place,
@@ -40,6 +41,7 @@ use co_fixtures::{
     },
     tasks::verdict_of,
 };
+use co_lints::Gap;
 use co_review::{
     change::Checkout,
     company::{
@@ -51,6 +53,7 @@ use co_review::{
         DiffAsk,
         Whole,
     },
+    lints_pass::LintsPass,
     merge::{
         Files,
         local::{
@@ -101,7 +104,6 @@ struct Machine {
     /// Since when the last one was asked for.
     since: Cell<Option<At>>,
     settings: Files,
-    lints: Files,
 }
 
 impl AsksBeforeMerge for Machine {
@@ -125,11 +127,6 @@ impl AsksBeforeMerge for Machine {
 
     fn settings(&self, _: &ChangeName, _: &Sha) -> Result<Files, Refusal> {
         Ok(self.settings.clone())
-    }
-
-    fn lints(&self, _: &Path, (base, head): (&Sha, &Sha)) -> Result<Files, Refusal> {
-        assert_ne!(base, head, "nothing to read");
-        Ok(self.lints.clone())
     }
 }
 
@@ -155,7 +152,6 @@ impl Shop {
                 asked: RefCell::default(),
                 since: Cell::default(),
                 settings: Files::Elsewhere,
-                lints: Files::Clean("nothing".to_owned()),
             },
         };
         let repos = vec![repo.to_owned()];
@@ -615,17 +611,54 @@ fn a_fault_of_the_company_s_settings_stops_its_own_change_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: merge a place that a lint refuses; or keep it to itself which files no lint read.
+/// Breaks: merge a place that a lint refuses, also where the main branch holds it already; or merge before the lints looked.
 #[test]
-fn a_place_that_a_lint_refuses_stops_the_merge() -> Outcome {
-    let mut shop = Shop::open()?;
+fn a_change_merges_once_the_lints_let_it() -> Outcome {
+    let shop = Shop::open()?;
     let change = shop.reviewed()?;
-    shop.asks.lints = Files::Faulty("fn next belongs on Row".to_owned());
+    let refuses = |gap: &Gap| {
+        shop.desk.lints.0.replace(Some(gap.clone()));
+        shop.refuses(change)
+    };
+    let find = Gap::Author("fn next belongs on Row".to_owned());
+    for gap in [&find, &Gap::NotYet("the lints have not looked".to_owned())] {
+        let why = refuses(gap)?;
+        assert!(why.contains(gap.why()), "{why}");
+    }
+    shop.git(&["merge", "-q", "--ff-only", "brakes"]);
+    let why = refuses(&find)?;
+    assert!(why.contains(find.why()), "{why}");
+    shop.desk.lints.0.take();
+    shop.merges("team-lead", change)?;
+    Ok(())
+}
+
+/// Breaks: take the pass of a change's files from another than its team lead, or for a change that is merged; or keep the
+/// change from its merge after it.
+#[test]
+fn a_file_that_the_team_lead_lets_pass_holds_no_change() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let gap = Gap::Tool("no such crate".to_owned());
+    shop.desk.lints.0.replace(Some(gap));
     let why = shop.refuses(change)?;
-    assert!(why.contains("fn next belongs on Row"), "{why}");
-    let unread = "the lints did not read `a.rs`".to_owned();
-    shop.asks.lints = Files::Pass(unread.clone());
-    assert_eq!(shop.merges("team-lead", change)?.unread, Some(unread));
+    assert!(why.contains("`co pr pass C-0001 --file"), "{why}");
+
+    let lints = ["free-function".to_owned()].into();
+    let unread = UnreadFiles([("a.rs".to_owned(), lints)].into());
+    let pass = LintsPass {
+        change: change.into(),
+        sha: None,
+        files: vec!["a.rs".to_owned()],
+        because: "the crate comes tomorrow".to_owned(),
+    };
+    let passes = |key: &str| shop.desk.co(key).pass_lints(&pass, &unread);
+    assert!(passes("developer").is_err());
+    shop.refuses(change)?;
+    assert_eq!(passes("team-lead")?, unread);
+    shop.merges("team-lead", change)?;
+    let why = passes("team-lead").refused();
+    assert!(why.contains("C-0001 is no open change"), "{why}");
     Ok(())
 }
 

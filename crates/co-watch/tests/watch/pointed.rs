@@ -36,7 +36,6 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_watch::{
     callersindex::{
-        IndexNews,
         KeepsNothing,
         Pace,
         Place,
@@ -299,7 +298,7 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() 
     };
     let (origin, main) = clone.desk.main_of("p/q");
     let comes = UnderReview {
-        pr: "https://github.com/p/q/pull/7".parse().expect("a request"),
+        name: "https://github.com/p/q/pull/7".parse().expect("a request"),
         ..clone.desk.request(&Desk::head(&origin, 2))
     };
     let theirs = UnderReview {
@@ -325,7 +324,7 @@ fn a_request_that_comes_during_a_build_goes_before_the_next_change_of_a_clone() 
 #[test]
 fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let clone = Clone::new();
-    let (news, heard) = IndexNews::of();
+    let (news, heard) = clone.desk.hears();
     let news = Arc::new(news);
     let served = |open, waiting| {
         Arc::new(PointServed {
@@ -341,7 +340,7 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
         waits,
     };
     let mut ours = clone.desk.request(&clone.pointed.head);
-    ours.pr = "https://github.com/far/away/pull/7"
+    ours.name = "https://github.com/far/away/pull/7"
         .parse()
         .expect("a request");
     let of_request = served(vec![ours], 0);

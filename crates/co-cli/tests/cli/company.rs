@@ -1340,6 +1340,7 @@ impl Desk {
                 ),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
         };
         verdict.record(&company, &store, reads, out)

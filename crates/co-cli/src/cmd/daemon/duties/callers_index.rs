@@ -41,7 +41,6 @@ impl Starting<'_> {
     pub(crate) fn callers_index(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
-            standings,
             staff,
             indexes_heard,
             ..
@@ -71,7 +70,9 @@ impl Starting<'_> {
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
             works: Arc::clone(staff) as Arc<dyn Works>,
-            reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+            hooks: daemon.parts.hooks(),
+            reviewed: Arc::clone(&self.common.open_changes) as Arc<dyn Reviewed>,
+            here: daemon.here(),
             runs,
             heard: indexes_heard.clone(),
             mains: MainNames::default(),

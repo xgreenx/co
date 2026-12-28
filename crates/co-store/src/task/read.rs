@@ -13,7 +13,7 @@ use co_core::{
     ChangeOpened,
     Event,
     EventError,
-    PullRequestRef,
+    NamesChange,
     Refuses,
     Repo,
     Sha,
@@ -121,10 +121,10 @@ impl Listing {
         Some(holding.find(|task| task.open()).unwrap_or(first))
     }
 
-    /// The files of `pr` that its merge at `head` waits for no lint at, with these lints.
-    pub fn lints_passed(&self, pr: &PullRequestRef, head: &Sha) -> UnreadFiles {
-        let task = self.task_of(&pr.into());
-        let passed = task.and_then(|task| task.lints_passed.get(pr));
+    /// The files of `change` that its merge at `head` waits for no lint at, with these lints.
+    pub fn lints_passed(&self, change: &impl NamesChange, head: &Sha) -> UnreadFiles {
+        let task = self.task_of(&change.subject());
+        let passed = task.and_then(|task| task.lints_passed.get(change));
         passed.map(|passed| passed.at(head)).unwrap_or_default()
     }
 

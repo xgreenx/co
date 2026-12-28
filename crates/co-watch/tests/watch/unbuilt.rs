@@ -17,6 +17,7 @@ use co_fixtures::tasks::{
 use co_messages::members::KeptStaff;
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -69,9 +70,9 @@ impl Case {
 
     fn request(head: &Sha) -> UnderReview {
         UnderReview {
-            pr: URL.parse().expect("a pull request"),
+            name: URL.parse().expect("a pull request"),
             head: head.clone(),
-            base: "main".to_owned(),
+            base: ReviewBase::Branch("main".to_owned()),
             ours: true,
             draft: false,
             pushed: None,

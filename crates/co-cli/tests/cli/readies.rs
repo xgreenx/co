@@ -57,6 +57,7 @@ use co_store::{
 };
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -131,9 +132,9 @@ impl Draft {
     /// It among those that are open.
     fn under_review(&self) -> Outcome<UnderReview> {
         Ok(UnderReview {
-            pr: "https://github.com/acme/station/pull/7".parse()?,
+            name: "https://github.com/acme/station/pull/7".parse()?,
             head: self.head.clone(),
-            base: "main".to_owned(),
+            base: ReviewBase::Branch("main".to_owned()),
             ours: true,
             draft: true,
             pushed: None,
@@ -173,6 +174,7 @@ impl Draft {
                             address: format!("file://{}/", at(origin).display()),
                             protocol: "file",
                             login: FetchLogin::Nobody,
+                            checkouts: Default::default(),
                         },
                         forks: Arc::default(),
                     })),

@@ -3,7 +3,10 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io,
@@ -19,7 +22,9 @@ use std::{
 
 use co_callers::Shelf;
 use co_core::{
-    PullRequestRef,
+    ChangeName,
+    CompanySession,
+    Refusal,
     Repo,
     Sha,
     Whole as _,
@@ -42,6 +47,10 @@ use crate::{
         CallersIndexError,
         Reviewed,
         UnderReview,
+    },
+    openchanges::{
+        Here,
+        ReviewName,
     },
     state::{
         StateError,
@@ -96,7 +105,8 @@ impl<T: Clone + PartialEq> Line<T> {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Head {
     /// Which request.
-    pub pr: PullRequestRef,
+    #[serde(rename = "pr")]
+    pub name: ReviewName,
     /// The commit.
     pub sha: Sha,
 }
@@ -105,7 +115,7 @@ impl Head {
     /// That of `request`.
     pub fn of(request: &UnderReview) -> Head {
         Head {
-            pr: request.pr.clone(),
+            name: request.name.clone(),
             sha: request.head.clone(),
         }
     }
@@ -156,7 +166,7 @@ impl Lines {
     /// Whether the turn of `head`, which begins, tells how long a build takes: it does not where its own went on from a daemon
     /// before, or where another of its repository did and is waited for.
     pub(crate) fn tells_time(&mut self, head: &Head) -> bool {
-        let of_repo = |build: &UnderWay| build.repo == head.pr.repo;
+        let of_repo = |build: &UnderWay| build.repo == *head.name.repo();
         let tells = !self.outlived.as_ref().is_some_and(of_repo);
         self.outlived.take_if(|build| {
             of_repo(build) && build.head.as_ref().is_none_or(|own| own == head)
@@ -245,12 +255,15 @@ struct Asked {
     at: Timestamp,
     #[serde(default)]
     by: Asker,
+    /// Who hears once the merge of a change goes: the sessions that asked for it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    sessions: BTreeSet<CompanySession>,
 }
 
 /// That of each request.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-struct Asks(BTreeMap<PullRequestRef, Asked>);
+struct Asks(BTreeMap<ReviewName, Asked>);
 
 impl Asks {
     fn file(state: &Path) -> Result<StateFile<Asks>, StateError> {
@@ -263,7 +276,7 @@ impl Asks {
     /// does a merge that asked for one count while that is a draft again.
     fn turn(&self, request: &UnderReview) -> Turn {
         let pushed = Reverse(request.pushed);
-        let asked = self.0.get(&request.pr);
+        let asked = self.0.get(&request.name);
         let asked = asked.filter(|asked| asked.head == request.head);
         match (request.draft, asked) {
             (false, Some(asked)) if asked.by == Asker::Merge => Turn::Merges(asked.at),
@@ -399,7 +412,7 @@ impl Wait {
             .filter(|_| !begun)
             .map(|build| &build.repo)
             .into_iter()
-            .chain(ahead.map(|one| &one.pr.repo))
+            .chain(ahead.map(|one| one.name.repo()))
             .collect();
         let took = |repo: &Repo| lines.took.get(repo).copied();
         Some(Wait {
@@ -408,7 +421,7 @@ impl Wait {
             takes: repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
                 Some(all.saturating_add(took(repo)?))
             }),
-            own: took(&head.pr.repo),
+            own: took(head.name.repo()),
         })
     }
 
@@ -464,34 +477,121 @@ pub struct TurnServed {
     pub state: PathBuf,
     /// Tells the open requests.
     pub reviewed: Arc<dyn Reviewed>,
+    /// The repositories that stand on this computer.
+    pub here: Here,
     /// Held while the file of the asks is written.
     pub writes: Mutex<()>,
 }
 
 impl TurnServed {
-    /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
-    pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
-        self.keep(head, Asker::Merge, now)
+    /// Has the commit `sha` of `change`, whose merge `session` asked for at `now` and the lints alone keep back, built before all
+    /// others, and gives how long that takes; none where it waits for no build. The ask stands until [`TurnServed::answers`]
+    /// takes it out.
+    pub fn change_waits(
+        &self,
+        (change, sha): (&ChangeName, &Sha),
+        session: &CompanySession,
+        now: Timestamp,
+    ) -> Result<Option<Wait>, Refusal> {
+        let places = self.here.places.iter();
+        let open = places.filter_map(|place| self.reviewed.under_review(&place.repo));
+        let name = open
+            .flatten()
+            .map(|one| one.name)
+            .find(|name| name.change() == *change)
+            .ok_or_else(|| Refusal::new(format!("{change} is not seen open yet")))?;
+        let head = Head {
+            name,
+            sha: sha.clone(),
+        };
+        let by = (Asker::Merge, Some(session));
+        self.waits(&head, by, now).map_err(Refusal::of)
     }
 
-    /// Keeps that `by` asked for `head` at `now`, and lets go the asks of requests that are open no more. One at another head
-    /// than the open request has stays: the daemon may not have read the last push yet.
-    fn keep(&self, head: &Head, by: Asker, now: Timestamp) -> Result<(), StateError> {
+    /// The heads of the changes whose merge somebody waits for.
+    pub(crate) fn changes_asked(&self) -> Result<Vec<Head>, StateError> {
+        let file = Asks::file(&self.state)?;
+        let asks = file.state().0.iter();
+        let of_change = asks.filter(|(name, asked)| {
+            name.pull_request().is_none() && asked.by == Asker::Merge
+        });
+        let heads = of_change.map(|(name, asked)| Head {
+            name: name.clone(),
+            sha: asked.head.clone(),
+        });
+        Ok(heads.collect())
+    }
+
+    /// Takes the ask of a merge for `head` out; gives who asked.
+    pub(crate) fn answers(
+        &self,
+        head: &Head,
+    ) -> Result<BTreeSet<CompanySession>, StateError> {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
-        asks.0.retain(|pr, _| {
-            let open = self.reviewed.under_review(&pr.repo);
-            open.is_none_or(|open| open.iter().any(|one| one.pr == *pr))
-        });
-        let asked = Asked {
-            head: head.sha.clone(),
-            at: now,
-            by,
+        let of_merge = |asked: &Asked| asked.head == head.sha && asked.by == Asker::Merge;
+        let mut sessions = BTreeSet::new();
+        if asks.0.get(&head.name).is_some_and(of_merge)
+            && let Some(asked) = asks.0.remove(&head.name)
+        {
+            file.save(&asks)?;
+            sessions = asked.sessions;
+        }
+        drop(writes);
+        Ok(sessions)
+    }
+
+    /// How long the build of `head` takes, for which `by` asks at `now`; none where it waits for none.
+    fn waits(
+        &self,
+        head: &Head,
+        by: (Asker, Option<&CompanySession>),
+        now: Timestamp,
+    ) -> Result<Option<Wait>, CallersIndexError> {
+        self.keep(head, by, now)?;
+        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
+        let waiting = Waiting {
+            state: &self.state,
+            reviewed: &*self.reviewed,
         };
-        let known = asks.0.get(&head.pr);
-        if known.is_none_or(|known| known.head != head.sha || known.by != by) {
-            asks.0.insert(head.pr.clone(), asked);
+        let due = waiting.ours(kept.state(), now)?;
+        due.read?;
+        Ok(Wait::of(head, kept.state(), &due.requests))
+    }
+
+    /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
+    pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
+        self.keep(head, (Asker::Merge, None), now)
+    }
+
+    /// Keeps that `by` asked for `head` at `now`, and in which `session`, and lets go the asks of requests that are open no
+    /// more. One at another head than the open request has stays: the daemon may not have read the last push yet.
+    fn keep(
+        &self,
+        head: &Head,
+        (by, session): (Asker, Option<&CompanySession>),
+        now: Timestamp,
+    ) -> Result<(), StateError> {
+        let writes = self.writes.lock().whole();
+        let mut file = Asks::file(&self.state)?;
+        let mut asks = file.state().clone();
+        asks.0.retain(|name, _| {
+            let open = self.reviewed.under_review(name.repo());
+            open.is_none_or(|open| open.iter().any(|one| one.name == *name))
+        });
+        let known = asks.0.get_mut(&head.name);
+        match known.filter(|known| known.head == head.sha && known.by == by) {
+            Some(known) => known.sessions.extend(session.cloned()),
+            None => {
+                let asked = Asked {
+                    head: head.sha.clone(),
+                    at: now,
+                    by,
+                    sessions: session.cloned().into_iter().collect(),
+                };
+                asks.0.insert(head.name.clone(), asked);
+            }
         }
         let saved = file.save(&asks).map(drop);
         drop(writes);
@@ -504,15 +604,6 @@ impl Serves for TurnServed {
     type Error = CallersIndexError;
 
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
-        let now = Timestamp::now();
-        self.keep(&head, Asker::Author, now)?;
-        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
-        let waiting = Waiting {
-            state: &self.state,
-            reviewed: &*self.reviewed,
-        };
-        let due = waiting.ours(kept.state(), now)?;
-        due.read?;
-        Ok(Wait::of(&head, kept.state(), &due.requests))
+        self.waits(&head, (Asker::Author, None), Timestamp::now())
     }
 }

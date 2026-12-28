@@ -1,6 +1,7 @@
 //! What a daemon serves, and what it may reach from there.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io,
     path::{
@@ -22,6 +23,7 @@ use co_core::{
     Home,
     Live,
     Refusal,
+    company::places,
 };
 use co_github::{
     Connections,
@@ -130,15 +132,20 @@ impl Serves {
         }
     }
 
-    /// Where git fetches from, signed in as `login`; for a rehearsal nowhere, and nobody signs in.
-    pub fn source(&self, login: FetchLogin) -> Source {
+    /// Where git fetches from: a repository of this computer from its checkout below `home`, any other from GitHub, signed
+    /// in as `login`. A rehearsal has the first alone, below its own home, and nobody signs in.
+    pub fn source(&self, login: FetchLogin, home: &Home) -> Source {
         match self {
-            Serves::Company | Serves::Copy(_) => Source::github(login),
+            Serves::Company | Serves::Copy(_) => {
+                Source::github(login).with_places(places(), home)
+            }
             Serves::Rehearsal(_) => Source {
                 address: NO_REPOSITORY.to_owned(),
                 protocol: "file",
                 login: FetchLogin::Nobody,
-            },
+                checkouts: BTreeMap::new(),
+            }
+            .with_places(places(), home),
         }
     }
 }
