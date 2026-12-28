@@ -89,9 +89,9 @@ const GIT: Duration = Duration::from_secs(10);
 const TRACES: &str = ".json.gz";
 /// The ending of every reading's file, whoever made it.
 const ENDING: &str = ".gz";
-/// The ending of the file of a commit's tests. Its number is that of the rule by which a test's digest is made, and of the
-/// file's form: a change of either raises it, since digests of two rules tell nothing of each other.
-const TESTS: &str = ".tests-1.gz";
+/// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
+/// version finds none of another's.
+const TESTS: &str = ".tests-2.gz";
 /// The ending of the file of what the tests of a commit ran. The record says its own form.
 const RAN: &str = ".ran.gz";
 /// How many bytes those of all commits may take together before one goes that none needs.
@@ -581,18 +581,13 @@ impl Shelf {
             if let Some(record) = record.flatten()
                 && let Some(tests) = bases.tests(&commit)?
             {
-                let affected = tests.picked(clone, tree, Some(&record), runner)?;
-                if affected.is_some() {
-                    return Ok(affected);
-                }
+                return Ok(Some(tests.picked(clone, tree, Some(&record), runner)?));
             }
             nearest.get_or_insert(commit);
         }
         let tests = nearest.map(|commit| bases.tests(&commit)).transpose()?;
-        match tests.flatten() {
-            Some(tests) => Ok(tests.picked(clone, tree, None, runner)?),
-            None => Ok(None),
-        }
+        let picked = |tests: Tests| tests.picked(clone, tree, None, runner);
+        Ok(tests.flatten().map(picked).transpose()?)
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.

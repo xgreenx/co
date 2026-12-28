@@ -50,11 +50,9 @@ pub(crate) const SCRIPT: &str = "build.rs";
 pub(crate) struct Tests {
     /// The commit.
     pub(crate) commit: Sha,
-    /// Its code, tests included, with who uses what; none in a list of an older version.
-    #[serde(default)]
-    pub(crate) links: Option<Links>,
+    /// Its code, tests included, with who uses what.
+    pub(crate) links: Links,
     /// The files that the build script of each package reads, by the package.
-    #[serde(default)]
     pub(crate) scripts: BTreeMap<String, BTreeSet<Reads>>,
     /// The tests that the compiler left out, as code for another system, by file and name.
     pub(crate) left_out: BTreeSet<(String, String)>,
@@ -146,7 +144,7 @@ impl Tests {
         }
         Ok(Tests {
             commit: files.commit.clone(),
-            links: Some(links),
+            links,
             scripts,
             left_out: BTreeSet::new(),
             lacks: Vec::new(),

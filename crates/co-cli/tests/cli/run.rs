@@ -2480,7 +2480,7 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 
 /// The index of a commit whose `one` and `two` each have a test.
 const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[],"lacks":[],
-  "links":{"packages":{"":"engine"},"pieces":[
+  "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,

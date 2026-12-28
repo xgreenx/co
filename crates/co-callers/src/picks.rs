@@ -97,17 +97,15 @@ struct Found {
 
 impl Tests {
     /// The tests that the change from its commit to the files of `tree` in `clone` can affect, by
-    /// `record`, what each of them ran there, where there is one; none without a list of the code.
+    /// `record`, what each of them ran there, where there is one.
     pub(crate) fn picked(
         &self,
         clone: &Path,
         tree: &Sha,
         record: Option<&Record>,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Affected>, RunError> {
-        let Some(links) = &self.links else {
-            return Ok(None);
-        };
+    ) -> Result<Affected, RunError> {
+        let links = &self.links;
         let [files, now] = [&self.commit, tree].map(|commit| Files {
             clone,
             commit,
@@ -146,7 +144,7 @@ impl Tests {
         };
         if let Some(why) = why {
             affected.picked = Picked::All(why);
-            return Ok(Some(affected));
+            return Ok(affected);
         }
         let mut change = Change {
             links,
@@ -163,7 +161,7 @@ impl Tests {
         change.take(&differing);
         affected.all = affected.all + change.found.new.len() - change.found.gone.len();
         affected.picked = change.found.picked(links, record);
-        Ok(Some(affected))
+        Ok(affected)
     }
 }
 
