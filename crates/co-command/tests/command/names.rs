@@ -618,6 +618,11 @@ fn a_name_that_the_base_holds_is_no_news() -> Outcome {
     ]
     .map(str::to_owned);
     let company = Company::new()?;
+    // A line of the settings that matches an id and a skill makes no name of them.
+    company.setting(
+        "company.words",
+        &format!("{OWNER}\\w*\n(?i:{})\\w*\nP-\\d+\ntidy-prose\n", login()),
+    )?;
     let held = format!(
         "{OWNER} and {OWNER}Old\nsee \\n{}\n{}",
         login(),

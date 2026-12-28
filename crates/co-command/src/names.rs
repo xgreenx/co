@@ -542,15 +542,14 @@ impl Names {
         words
     }
 
-    /// Whether `word`, found by the search, is a name of the company's and holds nothing else that counts.
+    /// Whether nothing but a name counts in `word`. A search for names finds a home too, and a line of the settings may match an
+    /// id or a skill.
     fn is_name_alone(&self, word: &str) -> bool {
         let other = Counts {
             names: false,
             ..Counts::ALL
         };
-        !MEMBER.is_match(word)
-            && self.words(word, other).is_empty()
-            && Shape::LooseId.all(word).next().is_none()
+        self.words(word, other).is_empty()
     }
 
     /// Takes the words of `line` into `finds`: as it stands, and as it reads once a program has turned its escapes into
