@@ -1,0 +1,252 @@
+//! A version's two builds, each of a small repository of the same form: what comes out of them, and what a build script
+//! reaches from inside.
+
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    process::Command,
+};
+
+use co_callers::{
+    Bounds,
+    Compiler,
+    MakeError,
+    Making,
+};
+use co_core::{
+    Sha,
+    System,
+};
+use co_fixtures::github::Repo as _;
+use tempfile::TempDir;
+
+use crate::compiled::Written as _;
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The build script of the program: it asks git for the commit and its time, as the real one does.
+const NAMES: &str = r#"
+use std::{env, process::Command};
+
+fn main() {
+    assert!(env::var_os("CO_OF_MAIN").is_some());
+    let told = |words: &[&str]| {
+        let told = Command::new("git").args(words).output().unwrap();
+        assert!(told.status.success(), "{}", String::from_utf8_lossy(&told.stderr));
+        String::from_utf8(told.stdout).unwrap().trim().to_owned()
+    };
+    println!("cargo::rustc-env=COMMIT={}", told(&["rev-parse", "--short=8", "HEAD"]));
+    assert!(!told(&["show", "--no-patch", "--format=%cI", "HEAD"]).is_empty());
+    tries();
+}
+"#;
+
+/// Tries nothing.
+const TRIES_NOTHING: &str = "fn tries() {}\n";
+
+/// Tries to write to what lies outside of its build: a file that is there takes the word, one that is not is made.
+const TRIES_ALL: &str = r#"
+fn tries() {
+    let package = env::var("CARGO_MANIFEST_DIR").unwrap();
+    let build = std::path::Path::new(&package).ancestors().nth(3).unwrap();
+    let version = build.parent().unwrap();
+    for file in [
+        version.join("record.toml"),
+        version.join("co"),
+        version.join("clippy/code/clippy").join(SERVED).join("src/main.rs"),
+        build.join("co-clippy.gz"),
+        build.join("carried/co-clippy"),
+        build.join("code/crates/co-cli/src/main.rs"),
+    ] {
+        let error = std::fs::write(&file, "mine").expect_err("it was written");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{}", file.display());
+    }
+}
+"#;
+
+/// The program: it tells its commit, and hands over to the clippy where cargo starts it in the compiler's place.
+const PROGRAM: &str = r#"
+use std::{env, hint::black_box, os::unix::process::CommandExt, process::Command};
+
+static CLIPPY: &[u8] = include_bytes!(env!("CO_CLIPPY_PACKED"));
+
+fn main() {
+    let words: Vec<String> = env::args().skip(1).collect();
+    match words[0].as_str() {
+        "--version" => println!("co main at {}", env!("COMMIT")),
+        "--help" => println!("{}", black_box(CLIPPY).len()),
+        _ => {
+            before();
+            panic!("{}", Command::new(env::var_os("CO_CLIPPY").unwrap()).args(words).exec());
+        }
+    }
+}
+"#;
+
+/// Does nothing before that.
+const BEFORE_NOTHING: &str = "fn before() {}\n";
+
+/// Leaves a link in the program's place.
+const BEFORE_LINKS: &str = r#"
+fn before() {
+    let own = env::current_exe().unwrap();
+    let other = own.with_file_name("other");
+    std::fs::rename(&own, &other).unwrap();
+    std::os::unix::fs::symlink(&other, &own).unwrap();
+}
+"#;
+
+/// The build script of the clippy: the commit's own settings are there, and what the script brought.
+const BUILDS_CLIPPY: &str = r#"
+fn main() {
+    for file in [".cargo/config.toml", "rust-toolchain.toml", "source/brought"] {
+        assert!(std::path::Path::new(file).exists(), "{file}");
+    }
+    assert_eq!(std::env::var("RUSTC_BOOTSTRAP").as_deref(), Ok("1"));
+    let own = std::fs::write("src/main.rs", "mine").expect_err("it was written");
+    assert_eq!(own.kind(), std::io::ErrorKind::PermissionDenied);
+}
+"#;
+
+const CLIPPY: &str = r#"
+use std::{env, os::unix::process::CommandExt, process::Command};
+
+fn main() {
+    let mut words = env::args_os().skip(1);
+    panic!("{}", Command::new(words.next().unwrap()).args(words).exec());
+}
+"#;
+
+const FETCH: &str = "set -eu\ncd \"$(dirname \"$0\")/$1\"\nrm -rf source\ngit init --quiet source\necho brought > source/brought\n";
+
+/// A repository of the form of co's own, and the folder of one of its versions.
+struct Version {
+    clone: TempDir,
+    kept: TempDir,
+    commit: Sha,
+}
+
+impl Version {
+    /// One whose program `tries` that as it is built and does that `before` it hands over, by the compiler `channel`.
+    fn of(tries: &str, before: &str, channel: &str) -> Outcome<Version> {
+        let clone = tempfile::tempdir()?;
+        let at = clone.path();
+        at.init("main");
+        let chosen = format!("[toolchain]\nchannel = \"{channel}\"\n");
+        let package = |name: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"
+            )
+        };
+        let served = Compiler::SERVES.version();
+        let tries = format!("const SERVED: &str = \"{served}\";\n{tries}");
+        let program = format!(
+            "{}[[bin]]\nname = \"co\"\npath = \"src/main.rs\"\n",
+            package("co-cli")
+        );
+        for (file, text) in [
+            ("rust-toolchain.toml", chosen.as_str()),
+            (
+                "Cargo.toml",
+                "[workspace]\nresolver = \"3\"\nmembers = [\"crates/co-cli\"]\nexclude = [\"clippy\"]\n",
+            ),
+            ("crates/co-cli/Cargo.toml", &program),
+            ("crates/co-cli/build.rs", &format!("{NAMES}{tries}")),
+            ("crates/co-cli/src/main.rs", &format!("{PROGRAM}{before}")),
+            ("clippy/fetch.sh", FETCH),
+        ] {
+            at.put(file, text)?;
+        }
+        let clippy = at.join("clippy").join(served);
+        for (file, text) in [
+            (
+                "Cargo.toml",
+                format!("[workspace]\n{}", package("co-clippy")).as_str(),
+            ),
+            ("rust-toolchain.toml", &chosen),
+            (".cargo/config.toml", "[env]\nRUSTC_BOOTSTRAP = \"1\"\n"),
+            ("build.rs", BUILDS_CLIPPY),
+            ("src/main.rs", CLIPPY),
+        ] {
+            clippy.put(file, text)?;
+        }
+        at.lock()?;
+        clippy.lock()?;
+        let commit = at.commit_all("a version").parse()?;
+        Ok(Version {
+            clone,
+            kept: tempfile::tempdir()?,
+            commit,
+        })
+    }
+
+    /// The clippy and the program, each built in its folder.
+    fn made(&self) -> Outcome<Result<(Vec<u8>, Vec<u8>), MakeError>> {
+        let told = Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .output()?;
+        let toolchain =
+            PathBuf::from(String::from_utf8(told.stdout)?.trim()).canonicalize()?;
+        let [clippy, program] =
+            ["clippy", "program"].map(|name| self.kept.path().join(name));
+        let runner = System::default();
+        let making = |folder| Making {
+            clone: self.clone.path(),
+            commit: &self.commit,
+            folder,
+            toolchain: &toolchain,
+            bounds: Bounds::default(),
+            runner: &runner,
+        };
+        let packed = match making(&clippy).clippy() {
+            Ok(packed) => packed,
+            Err(refused) => return Ok(Err(refused)),
+        };
+        Ok(making(&program)
+            .program(&packed)
+            .map(|built| (packed, built)))
+    }
+}
+
+#[test]
+fn a_version_is_built_and_its_build_script_reaches_nothing_beside_it() -> Outcome {
+    let version = Version::of(TRIES_ALL, BEFORE_NOTHING, Compiler::SERVES.version())?;
+    let record = version.kept.path().join("record.toml");
+    fs::write(&record, "ours")?;
+    let (packed, program) = version.made()??;
+    assert!(program.windows(packed.len()).any(|bytes| bytes == packed));
+    assert_eq!(fs::read_to_string(record)?, "ours");
+    assert!(!version.kept.path().join("co").exists());
+    let source = version
+        .kept
+        .path()
+        .join("clippy/code/clippy")
+        .join(Compiler::SERVES.version())
+        .join("src/main.rs");
+    assert_eq!(fs::read_to_string(source)?, CLIPPY);
+    Ok(())
+}
+
+#[test]
+fn a_program_that_left_a_link_in_its_place_is_not_taken() -> Outcome {
+    let version = Version::of(TRIES_NOTHING, BEFORE_LINKS, Compiler::SERVES.version())?;
+    let refused = version.made()?.map(drop);
+    assert!(
+        matches!(refused, Err(MakeError::NoProgram(_))),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_commit_of_another_compiler_is_refused_before_anything_is_built() -> Outcome {
+    let version = Version::of(TRIES_NOTHING, BEFORE_NOTHING, "1.101.0")?;
+    let refused = version.made()?.map(drop);
+    assert!(
+        matches!(&refused, Err(MakeError::OtherCompiler { named }) if named == "1.101.0"),
+        "{refused:?}"
+    );
+    assert!(!version.kept.path().join("clippy/target").exists());
+    Ok(())
+}
