@@ -124,7 +124,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
         .expect("settled");
     let typed = desk.case.saved(
         "findings.json",
-        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#,
+        r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#,
     );
     let out = desk
         .verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
@@ -180,7 +180,7 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
     let next = commit("two");
     let pr = desk.github.prs.get_mut(URL).expect("the PR");
     (pr.head_sha, pr.base_sha) = (commit_id(&next), Some(commit_id(&base)));
-    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]}"#;
     let (typed, at) = (
         desk.case.saved("findings.json", whole),
         clone.display().to_string(),
@@ -240,7 +240,7 @@ fn a_generated_file_counts_in_no_read_since_the_last_verdict() {
     let at = clone.display().to_string();
     let typed = |scope: &str| {
         let findings = format!(
-            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed"}}]}}"#
+            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}}]}}"#
         );
         desk.case.saved(&format!("{scope}.json"), &findings)
     };
@@ -326,19 +326,18 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
 #[test]
 fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
     let desk = Desk::new();
-    let part =
-        r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed", "shown": ["build/approvals.toml:1"]}]"#;
     let review = |file: &str, rest: &str| {
         let typed = desk
             .case
             .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
         desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
     };
-    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "severity": "medium", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
     review("changes.json", found).expect("recorded");
     let left = |id: &str| {
         format!(
-            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "wrong": "{id}"}}]"#
         )
     };
     let refusal = review("unread.json", &left("the lead"))

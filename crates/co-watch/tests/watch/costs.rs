@@ -17,6 +17,7 @@ use co_core::{
     At,
     Body,
     Build,
+    ChangeName,
     Config,
     Decision,
     Left,
@@ -146,6 +147,10 @@ use co_watch::{
         Looked,
     },
     leftapprovals::LeftApprovalsDuty,
+    leftover::{
+        LeftoverDuty,
+        WritesLeftover,
+    },
     leftrows::LeftRows,
     looktells::LookTells,
     offers::{
@@ -213,6 +218,15 @@ const MEMBER: &str = "local_peer";
 const FIRST: &str = pr!(100);
 /// The look at the open requests, which the listener's events begin.
 const OPEN_REQUESTS: &str = "open-requests";
+
+/// No row is written.
+struct Unwritten;
+
+impl WritesLeftover for Unwritten {
+    fn write(&self, _: &TaskId, _: &ChangeName) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+}
 
 /// Nobody is at rest, and no look is written.
 struct NoLooks;
@@ -546,6 +560,15 @@ impl Company {
             Arc::new(Programs::default()),
             NoLooks,
         )
+    }
+
+    fn leftover(&self) -> LeftoverDuty<Unwritten> {
+        LeftoverDuty {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            writer: Unwritten,
+            tried: Vec::new(),
+        }
     }
 
     /// A look at the open requests after `last`, with what `moved` since, and what it asked for.
@@ -940,6 +963,16 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         company.turns(company.last_merge())
     });
     line(LastMerge::<FakeGitHub, NoLooks>::NAME).holds_costs(&few, &many);
+}
+
+/// Break: read a task again for each of its merged requests.
+#[test]
+fn the_leftover_duty_reads_each_task_once() {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, Requests::Merged);
+        company.turns(company.leftover())
+    });
+    line(LeftoverDuty::<Unwritten>::NAME).holds_costs(&few, &many);
 }
 
 /// A look at every open request, then one after the end of a check at the head of one.

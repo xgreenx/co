@@ -18,6 +18,7 @@ use co_core::{
     CompanySession,
     DEVELOPER,
     Decision,
+    Judged,
     MANAGER,
     NamesChange,
     PullRequestRef,
@@ -27,6 +28,7 @@ use co_core::{
     RoleKey,
     SECURITY_AUDITOR,
     Scope,
+    Severity,
     Sha,
     Subject,
     System,
@@ -135,7 +137,7 @@ pub struct Word {
     pub text: String,
 }
 
-/// A team lead's word beside the finding it leaves open: its id, when it was sent and its first line, then a warning for
+/// A team lead's word beside the finding that it calls no fault: its id, when it was sent and its first line, then a warning for
 /// each sign that it speaks of something else.
 #[derive(Clone, Debug)]
 pub struct Said<'w> {
@@ -247,7 +249,7 @@ impl Word {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(lead) {
             return Some(Refusal::new(format!(
-                "{} is no word of the {lead:#} of {}: only the {lead:#} leaves a finding open",
+                "{} is no word of the {lead:#} of {}: only the {lead:#} says that a finding is no fault",
                 self.id,
                 task.id,
                 lead = called(lead),
@@ -617,7 +619,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        let mut seated = match pr {
+        let seated = match pr {
             Some(on_pr) => self.seated(&task, on_pr.change, role.as_str())?,
             None => false,
         };
@@ -640,26 +642,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(why) = second.as_ref().and_then(Second::refusal) {
             return Err(why.into());
         }
-        // A seat's `changes` the team lead decided over: its plain approve agrees with that decision.
-        if seated
-            && asked.typed.is_none()
-            && asked.decision == Some(Decision::Approve)
-            && let Some((on_pr, sha)) = pr.zip(sha)
-        {
-            seated = task
-                .turns(self.carry.as_mut())
-                .overruled(on_pr.change, sha, &member, &role)?
-                .is_none();
-        }
+        let is_typed = match pr {
+            Some(on_pr) => {
+                seated || self.reviews_own(&task, on_pr.change, &role, asked.on_behalf)?
+            }
+            None => false,
+        };
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
         let mut lifts = BTreeMap::new();
+        let mut judged = Vec::new();
         let (mut tags, mut read, mut since): (
             Vec<Tags>,
             Option<Scope>,
             Option<SinceBase>,
         ) = (Vec::new(), None, None);
-        if asked.typed.is_some() || seated {
+        if asked.typed.is_some() || is_typed {
             let Some((on_pr, sha)) = pr.zip(sha) else {
                 return Err(Refusal::new("--findings names a review of a change.").into());
             };
@@ -672,15 +670,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .into());
             };
             let head = on_pr.at_head(sha, typed.decision())?;
-            if let Some(why) =
-                typed.refusal(&head.files, task.prior(on_pr.change, &member, &role))
-            {
+            let prior = task.prior(on_pr.change, &member, &role);
+            if let Some(why) = typed.refusal(&head.files, &prior) {
                 return Err(why.into());
             }
-            let found = task
-                .verdict_times(on_pr.change, &member, &role)
-                .last()
-                .copied();
+            let found = prior.last().map(|one| one.at);
+            let times = task.verdict_times(on_pr.change, &member, &role);
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = write.plan(task_id)?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
@@ -693,18 +688,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 member: &member,
                 name: own_name.unwrap_or_default(),
                 role: &role,
-                files: &head.files,
+                last: times.last().copied(),
                 beside: beside.is_some(),
             };
             let ended = lifter.lifts(typed)?;
+            if let Some(why) = lifter.unread(typed, &ended, sha) {
+                return Err(why.into());
+            }
             let theirs = ended
                 .iter()
-                .flat_map(|(lift, one)| lift.decided().map(|id| (id, Some(one.at))));
+                .flat_map(|(lift, one)| lift.wrong().map(|id| (id, Some(one.at))));
             let mut said = Vec::new();
-            for (id, found) in typed.decided().map(|id| (id, found)).chain(theirs) {
+            for (id, found) in typed.wrong().map(|id| (id, found)).chain(theirs) {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
-                        "{id} leaves a finding of the {} open: it is fixed, or carried on",
+                        "{id} is no word on a finding of the {}: it is fixed, withdrawn by who raised it, or \
+                         left as it is by the owner's decision",
                         called(role.as_str())
                     ))
                     .into());
@@ -721,6 +720,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 said.extend(
                     found.map(|found| word.said(&task, lead, on_pr.change, found)),
                 );
+            }
+            for id in typed.decisions() {
+                self.leaves(&task, on_pr.change, id)?;
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
@@ -779,8 +781,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     );
                 }
             }
+            let own = found.into_iter().flat_map(|at| typed.kept(&member, at));
+            let of_others = ended.iter().flat_map(|(lift, one)| lift.kept(one.member));
+            judged = own.chain(of_others).collect();
+            if decision == Decision::Approve
+                && let Some(why) =
+                    Self::still_open(&task, (on_pr.change, &member, &role), &judged)
+            {
+                return Err(why.into());
+            }
             lifts = ended
                 .iter()
+                .filter(|(_, one)| one.verdict.decision == Decision::Changes)
                 .map(|(_, one)| (one.member.to_owned(), one.at))
                 .collect();
             back = typed.back().unwrap_or_default().to_vec();
@@ -828,6 +840,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             unled: !self.config.roles.has(TEAM_LEAD),
             beside,
             lifts,
+            judged,
             back,
             taken: asked.taken,
         };
@@ -885,6 +898,67 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(false);
         }
         Ok(staff.is_claude(&self.session.id))
+    }
+
+    /// Why `member` does not approve the change in `role`: a finding of more than a low severity is open there that `judged`
+    /// does not end. Of the change's author only its own count, and nobody else answers for those.
+    fn still_open(
+        task: &Task,
+        (change, member, role): (&ChangeName, &str, &RoleKey),
+        judged: &[Judged],
+    ) -> Option<Refusal> {
+        let author = task.self_reviewer(change);
+        let mut open = task.open_findings(change);
+        open.retain(|one| {
+            let by = one.raised.by.as_str();
+            let counts = match author == Some(member) {
+                true => by == member,
+                false => Some(by) != author,
+            };
+            counts
+                && one.verdict.role == *role
+                && one.severity > Severity::Low
+                && judged.iter().all(|ended| ended.raised != one.raised)
+        });
+        if open.is_empty() {
+            return None;
+        }
+        let open: Vec<String> = open
+            .iter()
+            .map(|one| {
+                format!(
+                    "{} {} of {} ({}) at {}",
+                    one.severity,
+                    one.raised.finding,
+                    task.reviewer(&one.raised.by, one.verdict),
+                    one.raised.at,
+                    one.tags.place
+                )
+            })
+            .collect();
+        Some(Refusal::new(format!(
+            "approve with open finding(s) of a medium or high severity: {}. They are mended in this request, so the \
+             decision is changes, unless your review says for each what ended it",
+            open.join("; ")
+        )))
+    }
+
+    /// Whether this session's verdict on a change is its author's own review of it, given in Claude Code in a role that reviews: that is typed fields as a
+    /// seat's is, so a fault that its author knows is a finding too.
+    fn reviews_own(
+        &self,
+        task: &Task,
+        change: &ChangeName,
+        role: &str,
+        on_behalf: Option<&str>,
+    ) -> Result<bool, CompanyError> {
+        if on_behalf.is_some() {
+            return Ok(false);
+        }
+        let staff = self.store.as_ref().roster()?;
+        let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        Ok(task.self_reviewer(change) == Some(writer)
+            && staff.is_claude(&self.session.id))
     }
 
     /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before

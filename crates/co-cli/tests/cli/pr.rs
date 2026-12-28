@@ -1368,7 +1368,7 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     case.login_closes();
     let clone = checkout.path().display().to_string();
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let calls: [(&str, &[&str]); 4] = [
@@ -2956,7 +2956,7 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
     );
 
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let in_now = format!("{}: every review of C-0001 is in.", case.task);
@@ -3041,7 +3041,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     assert!(ran.out.contains("It needs the approve of: "), "{}", ran.out);
 
     let review = case.tools.path().join("review.json");
-    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried"}]}"#;
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the brakes", "held": true, "why": "tried", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, held).expect("a review");
     let review = review.display().to_string();
     let judge = |sha: &str, given: &[&str]| {

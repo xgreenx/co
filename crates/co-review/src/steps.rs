@@ -206,7 +206,7 @@ impl Company<'_> {
     }
 
     /// The lines that hold `given` as the steps of `row`, a row of `points`.
-    fn step_lines(
+    pub(crate) fn step_lines(
         &self,
         write: &Write<'_>,
         row: &Subtask,

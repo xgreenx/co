@@ -8,6 +8,7 @@ use std::{
 use co_core::{
     ARCHITECT,
     At,
+    ChangeName,
     DecisionId,
     PullRequestRef,
     PushRef,
@@ -45,6 +46,7 @@ use co_store::{
         Write,
     },
     task::{
+        Of,
         Task,
         Tasks,
     },
@@ -108,6 +110,12 @@ enum Act<'a> {
     Merge(&'a PullRequestRef),
     /// A push of a task.
     Push { push: &'a PushRef, task: &'a str },
+    /// A change with a finding that is left as it is.
+    Leave {
+        change: &'a ChangeName,
+        repo: Repo,
+        task: &'a Task,
+    },
 }
 
 impl Act<'_> {
@@ -116,6 +124,7 @@ impl Act<'_> {
         match self {
             Act::Merge(pr) => &pr.repo,
             Act::Push { push, .. } => &push.repo,
+            Act::Leave { repo, .. } => repo,
         }
     }
 
@@ -124,6 +133,9 @@ impl Act<'_> {
         Refusal::new(match self {
             Act::Merge(pr) => format!("{pr} is not merged by {id}: {why}."),
             Act::Push { push, .. } => format!("{push} is not pushed by {id}: {why}."),
+            Act::Leave { change, .. } => {
+                format!("{id} leaves no finding on {change} as it is: {why}.")
+            }
         })
     }
 
@@ -370,6 +382,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
+    /// Refused unless the owner's decision `id` holds now and reaches `change` of `task`, so that a finding on it may stay
+    /// as it is.
+    pub(crate) fn leaves(
+        &self,
+        task: &Task,
+        change: &ChangeName,
+        id: DecisionId,
+    ) -> Result<(), CompanyError> {
+        let repo = task.repo_of(change).ok_or_else(|| {
+            Refusal::new(format!("{change} has no repository in {}.", task.id))
+        })?;
+        let act = Act::Leave { change, repo, task };
+        let ledger = Ledger::of(self.store.as_ref())?;
+        let decision = act.recorded(&ledger, id)?;
+        self.lets(&act, &ledger, decision, Err("it is for one act".to_owned()))
+    }
+
     /// Refused unless `decision` of `ledger` holds now and reaches `act`: for a task that links the request or is the
     /// push's own, the repository, a project that has it, or the company. `used` is what one that was used
     /// says to it.
@@ -394,6 +423,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => {
                 of.as_str() == *task
+            }
+            (
+                Some(Level::Task { task, rows }),
+                Act::Leave {
+                    change, task: of, ..
+                },
+            ) => {
+                let own = of.rows_of(*change, Of::Any);
+                task.as_str() == of.id
+                    && (rows.is_empty()
+                        || rows
+                            .iter()
+                            .any(|row| own.iter().any(|id| row.to_string() == *id)))
             }
             (Some(Level::Repository(repo)), _) => repo == act.repo(),
             (Some(Level::Project(name)), _) => Projects::of(self.build)?

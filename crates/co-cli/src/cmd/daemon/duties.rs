@@ -31,6 +31,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod leftover;
 mod lint_gaps;
 mod lints;
 mod lock_gaps;
@@ -215,6 +216,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["leftover"],
+        start: |starting| starting.leftover(),
     },
     Timed {
         names: &["look-tells"],

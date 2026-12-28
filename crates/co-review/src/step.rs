@@ -20,6 +20,7 @@ use co_core::{
     Routed,
     StepTaken,
     TEAM_LEAD,
+    TaskId,
 };
 use co_store::{
     raised::{
@@ -158,6 +159,10 @@ impl Company<'_> {
             Step::Done => self.asked(task_id)?,
             _ => TaskQuestions::default(),
         };
+        if step == Step::Done && !note.starts_with(STOPPED) {
+            self.member(&store.load(task_id)?, roles)?;
+            self.rows_first(task_id)?;
+        }
         store.write(|write| {
             let mut task = write.load(task_id)?;
             self.member(&task, roles)?;
@@ -222,6 +227,27 @@ impl Company<'_> {
             self.print_decisions(write, task_id)?;
             Ok(task)
         })
+    }
+}
+
+impl Company<'_> {
+    /// Refused where a merged request of the task left small findings that no row held yet: they are rows now, and the task
+    /// stays open for them.
+    fn rows_first(&mut self, task_id: &str) -> Result<(), CompanyError> {
+        let task: TaskId = task_id.parse().map_err(Refusal::of)?;
+        let mut rows = Vec::new();
+        for change in self.store.load(task_id)?.left_open() {
+            rows.extend(self.leave_over(&task, &change)?);
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "{task_id} stays open: reviews of its merged requests left small findings, and they are rows of its plan \
+             now: {}. Close it once they are done, or moved to another task.",
+            rows.join(", ")
+        ))
+        .into())
     }
 }
 

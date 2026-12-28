@@ -42,6 +42,7 @@ mod lastmerge;
 mod leadlast;
 mod leadless;
 mod leftapprovals;
+mod leftover;
 mod leftrows;
 mod lint_gaps;
 mod lints;

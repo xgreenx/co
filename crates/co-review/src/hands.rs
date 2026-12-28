@@ -269,6 +269,7 @@ impl Hands {
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
             | Body::LookOpened(_)
+            | Body::Leftover(_)
             | Body::LookGiven(_) => Hands::Daemon,
             // Of the first two only what `Opener` lets pass is taken, which is asked beside this table.
             Body::ChangeOpened(_)

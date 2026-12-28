@@ -47,6 +47,8 @@ use crate::{
         Found,
         Judged,
         KEPT,
+        OPEN,
+        SMALL,
     },
     fixture::{
         Outcome,
@@ -185,14 +187,22 @@ fn a_changes_ends_with_another_s_review_that_judges_each_finding() -> Outcome {
 fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() -> Outcome
 {
     let bench = Bench::asked()?;
-    let open = Judged {
-        finding: 2,
-        fixed: false,
-        again: Some(1),
-        decided: None,
-    };
-    let carried = Doc::of("changes", &TWICE[1..]).lifting("dry-peer", &[FIXED, open]);
-    bench.gives("dev-8", &carried)?;
+    let open = Judged { finding: 2, ..OPEN };
+    let lifted = [FIXED, open];
+    let refused = bench.refused(
+        "dev-8",
+        &Doc::of("approve", &[]).lifting("dry-peer", &lifted),
+    )?;
+    assert!(
+        refused.contains(
+            "open finding(s) of a medium or high severity: medium 2 of dry-peer"
+        ),
+        "{refused}"
+    );
+    bench.gives(
+        "dev-8",
+        &Doc::of("changes", &[]).lifting("dry-peer", &lifted),
+    )?;
     assert_eq!(
         (bench.stands("peer")?, bench.stands("dev-8")?),
         (None, Some(Decision::Changes))
@@ -215,19 +225,19 @@ fn a_finding_that_the_review_does_not_judge_keeps_the_changes_standing() -> Outc
         (
             "dev-8",
             approve().lifting("dry-peer", &[FIXED]),
-            "finding(s) 2 of dry-peer's last changes",
+            "finding(s) 2 of dry-peer's verdicts",
         ),
         (
             "dev-8",
             approve()
                 .lifting("dry-peer", &whole)
                 .lifting("dry-peer", &whole),
-            "lifts names dry-peer more than once",
+            "lifts judges the verdict of dry-peer of 2026-12-17T10:00:00+00:00 more than once",
         ),
         (
             "dev-8",
             approve().lifting("nobody", &whole),
-            "nobody asks for no change",
+            "nobody has no open finding",
         ),
         (
             "peer",
@@ -442,7 +452,10 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
         "{refused}"
     );
     let refused = bench.refused("security-auditor", &lifting)?;
-    assert!(refused.contains("dry-peer asks for no change"), "{refused}");
+    assert!(
+        refused.contains("dry-peer has no open finding"),
+        "{refused}"
+    );
     let folder = bench.folder.root().join(&bench.task);
     fs::write(
         folder.join("plan.md"),
@@ -510,7 +523,7 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     };
     clone.typed("peer", &clone.heads[4], asked)?;
     let listed = "dry-peer asks for changes as developer; a review that judges each of these ends that: \
-                  \"lifts\": [{\"by\": \"dry-peer\", \"given\": \"2026-12-17T10:00:00+00:00\", \"prior\": […]}]\n1. a.txt:3: drops the row.\n";
+                  \"lifts\": [{\"by\": \"dry-peer\", \"given\": \"2026-12-17T10:00:00+00:00\", \"prior\": […]}]\n1. medium, a.txt:3: drops the row.\n";
     let shown = clone.diff("dev-8", false, None)?;
     assert!(shown.contains(listed), "{shown}");
     for other in ["peer", "developer", "security-auditor"] {
@@ -555,6 +568,38 @@ fn the_findings_of_this_very_commit_lead_nobody_s_look() -> Outcome {
     assert!(
         !shown.contains("asks for changes as") && !shown.contains("drops the row"),
         "{shown}"
+    );
+    Ok(())
+}
+
+/// Breaks: ask a reviewer for another's small findings nowhere, and a mended one is a task at the merge; let who only
+/// read what changed since judge what came after it; let another withdraw a finding; or take an approve that was judged
+/// for one that asks for changes.
+#[test]
+fn a_review_of_the_whole_change_judges_what_another_approve_left_open() -> Outcome {
+    let mut bench = Bench::seated(&["developer"])?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    bench.gave("peer", &Doc::of("approve", &[SMALL]))?;
+    let approve = || Doc::of("approve", &[]);
+    let refused = bench.refused("dev-8", &approve())?;
+    assert!(
+        refused.contains("the verdict that dry-peer gave at 2026-12-17T10:00:00+00:00 left findings open"),
+        "{refused}"
+    );
+    let withdrawn = Judged {
+        withdrawn: Some("a slip"),
+        ..OPEN
+    };
+    let refused = bench.refused("dev-8", &approve().lifting("dry-peer", &[withdrawn]))?;
+    assert!(refused.contains("dry-peer alone withdraws it"), "{refused}");
+    bench.gives("dev-8", &approve().lifting("dry-peer", &[FIXED]))?;
+    let task = bench.load()?;
+    assert!(task.open_findings(&pr()).is_empty());
+    let last = task.verdicts_of(&pr(), "local_dev-8", &"developer".into());
+    assert!(
+        last.iter().all(|verdict| verdict.lifts.is_empty()),
+        "{last:?}"
     );
     Ok(())
 }

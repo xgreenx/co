@@ -296,7 +296,7 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     company.co("cook-1", &["take", &task, "A."], &checkout);
     company.co("cook-1", &["pr", "link", &task, PR], &checkout);
     let review = company.at("review.json");
-    let read = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the soup", "held": true, "why": "tasted"}]}"#;
+    let read = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the soup", "held": true, "why": "tasted", "shown": ["a.rs:1"]}]}"#;
     fs::write(&review, read).expect("a review");
     let review = review.display().to_string();
     for who in ["cook-2", "captain-1"] {

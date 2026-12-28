@@ -54,7 +54,7 @@ const WIDER: &str =
     "[gate.merge]\nowners = [\"manager\", \"developer\"]\nrequires = {}\n";
 
 /// The approve of somebody who read the change.
-const REVIEW: &str = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the gate", "held": true, "why": "read"}]}"#;
+const REVIEW: &str = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the gate", "held": true, "why": "read", "shown": ["a.rs:1"]}]}"#;
 
 /// How long the lints may take to look at a commit that a member opened: far less than the time between two passes.
 const LOOKED: Duration = Duration::from_secs(30);
