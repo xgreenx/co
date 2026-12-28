@@ -1660,6 +1660,34 @@ fn what_a_stranger_wrote_comes_out_cut() {
     }
 }
 
+/// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of
+/// it; or cut the path of what a build finds before anybody sees that it changed.
+#[test]
+fn a_find_in_a_file_that_is_shown_by_another_name_says_so() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let hidden = Found {
+        file: "onchain/program/src/ne\u{200b}xt.rs",
+        ..NEXT
+    };
+    case.write(hidden.file, "pub fn next(row: &Row) {}\n");
+    let head = case.push("a\\b.ts", &large("f"));
+    case.opened_outside();
+    case.built(&head, &[hidden]);
+    case.pass(&head);
+    let linted = case.says(&head);
+    let finds = linted.finds.iter();
+    let files: BTreeSet<&str> = finds.map(|found| found.file.as_str()).collect();
+    assert_eq!(files, ["ab.ts", NEXT.file].into(), "{linted:?}");
+    for found in &linted.finds {
+        let says = &found.find.says;
+        assert!(
+            says.contains("another file may stand under this name"),
+            "{says}"
+        );
+    }
+}
+
 /// Break: pass over a file that git can't be asked for, so that code in it stands unread and nobody hears of it.
 #[test]
 fn a_file_whose_path_has_a_line_break_is_told_as_unread() {

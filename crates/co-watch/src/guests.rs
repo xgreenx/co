@@ -142,7 +142,12 @@ impl FromOutside for Gap {
 impl FromOutside for Linted {
     fn cut(mut self) -> Linted {
         for found in &mut self.finds {
+            let path = found.file.clone();
             found.file.cut();
+            if found.file != path {
+                // First, so that the cut of a long sentence leaves it.
+                found.find.says.insert_str(0, &format!("{ANOTHER}; "));
+            }
             found.find.key.cut_says();
             found.find.says.cut_says();
         }

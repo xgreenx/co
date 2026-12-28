@@ -69,13 +69,13 @@ pub(crate) struct Lints {
 impl Index {
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
     /// the two was made without the lints. What loses its last caller may stand in a file that the change leaves alone.
+    /// What they say is cut; a file has its whole path, by which whoever tells of others' code sees that it is not shown whole.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
         let mut finds = after.since(lints, touched);
         finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
         finds.sort_unstable();
         for find in &mut finds {
-            find.file.cut();
             find.key.cut_says();
             find.says.cut_says();
         }
