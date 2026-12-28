@@ -1,15 +1,23 @@
 //! A record as lines of a run's output, which is all that comes back from another machine.
 
-use crate::ran::Record;
+use crate::ran::{
+    RECORD,
+    Record,
+};
 use base64::{
     DecodeError,
     Engine as _,
     engine::general_purpose::STANDARD,
 };
+use co_core::Sha;
 use flate2::{
     Compression,
     read::GzDecoder,
     write::GzEncoder,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
 };
 use std::{
     fmt,
@@ -20,8 +28,11 @@ use std::{
     },
 };
 
-/// How each line begins; its number and how many there are follow, then its piece.
-const BEGINS: &str = "co-recorder: record ";
+/// How each line begins. The first one goes on with [`FIRST`], the form, the commit and the digest of all pieces, those after
+/// it with a piece, and the last one with [`LAST`].
+const BEGINS: &str = "co-recorder: ";
+const FIRST: &str = "begins ";
+const LAST: &str = "ends";
 /// The letters of a piece: a run's output is cut at lines of 20,000.
 const PIECE: usize = 12_000;
 /// The most bytes that a record may unpack to: one of 7,300 tests has 7.3 MB.
@@ -34,14 +45,9 @@ pub struct Sent<'r>(pub &'r Record);
 /// Why the lines of an output give no record.
 #[derive(Debug, thiserror::Error)]
 pub enum SentError {
-    /// Some of its lines are not there.
-    #[error("the output holds {held} of the {all} lines of its record")]
-    Cut {
-        /// The lines that follow each other from the first one.
-        held: usize,
-        /// How many there are.
-        all: usize,
-    },
+    /// Not all of its lines are there, or not as they were.
+    #[error("the output does not hold the whole record")]
+    Cut,
     /// The text of the lines does not read.
     #[error(transparent)]
     Text(#[from] DecodeError),
@@ -54,6 +60,44 @@ pub enum SentError {
     /// It is no record.
     #[error(transparent)]
     Record(#[from] serde_json::Error),
+    /// It is that of another commit.
+    #[error("the record is that of {0}")]
+    Other(Sha),
+}
+
+/// What an output holds of a record, from its first line on.
+struct Came<'o> {
+    form: &'o str,
+    digest: &'o str,
+    text: String,
+    is_whole: bool,
+}
+
+impl<'o> Came<'o> {
+    /// The last one of `output`.
+    fn last_of(output: &'o str) -> Option<Came<'o>> {
+        let mut last: Option<Came<'o>> = None;
+        for line in output.lines() {
+            let Some(line) = line.trim().strip_prefix(BEGINS) else {
+                continue;
+            };
+            if let Some(first) = line.strip_prefix(FIRST) {
+                let (form, rest) = first.split_once(' ').unwrap_or((first, ""));
+                last = Some(Came {
+                    form,
+                    digest: rest.rsplit(' ').next().unwrap_or_default(),
+                    text: String::new(),
+                    is_whole: false,
+                });
+            } else if let Some(last) = &mut last {
+                match line == LAST {
+                    true => last.is_whole = true,
+                    false => last.text.push_str(line),
+                }
+            }
+        }
+        last
+    }
 }
 
 impl fmt::Display for Sent<'_> {
@@ -63,57 +107,44 @@ impl fmt::Display for Sent<'_> {
         let written = record.written().map_err(|_| fmt::Error)?;
         packed.write_all(&written).map_err(|_| fmt::Error)?;
         let text = STANDARD.encode(packed.finish().map_err(|_| fmt::Error)?);
-        let all = text.len().div_ceil(PIECE);
-        // Base64 has letters of one byte alone.
-        for (number, piece) in (1..).zip(text.as_bytes().chunks(PIECE)) {
+        let digest = hex::encode(Sha256::digest(&text));
+        writeln!(f, "{BEGINS}{FIRST}{RECORD} {} {digest}", record.commit)?;
+        for piece in text.as_bytes().chunks(PIECE) {
+            // Base64 has letters of one byte alone.
             let piece = str::from_utf8(piece).map_err(|_| fmt::Error)?;
-            writeln!(f, "{BEGINS}{number}/{all} {piece}")?;
+            writeln!(f, "{BEGINS}{piece}")?;
         }
-        Ok(())
+        writeln!(f, "{BEGINS}{LAST}")
     }
 }
 
 impl Record {
-    /// The last record that `output` holds as lines; none where it has none, or one of another form.
-    pub fn in_output(output: &str) -> Result<Option<Record>, SentError> {
-        let mut text = String::new();
-        let (mut held, mut all) = (0_usize, 0_usize);
-        for line in output.lines() {
-            let Some(line) = line.trim().strip_prefix(BEGINS) else {
-                continue;
-            };
-            let Some((place, piece)) = line.split_once(' ') else {
-                continue;
-            };
-            let place = place.split_once('/').and_then(|(number, all)| {
-                Some((number.parse::<usize>().ok()?, all.parse::<usize>().ok()?))
-            });
-            let Some((number, of)) = place else {
-                continue;
-            };
-            if number == 1 {
-                text.clear();
-                held = 0;
-            }
-            all = of;
-            if number == held + 1 {
-                text.push_str(piece);
-                held = number;
-            }
-        }
-        if held != all {
-            return Err(SentError::Cut { held, all });
-        }
-        if all == 0 {
+    /// The record of `commit` that `output`, that of the run which made it, holds as its last lines; none where it holds
+    /// none, or one of another form.
+    pub fn in_output(output: &str, commit: &Sha) -> Result<Option<Record>, SentError> {
+        let Some(came) = Came::last_of(output) else {
+            return Ok(None);
+        };
+        if came.form != RECORD.to_string() {
             return Ok(None);
         }
-        let packed = STANDARD.decode(text)?;
+        let digest = hex::encode(Sha256::digest(&came.text));
+        if !came.is_whole || came.digest != digest {
+            return Err(SentError::Cut);
+        }
+        let packed = STANDARD.decode(came.text)?;
         let mut bytes = Vec::new();
         let mut unpacked = GzDecoder::new(packed.as_slice()).take(MOST + 1);
         unpacked.read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MOST {
             return Err(SentError::Large);
         }
-        Ok(Record::read(&bytes)?)
+        let record = Record::read(&bytes)?;
+        match record {
+            Some(record) if record.commit != *commit => {
+                Err(SentError::Other(record.commit))
+            }
+            record => Ok(record),
+        }
     }
 }

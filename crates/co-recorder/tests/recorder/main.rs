@@ -192,7 +192,8 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     write(
         "tests/day.rs",
         "#[test]\nfn it_sells() {\n    shop::sells();\n}\n#[test]\nfn it_closes() {\n    \
-         assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_shop\")).status().unwrap().success());\n}\n",
+         assert!(std::process::Command::new(env!(\"CARGO_BIN_EXE_shop\")).status().unwrap().success());\n    \
+         std::process::Command::new(\"sh\").args([\"-c\", \"while echo late; do sleep 0.1; done\"]).spawn().unwrap();\n}\n",
     );
     let commit = "0123456789abcdef0123456789abcdef01234567";
     let mut recorder = Command::new(env!("CARGO_BIN_EXE_co-recorder"));
@@ -209,7 +210,10 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     let said = String::from_utf8_lossy(&ended.stderr);
     assert!(ended.status.success(), "{said}");
     let output = String::from_utf8(ended.stdout).unwrap();
-    let record = Record::in_output(&output).unwrap().unwrap();
+    assert_eq!(output.lines().last(), Some("co-recorder: ends"));
+    let record = Record::in_output(&output, &commit.parse().unwrap())
+        .unwrap()
+        .unwrap();
     let of_library = |name: &str| -> Vec<u32> {
         let test = Test {
             program: "shop::day".to_owned(),

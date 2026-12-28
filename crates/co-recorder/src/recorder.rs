@@ -182,7 +182,7 @@ impl Recorder {
                 .env(FOLDER, &folder.0);
             command
         };
-        // Its output is that of the tests.
+        // It takes in what each test and the programs it leaves behind print, so nothing comes after its end.
         nextest("run")
             .args(["--no-fail-fast", "--no-tests=pass"])
             .stdout(Stdio::inherit())

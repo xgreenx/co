@@ -55,24 +55,28 @@ fn a_record_comes_back_from_an_output_as_it_was() -> Outcome {
         "test a ... ok\n{}test b ... ok\n{lines}the end\n",
         Sent(&older)
     );
-    let came = Record::in_output(&output)?.ok_or("no record")?;
+    let came = Record::in_output(&output, &sent.commit)?.ok_or("no record")?;
     assert_eq!(told(&came), told(&sent));
     assert_eq!((came.commit, came.skipped), (sent.commit, sent.skipped));
-    assert_eq!(Record::in_output("test a ... ok\n")?, None);
+    assert_eq!(Record::in_output("test a ... ok\n", &older.commit)?, None);
     Ok(())
 }
 
-/// Breaks: take a record without some of its lines, or whose tests ran what it does not hold.
+/// Breaks: take a record without some of its lines, of another commit, or whose tests ran what it does not hold.
 #[test]
 fn an_output_without_a_line_of_its_record_gives_none() -> Outcome {
-    let lines = Sent(&record(4_000)?).to_string();
+    let sent = record(4_000)?;
+    let lines = Sent(&sent).to_string();
     let all = lines.lines().count();
-    for lost in [0, all - 1] {
+    for lost in 1..all {
         let rest = lines.lines().enumerate().filter(|(at, _)| *at != lost);
         let rest: Vec<&str> = rest.map(|(_, line)| line).collect();
-        let refused = Record::in_output(&rest.join("\n"));
-        assert!(matches!(refused, Err(SentError::Cut { .. })), "{lost}");
+        let refused = Record::in_output(&rest.join("\n"), &sent.commit);
+        assert!(matches!(refused, Err(SentError::Cut)), "{lost}");
     }
+    let other = "89abcdef0123456789abcdef0123456789abcdef".parse()?;
+    let refused = Record::in_output(&lines, &other);
+    assert!(matches!(refused, Err(SentError::Other(_))), "{refused:?}");
     let beyond = r#"{"version":1,"commit":"0123456789abcdef0123456789abcdef01234567",
         "functions":{"src/lib.rs":[[1,2]]},"tests":{"kit::kit a":[0,1]},"skipped":[]}"#;
     let refused = Record::read(beyond.as_bytes()).unwrap_err().to_string();
