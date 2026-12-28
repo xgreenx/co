@@ -1125,11 +1125,7 @@ fn the_model_that_finds_notes_is_one_that_the_search_runs() -> Outcome {
             "only_way = false\n[model]\nrepository = \"acme/small\"\nrevision = \"{revision}\"\n"
         ),
     )?;
-    let said = checkout.said()?;
-    assert!(
-        said.contains("https://huggingface.co/acme/small/resolve/"),
-        "{said}"
-    );
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
     let models = checkout
         .1
         .path()
