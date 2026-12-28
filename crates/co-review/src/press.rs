@@ -287,7 +287,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             decision: None,
             reverts: None,
         };
-        let stops = self.stops(github, &request, &state)?;
+        let mut stops = self.stops(github, &request, &state)?;
+        // A press marks a draft finished, of which the stops ask no lint.
+        if state.standing.ci.draft && merges.is_some() {
+            stops.extend(self.stop_of_lints(pr, head)?);
+        }
         let files = state.files(github)?;
         let capped = files.is_none();
         let files = files.unwrap_or_default();
@@ -321,6 +325,10 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                     notes.push(format!(
                         "The author of {pr} hasn't marked it finished. If you press, it is marked finished and merged."
                     ));
+                }
+                // A team lead's word lets a file pass, no press does.
+                StopKind::Lints | StopKind::Unread if merges.is_some() => {
+                    blocks.push(why)
                 }
                 StopKind::Review if approvers.is_empty() => {} // told above
                 StopKind::Held if merges.is_some() => {} // told where the press is taken

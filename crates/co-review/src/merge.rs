@@ -1025,7 +1025,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
-    fn stop_of_lints(
+    pub(crate) fn stop_of_lints(
         &self,
         pr: &PullRequestRef,
         sha: &Sha,
@@ -1076,7 +1076,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
-        // The lints look at a draft once it is ready.
+        // What the lints keep of a draft its author hears from `gh pr ready`.
         if !ci.draft {
             stops.extend(self.stop_of_lints(pr, sha)?);
         }

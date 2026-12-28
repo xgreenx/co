@@ -44,6 +44,7 @@ use co_github::{
     ReviewState,
     RollupState,
 };
+use co_lints::Gap;
 use co_messages::button::{
     Act,
     Buttons,
@@ -429,7 +430,35 @@ fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     Ok(())
 }
 
-/// The owner's press decides: only GitHub itself stops it. Break: stop at any of these, and the owner has no button; or
+/// Breaks: let a press past what the lints refuse, or have not read, of a draft too; or keep an approval, which merges
+/// nothing.
+#[test]
+fn a_press_merges_nothing_that_the_lints_keep() -> Outcome {
+    let squash = merge(MergeMethod::Squash, false)?;
+    let draft = with(|ci, _, _| ci.draft = true)?;
+    let refused = || Gap::Author("the lints refuse a.rs".to_owned());
+    let gaps = [
+        refused(),
+        Gap::Tool("a crate can't be fetched".to_owned()),
+        Gap::NotYet("its build waits".to_owned()),
+    ];
+    for gap in gaps {
+        for github in [&github(), &draft] {
+            let desk = Desk::open()?;
+            desk.lints.0.replace(Some(gap.clone()));
+            let why = desk.stopped(github, &squash)?;
+            assert!(why.contains(gap.why()), "{gap:?}: {why}");
+        }
+    }
+    let desk = Desk::open()?;
+    desk.lints.0.replace(Some(refused()));
+    let shown = desk.ready(&github(), &approval()?)?;
+    let says = |note: &String| note.contains("the lints refuse a.rs");
+    assert!(shown.notes.iter().any(says), "{shown:?}");
+    Ok(())
+}
+
+/// The owner's press decides: only GitHub itself and the lints stop it. Break: stop at any of these, and the owner has no button; or
 /// leave one out, and nobody reads it before the press.
 #[test]
 fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
