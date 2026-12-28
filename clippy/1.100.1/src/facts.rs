@@ -9,6 +9,11 @@ use std::{
     },
     env,
     fs,
+    hash::{
+        DefaultHasher,
+        Hash as _,
+        Hasher as _,
+    },
     io,
     iter,
     mem,
@@ -118,6 +123,9 @@ const FOR_TESTS: [&str; 2] = ["fixture", "test"];
 pub(crate) trait Reads<'tcx> {
     /// Leaves the facts of the crate beside what the compiler makes of it.
     fn leave_facts(self) -> io::Result<()>;
+
+    /// A digest of what `items` are, by their paths.
+    fn digest_of(self, items: HashSet<DefId>) -> u64;
 
     /// The path of `id` from its crate's name on.
     fn path_of(self, id: DefId) -> String;
@@ -233,6 +241,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
     fn leave_facts(self) -> io::Result<()> {
         let mut uses: HashMap<LocalDefId, BTreeSet<Used>> = HashMap::new();
         let mut loops: HashMap<LocalDefId, Vec<BTreeSet<Used>>> = HashMap::new();
+        let mut standard: HashMap<LocalDefId, HashSet<DefId>> = HashMap::new();
         for owner in self.hir_body_owners() {
             let Some(item) = self
                 .item_of(owner)
@@ -243,7 +252,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             let mut body =
                 Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
             body.visit_body(self.hir_body_owned_by(owner));
-            body.end();
+            standard.entry(item).or_default().extend(body.end());
             // A build without tests holds the same code, but for what tests alone run.
             if !self.sess.is_test_crate() {
                 let mut walk = Loops {
@@ -317,6 +326,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .map(|calls| calls.told(&mut paths))
                     .collect(),
                 uses: uses.told(&mut paths),
+                standard: self.digest_of(standard.remove(&id).unwrap_or_default()),
             });
         }
         items.sort_unstable();
@@ -356,6 +366,14 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         };
         let path = self.output_filenames(()).with_extension(ENDING);
         fs::write(path, facts.written()?)
+    }
+
+    fn digest_of(self, items: HashSet<DefId>) -> u64 {
+        let paths: BTreeSet<String> =
+            items.into_iter().map(|id| self.path_of(id)).collect();
+        let mut hasher = DefaultHasher::new();
+        paths.hash(&mut hasher);
+        hasher.finish()
     }
 
     fn path_of(self, id: DefId) -> String {
@@ -773,6 +791,8 @@ pub(crate) struct Body<'b, 'tcx> {
     /// Whether a run may have left before what is being read.
     left: bool,
     uses: &'b mut BTreeSet<Used>,
+    /// What it uses of the standard library, and the types of its values there.
+    standard: HashSet<DefId>,
 }
 
 impl<'b, 'tcx> Body<'b, 'tcx> {
@@ -793,6 +813,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             maybe: tcx.is_given(owner),
             left: false,
             uses,
+            standard: HashSet::new(),
         }
     }
 
@@ -831,8 +852,8 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
         }
     }
 
-    /// Takes in the types of its values.
-    pub(crate) fn end(self) {
+    /// Takes in the types of its values, and gives what it uses of the standard library.
+    pub(crate) fn end(self) -> HashSet<DefId> {
         self.uses
             .extend(self.held.into_iter().map(|(path, line)| Used {
                 path,
@@ -840,6 +861,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 how: How::Held,
                 sure: true,
             }));
+        self.standard
     }
 
     fn add(&mut self, id: DefId, span: Span, how: How) {
@@ -855,8 +877,12 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             return;
         }
         let id = item;
+        let is_standard = self.tcx.is_standard(id);
+        if is_standard {
+            self.standard.insert(id);
+        }
         let path = self.tcx.path_of(id);
-        if !self.tcx.is_standard(id) || TOLD.contains(&path.as_str()) {
+        if !is_standard || TOLD.contains(&path.as_str()) {
             self.uses.insert(Used {
                 path,
                 line: self.tcx.lines(span).1,
@@ -867,6 +893,10 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
     }
 
     fn hold(&mut self, of: Ty<'tcx>, span: Span) {
+        let types = of.walk().filter_map(|part| part.as_type()?.ty_adt_def());
+        let types = types.map(|of| of.did());
+        self.standard
+            .extend(types.filter(|of| self.tcx.is_standard(*of)));
         for of in self.tcx.named_in(of) {
             let line = self.tcx.lines(span).1;
             let first = self.held.entry(self.tcx.path_of(of)).or_insert(line);

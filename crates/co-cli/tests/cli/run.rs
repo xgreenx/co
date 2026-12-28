@@ -2579,17 +2579,17 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
   "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,
-     "uses":[],"by_trait":[],"stands_for":null,"reads":[]},
+     "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_one().","file":"tests/engine.rs","first":1,"last":4,
-     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"stands_for":null,"reads":[]},
+     "test":"engine::engine","for_tests":true,"uses":[0],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
-     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
+     "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"means":0,"stands_for":null,"reads":[]}]}}}"#;
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
 /// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
-/// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
+/// all of them run, or that some are not known; hold a commit that has a list against main's alone; leave out that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
     let (_company, case) = Case::scripted("");
@@ -2695,6 +2695,17 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
 
     // A trial is held against the commit of the folder.
     let commit = clone.commit_all("one is three");
+    let keeps = |own: &str| {
+        let own = Index::read(own.as_bytes()).expect("an index");
+        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
+    };
+    // A commit that has a list is told by that too: here the test of `one` is none any more.
+    let of_commit = TWO_TESTS.replace("COMMIT", &commit);
+    let of_one = r#""test":"engine::engine","for_tests":true,"uses":[0]"#;
+    keeps(&of_commit.replace(of_one, r#""test":null,"for_tests":true,"uses":[0]"#));
+    let said = case.passes("ada", &every);
+    assert!(said.contains("can affect none of the 1 tests"), "{said}");
+    keeps(&of_commit);
     let trial = [
         "add",
         "--trial",
@@ -2729,17 +2740,15 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let own = TWO_TESTS
         .replace("COMMIT", &commit)
         .replace(of_two, &of_two.replace("::engine", "::wheel"));
-    let keeps = |own: &str| {
-        let own = Index::read(own.as_bytes()).expect("an index");
-        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
-    };
     keeps(&own);
     let said = case.passes("ada", &of("wheel", &["--trial"]));
     assert!(
         said.contains("Of the tests of other files 1 can, and 1 are not known"),
         "{said}"
     );
-    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
+    let idle = own.replace(r#""uses":[1]"#, r#""uses":[]"#);
+    keeps(&idle);
+    let beside = lib.replace("    1", "    3").replace("    2", "    4");
     fs::write(clone.join("src/lib.rs"), beside).expect("a file");
     let said = case.passes("ada", &of("engine", &["--trial"]));
     assert!(
@@ -2752,7 +2761,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("not known is the test it_wakes in src/mac.rs"),
         "{said}"
     );
-    keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    keeps(&idle.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
     let said = case.passes("ada", &trial);
     assert!(said.contains("No test notices it."), "{said}");
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");

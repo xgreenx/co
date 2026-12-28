@@ -111,7 +111,14 @@ impl Choice {
         let (clone, system) = (&here.clone, System::default());
         let affected = match asks.trial {
             true => shelf.picked_since(clone, (&base, commit), &files.tree, &system),
-            false => shelf.picked(clone, &base, &files.tree, &system),
+            false => {
+                // The commit may have a list, which a tree has not.
+                let head = match files.is_committed()? {
+                    true => commit,
+                    false => &files.tree,
+                };
+                shelf.picked(clone, &base, head, &system)
+            }
         }?;
         let Some(affected) = affected else {
             return Err(Refusal::new(format!(

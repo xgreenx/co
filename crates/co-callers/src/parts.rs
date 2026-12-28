@@ -18,6 +18,7 @@ use std::{
 };
 use syn::{
     Attribute,
+    Block,
     ImplItem,
     ImplItemFn,
     Item,
@@ -30,34 +31,30 @@ use syn::{
     TraitItem,
     TraitItemFn,
     UseTree,
-    Visibility,
     spanned::Spanned as _,
+    visit::Visit,
 };
-
-/// The name of all that a `use` with a star brings in.
-pub(crate) const ALL: &str = "*";
 
 /// The parts of a file.
 #[derive(Debug, Default)]
 pub(crate) struct Parts {
     /// Each by what it is; several where a `cfg` picks one of them.
     parts: BTreeMap<Key, Vec<Part>>,
-    /// What its `use` lines bring in.
+    /// What its `use` lines bring in, a name each.
     pub(crate) imports: BTreeSet<Import>,
 }
 
-/// A name that a file uses for something that stands elsewhere.
+/// A name that a file uses for something that stands elsewhere: the module inside the file where the `use` stands, what stands
+/// before it, the path and the name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Import {
-    /// The module inside the file where the `use` stands.
-    pub(crate) module: String,
-    /// The name; `_` where it is given none.
-    pub(crate) name: String,
-    pub(crate) path: String,
-    /// What stands before the `use`.
-    attributes: String,
-    /// Whether other files may take it from this one.
-    pub(crate) public: bool,
+pub(crate) struct Import([String; 4]);
+
+impl Import {
+    /// Whether it stands for some builds alone: the compiler may not have met it.
+    pub(crate) fn is_for_some(&self) -> bool {
+        let Import([module, before, ..]) = self;
+        !module.is_empty() || before.contains("cfg")
+    }
 }
 
 /// What a part is, whatever its text says.
@@ -72,20 +69,20 @@ pub(crate) struct Key {
     pub(crate) kind: Kind,
 }
 
+impl Key {
+    /// Whether it may stand for some builds alone by what its file says at it, or by a module inside the file.
+    pub(crate) fn is_for_some(&self, text: &str) -> bool {
+        !self.module.is_empty() || text.contains("cfg")
+    }
+}
+
 /// The kinds of parts.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Kind {
     /// A function, a constant, a type, a trait, a macro, or an item of a trait.
     Item,
-    /// An item of an `impl` of one of these types.
-    Own(BTreeSet<String>),
-    /// An item of an `impl` of a trait, or the whole of one that holds none.
-    Stands {
-        /// The last name of the trait.
-        of: String,
-        /// The names in the type that has it and in what the trait is given.
-        types: BTreeSet<String>,
-    },
+    /// An `impl` that holds nothing.
+    Empty,
     /// The call of a macro that makes items.
     Call,
     /// A module, by its attributes: its items are parts of their own.
@@ -99,6 +96,12 @@ pub(crate) enum Kind {
 struct Part {
     /// Its tokens: neither how they are laid out nor what a comment says, but for one that code may read.
     text: String,
+    /// The same of a function without its body; none where that holds an item, or where its value may choose a type.
+    head: Option<String>,
+    /// The macros that it calls, each with what it is given: one of them may write an item.
+    calls: BTreeSet<String>,
+    /// Whether an attribute may write other code out of it.
+    is_rewritten: bool,
     lines: RangeInclusive<u32>,
     /// Whether a test program starts it.
     is_test: bool,
@@ -112,7 +115,14 @@ pub(crate) struct Differs<'p> {
     pub(crate) was: Vec<RangeInclusive<u32>>,
     /// Whether it was a test in each of these places.
     pub(crate) was_test: bool,
+    /// Whether it may stand for some builds alone.
+    pub(crate) is_for_some: bool,
+    /// Its places after.
+    pub(crate) is: Vec<RangeInclusive<u32>>,
     pub(crate) now: Now,
+    /// Whether no code outside of it can mean something else by it: the bodies of functions differ alone, or it is a test,
+    /// which nobody calls.
+    pub(crate) is_alone: bool,
 }
 
 /// A part after the change.
@@ -130,6 +140,9 @@ pub(crate) enum Now {
 trait Attributes {
     /// Whether one of them hands a function to the test program.
     fn make_a_test(&self) -> bool;
+
+    /// Whether one of them is a macro, which may write other code out of what it stands at.
+    fn rewrite(&self) -> bool;
 }
 
 impl Attributes for [Attribute] {
@@ -139,25 +152,103 @@ impl Attributes for [Attribute] {
             last.is_some_and(|last| last.ident.to_string().contains("test"))
         })
     }
+
+    fn rewrite(&self) -> bool {
+        self.iter().any(|one| {
+            let first = one.path().segments.first();
+            !first.is_some_and(|first| PLAIN.contains(&first.ident.to_string().as_str()))
+        })
+    }
 }
 
-/// The names in code.
-trait Idents {
-    fn idents(self) -> BTreeSet<String>;
+/// The attributes of the compiler and its tools that leave the code at which they stand as it is written.
+const PLAIN: [&str; 22] = [
+    "allow",
+    "automatically_derived",
+    "cfg",
+    "clippy",
+    "cold",
+    "deny",
+    "deprecated",
+    "diagnostic",
+    "doc",
+    "expect",
+    "export_name",
+    "forbid",
+    "ignore",
+    "inline",
+    "link_section",
+    "must_use",
+    "no_mangle",
+    "rustfmt",
+    "should_panic",
+    "target_feature",
+    "track_caller",
+    "warn",
+];
+/// The macros of the standard library that write an expression and no item.
+const EXPRESSIONS: [&str; 26] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "column",
+    "concat",
+    "dbg",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+    "eprint",
+    "eprintln",
+    "file",
+    "format",
+    "format_args",
+    "line",
+    "matches",
+    "panic",
+    "print",
+    "println",
+    "stringify",
+    "todo",
+    "unimplemented",
+    "unreachable",
+    "vec",
+    "write",
+    "writeln",
+];
+
+/// Code as its words and marks.
+trait Calls {
+    /// The macros that it calls and that may write an item, each with what it is given.
+    fn calls(self) -> BTreeSet<String>;
 }
 
-impl Idents for TokenStream {
-    fn idents(self) -> BTreeSet<String> {
-        let (mut found, mut open) = (BTreeSet::new(), vec![self]);
-        while let Some(tokens) = open.pop() {
-            for token in tokens {
+impl Calls for TokenStream {
+    fn calls(self) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut open = vec![self];
+        while let Some(code) = open.pop() {
+            let mut name: Option<String> = None;
+            let mut is_call = false;
+            for token in code {
                 match token {
-                    TokenTree::Ident(name) => {
-                        found.insert(name.to_string());
+                    TokenTree::Group(given) => {
+                        if let Some(name) = name.take().filter(|_| is_call) {
+                            let call = format!("{name}!{given}");
+                            let is_plain = EXPRESSIONS.contains(&name.as_str());
+                            if !is_plain || call.contains("impl") {
+                                found.insert(call);
+                            }
+                        }
+                        open.push(given.stream());
                     }
-                    TokenTree::Group(group) => open.push(group.stream()),
-                    TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+                    TokenTree::Punct(mark) if mark.as_char() == '!' && name.is_some() => {
+                        is_call = true;
+                        continue;
+                    }
+                    TokenTree::Ident(ident) => name = Some(ident.to_string()),
+                    TokenTree::Punct(_) | TokenTree::Literal(_) => name = None,
                 }
+                is_call = false;
             }
         }
         found
@@ -166,7 +257,14 @@ impl Idents for TokenStream {
 
 /// A function that may have a comment.
 trait Commented: Clone + ToTokens {
+    fn name(&self) -> &Ident;
+
     fn attributes(&mut self) -> &mut Vec<Attribute>;
+
+    fn body(&mut self) -> Option<&mut Block>;
+
+    /// Whether its value may stand in a type.
+    fn is_const(&self) -> bool;
 
     /// Its tokens without that: nothing reads what it says.
     fn uncommented(&self) -> TokenStream {
@@ -174,23 +272,81 @@ trait Commented: Clone + ToTokens {
         own.attributes().retain(|one| !one.path().is_ident("doc"));
         own.to_token_stream()
     }
+
+    /// The same without its body; none where that holds an item, where there is none, or where its value may stand in a type.
+    fn head(&self) -> Option<TokenStream> {
+        let mut own = self.clone();
+        if own.is_const() {
+            return None;
+        }
+        let body = own.body()?;
+        let mut items = Items(false);
+        items.visit_block(body);
+        body.stmts.clear();
+        (!items.0).then(|| own.uncommented())
+    }
+}
+
+/// Whether there is an item in the code that it visits.
+struct Items(bool);
+
+impl Visit<'_> for Items {
+    fn visit_item(&mut self, _: &Item) {
+        self.0 = true;
+    }
 }
 
 impl Commented for ItemFn {
+    fn name(&self) -> &Ident {
+        &self.sig.ident
+    }
+
+    fn is_const(&self) -> bool {
+        self.sig.constness.is_some()
+    }
+
     fn attributes(&mut self) -> &mut Vec<Attribute> {
         &mut self.attrs
+    }
+
+    fn body(&mut self) -> Option<&mut Block> {
+        Some(&mut self.block)
     }
 }
 
 impl Commented for ImplItemFn {
+    fn name(&self) -> &Ident {
+        &self.sig.ident
+    }
+
+    fn is_const(&self) -> bool {
+        self.sig.constness.is_some()
+    }
+
     fn attributes(&mut self) -> &mut Vec<Attribute> {
         &mut self.attrs
+    }
+
+    fn body(&mut self) -> Option<&mut Block> {
+        Some(&mut self.block)
     }
 }
 
 impl Commented for TraitItemFn {
+    fn name(&self) -> &Ident {
+        &self.sig.ident
+    }
+
+    fn is_const(&self) -> bool {
+        self.sig.constness.is_some()
+    }
+
     fn attributes(&mut self) -> &mut Vec<Attribute> {
         &mut self.attrs
+    }
+
+    fn body(&mut self) -> Option<&mut Block> {
+        self.default.as_mut()
     }
 }
 
@@ -200,6 +356,8 @@ struct Within<'w> {
     module: &'w str,
     /// The head of the `impl` or the trait that holds it.
     head: &'w str,
+    /// Whether an attribute around it may write other code out of it.
+    is_rewritten: bool,
 }
 
 impl Within<'_> {
@@ -236,20 +394,22 @@ impl Parts {
             let within = Within {
                 module: "",
                 head: "",
+                is_rewritten: false,
             };
             parts.add(within.key(&text, Kind::Rest), &text, one.span());
         }
         // Modules in modules, without a level of the call stack for each.
-        let mut open = vec![(String::new(), file.items)];
-        while let Some((module, items)) = open.pop() {
+        let mut open = vec![(String::new(), false, file.items)];
+        while let Some((module, is_rewritten, items)) = open.pop() {
             if module.matches("::").count() > DEEPEST_MODULE {
                 return None;
             }
             for item in items {
-                parts.take(&module, &item);
+                parts.take(&module, is_rewritten, &item);
                 if let Item::Mod(ItemMod {
                     content: Some((_, items)),
                     ident,
+                    attrs,
                     ..
                 }) = item
                 {
@@ -257,7 +417,7 @@ impl Parts {
                         "" => ident.to_string(),
                         module => format!("{module}::{ident}"),
                     };
-                    open.push((inside, items));
+                    open.push((inside, is_rewritten || attrs.rewrite(), items));
                 }
             }
         }
@@ -288,10 +448,31 @@ impl Parts {
                 return None;
             }
             let is_test = |parts: &[Part]| parts.iter().any(|part| part.is_test);
+            let heads = |parts: &[Part]| -> Option<BTreeSet<String>> {
+                parts.iter().map(|part| part.head.clone()).collect()
+            };
+            let calls = |parts: &[Part]| -> BTreeSet<String> {
+                parts.iter().flat_map(|part| part.calls.clone()).collect()
+            };
+            let are_tests = |parts: &[Part]| {
+                !parts.is_empty() && parts.iter().all(|part| part.is_test)
+            };
+            let is_rewritten = was.iter().chain(is).any(|part| part.is_rewritten);
+            let is_alone = match (heads(was), heads(is)) {
+                (Some(before), Some(after)) => {
+                    let of_a_test = are_tests(was) && are_tests(is);
+                    let in_bodies = before == after && !is_rewritten;
+                    calls(is).is_subset(&calls(was)) && (of_a_test || in_bodies)
+                }
+                _ => false,
+            };
             Some(Differs {
                 key,
                 was: was.iter().map(|part| part.lines.clone()).collect(),
-                was_test: !was.is_empty() && was.iter().all(|part| part.is_test),
+                was_test: are_tests(was),
+                is_for_some: was.iter().chain(is).any(|part| key.is_for_some(&part.text)),
+                is: is.iter().map(|part| part.lines.clone()).collect(),
+                is_alone,
                 now: match is.is_empty() {
                     true => Now::Gone,
                     false if is_test(is) => Now::Test,
@@ -303,28 +484,41 @@ impl Parts {
     }
 
     fn add(&mut self, key: Key, text: &TokenStream, at: Span) {
-        self.add_test(key, text, at, false);
-    }
-
-    fn add_test(&mut self, key: Key, text: &TokenStream, at: Span, is_test: bool) {
         let line = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
         self.parts.entry(key).or_default().push(Part {
             text: text.to_string(),
+            head: None,
+            calls: BTreeSet::new(),
+            is_rewritten: true,
             lines: line(at.start().line)..=line(at.end().line),
-            is_test,
+            is_test: false,
         });
     }
 
-    fn take(&mut self, module: &str, item: &Item) {
-        let within = Within { module, head: "" };
+    fn add_function(&mut self, within: Within<'_>, own: &impl Commented, is_test: bool) {
+        let key = within.key(&own.name(), Kind::Item);
+        let mut whole = own.clone();
+        self.add(key.clone(), &own.uncommented(), own.span());
+        if let Some(part) = self.parts.get_mut(&key).and_then(|own| own.last_mut()) {
+            part.head = own.head().map(|head| head.to_string());
+            part.calls = own.to_token_stream().calls();
+            part.is_rewritten = within.is_rewritten || whole.attributes().rewrite();
+            part.is_test = is_test;
+        }
+    }
+
+    fn take(&mut self, module: &str, is_rewritten: bool, item: &Item) {
+        let within = Within {
+            module,
+            head: "",
+            is_rewritten,
+        };
         let name: &dyn ToString = match item {
             Item::Use(item) => return self.take_use(module, item),
-            Item::Impl(item) => return self.take_impl(module, item),
-            Item::Trait(item) => return self.take_trait(module, item),
+            Item::Impl(item) => return self.take_impl(within, item),
+            Item::Trait(item) => return self.take_trait(within, item),
             Item::Fn(own) => {
-                let key = within.key(&own.sig.ident, Kind::Item);
-                let is_test = own.attrs.make_a_test();
-                return self.add_test(key, &own.uncommented(), own.span(), is_test);
+                return self.add_function(within, own, own.attrs.make_a_test());
             }
             Item::Mod(own) => {
                 // Who may see it changes nothing that runs.
@@ -362,7 +556,7 @@ impl Parts {
     fn take_use(&mut self, module: &str, item: &ItemUse) {
         let attributes = item.attrs.iter().map(ToTokens::to_token_stream);
         let attributes: TokenStream = attributes.collect();
-        let public = !matches!(item.vis, Visibility::Inherited);
+        let before = format!("{attributes} {}", item.vis.to_token_stream());
         let mut open = vec![(String::new(), &item.tree)];
         while let Some((above, tree)) = open.pop() {
             let below = |name: &Ident| match above.as_str() {
@@ -383,80 +577,66 @@ impl Parts {
                     open.extend(group.items.iter().map(|one| (above.clone(), one)));
                     continue;
                 }
-                UseTree::Glob(_) => (ALL.to_owned(), above),
-                UseTree::Name(name) => {
-                    let path = path(&name.ident);
-                    let last = path.rsplit("::").next().unwrap_or(&path);
-                    (last.to_owned(), path)
-                }
+                UseTree::Glob(_) => ("*".to_owned(), above),
+                UseTree::Name(name) => (name.ident.to_string(), path(&name.ident)),
                 UseTree::Rename(name) => (name.rename.to_string(), path(&name.ident)),
             };
-            self.imports.insert(Import {
-                module: module.to_owned(),
-                name,
-                path,
-                attributes: attributes.to_string(),
-                public,
-            });
+            let module = module.to_owned();
+            self.imports
+                .insert(Import([module, before.clone(), path, name]));
         }
     }
 
-    fn take_impl(&mut self, module: &str, item: &ItemImpl) {
+    fn take_impl(&mut self, around: Within<'_>, item: &ItemImpl) {
         let head = ItemImpl {
             items: Vec::new(),
             ..item.clone()
         };
         let within = Within {
-            module,
             head: &head.to_token_stream().to_string(),
-        };
-        let mut types = item.self_ty.to_token_stream().idents();
-        let kind = match &item.trait_ {
-            None => Kind::Own(types),
-            Some((_, path, _)) => {
-                let last = path.segments.last();
-                let given = last.map(|last| last.arguments.to_token_stream());
-                types.extend(given.unwrap_or_default().idents());
-                Kind::Stands {
-                    of: last.map_or_else(String::new, |last| last.ident.to_string()),
-                    types,
-                }
-            }
+            is_rewritten: around.is_rewritten || item.attrs.rewrite(),
+            ..around
         };
         if item.items.is_empty() {
             let text = item.to_token_stream();
-            return self.add(within.key(&"", kind), &text, item.span());
+            return self.add(within.key(&"", Kind::Empty), &text, item.span());
         }
         for part in &item.items {
             let (name, text) = match part {
-                ImplItem::Fn(own) => (own.sig.ident.to_string(), own.uncommented()),
+                ImplItem::Fn(own) => {
+                    self.add_function(within, own, false);
+                    continue;
+                }
                 ImplItem::Const(own) => (own.ident.to_string(), own.to_token_stream()),
                 ImplItem::Type(own) => (own.ident.to_string(), own.to_token_stream()),
                 other => (String::new(), other.to_token_stream()),
             };
-            self.add(within.key(&name, kind.clone()), &text, part.span());
+            self.add(within.key(&name, Kind::Item), &text, part.span());
         }
     }
 
-    fn take_trait(&mut self, module: &str, item: &ItemTrait) {
+    fn take_trait(&mut self, around: Within<'_>, item: &ItemTrait) {
         let head = ItemTrait {
             items: Vec::new(),
             ..item.clone()
         };
-        let within = Within { module, head: "" };
         // The line of its name: its items stand on others.
         self.add(
-            within.key(&item.ident, Kind::Item),
+            around.key(&item.ident, Kind::Item),
             &head.to_token_stream(),
             item.ident.span(),
         );
         let within = Within {
-            module,
             head: &item.ident.to_string(),
+            is_rewritten: around.is_rewritten || item.attrs.rewrite(),
+            ..around
         };
         for part in &item.items {
             let (name, text) = match part {
-                TraitItem::Fn(own) => (own.sig.ident.to_string(), own.uncommented()),
+                TraitItem::Fn(own) => {
+                    self.add_function(within, own, false);
+                    continue;
+                }
                 TraitItem::Const(own) => (own.ident.to_string(), own.to_token_stream()),
                 TraitItem::Type(own) => (own.ident.to_string(), own.to_token_stream()),
                 other => (String::new(), other.to_token_stream()),
