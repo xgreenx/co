@@ -1372,14 +1372,18 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
         .join("shows")
         .script("#!/bin/sh\necho \"$PATH\" > \"$HOME/path\"\n")
         .expect("a tool");
+    let (more, linked) = (tools.join("more"), tools.join("linked"));
+    fs::create_dir(&more).expect("a folder");
+    fs::set_permissions(&more, Permissions::from_mode(0o755)).expect("its permissions");
+    symlink(&more, &linked).expect("a link");
     let mode = |mode: u32| {
         fs::set_permissions(&tools, Permissions::from_mode(mode))
             .expect("its permissions")
     };
     let path = |folder: &Path| {
         let folder = SearchFolder::try_from(folder.to_owned()).expect("a whole path");
-        let bin = SearchFolder::try_from(PathBuf::from("/bin")).expect("a whole path");
-        Some(vec![folder, bin])
+        let more = SearchFolder::try_from(linked.clone()).expect("a whole path");
+        Some(vec![folder, more])
     };
     let start = |company: &Company| {
         company
@@ -1405,9 +1409,9 @@ fn a_program_runs_with_the_folders_and_the_time_that_the_company_gives() {
     company.setup.path = path(&tools);
     start(&company);
     let shown = fs::read_to_string(shown).expect("the program ran");
-    let real = Path::new("/bin").canonicalize().expect("a folder");
-    assert_eq!(shown, format!("{}:{}\n", tools.display(), real.display()));
+    assert_eq!(shown, format!("{}:{}\n", tools.display(), more.display()));
 
+    company.setup.path = None;
     company.program("sleep 60");
     company.setup.seconds = NonZeroU64::new(1);
     let began = Instant::now();

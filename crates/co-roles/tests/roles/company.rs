@@ -184,7 +184,7 @@ fn a_role_runs_on_any_model_that_has_a_name() -> Outcome {
         ),
     ] {
         let catalog = named(model)?.map_err(|e| format!("{model}: {e}"))?;
-        assert_eq!(catalog.role("manager")?.model_id(), id, "{model}");
+        assert_eq!(catalog.role("developer")?.model_id(), id, "{model}");
     }
     for model in [
         "",
@@ -197,7 +197,7 @@ fn a_role_runs_on_any_model_that_has_a_name() -> Outcome {
         let refused = named(model)?.err().map(|e| e.to_string());
         let refused = refused.ok_or(model)?;
         assert!(
-            refused.starts_with(&format!("role manager: {model:?} is no model's name")),
+            refused.starts_with(&format!("role developer: {model:?} is no model's name")),
             "{refused}"
         );
     }
