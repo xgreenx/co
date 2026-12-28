@@ -582,12 +582,31 @@ impl Activity {
         replies.chain([self.pushed]).max().flatten()
     }
 
-    /// Each note that asks something and is newer than our last push or reply, oldest first.
+    /// Itself with the comments of `conversation` for its notes, each with the edit that the note of its page here names:
+    /// GitHub's list of a conversation names none.
+    #[must_use]
+    pub fn in_conversation(self, conversation: Vec<Note>) -> Activity {
+        let edits: BTreeMap<String, At> = self
+            .notes
+            .into_iter()
+            .filter_map(|note| Some((note.url, note.edited?)))
+            .collect();
+        let edited = |note: Note| Note {
+            edited: note.edited.max(edits.get(&note.url).copied()),
+            ..note
+        };
+        Activity {
+            notes: conversation.into_iter().map(edited).collect(),
+            ..self
+        }
+    }
+
+    /// Each note that asks something and says it since our last push or reply, oldest first.
     pub fn waiting(&self) -> Vec<&Note> {
         let last = self.answered();
         self.notes
             .iter()
-            .filter(|n| last.is_none_or(|last| n.at > last) && n.asks())
+            .filter(|n| last.is_none_or(|last| n.since() > last) && n.asks())
             .collect()
     }
 

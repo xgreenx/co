@@ -230,6 +230,15 @@ fn every_note_after_our_last_push_or_reply_waits() {
         activity(28.0, &[&first, &reply, &second, &third]).waiting(),
         [&second, &third]
     );
+    let edited = Note {
+        edited: Some(ago(3.0)),
+        ..first
+    };
+    assert_eq!(
+        activity(28.0, &[&edited, &reply]).waiting(),
+        [&edited],
+        "words from before our reply, changed after it"
+    );
 }
 
 #[test]
