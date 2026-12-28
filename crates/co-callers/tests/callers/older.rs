@@ -12,6 +12,10 @@ use std::{
         PathBuf,
     },
     slice,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_callers::{
@@ -168,6 +172,14 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert!(case.answers());
 }
 
+/// Writes `text` to `file`, packed as an index is.
+fn write(file: &Path, text: &str) {
+    let mut packed =
+        GzEncoder::new(fs::File::create(file).expect("a file"), Compression::fast());
+    packed.write_all(text.as_bytes()).expect("written");
+    packed.finish().expect("packed");
+}
+
 /// Breaks: read a file of another form; fail at one that does not read, which this version makes anew anyway; or keep more
 /// than one older index of a commit, a version each.
 #[test]
@@ -191,12 +203,20 @@ fn an_older_index_that_does_not_read_is_none() {
         "{\"v2\":[]}\n{}".to_owned(),
         format!("{note}\n{{\"v2\":[]}}"),
     ] {
-        let file = fs::File::create(head(1)).expect("a file");
-        let mut packed = GzEncoder::new(file, Compression::fast());
-        packed.write_all(text.as_bytes()).expect("written");
-        packed.finish().expect("packed");
+        write(&head(1), &text);
         assert!(!case.answers(), "{text}");
     }
+    for length in [0, index.len() / 2] {
+        fs::write(head(1), &index[..length]).expect("written");
+        case.drop_rest();
+        assert!(!case.answers(), "{length} bytes, as a power cut leaves it");
+    }
+    fs::write(head(1), &index).expect("written");
+    write(
+        &folder.join(format!("{}.1-second.gz", case.base)),
+        "{\"v2\":[]}\n{}",
+    );
+    assert!(case.answers(), "the head reads, and its base does not");
     fs::remove_file(head(1)).expect("gone");
     fs::write(head(0), index).expect("written");
     assert!(!case.answers());
@@ -239,4 +259,51 @@ fn a_stranger_s_older_index_answers_too() {
     assert!(answers());
     assert_eq!(case.older("before"), BTreeSet::new());
     assert!(folder.names().iter().all(|name| !name.contains("before")));
+}
+
+/// Break: keep the older indexes of a repository whose main nobody reads, which no reading of it ends.
+#[test]
+fn the_older_indexes_go_where_no_main_is_read() {
+    let case = Case::new();
+    case.folder().update("before");
+    let unread = MainBranch::Unread("no such branch".to_owned());
+    case.shelf.keep_main(&unread).expect("kept");
+    case.drop_rest();
+    let request = BTreeSet::from([case.base.clone(), case.head.clone()]);
+    assert_eq!(case.older("before"), request);
+    assert!(case.answers());
+}
+
+/// Breaks: while main waits for its reading, keep older indexes that no request needs beyond the room of all, or beyond their
+/// days; or let those of a request go for either.
+#[test]
+fn the_older_indexes_have_as_much_room_as_the_others() {
+    const ROOM: u64 = 256 * 1024 * 1024;
+    let case = Case::new();
+    case.folder().update("before");
+    let file = |commit: &Sha| {
+        let path = case.folder().join(format!("{commit}.1-before.gz"));
+        fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .expect("a file")
+    };
+    let days = |days: u64| SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    let [large, aged] =
+        ["1", "2"].map(|n| n.repeat(40).parse::<Sha>().expect("a commit"));
+    // It takes no room on the disk.
+    file(&large).set_len(ROOM).expect("large");
+    file(&large).set_modified(days(1)).expect("a day old");
+    file(&aged).set_modified(days(5)).expect("aged");
+    file(&case.head).set_modified(days(5)).expect("aged");
+    let all = [&case.base, &case.head, &case.main].map(Sha::clone);
+    case.drop_rest();
+    assert_eq!(case.older("before"), BTreeSet::from(all));
+
+    file(&large).set_len(ROOM / 2).expect("smaller");
+    file(&large).set_modified(days(1)).expect("a day old");
+    case.drop_rest();
+    assert!(case.older("before").contains(&large), "it has room");
 }

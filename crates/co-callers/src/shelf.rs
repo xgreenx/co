@@ -368,12 +368,24 @@ impl Shelf {
     /// What `commit` gave; none where nobody read it yet.
     pub fn note(&self, commit: &Sha) -> Result<Option<Note>, ShelfError> {
         let path = self.path(commit);
-        let Some(mut file) = path.unpacked()? else {
-            return Ok(None);
-        };
-        match file.note(&path) {
-            Err(ShelfError::Garbled { .. }) if !self.is_own() => Ok(None),
-            note => note.map(Some),
+        self.or_none(
+            path.unpacked()
+                .and_then(|file| file.map(|mut file| file.note(&path)).transpose()),
+        )
+    }
+
+    /// What was `read` of a file; none where an older maker's does not read, for this one makes it anew.
+    fn or_none<T>(
+        &self,
+        read: Result<Option<T>, ShelfError>,
+    ) -> Result<Option<T>, ShelfError> {
+        match read {
+            Err(ShelfError::File { .. } | ShelfError::Garbled { .. })
+                if !self.is_own() =>
+            {
+                Ok(None)
+            }
+            read => read,
         }
     }
 
@@ -518,20 +530,13 @@ impl Shelf {
                 continue;
             };
             let shelf = self.stranger_s(number);
-            let older = match shelf.is_read(head)? {
-                true => None,
-                false => shelf.older_with(head)?,
-            };
-            let stays: Vec<PathBuf> = [shelf.path(head), shelf.path_of_tests(head)]
-                .into_iter()
-                .chain(older.map(|older| older.path(head)))
-                .collect();
+            needed.add(&shelf, head)?;
+            let stays = [shelf.path(head), shelf.path_of_tests(head)];
             for (_, path) in folder.files()? {
-                if !stays.contains(&path) {
+                if !stays.contains(&path) && !needed.older.contains(&path) {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
                 }
             }
-            needed.add(&shelf, head)?;
         }
         Ok(())
     }
@@ -542,7 +547,7 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Answer, ShelfError> {
-        let shelf = self.serving(asked)?;
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let before = shelf.bases().read(&asked.base)?;
         Ok(match shelf.read(&asked.head)? {
             Some(index) => {
@@ -567,7 +572,7 @@ impl Shelf {
             base: change.base.clone(),
             head: change.head.clone(),
         };
-        let shelf = self.serving(&asked)?;
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(after) = shelf.read(change.head)? else {
             let why = self.why(change.head)?.map_or_else(
                 || "its last commit is not built yet".to_owned(),
@@ -629,7 +634,7 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Traces>, ShelfError> {
-        let shelf = self.serving(asked)?;
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(index) = shelf.read(&asked.head)? else {
             return Ok(None);
         };
@@ -648,7 +653,7 @@ impl Shelf {
             Reading::None(why @ NoIndex::NotNow { .. }) => Some(why.into_why()),
             _ => None,
         };
-        let shelf = self.serving(asked)?;
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(head) = shelf.read(&asked.head)? else {
             return Ok(match self.note(&asked.head)?.map(|note| note.reading) {
                 Some(Reading::None(NoIndex::Never(why))) => {
@@ -704,7 +709,7 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Vec<Switched>>, ShelfError> {
-        let shelf = self.serving(asked)?;
+        let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let sides = (shelf.read(&asked.head)?, shelf.bases().read(&asked.base)?);
         let (Some(head), Some(base)) = sides else {
             return Ok(None);
@@ -784,6 +789,11 @@ impl Shelf {
 
     /// The index of `commit`; none where none is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
+        self.or_none(self.read_whole(commit))
+    }
+
+    /// The same, or why its file does not read.
+    fn read_whole(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
         let path = self.path(commit);
         let Some(mut file) = path.unpacked()? else {
             return Ok(None);
@@ -793,12 +803,11 @@ impl Shelf {
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(failed(&path))?;
-        let source = self.source;
-        match Index::read(&bytes) {
-            Ok(index) => Ok(Some(Index { source, ..index })),
-            Err(_) if !self.is_own() => Ok(None),
-            Err(error) => Err(garbled(&path)(error)),
-        }
+        let index = Index::read(&bytes).map_err(garbled(&path))?;
+        Ok(Some(Index {
+            source: self.source,
+            ..index
+        }))
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {

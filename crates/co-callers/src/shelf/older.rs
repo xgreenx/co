@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fs,
+    path::PathBuf,
     time::SystemTime,
 };
 
@@ -26,39 +27,39 @@ use super::{
     ShelfError,
     failed,
 };
-use crate::{
-    Asked,
-    index::MAKER,
+use crate::index::{
+    FORM,
+    MAKER,
 };
 
-/// The form of an index's file. It is raised with each change after which an older file reads no more, or says another thing.
-const FORM: u32 = 1;
-
-/// The commits whose readings stay, whatever their age.
+/// The readings that stay, whatever their age.
 #[derive(Default)]
 pub(crate) struct Needed {
-    /// All of them.
+    /// The commits that they are of.
     pub(crate) all: BTreeSet<Sha>,
-    /// Those of them that an older index still answers for.
-    older: BTreeSet<Sha>,
+    /// The files of older makers that still answer for some of them.
+    pub(crate) older: BTreeSet<PathBuf>,
 }
 
 impl Needed {
     /// Adds `head`, which `shelf` tells of, and the commit that it is compared with.
     pub(crate) fn add(&mut self, shelf: &Shelf, head: &Sha) -> Result<(), ShelfError> {
+        let note = match shelf.note(head)? {
+            Some(note) => Some(note),
+            None => match shelf.older_with(head)? {
+                Some(older) => older.note(head)?,
+                None => None,
+            },
+        };
+        let base = note.and_then(|note| note.base);
+        let serving = shelf.serving(head, base.as_ref())?;
+        if !serving.is_own() {
+            self.older.insert(serving.path(head));
+            self.older
+                .extend(base.as_ref().map(|base| serving.bases().path(base)));
+        }
         self.all.insert(head.clone());
-        self.all
-            .extend(shelf.note(head)?.and_then(|note| note.base));
-        if shelf.is_read(head)? {
-            return Ok(());
-        }
-        if let Some(older) = shelf.older_with(head)? {
-            let base = older.note(head)?.and_then(|note| note.base);
-            for commit in base.into_iter().chain([head.clone()]) {
-                self.all.insert(commit.clone());
-                self.older.insert(commit);
-            }
-        }
+        self.all.extend(base);
         Ok(())
     }
 }
@@ -125,28 +126,36 @@ impl Shelf {
         Ok(self.note(head)?.is_some() || self.older_with(head)?.is_some())
     }
 
-    /// The one that answers `asked`: this one, or as long as it has not read both commits, one of an older maker that has.
-    /// Both are read from one maker, since what a newer one finds beside an older one is not what the change brings.
-    pub(crate) fn serving(&self, asked: &Asked<'_>) -> Result<Shelf, ShelfError> {
-        let has_head = self.is_read(&asked.head)?;
-        if has_head && self.bases().is_read(&asked.base)? {
+    /// The one that answers for `head` and the `base` that it is compared with: this one, or as long as it has not read both,
+    /// one of an older maker that has. Both are read from one maker, since what a newer one finds beside an older one is not
+    /// what the change brings.
+    pub(crate) fn serving(
+        &self,
+        head: &Sha,
+        base: Option<&Sha>,
+    ) -> Result<Shelf, ShelfError> {
+        let has_base = |shelf: &Shelf| match base {
+            Some(base) => shelf.bases().is_read(base),
+            None => Ok(true),
+        };
+        let has_head = self.is_read(head)?;
+        if has_head && has_base(self)? {
             return Ok(self.clone());
         }
-        let mut older = Vec::new();
+        let mut last = None;
         for shelf in self.older()? {
-            if shelf.holds(&asked.head)? {
-                if shelf.bases().is_read(&asked.base)? {
+            if shelf.holds(head)? {
+                if has_base(&shelf)? {
                     return Ok(shelf);
                 }
-                older.push(shelf);
+                last = last.or(Some(shelf));
             }
         }
-        let last = older.into_iter().next().filter(|_| !has_head);
-        Ok(last.unwrap_or_else(|| self.clone()))
+        Ok(last.filter(|_| !has_head).unwrap_or_else(|| self.clone()))
     }
 
-    /// Lets go of the indexes that this program can't read, and of each older one once its own answers: those of `needed`
-    /// as they say, and the others with the first index of main's newest commit, `newest`.
+    /// Lets go of the indexes that this program can't read, and of each older one but those of `needed`, once it has read
+    /// main's newest commit, `newest`. Before that the last one of each commit stays too, as far as there is room.
     pub(crate) fn drop_older(
         &self,
         needed: &Needed,
@@ -156,37 +165,36 @@ impl Shelf {
             Some(newest) => self.is_read(newest)?,
             None => true,
         };
-        let mut stay: BTreeMap<Sha, Kept> = BTreeMap::new();
+        let mut readings = Vec::new();
         for (name, path) in self.folder.files()? {
             if !name.ends_with(ENDING) || self.is_known(&name) {
                 continue;
             }
-            let commit = Shelf::made(&name).map(|(commit, _)| commit);
-            let serves = |commit: &Sha| !main_is_read || needed.older.contains(commit);
-            let kept = match commit.filter(serves) {
-                Some(commit) => Kept::at(path.clone())?.map(|kept| (commit, kept)),
-                None => None,
-            };
-            let gone = match kept {
-                // Of two the one that was written last serves.
-                Some((commit, kept)) => match stay.remove(&commit) {
-                    Some(other) => {
-                        let (first, last) = match other < kept {
-                            true => (other, kept),
-                            false => (kept, other),
-                        };
-                        stay.insert(commit, last);
-                        first.path
-                    }
-                    None => {
-                        stay.insert(commit, kept);
-                        continue;
-                    }
-                },
-                None => path,
-            };
-            fs::remove_file(&gone).if_there().map_err(failed(&gone))?;
+            match Shelf::made(&name) {
+                Some((commit, _)) => {
+                    readings.extend(Kept::at(path)?.map(|kept| (kept, commit)));
+                }
+                None => {
+                    fs::remove_file(&path).if_there().map_err(failed(&path))?;
+                }
+            }
         }
-        stay.make_room(&needed.older, MOST)
+        readings.sort_unstable_by(|one, other| other.cmp(one));
+        let mut commits = BTreeSet::new();
+        let mut last = BTreeMap::new();
+        for (kept, commit) in readings {
+            let is_last = commits.insert(commit.clone());
+            if needed.older.contains(&kept.path) {
+                continue;
+            }
+            if is_last && !main_is_read {
+                last.insert(commit, kept);
+            } else {
+                fs::remove_file(&kept.path)
+                    .if_there()
+                    .map_err(failed(&kept.path))?;
+            }
+        }
+        last.make_room(&BTreeSet::new(), MOST)
     }
 }
