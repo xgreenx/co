@@ -126,10 +126,7 @@ impl Lints {
         let finds: BTreeSet<&Find> =
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
-        let values = Values {
-            own: with_scripts().map(|facts| facts.name.as_str()).collect(),
-            rows: &rules.types,
-        };
+        let values = Values(&rules.types);
         let free: BTreeSet<&Free> =
             with_scripts().flat_map(|facts| &facts.free).collect();
         finds.extend(free.into_iter().filter_map(|free| values.finds(free)));

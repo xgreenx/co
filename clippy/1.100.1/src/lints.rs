@@ -32,7 +32,6 @@ use rustc_hir::{
     def::DefKind,
     def_id::{
         CrateNum,
-        DefId,
         LOCAL_CRATE,
         LocalDefId,
     },

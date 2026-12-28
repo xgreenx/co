@@ -11,7 +11,6 @@ use serde::{
     Deserializer,
     de::Error as _,
 };
-use std::collections::BTreeSet;
 
 use crate::facts::{
     crate_of,
@@ -56,23 +55,18 @@ fn reason<'de, D: Deserializer<'de>>(found: D) -> Result<String, D::Error> {
     }
 }
 
-/// What tells the types that hold a value alone.
-pub(crate) struct Values<'a> {
-    /// The crates of the project: none of their types is one.
-    pub(crate) own: BTreeSet<&'a str>,
-    /// The project's rows, which count before all else.
-    pub(crate) rows: &'a [TypeRow],
-}
+/// The types that hold a value alone: by their form, but for those that a project's rows name.
+pub(crate) struct Values<'a>(pub(crate) &'a [TypeRow]);
 
 impl Values<'_> {
     /// Whether `held` is one.
     fn has(&self, held: &Held) -> bool {
         let (of, name) = (crate_of(&held.path), last(&held.path));
         let row = self
-            .rows
+            .0
             .iter()
             .find(|row| row.name.0 == of && row.name.1 == name);
-        row.map_or(held.is_value && !self.own.contains(of), |row| row.value)
+        row.map_or(held.is_value, |row| row.value)
     }
 
     /// What the lint says of `free`; none where it is right as it is.

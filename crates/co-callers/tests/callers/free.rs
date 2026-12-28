@@ -63,6 +63,12 @@ pub fn melts(_one: Press) -> Coin {
 pub fn opens(_one: Press) -> till::Drawer {
     till::Drawer
 }
+pub fn turns(_one: Press) -> impl Iterator<Item = u8> {
+    std::iter::empty()
+}
+pub fn lays(_one: Press) -> [till::Coin; 1] {
+    [till::Coin]
+}
 pub fn pays(_one: Press) -> Vec<(u8, till::Coin)> {
     Vec::new()
 }
