@@ -22,7 +22,7 @@ pub struct FoundRepo {
 }
 
 /// Why nothing is found of a clone's repository.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum NotFound {
     /// Neither GitHub nor the settings hold it.
     #[error("this clone's origin names no repository")]

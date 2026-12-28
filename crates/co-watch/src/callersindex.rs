@@ -914,10 +914,10 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(None);
         };
         let gone = copy.fetch(
-            &[&request.base, &main.name].map(String::clone).into(),
+            &[request.base.as_str(), main].map(str::to_owned).into(),
             &[request.pr.number].into(),
         )?;
-        let main = copy.base(&main.name)?;
+        let main = copy.base(main)?;
         let base = match gone.contains(&request.base) {
             // A merge deleted it, and what it held is in main.
             true => main.clone(),
@@ -1031,9 +1031,9 @@ impl<G: GitHub> Watched<'_, G> {
         }
         let copy = self.copy();
         let main = self.duty.mains.last(self.repo);
-        let bases = due.iter().map(|(request, _)| &request.base);
+        let bases = due.iter().map(|(request, _)| request.base.as_str());
         let gone = copy.fetch(
-            &bases.chain(main).cloned().collect(),
+            &bases.chain(main).map(str::to_owned).collect(),
             &due.iter().map(|(request, _)| request.pr.number).collect(),
         )?;
         let mut kept = Ok(());

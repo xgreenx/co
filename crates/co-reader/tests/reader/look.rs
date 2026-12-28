@@ -317,7 +317,7 @@ fn a_repository_of_this_computer_is_read_on_the_branch_that_the_settings_name() 
     );
     assert!(read.contains("fn opens() {}"), "{read}");
     // The clone of `o/tool` has no origin to fetch from.
-    assert_eq!(desk.world(World::fetch), ["o/tool"]);
+    assert_eq!(desk.world(|world| world.fetch()), ["o/tool"]);
 }
 
 /// Break: fetch `main`.
@@ -329,7 +329,7 @@ fn a_fetch_brings_the_default_branch_whatever_its_name() {
     fs::write(origin.join("src/run.rs"), "fn run() { wait(7) }\n").expect("a file");
     origin.commit_paths(&["."], "sooner");
     clone.run(&["remote", "add", "origin", &origin.display().to_string()]);
-    assert_eq!(desk.world(World::fetch), Vec::<String>::new());
+    assert_eq!(desk.world(|world| world.fetch()), Vec::<String>::new());
     let found = desk.answer(r#"{"name": "search", "arguments": {"text": "wait(7"}}"#);
     assert_eq!(found, "#1\no/tool:src/run.rs:1:fn run() { wait(7) }\n");
 }
