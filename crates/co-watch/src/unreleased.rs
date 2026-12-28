@@ -240,8 +240,12 @@ impl Switch {
         let stands = first.and_then(|first| {
             parts.try_fold(first, |above, part| above.as_table()?.get(part))
         });
-        // A guard that is `false` and one that the file leaves out are the same.
-        let says = |value: &&Value| value.as_bool() != Some(false);
+        // A guard that is `false` and one that the file leaves out are the same, and so is a `mode` above every table that is
+        // `off`. A lint without its `mode` does what it starts with.
+        let says = |value: &&Value| {
+            value.as_bool() != Some(false)
+                && (self.key != MODE || value.as_str() != Some(OFF))
+        };
         Ok(stands.filter(says) == self.off.as_ref().filter(says))
     }
 }
@@ -409,13 +413,21 @@ impl Duty for Trials {
             if !told.contains(&asked) {
                 let there = self.store.roster()?.member(lead.as_str()).is_some();
                 let address = if there { lead.as_str() } else { TEAM_LEAD };
-                let place = feature.switch.as_ref();
-                let place = place.map(|switch| format!("Its switch is {switch}. "));
+                let (place, ends) = match &feature.switch {
+                    Some(switch) => (
+                        format!("Its switch is {switch}. "),
+                        "take `trial` out or give it a later `until`",
+                    ),
+                    // Without a switch its last day alone ends it.
+                    None => (
+                        String::new(),
+                        "give it a later `until`, or take the entry out",
+                    ),
+                };
                 let text = format!(
-                    "**The trial of {} is over since {until}: turn it on, or say why not.**\n{feature}\n{}To say why not, \
-                     write it in its `why` in build/{}, and take `trial` out or give it a later `until`.",
+                    "**The trial of {} is over since {until}: turn it on, or say why not.**\n{feature}\n{place}To say why not, \
+                     write it in its `why` in build/{}, and {ends}.",
                     feature.name,
-                    place.unwrap_or_default(),
                     Unreleased::FILE
                 );
                 asks.push(Tell::ask(address, text, Wake::Now));

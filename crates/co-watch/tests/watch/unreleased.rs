@@ -177,6 +177,43 @@ fn a_guard_that_is_left_out_is_off_as_one_that_is_false() {
     }
 }
 
+/// Breaks: call a feature on whose `mode`, which stands above every table, is left out; or a lint off for the same, which then
+/// does what it starts with.
+#[test]
+fn a_mode_that_is_left_out_is_off_at_the_top_of_a_file_alone() {
+    let desk = Desk::new();
+    let listed = |file: &str, key: &str, texts: &[&str]| -> Vec<bool> {
+        let build = desk.settings(&[]);
+        let entry = format!(
+            "[[feature]]\nname = \"a\"\ndoes = \"b\"\nwhy = \"c\"\nneeds = \"d\"\nby = \"e\"\n\
+             switch = {{ file = \"{file}\", key = \"{key}\", off = \"off\" }}\n"
+        );
+        fs::write(build.path().join(Unreleased::FILE), entry).unwrap();
+        let unreleased = Unreleased::of(&build).unwrap().unwrap();
+        let is_listed = || !unreleased.split(&build).unwrap()[0].is_empty();
+        let without = is_listed();
+        let stands = texts.iter().map(|text| {
+            fs::write(build.path().join(file), text).unwrap();
+            assert_eq!(
+                unreleased.faults(&build, &[]).unwrap().is_empty(),
+                is_listed()
+            );
+            is_listed()
+        });
+        [without].into_iter().chain(stands).collect()
+    };
+    let texts = ["", "mode = \"off\"\n", "mode = \"told\"\n"];
+    assert_eq!(
+        listed("outside.toml", "mode", &texts),
+        [true, true, true, false]
+    );
+    let texts = ["[lint.a]\n", "[lint.a]\nmode = \"off\"\n"];
+    assert_eq!(
+        listed("lints.toml", "lint.a.mode", &texts),
+        [false, false, true]
+    );
+}
+
 /// Breaks: keep silent of an entry that nothing ends; or refuse a trial that no switch ends.
 #[test]
 fn an_entry_without_a_switch_has_a_last_day() {
@@ -286,6 +323,10 @@ fn a_trial_past_its_end_asks_its_lead_once() {
         "{}",
         ask.text
     );
+    assert!(
+        ask.text
+            .contains("take `trial` out or give it a later `until`")
+    );
     assert_eq!(pass(&mut told, "2026-12-22"), []);
 
     let later = ENTRIES
@@ -297,6 +338,24 @@ fn a_trial_past_its_end_asks_its_lead_once() {
     let asks = pass(&mut told, "2026-12-25");
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].address, TEAM_LEAD, "bob is no member");
+
+    let without: String = ENTRIES
+        .lines()
+        .filter(|line| !line.contains("lint.crash.mode"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(&file, without).unwrap();
+    let asks = pass(&mut BTreeSet::new(), "2026-12-25");
+    assert_eq!(asks.len(), 1);
+    assert!(
+        asks[0]
+            .text
+            .contains("give it a later `until`, or take the entry out")
+            && !asks[0].text.contains("take `trial` out"),
+        "{}",
+        asks[0].text
+    );
+    fs::write(&file, ENTRIES).unwrap();
 
     fs::write(
         build.path().join("lints.toml"),

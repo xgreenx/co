@@ -2735,7 +2735,8 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask no entry for a switch that is off; ask one of a company without the file; or leave an entry whose switch is on.
+/// Breaks: ask no entry for a switch that is off, or for a `mode` that its file leaves out; ask one of a company without the
+/// file; or leave an entry whose switch is on.
 #[test]
 fn a_switch_that_is_off_has_its_entry() -> Outcome {
     let checkout = Checkout::open()?;
@@ -2785,6 +2786,16 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ]
     );
     fs::write(&shell, "closed = false\n")?;
+    let outside = build.join("outside.toml");
+    let sample = Build::compiled().text("outside.toml")?;
+    fs::write(&outside, sample.replace("mode = \"off\"\n", ""))?;
+    assert_eq!(
+        faults()?,
+        [
+            "build/unreleased.toml: `mode` of outside.toml is off, and no entry says why, what it needs and who turns it on"
+        ]
+    );
+    fs::remove_file(&outside)?;
     fs::remove_file(&entries)?;
     assert_eq!(faults()?, Vec::<String>::new());
     Ok(())

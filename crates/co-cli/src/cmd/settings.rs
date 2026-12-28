@@ -734,14 +734,18 @@ impl Setting {
             .collect())
     }
 
-    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false`, and each `mode` that is
-    /// `off`.
+    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false`, each `mode` that is
+    /// `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company without it does not
+    /// use what it sets.
     pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
         let file = self.file();
         let mut off = Switch::modes(build, file)?;
         let Some(said) = build.read_if_there::<toml::Table>(file)? else {
             return Ok(off);
         };
+        if self == Setting::Outside && !said.contains_key("mode") {
+            off.push(Switch::of(file, "mode", None));
+        }
         let stands = self.switches().iter();
         let stands = stands.map(|switch| (*switch, said.get(*switch)));
         let is_off = |stands: &Option<&toml::Value>| {
