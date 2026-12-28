@@ -1429,6 +1429,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff rest dev-1 --because w",
                 "pr design T-0001/Menu --role security-auditor",
                 "change open T-0001 --body-file -",
+                "change merge C-0001",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
