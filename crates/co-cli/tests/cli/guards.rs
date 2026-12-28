@@ -178,6 +178,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             github: None,
         },
         added: at,
+        passes: None,
         process: None,
         started: Some(at),
         place: Some(1),

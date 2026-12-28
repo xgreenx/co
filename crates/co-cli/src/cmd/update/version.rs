@@ -236,6 +236,8 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
+    /// This machine gives no program of it.
+    Build,
     Trial,
     Request,
     Merge,
@@ -250,6 +252,7 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
+            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
             Stage::Merge => "merge",
@@ -264,9 +267,12 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
-                false
-            }
+            Stage::Answer
+            | Stage::Pin
+            | Stage::Build
+            | Stage::Trial
+            | Stage::Install
+            | Stage::Look => false,
         }
     }
 }

@@ -377,6 +377,8 @@ impl Turn {
     fn anew(mut self) -> Result<Turn, TurnError> {
         self.entry.started = None;
         self.entry.place = None;
+        // The short ones added since never counted it. As a long one it would change their order while they wait.
+        self.entry.passes = Some(usize::MAX);
         // The next turn takes it anew, and would wait for itself.
         self.build = None;
         let old = mem::replace(&mut self.lock, self.runs.moved(&self.entry)?);

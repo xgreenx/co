@@ -643,7 +643,7 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
-/// machine may send it back to one.
+/// machine may send it back to one; or name the order of the other machine for a run here, or for none.
 #[test]
 fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
     for (setting, scripts, says) in [
@@ -668,7 +668,15 @@ fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
         }
         let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
         assert!(said.contains(says), "{setting}: {said}");
+        assert!(!said.contains("short runs go first"), "{setting}: {said}");
         case.ended(1);
+        let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+        let said = case.passes("ada", &named);
+        let goes_first = said.contains(
+            "waits in the away lane, where short runs go first, three for each",
+        );
+        assert_eq!(goes_first, setting.starts_with("away"), "{setting}: {said}");
+        case.ended(2);
     }
 }
 
