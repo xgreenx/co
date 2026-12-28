@@ -26,9 +26,12 @@ use std::collections::{
 
 /// The lint's name.
 const LINT: &str = "ask-in-loop";
-/// What starts a program or opens a connection to another machine in the standard library.
-const STANDARD: [&str; 4] = [
-    "std::net::tcp::TcpStream::connect",
+/// The name of the lint for a program that is started by itself.
+const START: &str = "program-start";
+/// What opens a connection to another machine in the standard library.
+const CONNECTS: &str = "std::net::tcp::TcpStream::connect";
+/// What starts a program in the standard library.
+const STARTS: [&str; 3] = [
     "std::process::Command::output",
     "std::process::Command::spawn",
     "std::process::Command::status",
@@ -121,7 +124,8 @@ fn asks_itself(path: &str) -> bool {
     let name = last(path);
     // Tokio's `spawn` starts a task, and its command a program.
     let is_task = of == "tokio" && !path.contains("process") && !path.contains("net");
-    STANDARD.contains(&path)
+    path == CONNECTS
+        || STARTS.contains(&path)
         || !is_task
             && CRATES
                 .iter()
@@ -212,6 +216,29 @@ impl<'f> Asks<'f> {
             way.push(call.clone());
         }
         Some(way)
+    }
+
+    /// The places of the program where the standard library starts another one.
+    pub(crate) fn starts(&self) -> Vec<Find> {
+        let mut finds = Vec::new();
+        for (_, _, facts, item) in self.functions() {
+            let function = facts.path(item.path).map_or("", last);
+            let used = item.uses.iter().filter(|used| used.how != How::Held);
+            let starts = used
+                .filter_map(|used| Some((used.line, facts.path(used.path)?)))
+                .filter(|(_, path)| STARTS.contains(path));
+            finds.extend(starts.map(|(line, path)| Find {
+                file: item.file.clone(),
+                line,
+                lint: START.to_owned(),
+                key: format!("{function}::{}", last(path)),
+                says: format!("`{function}` starts a program by `{}`", called(path)),
+            }));
+        }
+        // A crate is compiled once more with its own tests.
+        finds.sort_unstable();
+        finds.dedup();
+        finds
     }
 
     /// The loops of the program, each at the first of its asks.

@@ -44,8 +44,11 @@ const SEATS: &[&[&str]] = &[
 ];
 
 /// A push that changed `files` since each earlier commit; those in `new` are new, and every reviewer reads `all_read`.
+/// Of `files` the security auditor reads none that `not_auditor` names, and nobody one of `nobody`.
 #[derive(Clone, Copy, Default)]
 struct Pushed {
+    not_auditor: &'static [&'static str],
+    nobody: &'static [&'static str],
     files: &'static [&'static str],
     new: &'static [&'static str],
     all_read: Option<&'static str>,
@@ -71,7 +74,7 @@ impl Carries for Pushed {
         &mut self,
         _: &PullRequestRef,
         _: &Sha,
-        _: &Verdict,
+        verdict: &Verdict,
     ) -> Result<Option<Step>, Infallible> {
         let names = |names: &[&str]| {
             names
@@ -79,10 +82,15 @@ impl Carries for Pushed {
                 .map(|name| (*name).to_owned())
                 .collect::<BTreeSet<_>>()
         };
+        let mut others = names(self.nobody);
+        if verdict.role == *"security-auditor" {
+            others.extend(names(self.not_auditor));
+        }
         Ok(Some(Step {
-            changed: names(self.files),
+            changed: names(self.files).difference(&others).cloned().collect(),
             new: names(self.new),
             all_read: self.all_read.map(str::to_owned),
+            others,
         }))
     }
 
@@ -228,6 +236,46 @@ fn a_file_that_nobody_named_is_read_by_one() {
     assert_eq!(case.called(pushed), whys(&[("architect", why)]));
     case.approves("architect", HEAD, &["docs/design.md"]);
     assert_eq!(case.called(pushed), whys(&[]));
+}
+
+/// Breaks: call an approve without a list for a file that nobody reads, or not at all the one that names the file.
+#[test]
+fn a_file_that_nobody_reads_calls_only_who_named_it() {
+    let mut case = approved();
+    let pushed = Pushed {
+        files: &["changes/a.md"],
+        nobody: &["changes/a.md"],
+        ..Pushed::default()
+    };
+    case.approves("peer", FIRST, &[]);
+    assert_eq!(case.called(pushed), whys(&[]));
+    assert_eq!(case.counted(pushed).len(), 4);
+    case.approves("architect", FIRST, &["changes/**"]);
+    assert_eq!(
+        case.called(pushed),
+        whys(&[("architect", "named changes/a.md")])
+    );
+}
+
+/// Break: let the auditor, who last asked for a change, be the one that reads for all a file that its position leaves
+/// to others: then nobody reads it.
+#[test]
+fn a_file_that_nobody_named_goes_to_a_position_that_reads_it() {
+    let mut case = approved();
+    case.refuses("security-auditor", FIRST);
+    case.approves("security-auditor", FIRST, &["src/keys.rs"]);
+    let pushed = Pushed {
+        files: &["web/tests/page.log", "web/page.ts"],
+        not_auditor: &["web/tests/page.log"],
+        ..Pushed::default()
+    };
+    assert_eq!(
+        case.called(pushed),
+        whys(&[
+            ("security-auditor", "nobody named web/page.ts"),
+            ("team-lead", "nobody named web/tests/page.log"),
+        ])
+    );
 }
 
 /// Breaks: call who asked for a change though another's review lifted that; or call it for the approve it gave before.

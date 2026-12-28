@@ -19,6 +19,7 @@ use co_core::{
     Env,
     Refusal,
     Repo,
+    StartsAlone as _,
     company::REPOSITORY,
 };
 use co_github::{
@@ -99,7 +100,7 @@ impl Drives for LiveDrives {
             .stdin(Stdio::null())
             .stdout(says.try_clone()?)
             .stderr(says)
-            .spawn()?;
+            .start_alone()?;
         Arc::clone(&self.follow).after(call)
     }
 

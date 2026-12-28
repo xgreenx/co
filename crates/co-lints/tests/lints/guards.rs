@@ -2,10 +2,12 @@
 
 use std::{
     fs,
+    io::Write,
     path::Path,
 };
 
 use co_lints::Switched;
+use tempfile::NamedTempFile;
 
 use crate::solidity::{
     FORGE,
@@ -16,11 +18,14 @@ const VAULT: &str = include_str!("guards/Vault.sol");
 const OWN: &str = include_str!("guards/lib/Own.sol");
 const TREES: &str = include_str!("guards/trees.json");
 
-/// The project after a change from `before`, whose library lies on the disk as it does in a clone.
+/// The project after a change from `before`, whose library lies on the disk as it does in a clone. The tests share the
+/// folder, so the file comes to its place whole: another test never reads it half written.
 fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
     let library = Path::new(env!("CARGO_TARGET_TMPDIR")).join("chain/lib");
     fs::create_dir_all(&library).expect("a folder");
-    fs::write(library.join("Own.sol"), OWN).expect("a file");
+    let mut file = NamedTempFile::new_in(&library).expect("a file");
+    file.write_all(OWN.as_bytes()).expect("its text");
+    file.persist(library.join("Own.sol")).expect("its place");
     let after = Printed::texts(&[("src/Vault.sol", VAULT)]);
     let read = Printed(FORGE, TREES)
         .contracts()
