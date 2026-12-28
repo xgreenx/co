@@ -1,5 +1,7 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
+use co_fixtures::github::TRUNK;
+
 use super::*;
 use crate::ran::Closed;
 
@@ -210,6 +212,53 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
         refused.to_string().ends_with(&format!("with --sha {next}")),
         "{refused}"
     );
+}
+
+/// Breaks: measure the read, or print what is unread, without the marks of the base.
+#[test]
+fn a_generated_file_counts_in_no_read_since_the_last_verdict() {
+    let mut desk = Desk::new();
+    let clone = desk.case.home.path().join("tool");
+    clone.init("main");
+    let commit = |own: &str, made: &str| {
+        fs::write(clone.join("a.txt"), own).expect("the file");
+        fs::write(clone.join("made.json"), made.repeat(20_000)).expect("the file");
+        clone.commit_all("a commit")
+    };
+    fs::write(
+        clone.join(".gitattributes"),
+        "made.json linguist-generated\n",
+    )
+    .expect("the marks");
+    let base = commit("", "0,");
+    let own = "a line of the request\n".repeat(200);
+    let read = commit(&own, "1,");
+    let next = commit(&format!("{own}one more\n"), "2,");
+    let at = clone.display().to_string();
+    let typed = |scope: &str| {
+        let findings = format!(
+            r#"{{"decision": "approve", "read": "{scope}", "findings": [], "components": [{{"name": "callers", "held": true, "why": "none changed"}}]}}"#
+        );
+        desk.case.saved(&format!("{scope}.json"), &findings)
+    };
+    let (whole, since) = (typed("whole"), typed("since"));
+    let pr = desk.github.prs.get_mut(URL).expect("the PR");
+    pr.base = TRUNK.to_owned();
+    (pr.head_sha, pr.base_sha) = (commit_id(&read), Some(commit_id(&base)));
+    let first = [URL, "--sha", &read, "--findings", &whole, "--clone", &at];
+    desk.verdict("peer", &first).expect("the first verdict");
+    desk.github.prs.get_mut(URL).expect("the PR").head_sha = commit_id(&next);
+    let mut out = Vec::new();
+    desk.verdict_into(&mut out, "peer", &first)
+        .expect_err("an old head");
+    let out = String::from_utf8(out).expect("text");
+    assert!(
+        out.contains("\nmade.json, 40000 bytes\n") && !out.contains("2,2,"),
+        "{out}"
+    );
+    let second = [URL, "--sha", &next, "--findings", &since, "--clone", &at];
+    desk.verdict("peer", &second)
+        .expect("a read of the one line");
 }
 
 /// Break: end the command where its reader left, and the verdict stands while its author's ask stays open.

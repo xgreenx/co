@@ -300,6 +300,25 @@ impl Checkout {
         Checkout { marks, ..self }
     }
 
+    /// The clone for a request into the branch `base` of `repo`, which GitHub compared with `tip`: `tip` marks the
+    /// generated files where `base` is the default branch. Any other branch marks none, since the request's author may
+    /// have written it.
+    pub fn marked_for(
+        self,
+        github: &impl GitHub,
+        repo: &Repo,
+        (base, tip): (&str, Option<&Sha>),
+    ) -> Checkout {
+        let marks = tip.filter(|_| match github.repo_default_branch(repo) {
+            Ok(trunk) => trunk == base,
+            Err(error) => {
+                tracing::warn!(%repo, %error, "generated files are shown: the default branch is not known");
+                false
+            }
+        });
+        self.marked(marks.cloned())
+    }
+
     /// The clone's folder.
     pub fn path(&self) -> &Path {
         &self.path
@@ -814,24 +833,15 @@ impl AtHand {
         })
     }
 
-    /// The same clone for a request into the branch `base` of `repo`, which GitHub compared with `tip`: `tip` marks the
-    /// generated files where `base` is the default branch. Any other branch marks none, since the request's author may
-    /// have written it.
-    pub fn marked(
+    /// The same, for a request as [`Checkout::marked_for`] takes it.
+    pub fn marked_for(
         self,
         github: &impl GitHub,
         repo: &Repo,
-        (base, tip): (&str, Option<&Sha>),
+        into: (&str, Option<&Sha>),
     ) -> AtHand {
-        let marks = tip.filter(|_| match github.repo_default_branch(repo) {
-            Ok(trunk) => trunk == base,
-            Err(error) => {
-                tracing::warn!(%repo, %error, "generated files are shown: the default branch is not known");
-                false
-            }
-        });
         AtHand {
-            checkout: self.checkout.marked(marks.cloned()),
+            checkout: self.checkout.marked_for(github, repo, into),
             ..self
         }
     }

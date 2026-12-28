@@ -135,11 +135,8 @@ impl DiffArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> =
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
-        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits).marked(
-            github,
-            &pr.repo,
-            (&pull.base, pull.base_sha.as_ref()),
-        );
+        let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits)
+            .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let whole = Whole::of(&pull, clone.checkout())?;
         let asked = DiffAsk {
             pr: &pull,

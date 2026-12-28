@@ -241,7 +241,9 @@ impl VerdictArgs {
         let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
         let at_hand = AtHand::of(Checkout::at(named), source, &pr.repo, &commits);
         Some(match live {
-            Some(live) => at_hand.marked(github, &pr.repo, (&live.base, live.base_sha())),
+            Some(live) => {
+                at_hand.marked_for(github, &pr.repo, (&live.base, live.base_sha()))
+            }
             None => at_hand,
         })
     }
@@ -255,6 +257,11 @@ impl VerdictArgs {
         (pr, clone): (&PullRequestRef, &Checkout),
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+        let clone = &clone.clone().marked_for(
+            github,
+            &pr.repo,
+            (&pull.base, pull.base_sha.as_ref()),
+        );
         Ok(match &first.since {
             Some(since) => clone.since(since, &pull)?,
             None => co.diff(&DiffAsk {

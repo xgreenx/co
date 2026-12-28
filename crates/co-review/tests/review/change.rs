@@ -700,7 +700,7 @@ fn only_the_default_branch_says_what_is_generated() -> Outcome {
     };
     let repo = "acme/tool".parse()?;
     let shown = |base: &str| -> Outcome<Vec<u8>> {
-        let clone = AtHand::of(c.checkout(), &nowhere, &repo, &[&tip]).marked(
+        let clone = AtHand::of(c.checkout(), &nowhere, &repo, &[&tip]).marked_for(
             &FakeGitHub::default(),
             &repo,
             (base, Some(&tip)),
@@ -712,8 +712,8 @@ fn only_the_default_branch_says_what_is_generated() -> Outcome {
     Ok(())
 }
 
-/// A deleted file has no size, and one with a space or a quote in its name is left out like any other. Breaks: count a
-/// deletion as a file that is shown; give git the name without `literal`.
+/// A deleted file has no size, and a `*` in a name stands for itself. Breaks: count a deletion as a file that is shown;
+/// give git the name without `literal`.
 #[test]
 fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
     let c = Clone::new()?;
@@ -722,10 +722,10 @@ fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
     fs::create_dir(path.join("made"))?;
     path.put(
         ".gitattributes",
-        "made/** linguist-generated\nc.txt linguist-generated\n",
+        "made/\"[*]\".json linguist-generated\nc.txt linguist-generated\n",
     )?;
-    path.put("made/a \"b\" [*].json", "one\n")?;
-    path.put("shown.json", "two\n")?;
+    path.put("made/\"*\".json", "one\n")?;
+    path.put("made/\"shown\".json", "two\n")?;
     let head = path.commit_all("the marks and three files");
     let read = SinceRead {
         role: &"developer".into(),
@@ -737,14 +737,14 @@ fn a_generated_file_is_left_out_whatever_its_name_and_its_end() -> Outcome {
     let marked = c.checkout().marked(Some(commit_id(&head)));
     let step = marked.measure(&read)?.step;
     let named: Vec<String> = step.generated.iter().map(ToString::to_string).collect();
-    assert_eq!(named, ["c.txt, deleted", "made/a \"b\" [*].json, 4 bytes"]);
+    assert_eq!(named, ["c.txt, deleted", "made/\"*\".json, 4 bytes"]);
     let diff = String::from_utf8(step.diff)?;
     assert!(
-        diff.contains("b/shown.json") && diff.contains("b/b.txt"),
+        diff.contains(r#"b/made/\"shown\".json"#) && diff.contains("b/b.txt"),
         "{diff}"
     );
     assert!(
-        !diff.contains("a/c.txt b/") && !diff.contains("b/made/"),
+        !diff.contains("a/c.txt b/") && !diff.contains(r#"b/made/\"*"#),
         "{diff}"
     );
     assert_eq!(step.files, marked.files(&c.base, &head)?);
