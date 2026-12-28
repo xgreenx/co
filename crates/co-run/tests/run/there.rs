@@ -41,6 +41,7 @@ use super::{
         EVERY,
         Outcome,
         TEST,
+        kept,
         sandboxes,
         shared,
     },
@@ -272,6 +273,68 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
     )?;
     // Their order asks for no commit of the machine's, so the tar stands right behind it: git begins one with this name.
     assert!(changes.starts_with(b"pax_global_header"));
+    Ok(())
+}
+
+/// Breaks: send no list beside a tar; list the files against another commit than the machine's; go on with a folder of
+/// another line of history, or begin an empty one on the same; or tell a machine of a list that knows no commit.
+#[test]
+fn a_run_with_a_build_folder_tells_which_files_differ() -> Outcome {
+    let bench = kept()?;
+    let base = bench.head()?;
+    bench.git(&["switch", "-q", "-c", "work"])?;
+    let first = bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let ran = |what: What, says: &str| -> Outcome<(String, Vec<u8>)> {
+        let sent = bench.folder().join("sent");
+        let queue = Queue::new();
+        let call = format!(
+            "read -r order; echo \"$order\" > '{0}'\necho '{says}'\ncat >> '{0}'\n{STARTED}\n{PASSED}\n{1}",
+            sent.display(),
+            ends(0)
+        );
+        let what = What {
+            branch: Some("work".to_owned()),
+            ..what
+        };
+        let id = queue.sent_by(&bench, what, &call)?;
+        let ended = queue.ended(id);
+        assert_eq!(ended, State::Ended(End::Passed), "{}", queue.output(id));
+        let sent = fs::read(sent)?;
+        let mut lines = sent.splitn(3, |byte| *byte == b'\n');
+        let order = lines.next().ok_or("no order")?;
+        assert!(
+            String::from_utf8_lossy(order)
+                .contains(r#""folder":{"branch":"work","kind":"tests","who":""#)
+        );
+        let line = String::from_utf8(lines.next().ok_or("no line")?.to_vec())?;
+        Ok((line, lines.next().ok_or("no files")?.to_vec()))
+    };
+    let listed = |to: &str| -> Outcome<Vec<u8>> {
+        let words = ["diff-tree", "-r", "-z", base.as_str(), to];
+        Ok(bench.git(&words)?.into_bytes())
+    };
+
+    let (line, files) = ran(bench.run(&TEST)?, &format!("base {base} built none"))?;
+    let list = listed("HEAD")?;
+    assert_eq!(line, format!("diff {}", list.len()));
+    assert!(files.starts_with(&list) && files[list.len()..].starts_with(b"diff --git"));
+
+    let tree = bench.edited("kept.txt", "not pushed\n")?;
+    let edited = bench.of(tree.clone())?;
+    let (line, files) = ran(edited.clone(), &format!("base {base} built {first}"))?;
+    let list = listed(tree.as_str())?;
+    assert_eq!(line, format!("tar {}", list.len()));
+    assert!(
+        files.starts_with(&list) && files[list.len()..].starts_with(b"pax_global_header")
+    );
+
+    let beside = format!("{base}^{{tree}}");
+    let beside = bench.git(&["commit-tree", &beside, "-m", "beside it"])?;
+    let (line, _) = ran(edited.clone(), &format!("base {base} built {beside}"))?;
+    assert_eq!(line, format!("tar {} anew", list.len()));
+    let (line, _) = ran(edited, "base none built none")?;
+    assert_eq!(line, "tar");
     Ok(())
 }
 

@@ -11,18 +11,20 @@ use co_core::{
     At,
     CommandRunner,
     Repo,
-    Sha,
 };
 
 use super::{
     Away,
+    Changed,
     Goes,
+    Held,
     Job,
     Leaves,
     Look,
     Machine,
     Parcel,
     Search,
+    Sent,
     Stays,
     Tests,
     git::{
@@ -148,11 +150,27 @@ impl Sends<'_> {
         };
         let objects = Objects::of(&git)?;
         // Its difference where one from the commit that the machine has may go, else all files.
-        let files = |held: Option<&Sha>| match held.zip(job.shown.as_ref()) {
-            Some((held, main)) if objects.compares(held, &job.commit, main)? => objects
-                .difference(held, &job.commit)
-                .map(Parcel::Difference),
-            _ => objects.archive(&job.commit).map(Parcel::Tar),
+        let files = |held: &Held| {
+            let base = held.base.as_ref();
+            let parcel = match base.zip(job.shown.as_ref()) {
+                Some((base, main)) if objects.compares(base, &job.commit, main)? => {
+                    objects
+                        .difference(base, &job.commit)
+                        .map(Parcel::Difference)
+                }
+                _ => objects.archive(&job.commit).map(Parcel::Tar),
+            }?;
+            let changed = match base.zip(job.folder.as_ref()) {
+                Some((base, folder)) if git.holds(base)? => Some(Changed {
+                    listed: objects.listed(base, &job.commit)?,
+                    anew: match &held.built {
+                        Some(built) => !objects.before(built, &folder.head)?,
+                        None => false,
+                    },
+                }),
+                _ => None,
+            };
+            Ok(Sent { parcel, changed })
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.

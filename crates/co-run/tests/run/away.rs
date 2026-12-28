@@ -36,7 +36,9 @@ use co_core::{
 };
 use co_run::{
     Away,
+    Built,
     Files,
+    Folder,
     Goes,
     Heard,
     Host,
@@ -260,6 +262,7 @@ impl Bench {
             clone: self.clone.clone(),
             folder: PathBuf::new(),
             commit: Some(self.head()?),
+            branch: None,
             tree: Some(self.git(&["rev-parse", "HEAD^{tree}"])?.parse()?),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
@@ -1492,6 +1495,80 @@ const SHARED: &str = r#"
 branch = "linux/"
 tests = "Tests"
 "#;
+
+/// The settings by which the other machine keeps a build folder for each branch.
+const KEPT: &str = "folders = [\"acme/tool\"]\n";
+
+/// A bench whose branches have a build folder on the other machine.
+pub(crate) fn kept() -> Outcome<Bench> {
+    Bench::with(&format!("{SETTINGS}{KEPT}"))
+}
+
+/// Breaks: give a folder to a run of every test, to `main`, to a commit by itself, to an outside author's code, or without the
+/// setting; let two clones, two members, or the lints and the tests share one; or name it by what anybody can guess.
+#[test]
+fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
+    let bench = kept()?;
+    bench.git(&["switch", "-q", "-c", "work"])?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    let on = |branch: &str, words: &[&str]| -> Outcome<What> {
+        Ok(What {
+            branch: Some(branch.to_owned()),
+            ..bench.run(words)?
+        })
+    };
+    let folder = |what: &What| -> Outcome<Option<Folder>> { Ok(bench.job(what)?.folder) };
+    let run = on("work", &TEST)?;
+    let tests = folder(&run)?.ok_or("no folder")?;
+    assert_eq!(
+        (tests.branch.as_str(), tests.kind, &tests.head),
+        ("work", Built::Tests, &bench.head()?)
+    );
+    let lints = folder(&on("work", &["cargo", "clippy", "--workspace"])?)?;
+    assert_eq!(
+        lints,
+        Some(Folder {
+            kind: Built::Lints,
+            ..tests.clone()
+        })
+    );
+    let of_another = folder(&What {
+        owner: "grace".to_owned(),
+        ..run.clone()
+    })?;
+    assert_ne!(of_another.ok_or("no folder")?.who, tests.who);
+    let copy = bench.folder().join("copy");
+    let to = copy.display().to_string();
+    bench.git(&["worktree", "add", "-q", "--detach", &to, "HEAD"])?;
+    let in_another = folder(&What {
+        clone: copy,
+        ..run.clone()
+    })?;
+    assert_ne!(in_another.ok_or("no folder")?.who, tests.who);
+    // The server's jobs may guess every other word of it.
+    let word = bench.clone.join(".git/co-build-folder");
+    assert_eq!(folder(&run)?.ok_or("no folder")?.who, tests.who);
+    fs::remove_file(word)?;
+    assert_ne!(folder(&run)?.ok_or("no folder")?.who, tests.who);
+    for without in [
+        on("main", &TEST)?,
+        on("work", &["cargo", "test", "--workspace"])?,
+        on("work", &["cargo", "check"])?,
+        bench.run(&TEST)?,
+        What {
+            server: Some("another author's".to_owned()),
+            ..run.clone()
+        },
+    ] {
+        assert_eq!(folder(&without)?, None, "{without:?}");
+    }
+    let added: At = LATER.parse()?;
+    let elsewhere = Bench::open()?.asks(&Finds, &System::default(), |away| {
+        away.job(&run, added, None)
+    })??;
+    assert_eq!(elsewhere.folder, None);
+    Ok(())
+}
 
 /// The words of a run of every test.
 pub(crate) const EVERY: [&str; 4] = ["cargo", "test", "--workspace", "--no-fail-fast"];

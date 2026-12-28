@@ -54,6 +54,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use super::{
+    Folder,
     Job,
     Stays,
     door::{
@@ -71,8 +72,10 @@ static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
 /// The machine's first line of a job and its last. Both hold one word, new for each job, that the job never sees: it could
 /// print an end of its own.
 static STARTED: LazyLock<Regex> = pattern!(r"^started [0-9]+ ([0-9a-f]{32})$");
-/// The machine's answer to a job that may go as a difference: the commit whose files it holds, where it knows.
-static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
+/// The machine's answer to a job that may go as a difference or has a build folder: the commit whose files it holds, where
+/// it knows, and the last one that was built in that folder.
+static BASE: LazyLock<Regex> =
+    pattern!(r"^base (?:([0-9a-f]{40})|none)(?: built (?:([0-9a-f]{40})|none))?$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
@@ -102,6 +105,59 @@ pub enum Parcel {
     Tar(Vec<u8>),
 }
 
+/// What the machine says that it holds for a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The commit of `main` that is built there; none where it told none.
+    pub base: Option<Sha>,
+    /// The branch's commit whose build lies in the job's folder.
+    pub built: Option<Sha>,
+}
+
+/// What differs from the machine's commit, by which it knows what to build again in the job's folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    /// Each file with its mode and content, as `git diff --raw -z` lists them.
+    pub listed: Vec<u8>,
+    /// Whether the folder is of another line of history, so that the job begins an empty one.
+    pub anew: bool,
+}
+
+/// What goes over behind the order.
+pub struct Sent {
+    /// The files.
+    pub parcel: Parcel,
+    /// Without it the job has no folder.
+    pub changed: Option<Changed>,
+}
+
+impl From<Parcel> for Sent {
+    fn from(parcel: Parcel) -> Sent {
+        Sent {
+            parcel,
+            changed: None,
+        }
+    }
+}
+
+impl Sent {
+    /// The line that tells the machine what comes, and then that.
+    fn written(&self, to: &mut impl Write) -> io::Result<()> {
+        let kind = match &self.parcel {
+            Parcel::Difference(_) => "diff",
+            Parcel::Tar(_) => "tar",
+        };
+        match &self.changed {
+            None => writeln!(to, "{kind}"),
+            Some(Changed { listed, anew }) => {
+                let anew = if *anew { " anew" } else { "" };
+                writeln!(to, "{kind} {}{anew}", listed.len())?;
+                to.write_all(listed)
+            }
+        }
+    }
+}
+
 /// The first line of a call, which asks for the job; the files follow it.
 #[derive(Serialize)]
 struct Asked<'a> {
@@ -109,6 +165,8 @@ struct Asked<'a> {
     commit: &'a Sha,
     command: &'a [String],
     send: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<&'a Folder>,
 }
 
 /// How a call reaches the machine.
@@ -226,13 +284,13 @@ impl Machine {
         Ok(command)
     }
 
-    /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told which commit the machine holds
-    /// where it says one. A difference that the machine's files do not take goes once more, as all files. The log goes to
+    /// Runs `job` and gives the exit code of its command. `files` makes what goes over, told what the machine holds where it
+    /// says so. A difference that the machine's files do not take goes once more, as all files. The log goes to
     /// `log`; `waits` stands while the job waits for a place there. The call is of this process's group, and ends with it.
     pub fn run(
         &self,
         job: &Job,
-        files: impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        files: impl Fn(&Held) -> Result<Sent, Stays>,
         waits: &Path,
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
@@ -242,6 +300,7 @@ impl Machine {
         Log::of(log, self.kept).say("away: the other machine did not take the difference; the files go again, whole");
         let whole = Job {
             shown: None,
+            folder: None,
             ..job.clone()
         };
         let code = self.once(&whole, &files, waits, log)?;
@@ -252,7 +311,7 @@ impl Machine {
     fn once(
         &self,
         job: &Job,
-        files: &impl Fn(Option<&Sha>) -> Result<Parcel, Stays>,
+        files: &impl Fn(&Held) -> Result<Sent, Stays>,
         waits: &Path,
         log: &mut impl Write,
     ) -> Result<Option<i32>, Stays> {
@@ -265,7 +324,9 @@ impl Machine {
                 true => "diff",
                 false => "tar",
             },
+            folder: job.folder.as_ref(),
         };
+        let hears = difference || job.folder.is_some();
         let mut sent = serde_json::to_vec(&asked)
             .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
@@ -284,7 +345,7 @@ impl Machine {
         };
         // A machine that is closed ends the call before it read all, and says so by its silence.
         let told = to.write_all(&sent);
-        let parcel = match difference {
+        let sent = match hears {
             true => {
                 let first = told
                     .ok()
@@ -293,19 +354,19 @@ impl Machine {
                 let base = BASE
                     .captures(&first)
                     .ok_or_else(|| Machine::untaken(&first))?;
-                let base = base.get(1).and_then(|base| base.as_str().parse().ok());
-                files(base.as_ref())?
+                let told = |at| base.get(at).and_then(|told| told.as_str().parse().ok());
+                files(&Held {
+                    base: told(1),
+                    built: told(2),
+                })?
             }
-            false => files(None)?,
+            false => files(&Held::default())?,
         };
         thread::spawn(move || {
-            let (kind, bytes) = match &parcel {
-                Parcel::Difference(bytes) => ("diff\n", bytes),
-                Parcel::Tar(bytes) => ("tar\n", bytes),
-            };
-            if difference {
-                to.write_all(kind.as_bytes())?;
+            if hears {
+                sent.written(&mut to)?;
             }
+            let (Parcel::Difference(bytes) | Parcel::Tar(bytes)) = &sent.parcel;
             to.write_all(bytes)?;
             to.end()
         });
