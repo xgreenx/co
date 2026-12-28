@@ -414,7 +414,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
 }
 
 /// The day names a numbered change by the request that shows it, whichever name a record holds, and not one whose request
-/// the page never shows. Breaks: take the link from the record alone, and none of the three is told; or judge the words
+/// the page never shows. Breaks: take the link from the record alone, and none of the last three is told; tell no request
+/// that shows a change opened before it, and the first is not; or judge the words
 /// of a record by its number, and the second request shows.
 #[test]
 fn a_change_with_a_number_is_told_by_its_request() {
@@ -450,6 +451,7 @@ fn a_change_with_a_number_is_told_by_its_request() {
         .collect();
     let pr = || pull(OPEN);
     let expected = [
+        Did::Linked { pr: pr() },
         Did::Linked { pr: pr() },
         Did::Judged {
             pr: Some(pr()),

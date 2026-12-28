@@ -1212,9 +1212,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         };
         let entries = task.thread(&pr.subject());
         let Some(last) = entries.last() else {
-            let linked = task.events.iter().find(
-                |e| matches!(&e.body, Body::PrLinked(linked) if task.is_one(pr, &linked.url)),
-            );
+            let linked = task.events.iter().find(|e| task.brings(&e.body, pr));
             return Ok(
                 linked.map(|linked| Turn::new(Who::Author, linked.at, None, &[author]))
             );

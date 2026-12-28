@@ -251,6 +251,7 @@ impl Done {
                 (Deed::Verdict, change(&name))
             }
             Body::PrLinked(linked) => (Deed::Link, change(&linked.url)),
+            Body::ChangeShown(shown) => (Deed::Link, change(&shown.change.into())),
             Body::PrRow(linked) => {
                 let rows = [&linked.row].into_iter().chain(&linked.beside);
                 let mut on = change(&linked.url);

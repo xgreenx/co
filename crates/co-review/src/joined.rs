@@ -159,8 +159,8 @@ impl<'t> Carried<'t> {
             let by = event.session.as_str();
             let link = links.remove(by);
             match &event.body {
-                Body::PrLinked(linked) => {
-                    links.extend(task.shown_by(&linked.url).map(|pr| (by, pr)));
+                body @ (Body::PrLinked(_) | Body::ChangeShown(_)) => {
+                    links.extend(task.links(body).map(|pr| (by, pr)));
                 }
                 Body::PrRow(named) => {
                     let Some(pr) = task.shown_by(&named.url) else {

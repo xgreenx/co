@@ -10,7 +10,6 @@
 use std::collections::BTreeSet;
 
 use co_core::{
-    Body,
     ChangeName,
     MANAGER,
     NamesChange,
@@ -115,8 +114,7 @@ impl<'a> Lifter<'a> {
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
-                matches!(&event.body, Body::PrLinked(linked) if task.is_one(pr, &linked.url))
-                    && task.member_id(&event.session) == member
+                task.brings(&event.body, pr) && task.member_id(&event.session) == member
             });
         let its = task.rows_of(pr);
         let mut rows = self.plan.rows().into_iter();

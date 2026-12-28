@@ -19,7 +19,6 @@ use co_core::{
     MemberName,
     Moved,
     Orbit,
-    PrLinked,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -322,9 +321,8 @@ impl Reader {
                         .collect(),
                 )
             }
-            Body::PrLinked(linked) => {
-                let PrLinked { url, author: _ } = &**linked;
-                let pr = task.shown_by(url)?;
+            body @ (Body::PrLinked(_) | Body::ChangeShown(_)) => {
+                let pr = task.links(body)?;
                 let text = Cow::Owned(pr.to_string());
                 (Did::Linked { pr: pr.clone() }, vec![text])
             }
@@ -455,7 +453,6 @@ impl Reader {
             | Body::PrLook(_)
             | Body::PrHelped(_)
             | Body::ChangeOpened(_)
-            | Body::ChangeShown(_)
             | Body::RowsDesigned(_)
             | Body::Published(_)
             | Body::RunOver(_)
