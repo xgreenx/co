@@ -246,6 +246,7 @@ fn a_push_is_read_by_its_words_and_sent_again_by_commit() -> Result<(), Box<dyn 
         forced: true,
         from: "refs/heads/lights".to_owned(),
         to: "refs/heads/lights".to_owned(),
+        commit: Some(id.clone()),
     };
     let refs = [Pinned {
         sent: &sent,

@@ -198,6 +198,8 @@ pub struct Sent {
     pub from: String,
     /// The ref there, whole.
     pub to: String,
+    /// The commit that a branch gets; none for a tag, for another ref and where it deletes.
+    pub commit: Option<Sha>,
 }
 
 /// A ref that a push sets, with what it sends told by its commit, whatever its branch holds by then.
@@ -221,6 +223,7 @@ impl Sent {
             forced: flag == "+",
             from: from.to_owned(),
             to: to.to_owned(),
+            commit: None,
         })
     }
 
@@ -268,18 +271,39 @@ impl GitShim<'_> {
         }
         let said = String::from_utf8_lossy(&done.stdout);
         let to = said.lines().find_map(|line| line.strip_prefix("To "));
-        let sent = said.lines().filter_map(Sent::of).collect();
+        let mut sent: Vec<Sent> = said.lines().filter_map(Sent::of).collect();
+        self.finds_commits(call, &mut sent)?;
         Ok(Would::Send(to.unwrap_or_default().to_owned(), sent))
     }
 
-    /// The commit that `name` stands for where `call` runs.
-    pub fn commit_of(&self, call: &GitCall, name: &str) -> Result<Sha, GitShimError> {
-        let commit = format!("{name}^{{commit}}");
-        let done = self.ask(call, &["rev-parse", "--verify", &commit])?;
+    /// Fills in the commit of each branch of `sent`, all by one question where `call` runs.
+    fn finds_commits(
+        &self,
+        call: &GitCall,
+        sent: &mut [Sent],
+    ) -> Result<(), GitShimError> {
+        let is_branch = |sent: &&mut Sent| sent.branch().is_some();
+        let branches: Vec<&mut Sent> = sent.iter_mut().filter(is_branch).collect();
+        if branches.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = branches
+            .iter()
+            .map(|sent| format!("{}^{{commit}}", sent.from))
+            .collect();
+        let mut question = vec!["rev-parse"];
+        question.extend(names.iter().map(String::as_str));
+        let done = self.ask(call, &question)?;
         let said = String::from_utf8_lossy(&done.stdout);
-        said.trim()
-            .parse()
-            .map_err(|_| GitShimError::NoCommit(name.to_owned()))
+        // git answers a line for each name in turn, and ends at the first that is no commit.
+        let mut lines = said.lines();
+        for sent in branches {
+            let commit = lines.next().and_then(|line| line.parse().ok());
+            let commit =
+                commit.ok_or_else(|| GitShimError::NoCommit(sent.from.clone()))?;
+            sent.commit = Some(commit);
+        }
+        Ok(())
     }
 
     /// The commit, or the tag, that the ref `name` holds now where a push to `remote` goes.

@@ -2,7 +2,6 @@
 //! machine, waits for them, and pushes that commit once they passed.
 
 use std::{
-    collections::BTreeSet,
     env,
     fmt::{
         self,
@@ -145,18 +144,17 @@ impl Pushing<'_, '_> {
             sent.branch()
                 .is_some_and(|branch| main.as_deref() != Some(branch))
         };
-        let Some(first) = sent.iter().find(is_checked) else {
+        let branches: Vec<(&Sent, &Sha)> = sent
+            .iter()
+            .filter(is_checked)
+            .filter_map(|sent| Some((sent, sent.commit.as_ref()?)))
+            .collect();
+        let Some(&(first, commit)) = branches.first() else {
             if !sent.is_empty() {
                 self.unchecked("it sends no branch but the main one");
             }
             return Ok(Next::Goes(call));
         };
-        let commits: BTreeSet<Sha> = sent
-            .iter()
-            .filter(is_checked)
-            .map(|sent| self.git.commit_of(&call, &sent.from))
-            .collect::<Result<_, _>>()?;
-        let commit = self.git.commit_of(&call, &first.from)?;
         let files = Files::at(&folder, commit.clone())?;
         let target = Target {
             remote,
@@ -170,7 +168,7 @@ impl Pushing<'_, '_> {
         let checking = Checking {
             files: &files,
             repo,
-            commit: &commit,
+            commit,
             target,
         };
         if let Some(why) = &words.unchecked {
@@ -180,13 +178,15 @@ impl Pushing<'_, '_> {
                 ));
             }
             for old in queue.runs.pushing(&checking.target)? {
-                queue.replaced(&old, &commit)?;
+                queue.replaced(&old, commit)?;
             }
             queue.unchecked(&checking, &call, why)?;
             self.unchecked(why);
             return Ok(Next::Goes(call));
         }
-        if words.is_of_every_branch() || commits.len() > 1 {
+        if words.is_of_every_branch()
+            || branches.iter().any(|(_, other)| *other != commit)
+        {
             return Err(Refusal::new(
                 "nothing was sent: the checks run on one commit. Push each branch by itself, `git push <remote> <branch>`",
             ));
@@ -199,7 +199,7 @@ impl Pushing<'_, '_> {
             return Ok(Next::Goes(call));
         }
         for old in queue.runs.pushing(&checking.target)? {
-            let same = old.entry.what.commit.as_ref() == Some(&commit)
+            let same = old.entry.what.commit.as_ref() == Some(commit)
                 && old.entry.target() == Some(&checking.target);
             if same {
                 self.says(&format!(
@@ -210,7 +210,7 @@ impl Pushing<'_, '_> {
                 ));
                 return Ok(Next::Ends(ExitCode::from(QUEUED)));
             }
-            queue.replaced(&old, &commit)?;
+            queue.replaced(&old, commit)?;
         }
         let remote = match &words.remote {
             Some(remote) => remote.to_string_lossy().into_owned(),
@@ -238,10 +238,8 @@ impl Pushing<'_, '_> {
         sent: &'s [Sent],
     ) -> Result<Vec<Pinned<'s>>, Refusal> {
         let pinned = sent.iter().map(|sent| {
-            let from = match sent.branch() {
-                Some(_) => self.git.commit_of(call, &sent.from)?.to_string(),
-                None => sent.from.clone(),
-            };
+            let commit = sent.commit.as_ref().map(Sha::to_string);
+            let from = commit.unwrap_or_else(|| sent.from.clone());
             let replaces = match sent.forced {
                 true => Some(self.git.there(call, remote, &sent.to)?),
                 false => None,

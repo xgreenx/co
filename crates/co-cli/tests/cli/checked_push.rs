@@ -292,6 +292,41 @@ fn a_newer_commit_takes_the_place_of_the_one_under_way() {
     drop(goes_on);
 }
 
+/// Break: take out the push alone, and its checks go on.
+#[test]
+fn a_push_taken_out_takes_its_checks_along() {
+    let pushes = Pushes::new();
+    let goes_on = pushes.halts("clippy");
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.halted();
+    pushes
+        .case
+        .passes("ada", &["out", "1", "--because", "another way"]);
+    for run in [1, 2] {
+        let state = pushes.runs().one(run).expect("the run").state;
+        assert!(matches!(state, State::Out { .. }), "{run}: {state}");
+    }
+    assert_eq!(pushes.tip(LIGHTS), "");
+    drop(goes_on);
+}
+
+/// Breaks: read the commit of the first branch alone; or give a branch the commit of another.
+#[test]
+fn branches_at_one_commit_go_together_and_at_two_they_do_not() {
+    let pushes = Pushes::new();
+    let older = pushes.clone().head();
+    pushes.clone().run(&["branch", "lamps"]);
+    pushes.waits(&["push", "origin", "lights", "lamps"]);
+    pushes.over(1);
+    assert_eq!(pushes.tip(LIGHTS), older);
+    assert_eq!(pushes.tip("refs/heads/lamps"), older);
+    pushes.commits("bulb");
+    pushes.clone().run(&["branch", "bulbs", &older]);
+    let said = pushes.refused(&["push", "origin", "lights", "bulbs"]);
+    assert!(said.contains("Push each branch by itself"), "{said}");
+    assert_eq!(pushes.tip(LIGHTS), older);
+}
+
 /// Break: push by a way of its own, which asks no stop.
 #[test]
 fn a_stop_that_comes_during_the_checks_holds_the_push() {
