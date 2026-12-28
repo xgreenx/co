@@ -19,7 +19,6 @@ use co_core::{
     ChangeName,
     Decision,
     GitDir,
-    MANAGER,
     NamesChange as _,
     PullRequestRef,
     Refusal,
@@ -1034,12 +1033,7 @@ impl Written<'_> {
         let wake: Vec<&str> = match (turn.notify.is_empty(), settled) {
             (false, _) => turn.notify.iter().map(String::as_str).collect(),
             (true, true) => Vec::new(),
-            (true, false) => task
-                .members
-                .iter()
-                .filter(|(_, role)| *role == MANAGER)
-                .map(|(member, _)| member.as_str())
-                .collect(),
+            (true, false) => task.managers().collect(),
         };
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;

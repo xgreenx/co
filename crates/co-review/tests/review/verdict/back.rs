@@ -1,9 +1,5 @@
 //! The files that bring a request back to its reviewer: asked of each approve, offered by co, kept with the verdict.
 
-use co_core::{
-    Globs,
-    PathRule,
-};
 use jiff::Timestamp;
 
 use super::*;

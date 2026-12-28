@@ -475,47 +475,32 @@ impl Row {
         self.state.as_deref().unwrap_or_default().to_lowercase()
     }
 
-    /// A row that names an owner is open until its state is one of the closed states.
+    /// Whether it names an owner and is not over.
     pub fn open(&self) -> bool {
-        ANY_WORD.is_match(&self.owner) && !self.closed()
+        ANY_WORD.is_match(&self.owner) && !self.ended()
     }
 
-    /// Whether it is open with something left to do: one that is done or dropped with a note behind it has nothing.
-    pub fn unfinished(&self) -> bool {
-        self.open() && !self.half_closed()
-    }
-
-    /// Whether its state is one of the closed states, done or dropped.
-    pub fn closed(&self) -> bool {
-        CLOSED.contains(&self.standing().as_str())
-    }
-
-    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: nothing of the row is
-    /// left to do ([`Row::unfinished`]).
-    pub fn half_closed(&self) -> bool {
+    /// Whether nothing of it is left to do: its state is done or dropped, alone or with a note behind it, as
+    /// `done (<link>)` has one.
+    pub fn ended(&self) -> bool {
         CLOSED.iter().any(|closed| self.opens_with(closed))
     }
 
-    /// Whether it is half closed as done.
-    pub fn half_done(&self) -> bool {
-        self.opens_with(DONE)
-    }
-
-    /// Whether its state opens with `closed` and holds more.
+    /// Whether its state is `closed`, alone or with a note behind it.
     fn opens_with(&self, closed: &str) -> bool {
         let state = self.standing();
         let more = state.strip_prefix(closed);
-        more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
+        more.is_some_and(|more| !more.starts_with(name_char))
     }
 
     /// Whether it was given up: it is over and nothing of it was done.
     pub fn dropped(&self) -> bool {
-        self.closed() && !self.done()
+        self.ended() && !self.done()
     }
 
-    /// Whether it is closed as done.
+    /// Whether it is over and was done.
     pub fn done(&self) -> bool {
-        self.standing() == DONE
+        self.opens_with(DONE)
     }
 
     /// A label as one line of a list: its first [`LISTED`] characters, `…` where more were cut.
@@ -830,14 +815,9 @@ impl Plan {
         self.picked(Row::open)
     }
 
-    /// The open rows with something left to do ([`Row::unfinished`]).
-    pub fn unfinished(&self) -> Vec<Row> {
-        self.picked(Row::unfinished)
-    }
-
-    /// The unfinished row with the id `id`; none for a closed one and for a name of no row.
-    pub fn unfinished_row(&self, id: &str) -> Option<Row> {
-        self.of_id(id).find(|row| row.unfinished()).cloned()
+    /// The open row with the id `id`; none for one that is over and for a name of no row.
+    pub fn open_row(&self, id: &str) -> Option<Row> {
+        self.of_id(id).find(|row| row.open()).cloned()
     }
 
     fn picked(&self, picks: impl Fn(&Row) -> bool) -> Vec<Row> {
@@ -1080,11 +1060,11 @@ impl Plan {
     /// The rows here done, with a note behind it or none, where `before` held one of the same id with something left to
     /// do, without those `before` already held as they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
-        let (old, unfinished) = (before.rows(), before.unfinished());
+        let (old, open) = (before.rows(), before.open_rows());
         let mut rows = self.rows();
         rows.retain(|row| {
-            (row.done() || row.half_done())
-                && unfinished.iter().any(|held| held.id() == row.id())
+            row.done()
+                && open.iter().any(|held| held.id() == row.id())
                 && old.iter().all(|held| held.line != row.line)
         });
         rows
@@ -1183,7 +1163,7 @@ impl Plan {
             held.iter().map(|old| (key.row(&old.0), old)).collect();
         let changed = self.owned_lines().into_iter().filter_map(|(row, line)| {
             let old = held.get(key.row(&row));
-            if row.closed() && !old.is_some_and(|(old, _)| old.open()) {
+            if row.ended() && !old.is_some_and(|(old, _)| old.open()) {
                 return None;
             }
             let cells = old.map(|(_, old)| line.unlike(old));

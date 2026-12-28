@@ -153,7 +153,7 @@ impl Duty for LeftRows {
                     continue;
                 }
             };
-            let open = plan.unfinished();
+            let open = plan.open_rows();
             let open: String = open
                 .iter()
                 .map(|row| format!("- {}\n", Listed(row)))

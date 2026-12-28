@@ -35,11 +35,13 @@ use clap::{
 };
 use co_core::{
     Acts,
+    Ancestry,
     Command,
     CommandRunner,
     Done,
     Env,
     Hex as _,
+    Holds,
     LOCAL_MAIN,
     ORIGIN_MAIN,
     Refusal,
@@ -55,10 +57,8 @@ use co_core::{
     },
 };
 use co_github::{
-    Ancestry,
     Commit,
     GitHub,
-    Holds,
 };
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;

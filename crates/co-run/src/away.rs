@@ -7,6 +7,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     num::NonZeroUsize,
     path::{
         Path,
@@ -242,6 +243,11 @@ impl Refuses for Stays {}
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {
         Stays::Here(why.into())
+    }
+
+    /// That git did not read a commit, for `error`.
+    fn unread(error: impl fmt::Display) -> Stays {
+        Stays::Here(format!("git does not read the commit: {error}"))
     }
 }
 

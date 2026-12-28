@@ -770,7 +770,7 @@ impl Orders {
         id: &TaskId,
         rows: Vec<Row>,
     ) -> Vec<Placed<Subtask>> {
-        let mut open: Vec<Row> = rows.into_iter().filter(Row::unfinished).collect();
+        let mut open: Vec<Row> = rows.into_iter().filter(Row::open).collect();
         open.sort_by(|one, other| self.by_row(task, one, other));
         let order = self.of_task(id);
         let mut named = HashSet::new();

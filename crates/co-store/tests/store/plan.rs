@@ -59,6 +59,26 @@ fn a_row_s_text_falls_into_its_sentences() {
     assert_eq!(sentences("A. one"), ["one"]);
 }
 
+/// Breaks: hold a row with a note behind its end open; take a word that only begins like an end for one; or call a dropped
+/// row done.
+#[test]
+fn a_row_is_over_with_or_without_a_note_behind_its_end() {
+    for (state, over, done) in [
+        ("open", false, false),
+        ("in review, done soon", false, false),
+        ("donee", false, false),
+        ("done", true, true),
+        ("Done", true, true),
+        ("done (https://github.com/acme/shop/pull/9)", true, true),
+        ("dropped", true, false),
+        ("dropped, by P-1", true, false),
+    ] {
+        let row = row("A. one", state);
+        let read = (row.ended(), row.open(), row.done(), row.dropped());
+        assert_eq!(read, (over, !over, done, over && !done), "{state}");
+    }
+}
+
 /// Break: read a changed row's owner no more, and every member hears of each new row.
 #[test]
 fn a_new_row_is_new_to_the_member_it_names_alone() {

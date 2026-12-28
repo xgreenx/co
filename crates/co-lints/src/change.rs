@@ -70,6 +70,7 @@ impl Added {
                     format!("{path} does not read, so a lint says nothing of it: {why}")
                 })
                 .collect(),
+            by_hand: Vec::new(),
             waits: false,
             unbuilt: false,
         }
