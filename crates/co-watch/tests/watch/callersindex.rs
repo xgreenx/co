@@ -25,6 +25,8 @@ use std::{
 };
 
 use co_callers::{
+    Answer,
+    Asked,
     Count,
     Index,
     MainBranch,
@@ -38,6 +40,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
+    System,
     daemon::Serves as _,
 };
 use co_fixtures::github::{
@@ -523,6 +526,58 @@ fn the_newest_main_is_compiled_once() {
     assert_eq!(desk.compiler.asked(), all);
     assert!(desk.shelf().holds(&first).expect("a look"));
     assert!(desk.shelf().holds(&last).expect("a look"));
+}
+
+/// Breaks: end each pass at an index that was cut short, so that its commit is never read again; or answer whoever asks
+/// by it with an error for good.
+#[test]
+fn an_index_that_was_cut_short_is_made_anew() {
+    // So large that its first line still reads from the half.
+    let items: Vec<_> = (0..9000_u64)
+        .map(|n| {
+            let name = n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            format!(
+                r#"{{"name":"f{name:x}","at":{{"file":"src/lib.rs","line":{n}}},"first":{n},"last":{n},"is_type":false,"test":false,"entry":null,"tested":false,"callers":[]}}"#
+            )
+        })
+        .collect();
+    for part in [0, 1] {
+        let desk = Desk::new();
+        let (origin, main) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        desk.compiler.set(|given| given.items = items.join(","));
+        let head = Desk::commit("b");
+        desk.settle(&head);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 1);
+
+        let folder = desk.state.path().join("indexes/o/r");
+        let file = fs::read_dir(folder)
+            .expect("the folder")
+            .map(|file| file.expect("a file").path())
+            .find(|file| file.to_string_lossy().contains(main.as_str()))
+            .expect("an index");
+        let whole = fs::read(&file).expect("read");
+        fs::write(&file, &whole[..whole.len() / 2 * part]).expect("cut");
+        let shelf = desk.shelf();
+        let asked = Asked {
+            clone: &origin,
+            base: main.clone(),
+            head: main,
+        };
+        let answer = || {
+            shelf
+                .reaches(&asked, &System::default())
+                .expect("an answer")
+        };
+        assert!(matches!(answer(), Answer::NoIndex { .. }), "{part}");
+        duty.pass(&mut KeepsNothing, Desk::at(60)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 2, "{part}: it is read again");
+        assert!(matches!(answer(), Answer::Reaches(_)), "{part}");
+        duty.pass(&mut KeepsNothing, Desk::at(120)).expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), 2, "{part}: once");
+    }
 }
 
 /// Breaks: compile beside the queue's runs at once; or never while some go on.

@@ -65,6 +65,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        ErrorKind,
         Read as _,
         Write as _,
     },
@@ -304,6 +305,23 @@ pub enum ShelfError {
 
 impl Refuses for ShelfError {}
 
+impl ShelfError {
+    /// The file whose content does not read; none where the system kept it from being read.
+    fn damaged(&self) -> Option<&Path> {
+        match self {
+            ShelfError::Garbled { path, .. } => Some(path),
+            ShelfError::File { path, source } => matches!(
+                source.kind(),
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::InvalidData
+                    | ErrorKind::InvalidInput
+            )
+            .then_some(path),
+            ShelfError::Git(_) => None,
+        }
+    }
+}
+
 impl Shelf {
     /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
     /// `callers` of versions up to 0.8 is not read.
@@ -376,19 +394,25 @@ impl Shelf {
         )
     }
 
-    /// What was `read` of a file; none where an older maker's does not read, for this one makes it anew.
+    /// What was `read` of a file; none where it is damaged, or an older maker's that does not read. One of this maker is let go
+    /// then, so that its commit is read again.
     fn or_none<T>(
         &self,
         read: Result<Option<T>, ShelfError>,
     ) -> Result<Option<T>, ShelfError> {
-        match read {
-            Err(ShelfError::File { .. } | ShelfError::Garbled { .. })
-                if !self.is_own() =>
-            {
-                Ok(None)
-            }
-            read => read,
+        let error = match read {
+            Err(error @ (ShelfError::File { .. } | ShelfError::Garbled { .. })) => error,
+            read => return read,
+        };
+        if !self.is_own() {
+            return Ok(None);
         }
+        let Some(path) = error.damaged() else {
+            return Err(error);
+        };
+        fs::remove_file(path).if_there().map_err(failed(path))?;
+        tracing::warn!(%error, "a damaged index is let go, and made anew");
+        Ok(None)
     }
 
     /// Keeps `index`, that of a request's head where it is compared with `base`.
@@ -1123,7 +1147,7 @@ impl Packed for PathBuf {
     fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         let packed = packed.write_all(bytes).and_then(|()| packed.finish());
-        self.replace_with(&packed.map_err(failed(self))?)
+        self.replace_synced(&packed.map_err(failed(self))?)
             .map_err(failed(self))
     }
 
