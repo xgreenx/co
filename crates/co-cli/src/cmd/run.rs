@@ -1167,27 +1167,33 @@ impl OutArgs {
         };
         if let (Some(repo), Some(commit)) = (what.repo, pushed) {
             let github = queue.company.github();
-            let going = github
-                .and_then(|github| Ok(github.head_runs(&repo, &commit)?))
-                .map(|mut runs| {
-                    runs.retain(|run| !run.completed());
-                    runs
-                });
-            said.push_str(&GoesOn { repo, going }.to_string());
+            let runs = github.and_then(|github| Ok(github.head_runs(&repo, &commit)?));
+            said.push_str(&AtGitHub { repo, commit, runs }.to_string());
         }
         Ok(said)
     }
 }
 
 /// What goes on at GitHub of a run that was taken out: its own end is none for the tests there.
-struct GoesOn {
+struct AtGitHub {
     repo: Repo,
-    going: Result<Vec<ActionsRun>, Refusal>,
+    /// What the run pushed.
+    commit: Sha,
+    /// GitHub's runs of it.
+    runs: Result<Vec<ActionsRun>, Refusal>,
 }
 
-impl fmt::Display for GoesOn {
+impl fmt::Display for AtGitHub {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let runs = match &self.going {
+        let runs = match &self.runs {
+            // It lists a run some seconds after the push.
+            Ok(runs) if runs.is_empty() => {
+                return writeln!(
+                    f,
+                    "GitHub lists no tests of its commit {} yet, and they may still begin there",
+                    self.commit
+                );
+            }
             Ok(runs) => runs,
             Err(error) => {
                 return writeln!(
@@ -1196,7 +1202,7 @@ impl fmt::Display for GoesOn {
                 );
             }
         };
-        for run in runs {
+        for run in runs.iter().filter(|run| !run.completed()) {
             let link = RunRef {
                 repo: self.repo.clone(),
                 id: run.id,

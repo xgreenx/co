@@ -1022,7 +1022,8 @@ fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
     assert_eq!(case.journal(), "");
 }
 
-/// Breaks: say nothing of the tests that go on there; name a run that is over; or keep a run in because GitHub is silent.
+/// Breaks: say nothing of the tests that go on there, or of those that it does not list yet; name a run that is over; or
+/// keep a run in because GitHub is silent.
 #[test]
 fn a_run_taken_out_says_what_goes_on_at_github() {
     let case = Case::new();
@@ -1035,6 +1036,7 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
     );
     assert_ne!(going, over);
     let silent = "#!/bin/sh\necho 'no way there' >&2\nexit 1\n".to_owned();
+    let unlisted = "#!/bin/sh\necho '{\"workflow_runs\":[]}'\n".to_owned();
     let commit = case.path("clone").head();
     let runs = Home::at(case.home.path()).work().join("runs");
     case.passes(
@@ -1047,9 +1049,15 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
         "its tests go on at GitHub: {link}; the manager ends them: `co run stop {link}`\n"
     );
     let unsaid = "GitHub did not say whether its tests go on there: ";
-    for (id, (script, says)) in
-        (2..).zip([(&going, told.as_str()), (&over, ""), (&silent, unsaid)])
-    {
+    let later = format!(
+        "GitHub lists no tests of its commit {commit} yet, and they may still begin there\n"
+    );
+    for (id, (script, says)) in (2..).zip([
+        (&going, told.as_str()),
+        (&over, ""),
+        (&silent, unsaid),
+        (&unlisted, later.as_str()),
+    ]) {
         case.passes("ada", &["add", "--", "cargo", "check"]);
         // As the process of a run lays it before it pushes.
         fs::write(runs.join(format!("{commit}.github")), format!("{id}\n"))
@@ -1065,8 +1073,8 @@ fn a_run_taken_out_says_what_goes_on_at_github() {
 
     gh.script(&going).expect("the stand-in gh");
     case.passes("ada", &["add", "--", "cargo", "check"]);
-    let here = case.passes("ada", &["out", "5", "--because", "answered"]);
-    assert_eq!(here, "run 5 is out\n");
+    let here = case.passes("ada", &["out", "6", "--because", "answered"]);
+    assert_eq!(here, "run 6 is out\n");
 }
 
 #[test]
