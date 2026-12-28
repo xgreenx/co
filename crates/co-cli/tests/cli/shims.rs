@@ -928,9 +928,12 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     );
     let said = open(&["pr", "create", "--draft"])?;
     assert!(
-        !said.contains(held) && !said.contains("were not looked at"),
+        !said.contains(held) && !said.contains("questions were not looked at"),
         "{said}"
     );
+    // The daemon is asked with the changed files in hand, and none answers here.
+    let asked = "the other open requests were not looked at: co daemon not answering";
+    assert!(said.contains(asked), "{said}");
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     let said = open(&["api", "graphql", "-f", ready])?;
     assert!(
