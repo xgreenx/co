@@ -432,7 +432,7 @@ pub struct Merge {
 pub type ReadChecks = Result<Answers<Ci>, GitHubError>;
 
 /// Reads them from any thread.
-pub type Reader = dyn Fn(&[PullRequestRef]) -> ReadChecks + Send;
+pub type Reader = dyn Fn(&[PullRequestRef]) -> ReadChecks + Send + Sync;
 
 /// What a look reads.
 pub struct Outside<'r> {
