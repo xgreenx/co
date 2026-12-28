@@ -1604,26 +1604,34 @@ fn a_request_whose_build_was_cut_goes_behind_the_others() {
     assert_eq!(yard.pass(2, &open), [Place::Request(2), Place::Request(1)]);
 }
 
-/// Break: begin after a restart with the main branch whose build it cut.
+/// Breaks: begin after a restart with the main branch whose build it cut; or leave it behind the others once it was built.
 #[test]
-fn a_main_branch_whose_build_was_cut_goes_behind_the_others() {
+fn a_main_branch_whose_build_was_cut_goes_behind_the_others_until_it_is_built() {
     let two = Two::new();
     let theirs = UnderReview {
         ours: false,
         draft: true,
         ..two.ours.clone()
     };
-    let start = || {
+    let start = |minutes| {
         let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
         duty.reviewed = Arc::new(Open(vec![two.draft.clone(), theirs.clone()]));
-        duty.pass(&mut KeepsNothing, Desk::at(0))
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
     };
     two.desk.compiler.set(|given| given.dies = true);
-    panic::catch_unwind(AssertUnwindSafe(start)).expect_err("it dies");
+    panic::catch_unwind(AssertUnwindSafe(|| start(0))).expect_err("it dies");
     two.desk.compiler.set(|given| given.dies = false);
-    start().expect("a pass");
-    let repos: Vec<_> = two.asked().into_iter().map(|(repo, _)| repo).collect();
-    assert_eq!(repos, ["a/b", "p/q", "a/b"]);
+    start(0).expect("a pass");
+    let repos = || -> Vec<_> { two.asked().into_iter().map(|(repo, _)| repo).collect() };
+    assert_eq!(repos(), ["a/b", "p/q", "a/b"]);
+
+    for (repo, nth) in [("a/b", 5), ("p/q", 6)] {
+        let origin = two.desk.state.path().join(format!("origin/{repo}.git"));
+        let trunk = Desk::head(&origin, nth);
+        origin.run(&["update-ref", "refs/heads/trunk", trunk.as_str()]);
+    }
+    start(200).expect("a pass");
+    assert_eq!(repos()[3..], ["a/b", "p/q"]);
 }
 
 /// Break: ask for the name that GitHub told at the start for ever.
