@@ -63,6 +63,7 @@ use co_core::{
     MemberName,
     Pid,
     ProcessStart,
+    StartsAlone as _,
     Uncopied,
     company::LAUNCHD_PREFIX,
     daemon::Unanswered,
@@ -757,7 +758,7 @@ impl Launcher<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .new_session()
-            .spawn();
+            .start_alone();
         let mut child = match spawned {
             Ok(child) => child,
             Err(error) => {

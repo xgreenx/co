@@ -41,6 +41,7 @@ use co_core::{
     Pid,
     Refusal,
     Refuses,
+    StartsAlone as _,
 };
 
 use crate::builds::PastBuilds as _;
@@ -594,7 +595,7 @@ impl Turn {
         if builds {
             command.stdout(Stdio::piped());
         }
-        let started = command.stdin(build).spawn();
+        let started = command.stdin(build).start_alone();
         let program = command.get_program().to_string_lossy().into_owned();
         // The PATH the program was looked for on: the one the command sets, or the daemon's own.
         let path = command

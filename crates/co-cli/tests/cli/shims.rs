@@ -13,6 +13,7 @@ use co_cli::cmd::{
     shims::{
         Checkout,
         OPENS,
+        Tools,
     },
 };
 use co_command::{
@@ -55,6 +56,7 @@ use std::{
     error::Error,
     fs,
     io::{
+        self,
         BufRead as _,
         BufReader,
         Write,
@@ -228,6 +230,12 @@ struct Start {
     file: PathBuf,
 }
 
+/// The shells that source a start's file: the sessions' own, zsh, where the machine has it, as macOS does.
+#[cfg(target_os = "macos")]
+const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+#[cfg(not(target_os = "macos"))]
+const SHELLS: [&str; 2] = ["sh", "bash"];
+
 impl Start {
     fn new() -> Result<Start, Box<dyn Error>> {
         let home = short_home();
@@ -244,10 +252,17 @@ impl Start {
 
     /// What the daemon of `checkout` answers a start's asks with.
     fn lines(&self, checkout: &Path) -> StartLines {
+        let home = Home::at(self.home.path());
         StartLines {
-            home: Home::at(self.home.path()),
+            tools: self.tools(),
+            home,
             checkout: Checkout(checkout.to_owned()),
         }
+    }
+
+    /// The daemon's folder of links, in a state folder of this home.
+    fn tools(&self) -> Tools {
+        Tools::of(&Home::at(self.home.path()), &self.home.path().join("state"))
     }
 
     /// Listens as the store's daemon, and answers each ask with what `reply` says.
@@ -273,6 +288,7 @@ impl Start {
 /// path single-quoted for the shell; the next start of the session leaves the file as it is.
 /// Break: write the path unquoted; the shell splits it at the space.
 /// Break: append a line the file holds; the second start repeats it.
+/// Break: export without the `case`; sourcing the file twice puts bin/shims on PATH twice.
 #[test]
 fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>>
 {
@@ -292,18 +308,38 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     }
     let shims = copied.checkout.join("bin/shims");
     let quoted = shims.display().to_string().replace('\'', "'\\''");
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
     assert_eq!(
         fs::read_to_string(&start.file)?,
-        format!("export EARLIER=1\nexport PATH='{quoted}':\"$PATH\"\n")
+        format!(
+            "export EARLIER=1\ncase \":$PATH:\" in :'{quoted}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v \
+             RS=: -v ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{quoted}':'{tools}':\"${{PATH%:}}\" \
+             ;; esac\n",
+            tools = tools.folder.display(),
+            cargo = cargo.display(),
+            foundry = foundry.display(),
+        )
     );
-    let path = Command::new("sh")
-        .arg("-c")
-        .arg(". \"$1\" && printf %s \"$PATH\"")
-        .arg("sh")
-        .arg(&start.file)
-        .output()?;
-    let path = String::from_utf8(path.stdout)?;
-    assert!(path.starts_with(&format!("{}:", shims.display())), "{path}");
+    for shell in SHELLS {
+        let path = Command::new(shell)
+            .arg("-c")
+            .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
+            .arg(shell)
+            .arg(&start.file)
+            .output()?;
+        let path = String::from_utf8(path.stdout)?;
+        assert!(
+            path.starts_with(&format!("{}:", shims.display())),
+            "{shell}: {path}"
+        );
+        let shims = shims.display().to_string();
+        assert_eq!(
+            path.split(':').filter(|folder| *folder == shims).count(),
+            1,
+            "{shell}: {path}"
+        );
+    }
     Ok(())
 }
 
@@ -326,14 +362,176 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     );
     let quoted = |folder: &Path| folder.display().to_string().replace('\'', "'\\''");
     let shims = copied.checkout.join("bin/shims");
+    let tools = start.tools();
     assert_eq!(
         fs::read_to_string(&start.file)?,
         format!(
-            "export PATH='{}':'{}':\"$PATH\"\n",
-            quoted(&shims),
-            quoted(&builds)
+            "case \":$PATH:\" in :'{shims}':'{builds}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v \
+             ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{shims}':'{builds}':'{tools}':\
+             \"${{PATH%:}}\" ;; esac\n",
+            shims = quoted(&shims),
+            builds = quoted(&builds),
+            tools = quoted(&tools.folder),
+            cargo = quoted(&tools.hidden[0]),
+            foundry = quoted(&tools.hidden[1]),
         )
     );
+    Ok(())
+}
+
+/// A start whose links fail still gets the line with the checkout's own programs, and hears of the failure. Break: end
+/// the start where the links fail.
+#[test]
+fn a_start_whose_links_fail_keeps_the_checkout_s_programs() -> Result<(), Box<dyn Error>>
+{
+    let copied = Copied::new()?;
+    let start = Start::new()?;
+    fs::write(start.home.path().join("state"), "no folder")?;
+    let lines = start.lines(&copied.checkout);
+    let said = lines.serve(StartAsk {
+        file: start.file.clone(),
+        line: StartLine::Path,
+    });
+    assert!(matches!(said, Err(NoLine::Unlaid { .. })), "{said:?}");
+    let line = fs::read_to_string(&start.file)?;
+    assert!(line.contains("bin/shims"), "{line}");
+    Ok(())
+}
+
+/// A folder of programs that is a link gives no name of the folder it leads to, and the other's programs are linked all
+/// the same. Break: read the folder through the link.
+#[test]
+fn a_folder_of_programs_that_is_a_link_gives_no_links() -> Result<(), Box<dyn Error>> {
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
+    let other = start.home.path().join("other");
+    fs::create_dir_all(&other)?;
+    fs::write(other.join("elsewhere"), "")?;
+    fs::create_dir_all(cargo.parent().ok_or("no folder")?)?;
+    symlink(&other, cargo)?;
+    fs::create_dir_all(foundry)?;
+    fs::write(foundry.join("cast"), "#!/bin/sh\n")?;
+    tools.lay()?;
+    let names: Vec<_> = fs::read_dir(&tools.folder)?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<io::Result<_>>()?;
+    assert_eq!(names, ["cast"]);
+    Ok(())
+}
+
+/// Sessions that start at once each get the links: the daemon lays for each on a thread of its own. Break: name the fresh
+/// link by the process alone, and two lays meet on one name.
+#[test]
+fn starts_at_once_each_lay_the_links() -> Result<(), Box<dyn Error>> {
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, _] = &tools.hidden;
+    fs::create_dir_all(cargo)?;
+    for name in ["rustfmt", "cargo-nextest", "cargo-deny", "clippy-driver"] {
+        fs::write(cargo.join(name), "#!/bin/sh\n")?;
+    }
+    for _ in 0..20 {
+        fs::remove_dir_all(&tools.folder).or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })?;
+        let together = std::sync::Barrier::new(8);
+        let laid: Vec<io::Result<()>> = std::thread::scope(|scope| {
+            let lays: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        together.wait();
+                        tools.lay()
+                    })
+                })
+                .collect();
+            lays.into_iter()
+                .map(|lay| lay.join().expect("a lay ends"))
+                .collect()
+        });
+        for one in laid {
+            one?;
+        }
+        assert_eq!(
+            fs::read_link(tools.folder.join("rustfmt"))?,
+            cargo.join("rustfmt")
+        );
+    }
+    Ok(())
+}
+
+/// A start takes the folders of rustup's and Foundry's programs off PATH and puts the daemon's links in their place:
+/// each program of them by its name, but cargo, forge, rustup and foundryup. Breaks: leave `~/.cargo/bin` on PATH; link
+/// cargo or rustup; or keep a link whose program is gone.
+#[test]
+fn a_session_start_puts_links_in_place_of_the_real_programs() -> Result<(), Box<dyn Error>>
+{
+    let copied = Copied::new()?;
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
+    for (folder, name) in [
+        (cargo, "cargo"),
+        (cargo, "rustup"),
+        (cargo, "rustfmt"),
+        (foundry, "forge"),
+        (foundry, "anvil"),
+    ] {
+        fs::create_dir_all(folder)?;
+        fs::write(folder.join(name), "#!/bin/sh\n")?;
+    }
+    fs::create_dir_all(&tools.folder)?;
+    symlink(cargo.join("gone"), tools.folder.join("gone"))?;
+    start.served_for(&copied.checkout);
+    let out = copied.shims(Some(&start))?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut linked: Vec<String> = fs::read_dir(&tools.folder)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, io::Error>>()?;
+    linked.sort();
+    assert_eq!(linked, ["anvil", "rustfmt"]);
+    assert_eq!(
+        fs::read_link(tools.folder.join("rustfmt"))?,
+        cargo.join("rustfmt")
+    );
+    let before = format!("/usr/bin:{}:/bin:{}", cargo.display(), foundry.display());
+    for shell in SHELLS {
+        let path = Command::new(shell)
+            .arg("-c")
+            .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
+            .arg(shell)
+            .arg(&start.file)
+            // The home's own files of the shell may change PATH.
+            .env("HOME", start.home.path())
+            .env("PATH", &before)
+            .output()?;
+        let path = String::from_utf8(path.stdout)?;
+        let folders: Vec<&str> = path.split(':').collect();
+        assert_eq!(
+            folders,
+            [
+                copied
+                    .checkout
+                    .join("bin/shims")
+                    .display()
+                    .to_string()
+                    .as_str(),
+                tools.folder.display().to_string().as_str(),
+                "/usr/bin",
+                "/bin",
+            ],
+            "{shell}"
+        );
+    }
     Ok(())
 }
 

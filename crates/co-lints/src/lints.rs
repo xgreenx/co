@@ -216,6 +216,14 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "program-start",
+            question: "Two programs that start at once on macOS can hold each other's pipes. Does this one wait its turn?",
+            starts: LintMode::Off,
+            reads: &[],
+            compiled: RUST,
+            finds: Finds::InChange,
+        },
+        Lint {
             name: "loosened-check",
             question: "This setter changes what that check read. Does the check still hold, and where?",
             starts: LintMode::Told,
