@@ -17,7 +17,7 @@ impl Queue<'_, '_> {
     /// Refuses `asked` over `files` where it is a whole run that a push of them makes by itself, and the settings leave a
     /// member the tests that they name. The manager starts any, and so does whoever measures or has tests that this
     /// machine alone answers.
-    pub(super) fn leaves_to_push(
+    pub(crate) fn leaves_to_push(
         &self,
         asked: &AddArgs,
         files: &Files,

@@ -288,7 +288,7 @@ impl Queue<'_, '_> {
     }
 
     /// Why the checks of a push of `files` cannot run on the other machine; none where they can.
-    pub(super) fn stays(
+    pub(crate) fn stays(
         &self,
         files: &Files,
         steps: &[Vec<Vec<String>>],
