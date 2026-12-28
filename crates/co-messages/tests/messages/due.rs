@@ -41,6 +41,7 @@ fn a_due_ring_names_each_member_its_session_and_its_prompting_ids_alone() {
         seq: Seq(7),
         served: 0,
         due: vec![due],
+        overdue: Vec::new(),
         opens: None,
     };
     assert_eq!(reply, Reply::Answer(set));

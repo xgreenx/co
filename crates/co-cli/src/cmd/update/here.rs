@@ -11,11 +11,14 @@ use co_callers::{
     Compiler,
     MakeError,
     Making,
+    Outside,
+    Results,
 };
 use co_core::{
     Command,
     CommandRunner,
     Env,
+    Refusal,
     Sha,
 };
 
@@ -58,10 +61,7 @@ pub struct Built {
 impl Here<'_> {
     /// Builds the program of `commit`, which carries the clippy that serves where the commit changes nothing of it.
     pub fn build(&self, commit: &Sha) -> Result<Built, MakeError> {
-        let packed = match self.keeps_clippy(commit)? {
-            true => self.carried.packed.to_vec(),
-            false => self.making(commit, &self.folder.join("clippy")).clippy()?,
-        };
+        let packed = self.clippy(commit)?;
         let program = self
             .making(commit, &self.folder.join("program"))
             .program(&packed)?;
@@ -70,6 +70,29 @@ impl Here<'_> {
             program,
             compiler: Compiler::SERVES,
         })
+    }
+
+    /// Runs the tests of `commit` that start a fence: their programs are built in one and started outside of it, with the
+    /// clippy that the commit's program would carry. `scripts` is the folder of `node` and TypeScript.
+    pub fn tests(&self, commit: &Sha, scripts: &Path) -> Result<Results, Refusal> {
+        let packed = self.clippy(commit)?;
+        let folder = self.folder.join("tests");
+        let making = self.making(commit, &folder);
+        let laid = making.lay(making.suites(&packed)?)?;
+        let results = laid.run(Outside {
+            compiler: &self.toolchain.join("bin"),
+            scripts,
+            runner: self.runner,
+        });
+        Ok(results?)
+    }
+
+    /// The clippy that a program of `commit` carries, packed: the one that serves where the commit changes nothing of it.
+    fn clippy(&self, commit: &Sha) -> Result<Vec<u8>, MakeError> {
+        match self.keeps_clippy(commit)? {
+            true => Ok(self.carried.packed.to_vec()),
+            false => self.making(commit, &self.folder.join("clippy")).clippy(),
+        }
     }
 
     fn making<'m>(&'m self, commit: &'m Sha, folder: &'m Path) -> Making<'m> {

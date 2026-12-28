@@ -57,6 +57,7 @@ const NAMES_MAIN: [(&str, &[&str]); 5] = [
             "co-cli/src/cmd/update/next.rs",
             "co-cli/src/provenance.rs",
             "co-github/src/github/commit.rs",
+            "co-watch/src/fencetests.rs",
             "co-watch/src/program.rs",
         ],
     ),

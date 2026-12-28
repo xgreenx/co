@@ -142,7 +142,7 @@ pub struct Copies {
     compares: Mutex<Compares>,
     /// Whoever makes one that is not kept; begun only by who reads in the copy already, else two wait for each other.
     comparing: Turns,
-    /// The same on disk, for the next start.
+    /// The same on disk, for the next start and for those that memory let go.
     files: ToldFiles,
     /// Each without them.
     lists: Kept<Arc<Compare>>,

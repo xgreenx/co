@@ -103,13 +103,13 @@ pub struct Affected {
     pub head: Sha,
     /// They.
     pub picked: Picked,
-    /// How many tests there are.
-    pub all: usize,
+    /// The tests that there are, by that list and by the change.
+    pub known: BTreeSet<Test>,
     /// Whether a record of what each test ran there is among what tells them.
     pub recorded: bool,
-    /// The tests that the compiler left out where the index was made, by file and name: whether one is affected is not
-    /// known.
-    pub left_out: Vec<(String, String)>,
+    /// The tests that the compiler left out where the index was made, by file and name, each as nextest names it, where the
+    /// text of its file tells: whether one is affected is not known.
+    pub left_out: BTreeMap<(String, String), Option<Test>>,
     /// The files that it changes and that are neither built nor named by any code: a test that puts the path of one together
     /// as it runs is not known.
     pub unread: Vec<String>,
@@ -127,6 +127,44 @@ pub enum Picked {
         /// Why.
         whole: Vec<String>,
     },
+}
+
+impl Picked {
+    /// Those that are among these or among `other`.
+    pub(crate) fn or(self, other: Picked) -> Picked {
+        match (self, other) {
+            (Picked::All(why), _) | (_, Picked::All(why)) => Picked::All(why),
+            (
+                Picked::Some { tests, whole },
+                Picked::Some {
+                    tests: more,
+                    whole: also,
+                },
+            ) => {
+                let joined = |one: Vec<_>, two| -> BTreeSet<_> {
+                    one.into_iter().chain(two).collect()
+                };
+                let whole: BTreeSet<String> = whole.into_iter().chain(also).collect();
+                Picked::Some {
+                    tests: joined(tests, more).into_iter().collect(),
+                    whole: whole.into_iter().collect(),
+                }
+            }
+        }
+    }
+
+    /// Those that are among these and among `other`, with why these are. One that `other` could not pick stays, since it is not
+    /// among the tests `known` there.
+    pub(crate) fn and(self, other: Picked, known: &BTreeSet<Test>) -> Picked {
+        match (self, other) {
+            (Picked::All(_), some) | (some, Picked::All(_)) => some,
+            (Picked::Some { mut tests, whole }, Picked::Some { tests: also, .. }) => {
+                let also: BTreeSet<Test> = also.into_iter().collect();
+                tests.retain(|test| also.contains(test) || !known.contains(test));
+                Picked::Some { tests, whole }
+            }
+        }
+    }
 }
 
 impl Tests {
@@ -545,11 +583,13 @@ impl<'l> Ways<'l> {
     /// Marks in `seen` with the mark that it gives all that `test` may run and that leads to what is looked for. What stands
     /// for a trait's item counts where the test calls the item by the trait and also reaches the types that it needs. `seen`
     /// holds the mark of the last test that met each piece. By what a record says that the test ran, that is all it runs of
-    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait.
+    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait. It
+    /// ends at the first of `ends` that it meets.
     pub(crate) fn walk(
         &self,
         test: u32,
         ran: Option<(&HashSet<u32>, &Ran<'_>)>,
+        ends: &BTreeSet<u32>,
         seen: &mut [u32],
     ) -> u32 {
         let mut way = Way {
@@ -566,6 +606,9 @@ impl<'l> Ways<'l> {
             way.meet(*number);
         }
         while let Some(number) = way.open.pop() {
+            if ends.contains(&number) {
+                break;
+            }
             let waited = way.waits.remove(&number).into_iter().flatten();
             let outside = self.outside.get(&number).into_iter().flatten().copied();
             for stands in waited.chain(outside) {

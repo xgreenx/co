@@ -143,7 +143,8 @@ impl MessageId {
 pub enum Wake {
     /// Prompts a live session at once and resumes a down one.
     Now,
-    /// Waits for the session's next wake, and shows as one line with its next `co` command.
+    /// Waits for the session's next wake, and shows as one line with its next `co` command. One of a member or a person that
+    /// lies unread for 30 minutes wakes a session that is down.
     Ride,
 }
 
