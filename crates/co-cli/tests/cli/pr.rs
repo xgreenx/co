@@ -299,15 +299,7 @@ impl Case {
                 Err(why) => Answer::refused(&why.to_string()),
                 Ok(Some(outgoing)) if asked.route == SendRoute::NAME => {
                     sent.lock().expect("the messages").push(outgoing);
-                    Answer::of(&SentTo {
-                        id: "M-0001".parse().expect("an id"),
-                        to: Vec::new(),
-                        unopened: Vec::new(),
-                        passed_over: Vec::new(),
-                        draft: None,
-                        question: None,
-                        line: None,
-                    })
+                    Answer::of(&sent_to_nobody())
                 }
                 Ok(_) => Answer::of(&Vec::<Item>::new()),
             }
@@ -2002,6 +1994,19 @@ fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
     assert_eq!(joining.theirs(), after);
 }
 
+/// What the daemon answers a message that rang nobody.
+fn sent_to_nobody() -> SentTo {
+    SentTo {
+        id: "M-0001".parse().expect("an id"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        draft: None,
+        question: None,
+        line: None,
+    }
+}
+
 /// Breaks: push what does not go together; ask of another branch, of no row or of nothing that it changes; or leave out the
 /// lead's reason, there or for the author.
 #[test]
@@ -2024,6 +2029,7 @@ fn a_join_asks_whether_both_go_together() {
         home: joining.case.home.path(),
         tasks: joining.case.folder.root(),
     };
+    let sent = Arc::clone(&joining.case.sent);
     stand_in.serve(
         move |asked: Request<Box<RawValue>>| match asked.route.as_str() {
             OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
@@ -2034,6 +2040,11 @@ fn a_join_asks_whether_both_go_together() {
                 let because = None;
                 assert_eq!(FitsAsk { because, ..ask }, fits);
                 Answer::of(&why)
+            }
+            SendRoute::NAME => {
+                let one = serde_json::from_str(asked.ask.get()).expect("a message");
+                sent.lock().expect("the messages").push(one);
+                Answer::of(&sent_to_nobody())
             }
             other => Answer::refused(other),
         },
