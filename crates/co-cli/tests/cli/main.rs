@@ -41,6 +41,7 @@ mod hold;
 mod hook;
 mod hook_notes;
 mod idlelints;
+mod init;
 mod judged;
 mod knowledge;
 mod ledger;

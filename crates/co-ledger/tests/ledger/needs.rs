@@ -25,7 +25,6 @@ use co_core::{
         BOARD_ACCOUNTS,
         BOARD_FIXTURES,
         OWNER,
-        OWNER_LOGIN,
         OWNER_NAME_WORD,
         OWNER_WORD,
     },
@@ -37,9 +36,11 @@ use co_fixtures::{
         ALL_METHODS,
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
         Read,
         Together,
     },
+    settings::without,
     tasks::{
         AT as STOPPED,
         TaskFolder,
@@ -378,7 +379,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(&*OWNER_LOGIN),
+            login: Login::from(OWNER_LOGIN),
         },
         author_association: Association::Member,
         created_at: ago(created),
@@ -1198,7 +1199,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 30.0, 20.0).by(APP)]),
     );
-    let (asked, own) = (note("bo", 20.0), note(&OWNER_LOGIN, 0.5));
+    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN, 0.5));
     for (url, notes) in [
         (STALE_PR, vec![asked.clone()]),
         (OTHER_PR, Vec::new()),
@@ -1236,7 +1237,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         answer,
         [
             (STALE_PR, "", "bo", asked.url.as_str()),
-            (URL, case.task.as_str(), &OWNER_LOGIN, own.url.as_str())
+            (URL, case.task.as_str(), OWNER_LOGIN, own.url.as_str())
         ]
     );
     let stale: Vec<(&str, &str)> = needs
@@ -1468,7 +1469,7 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
         hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
         hit(STALE_PR, 1.0, 1.0).by("cy"),
         hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
-        hit(STACKED, 1.0, 1.0).by(&OWNER_LOGIN).outside(),
+        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
     ];
     case.found(
         SearchKind::Prs,
@@ -1546,5 +1547,36 @@ fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
     };
     let needs = Needs::of(&reads, at(NOW))?;
     assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
+    Ok(())
+}
+
+/// A company that names no login of its owner asks GitHub for no request of theirs and none that waits for their review.
+/// Break: search with no name behind the flag, which GitHub refuses, and the board is not read.
+#[test]
+fn a_board_without_the_owner_s_login_searches_nothing_by_it() {
+    without(
+        "login = \"ada\"\n",
+        "needs::the_child_without_the_owner_s_login",
+    );
+}
+
+/// The child that the case above runs with settings without the owner's login.
+#[test]
+#[ignore = "the child that a company without the owner's login runs"]
+fn the_child_without_the_owner_s_login() -> Outcome {
+    let mut case = Case::new();
+    for flag in ["--review-requested=ada", "--review-requested="] {
+        case.found(
+            SearchKind::Prs,
+            flag,
+            hits([hit(REVIEW_NEW, 1.0, 1.0).by("cy")]),
+        );
+    }
+
+    let needs = case.needs()?;
+
+    assert_eq!(urls(&needs.review), Vec::<&str>::new());
+    let searches = case.github.take_calls()["search"].calls;
+    assert_eq!(searches, 3, "the App's, the approved, the blocking");
     Ok(())
 }

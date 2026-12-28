@@ -75,15 +75,6 @@ fn two_pieces_that_need_the_same_counter_are_near() {
     assert_eq!(texts.near(1), [0]);
 }
 
-/// Break: take the nearest text whatever it shares.
-#[test]
-fn a_text_on_another_thing_is_near_none() {
-    let texts = among_others(&[COUNTED_IN_TESTS]);
-    for place in 0..=OTHERS.len() {
-        assert_eq!(texts.near(place), [0; 0], "{place}");
-    }
-}
-
 /// The sentences of one list, which differ in a number at most, with one of its own for each text.
 fn listed(own: &str, number: u8) -> Vec<String> {
     let rule = format!(

@@ -4,8 +4,10 @@ use std::path::Path;
 
 use co_core::{
     Repo,
+    RoleNames,
     company::Settings,
 };
+use co_fixtures::settings::without;
 
 /// The settings of the example company, with `from` replaced by `to`.
 fn settings(from: &str, to: &str) -> Settings {
@@ -45,4 +47,32 @@ fn a_company_without_a_repository_is_called_by_its_checkout_s_folder() {
     let spaced = Settings::read(Path::new("company.toml"), &spaced);
     let spaced = spaced.unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(spaced.repository, "this.computer/our-shop");
+}
+
+/// A company may name no login of its owner: a repository is then its own by the board's accounts alone. Breaks: demand
+/// the login; or take an empty one.
+#[test]
+fn a_company_without_the_owner_s_login_reads() {
+    let named = settings("sample = true", "sample = false");
+    assert_eq!(named.owner_login.as_deref(), Some("ada"));
+    let login = "login = \"ada\"\n";
+    assert_eq!(settings(login, "").owner_login, None);
+
+    let empty = include_str!("../../../co-fixtures/build/company.toml").replacen(
+        login,
+        "login = \"\"\n",
+        1,
+    );
+    assert!(Settings::read(Path::new("company.toml"), &empty).is_err());
+    without(login, "company::the_child_without_the_owner_s_login");
+}
+
+/// The child that the case above runs with settings without the owner's login.
+#[test]
+#[ignore = "the child that a company without the owner's login runs"]
+fn the_child_without_the_owner_s_login() {
+    let ours = |repo: &str| repo.parse::<Repo>().expect("a repository").ours();
+    assert!(!ours("ada/tools"));
+    assert!(ours("acme/tools"));
+    assert!(RoleNames::is_kept("owner") && !RoleNames::is_kept(""));
 }
