@@ -137,8 +137,8 @@ impl Lacks {
 impl Task {
     /// The roles of the company that lack an approve of `on` at `sha` which names the owner's decision `id`: an architect
     /// and a security auditor each say there that its words cover what the change does. A company without one of the two
-    /// asks the other alone. `own` tells whose approve is no word of another: the author's. One given beside the seats says
-    /// nothing here.
+    /// asks the other alone. The last yes or no of a role at `sha` is the role's. `own` tells whose approve is no word of
+    /// another: the author's. One given beside the seats says nothing here.
     pub fn uncovered(
         &self,
         on: &Subject,
@@ -159,15 +159,29 @@ impl Task {
         asked
             .filter_map(|role| {
                 let given = last.iter().filter(|((_, by), _)| *by == role);
-                let said: Option<Vec<Instead>> = given
+                let words: Vec<_> = given
                     .map(|((member, _), verdict)| {
-                        Some(Instead {
-                            by: self.reviewer(member, verdict).to_owned(),
-                            why: Lacks::of(verdict, own(member), sha, id)?,
-                        })
+                        let by = self.reviewer(member, verdict).to_owned();
+                        (by, Lacks::of(verdict, own(member), sha, id))
                     })
                     .collect();
-                Some(Uncovered { role, said: said? })
+                let covers = thread.iter().rev().find_map(|entry| {
+                    let verdict = entry.counted().filter(|one| one.role == role)?;
+                    let member = self.member_id(&entry.event.session);
+                    match Lacks::of(verdict, own(member), sha, id) {
+                        None => Some(true),
+                        Some(Lacks::Denied) => Some(false),
+                        Some(_) => None,
+                    }
+                });
+                if covers == Some(true) && words.iter().any(|(_, why)| why.is_none()) {
+                    return None;
+                }
+                let said = words
+                    .into_iter()
+                    .filter_map(|(by, why)| Some(Instead { by, why: why? }))
+                    .collect();
+                Some(Uncovered { role, said })
             })
             .collect()
     }
