@@ -726,9 +726,11 @@ fn a_test_for_a_mac_of_github_s_takes_no_answer_of_linux() {
     let log = "2026-12-17T10:00:00.0000000Z         PASS [   0.004s] (1/1) engine::suite a_lid::stays_shut\n";
     case.tested("success", Some(log));
 
-    let said = case.passes("ada", &["add", "--", "cargo", "test", "stays_shut"]);
-    assert!(said.contains("run 1 waits in the away lane"), "{said}");
-    case.passes("ada", &["out", "1", "--because", "seen"]);
+    // In front for a pin it is refused before GitHub is asked what it shows, so no answer of the network counts here.
+    let words = ["add", "--front", "pin", "--", "cargo", "test", "stays_shut"];
+    let said = case.refused("ada", &words);
+    let why = "it runs on another machine alone (a test of it starts a sandbox";
+    assert!(said.contains(why), "{said}");
 }
 
 /// Breaks: queue a run of every test as before, though the settings share it out; say nothing where GitHub does not take
