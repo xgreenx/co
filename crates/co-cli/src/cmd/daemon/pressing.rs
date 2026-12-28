@@ -34,10 +34,7 @@ use co_core::{
     TEAM_LEAD,
     WATCHER,
     company::REPOSITORY,
-    daemon::{
-        Handler,
-        Serves as _,
-    },
+    daemon::Handler,
 };
 use co_github::{
     Act,
@@ -51,10 +48,7 @@ use co_github::{
     Part,
     SecondLook,
 };
-use co_ledger::stages::{
-    Ask,
-    Stages,
-};
+use co_ledger::stages::Stages;
 use co_messages::{
     button::{
         Buttons,
