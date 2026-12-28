@@ -51,10 +51,15 @@ use co_core::{
 use co_disk::DiskRules;
 use co_github::Mirror;
 use co_ledger::Guide;
+use co_reader::ReaderToml;
 use co_roles::roles::Templates;
 use co_run::Lanes;
+use co_slack::SlackSettings;
 use co_store::hooks::HookFolder;
-use co_usage::Prices;
+use co_usage::{
+    Prices,
+    prices::Unpriced,
+};
 use co_watch::unreleased::Unreleased;
 use co_web::{
     WebPage,
@@ -171,6 +176,7 @@ impl Found {
         found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.guards(&build);
+        found.judges(&build);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -400,6 +406,33 @@ impl Found {
                 false => self.wrong.push(format!(
                     "{place} names {name}, neither a role nor a member of the staff"
                 )),
+            }
+        }
+    }
+
+    /// The models whose sessions the company's settings pay for have a price: without one, nothing ends a session that
+    /// costs too much.
+    fn judges(&mut self, build: &Build) {
+        // A file that does not read is told where the files are.
+        let Ok(prices) = Prices::of(build) else {
+            return;
+        };
+        let reader = build.read_if_there::<ReaderToml>(Setting::Reader.file());
+        let slack = build.read_if_there::<SlackSettings>(Setting::Slack.file());
+        let models = [
+            (
+                Setting::Reader,
+                reader.ok().flatten().map(|file| file.model),
+            ),
+            (
+                Setting::Slack,
+                slack.ok().flatten().map(|file| file.answers.model),
+            ),
+        ];
+        for (file, model) in models {
+            if let Some(model) = model.filter(|model| !prices.lists(model)) {
+                self.wrong
+                    .push(format!("build/{file}: {}", Unpriced(model)));
             }
         }
     }

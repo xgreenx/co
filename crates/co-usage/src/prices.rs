@@ -17,6 +17,11 @@ use sha2::{
     Sha256,
 };
 
+use crate::tokens::{
+    Tokens,
+    round4,
+};
+
 /// The table in the build folder.
 pub const FILE: &str = "prices.toml";
 
@@ -57,6 +62,22 @@ pub enum PricesError {
         /// What stands there.
         price: f64,
     },
+}
+
+/// A model without a price, where the price is needed to know when a session has cost too much.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{0} has no price, so nothing would end a session that costs too much: write it into build/{FILE}"
+)]
+pub struct Unpriced(pub String);
+
+/// The tokens that one session may use at the most.
+#[derive(Clone, Copy, Debug)]
+pub struct Most {
+    /// Those it reads.
+    pub input: u64,
+    /// Those it writes.
+    pub output: u64,
 }
 
 /// Where a vendor lists its prices, and the day its cards were read there.
@@ -200,6 +221,19 @@ impl Prices {
         let row = self.row(model)?;
         let long = row.long.filter(|long| prompt > long.over);
         Some(long.map_or(row.card, |long| long.card))
+    }
+
+    /// What `most` costs on `model`, in dollars; none where the model's tokens are free, since a program ends each session
+    /// that may cost nothing.
+    pub fn most(&self, model: &str, most: Most) -> Result<Option<f64>, Unpriced> {
+        if !self.lists(model) {
+            return Err(Unpriced(model.to_owned()));
+        }
+        let Most { input, output } = most;
+        let usd = Tokens::counted(input, 0, 0, output)
+            .priced(self, model, 0)
+            .usd;
+        Ok(Some(round4(usd)).filter(|usd| *usd > 0.0))
     }
 
     /// A name of what tokens cost by it: that of two tables is the same while every model has the same cards.

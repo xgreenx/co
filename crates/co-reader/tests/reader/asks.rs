@@ -1,6 +1,7 @@
 //! What a message wants, against a `claude` that answers what a test wrote.
 
 use std::{
+    fs,
     io,
     path::PathBuf,
     sync::{
@@ -10,6 +11,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Command,
     CommandRunner,
     Done,
@@ -24,8 +26,15 @@ use co_reader::{
     AskError,
     NoApiKey,
 };
+use co_usage::{
+    Prices,
+    prices::FILE,
+};
 
 use crate::caught::Caught;
+
+/// The model of the sample company.
+const MODEL: &str = "claude-haiku-5-5";
 
 const KEY: &str = "made-up-key";
 
@@ -63,6 +72,15 @@ impl CommandRunner for Claude {
 
 /// What `message` wants once claude answered `answer`, and the sessions that were started.
 fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen>) {
+    sort_at(message, answer, Prices::default())
+}
+
+/// The same where tokens cost `prices`.
+fn sort_at(
+    message: &str,
+    answer: &'static str,
+    prices: Prices,
+) -> (Result<Ask, AskError>, Vec<Seen>) {
     let claude = Arc::new(Claude {
         answer,
         seen: Mutex::default(),
@@ -70,7 +88,8 @@ fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen
     let answerer = Answerer {
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
-        model: "a-model".to_owned(),
+        model: MODEL.to_owned(),
+        prices,
         key: KEY.parse().expect("a key"),
         home: PathBuf::from("/answers"),
         env: Env::default(),
@@ -148,6 +167,57 @@ fn the_session_has_no_tool_and_its_command_shows_no_key() {
     }
 }
 
+/// What `text` in a company's file of prices makes of them.
+fn prices(text: &str) -> Prices {
+    let build = tempfile::tempdir().expect("a folder");
+    fs::write(build.path().join(FILE), text).expect("the file");
+    Prices::of(&Build::at(build.path())).expect("prices")
+}
+
+/// Breaks: give a session the dollars of another model; end each session of a model that costs nothing; or start one of
+/// a model whose price nobody knows.
+#[test]
+fn the_sorting_costs_what_its_tokens_cost_on_its_model() {
+    let kind = r#"{"kind":"task"}"#;
+    let own = |input: f64| {
+        prices(&format!(
+            "[page.own]\nurl = \"https://example.com\"\nread = \"2026-01-31\"\n[model.\"{MODEL}\"]\npage = \"own\"\n\
+             card = {{ input = {input:?}, write_5m = 0.0, write_1h = 0.0, read = 0.0, output = 0.0 }}\n"
+        ))
+    };
+    for (prices, dollars) in [
+        (Prices::default(), Some("0.02")),
+        (own(3.0), Some("0.3")),
+        (own(0.0), None),
+    ] {
+        let (sorted, seen) = sort_at("The login fails", kind, prices);
+        assert_eq!(sorted.expect("a kind"), Ask::Task);
+        let argv = &seen[0].argv;
+        let given = argv
+            .iter()
+            .skip_while(|word| *word != "--max-budget-usd")
+            .nth(1);
+        assert_eq!(given.map(String::as_str), dollars);
+    }
+
+    let claude = Arc::new(Claude {
+        answer: kind,
+        seen: Mutex::default(),
+    });
+    let answerer = Answerer {
+        runner: Arc::<Claude>::clone(&claude),
+        program: PathBuf::from("claude"),
+        model: "a-model".to_owned(),
+        prices: Prices::default(),
+        key: KEY.parse().expect("a key"),
+        home: PathBuf::from("/answers"),
+        env: Env::default(),
+    };
+    let refused = answerer.sort("The login fails");
+    assert!(matches!(refused, Err(AskError::Unpriced(_))), "{refused:?}");
+    assert_eq!(claude.seen.lock().expect("an unpoisoned list").len(), 0);
+}
+
 /// Break: keep the caller's HOME, and the session finds the user's sign-in there.
 #[test]
 fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::Result<()>
@@ -163,7 +233,8 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
     let answerer = Answerer {
         runner: Arc::new(System::default()),
         program: claude.program(),
-        model: "a-model".to_owned(),
+        model: MODEL.to_owned(),
+        prices: Prices::default(),
         key: KEY.parse().expect("a key"),
         home: home.path().to_owned(),
         env,

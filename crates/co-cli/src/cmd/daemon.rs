@@ -1093,6 +1093,7 @@ impl Daemon {
             program: self.home.claude(),
             env: Env::current(),
             folder: PathBuf::from("/"),
+            prices: self.parts.prices.clone(),
         };
         Ok(Some(Reports {
             watched: self.parts.issues.clone(),

@@ -48,6 +48,7 @@ use co_slack::{
     SlackSettings,
 };
 use co_sys::OwnFolder as _;
+use co_usage::Prices;
 use jiff::Timestamp;
 
 use crate::Context;
@@ -77,6 +78,8 @@ pub struct Answers {
     pub git: PathBuf,
     /// This program, which serves them.
     pub co: PathBuf,
+    /// What a model's tokens cost.
+    pub prices: Prices,
     /// The key that pays.
     pub key: ApiKey,
     /// The sessions' home, which holds no sign-in.
@@ -94,6 +97,7 @@ impl Answers {
             runner: Arc::clone(&self.runner),
             program: self.claude.clone(),
             model: settings.answers.model.clone(),
+            prices: self.prices.clone(),
             key: self.key.clone(),
             home: self.home.clone(),
             env: self.env.clone(),
@@ -166,6 +170,7 @@ impl Application {
             claude: program(CLAUDE)?,
             git: program(GIT)?,
             co: env::current_exe().map_err(|error| refused(&error))?,
+            prices: Prices::of(ctx.company.build()).map_err(|error| refused(&error))?,
             key: ApiKey::read(&folder)
                 .map_err(|error| refused(&format_args!("the API key: {error}")))?,
             home: folder.join(SESSIONS),

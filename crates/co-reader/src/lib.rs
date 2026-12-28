@@ -41,6 +41,7 @@ pub use config::{
     ReaderToml,
 };
 pub use day::{
+    CharacterPrice,
     Day,
     DayReader,
     DayText,

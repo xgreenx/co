@@ -44,6 +44,7 @@ use co_slack::{
     Mind as _,
     SlackSettings,
 };
+use co_usage::Prices;
 
 use crate::shelf::LIMITS;
 
@@ -113,6 +114,7 @@ fn answers(
         key: "made-up-key".parse()?,
         home: home.to_owned(),
         env: Env::current(),
+        prices: Prices::default(),
         approvals: Config::load(&Build::compiled())?.approvals,
     })
 }

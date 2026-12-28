@@ -15,6 +15,7 @@ use co_core::{
 };
 use co_fixtures::settings::settings;
 use co_reader::{
+    CharacterPrice,
     Day,
     DayReader,
     DayText,
@@ -23,6 +24,7 @@ use co_reader::{
     Row,
     Voice,
 };
+use co_usage::Prices;
 use regex::Regex;
 
 use crate::caught::Caught;
@@ -32,6 +34,13 @@ const KEY: &str = "made-up-key-0123456789abcdefghijABCDEFGHIJ012345";
 const SHAPE: &str = "made-up-key-[A-Za-z0-9]{36,}";
 /// More than any text here costs.
 const DOLLARS: f64 = 1.0;
+/// A model with a price.
+const MODEL: &str = "claude-opus-5-6";
+
+/// What a character costs that [`MODEL`] reads.
+fn price() -> CharacterPrice {
+    CharacterPrice::by(&Prices::default(), MODEL).expect("a price")
+}
 
 fn row(at: &str, by: Voice, text: &str) -> Row {
     Row {
@@ -63,7 +72,7 @@ fn approvals() -> Approvals {
 }
 
 fn text(rows: Vec<Row>, left_out: &[&str]) -> String {
-    day(rows, left_out).text(DOLLARS).text
+    day(rows, left_out).text(price(), DOLLARS).text
 }
 
 #[test]
@@ -106,7 +115,7 @@ fn the_oldest_rows_go_where_the_text_costs_too_much() {
     // A row of 131 characters costs four hundredths of a cent.
     let DayText {
         text, since, rows, ..
-    } = day.text(0.0005);
+    } = day.text(price(), 0.0005);
     assert_eq!(
         text,
         format!("[2026-12-25T07:00:00Z] owner:\n{}\n\n", "b".repeat(100))
@@ -181,7 +190,7 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
             text,
             beside_secrets,
             ..
-        } = day(rows, left_out).text(DOLLARS);
+        } = day(rows, left_out).text(price(), DOLLARS);
         let told: Vec<&str> = text
             .split("\n\n")
             .filter_map(|block| block.split_once('\n'))
@@ -294,8 +303,9 @@ impl Caught {
             folder: PathBuf::from("/"),
             settings: settings(StaffLimits::default()),
         };
-        let text = day(vec![row("06:00", Voice::Owner, said)], &[]).text(DOLLARS);
-        reader.read(&text, "a-model", 2.0).expect("claude runs")
+        let text =
+            day(vec![row("06:00", Voice::Owner, said)], &[]).text(price(), DOLLARS);
+        reader.read(&text, MODEL, 2.0).expect("claude runs")
     }
 }
 

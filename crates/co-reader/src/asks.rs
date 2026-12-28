@@ -13,7 +13,14 @@ use co_core::{
     Env,
     RunError,
 };
-use co_usage::Headless;
+use co_usage::{
+    Headless,
+    prices::{
+        Most,
+        Prices,
+        Unpriced,
+    },
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -33,8 +40,11 @@ const PROMPT: &str = include_str!("asks.md");
 const SCHEMA: &str = include_str!("asks.json");
 /// How long the sorting may take: its writer waits for a first word.
 const DEADLINE: Duration = Duration::from_secs(60);
-/// The most the sorting may cost, in dollars at list price.
-const DOLLARS: &str = "0.02";
+/// The most tokens the sorting may use.
+const MOST: Most = Most {
+    input: 100_000,
+    output: 20_000,
+};
 /// What a message that is a task for certain begins with, in any case.
 const TASK: &str = "task:";
 
@@ -78,6 +88,9 @@ pub enum AskError {
     /// The question did not write.
     #[error("the message's question: {0}")]
     Json(#[from] serde_json::Error),
+    /// Its model has no price.
+    #[error("the message's reader: {0}")]
+    Unpriced(#[from] Unpriced),
     /// claude did not run to its end.
     #[error("the message's reader: {0}")]
     Run(#[from] RunError),
@@ -94,6 +107,8 @@ pub struct Answerer {
     pub program: PathBuf,
     /// The model, by its id in a model call.
     pub model: String,
+    /// What its tokens cost.
+    pub prices: Prices,
     /// The key that pays.
     pub key: ApiKey,
     /// The sessions' home and working folder, which holds no sign-in.
@@ -111,7 +126,7 @@ impl Answerer {
         let given = Given {
             message: cut(message.trim()),
         };
-        let command = Command::new(self.sorting(), DEADLINE)
+        let command = Command::new(self.sorting()?, DEADLINE)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&given)?);
@@ -122,13 +137,17 @@ impl Answerer {
 
     /// The sorting's command line, which every process of this user can read: it holds neither the message nor the
     /// key.
-    fn sorting(&self) -> Vec<String> {
+    fn sorting(&self) -> Result<Vec<String>, Unpriced> {
+        let dollars = self
+            .prices
+            .most(&self.model, MOST)?
+            .map(|usd| usd.to_string());
         let bounds = Bounds {
             schema: SCHEMA,
-            dollars: DOLLARS,
+            dollars: dollars.as_deref(),
             looks: None,
         };
-        self.paid(PROMPT, &bounds)
+        Ok(self.paid(PROMPT, &bounds))
     }
 
     /// The command line of a session that the key pays for: with `--bare` claude takes no sign-in but the key.

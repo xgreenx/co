@@ -38,6 +38,7 @@ use co_reader::{
     SlackSource,
     Stays,
 };
+use co_usage::Prices;
 use tempfile::TempDir;
 
 const KEY: &str = "made-up-key";
@@ -187,6 +188,7 @@ impl Desk {
             runner: Arc::<Claude>::clone(&claude),
             program: PathBuf::from("claude"),
             model: "a-model".to_owned(),
+            prices: Prices::default(),
             key: KEY.parse().expect("a key"),
             home: self.home.path().to_owned(),
             env: Env::default(),

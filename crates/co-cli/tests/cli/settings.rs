@@ -1064,6 +1064,28 @@ fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
+/// A session that the company's settings pay for ends at its price, so its model has one. Break: tell of it alone.
+#[test]
+fn a_model_that_reads_for_the_company_has_a_price() -> Outcome {
+    let named = "model = \"claude-opus-5-6\"";
+    let checkout = Checkout::open()?.turned(
+        "build/reader.toml",
+        named,
+        "model = \"acme-small-2\"",
+    )?;
+    assert_eq!(
+        checkout.faults()?,
+        [
+            "build/reader.toml: acme-small-2 has no price, so nothing would end a session that costs too much: write it \
+             into build/prices.toml"
+        ]
+    );
+    let checkout =
+        Checkout::open()?.turned("build/reader.toml", named, "model = \"acme-small\"")?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new(), "zero is a price");
+    Ok(())
+}
+
 /// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {

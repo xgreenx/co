@@ -27,6 +27,11 @@ use co_usage::{
     Headless,
     HeadlessEnd,
     SignedIn as _,
+    prices::{
+        Most,
+        Prices,
+        Unpriced,
+    },
 };
 use jiff::Timestamp;
 use regex::Regex;
@@ -44,8 +49,13 @@ const PROMPT: &str =
     "You read the text you are given and answer the task that stands after it.";
 /// How long the session may take.
 const DEADLINE: Duration = Duration::from_secs(30 * 60);
-/// What a character of the text costs with the answer to it, in dollars at list price.
-const DOLLARS_A_CHARACTER: f64 = 3.2 / 1_000_000.0;
+/// How many characters are counted for the tokens of [`TOKENS`].
+const CHARACTERS: f64 = 1_000_000.0;
+/// The tokens of so much text, and of the answer to it.
+const TOKENS: Most = Most {
+    input: 300_000,
+    output: 100_000,
+};
 /// How much more than the text's price a session may cost.
 const ABOVE: f64 = 1.5;
 /// How a text begins that the app writes for itself.
@@ -194,8 +204,8 @@ impl Day {
         beside
     }
 
-    /// Its text within `dollars`: the oldest rows go where all of it would cost more.
-    pub fn text(&self, dollars: f64) -> DayText {
+    /// Its text within `dollars` at `price`: the oldest rows go where all of it would cost more.
+    pub fn text(&self, price: CharacterPrice, dollars: f64) -> DayText {
         let beside = self.beside_secrets();
         let told: Vec<&Row> = self
             .0
@@ -208,10 +218,10 @@ impl Day {
             .iter()
             .map(|row| format!("[{:.0}] {}:\n{}\n\n", row.at, row.by, row.text))
             .collect();
-        let mut price: f64 = blocks.iter().map(|block| Day::price(block)).sum();
+        let mut costs: f64 = blocks.iter().map(|block| price.of(block)).sum();
         let mut first = 0;
-        while price > dollars && first < blocks.len() {
-            price -= Day::price(&blocks[first]);
+        while costs > dollars && first < blocks.len() {
+            costs -= price.of(&blocks[first]);
             first += 1;
         }
         DayText {
@@ -223,11 +233,22 @@ impl Day {
                 .flatten(),
         }
     }
+}
+
+/// What a character of a day's text costs with the answer to it, in dollars at list price.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CharacterPrice(f64);
+
+impl CharacterPrice {
+    /// That of a character that `model` reads.
+    pub fn by(prices: &Prices, model: &str) -> Result<CharacterPrice, Unpriced> {
+        let dollars = prices.most(model, TOKENS)?;
+        Ok(CharacterPrice(dollars.unwrap_or_default() / CHARACTERS))
+    }
 
     /// Whole characters, as a price for each is a guess anyway.
-    fn price(text: &str) -> f64 {
-        f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX))
-            * DOLLARS_A_CHARACTER
+    fn of(self, text: &str) -> f64 {
+        f64::from(u32::try_from(text.chars().count()).unwrap_or(u32::MAX)) * self.0
     }
 }
 
