@@ -41,6 +41,7 @@ use co_fixtures::{
     tasks::{
         HEAD,
         REPO,
+        TaskFolder,
         URL,
         linked,
         pull,
@@ -615,12 +616,24 @@ fn a_change_waits_in_line_only_with_a_reason() {
 /// Break: take a draft for finished that its author has not approved at its last commit.
 #[test]
 fn a_draft_waits_in_line_once_its_author_approved_it() {
+    waits_once_approved(|_| {});
+}
+
+/// Break: look for the author's approve under the link alone, which the record of a numbered change does not hold.
+#[test]
+fn a_draft_that_shows_a_change_waits_in_line_once_its_author_approved_it() {
+    waits_once_approved(|tasks| tasks.numbers(TASK, "local_developer"));
+}
+
+/// A draft, on whose task `begins` wrote first, waits in line from its author's approve on.
+fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
     let draft = OpenPull {
         draft: true,
         body: LAST.to_owned(),
         ..open(9, "c.rs")
     };
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs"), draft]);
+    begins(&crowding.desk.tasks);
     let at = Some(Tip {
         branch: "change-9".to_owned(),
         head: HEAD.parse().expect("a commit"),

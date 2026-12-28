@@ -10,7 +10,6 @@ use std::{
 use crate::settings::Settings;
 use co_core::{
     At,
-    Body,
     ChangeName,
     Group,
     Orbit,
@@ -26,7 +25,6 @@ use co_core::{
         Serves,
     },
 };
-use indexmap::IndexMap;
 use serde::{
     Deserialize,
     Serialize,
@@ -246,12 +244,6 @@ impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
     pub fn of(task: &Task, standing: &Seating) -> Listed {
         let place = task.place();
-        let mut linked: IndexMap<&ChangeName, At> = IndexMap::new();
-        for event in &task.events {
-            if let Body::PrLinked(link) = &event.body {
-                linked.insert(&link.url, event.at);
-            }
-        }
         let member = |(session, role): (&String, &String)| Member {
             session: session.clone(),
             role: role.clone(),
@@ -270,12 +262,12 @@ impl Listed {
             .prs
             .iter()
             .filter_map(|(name, author)| {
-                let url = name.pull_request()?;
+                let url = task.shown_by(name)?;
                 let (Ok(turn), Ok(seats)) = (turns.turn(url), turns.seats(url, standing));
                 Some(Pr {
                     url: url.clone(),
                     author: author.clone(),
-                    linked: *linked.get(name)?,
+                    linked: task.linked_at(name)?,
                     turn: turn?,
                     seats: seats.into_iter().map(ListedSeat::from).collect(),
                     rounds: task.rounds(url),
@@ -474,7 +466,7 @@ impl Table {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let line = |name: &ChangeName| {
-            let pr = name.pull_request()?;
+            let pr = task.shown_by(name)?;
             if let Some(settled) = task.settled.get(pr) {
                 return Some(format!("  {pr}  {}\n", settled.body.state));
             }

@@ -34,7 +34,6 @@ use co_core::{
     ChangeName,
     DEVELOPER,
     LookOpened,
-    NamesChange,
     PullRequestRef,
     RELEASE_OPERATOR,
     Refusal,
@@ -709,8 +708,9 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 }
             }
         }
-        let merged = rows.iter().flat_map(|(_, _, requests)| requests);
-        let merged = merged.filter_map(ChangeName::pull_request);
+        let merged = rows.iter().flat_map(|(task, _, requests)| {
+            requests.iter().filter_map(|name| task.shown_by(name))
+        });
         let waiting = self.waiting(&merged.collect())?;
         let days = if rows.is_empty() {
             BTreeSet::new()
@@ -753,9 +753,8 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                     }
                 }
             }
-            if waiting.iter().any(|pr| requests.contains(&pr.name()))
-                || days.contains(&subtask)
-            {
+            let mut merges = requests.iter().filter_map(|name| task.shown_by(name));
+            if merges.any(|pr| waiting.contains(pr)) || days.contains(&subtask) {
                 continue;
             }
             if row.builds() == Some(false) {

@@ -114,7 +114,7 @@ impl Missed for Task {
         let mut found = Vec::new();
         for (place, no) in given.iter().enumerate() {
             let at = Timestamp::from(no.at);
-            let Some(pr) = no.body.subject.pull_request() else {
+            let Some(pr) = self.request_of(&no.body.subject) else {
                 continue;
             };
             if at < since
@@ -126,7 +126,7 @@ impl Missed for Task {
             }
             let before = given[..place].iter().rev().find(|mine| {
                 self.member_id(mine.session) == own
-                    && mine.body.subject == no.body.subject
+                    && self.request_of(&mine.body.subject) == Some(pr)
                     && mine.body.role == no.body.role
             });
             if before.is_none_or(|mine| {

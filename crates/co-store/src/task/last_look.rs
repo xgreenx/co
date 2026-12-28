@@ -194,7 +194,7 @@ impl Task {
         match self.row_looks.get(row) {
             Some(RowLook::Failed(look) | RowLook::Over(look)) if look.found.fails() => {
                 let mut requests = requests.into_iter();
-                requests.all(|pr| look.requests.iter().any(|one| pr.is(one)))
+                requests.all(|pr| look.requests.iter().any(|one| self.is_one(pr, one)))
             }
             _ => false,
         }

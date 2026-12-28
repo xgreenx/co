@@ -18,6 +18,8 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    ChangeId,
+    ChangeName,
     Config,
     Created,
     Decision,
@@ -25,6 +27,7 @@ use co_core::{
     Fix,
     Moved,
     Orbit,
+    PrLinked,
     PrSettled,
     PrState,
     Refusal,
@@ -43,6 +46,7 @@ use co_core::{
 use co_fixtures::tasks::{
     assigned,
     linked,
+    numbered,
     pull,
     step,
     subject,
@@ -407,6 +411,56 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     let titles =
         ["T-0001", "T-0002"].map(|task| (task.parse().expect("a task"), line("Shop")));
     assert_eq!(day.titles, titles.into());
+}
+
+/// The day names a numbered change by the request that shows it, whichever name a record holds, and not one whose request
+/// the page never shows. Breaks: take the link from the record alone, and none of the three is told; or judge the words
+/// of a record by its number, and the second request shows.
+#[test]
+fn a_change_with_a_number_is_told_by_its_request() {
+    let page = Page::open();
+    let listed = "https://github.com/acme/shop/pull/70";
+    let writes = |task: &str, url: &str| {
+        for body in numbered(url) {
+            page.log(task, 1, "local_dev", body);
+        }
+        let name = || ChangeName::from(ChangeId::after(0));
+        let link = PrLinked {
+            url: name(),
+            author: String::new(),
+        };
+        let end = PrSettled {
+            url: name(),
+            state: PrState::Merged,
+        };
+        page.log(task, 2, "local_dev", link.into());
+        page.log(task, 3, "local_gone", verdict("C-0001").into());
+        page.log(task, 4, "local_dev", end.into());
+    };
+    writes("T-0001", OPEN);
+    page.log("T-0004", 0, "local_manager", created());
+    writes("T-0004", listed);
+
+    let day = page.ask(since(1));
+
+    let told: Vec<(&str, &Did)> = day
+        .events
+        .iter()
+        .map(|event| (event.task.as_str(), &event.did))
+        .collect();
+    let pr = || pull(OPEN);
+    let expected = [
+        Did::Linked { pr: pr() },
+        Did::Judged {
+            pr: Some(pr()),
+            decision: Decision::Changes,
+        },
+        Did::Settled {
+            pr: pr(),
+            state: PrState::Merged,
+        },
+    ];
+    assert_eq!(told, expected.each_ref().map(|did| ("T-0001", did)));
 }
 
 /// The answer crosses the socket and comes back the same, each event's fields on one level. Break: two fields of one

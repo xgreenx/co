@@ -210,7 +210,7 @@ impl<'r> Past<'r> {
             given.session == row.session
                 && given.body.role == *self.role
                 && given.body.sha.as_ref() == Some(&row.sha)
-                && given.body.subject.pull_request() == Some(&row.url)
+                && self.task.request_of(&given.body.subject) == Some(&row.url)
         })?;
         Some((self.task.reviewer(given.session, given.body), given.body))
     }

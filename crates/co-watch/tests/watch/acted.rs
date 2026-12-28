@@ -296,7 +296,22 @@ fn an_ask_that_names_two_things_waits_for_both_and_says_which_is_left() {
     );
 }
 
-/// Breaks: drop `wants_words` from what waits for words; drop the watcher, whose duties take their own asks back.
+/// Breaks: keep the name alone that the store wrote; or take the ask of one change by a write on another.
+#[test]
+fn a_verdict_on_a_change_takes_an_ask_by_each_of_its_names() {
+    let mut asks = Asks::new();
+    asks.desk.tasks.numbers(TASK, OTHER);
+    let linked = asks.asked(&format!("Look at {URL}."));
+    let numbered = asks.asked("Look at C-0001.");
+    let second = asks.asked("Look at C-0002.");
+    asks.at(LATER);
+    assert_eq!(asks.open(), [linked, numbered, second]);
+    asks.judges(READER, URL);
+    assert_eq!(asks.open(), [second]);
+}
+
+/// Breaks, each in turn: drop `wants_words`, the owner's word or a chat's ask from what waits for words; or drop the
+/// watcher, whose duties take their own asks back.
 #[test]
 fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
     let mut asks = Asks::new();
@@ -309,11 +324,14 @@ fn an_ask_for_words_and_the_watcher_s_stay_open_after_a_verdict() {
         asks_back: true,
         ..sent
     });
-    asks.reads(words);
-    asks.reads(watcher);
+    let owner = asks.ask("W-0001", &text, |sent| sent);
+    let chat = asks.ask("S-0001", &text, |sent| sent);
+    for ask in [words, watcher, owner, chat] {
+        asks.reads(ask);
+    }
     asks.at(LATER);
     asks.judges(READER, URL);
-    assert_eq!(asks.open(), [words, watcher]);
+    assert_eq!(asks.open(), [words, watcher, owner, chat]);
 }
 
 /// `co verdict` ends such an ask and gives the author its decision. Break: drop the author from the comparison, and a
@@ -357,4 +375,8 @@ fn a_file_of_a_task_is_no_row() {
         [""; 0]
     );
     assert_eq!(named(&format!("{URL}, {URL}#issuecomment-1")), [URL]);
+    assert_eq!(
+        named("C-0001, **C-0002.** and threads/C-0003.md, C-0004.md, C-0005-notes"),
+        ["C-0001", "C-0002"]
+    );
 }

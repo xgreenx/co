@@ -386,8 +386,8 @@ impl<'t> Requests<'t> {
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
             let pr = match &event.body {
-                Body::PrLinked(linked) => linked.url.pull_request(),
-                Body::PrJoined(joined) => joined.url.pull_request(),
+                Body::PrLinked(linked) => self.task.shown_by(&linked.url),
+                Body::PrJoined(joined) => self.task.shown_by(&joined.url),
                 _ => None,
             };
             let Some(pr) = pr else {
@@ -436,10 +436,10 @@ impl States {
         Ok(States { settled })
     }
 
-    fn of(&self, pr: &impl NamesChange) -> Option<PrState> {
+    fn of(&self, pr: &PullRequestRef) -> Option<PrState> {
         self.settled
             .iter()
-            .find(|(one, _)| pr.is(&one.name()))
+            .find(|(one, _)| one == pr)
             .map(|(_, state)| *state)
     }
 
@@ -540,8 +540,9 @@ impl Ending<'_> {
         };
         let mut shared: BTreeSet<&str> = BTreeSet::new();
         for (pr, rows) in &self.task.pr_rows {
+            let state = self.task.shown_by(pr).and_then(|pr| self.states.of(pr));
             if rows.iter().any(|row| row == self.row.id())
-                && self.states.of(pr) == Some(PrState::Merged)
+                && state == Some(PrState::Merged)
             {
                 shared.extend(rows.iter().map(String::as_str));
             }

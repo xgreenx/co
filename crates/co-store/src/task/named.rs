@@ -14,7 +14,8 @@ pub trait Named<'t>: IntoIterator<Item = &'t Task> + Sized {
         self.into_iter()
             .filter(|task| task.open())
             .filter(move |task| {
-                task.prs.contains_key(pr) || task.joined().any(|joined| pr.is(joined))
+                task.prs.contains_key(pr)
+                    || task.joined().any(|joined| task.is_one(pr, joined))
             })
             .map(move |task| (task, task.rows_of(pr)))
     }

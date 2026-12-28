@@ -6,7 +6,6 @@ use std::{
 };
 
 use co_core::{
-    ChangeName,
     Finished,
     MANAGER,
     PrState,
@@ -259,7 +258,7 @@ impl Company<'_> {
             Some(pr) => task.linked_prs().filter(merged).find(|one| *one == pr),
             None => {
                 let last = task.merged_design(&of.row);
-                last.and_then(ChangeName::pull_request).filter(merged)
+                last.and_then(|name| task.shown_by(name)).filter(merged)
             }
         };
         let pr = pr.ok_or_else(|| {
