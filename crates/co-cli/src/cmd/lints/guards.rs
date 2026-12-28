@@ -89,8 +89,8 @@ impl TriesGuards for Switched {
         let (head, tree) = InTurn::trees(runner, clone, head, &self.files)?;
         let turn = InTurn {
             tree,
-            option: Switched::OPTION.to_owned(),
-            first: Switched::first(),
+            option: self.option().to_owned(),
+            first: self.first(),
             words,
             names: names.collect(),
             sets: self.sets_block.clone(),
@@ -257,7 +257,7 @@ impl Guards<'_, '_> {
         for project in switched {
             if !project.reads_word.is_empty() {
                 told.linted.by_hand.push(format!(
-                    "each new guard below ./{}: the switches read `block.prevrandao`, and so do {}",
+                    "each new guard below ./{}: the switches read the word of the block, and so do {}",
                     project.folder,
                     project.reads_word.join(", ")
                 ));

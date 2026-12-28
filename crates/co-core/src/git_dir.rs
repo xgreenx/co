@@ -2,6 +2,7 @@
 //! no git process.
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{
         Path,
@@ -41,6 +42,47 @@ pub struct GitDir {
     top: PathBuf,
     own: PathBuf,
     pub(crate) common: PathBuf,
+}
+
+/// Where git fetches a repository from. It may hold a password, so nothing prints it.
+struct Address(String);
+
+impl Address {
+    fn github(&self) -> Option<Repo> {
+        Repo::of_remote(&self.0)
+    }
+
+    /// The checkout in the folder that it names; `clone` has it as its origin, and git reads a relative one from there.
+    fn checkout(&self, clone: &GitDir) -> Option<GitDir> {
+        let folder = self.0.strip_prefix("file://").unwrap_or(&self.0);
+        GitDir::of(&clone.top.join(folder))
+    }
+
+    /// The host and the path there, which are the same over https and ssh; none for a folder.
+    fn place(&self) -> Option<(String, &str)> {
+        let (host, path) = match self.0.split_once("://") {
+            Some(("file", _)) => return None,
+            Some((_, rest)) => rest.split_once('/')?,
+            // git's short form for ssh: `git@host:path`.
+            None => self
+                .0
+                .split_once(':')
+                .filter(|(host, _)| !host.contains('/'))?,
+        };
+        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+        let path = path.trim_matches('/');
+        let path = path.strip_suffix(".git").unwrap_or(path);
+        Some((host.to_lowercase(), path))
+    }
+}
+
+/// Where the remote `origin` of a checkout is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// This repository on GitHub.
+    GitHub(Repo),
+    /// Another host, a folder, or an address that does not read as one of GitHub.
+    Elsewhere,
 }
 
 /// The refs of a git folder that work trees share, or that has none, by its files: nothing above the folder is looked at.
@@ -119,16 +161,50 @@ impl GitDir {
         &self.own
     }
 
-    /// Whether both are checkouts of one repository: work trees of one git folder, or clones of one `origin`.
+    /// Whether both are checkouts of one repository, by [`GitDir::is_from`] or [`GitDir::shares_origin`].
     pub fn same_repository(&self, other: &GitDir) -> bool {
-        self.common == other.common
-            || self
-                .origin()
-                .is_some_and(|origin| other.origin() == Some(origin))
+        self.is_from(other) || other.is_from(self) || self.shares_origin(other)
+    }
+
+    /// Whether it is a work tree of `other`, or a clone of its folder, or a clone of such a clone.
+    pub fn is_from(&self, other: &GitDir) -> bool {
+        let mut passed = BTreeSet::from([self.common.clone()]);
+        let mut next = self.source();
+        while let Some(source) =
+            next.take_if(|source| passed.insert(source.common.clone()))
+        {
+            next = source.source();
+        }
+        passed.contains(&other.common)
+    }
+
+    /// Whether the `origin` of both is one repository of one host, however each reaches it.
+    pub fn shares_origin(&self, other: &GitDir) -> bool {
+        let (own, its) = (self.origin_address(), other.origin_address());
+        own.zip(its).is_some_and(|(own, its)| {
+            let same = own.place().is_some_and(|place| its.place() == Some(place));
+            same || own.github().is_some_and(|repo| its.github() == Some(repo))
+        })
+    }
+
+    /// The checkout whose folder its `origin` is.
+    fn source(&self) -> Option<GitDir> {
+        self.origin_address()?.checkout(self)
     }
 
     /// The GitHub repository the remote `origin` names in the shared `config`; none without one, or of another host.
-    pub fn origin(&self) -> Option<Repo> {
+    pub fn github_origin(&self) -> Option<Repo> {
+        self.origin_address()?.github()
+    }
+
+    /// Where the remote `origin` is; none without one.
+    pub fn origin_at(&self) -> Option<Origin> {
+        let address = self.origin_address()?;
+        Some(address.github().map_or(Origin::Elsewhere, Origin::GitHub))
+    }
+
+    /// Where the shared `config` says that the remote `origin` is; none without one.
+    fn origin_address(&self) -> Option<Address> {
         let config = fs::read_to_string(self.common.join("config")).ok()?;
         let mut lines = config
             .lines()
@@ -139,7 +215,7 @@ impl GitDir {
             .by_ref()
             .take_while(|line| !line.starts_with('['))
             .find_map(|line| line.strip_prefix("url")?.trim_start().strip_prefix('='))?;
-        Repo::of_remote(url)
+        Some(Address(url.trim().to_owned()))
     }
 
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else

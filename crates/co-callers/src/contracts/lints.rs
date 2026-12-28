@@ -31,6 +31,7 @@ use crate::{
     contracts::{
         Laid,
         code::Declared,
+        solc::Version,
         tree::{
             Id,
             Node,
@@ -63,6 +64,8 @@ pub(crate) struct Said {
     /// What the others find, in the files of both kinds.
     pub(crate) plain: Vec<Place>,
     pub(crate) guards: Vec<Guard>,
+    /// The files of `read` that read the word of their block.
+    pub(crate) read_word: BTreeSet<String>,
 }
 
 impl Said {
@@ -74,6 +77,7 @@ impl Said {
             parsed,
             mut plain,
             mut guards,
+            read_word,
         } = more;
         if !self.read.is_disjoint(&read) {
             let of = |one: &Place| (one.file.clone(), one.line, one.lint.clone());
@@ -82,13 +86,20 @@ impl Said {
             for places in [&mut places, &mut plain] {
                 places.retain(|one| !told.contains(&of(one)));
             }
-            guards.retain(|one| !self.guards.contains(one));
+            guards.retain(|one| {
+                let mut known = self.guards.iter_mut();
+                let same = known.find(|known| known.is_of(one));
+                // What the older compiler knows both read.
+                same.map(|known| known.word = known.word.max(one.word))
+                    .is_none()
+            });
         }
         self.read.extend(read);
         self.places.extend(places);
         self.parsed.extend(parsed);
         self.plain.extend(plain);
         self.guards.extend(guards);
+        self.read_word.extend(read_word);
     }
 
     /// Takes in what they find in the same files, each of them `parsed` alone.
@@ -104,7 +115,12 @@ impl Said {
 impl From<Said> for Lints {
     fn from(said: Said) -> Lints {
         let places = said.places.into_iter().chain(said.plain).collect();
-        Lints::of_contracts(Places::of(places, said.read), said.parsed, said.guards)
+        Lints::of_contracts(
+            Places::of(places, said.read),
+            said.parsed,
+            said.guards,
+            said.read_word,
+        )
     }
 }
 
@@ -160,18 +176,26 @@ impl<'l, 't> Look<'l, 't> {
         }
     }
 
-    /// What the lints find; the calls are followed through `units`.
-    pub(crate) fn tell(&self, units: &BTreeMap<String, Unit>) -> Result<Said, NoPart> {
+    /// What the lints find; the calls are followed through `units`, which the compiler of `version` made.
+    pub(crate) fn tell(
+        &self,
+        units: &BTreeMap<String, Unit>,
+        version: Version,
+    ) -> Result<Said, NoPart> {
         let places = [self.followed(units)?, self.unused()?, self.flags()?];
         let project = self.laid.project;
+        let read_word = self.own().filter(|(_, node)| node.reads_word());
         Ok(Said {
+            read_word: read_word
+                .map(|(path, _)| format!("{}{path}", project.folder))
+                .collect(),
             read: self.files_read(),
             places: places.into_iter().flatten().collect(),
             parsed: BTreeSet::new(),
             plain: self.plain()?,
             // Forge tries them by the project's tests.
             guards: match project.has_settings {
-                true => Guard::all(project, units, &self.laid.code.limits)?,
+                true => Guard::all(project, units, version, &self.laid.code.limits)?,
                 false => Vec::new(),
             },
         })

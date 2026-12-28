@@ -48,7 +48,8 @@ const TOLD: &str = r#"{
     "scip-typescript npm . . page/`page.js`/top()."],
   "files": [{"file": "page/page.js", "names": [[1, 0, 0, 1, 8], [1, 16, 1, 1, 3], [5, 16, 2, 5, 7], [6, 9, 1]]}],
   "finds": [],
-  "unread": []
+  "unread": [],
+  "broken": []
 }"#;
 
 /// This machine without cargo.

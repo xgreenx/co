@@ -15,7 +15,7 @@ mod helped;
 mod hold;
 mod join;
 mod judged_by;
-mod land;
+pub(crate) mod land;
 mod leave;
 mod link;
 mod look;

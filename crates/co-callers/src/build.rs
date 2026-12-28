@@ -115,7 +115,7 @@ pub enum BuildError {
     #[error(transparent)]
     Git(#[from] RunError),
     /// The entry points do not read.
-    #[error("`{RULES}` does not read: {0}")]
+    #[error("`{RULES}` does not read: {}: {}", .0.to_string().lines().next().unwrap_or_default(), .0.message())]
     Rules(#[from] TomlError),
     /// They are not held at once.
     #[error("its code, its pages and their settings take more than {} MB", MOST_TEXT >> 20)]
@@ -245,13 +245,7 @@ impl Index {
                 callers: Vec::new(),
             }));
         let named = Elsewhere::of(compiled, &files)?;
-        let lints = Lints::of(
-            compiled,
-            &crates,
-            (&index.items, &served),
-            &named,
-            &rules.package,
-        );
+        let lints = Lints::of(compiled, &crates, (&index.items, &served), &named, &rules);
         index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());

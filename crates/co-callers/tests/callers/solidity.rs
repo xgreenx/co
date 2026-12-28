@@ -389,7 +389,8 @@ fn the_first_contracts_beside_scripts_are_judged() -> Outcome {
     let clone = Clone::printing(TREES);
     let kept = tempfile::tempdir()?;
     let shelf = Shelf::of(kept.path(), &"acme/vaults".parse()?);
-    let facts = r#"{"symbols": [], "files": [], "finds": [], "unread": []}"#;
+    let facts =
+        r#"{"symbols": [], "files": [], "finds": [], "unread": [], "broken": []}"#;
     let place = Place::that_writes(facts)?;
     let scripts = [("package.json", "{}"), ("page.js", "export {}\n")];
     let read = |files: &[(&str, &str)]| -> Outcome<Index> {

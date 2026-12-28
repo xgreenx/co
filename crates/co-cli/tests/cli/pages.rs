@@ -14,17 +14,24 @@ use std::{
     },
 };
 
-use co_cli::cmd::pages::{
-    KeptPages,
-    TellsOrders,
-    TellsPages,
-    Which,
+use co_cli::cmd::{
+    daemon::{
+        moving::Moving,
+        own_runs::OwnRuns,
+    },
+    pages::{
+        KeptPages,
+        TellsOrders,
+        TellsPages,
+        Which,
+    },
 };
 use co_core::{
     Body,
     Build,
     DecisionId,
     Found,
+    Home,
     LookEnded,
     LookOpened,
     PullRequestRef,
@@ -135,8 +142,11 @@ impl KeptAnswers for TaskFolder {
             settings: settings(StaffLimits::default()),
             build,
             store,
-            room,
             stages: Arc::new(stages),
+            moving: Moving {
+                room,
+                runs: Arc::new(OwnRuns::of(Home::at(mail))),
+            },
         })
     }
 }

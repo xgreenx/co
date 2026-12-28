@@ -5,6 +5,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    Wording,
 };
 use jiff::Timestamp;
 use serde::{
@@ -19,6 +20,12 @@ use std::{
 use thiserror::Error;
 
 use crate::github::connection::ConnectionError;
+
+/// What GitHub says where a rate limit is used up.
+pub(crate) const RATE_LIMIT: Wording = Wording::new(
+    "rate limit",
+    "`gh` ends with 1 whatever GitHub refused, and a 403 is no limit alone",
+);
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
 /// never judges on.
@@ -290,7 +297,7 @@ impl GitHubError {
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
     pub fn limited(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => stderr.contains("rate limit"),
+            Self::Failed { stderr, .. } => RATE_LIMIT.is_in(stderr),
             Self::Limited { .. } | Self::Paused { .. } => true,
             Self::Kept(error) => error.limited(),
             Self::Told(cause) => cause.limited,

@@ -251,6 +251,15 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "words-decide",
+            question: "Is there a code, a typed field or a parser that says this? If none, put the words with the reason into one \
+                       `Wording`.",
+            starts: LintMode::Told,
+            reads: &[],
+            compiled: RUST,
+            finds: Finds::InChange,
+        },
+        Lint {
             name: "program-start",
             question: "Two programs that start at once on macOS can hold each other's pipes. Does this one wait its turn?",
             starts: LintMode::Off,

@@ -23,6 +23,7 @@ mod opens;
 mod parses;
 mod says;
 mod shapes;
+mod words;
 mod written;
 
 use std::{

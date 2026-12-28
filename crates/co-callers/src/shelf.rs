@@ -976,7 +976,7 @@ impl Shelf {
             return Ok(None);
         };
         let guards = |index: &Index| Some(index.lints.as_ref()?.guards()?.to_vec());
-        let Some(now) = guards(&head) else {
+        let (Some(lints), Some(now)) = (head.lints.as_ref(), guards(&head)) else {
             return Ok(None);
         };
         let added = Guard::since(&now, &guards(&base).unwrap_or_default());
@@ -992,7 +992,7 @@ impl Shelf {
         {
             return Ok(None);
         }
-        Ok(Some(Switched::all(added, &of(&asked.head))?))
+        Ok(Some(Switched::all(added, lints, &of(&asked.head))?))
     }
 
     /// The nearest commit that has an index: `commit` of the repository at `clone`, or one before it.

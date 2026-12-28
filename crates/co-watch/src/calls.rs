@@ -1118,7 +1118,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .iter()
             .filter(|group| !vacant.iter().any(|seat| seat.group == **group));
         let given = filled.filter_map(|group| {
-            let counts = cast.0.iter().filter(|verdict| verdict.role.is_in(group));
+            let counts = cast.0.iter().filter(|verdict| verdict.role.meets(group));
             // One that asks for changes stands before an approve of another role of the group.
             let verdict = counts.max_by_key(|one| one.decision == Decision::Changes)?;
             let mut given = thread.iter().rev().filter(|entry| {

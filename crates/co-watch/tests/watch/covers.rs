@@ -39,6 +39,7 @@ use co_github::{
     Commit,
     FileDiff,
     GitHubError,
+    Proof,
 };
 use co_store::task::{
     Pin,
@@ -117,6 +118,7 @@ impl KnowsYes for Asks {
                     repo: repo.clone(),
                     rev: commit_id(NEXT),
                 },
+                proof: Proof::Main,
                 groups: vec![vec!["developer".to_owned()]],
             }),
             false => Pin::Not,

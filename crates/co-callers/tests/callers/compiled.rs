@@ -600,7 +600,7 @@ impl Program {
     }
 
     /// `co-callers compile` of the commit `commit`.
-    fn compile(&self, commit: &str) -> Outcome<Output> {
+    pub(crate) fn compile(&self, commit: &str) -> Outcome<Output> {
         Ok(self.compiling(commit).output()?)
     }
 
@@ -1079,7 +1079,7 @@ fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: pass what clippy warns of or a free function that belongs on a type; name no line of it; refuse one in a build
+/// Breaks: pass what clippy warns of or a free function that belongs on a type, one that compares too; name no line of it; refuse one in a build
 /// whose word is not asked; or take the answer of such a build for this one's.
 #[test]
 fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
@@ -1104,7 +1104,7 @@ fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
         Ok((done.status.success(), String::from_utf8(done.stderr)?))
     };
     let good = "struct Cup;\nimpl Cup {\n    fn fill(&self) {}\n}\nfn main() {\n    Cup.fill();\n}\n";
-    let free = "struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
+    let free = "#[derive(PartialEq)] struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
     let warned =
         "fn main() {\n    let cups = 1;\n    println!(\"{}\", cups);\n    return;\n}\n";
     for (code, refuses, wants) in [

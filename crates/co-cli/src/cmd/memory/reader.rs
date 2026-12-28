@@ -98,6 +98,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             places: places(),
             runner: &self.runner,
             co: home.co(),
+            programs: self.config.programs(),
             env: self.company.env().clone(),
         })
     }

@@ -20,6 +20,7 @@ use co_core::{
     ChangeName,
     Config,
     Decision,
+    Home,
     Left,
     LookOpened,
     PrRow,
@@ -736,6 +737,7 @@ impl Company {
             gives: KeepsRows,
             runs: self.runs(),
             work: self.desk.tasks.root().with_file_name("work"),
+            home: Home::at("/nowhere"),
             runner: Arc::new(AnySystem),
             co: "bin/co".into(),
         }

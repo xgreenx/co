@@ -71,7 +71,8 @@ const WRITTEN: &str = r#"
                 "within":"Lamp.on",
                 "words":"require(paid)",
                 "decides":"if(lit)",
-                "off":{"Statement":90}
+                "off":{"Statement":90},
+                "word":"OldName"
             },
             {
                 "folder":"contracts/",
@@ -86,9 +87,11 @@ const WRITTEN: &str = r#"
                         "twin":{"name":"onlyOwner","takes":"()","checks":"require(mine);"},
                         "into":["Lamp.sol",90]
                     }
-                }
+                },
+                "word":"Random"
             }
-        ]
+        ],
+        "read_word":["Lamp.sol"]
     },
     "shapes":[
         {

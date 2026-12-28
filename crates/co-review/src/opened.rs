@@ -122,7 +122,7 @@ impl Opener<'_> {
                 }
                 if let Some(author) = self.another(&name) {
                     return Err(Refusal::new(format!(
-                        "branch {branch} is {name}, which {author} opened: its author alone opens it again."
+                        "branch {branch} is {name}, which {author} opened: its author alone opens it again. Your own branch needs another name: `git branch -m <name>`."
                     )));
                 }
                 standing.change

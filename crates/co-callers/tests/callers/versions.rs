@@ -76,7 +76,7 @@ pub(crate) fn fault(file: Option<&str>, message: &str) -> String {
 
 impl Clone {
     /// A commit of `files` alone.
-    fn alone(&self, files: &[(&str, &str)]) -> Sha {
+    pub(crate) fn alone(&self, files: &[(&str, &str)]) -> Sha {
         let folder = self.folder.path();
         for entry in fs::read_dir(folder).expect("a folder") {
             let entry = entry.expect("an entry");

@@ -41,6 +41,7 @@ use co_core::{
     Trigger,
     Unassigned,
     Verdict,
+    company::OWNER_WORD,
 };
 use co_fixtures::{
     Suite,
@@ -70,6 +71,7 @@ use co_store::{
     task::{
         Carries,
         NoCarry,
+        Seated,
         SinceSize,
         Task,
         Turn,
@@ -584,6 +586,35 @@ fn a_manager_alone_merges_its_pr_once_it_reviewed_it() {
     assert_eq!(case.who(), (Who::Author, ids(&["manager"])));
     case.verdict("manager", Decision::Approve, On::pr(HEAD, &[]));
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
+}
+
+/// The owner's approve stands for each review that a PR needs, and not for its author's own look. Breaks: hand it to the merge
+/// before the author reviewed it; wait for a review group after both; or leave the seat of one open.
+#[test]
+fn the_owners_approve_waits_for_the_self_review() {
+    let alone = [("developer", "developer", "")];
+    let mut case = Case::direct("A company of one", &alone);
+    case.link("developer", URL);
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    case.events.push(Event {
+        at: case.at,
+        session: OWNER_WORD.to_owned(),
+        body: Verdict {
+            unled: true,
+            ..on.ballot(OWNER_WORD, Decision::Approve)
+        }
+        .into(),
+    });
+    assert_eq!(case.who(), (Who::Author, ids(&["developer"])));
+    case.unled = true;
+    case.verdict("developer", Decision::Approve, on);
+    assert_eq!(case.who().0, Who::Merge);
+    let Ok(seats) = case
+        .task()
+        .turns(&mut NoCarry)
+        .seats(&pull(URL), &Seating::default());
+    let states: Vec<Seated> = seats.iter().map(|seat| seat.state).collect();
+    assert_eq!(states, [Seated::Approved, Seated::Approved]);
 }
 
 /// The manager's verdict on a member's PR decides a round there as a team lead's does. Break: read the team lead's in

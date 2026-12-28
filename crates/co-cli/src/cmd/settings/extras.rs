@@ -20,7 +20,10 @@ use co_core::{
     },
 };
 use co_docker::DockerRules;
-use co_memory::search::SearchFiles;
+use co_memory::{
+    Model,
+    SearchFiles,
+};
 use co_run::Lanes;
 use co_shown::Site;
 
@@ -104,8 +107,8 @@ impl Part {
         }
     }
 
-    /// The command that adds it, and the setting that names it where there is one.
-    fn added_by(self) -> String {
+    /// The command that adds it, and the setting that names it where there is one. `model` is that of the search.
+    fn added_by(self, model: &Model) -> String {
         match self {
             Part::GitHub => "`gh repo create --private --source . --push`, then its name as `repository` in \
                              build/company.toml"
@@ -121,7 +124,7 @@ impl Part {
             Part::Server => "its folder as `machine` under `[leaves]` in build/lanes.toml".to_owned(),
             Part::Page => "`git clone https://github.com/xgreenx/co-ui ../co-ui`, then `[site]` in build/page.toml"
                 .to_owned(),
-            Part::Model => format!("`{}`", SearchFiles::FETCH),
+            Part::Model => format!("`{}`", model.fetch()),
         }
     }
 
@@ -148,7 +151,7 @@ impl Part {
             }
             Part::Model => {
                 let home: &Home = ctx.company.home()?;
-                SearchFiles::of(home, main).stands()
+                SearchFiles::of(Model::of(build)?, home, main).stands()
             }
         })
     }
@@ -170,30 +173,44 @@ impl Part {
 }
 
 /// Each part, and whether the company has it, or why nobody can tell.
-pub(crate) struct Extras(Vec<(Part, Result<bool, Refusal>)>);
+pub(crate) struct Extras {
+    parts: Vec<(Part, Result<bool, Refusal>)>,
+    /// The model of the search by meaning.
+    model: Model,
+}
 
 impl Extras {
     /// The parts of the company of `ctx`, whose checkout `main` holds the settings `build`.
     pub(crate) fn of(ctx: &Context<'_>, build: &Build, main: &Path) -> Extras {
         let parts = Part::ALL.map(|part| (part, part.found(ctx, build, main)));
-        Extras(parts.into())
+        Extras {
+            parts: parts.into(),
+            // Settings that do not read are told at their part.
+            model: Model::of(build).unwrap_or_default(),
+        }
     }
 }
 
 impl fmt::Display for Extras {
     /// A line for each part.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (part, found) in &self.0 {
+        for (part, found) in &self.parts {
             let (name, brings) = (part.name(), part.brings());
             match found {
                 Ok(true) => writeln!(f, "{name}: found: {brings}")?,
-                Ok(false) => {
-                    writeln!(f, "{name}: off. It brings {brings}: {}", part.added_by())?
-                }
+                Ok(false) => writeln!(
+                    f,
+                    "{name}: off. It brings {brings}: {}",
+                    part.added_by(&self.model)
+                )?,
                 Err(why) => writeln!(f, "{name}: unknown: {why}")?,
             }
         }
-        match self.0.iter().all(|(_, found)| matches!(found, Ok(true))) {
+        match self
+            .parts
+            .iter()
+            .all(|(_, found)| matches!(found, Ok(true)))
+        {
             true => Ok(()),
             false => writeln!(f, "How to add a part: {SECTION}"),
         }

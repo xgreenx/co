@@ -118,6 +118,28 @@ fn a_change_of_the_company_s_own_checkout_is_known_whatever_home_is_set()
         (branch.repo, branch.name.as_str()),
         (own.repo.clone(), "work")
     );
+
+    let folder = TempDir::new()?;
+    let clone = folder.path().join("clone");
+    checkout.run(&["clone", "-q", ".", &clone.to_string_lossy()]);
+    let main = places()
+        .first()
+        .ok_or("the company's own repository")?
+        .main
+        .as_str();
+    checkout.run(&["switch", "-q", main]);
+    checkout.run(&["commit", "-q", "--allow-empty", "-m", "main goes on"]);
+    let moved = checkout.head();
+    clone.run(&["fetch", "-q", "origin", main]);
+    clone.run(&["switch", "-q", "-c", "shade", "FETCH_HEAD"]);
+    clone.run(&["commit", "-q", "--allow-empty", "-m", "a shade"]);
+    let branch = company.branch_in(&clone)?;
+    assert_eq!(branch.repo, own.repo);
+    assert_eq!(branch.base.as_str(), moved, "the clone's own main is older");
+    assert_eq!(
+        checkout.run(&["cat-file", "-t", branch.head.as_str()]),
+        "commit"
+    );
     Ok(())
 }
 

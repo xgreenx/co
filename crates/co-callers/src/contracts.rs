@@ -576,7 +576,7 @@ impl Commit<'_> {
         // Who calls whom is known without them.
         let told = match trees.units {
             Ok(units) => Look::at(&laid, &trees.nodes)
-                .tell(&units)
+                .tell(&units, solc.version)
                 .map_err(|why| why.to_string()),
             // What it says may hold the words of others.
             Err(_) if self.fence.is_some() => {

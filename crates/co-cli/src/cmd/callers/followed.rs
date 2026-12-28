@@ -79,7 +79,7 @@ impl Change {
     ) -> Result<Followed, Refusal> {
         match self {
             Change::Commit(head) => {
-                let here = Here::now()?;
+                let here = Here::now(&ctx.company)?;
                 let head = here.named(head)?;
                 let base = match since {
                     Some(since) => here.named(since)?,
