@@ -1,0 +1,211 @@
+//! What makes the index of a commit, one for each language.
+
+use crate::{
+    Build,
+    BuildError,
+    CompileError,
+    Files,
+    Index,
+    Why,
+    contracts::Contracts,
+    typescript::TypeScript,
+    workspaces::{
+        NoWorkspace,
+        Workspaces,
+    },
+};
+use co_core::{
+    CommandRunner,
+    Refuses,
+    RunError,
+    Sha,
+};
+use std::path::Path;
+
+/// Why a commit gives no index, or none of one language. Each holds a sentence without its full stop.
+#[derive(Debug, thiserror::Error)]
+pub enum NoPart {
+    /// The commit itself gives none, whenever it is tried.
+    #[error("{0}")]
+    InCommit(String),
+    /// A program that this machine has not would read it.
+    #[error("{0}")]
+    NotInstalled(String),
+    /// This machine reaches no other one now.
+    #[error("{0}")]
+    NoNetwork(String),
+    /// Something else stood in the way, and another try may give it.
+    #[error("{0}")]
+    ForNow(String),
+}
+
+impl Refuses for NoPart {}
+
+impl From<RunError> for NoPart {
+    fn from(error: RunError) -> NoPart {
+        NoPart::ForNow(error.to_string())
+    }
+}
+
+impl From<BuildError> for NoPart {
+    fn from(error: BuildError) -> NoPart {
+        match error {
+            BuildError::Git(refused) => refused.into(),
+            error => NoPart::InCommit(error.to_string()),
+        }
+    }
+}
+
+/// Reads the code of one language.
+pub trait Reader {
+    /// Whether `paths`, those of a commit, hold code that it reads.
+    fn reads(&self, paths: &[String]) -> bool;
+
+    /// The index of `at`, or why there is none.
+    fn index(&self, at: &Files<'_>) -> Result<Index, NoPart>;
+}
+
+impl Reader for Build<'_> {
+    fn reads(&self, paths: &[String]) -> bool {
+        paths
+            .iter()
+            .any(|path| path.rsplit('/').next() == Some("Cargo.toml"))
+    }
+
+    fn index(&self, at: &Files<'_>) -> Result<Index, NoPart> {
+        self.index(at.commit, at.runner).map_err(|error| {
+            let why = error.sentence();
+            match error {
+                CompileError::NoNetwork => NoPart::NoNetwork(why),
+                error if self.whose.is_others() || error.lies_in_commit() => {
+                    NoPart::InCommit(why)
+                }
+                _ => NoPart::ForNow(why),
+            }
+        })
+    }
+}
+
+/// The readers that a commit is given to, each for its own language.
+pub struct Readers<'r> {
+    rust: Build<'r>,
+    scripts: TypeScript<'r>,
+    contracts: Contracts<'r>,
+}
+
+impl<'r> Readers<'r> {
+    /// All there are, by the clone, the folder and the bounds of `rust`, which reads Rust. Below the folder `home` stand the
+    /// compilers of contracts.
+    pub fn of(rust: Build<'r>, home: &'r Path) -> Readers<'r> {
+        let scripts = TypeScript {
+            folder: rust.folder,
+            place: rust.typescript,
+            whose: rust.whose,
+        };
+        let contracts = Contracts {
+            folder: rust.folder,
+            whose: rust.whose,
+            home,
+        };
+        Readers {
+            rust,
+            scripts,
+            contracts,
+        }
+    }
+
+    /// Why no reader finds anything to read at `commit` of the repository at `clone`; none where one does. Where git gives no
+    /// answer, the reading itself says why.
+    pub fn nothing_at(
+        clone: &Path,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Option<Why> {
+        let at = Files {
+            clone,
+            commit,
+            runner,
+        };
+        let paths = at.paths().ok()?;
+        if TypeScript::is_among(&paths) || Contracts::is_among(&paths) {
+            return None;
+        }
+        match Workspaces::among(&paths) {
+            Ok(_) | Err(NoWorkspace::Run(_)) => None,
+            Err(NoWorkspace::NoRust) => Some(Why::NoCode),
+            Err(nothing @ NoWorkspace::NoLock) => {
+                Some(Why::Hindered(nothing.to_string()))
+            }
+        }
+    }
+
+    /// The index of `commit` with the part of each language that it holds. A part that the commit does not give, or that no
+    /// program here reads, is told as missing beside the others. One that another try may give refuses the whole: the index
+    /// of a commit is made once.
+    pub fn index(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, NoPart> {
+        let at = Files {
+            clone: self.rust.clone,
+            commit,
+            runner,
+        };
+        let paths = at.paths()?;
+        let each: [(&str, &dyn Reader); 3] = [
+            ("Rust", &self.rust),
+            ("JavaScript and TypeScript", &self.scripts),
+            ("Solidity", &self.contracts),
+        ];
+        let mut whole: Option<Index> = None;
+        let mut missing = Vec::new();
+        for (language, reader) in each {
+            if !reader.reads(&paths) {
+                continue;
+            }
+            match reader.index(&at) {
+                Ok(part) => match &mut whole {
+                    Some(whole) => whole.join(part),
+                    None => whole = Some(part),
+                },
+                Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
+                    missing.push((language, why));
+                }
+                Err(why) => return Err(why),
+            }
+        }
+        let Some(mut whole) = whole else {
+            return Err(NoPart::of(missing));
+        };
+        for (language, why) in missing {
+            let what = format!("The {language} was not read");
+            whole.gaps.push(format!("{what}: {why}."));
+            if let NoPart::InCommit(why) = why {
+                whole.unread.insert(what, why);
+            }
+        }
+        Ok(match self.rust.whose.is_others() {
+            true => whole.cut(),
+            false => whole,
+        })
+    }
+}
+
+impl NoPart {
+    /// Why there is no index at all, where each language is `missing`.
+    fn of(missing: Vec<(&str, NoPart)>) -> NoPart {
+        let why: Vec<String> = missing.iter().map(|(_, why)| why.to_string()).collect();
+        let why = why.join("; ");
+        if missing.is_empty() {
+            return NoPart::InCommit(Why::NoCode.to_string());
+        }
+        match missing
+            .iter()
+            .any(|(_, why)| matches!(why, NoPart::NotInstalled(_)))
+        {
+            true => NoPart::NotInstalled(why),
+            false => NoPart::InCommit(why),
+        }
+    }
+}

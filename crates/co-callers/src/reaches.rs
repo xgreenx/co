@@ -260,6 +260,8 @@ pub enum Kind {
     Export,
     /// A public function of a library, whose callers are elsewhere.
     Public,
+    /// What a contract does once, as it is deployed.
+    Deployment,
 }
 
 /// As a sentence names it, before the entry point's name.
@@ -276,6 +278,7 @@ impl fmt::Display for Kind {
             Kind::Handler => "handler",
             Kind::Export => "exported function",
             Kind::Public => "public function",
+            Kind::Deployment => "deployment by",
         })
     }
 }

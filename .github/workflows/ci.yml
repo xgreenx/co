@@ -74,6 +74,8 @@ jobs:
               python3 -I changes/changes.py > /dev/null
               # What gives `co` its next number, with a stand-in for GitHub.
               python3 -I changes/number_test.py
+              # The script of our lints for JavaScript and TypeScript, on the compiler that its lock file names.
+              (cd crates/co-callers/script && npm ci --ignore-scripts --no-audit --no-fund && node --test)
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
