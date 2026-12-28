@@ -8,6 +8,11 @@ use std::{
         PathBuf,
     },
     process::Command,
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -45,6 +50,9 @@ const WIDER: &str =
 
 /// The approve of somebody who read the change.
 const REVIEW: &str = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "the gate", "held": true, "why": "read"}]}"#;
+
+/// How long the lints may take to look at a commit that a member opened: far less than the time between two passes.
+const LOOKED: Duration = Duration::from_secs(30);
 
 /// `text` with `new` in the place of `old`, which it holds.
 fn swapped(text: &str, old: &str, new: &str) -> String {
@@ -155,10 +163,58 @@ impl Alone {
     fn co(&self, member: &str, folder: &Path, text: &str, args: &[&str]) -> Ran {
         Ran::of(self.lab.co(member, text, args).current_dir(folder))
     }
+
+    /// A commit of dev-1's files, opened as the change of `task`: the commit.
+    fn opens(&self, task: &str, message: &str) -> String {
+        git(&self.own, &["add", "a.ts", "b.ts"]);
+        git(&self.own, &["commit", "-qam", message]);
+        let open = ["change", "open", task, "--body-file", "-"];
+        let opened = self.co("local_dev", &self.own, "A developer merges.", &open);
+        assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
+        git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    /// `member` asks for the merge of the change.
+    fn merge(&self, member: &str) -> Ran {
+        self.co(member, &self.own, "", &["change", "merge", "C-0001"])
+    }
+
+    /// The same of the manager's, once the lints looked at its commit: no other command tells when they did.
+    fn merge_looked(&self) -> Ran {
+        let until = Instant::now() + LOOKED;
+        loop {
+            let ran = self.merge("local_boss");
+            if !ran.err.contains("have not looked") || Instant::now() > until {
+                return ran;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Both of its readers approve the change of `task` at `head`.
+    fn read(&self, task: &str, head: &str) -> Result<(), Box<dyn Error>> {
+        let review = self.lab.home.path().join("review.json");
+        fs::write(&review, REVIEW)?;
+        let review = review.to_string_lossy();
+        let read = [
+            "verdict",
+            task,
+            "C-0001",
+            "--sha",
+            head,
+            "--findings",
+            &review,
+        ];
+        for reviewer in ["local_peer", "local_lead"] {
+            let read = self.co(reviewer, &self.own, "", &read);
+            assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
+        }
+        Ok(())
+    }
 }
 
 /// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
-/// refuses; or keep to itself which files no lint read.
+/// refuses; or leave a change to the lints' next pass, a minute away, as it is opened and as it is mended.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
     let company = Alone::open()?;
@@ -168,65 +224,39 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     fs::write(&gate, &wider)?;
     fs::write(company.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
     fs::write(company.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
-    git(&company.own, &["add", "a.ts", "b.ts"]);
-    git(&company.own, &["commit", "-qam", "A developer merges"]);
-    let head = git(&company.own, &["rev-parse", "HEAD"]).trim().to_owned();
     let before = git(&company.main, &["rev-parse", "main"]);
 
     // A daemon reads the settings of the checkout as it starts.
     let edited = company.main.join("build/approvals.toml");
     let rules = fs::read_to_string(&edited)?;
     fs::write(&edited, &wider)?;
+    let lints = company.main.join("build/lints.toml");
+    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
     let _serving = company.serving()?;
 
-    let opened = company.co(
-        "local_dev",
-        &company.own,
-        "A developer merges.",
-        &["change", "open", &task, "--body-file", "-"],
-    );
-    assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
-    let merge = |member: &str| {
-        company.co(member, &company.own, "", &["change", "merge", "C-0001"])
-    };
-    let refuses = |why: &str, member: &str| {
-        let refused = merge(member);
+    let head = company.opens(&task, "A developer merges");
+    let refuses = |why: &str, refused: Ran| {
         assert_ne!(refused.code, Some(0), "{}", refused.out);
         assert!(refused.err.contains(why), "{}", refused.err);
         assert_eq!(git(&company.main, &["rev-parse", "main"]), before);
     };
-    refuses("manager", "local_dev");
-    refuses("the approve of", "local_boss");
+    refuses("manager", company.merge("local_dev"));
+    refuses("the approve of", company.merge("local_boss"));
     fs::write(&edited, &rules)?;
 
-    let review = company.lab.home.path().join("review.json");
-    fs::write(&review, REVIEW)?;
-    let review = review.to_string_lossy();
-    let read = [
-        "verdict",
-        &task,
-        "C-0001",
-        "--sha",
-        &head,
-        "--findings",
-        &review,
-    ];
-    for reviewer in ["local_peer", "local_lead"] {
-        let read = company.co(reviewer, &company.own, "", &read);
-        assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
-    }
-    refuses("manager", "local_dev");
-    let lints = company.main.join("build/lints.toml");
-    let stood = fs::read_to_string(&lints)?;
-    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
-    refuses("value-written-twice, b.ts:1", "local_boss");
-    fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
-    let merged = merge("local_boss");
+    company.read(&task, &head)?;
+    refuses("manager", company.merge("local_dev"));
+    refuses("value-written-twice, b.ts:1", company.merge_looked());
+
+    fs::write(
+        company.own.join("b.ts"),
+        "export { lamp as ink } from './a';\n",
+    )?;
+    let mended = company.opens(&task, "One value");
+    company.read(&task, &mended)?;
+    let merged = company.merge_looked();
     assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
-    let unread = "the compiler's lints look at the commits of pull requests alone";
-    assert!(merged.out.contains(unread), "{}", merged.out);
-    fs::write(&lints, stood)?;
-    assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), head);
+    assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), mended);
     assert_eq!(fs::read_to_string(&edited)?, wider);
     Ok(())
 }

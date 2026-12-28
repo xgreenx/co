@@ -16,6 +16,7 @@ use co_callers::{
     Switched,
 };
 use co_core::{
+    ChangeName,
     Clock as _,
     PrState,
     PullRequestRef,
@@ -178,7 +179,7 @@ impl<G: GitHub> GuardRuns<G> {
         let authors = self.staff.authors()?;
         let names = self.staff.members()?.directory;
         let named = |pr: &PullRequestRef| {
-            let author = authors.get(pr)?;
+            let author = authors.get(&ChangeName::from(pr.clone()))?;
             Some((names.names.get(&author.session)?, &author.task))
         };
         let due: Vec<PullRequestRef> = due

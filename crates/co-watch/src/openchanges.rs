@@ -79,6 +79,14 @@ impl ReviewName {
         }
     }
 
+    /// What the tasks call it.
+    pub fn change(&self) -> ChangeName {
+        match self {
+            ReviewName::Request(pr) => pr.clone().into(),
+            ReviewName::Change(_, change) => (*change).into(),
+        }
+    }
+
     /// The pull request; none for a change.
     pub fn pull_request(&self) -> Option<&PullRequestRef> {
         match self {

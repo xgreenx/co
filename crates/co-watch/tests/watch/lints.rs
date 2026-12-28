@@ -27,6 +27,8 @@ use co_callers::{
 };
 use co_core::{
     Build,
+    ChangeId,
+    ChangeOpened,
     Done,
     PrState,
     PullRequestRef,
@@ -39,6 +41,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::{
+        Batch,
         FakeGitHub,
         Repo as _,
         TRUNK,
@@ -47,6 +50,7 @@ use co_fixtures::{
         REPO,
         URL,
         commit_id,
+        session,
     },
 };
 use co_github::{
@@ -91,6 +95,10 @@ use co_watch::{
     },
     mergelooks::HearsLints,
     offers::OfferNews,
+    openchanges::{
+        Here as Computer,
+        ReviewName,
+    },
 };
 use jiff::Timestamp;
 
@@ -282,6 +290,51 @@ impl Case {
             pushed: None,
         }]);
         head
+    }
+
+    /// The change `C-0001`, which no request shows, at a commit of `text` in the new file, opened from the base.
+    pub(crate) fn opens(&self, text: &str) -> Sha {
+        let head = self.push(NEXT.file, text);
+        let (repo, change): (Repo, _) =
+            (REPO.parse().expect("a repository"), ChangeId::after(0));
+        for one in self
+            .open
+            .0
+            .lock()
+            .expect("the changes")
+            .iter_mut()
+            .flatten()
+        {
+            one.name = ReviewName::Change(repo.clone(), change);
+            one.base = ReviewBase::Commit(self.base.clone());
+        }
+        let opened = ChangeOpened {
+            change,
+            repo,
+            branch: "next".to_owned(),
+            base: self.base.clone(),
+            head: head.clone(),
+        };
+        let author = session("local_developer");
+        self.desk
+            .tasks
+            .append("T-0001", &author, opened.into(), None)
+            .expect("the change");
+        head
+    }
+
+    /// One pass, where GitHub does not tell where a request began, and whether it could not read one.
+    pub(crate) fn pass_here(&mut self) -> (Vec<Tell>, bool) {
+        let silent = FakeGitHub {
+            failing: [Batch::Tips].into(),
+            ..FakeGitHub::default()
+        };
+        self.passes_over(silent, Arc::clone(&self.open) as _)
+    }
+
+    /// Why `C-0001` does not merge at `head`, where `passed` are the files let pass.
+    pub(crate) fn stops_change(&self, head: &Sha, passed: &UnreadFiles) -> Option<Gap> {
+        self.looks.stops(&ChangeId::after(0).into(), head, passed)
     }
 
     /// The same of a new function, beside a value that two scripts write, which a lint refuses from now on.
@@ -497,6 +550,8 @@ impl Case {
             github: Arc::new(github),
             linter: self.linter(),
             reviewed,
+            here: Computer { places: Vec::new() },
+            room: Arc::clone(&self.desk.room),
             staff: self.staff(),
             looks: self.looks.clone(),
             drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
@@ -824,7 +879,7 @@ fn what_is_too_large_is_not_read_and_said() {
     assert!(linted.looked().next().is_some(), "no approve waits for it");
 }
 
-/// Breaks: leave the old name of a renamed file out, for a pull request or for a change that none shows.
+/// Break: leave the old name of a renamed file out.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
     let mut case = Case::new();
@@ -834,16 +889,9 @@ fn a_file_that_is_renamed_adds_nothing() {
     fs::remove_file(case.origin().join("site/old.ts")).expect("it was there");
     let head = case.push("site/rows.ts", ink);
     let linter = case.asks();
-    let rules = LintRules::of(&linter.build).expect("the settings");
-    let unshown = |head: &Sha| {
-        let linted = linter.unshown(&rules, &case.origin(), (&case.base, head));
-        linted.expect("the lints looked").finds
-    };
     assert_eq!(case.said_by(&linter, &head).finds, []);
-    assert_eq!(unshown(&head), []);
     let more = case.push("site/more.ts", &ink.replace("ink", "more"));
     assert_eq!(case.said_by(&linter, &more).finds.len(), 1);
-    assert_eq!(unshown(&more).len(), 1);
 }
 
 /// Breaks: tell of a head at each pass; or tell somebody else than the author.
@@ -982,7 +1030,7 @@ fn the_route_counts_what_was_let_pass() {
     case.pass(&head);
     let stop = |passed| {
         let ask = StopsAsk {
-            pr: URL.parse().expect("a pull request"),
+            name: URL.parse().expect("a pull request"),
             sha: head.clone(),
             passed,
         };
@@ -1356,4 +1404,60 @@ fn a_stranger_s_request_is_not_read() {
         of("the-app", true).expect("it is read").head,
         commit_id("a")
     );
+}
+
+/// Breaks: let the first change of a repository merge that no pass had named; ask GitHub where a change began; compare it
+/// with something else than the commit it was opened from; name `gh pr ready` to its author, or make a draft of it; or tell
+/// of a head at each pass.
+#[test]
+fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author() {
+    let none = UnreadFiles::default();
+    let mut case = Case::new();
+    case.looks = Case::looks_elsewhere();
+    let head = case.opens("pub fn next(row: &Row) {}\n");
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+
+    case.built(&head, &[NEXT]);
+    let (sent, _) = case.pass_here();
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    assert_eq!(tell.address, "local_developer");
+    for part in ["C-0001 of ", "`co change open`", "fn next belongs on Row"] {
+        assert!(tell.text.contains(part), "{part}: {}", tell.text);
+    }
+    assert!(!tell.text.contains("draft"), "{}", tell.text);
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
+    assert_eq!(case.pass_here().0, [], "the same head");
+    assert_eq!(case.turned(), <[String; 0]>::default());
+
+    let mended = case.opens("impl Row { pub fn next(&self) {} }\n");
+    case.built(&mended, &[]);
+    assert_eq!(case.pass_here().0, []);
+    assert_eq!(case.stops_change(&mended, &none), None);
+    let stop = case.stops_change(&head, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+}
+
+/// Break: leave the changes of this computer unread while GitHub does not answer.
+#[test]
+fn a_change_is_read_while_github_does_not_tell_where_a_request_began() {
+    let mut case = Case::new();
+    let request = case.push(NEXT.file, "pub fn next(row: Row) {}\n");
+    let waits = case.open.0.lock().expect("the requests").take();
+    let head = case.opens("impl Row { pub fn next(&self) {} }\n");
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut()
+        .for_each(|open| open.extend(waits.clone().into_iter().flatten()));
+    drop(open);
+    case.built(&head, &[]);
+    let (_, again) = case.pass_here();
+    let none = UnreadFiles::default();
+    assert_eq!(case.stops_change(&head, &none), None);
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let stop = case.looks.stops(&pr.into(), &request, &none);
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+    assert!(again, "the request is read later");
 }

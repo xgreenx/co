@@ -43,7 +43,6 @@ impl Common<'_> {
             store: Arc::clone(&self.daemon.store),
             main: self.daemon.main.clone(),
             home: self.daemon.home.clone(),
-            linter: self.daemon.linter.clone(),
             line: Mutex::default(),
         };
         vec![

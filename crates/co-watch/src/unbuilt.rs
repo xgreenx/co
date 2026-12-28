@@ -99,7 +99,7 @@ impl Duty for Unbuilt {
             };
             let by_lints = || {
                 let stop = self.looks.stops(
-                    &request.name,
+                    &request.name.change(),
                     &request.head,
                     &UnreadFiles::default(),
                 );
@@ -119,8 +119,7 @@ impl Duty for Unbuilt {
         let mut tells = Vec::new();
         for (request, why) in unbuilt {
             let link = request.name.to_string();
-            let pr = request.name.pull_request();
-            if let Some(author) = pr.and_then(|pr| authors.get(pr)) {
+            if let Some(author) = authors.get(&request.name.change()) {
                 let text = format!(
                     "**{link} does not build whole** with Rust {}, at {}: the lints and the call paths leave out what does not.\n{why}",
                     Compiler::SERVES.version(),

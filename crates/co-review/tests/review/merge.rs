@@ -1713,7 +1713,7 @@ fn a_file_that_the_tool_can_not_read_keeps_a_merge_until_a_team_lead_lets_it_pas
     let lints = |lint: &str| [lint.to_owned()].into();
     let unread = UnreadFiles([("a.rs".to_owned(), lints("free-function"))].into());
     let pass = |file: &str, because: &str| LintsPass {
-        pr: URL.parse().expect("a pull request"),
+        change: URL.parse().expect("a pull request"),
         files: vec![file.to_owned()],
         because: because.to_owned(),
     };

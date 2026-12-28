@@ -23,6 +23,7 @@ use co_core::{
     Acts,
     ActsError,
     Build,
+    ChangeName,
     Config,
     Env,
     Home,
@@ -213,11 +214,11 @@ struct Looked<'l>(&'l HeadLooks);
 impl HeadLints for Looked<'_> {
     fn stops(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.stops(&pr.clone().into(), head, passed))
+        Ok(self.0.stops(change, head, passed))
     }
 }
 

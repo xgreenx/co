@@ -21,7 +21,8 @@ impl Starting<'_> {
     pub(crate) fn lints(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
-            standings,
+            open_changes,
+            room,
             staff,
             merges,
             merge_looks,
@@ -30,7 +31,9 @@ impl Starting<'_> {
         self.start(Lints {
             github: daemon.github(),
             linter: daemon.linter.clone(),
-            reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+            reviewed: Arc::clone(open_changes) as Arc<dyn Reviewed>,
+            here: daemon.here(),
+            room: Arc::clone(room),
             staff: Arc::clone(staff),
             looks: daemon.head_looks.clone(),
             drafts: Arc::new(TurnedBack {

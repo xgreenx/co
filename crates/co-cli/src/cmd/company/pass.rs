@@ -4,11 +4,12 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{
-    PullRequestRef,
+    ChangeName,
     Refusal,
 };
 use co_messages::queue::QueueCheck;
 use co_review::lints_pass::LintsPass;
+use co_store::task::Tasks as _;
 
 use crate::{
     Checked,
@@ -18,14 +19,14 @@ use crate::{
     cmd::msg::Print,
 };
 
-/// Let files pass that the lints can't read for a fault of the tool (team lead), so that the PR goes on before the mend. It
-/// holds for these files at each later push too, but not for what a lint finds there, nor once the change itself keeps a lint
-/// from reading them.
+/// Let files pass that the lints can't read for a fault of the tool (team lead), so that the PR or change goes on before the
+/// mend. It holds for these files at each later push too, but not for what a lint finds there, nor once the change itself
+/// keeps a lint from reading them.
 #[derive(Debug, Args)]
 pub struct PassArgs {
-    /// The PR.
-    url: PullRequestRef,
-    /// A file as the PR's unread ones name it; once for each.
+    /// The PR's link, or a change's number, `C-0001`.
+    change: ChangeName,
+    /// A file as its unread ones name it; once for each.
     #[arg(long = "file", value_name = "FILE", required = true)]
     files: Vec<String>,
     /// Why they can't wait for the mend: the task's log keeps it.
@@ -39,7 +40,7 @@ impl Command for PassArgs {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::requests([&self.url]))
+        Some(About::requests(self.change.pull_request()))
     }
 
     fn run(
@@ -48,24 +49,24 @@ impl Command for PassArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let PassArgs {
-            url,
+            change,
             files,
             because,
         } = self;
         let place = &ctx.company;
-        let unread = place.unread_by_tool(&url)?;
+        let mut co = place.judging(place.store(&checked)?)?;
+        let unread = place.unread_by_tool(&change, &co.store.as_ref().tasks()?)?;
         let pass = LintsPass {
-            pr: url,
+            change,
             files,
             because,
         };
-        let mut co = place.judging(place.store(&checked)?)?;
         let passed = co.pass_lints(&pass, &unread)?;
         for (file, lints) in &passed.0 {
             let lints: Vec<&str> = lints.iter().map(String::as_str).collect();
             ctx.out.print(format_args!(
                 "{} waits no longer for {file} by {}\n",
-                pass.pr,
+                pass.change,
                 lints.join(", ")
             ))?;
         }
