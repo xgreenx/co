@@ -323,6 +323,21 @@ impl Machine {
         self.runs.one(id).expect("the run").entry.place
     }
 
+    /// A run of `owner` for another machine: two named tests where `is_short`, else a whole suite.
+    fn suite(&self, owner: &str, is_short: bool) -> What {
+        let named: &[&str] = if is_short {
+            &["a_name", "another"]
+        } else {
+            &[]
+        };
+        let words = [&["cargo", "test", "-p", "engine"], named].concat();
+        What {
+            owner: owner.to_owned(),
+            lane: Lane::Away,
+            ..self.what(&words)
+        }
+    }
+
     fn what(&self, command: &[&str]) -> What {
         let files = Files::of(&self.clone()).expect("the files");
         What {
@@ -1104,21 +1119,6 @@ fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
     assert_eq!(turns, [ada.id(), ben.id()]);
 }
 
-/// A run of `owner` for another machine: two named tests where `is_short`, else a whole suite.
-fn suite(machine: &Machine, owner: &str, is_short: bool) -> What {
-    let named: &[&str] = if is_short {
-        &["a_name", "another"]
-    } else {
-        &[]
-    };
-    let words = [&["cargo", "test", "-p", "engine"], named].concat();
-    What {
-        owner: owner.to_owned(),
-        lane: Lane::Away,
-        ..machine.what(&words)
-    }
-}
-
 /// Breaks: order the runs by their number alone, or by the runs of their member first; or let one that nobody waits for, or one
 /// without a reason to go in front, go before those that have it.
 #[test]
@@ -1130,16 +1130,16 @@ fn on_another_machine_a_few_named_tests_go_before_whole_suites() {
             .add(what, SystemClock.now().into())
             .expect("a place")
     };
-    let going = add(suite(&machine, "Ada", false));
-    let long = add(suite(&machine, "Ben", false));
-    let short = add(suite(&machine, "Ada", true));
+    let going = add(machine.suite("Ada", false));
+    let long = add(machine.suite("Ben", false));
+    let short = add(machine.suite("Ada", true));
     let check = add(What {
         command: ["cargo", "check", "-p", "engine"].map(str::to_owned).into(),
-        ..suite(&machine, "Ada", false)
+        ..machine.suite("Ada", false)
     });
     let front = add(What {
         front: Some("logs".to_owned()),
-        ..suite(&machine, "Ada", false)
+        ..machine.suite("Ada", false)
     });
     let waiting = [&long, &short, &check, &front].map(Place::entry);
     let turns = Parts::of(&[]).fair([going.entry()], waiting);
@@ -1154,7 +1154,7 @@ fn after_three_short_runs_one_long_one_goes() {
     let machine = Machine::new();
     let lengths = [true, false, false, true, true, true, true, true, true, true];
     let places = lengths.map(|is_short| {
-        let what = suite(&machine, "Ada", is_short);
+        let what = machine.suite("Ada", is_short);
         machine
             .runs
             .add(what, SystemClock.now().into())
@@ -1173,7 +1173,7 @@ fn a_long_run_that_three_short_ones_passed_goes_next() {
     let now = SystemClock.now();
     let at = |minutes| At::from(now + SignedDuration::from_mins(minutes));
     let add = |is_short, minutes| {
-        let what = suite(&machine, "Ada", is_short);
+        let what = machine.suite("Ada", is_short);
         machine.runs.add(what, at(minutes)).expect("a place")
     };
     let went = |place: Place, minutes| {
@@ -1216,7 +1216,7 @@ fn a_long_run_that_three_short_ones_passed_goes_next() {
 fn a_run_of_an_earlier_version_keeps_the_place_of_its_number() {
     let machine = Machine::new();
     let places = [false, true, true, true, true].map(|is_short| {
-        let what = suite(&machine, "Ada", is_short);
+        let what = machine.suite("Ada", is_short);
         machine
             .runs
             .add(what, SystemClock.now().into())
