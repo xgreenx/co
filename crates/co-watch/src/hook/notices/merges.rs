@@ -131,8 +131,17 @@ impl<G: GitHub> Teller<G> {
         };
         let freed = self.freed(pr, settlement);
         if settlement.state == PrState::Closed {
-            for (waited, freed) in freed? {
-                self.say(&waited, &url, &Told::Closed { freed })?;
+            let freed = freed?;
+            if freed.is_empty() {
+                return Ok(());
+            }
+            let main = self.github.repo_default_branch(&pr.repo).map_err(|e| {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: the default branch was not read");
+                Untold
+            })?;
+            for (waited, freed) in freed {
+                let main = main.clone();
+                self.say(&waited, &url, &Told::Closed { freed, main })?;
             }
             return Ok(());
         }

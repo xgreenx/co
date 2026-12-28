@@ -1786,6 +1786,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
                 untold,
                 ..conflict.clone()
             }),
+            meets: BTreeMap::new(),
         };
         Some(ConflictsTold(
             [(URL.parse().expect("a link"), request)].into(),

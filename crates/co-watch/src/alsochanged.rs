@@ -14,6 +14,8 @@ use co_callers::{
     TraceShelf,
 };
 use co_core::{
+    AskedMethod,
+    MergeTable,
     PullRequestRef,
     Repo,
     daemon::Route,
@@ -72,6 +74,9 @@ pub struct Changing {
     pub author: Option<String>,
     /// The functions it changes, by their file.
     pub functions: BTreeMap<String, BTreeSet<String>>,
+    /// Whether a branch may begin on top of it.
+    #[serde(default)]
+    pub is_base: bool,
 }
 
 impl NamedFiles {
@@ -138,6 +143,7 @@ impl NamedFiles {
                     request,
                     author: None,
                     functions,
+                    is_base: false,
                 });
             }
         }
@@ -170,6 +176,27 @@ impl AlsoChanged {
         };
         AlsoChanged(self.0.into_iter().filter_map(authored).collect())
     }
+
+    /// The same, where a branch may begin on top of each whose repository is one of `ahead` and does not merge by rebase, as
+    /// `merge` tells: commits that land anew conflict with those that the branch holds.
+    pub fn suggested(
+        mut self,
+        ahead: &BTreeSet<Repo>,
+        merge: &MergeTable,
+    ) -> AlsoChanged {
+        for one in &mut self.0 {
+            let repo = &one.request.repo;
+            one.is_base =
+                ahead.contains(repo) && merge.method_of(repo) != AskedMethod::Rebase;
+        }
+        self
+    }
+
+    /// The one to begin on top of: which changes the most functions of those files.
+    fn base(&self) -> Option<&Changing> {
+        let bases = self.0.iter().filter(|one| one.is_base);
+        bases.max_by_key(|one| one.functions.values().map(BTreeSet::len).sum::<usize>())
+    }
 }
 
 impl fmt::Display for AlsoChanged {
@@ -182,7 +209,18 @@ impl fmt::Display for AlsoChanged {
             "Under review now, with changes to functions of the files that you begin on. Read them first, so that nothing \
              is built twice: `co pr diff <link>`"
         )?;
-        self.0.iter().try_for_each(|one| writeln!(f, "- {one}"))
+        self.0.iter().try_for_each(|one| writeln!(f, "- {one}"))?;
+        let Some(base) = self.base() else {
+            return Ok(());
+        };
+        let PullRequestRef { number, .. } = base.request;
+        writeln!(
+            f,
+            "Do you change the same lines? Then begin your branch on top of {}, which is ready, and you solve them once: `git \
+             fetch origin pull/{number}/head && git switch -c <your branch> FETCH_HEAD`. Your own request stays a draft until \
+             that one has merged.",
+            base.request
+        )
     }
 }
 
@@ -192,6 +230,7 @@ impl fmt::Display for Changing {
             request,
             author,
             functions,
+            is_base: _,
         } = self;
         write!(f, "{request}")?;
         if let Some(author) = author {

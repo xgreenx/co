@@ -2,7 +2,8 @@
 //! tries each merge at a push to a base and at each event of a request. The request's author hears once of a new
 //! conflict: the files, and what brought it. One that is gone is told to nobody, and one of a request that an open
 //! block of its task links only once the block has ended, or while the owner's list has a button that merges it: the
-//! press may be what ends the block, and it needs the conflict mended.
+//! press may be what ends the block, and it needs the conflict mended. Where a repository's settings say so, the author
+//! hears before that of each ready request that theirs will conflict with.
 
 use std::{
     collections::{
@@ -21,6 +22,7 @@ use std::{
 };
 
 use co_core::{
+    AskedMethod,
     MANAGER,
     PrState,
     PullRequestRef,
@@ -38,6 +40,7 @@ use co_github::{
     GitHubError,
     Head,
     Landed,
+    MainRow,
     Merging,
     Mirror,
     Mirrors,
@@ -87,7 +90,14 @@ use crate::{
     prs::Hears,
 };
 
+mod ahead;
 pub mod given;
+
+pub use ahead::Met;
+use ahead::{
+    Ahead,
+    Meetings,
+};
 
 /// How long after a look at every request the next one is due, for an event that was lost.
 pub(crate) const WHOLE: SignedDuration = SignedDuration::from_hours(6);
@@ -199,6 +209,9 @@ pub struct Request {
     /// The conflict it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<Conflict>,
+    /// What merging it with each ready request that goes before it gave.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meets: BTreeMap<PullRequestRef, Met>,
 }
 
 /// Two commits whose merge was tried. The same two always give the same.
@@ -240,6 +253,9 @@ pub enum Cause {
         commit: Sha,
         /// The pull request it came with.
         pr: Option<PullRequestRef>,
+        /// Whether it is a squash of what the request's branch holds already.
+        #[serde(default, skip_serializing_if = "Not::not")]
+        held: bool,
     },
 }
 
@@ -287,12 +303,24 @@ impl fmt::Display for Told<'_> {
         match &self.conflict.cause {
             Some(Cause::Push) => write!(f, " since your last push")?,
             Some(Cause::Landed { pr: Some(by), .. }) => write!(f, " since {by} merged")?,
-            Some(Cause::Landed { commit, pr: None }) => {
+            Some(Cause::Landed {
+                commit, pr: None, ..
+            }) => {
                 write!(f, " since https://github.com/{}/commit/{commit}", pr.repo)?;
             }
             None => {}
         }
-        write!(f, ". Take `{base}` in and solve:")?;
+        match &self.conflict.cause {
+            Some(Cause::Landed {
+                commit, held: true, ..
+            }) => write!(
+                f,
+                ". Your branch holds what that brought, so these take `{base}` in without solving it again:\n`git fetch origin \
+                 && git merge {commit}~1 && git merge -s ours {commit} && git merge origin/{base}`\nWhere one of the merges \
+                 stops all the same, solve that one and go on with the next. Now in conflict:"
+            )?,
+            _ => write!(f, ". Take `{base}` in and solve:")?,
+        }
         for file in &self.conflict.files {
             write!(f, "\n- {file}")?;
         }
@@ -343,6 +371,8 @@ struct Owned {
     task: String,
     /// The member who linked it, else the task's lead.
     to: String,
+    /// Who linked it, there or not.
+    author: String,
     /// Whether an open block of the task links it.
     blocked: bool,
 }
@@ -356,13 +386,14 @@ impl Owned {
     ) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
         for task in index.open() {
-            for pr in task
+            let linked = task
                 .unsettled_prs()
-                .filter(|pr| task.self_reviewer(*pr).is_some())
-            {
+                .filter_map(|pr| Some((pr, task.self_reviewer(pr)?)));
+            for (pr, author) in linked {
                 let blocked = questions.blocks(task, pr);
                 owned.entry(pr.clone()).or_insert_with(|| Owned {
                     task: task.id.clone(),
+                    author: author.to_owned(),
                     blocked,
                     to: task.developer(pr, gone).unwrap_or(MANAGER).to_owned(),
                 });
@@ -436,9 +467,9 @@ impl<G: GitHub> Conflicts<G> {
             };
             self.aside.remove(&pr);
             let before = told.0.remove(&pr).filter(|before| before.base == read.base);
-            let (clean, tried, conflict) = before
+            let (clean, tried, conflict, meets) = before
                 .map_or_else(Default::default, |before| {
-                    (before.clean, before.tried, before.conflict)
+                    (before.clean, before.tried, before.conflict, before.meets)
                 });
             let request = Request {
                 base: read.base,
@@ -447,10 +478,37 @@ impl<G: GitHub> Conflicts<G> {
                 clean,
                 tried,
                 conflict,
+                meets,
             };
             told.0.insert(pr, request);
         }
         Ok(unread)
+    }
+
+    /// The repositories whose authors hear of a conflict before it comes; none where the settings do not read.
+    fn told_ahead(&self) -> BTreeSet<Repo> {
+        MainRow::told_ahead(&self.staff.settings.now().build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co daemon: nobody hears of a conflict before it comes");
+            BTreeSet::new()
+        })
+    }
+
+    /// The requests of `repo` that newly conflict with ready ones, but for the `untried` and those that a block holds; none
+    /// where git does not try them.
+    fn meetings(
+        &self,
+        repo: &Repo,
+        untried: &BTreeSet<PullRequestRef>,
+        owned: &BTreeMap<PullRequestRef, Owned>,
+        told: &mut ConflictsTold,
+    ) -> Meetings {
+        let blocked = owned.iter().filter(|(_, one)| one.blocked);
+        let aside = blocked.map(|(pr, _)| pr).chain(untried).cloned().collect();
+        let met = told.meet(repo, &self.mirrors.of(repo), &aside);
+        met.unwrap_or_else(|error| {
+            tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried with each other");
+            Meetings::new()
+        })
     }
 
     /// Whether a request is open, was opened by the company, and stands on a branch only the repository's people push
@@ -581,12 +639,17 @@ impl<G: GitHub> Conflicts<G> {
         }
         *due = Due::default();
         let mut found = BTreeSet::new();
+        let mut meetings = Meetings::new();
+        let ahead = self.told_ahead();
         for (repo, mut requests) in looked {
             match self.look(&repo, &mut requests, told, now) {
                 Ok(conflicts) => found.extend(conflicts),
                 Err(error) => {
                     tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried");
                 }
+            }
+            if ahead.contains(&repo) {
+                meetings.extend(self.meetings(&repo, &requests, &owned, told));
             }
             due.requests.extend(requests);
         }
@@ -643,7 +706,33 @@ impl<G: GitHub> Conflicts<G> {
                 false => Tell::ask(owned.to.as_str(), text, Wake::Now),
             })
         };
-        Ok(tells.into_iter().filter_map(tell).collect())
+        let mut all: Vec<Tell> = tells.into_iter().filter_map(tell).collect();
+        for (pr, ready) in &meetings {
+            let (Some(own), Some(request)) = (owned.get(pr), told.0.get(pr)) else {
+                continue;
+            };
+            let meets = ready.iter().filter_map(|ready| {
+                let other = owned.get(ready)?;
+                let met = request.meets.get(ready)?;
+                (other.author != own.author)
+                    .then(|| (ready, directory.label(&other.author), met))
+            });
+            let meets: Vec<_> = meets.collect();
+            if meets.is_empty() {
+                continue;
+            }
+            let approvals = &self.staff.settings.now().config.approvals;
+            let text = Ahead {
+                pr,
+                task: &own.task,
+                base: &request.base,
+                on_top: request.draft
+                    && approvals.merge.method_of(&pr.repo) == AskedMethod::Squash,
+                meets,
+            };
+            all.push(Tell::notice(own.to.as_str(), text.to_string(), Wake::Ride));
+        }
+        Ok(all)
     }
 }
 
@@ -741,7 +830,8 @@ impl Request {
             mirror.landings(&since, base)?.into_iter().take(TRIED)
         {
             if conflicts(&commit)? {
-                return Ok(Some(Cause::Landed { commit, pr }));
+                let held = mirror.holds_squash(&commit, &self.head)?;
+                return Ok(Some(Cause::Landed { commit, pr, held }));
             }
         }
         Ok(None)

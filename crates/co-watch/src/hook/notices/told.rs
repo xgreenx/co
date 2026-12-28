@@ -76,7 +76,11 @@ pub(crate) enum Told {
     /// The owner, by the login `by`, merged the PR at `at`, for a manager.
     OwnerMerged { by: String, at: Option<At> },
     /// The PR closed unmerged, and each of the member's own open PRs that waited on it.
-    Closed { freed: Vec<Freed> },
+    Closed {
+        freed: Vec<Freed>,
+        /// The repository's default branch.
+        main: String,
+    },
     /// A review: GitHub's id, its author, its state and the commit it was given at.
     Reviewed {
         id: u64,
@@ -129,7 +133,7 @@ impl Told {
         let what = match self {
             Told::Merged { freed, .. } => Topic::Merged(freed.clone()),
             Told::OwnerMerged { .. } => Topic::Merged(Vec::new()),
-            Told::Closed { freed } => Topic::Closed(freed.clone()),
+            Told::Closed { freed, .. } => Topic::Closed(freed.clone()),
             Told::Reviewed { id, .. } => Topic::Review(*id),
             Told::Commented { link, edited, .. } => Topic::Comment {
                 link: link.clone(),
@@ -175,10 +179,16 @@ impl Told {
                 };
                 format!("{task}: {url} merged{by}.{freed}")
             }
-            Told::Closed { freed } => {
+            Told::Closed { freed, main } => {
+                let moves: Vec<String> = freed
+                    .iter()
+                    .map(|one| format!("`gh pr edit {} --base {main}`", one.url))
+                    .collect();
                 format!(
-                    "{task}: {url} closed unmerged. Yours waited on it: {}.",
-                    Freed::list(freed)
+                    "{task}: {url} closed unmerged. Yours waited on it: {}. Move it before the branch below it is deleted: {}. \
+                     It still holds the commits of the closed one.",
+                    Freed::list(freed),
+                    moves.join(", ")
                 )
             }
             Told::Reviewed {

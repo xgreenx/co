@@ -78,6 +78,7 @@ use co_fixtures::{
         Batch,
         FakeGitHub,
         OWNER_LOGIN,
+        TRUNK,
         app,
         ci_at,
     },
@@ -1688,9 +1689,11 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
         ..heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))])
     };
     let watched = Watched::with(github, false, waited);
-    let told = |member: &str, waited: &str| {
+    let told = |member: &str, n: u64| {
+        let own = pr(n);
         let text = format!(
-            "{}: {URL} closed unmerged. Yours waited on it: {waited}.",
+            "{}: {URL} closed unmerged. Yours waited on it: {own}, stacked on it. Move it before the branch below it is \
+             deleted: `gh pr edit {own} --base {TRUNK}`. It still holds the commits of the closed one.",
             watched.task
         );
         (member.to_owned(), text, Wake::Now)
@@ -1698,10 +1701,8 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
 
     watched.event(Kind::PullRequest, Some(9));
 
-    let stacked = format!("{}, stacked on it", pr(12));
-    assert_eq!(watched.next(), told("local_architect", &stacked));
-    let held = format!("{}, stacked on it", pr(13));
-    assert_eq!(watched.next(), told("local_peer", &held));
+    assert_eq!(watched.next(), told("local_architect", 12));
+    assert_eq!(watched.next(), told("local_peer", 13));
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());

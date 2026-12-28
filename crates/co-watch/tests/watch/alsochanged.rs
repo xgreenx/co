@@ -13,6 +13,8 @@ use co_callers::{
     Traces,
 };
 use co_core::{
+    Build,
+    Config,
     PullRequestRef,
     Repo,
     ReposAdded,
@@ -134,6 +136,7 @@ fn changing(number: u32, functions: &[&str]) -> Changing {
         request: Bakery::request(number),
         author: None,
         functions: BTreeMap::from([(OVEN.to_owned(), names)]),
+        is_base: false,
     }
 }
 
@@ -245,4 +248,41 @@ fn a_request_reads_as_its_link_its_author_and_three_functions_of_each_file() {
     );
     assert!(said.contains("co pr diff"), "{said}");
     assert_eq!(AlsoChanged::default().to_string(), "");
+}
+
+/// The sample company squashes ada/company and rebases the others. Breaks: suggest one of a repository that asks for none, or
+/// that rebases; the first in place of the one that changes the most; or none.
+#[test]
+fn the_ready_request_that_changes_the_most_is_the_one_to_begin_on() {
+    let squashed = |number: u32, functions: &[&str]| Changing {
+        request: format!("https://github.com/ada/company/pull/{number}")
+            .parse()
+            .expect("a request"),
+        ..changing(number, functions)
+    };
+    let found = AlsoChanged(vec![
+        squashed(7, &["a"]),
+        squashed(8, &["a", "b"]),
+        changing(9, &["a", "b", "c"]),
+    ]);
+    let merge = Config::load(&Build::compiled())
+        .expect("the build's tables")
+        .approvals
+        .merge;
+    let last = |ahead: &[&str]| {
+        let ahead = ahead.iter().map(|repo| repo.parse().expect("a repository"));
+        let said = found
+            .clone()
+            .suggested(&ahead.collect(), &merge)
+            .to_string();
+        said.lines().last().expect("a line").to_owned()
+    };
+    assert!(last(&[]).starts_with("- "));
+    assert!(last(&["ada/bakery"]).starts_with("- "));
+    let said = last(&["ada/bakery", "ada/company"]);
+    let base = "on top of https://github.com/ada/company/pull/8, which is ready";
+    assert!(said.contains(base), "{said}");
+    let begins =
+        "`git fetch origin pull/8/head && git switch -c <your branch> FETCH_HEAD`";
+    assert!(said.contains(begins), "{said}");
 }

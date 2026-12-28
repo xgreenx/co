@@ -1,0 +1,183 @@
+//! The requests that will conflict with a ready one once it merges, told to their authors before that.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
+
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+};
+use co_github::{
+    GitHubError,
+    Merging,
+    Mirror,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use super::{
+    Conflict,
+    ConflictsTold,
+    Request,
+};
+
+/// What merging a request with a ready one gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Met {
+    /// The head of the ready one.
+    pub ready: Sha,
+    /// The head of the request itself.
+    pub own: Sha,
+    /// The first files both change otherwise; empty where they merge.
+    pub files: Vec<String>,
+    /// How many more there are.
+    pub more: usize,
+}
+
+/// A ready request, and one that merges after it.
+type Pair = (PullRequestRef, PullRequestRef);
+
+/// Each request that newly meets ready ones, with those.
+pub(crate) type Meetings = BTreeMap<PullRequestRef, BTreeSet<PullRequestRef>>;
+
+impl Request {
+    /// Whether it merges into its base as far as it was tried.
+    fn merges(&self) -> bool {
+        self.clean.is_some() && self.conflict.is_none()
+    }
+}
+
+impl ConflictsTold {
+    /// Tries each request of `repo` with each ready one that goes before it, in `mirror`, but none `aside`: those whose head it
+    /// lacks, and those that a block holds. Two heads that were tried are not tried again. Answers the pairs that conflict
+    /// and did not before.
+    pub(crate) fn meet(
+        &mut self,
+        repo: &Repo,
+        mirror: &Mirror<'_>,
+        aside: &BTreeSet<PullRequestRef>,
+    ) -> Result<Meetings, GitHubError> {
+        let open: BTreeSet<PullRequestRef> = self.0.keys().cloned().collect();
+        for request in self.0.values_mut() {
+            request.meets.retain(|ready, _| open.contains(ready));
+        }
+        let pairs = self.pairs(repo, aside);
+        let heads: Vec<(&Sha, &Sha)> = pairs
+            .iter()
+            .map(|(ready, later)| (&self.0[ready].head, &self.0[later].head))
+            .collect();
+        let merges = mirror.merges(&heads)?;
+        let mut tried = Vec::new();
+        for ((pair, (ready, own)), merging) in pairs.into_iter().zip(heads).zip(merges) {
+            let files = match merging {
+                Ok(Merging::Clean(_)) => Vec::new(),
+                Ok(Merging::Conflicts { files, .. }) => files,
+                Err(error) => {
+                    tracing::warn!(%error, ready = %pair.0, later = %pair.1, "co daemon: two requests were not tried");
+                    continue;
+                }
+            };
+            let (files, more) = Conflict::files(&files);
+            let met = Met {
+                ready: ready.clone(),
+                own: own.clone(),
+                files,
+                more,
+            };
+            tried.push((pair, met));
+        }
+        let mut found = Meetings::new();
+        for ((ready, later), met) in tried {
+            let Some(request) = self.0.get_mut(&later) else {
+                continue;
+            };
+            let conflicts = !met.files.is_empty();
+            let before = request.meets.insert(ready.clone(), met);
+            if conflicts && before.is_none_or(|before| before.files.is_empty()) {
+                found.entry(later).or_default().insert(ready);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The pairs of `repo` to try: both merge into the same base, and a ready one goes before each draft and before each
+    /// ready one of a higher number.
+    fn pairs(&self, repo: &Repo, aside: &BTreeSet<PullRequestRef>) -> Vec<Pair> {
+        let merging = self.0.iter().filter(|(pr, request)| {
+            pr.repo == *repo && !aside.contains(*pr) && request.merges()
+        });
+        let merging: Vec<(&PullRequestRef, &Request)> = merging.collect();
+        let mut pairs = Vec::new();
+        for (ready, first) in &merging {
+            if first.draft {
+                continue;
+            }
+            for (later, second) in &merging {
+                let after = second.draft || later.number > ready.number;
+                let known = second
+                    .meets
+                    .get(*ready)
+                    .is_some_and(|met| met.ready == first.head && met.own == second.head);
+                if ready != later && after && !known && first.base == second.base {
+                    pairs.push(((*ready).clone(), (*later).clone()));
+                }
+            }
+        }
+        pairs
+    }
+}
+
+/// The notice to a request's author of the ready ones that it will conflict with.
+pub(crate) struct Ahead<'r> {
+    pub(crate) pr: &'r PullRequestRef,
+    pub(crate) task: &'r str,
+    pub(crate) base: &'r str,
+    /// Whether its author may solve it on top of the ready one: a draft, where a request lands as one commit. One that is ready
+    /// too could merge first, and bring the other's commits without their reviews.
+    pub(crate) on_top: bool,
+    /// Each ready one with who goes on with it, by name.
+    pub(crate) meets: Vec<(&'r PullRequestRef, &'r str, &'r Met)>,
+}
+
+impl fmt::Display for Ahead<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Ahead {
+            pr,
+            task,
+            base,
+            on_top,
+            meets,
+        } = self;
+        write!(
+            f,
+            "{task}: {pr} will conflict with what is ready to merge before it:"
+        )?;
+        for (ready, author, met) in meets {
+            write!(f, "\n- {ready}, {author}'s: {}", met.files.join(", "))?;
+            if met.more > 0 {
+                write!(f, " and {} more", met.more)?;
+            }
+        }
+        if *on_top {
+            write!(
+                f,
+                "\nSolve it now, on top of the ready one: `git fetch origin pull/<its number>/head && git merge FETCH_HEAD`. \
+                 Once that has merged, you hear how to take `{base}` in without the same conflict. Or leave these lines until \
+                 then, and take `{base}` in once."
+            )
+        } else {
+            write!(
+                f,
+                "\nLeave these lines until it has merged, and take `{base}` in once then."
+            )
+        }
+    }
+}
