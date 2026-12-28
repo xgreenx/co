@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     IfThere as _,
     MemberName,
+    OfPath as _,
     Proc,
     ProcessStart,
     Replace as _,
@@ -108,9 +109,7 @@ impl StartedPrograms {
 
     /// Each record, or why it does not read.
     fn each(&self) -> io::Result<Vec<io::Result<(MemberName, ProcessStart)>>> {
-        let entries = fs::read_dir(&self.folder).if_there();
-        let Some(entries) =
-            entries.map_err(|error| StartedPrograms::unread(&self.folder, &error))?
+        let Some(entries) = fs::read_dir(&self.folder).if_there().of(&self.folder)?
         else {
             return Ok(Vec::new());
         };
@@ -129,15 +128,8 @@ impl StartedPrograms {
     }
 
     fn read(path: &Path) -> io::Result<Option<ProcessStart>> {
-        let read = fs::read(path)
-            .if_there()
-            .map_err(|error| StartedPrograms::unread(path, &error))?;
+        let read = fs::read(path).if_there().of(path)?;
         let program = read.map(|read| serde_json::from_slice(&read)).transpose();
-        program.map_err(|error| StartedPrograms::unread(path, &error.into()))
-    }
-
-    /// `error` with the path that it came at.
-    fn unread(path: &Path, error: &io::Error) -> io::Error {
-        io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+        program.map_err(io::Error::from).of(path)
     }
 }
