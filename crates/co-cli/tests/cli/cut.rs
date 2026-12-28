@@ -148,17 +148,20 @@ impl Staff {
         fs::write(path, format!("{log}{line}\n")).expect("the staff log");
     }
 
-    /// Holds all work but the row `Oven` of a new task, whose rows `Oven` and `Door` are dev-1's and dev-2's.
+    /// Holds all work but the rows `Oven` and `Lid` of a new task. Its rows `Oven` and `Door` are dev-1's and dev-2's, and two
+    /// are over: `Lid`, dev-2's, and `Sill`, dev-4's.
     fn hold_but_the_oven(&self) {
         let task = self.tasks.create("Brakes", &session("local_lead")).id;
         let plan = "| task | owner | files | state |\n|---|---|---|---|\n| Oven: its part | dev-1 | a.rs | open |\n\
-                    | Door: its part | dev-2 | b.rs | open |\n";
+                    | Door: its part | dev-2 | b.rs | open |\n\
+                    | Lid: its part | dev-2 | c.rs | done (merged) |\n\
+                    | Sill: its part | dev-4 | d.rs | done (merged) |\n";
         fs::write(self.tasks.root().join(&task).join("plan.md"), plan).expect("a plan");
         let held = Change::Held {
             at: "2026-12-17T10:40:00+00:00".parse().expect("a moment"),
             entry: "u-1".to_owned(),
             words: "stop all but the oven".to_owned(),
-            except: Except::from([format!("{task}/Oven")]),
+            except: Except::from([format!("{task}/Oven"), format!("{task}/Lid")]),
         };
         self.logs(&held.line().expect("a line"));
     }
@@ -333,14 +336,15 @@ fn the_owners_hold_waits_before_any_cut() {
     );
 }
 
-/// Under a stop that lets some rows go on, a member waits where each of its rows is stopped. Breaks: wait at any stop, or
-/// go on at any that names a row.
+/// Under a stop that lets some rows go on, a member waits where each of its rows is stopped. Breaks: wait at any stop; go
+/// on at any that names a row; or count a row that is over.
 #[test]
 fn a_stop_that_excepts_a_row_ends_the_turns_of_the_others_alone() {
-    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3", "dev-4"]);
     staff.cut("dev-1", "10:00:00.000");
     staff.cut("dev-2", "10:00:00.010");
     staff.cut("dev-3", "10:00:00.020");
+    staff.cut("dev-4", "10:00:00.030");
     staff.hold_but_the_oven();
 
     let judged = |member: &str| staff.judged(member);
@@ -350,7 +354,11 @@ fn a_stop_that_excepts_a_row_ends_the_turns_of_the_others_alone() {
         line.starts_with(&format!("held by {OWNER} since")),
         "{line}"
     );
-    for (member, why) in [("dev-1", "its row goes on"), ("dev-3", "it has no row")] {
+    for (member, why) in [
+        ("dev-1", "its row goes on"),
+        ("dev-3", "it has no row"),
+        ("dev-4", "its row is over"),
+    ] {
         let (code, line) = judged(member);
         assert_eq!(code, 0, "{why}: {line}");
         assert!(line.contains(LOOK), "{why}: {line}");
