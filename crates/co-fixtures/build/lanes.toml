@@ -18,7 +18,8 @@ part = "20m"
 reasons = ["macos"]
 
 # What may leave this machine, for a repository that `repositories` names or with an `away` script: the files of a commit that GitHub shows to a stranger,
-# with changes that the search before a push passes. Without this table that script alone says no, at the run's turn.
+# with changes that the search before a push passes. A word of the company's that this commit holds already stops no change on its
+# way to `machine`; one that GitHub would show it stops. Without this table that script alone says no, at the run's turn.
 # [leaves]
 #   The other machine, as a folder below the home folder: its IP address in `address`, its host key in `known_hosts`, and in
 #   `job-key` the key that may hand in a job and do nothing else.
