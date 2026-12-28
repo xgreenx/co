@@ -276,7 +276,8 @@ impl Company<'_> {
         {
             return Ok(None);
         }
-        let (roster, limits) = (self.staff()?, self.build.limits()?);
+        let (roster, limits) =
+            (self.staff()?, self.build.limits_by(&self.config.routing)?);
         if roster.rest_of(&member.name).is_some() {
             return Ok(None);
         }
