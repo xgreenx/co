@@ -31,6 +31,7 @@ use co_core::{
     details::Details,
 };
 use co_fixtures::{
+    carry::MainMerge,
     clock::Hands,
     github::{
         ALL_METHODS,
@@ -43,6 +44,7 @@ use co_fixtures::{
     settings::without,
     tasks::{
         AT as STOPPED,
+        HEAD,
         TaskFolder,
         URL,
         commit_id,
@@ -57,6 +59,8 @@ use co_github::{
     Activity,
     Answers,
     Association,
+    Blocked,
+    Carried,
     GitHub as _,
     GitHubError,
     Login,
@@ -73,7 +77,6 @@ use co_github::{
 };
 use co_ledger::{
     needs::{
-        Blocked,
         Item,
         Needs,
         NeedsError,
@@ -117,6 +120,8 @@ const NOW: &str = "2026-12-17T16:00:00+00:00";
 const ACCOUNTS: [&str; 3] = ["ada", "acme", "acme-labs"];
 /// The review groups PR 9 requires.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
+/// A merge of main into the head that was approved.
+const MERGED: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const STALE_PR: &str = "https://github.com/acme-labs/Engine/pull/13";
 const OTHER_PR: &str = "https://github.com/acme-labs/station/pull/8";
 const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
@@ -180,6 +185,8 @@ struct Case {
     github: FakeGitHub,
     /// The board's accounts: [`ACCOUNTS`] unless a test sets others.
     accounts: Vec<&'static str>,
+    /// Which approves of earlier commits count.
+    carried: Carried,
 }
 
 impl Case {
@@ -195,6 +202,7 @@ impl Case {
             task,
             github: FakeGitHub::new(),
             accounts: ACCOUNTS.to_vec(),
+            carried: Carried::default(),
         }
     }
 
@@ -215,6 +223,7 @@ impl Case {
         let reads = Reads {
             store: &self.store,
             github: &asks,
+            carried: &self.carried,
         };
         Ok(Needs::of(&reads, now)?)
     }
@@ -339,6 +348,7 @@ impl Case {
             methods: ALL_METHODS,
             by_itself: false,
             landed: None,
+            vetoers: Vec::new(),
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }
@@ -581,6 +591,37 @@ fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
     let company = case.needs_at(at(NOW), Table::Company)?;
     assert!(company.merge.is_empty());
     assert!(company.stale.is_empty());
+    assert_eq!(urls(&case.needs()?.merge), [URL]);
+    Ok(())
+}
+
+/// Break: count an approve at its own commit alone.
+#[test]
+fn a_request_that_merged_main_after_its_approves_still_waits_on_the_owner() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([hit(URL, 1.0, 0.2)]),
+    );
+    let merged = commit_id(MERGED);
+    let again = Verdict {
+        sha: Some(merged.clone()),
+        required: GROUPS
+            .iter()
+            .map(|group| group.iter().map(|role| (*role).to_owned()).collect())
+            .collect(),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    case.by("developer", again, Some("verdict"))?;
+    assert!(case.needs()?.merge.is_empty());
+    let merge = MainMerge {
+        pr: pull(URL),
+        merged,
+        reviewed: commit_id(HEAD),
+    };
+    case.carried = merge.recorded();
     assert_eq!(urls(&case.needs()?.merge), [URL]);
     Ok(())
 }
@@ -926,6 +967,7 @@ mod waits_on_the_owner {
             let reads = Reads {
                 store: &self.store,
                 github: &asks,
+                carried: &Carried::default(),
             };
             let needs = Needs::of(&reads, at(NOW))?;
             Ok(needs
@@ -1544,6 +1586,7 @@ fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
     let reads = Reads {
         store: &case.store,
         github: &asks,
+        carried: &Carried::default(),
     };
     let needs = Needs::of(&reads, at(NOW))?;
     assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));

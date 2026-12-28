@@ -1,9 +1,6 @@
 //! What is left to do for a pull request whose checks passed: its merge line, or whose reviews are still to come.
 
-use std::{
-    collections::BTreeSet,
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use co_core::{
     Config,
@@ -15,7 +12,10 @@ use co_core::{
 };
 use co_store::{
     index::Index,
-    roster::Roster,
+    roster::{
+        Absent,
+        Roster,
+    },
     task::{
         Carries,
         ChangedPaths,
@@ -53,20 +53,19 @@ impl Reviewed {
         pr: &PullRequestRef,
         author: &str,
         (index, roster): (&Index, &Roster),
-        mut gone: BTreeSet<String>,
+        gone: &Absent,
         config: &Config,
     ) -> Option<Reviewed> {
         let task = index.task_of(&pr.into()).ok().flatten()?;
         if task.settled.contains_key(pr) {
             return None;
         }
-        gone.insert(author.to_owned());
         let links = index.tasks().filter(|task| task.prs.contains_key(pr));
         Some(Reviewed {
             pr: pr.clone(),
             own: OwnChecks::<()>::allowed(&config.approvals.merge, pr, links),
             to: task
-                .lead(&gone)
+                .lead_beside(author, gone)
                 .map_or(MANAGER, |lead| task.name_of(lead, roster))
                 .to_owned(),
             task: index.share(task)?,

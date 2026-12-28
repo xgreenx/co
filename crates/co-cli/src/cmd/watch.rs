@@ -211,10 +211,15 @@ impl Company<'_> {
         }
         let ledger =
             Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let limits = self
+            .build()
+            .limits()
+            .map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
             staff: None,
+            limits: &limits,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),

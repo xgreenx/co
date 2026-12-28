@@ -45,10 +45,7 @@ use co_github::{
     Unread,
 };
 use co_messages::{
-    members::{
-        KeptStaff,
-        Staff as _,
-    },
+    members::Staff as _,
     messages::{
         record::Wake,
         room::{
@@ -61,6 +58,7 @@ use co_store::{
     called::called,
     index::Index,
     raised::TaskQuestions,
+    roster::Absent,
 };
 use jiff::{
     SignedDuration,
@@ -85,6 +83,7 @@ use crate::{
     },
     event::GitHubEvent,
     hook::Kind,
+    onduty::OnDuty,
     prs::Hears,
 };
 
@@ -352,7 +351,7 @@ impl Owned {
     /// The open requests of `index`'s open tasks that a member linked, none that was opened outside the company.
     fn all(
         index: &Index,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
         questions: &TaskQuestions,
     ) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
@@ -377,7 +376,7 @@ impl Owned {
 pub struct Conflicts<G> {
     /// Where the requests' heads and bases are read.
     pub github: Arc<G>,
-    staff: Arc<KeptStaff>,
+    staff: OnDuty,
     mirrors: Mirrors,
     heard: ConflictsHeard,
     /// What hears of each conflict there is, for the buttons.
@@ -396,7 +395,7 @@ impl<G: GitHub> Conflicts<G> {
     /// conflicts.
     pub fn of(
         github: Arc<G>,
-        staff: Arc<KeptStaff>,
+        staff: OnDuty,
         mirrors: Mirrors,
         heard: ConflictsHeard,
         room: Arc<Room>,
@@ -546,12 +545,12 @@ impl<G: GitHub> Conflicts<G> {
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
-        let ids = self.staff.read(|index, _| index.ids())?;
+        let ids = self.staff.read(|index, _, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
-        let owned = self
-            .staff
-            .read(|index, roster| Owned::all(index, &roster.fired, &questions))?;
-        let directory = self.staff.reach()?.directory;
+        let owned = self.staff.read(|index, roster, limits| {
+            Owned::all(index, &roster.gone(limits), &questions)
+        })?;
+        let directory = self.staff.staff.reach()?.directory;
         told.0.retain(|pr, _| owned.contains_key(pr));
         if whole {
             self.aside.clear();

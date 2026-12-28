@@ -12,7 +12,6 @@ mod store;
 
 pub use item::{
     Asked,
-    Blocked,
     Item,
     Owner,
     Priority,
@@ -42,6 +41,7 @@ use co_github::{
     Activity,
     Answers,
     Beside as _,
+    Carried,
     GitHub,
     GitHubError,
     MergeState,
@@ -146,6 +146,8 @@ pub struct Reads<'r> {
     pub store: &'r ReadStore,
     /// What GitHub says, asked from several threads at once.
     pub github: &'r (dyn Tells + Sync),
+    /// Which verdicts of earlier commits count, as GitHub last told.
+    pub carried: &'r Carried,
 }
 
 /// Tells what GitHub says of the open PRs and issues that can wait on the owner.
@@ -295,7 +297,7 @@ impl Needs {
         let searches = reads.github.searches()?;
         let every = reads.store.tasks()?;
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
-        let at_merge = company.at_merge();
+        let at_merge = company.at_merge(reads.carried);
         let approved = company.approved(searches.approved);
         let asked: Vec<PullRequestRef> = at_merge
             .prs

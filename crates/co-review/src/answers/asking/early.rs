@@ -102,7 +102,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let here = |row: &Row| {
             repo.is_none_or(|repo| {
-                row.repos_in(&task.repos)
+                task.works_in(row)
                     .iter()
                     .any(|one| one.eq_ignore_ascii_case(repo))
             })

@@ -1206,8 +1206,8 @@ impl Shelf {
 }
 
 /// A change of a file's kind calls its reviewers again. Break: name each change of kind alike, and the file that was approved
-/// as one kind and stands as another is in no step; or count one whose kind first changes later as new, and the paths that
-/// call a reviewer back for what it read miss it.
+/// as one kind and stands as another is in no step; or count `later`, which the request leaves alone until then, as one
+/// that it changed before.
 #[test]
 fn a_file_approved_as_one_kind_is_read_again_as_another() {
     use Stands::{
@@ -1256,7 +1256,7 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
         );
         assert_eq!(
             brought(&head),
-            (names(&["later", "run"]), names(&["beside.txt"])),
+            (names(&["run"]), names(&["beside.txt", "later"])),
             "{approved:?}, then {now:?}"
         );
     }

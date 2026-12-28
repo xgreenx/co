@@ -14,6 +14,11 @@ use co_core::{
     At,
     Build,
     Clock as _,
+    PrOutside,
+};
+use co_fixtures::tasks::{
+    pull,
+    session,
 };
 use co_messages::messages::{
     WatcherNotice,
@@ -433,6 +438,44 @@ fn nobody_is_asked_about_a_row_that_is_not_in_their_hands() {
     assert_eq!(desk.asks("11:12"), [""; 0]);
     desk.lifts("11:13");
     assert_eq!(desk.asks("11:14"), [""; 0], "it was asked before the hold");
+}
+
+/// Breaks: hold the review of a request from outside with the rest, or take the stop's time off its own; or go on with the
+/// review of one of ours.
+#[test]
+fn a_stop_that_excepts_a_row_asks_on_about_the_review_of_a_request_from_outside() {
+    let review = format!(
+        "| Oven. {URL} | cook (took; was free (developer)) | none, a review | – | 1 | open |"
+    );
+    let ours = Desk::kitchen(&[&review]);
+    ours.takes("10:00", "Oven");
+    ours.holds("10:01");
+    assert_eq!(ours.asks("10:20"), [""; 0]);
+
+    let theirs = Desk::kitchen(&[&review]);
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    theirs
+        .tasks
+        .append(TASK, &session(COOK), outside.into(), None)
+        .unwrap();
+    theirs.takes("10:00", "Oven");
+    theirs.holds("10:01");
+    assert_eq!(theirs.asks("10:20").len(), 1);
+}
+
+/// Break: go by the last take alone, and a member is asked about a row that the plan gave to another.
+#[test]
+fn nobody_is_asked_about_a_row_that_the_plan_gave_to_another() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    let plan = desk.task_file("plan.md");
+    let given = fs::read_to_string(&plan).expect("the plan");
+    let cell = OVEN.split('|').nth(2).expect("an owner");
+    fs::write(&plan, given.replace(cell, " baker ")).expect("the plan");
+    assert_eq!(desk.asks("11:00"), [""; 0]);
 }
 
 /// Break: ask at the first pass about the time that went before it.

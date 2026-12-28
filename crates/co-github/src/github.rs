@@ -9,6 +9,7 @@ pub mod answers;
 pub(crate) mod api;
 mod asks;
 pub mod beside;
+pub mod blocked;
 pub mod by_daemon;
 pub mod checkout;
 pub mod commit;

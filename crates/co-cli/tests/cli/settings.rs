@@ -2780,8 +2780,14 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     fs::write(&lints, "asked = false\n")?;
     let entries = build.join("unreleased.toml");
     fs::write(&entries, "")?;
+    fs::write(build.join("disk.toml"), "repos = []\nclones = []\n")?;
+    let second_look = build.join("second-look.toml");
+    fs::write(&second_look, "enforce_reviews = true\n")?;
     let missing = faults()?;
     let off = [
+        "`by_itself` of disk.toml",
+        "`only_way` of memory.toml",
+        "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
         "`next_piece` of routing.toml",
@@ -2802,6 +2808,9 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         )
     };
     let all = [
+        ("disk.toml", "by_itself"),
+        ("memory.toml", "only_way"),
+        ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
         ("routing.toml", "next_piece"),

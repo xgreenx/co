@@ -232,6 +232,18 @@ pub struct MergeState {
     /// Its merge; none while it is not merged.
     #[serde(default)]
     pub landed: Option<MergedAs>,
+    /// The repository's people whose last opinion asks for changes ([`GitHubReview::vetoers`]), whether or not its rules
+    /// count them.
+    #[serde(default)]
+    pub vetoers: Vec<String>,
+}
+
+impl MergeState {
+    /// Whether somebody asks for changes: one of the repository's people, or a reviewer its rules count.
+    pub fn asks_changes(&self) -> bool {
+        !self.vetoers.is_empty()
+            || self.decision == Some(ReviewDecision::ChangesRequested)
+    }
 }
 
 /// The merge of a pull request.
@@ -570,12 +582,31 @@ impl Activity {
         replies.chain([self.pushed]).max().flatten()
     }
 
-    /// Each note that asks something and is newer than our last push or reply, oldest first.
+    /// Itself with the comments of `conversation` for its notes, each with the edit that the note of its page here names:
+    /// GitHub's list of a conversation names none.
+    #[must_use]
+    pub fn in_conversation(self, conversation: Vec<Note>) -> Activity {
+        let edits: BTreeMap<String, At> = self
+            .notes
+            .into_iter()
+            .filter_map(|note| Some((note.url, note.edited?)))
+            .collect();
+        let edited = |note: Note| Note {
+            edited: note.edited.max(edits.get(&note.url).copied()),
+            ..note
+        };
+        Activity {
+            notes: conversation.into_iter().map(edited).collect(),
+            ..self
+        }
+    }
+
+    /// Each note that asks something and says it since our last push or reply, oldest first.
     pub fn waiting(&self) -> Vec<&Note> {
         let last = self.answered();
         self.notes
             .iter()
-            .filter(|n| last.is_none_or(|last| n.at > last) && n.asks())
+            .filter(|n| last.is_none_or(|last| n.since() > last) && n.asks())
             .collect()
     }
 
@@ -926,6 +957,11 @@ impl Head {
     /// Whether one of the repo's own people or the App opened it.
     pub fn opened_inside(&self) -> bool {
         self.member || self.author.is_app()
+    }
+
+    /// Whether a person outside the company opened it, who merges it.
+    pub fn outside(&self) -> bool {
+        self.author.opened_outside(self.author.is_bot())
     }
 
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by

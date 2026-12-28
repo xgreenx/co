@@ -158,6 +158,7 @@ fn told(status: MergeStatus) -> MergeState {
         methods: ALL_METHODS,
         by_itself: false,
         landed: None,
+        vetoers: Vec::new(),
     }
 }
 

@@ -313,7 +313,9 @@ impl Answer<OpenRoute> for Reading {
                         id: ask.id,
                         from: ask.member()?,
                         at: ask.at,
-                        review: mailroom.review_ask(ask).filter(|_| !ask.wants_words()),
+                        review: mailroom
+                            .review_ask(ask)
+                            .filter(|_| !mailroom.asks_for_words(ask)),
                         left: Vec::new(),
                     })
                 })

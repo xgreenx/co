@@ -1,6 +1,6 @@
 # Who reads a request again after a push: with `enforce_reviews = false` only those whose approve names a changed file,
-# but everybody for a new file and for those in `all_read`. `only_read_by` and `always_read_by` say otherwise for the
-# files and the roles they name.
+# but everybody for a file that the request touches for the first time and for those in `all_read`. `only_read_by` and
+# `always_read_by` say otherwise for the files and the roles they name.
 # Without the file every reviewer does.
 
 # Who reads a request again after a push that changes it.
@@ -21,7 +21,10 @@ roles = []
 files = ["**/tests/**/*.{json,log,txt}"]
 roles = ["team-lead", "architect", "developer", "performance-engineer"]
 
-# The files whose change these roles read all the same.
+# The files whose change these roles read all the same: those of `files`, and those that a `[[review.path]]` of
+# `routing.toml` gives an importance named here. So whoever is called first for a kind of file is called again when it
+# changes.
 [[always_read_by]]
 files = ["**/*.sol"]
+importance = ["security", "gate"]
 roles = ["security-auditor"]

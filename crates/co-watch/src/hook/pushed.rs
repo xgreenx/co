@@ -7,9 +7,12 @@ use co_core::{
     Sha,
     ShortSha as _,
 };
-use co_store::task::{
-    Carries,
-    Task,
+use co_store::{
+    roster::Absent,
+    task::{
+        Carries,
+        Task,
+    },
 };
 use std::{
     collections::{
@@ -37,7 +40,7 @@ impl<'p> Pushed<'p> {
 
     /// The members that gave the PR a verdict and none at this head: neither its author, nor one of `gone`, nor one the
     /// task unassigned since. A standing reviewer gives its verdict with no role on the task.
-    pub(crate) fn reviewers(&self, gone: &BTreeSet<String>) -> BTreeSet<&'p str> {
+    pub(crate) fn reviewers(&self, gone: &Absent) -> BTreeSet<&'p str> {
         Pushed::reviewers_of(self.task, self.url, Some(self.head), gone)
     }
 
@@ -47,7 +50,7 @@ impl<'p> Pushed<'p> {
         task: &'p Task,
         url: &PullRequestRef,
         head: Option<&Sha>,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
     ) -> BTreeSet<&'p str> {
         let subject = url.into();
         let change = task.first_name(&subject);
@@ -71,7 +74,7 @@ impl<'p> Pushed<'p> {
         given
             .into_iter()
             .filter(|(member, answered)| {
-                !answered && Some(*member) != author && !gone.contains(*member)
+                !answered && Some(*member) != author && !gone.has(member)
             })
             .map(|(member, _)| member)
             .collect()

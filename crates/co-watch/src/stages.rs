@@ -249,7 +249,7 @@ impl<'t> Resting<'t> {
                     row.unfinished()
                         && author.may_send(task, row)
                         && Next::of(&waits.state(&task.id, row), &[], None) == Next::Write
-                        && !hold.is_some_and(|hold| hold.holds(&task.id, row.id()))
+                        && !hold.is_some_and(|hold| hold.stops(task, row))
                 });
                 left.map(|row| (task.id.as_str(), row.id()))
             });
@@ -355,7 +355,7 @@ impl<G> StageReads<G> {
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
             let of = |(pr, ..): &(&PullRequestRef, _, _)| {
-                Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config)
+                Reviewed::of(pr, "", (index, roster), &gone, &set.config)
             };
             known.iter().map(of).collect()
         })?;

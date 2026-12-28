@@ -52,7 +52,8 @@ pub struct RunsOf<'a> {
 }
 
 impl RunsOf<'_> {
-    /// Whether a run for the row named `row`, or for none, that was added at `added` is one of this row.
+    /// Whether a run for the row named `row`, or for none, that was added at `added` belongs to this row. A run belongs to one
+    /// row alone; how long each row waited for it is another question, which the clock of the running rows answers.
     pub fn takes_in(&self, row: Option<&str>, added: Timestamp) -> bool {
         match row {
             Some(row) => row == self.row && added >= self.since,

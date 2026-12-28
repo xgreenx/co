@@ -16,15 +16,13 @@ use std::{
 
 use co_core::IfThere as _;
 use co_sys::{
+    Bytes,
     FreeSpace as _,
     Size,
 };
 use serde::Deserialize;
 
-use crate::{
-    lanes::Lane,
-    programs::GB,
-};
+use crate::lanes::Lane;
 
 /// How much of the disk the copies leave free, and when the output at each place goes.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -121,7 +119,8 @@ impl Output {
         let folder = self.folder();
         let held = match self.limits.most_gb {
             Some(_) => {
-                Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))? / GB
+                Size::of(slice::from_ref(&folder)).map_err(RoomError::io(&folder))?
+                    / Bytes::GB
             }
             None => 0,
         };
@@ -153,7 +152,7 @@ impl Output {
             .place
             .free_space()
             .map_err(RoomError::io(&self.place))?;
-        Ok(free / GB)
+        Ok(free / Bytes::GB)
     }
 
     fn is_short(&self) -> Result<bool, RoomError> {

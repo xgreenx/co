@@ -2,10 +2,7 @@
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     fmt,
     sync::Arc,
     time::Duration,
@@ -24,6 +21,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Refuses,
+    StaffLimits,
     SubjectError,
     TEAM_LEAD,
     TaskId,
@@ -72,9 +70,11 @@ use co_store::{
     order::Subtask,
     raised::TaskQuestions,
     roster::{
+        Absent,
         Roster,
         RosterError,
     },
+    settings::Settings,
     spec::{
         Building,
         Spec,
@@ -132,6 +132,8 @@ pub struct Nexts {
     pub store: Arc<ReadStore>,
     /// The tasks as the daemon keeps them.
     pub staff: Arc<KeptStaff>,
+    /// The settings, which say who is off.
+    pub settings: Settings,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
     /// The members' holds on pull requests.
@@ -160,10 +162,12 @@ impl Answer<NextRoute> for Nexts {
             tracing::warn!(%error, "co_watch::next::Nexts::answer: the decisions were not read");
         });
         let told = self.standings.told();
+        let set = self.settings.now();
         let reads = Reads {
             ledger: ledger.as_ref().ok().map(|read| &*read.ledger),
             store: &self.store,
             staff: Some(&self.staff),
+            limits: &set.limits,
             told: Some(&told),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
@@ -665,6 +669,8 @@ pub struct Reads<'r> {
     pub store: &'r ReadStore,
     /// The tasks as the daemon keeps them; none where `store` is read for them.
     pub staff: Option<&'r KeptStaff>,
+    /// What the members never take, which says who is off.
+    pub limits: &'r StaffLimits,
     /// What GitHub last told of the open requests.
     pub told: Option<&'r Told>,
     /// The requests that conflict with their base; none where the record of them did not read.
@@ -684,17 +690,13 @@ impl Reads<'_> {
         &self,
         task: &Task,
         member: &str,
-        roster: &Roster,
+        Around { roster, gone, .. }: &Around<'_>,
     ) -> Vec<Conflicting> {
-        let leads = task.lead(&roster.fired) == Some(member);
+        let leads = task.lead(gone) == Some(member);
         let conflicts = task
             .unsettled_prs()
             .filter_map(|pr| {
-                Some((
-                    pr,
-                    self.conflicts?.of(pr)?,
-                    task.developer(pr, &roster.fired)?,
-                ))
+                Some((pr, self.conflicts?.of(pr)?, task.developer(pr, gone)?))
             })
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
@@ -802,8 +804,10 @@ impl Next {
             Some(staff) => staff.read(|index, _| index.shared())?,
             None => reads.store.tasks()?.tasks,
         };
+        let roster = reads.store.roster()?;
         let around = Around {
-            roster: reads.store.roster()?,
+            gone: roster.gone(reads.limits),
+            roster,
             store: reads.store,
         };
         let open: Vec<&Task> = tasks
@@ -821,8 +825,8 @@ impl Next {
             .is_some_and(|one| one.role == MANAGER)
             || open.iter().any(|task| task.managed_by(member));
         let mut carry = reads.told.map(Told::carried);
-        let staffing = around.roster.staffing();
-        let merging = Merging::read(reads, member, staffing.gone, &tasks, &mut carry);
+        let gone = &around.gone;
+        let merging = Merging::read(reads, member, gone, &tasks, &mut carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
             behind: reads
@@ -844,9 +848,9 @@ impl Next {
             .collect();
         let questions = (reads.questions)(ids)?;
         for task in &open {
-            let rows = around.rows(task, member, staffing.gone)?;
+            let rows = around.rows(task, member)?;
             let moves = Moves {
-                staffing: &staffing,
+                gone,
                 rows: &rows,
                 merges: &merging,
                 questions: &questions,
@@ -859,14 +863,14 @@ impl Next {
                 why: why.iter().cloned().collect(),
             }));
             next.conflicts
-                .extend(reads.conflicting(task, member, &around.roster));
+                .extend(reads.conflicting(task, member, &around));
             next.rows.extend(RowTaken::of(
                 task,
                 member,
                 &around.roster,
                 reads.store.now().into(),
             ));
-            if task.lead(staffing.gone) == Some(member) {
+            if task.lead(gone) == Some(member) {
                 next.unbuilt.extend(around.unbuilt(task, &tasks)?);
                 next.unsaid.extend(reads.unsaid(task));
             }
@@ -876,7 +880,7 @@ impl Next {
                     .by_session(session)
                     .map_or(session, |one| one.name.as_str())
             };
-            let lead = task.lead(staffing.gone);
+            let lead = task.lead(gone);
             let managed = task.managed_by(member);
             let second = Second {
                 name: name(member),
@@ -892,7 +896,7 @@ impl Next {
                     .held
                     .iter()
                     .filter(|(pr, _)| {
-                        managed || task.developer(*pr, staffing.gone) == Some(member)
+                        managed || task.developer(*pr, gone) == Some(member)
                     })
                     .filter(|(pr, _)| task.prs.contains_key(*pr))
                     .flat_map(|(_, holds)| holds)
@@ -1065,19 +1069,18 @@ impl fmt::Display for Next {
 /// What a task's owners are read against besides its events: the staff's roster and the files of its folder.
 struct Around<'s> {
     roster: Arc<Roster>,
+    /// Who runs no task.
+    gone: Absent,
     store: &'s ReadStore,
 }
 
 impl Around<'_> {
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
-    fn rows(
-        &self,
-        task: &Task,
-        member: &str,
-        gone: &BTreeSet<String>,
-    ) -> Result<Vec<Row>, StoreError> {
+    fn rows(&self, task: &Task, member: &str) -> Result<Vec<Row>, StoreError> {
         if task.step() != Step::Execution
-            || !task.holding(&[TEAM_LEAD, MANAGER], gone).contains(&member)
+            || !task
+                .holding(&[TEAM_LEAD, MANAGER], &self.gone)
+                .contains(&member)
         {
             return Ok(Vec::new());
         }
@@ -1129,7 +1132,7 @@ impl Merging {
     fn read<C: Carries + ?Sized>(
         reads: &Reads<'_>,
         member: &str,
-        gone: &BTreeSet<String>,
+        gone: &Absent,
         tasks: &[Arc<Task>],
         carry: &mut C,
     ) -> Merging {

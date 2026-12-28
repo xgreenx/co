@@ -77,7 +77,10 @@ use co_store::{
     OwnerCell,
     index::Index,
     raised::TaskQuestions,
-    roster::Roster,
+    roster::{
+        Absent,
+        Roster,
+    },
     settings::{
         Settings,
         SettingsSet,
@@ -469,7 +472,7 @@ struct Open {
 impl Open {
     /// Those of `index`, each once, by the task it belongs to.
     fn all(
-        (index, roster): (&Index, &Roster),
+        (index, gone): (&Index, &Absent),
         set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
@@ -527,7 +530,7 @@ impl Open {
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
                 };
-                let lead = task.standing_lead(roster);
+                let lead = task.lead(gone);
                 one.lead = lead
                     .filter(|lead| !one.is_by(lead) && !task.has_written(name, lead))
                     .map(str::to_owned);
@@ -1516,7 +1519,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let set = self.settings.now();
         let mut open = self.staff.read(|index, roster| {
             Open::all(
-                (index, roster),
+                (index, &roster.gone(&set.limits)),
                 &set,
                 &questions,
                 &self.looked,

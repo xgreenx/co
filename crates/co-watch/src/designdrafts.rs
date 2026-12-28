@@ -28,13 +28,13 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Refuses,
+    StaffLimits,
     Whole as _,
     daemon::Route,
 };
 use co_messages::{
     answer::Answer,
     envelope::Asking,
-    members::KeptStaff,
     messages::{
         record::Wake,
         room::Room,
@@ -70,6 +70,7 @@ use crate::{
         PassError,
         Tell,
     },
+    onduty::OnDuty,
     state::{
         StateError,
         StateFile,
@@ -272,7 +273,7 @@ impl Refuses for NotIn {}
 /// The drafts of every design, in a file of the daemon's state: one is added, never changed, and nothing here shows one.
 pub struct DraftBox {
     kept: Mutex<StateFile<BTreeMap<PullRequestRef, Sheet>>>,
-    staff: Arc<KeptStaff>,
+    staff: OnDuty,
     /// Who has which seat of a design.
     board: CallBoard,
     /// Has the calls and the duty look again at each draft that came.
@@ -296,7 +297,7 @@ impl DraftBox {
     /// The drafts kept at `path`, for the designs of the tasks of `staff`, whose seats stand on `board`.
     pub fn open(
         path: PathBuf,
-        staff: Arc<KeptStaff>,
+        staff: OnDuty,
         board: CallBoard,
         news: CallNews,
         secrets: Arc<dyn Secrets>,
@@ -322,6 +323,11 @@ impl DraftBox {
         }
     }
 
+    /// The designs of the open tasks that wait for drafts.
+    fn called(&self) -> Result<Vec<Called>, Refusal> {
+        self.staff.read(Called::all)
+    }
+
     /// Keeps what `asking` hands in.
     fn take_in(
         &self,
@@ -332,10 +338,7 @@ impl DraftBox {
             return Err(NotIn::Secret(found).into());
         }
         let by = asking.member.as_str();
-        let called = self.staff.read(|index, roster| {
-            let mut all = Called::all(index, roster).into_iter();
-            all.find(|one| one.pr == pr)
-        })?;
+        let called = self.called()?.into_iter().find(|one| one.pr == pr);
         let roles = called.map(|one| one.roles).unwrap_or_default();
         let mut kept = self.kept.lock().whole();
         let mut all = kept.state().clone();
@@ -417,7 +420,8 @@ struct Called {
 
 impl Called {
     /// Those of the tasks in `index`.
-    fn all(index: &Index, roster: &Roster) -> Vec<Called> {
+    fn all(index: &Index, roster: &Roster, limits: &StaffLimits) -> Vec<Called> {
+        let gone = roster.gone(limits);
         let mut all = Vec::new();
         for task in index.shared() {
             for pr in task.unsettled_prs() {
@@ -441,7 +445,7 @@ impl Called {
                     since: ended.fold(since, At::max),
                     rows,
                     roles,
-                    lead: task.standing_lead(roster).map(str::to_owned),
+                    lead: task.lead(&gone).map(str::to_owned),
                 });
             }
         }
@@ -589,9 +593,9 @@ impl Duty for DesignDrafts {
         told: &mut DraftsTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
-        let staff = &self.drafts.staff;
+        let staff = &self.drafts.staff.staff;
         let hold = staff.members()?.roster.hold.clone();
-        let mut called = staff.read(Called::all)?;
+        let mut called = self.drafts.called()?;
         // A stop of the work called nobody.
         called.retain(|one| {
             !hold

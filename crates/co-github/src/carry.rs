@@ -59,6 +59,7 @@ pub use announced::{
     STANDS,
 };
 pub use carried::{
+    AsTold,
     Carried,
     Recorder,
     Untold,
@@ -76,6 +77,7 @@ pub use lent::{
     Lent,
 };
 pub use second_look::{
+    AlwaysReadBy,
     ReadBy,
     SecondLook,
 };
@@ -1120,7 +1122,9 @@ impl<'a> Carry<'a> {
             match read {
                 Ok(read) => Ok(read.map(|[then, now, between]| {
                     let step = then.step_to(&now, Some(&between));
-                    carry.second_look.read_by(verdict.role.as_str(), step)
+                    carry
+                        .second_look
+                        .read_by(verdict.role.as_str(), &pr.repo, step)
                 })),
                 Err(error) if error.answered() => {
                     if carry.first("step", pr, &[sha, given, base]) {

@@ -31,6 +31,7 @@ impl Starting<'_> {
                 staffed: StoreStaffed::of(
                     &home,
                     Arc::clone(&staff),
+                    settings.clone(),
                     Arc::clone(store.reading()),
                 ),
                 staff: Arc::clone(&staff),

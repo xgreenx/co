@@ -56,7 +56,7 @@ impl QueueRuns {
     fn red_whole(entry: &Entry) -> Option<RedRun> {
         let command = &entry.what.command;
         let whole = NamedTests::of(command).is_none_or(|tests| tests.names.is_empty());
-        let red = matches!(entry.end, Some(End::Failed(_)));
+        let red = entry.end.as_ref().is_some_and(End::failed);
         let (started, ended) = (
             Timestamp::from(entry.started?),
             Timestamp::from(entry.ended?),
