@@ -115,6 +115,9 @@ impl<'t> Walk<'_, 't> {
         }
         if kind.calls("arraypush") || kind.calls("arraypop") {
             if let Some(of) = of {
+                if kind.calls("arraypush") {
+                    self.grows(of, &all);
+                }
                 self.write(of, &all, &[]);
             }
             return all;

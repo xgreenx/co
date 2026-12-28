@@ -6,18 +6,24 @@ use std::{
     path::Path,
 };
 
+use co_callers::{
+    Asked,
+    Build,
+    Compiler,
+    Opened,
+    Readers,
+    Shelf,
+    Switched,
+    Whose,
+};
 use co_core::{
     At,
-    Build,
-    Command,
-    CommandRunner,
-    Done,
     Home,
-    RunError,
     System,
     daemon::{
         Request,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
@@ -26,13 +32,7 @@ use co_fixtures::{
     renamed::Renamed,
     tasks::REPO,
 };
-use co_lints::{
-    LintRules,
-    Linted,
-    Solidity,
-    Switched,
-    Texts,
-};
+use co_lints::Linted;
 use co_run::{
     End,
     Entry,
@@ -43,10 +43,6 @@ use co_run::{
 use co_watch::lints::LintRoute;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
-use sha2::{
-    Digest as _,
-    Sha256,
-};
 
 use crate::{
     pr::{
@@ -61,35 +57,13 @@ use crate::{
     },
 };
 
-const FORGE: &str =
-    r#"{"src":"src","remappings":[],"solc":"0.8.33","evm_version":"osaka"}"#;
-const VAULT: &str = include_str!("../../../co-lints/tests/lints/guards/Vault.sol");
-const OWN: &str = include_str!("../../../co-lints/tests/lints/guards/lib/Own.sol");
-const TREES: &str = include_str!("../../../co-lints/tests/lints/guards/trees.json");
-
-/// Stands in for forge and solc.
-struct Printed;
-
-impl CommandRunner for Printed {
-    fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
-        let program = command.argv().first().expect("a program").clone();
-        let text = if program.ends_with("forge") {
-            FORGE
-        } else {
-            TREES
-        };
-        Ok(Done {
-            program,
-            code: Some(0),
-            signal: None,
-            stdout: text.into(),
-            stderr: Vec::new(),
-        })
-    }
-}
+const VAULT: &str = include_str!("../../../co-callers/tests/callers/guards/Vault.sol");
+const OWN: &str = include_str!("../../../co-callers/tests/callers/guards/lib/Own.sol");
+const TREES: &str = include_str!("../../../co-callers/tests/callers/guards/trees.json");
 
 /// Breaks: say nothing where no machine tries them; ask before the run has ended; ask about a guard that a test noticed;
-/// add a second run for the same files; or take one that died for one that tried them.
+/// add a second run for the same files; take one that died for one that tried them; or start a compiler
+/// in the clone of who asks.
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
@@ -109,22 +83,8 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         // Its queue is empty.
         _ => Answer::of(&[(); 0]),
     });
-    let compiler = case.home.path().join(".svm/0.8.33");
-    fs::create_dir_all(&compiler).expect("a folder");
-    let prints = |text: &str| format!("#!/bin/sh\ncat <<'EOF'\n{text}\nEOF\n");
-    let tools = [
-        (case.tools.path().join("forge"), FORGE),
-        (compiler.join("solc-0.8.33"), TREES),
-    ];
-    for (tool, text) in &tools {
-        tool.script(&prints(text)).expect("a program");
-    }
-    let solc = fs::read(&tools[1].0).expect("the compiler");
-    let sum = hex::encode(Sha256::digest(solc));
-    let settings = format!("[solc]\n\"0.8.33\" = [\"{sum}\"]\n");
-    fs::write(company.at("build/lints.toml"), settings).expect("the settings");
-    let rules = LintRules::of(&Build::at(company.at("build"))).expect("they read");
-
+    // Without the file only what refuses is asked.
+    fs::write(company.at("build/lints.toml"), "").expect("the settings");
     let clone = tempfile::tempdir().expect("a clone");
     let clone = &clone.path().canonicalize().expect("its folder");
     clone.init("main");
@@ -151,6 +111,16 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         is_bot: true,
     };
     case.gh_by(&head, &base, &author);
+    let id = StoreId::of(case.folder.root()).expect("the store");
+    let state = Home::at(case.home.path()).state_dir(&id);
+    let shelf = Shelf::of(&state, &REPO.parse().expect("a repository"));
+    let commit = head.parse().expect("a commit");
+    let asked = Asked {
+        clone,
+        base: base.parse().expect("a commit"),
+        head: commit,
+    };
+    let switched = asked.kept_on(&shelf);
     let link = || {
         let ran = case.co("developer", &["pr", "link", &case.task, NEW], clone);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -162,10 +132,9 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         "{said}"
     );
 
-    let switched = switched(clone, case.home.path(), &rules);
-    let commit = head.parse().expect("a commit");
-    let (tree, laid) = InTurn::trees(&System::default(), clone, &commit, &switched.files)
-        .expect("the trees");
+    let (tree, laid) =
+        InTurn::trees(&System::default(), clone, &asked.head, &switched.files)
+            .expect("the trees");
     let turn = InTurn {
         tree: laid,
         option: Switched::OPTION.to_owned(),
@@ -183,7 +152,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             repo: REPO.parse().ok(),
             clone: clone.clone(),
             folder: "chain".into(),
-            commit: Some(commit),
+            commit: Some(asked.head),
             branch: None,
             tree: Some(tree),
             command: ["forge", "test"].map(str::to_owned).into(),
@@ -240,19 +209,39 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     assert!(!runs.join("2.json").exists());
 }
 
-/// The project of `clone` with its switches, as `co` lays them.
-fn switched(clone: &Path, home: &Path, rules: &LintRules) -> Switched {
-    let settings = ("chain/foundry.toml".to_owned(), "\n".to_owned());
-    let library = ("chain/lib/Own.sol".to_owned(), OWN.to_owned());
-    let before = Texts::from([settings, library]);
-    let mut after = before.clone();
-    after.insert("chain/src/Vault.sol".to_owned(), VAULT.to_owned());
-    let contracts = Solidity {
-        clone,
-        home,
-        runner: &Printed,
-        rules,
-    };
-    let mut read = contracts.read(&before, &after);
-    read.switched.pop().expect("a project")
+/// A change whose sides get their indexes by a stand-in for solc.
+trait Built {
+    /// Keeps the index of each side on `shelf`: the one project of the change, with a switch at each guard.
+    fn kept_on(&self, shelf: &Shelf) -> Switched;
+}
+
+impl Built for Asked<'_> {
+    fn kept_on(&self, shelf: &Shelf) -> Switched {
+        let home = tempfile::tempdir().expect("a home");
+        let compiler = home.path().join(".svm/0.8.33");
+        fs::create_dir_all(&compiler).expect("a folder");
+        let prints = format!("#!/bin/sh\ncat <<'EOF'\n{TREES}\nEOF\n");
+        let solc = compiler.join("solc-0.8.33");
+        solc.script(&prints).expect("a program");
+        let builds = tempfile::tempdir().expect("a folder");
+        let nowhere = Path::new("/nowhere");
+        let build = Build {
+            clone: self.clone,
+            folder: builds.path(),
+            program: nowhere,
+            clippy: nowhere,
+            compiler: Compiler::SERVES,
+            typescript: nowhere,
+            whose: Whose::Ours,
+            opened: Opened::default(),
+        };
+        let readers = Readers::of(build, home.path());
+        for commit in [&self.base, &self.head] {
+            let index = readers.index(commit, &System::default());
+            shelf.keep(&index.expect("an index"), None).expect("kept");
+        }
+        let switched = shelf.switched(self, &System::default());
+        let mut switched = switched.expect("an answer").expect("both sides are read");
+        switched.pop().expect("a project")
+    }
 }

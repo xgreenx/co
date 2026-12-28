@@ -286,7 +286,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "settings project || [ $? = 3 ]").then(&[grows(
         What::Programs,
         0,
-        "git tells whether the clone holds Rust, and its main branch",
+        "git tells whether the clone holds Rust",
     )]),
     typed("developer", "github"),
     typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),

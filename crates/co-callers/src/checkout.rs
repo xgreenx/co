@@ -2,8 +2,8 @@
 
 use crate::{
     Files,
-    Submodule,
     Whose,
+    submodules::Submodule,
 };
 use co_core::{
     Command,
@@ -61,6 +61,12 @@ impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
     pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
+        self.fit_the_disk(&[])?;
+        self.lay_own(folder, whose)
+    }
+
+    /// Lays them without a look at how much they take.
+    fn lay_own(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
         let env = match whose.is_others() {
@@ -78,6 +84,13 @@ impl Files<'_> {
         whose: Whose,
         submodules: &[Submodule],
     ) -> Result<(), CheckoutError> {
+        let beside = submodules.iter().map(|one| Files {
+            clone: &one.git_dir,
+            commit: &one.commit,
+            runner: self.runner,
+        });
+        let beside: Vec<_> = beside.collect();
+        self.fit_the_disk(&beside)?;
         // Git leaves the files of a submodule that the commit names no more, and cargo would find them.
         let laid = folder.join(".git").join(LAID);
         let before = fs::read_to_string(&laid)
@@ -95,21 +108,16 @@ impl Files<'_> {
                     .map_err(CheckoutError::at(&gone))?;
             }
         }
-        self.lay(folder, whose)?;
+        self.lay_own(folder, whose)?;
         let paths = submodules.iter().map(|one| format!("{}\n", one.path()));
         // Before their files, so that a build which is cut leaves none unknown.
         fs::write(&laid, paths.collect::<String>()).map_err(CheckoutError::at(&laid))?;
-        for one in submodules {
+        for (one, files) in submodules.iter().zip(&beside) {
             let at = folder.join(one.path());
             if leads_away(folder, one.path()).map_err(CheckoutError::at(&at))? {
                 let out = io::Error::other("a link of the commit leads out of its files");
                 return Err(CheckoutError::at(&at)(out));
             }
-            let files = Files {
-                clone: &one.git_dir,
-                commit: &one.commit,
-                runner: self.runner,
-            };
             files.lay_by(&at, &Env::current().real().own_git(), false)?;
         }
         Ok(())

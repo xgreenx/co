@@ -1,4 +1,4 @@
-//! What our lints find in JavaScript and TypeScript, and which of it a change brings.
+//! What our lints find in the scripts or the contracts of a commit, and which of it a change brings.
 
 use co_facts::Find;
 use serde::{
@@ -13,26 +13,32 @@ use std::{
     },
 };
 
-/// The lint whose place may stand in a file that the change leaves alone: the last use went from another one.
-const UNUSED: &str = "unused-code";
+/// The lints whose place may stand in a file that the change leaves alone, where that was read before it too: the last use
+/// went from another one, or another one now opens it.
+const ANYWHERE: [&str; 4] = [
+    "contract-hole",
+    "loosened-check",
+    "open-list-loop",
+    "unused-code",
+];
 
-/// A place that a lint asks about, as the script tells it.
+/// A place that a lint asks about.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Place {
-    file: String,
-    line: u32,
-    lint: String,
+    pub(crate) file: String,
+    pub(crate) line: u32,
+    pub(crate) lint: String,
     /// The names that it is about, such as the flags that stand for one state.
-    of: Vec<String>,
+    pub(crate) of: Vec<String>,
     /// How large it is, such as the branches of a chain; none where its names say it all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    size: Option<u32>,
-    says: String,
+    pub(crate) size: Option<u32>,
+    pub(crate) says: String,
 }
 
-/// What the lints find in the scripts of a commit.
+/// What the lints find in the scripts or in the contracts of a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Scripts {
+pub(crate) struct Places {
     /// The files that were read.
     read: BTreeSet<String>,
     places: Vec<Place>,
@@ -59,11 +65,11 @@ impl Place {
     }
 }
 
-impl Scripts {
+impl Places {
     /// The `places` that they found in the files that were `read`.
-    pub(crate) fn of(mut places: Vec<Place>, read: BTreeSet<String>) -> Scripts {
+    pub(crate) fn of(mut places: Vec<Place>, read: BTreeSet<String>) -> Places {
         places.sort_unstable();
-        Scripts { read, places }
+        Places { read, places }
     }
 
     /// Whether the compiler read `file`.
@@ -73,7 +79,7 @@ impl Scripts {
 
     /// What a change to the files `touched` brings, where the lints found `before` without it. A place that lost a branch or a
     /// flag, or that moved to another file, is none.
-    pub(crate) fn since(&self, before: &Scripts, touched: &BTreeSet<&str>) -> Vec<Find> {
+    pub(crate) fn since(&self, before: &Places, touched: &BTreeSet<&str>) -> Vec<Find> {
         let mut met: BTreeMap<(&str, &str, String), u32> = BTreeMap::new();
         let mut new: Vec<(&Place, String)> = Vec::new();
         for place in &self.places {
@@ -94,7 +100,9 @@ impl Scripts {
             });
         }
         let new = new.into_iter().filter(|(place, _)| {
-            place.lint == UNUSED || touched.contains(place.file.as_str())
+            touched.contains(place.file.as_str())
+                || (ANYWHERE.contains(&place.lint.as_str())
+                    && before.has_read(&place.file))
         });
         let mut finds: Vec<Find> = new
             .map(|(place, key)| Find {

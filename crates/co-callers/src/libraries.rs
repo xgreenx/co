@@ -1,5 +1,6 @@
 //! The files of a commit together with those of its libraries, the repositories that its submodules name. A library is
-//! fetched by its commit into a store that has no working copy, and read as the commit itself is: by git, as text.
+//! fetched by its commit into a store that has no working copy. Contracts are read there as the commit itself is: by git,
+//! as text. For a build that compiles they are laid among the files.
 
 use crate::{
     Files,
@@ -8,7 +9,9 @@ use crate::{
         Fence,
         May,
     },
+    submodules::Submodule,
     texts::{
+        MOST_PATHS,
         MOST_TEXT,
         Texts,
     },
@@ -50,7 +53,7 @@ const DEEPEST: usize = 4;
 /// How many are fetched for one commit.
 const MOST: usize = 48;
 /// The file that names a repository's submodules.
-const MODULES: &str = ".gitmodules";
+pub(crate) const MODULES: &str = ".gitmodules";
 /// What git says where another try gets no other answer: the repository is not there or asks for a sign-in, it lacks the
 /// commit, or it leads elsewhere.
 const FOR_GOOD: [&str; 4] = [
@@ -61,6 +64,8 @@ const FOR_GOOD: [&str; 4] = [
 ];
 /// How git lists a submodule: by its commit.
 const LINK: &str = "160000 commit ";
+/// Git's own form, which has the commit of each.
+const LISTED: &str = "--full-tree";
 
 /// A public repository on GitHub, in each form that git takes. No other machine is asked: the address is written by whoever
 /// wrote the commit.
@@ -141,7 +146,8 @@ impl Module {
         let git = |words: &[&str]| {
             let command = Command::git(words, GIT)
                 .cwd(files.clone)
-                .env(Env::current().real().for_repo().own_git());
+                .env(Env::current().real().for_repo().own_git())
+                .at_most("the names of its libraries", MOST_PATHS);
             files.runner.run(&command)
         };
         let blob = format!("{commit}:{MODULES}");
@@ -174,7 +180,7 @@ impl Module {
             .into_values()
             .filter_map(|(path, url)| Some((path?, url?)))
             .collect();
-        let listed = git(&["ls-tree", "-r", "-z", &commit])?.checked()?.stdout;
+        let listed = files.listed(LISTED)?;
         let listed = String::from_utf8_lossy(&listed);
         let modules = listed.split('\0').filter_map(|line| {
             let (commit, path) = line.strip_prefix(LINK)?.split_once('\t')?;
@@ -185,6 +191,32 @@ impl Module {
             Some((path.to_owned(), module))
         });
         Ok(modules.collect())
+    }
+}
+
+/// The submodules of a commit for a build that compiles it.
+#[derive(Debug, Default)]
+pub(crate) struct Brought {
+    /// Those to lay among its files.
+    pub(crate) held: Vec<Submodule>,
+    /// Why another is not there, by its folder.
+    pub(crate) missing: BTreeMap<String, String>,
+}
+
+impl Brought {
+    /// What a build went without; none where all are there. The words of `others` are not told.
+    pub(crate) fn without(&self, others: bool) -> Option<String> {
+        if self.missing.is_empty() {
+            return None;
+        }
+        if others {
+            return Some("a submodule that is not to be had".to_owned());
+        }
+        let missing = self.missing.iter();
+        let missing: Vec<String> = missing
+            .map(|(at, why)| format!("the submodule `{at}`: {why}"))
+            .collect();
+        Some(missing.join("; "))
     }
 }
 
@@ -262,6 +294,8 @@ impl<'s> Store<'s> {
             "-c",
             "core.hooksPath=/dev/null",
             "-c",
+            "fetch.fsckObjects=true",
+            "-c",
             "maintenance.auto=false",
             // One pack, which is there whole or not at all.
             "-c",
@@ -307,12 +341,45 @@ impl<'s> Store<'s> {
         fence.lets(may, self.runner).run(&command)
     }
 
+    /// Each submodule that `files` themselves name, to lay among them.
+    pub(crate) fn brought(&self, files: &Files<'_>) -> Result<Brought, NoPart> {
+        let mut brought = Brought::default();
+        for (path, module) in Module::all(files)? {
+            if let Some(fence) = self.fence {
+                fence.has_time()?;
+            }
+            let at = Submodule::at(&path, module.commit.clone(), self.folder.clone());
+            let held = match at {
+                None => Err("its path leads out of the files".to_owned()),
+                Some(_) if brought.held.len() >= MOST => {
+                    Err("it is one of too many".to_owned())
+                }
+                Some(at) => self.bring(&module)?.map(|()| at),
+            };
+            match held {
+                Ok(held) => brought.held.push(held),
+                Err(why) => {
+                    brought.missing.insert(path, why);
+                }
+            }
+        }
+        Ok(brought)
+    }
+
     /// The repository of `module`, which stands in `deep` libraries; the reason where it is not to be had.
     fn mount(
         &self,
         module: &Module,
         deep: usize,
     ) -> Result<Result<Mount, String>, NoPart> {
+        Ok(match self.bring(module)? {
+            Ok(()) => Ok(Mount::of(&self.files(&module.commit), deep)?),
+            Err(why) => Err(why),
+        })
+    }
+
+    /// Has the commit of `module` in the store; the reason where it is not to be had.
+    fn bring(&self, module: &Module) -> Result<Result<(), String>, NoPart> {
         if !self.holds(&module.commit)? {
             let address = module.address.as_deref().ok_or(NoAddress);
             let address = match address.and_then(str::parse::<Address>) {
@@ -341,12 +408,12 @@ impl<'s> Store<'s> {
                 }
                 Some(false) => {
                     return Err(NoPart::NoNetwork(format!(
-                        "{address}, a library of the contracts, gave no answer now"
+                        "{address}, which the commit names, gave no answer now"
                     )));
                 }
             }
         }
-        Ok(Ok(Mount::of(&self.files(&module.commit), deep)?))
+        Ok(Ok(()))
     }
 }
 

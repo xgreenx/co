@@ -40,6 +40,7 @@ use crate::{
         Names,
         TooMany,
     },
+    texts::MOST_TEXT,
 };
 
 /// How long one git may take.
@@ -232,11 +233,12 @@ struct Repository<'r> {
 }
 
 impl Repository<'_> {
-    /// What git's `args` print; nothing where a search finds nothing.
-    fn git(&self, args: &[&str]) -> Result<String, RunError> {
+    /// `what` git's `args` print; nothing where a search finds nothing.
+    fn git(&self, what: &'static str, args: &[&str]) -> Result<String, RunError> {
         let command = Command::git(args, GIT)
             .cwd(self.folder)
-            .env(Env::current().real().for_repo());
+            .env(Env::current().real().for_repo())
+            .at_most(what, MOST_TEXT);
         let done = self.runner.run(&command)?;
         if done.code == Some(1) && done.stderr.is_empty() {
             return Ok(String::new());
@@ -362,7 +364,7 @@ impl Uses<'_> {
     ) -> Result<(Vec<String>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
         let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
-        let told = own.git(&args)?;
+        let told = own.git("the changed files", &args)?;
         let files = told.split('\0').filter(|file| !file.is_empty());
         let of_tests = |file: &str| {
             file.split('/')
@@ -422,7 +424,12 @@ impl Uses<'_> {
             args.extend([commit, "--", "."]);
             let passed_over = PASSED_OVER.map(|glob| format!(":(exclude){glob}"));
             args.extend(passed_over.iter().map(String::as_str));
-            let printed = (Repository { folder, runner }).git(&args)?;
+            let printed = match (Repository { folder, runner })
+                .git("the lines that hold a changed name", &args)
+            {
+                Err(RunError::TooMuch { .. }) => return Ok(None),
+                printed => printed?,
+            };
             // The lines that the next one goes on from, with its file and its number.
             let (mut above, mut next) = (VecDeque::new(), None);
             for line in printed.lines() {

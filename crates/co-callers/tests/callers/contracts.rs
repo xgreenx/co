@@ -1,6 +1,7 @@
 //! Contracts: who calls what, from the tree that solc printed of `contracts/`.
 
 use crate::{
+    NOWHERE,
     Told as _,
     code::write,
 };
@@ -65,13 +66,31 @@ const FILES: [(&str, &str); 7] = [
 
 /// This machine with GitHub in a folder of its own.
 #[derive(Default)]
-struct Machine {
+pub(crate) struct Machine {
     /// The repositories by their addresses.
     serves: Vec<(&'static str, PathBuf)>,
     /// What git says where none has the address; as of one that needs a sign-in without it.
     says: Option<&'static str>,
     /// The addresses that were fetched from.
     fetched: Mutex<Vec<String>>,
+}
+
+impl Machine {
+    /// One that finds `folder` at `address`.
+    pub(crate) fn serving(address: &'static str, folder: &Path) -> Machine {
+        Machine {
+            serves: vec![(address, folder.to_owned())],
+            ..Machine::default()
+        }
+    }
+
+    /// One whose git finds nothing and `says` why.
+    pub(crate) fn saying(says: &'static str) -> Machine {
+        Machine {
+            says: Some(says),
+            ..Machine::default()
+        }
+    }
 }
 
 impl CommandRunner for Machine {
@@ -103,7 +122,7 @@ impl CommandRunner for Machine {
 }
 
 /// A repository that names others as its submodules.
-trait Linked {
+pub(crate) trait Linked {
     /// Commits all with each of `modules`: its path here, its address and its commit.
     fn commit_with(&self, modules: &[(String, &str, &str)]) -> Sha;
 }
@@ -146,6 +165,28 @@ impl Clone {
         clone
     }
 
+    /// One whose compiler prints `trees` of whatever it is asked.
+    pub(crate) fn printing(trees: &str) -> Clone {
+        let clone = Clone::new();
+        write(clone.home.path(), &format!("{KEPT}/trees.json"), trees);
+        clone
+    }
+
+    /// A commit of a project that holds `files`, by their paths in it, and no other.
+    pub(crate) fn holding(&self, files: &[(&str, &str)]) -> Sha {
+        let chain = self.folder.path().join("chain");
+        if chain.exists() {
+            fs::remove_dir_all(&chain).expect("it goes");
+        }
+        for (path, text) in files.iter().chain(&[("foundry.toml", "")]) {
+            write(&chain, path, text);
+        }
+        let folder = self.folder.path();
+        folder.run(&["add", "-A"]);
+        folder.run(&["commit", "-q", "--allow-empty", "-m", "the contracts"]);
+        folder.head().parse().expect("a commit")
+    }
+
     /// Puts what stands in for solc where forge would.
     fn install(&self, version: &str) {
         let kept = self.home.path().join(".svm").join(version);
@@ -160,7 +201,7 @@ impl Clone {
     }
 
     /// The index of `commit`, or why there is none.
-    fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
+    pub(crate) fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
         self.read_on(&Machine::default(), commit)
     }
 
@@ -178,16 +219,26 @@ impl Clone {
         machine: &dyn CommandRunner,
         commit: &Sha,
     ) -> Result<Index, NoPart> {
-        let nowhere = Path::new("/nowhere");
+        self.read_with(Path::new(NOWHERE), whose, machine, commit)
+    }
+
+    /// The index of `commit`, whose scripts the programs in `typescript` read.
+    pub(crate) fn read_with(
+        &self,
+        typescript: &Path,
+        whose: Whose,
+        machine: &dyn CommandRunner,
+        commit: &Sha,
+    ) -> Result<Index, NoPart> {
+        let nowhere = Path::new(NOWHERE);
         let build = Build {
             clone: self.folder.path(),
             folder: self.kept.path(),
             program: nowhere,
             clippy: nowhere,
             compiler: Compiler::SERVES,
-            typescript: nowhere,
+            typescript,
             whose,
-            submodules: &[],
             opened: Opened::default(),
         };
         Readers::of(build, self.home.path()).index(commit, machine)
@@ -718,6 +769,20 @@ fn contracts_of_too_much_text_are_not_read() {
     write(clone.folder.path(), "chain/src/Large.sol", &large);
     let refused = clone.read(&clone.commit(&[])).expect_err("no index");
     assert_eq!(refused.to_string(), "the contracts take more than 64 MB");
+}
+
+/// Break: hold all that git tells of the libraries.
+#[test]
+fn libraries_of_too_many_names_are_not_read() {
+    let clone = Clone::new();
+    let named = format!("[submodule \"kit\"]\n\tpath = {}\n", "k".repeat(16 << 20));
+    write(clone.folder.path(), ".gitmodules", &named);
+    let refused = clone.read(&clone.commit(&[]));
+    let why = "the names of its libraries take more than 16 MB";
+    assert!(
+        matches!(&refused, Err(NoPart::InCommit(said)) if said == why),
+        "{refused:?}"
+    );
 }
 
 /// Breaks: take the first or the last line that is about an import; or hand solc a target as it is written, by which it

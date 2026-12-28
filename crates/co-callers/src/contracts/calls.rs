@@ -65,22 +65,12 @@ enum Named<'t> {
 impl<'t> Mention<'t> {
     /// Those in `node`, a whole declaration.
     fn all(node: &'t Node) -> Vec<Mention<'t>> {
-        let mut found = Vec::new();
-        let mut open = vec![node];
-        while let Some(node) = open.pop() {
-            let mut put = |names| {
-                found.push(Mention {
-                    at: node.src.start,
-                    names,
-                })
-            };
-            let own = Named::of(node);
-            own.into_iter().for_each(&mut put);
-            let below = node.below.iter().rev();
-            let below = below.filter(|(role, _)| *role != Role::Documentation);
-            open.extend(below.map(|(_, node)| node));
-        }
-        found
+        let named = |node: &'t Node| {
+            let names = Named::of(node)?;
+            let at = node.src.start;
+            Some(Mention { at, names })
+        };
+        node.within().filter_map(named).collect()
     }
 }
 

@@ -21,6 +21,8 @@ use std::{
 
 /// The most links between the contracts of a project that are held: far more than code that somebody wrote has.
 const MOST_LINKS: usize = 2_000_000;
+/// The most values that are noted on the way through all calls, each with what it comes from: far more too.
+const MOST_NOTES: usize = 2_000_000;
 /// The most bytes in the name of a contract, of what it declares or of its file: each function is told with all three.
 const LONGEST: usize = 1_000;
 
@@ -28,6 +30,7 @@ const LONGEST: usize = 1_000;
 pub(crate) struct Limits<'f> {
     fence: Option<&'f Fence>,
     links: Cell<usize>,
+    notes: Cell<usize>,
 }
 
 impl Limits<'_> {
@@ -43,6 +46,18 @@ impl Limits<'_> {
                 "the contracts lead to each other in more than {MOST_LINKS} ways"
             ))),
             false => Ok(()),
+        }
+    }
+
+    /// Counts `more` that is noted on the way through a call; refused where that or the time is too much.
+    pub(crate) fn note(&self, more: usize) -> Result<(), NoPart> {
+        let notes = self.notes.get().saturating_add(more);
+        self.notes.set(notes);
+        match notes > MOST_NOTES {
+            true => Err(NoPart::InCommit(format!(
+                "the calls of the contracts pass on more than {MOST_NOTES} values"
+            ))),
+            false => self.hold(0),
         }
     }
 
@@ -103,6 +118,7 @@ impl<'t> Code<'t> {
             limits: Limits {
                 fence,
                 links: Cell::default(),
+                notes: Cell::default(),
             },
         };
         for (file, tree) in trees {
@@ -277,7 +293,7 @@ impl Node {
     }
 
     /// Whether it is a type, so that whoever names it may meet a change of it: an error and an event have a form too.
-    fn is_type(&self) -> bool {
+    pub(crate) fn is_type(&self) -> bool {
         matches!(
             self.kind.as_str(),
             "EnumDefinition"

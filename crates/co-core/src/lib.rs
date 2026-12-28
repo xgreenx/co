@@ -34,6 +34,7 @@ mod json;
 mod launchd;
 mod lenient;
 mod live;
+mod made;
 mod okapi;
 mod orbit;
 mod pattern;
@@ -213,6 +214,10 @@ pub use lenient::{
     Object,
 };
 pub use live::Live;
+pub use made::{
+    LONGEST_SOURCE,
+    Made,
+};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use point::{

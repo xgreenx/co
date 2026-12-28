@@ -5,6 +5,11 @@ use std::{
     fmt,
 };
 
+use crate::{
+    NoPart,
+    contracts::code::Limits,
+};
+
 use super::{
     code::Code,
     tree::Place,
@@ -51,9 +56,11 @@ impl Hole {
     pub(crate) fn among<'s>(
         code: &Code<'_>,
         calls: impl IntoIterator<Item = &'s Seen>,
-    ) -> Vec<(Place, Hole, String)> {
+        limits: &Limits<'_>,
+    ) -> Result<Vec<(Place, Hole, String)>, NoPart> {
         let mut holes = BTreeSet::new();
         for call in calls {
+            limits.hold(0)?;
             // What a check compares with the caller is the caller's own, or theirs to use.
             let theirs: BTreeSet<Origin> = call
                 .checks
@@ -68,7 +75,10 @@ impl Hole {
         }
         let holes = holes.into_iter();
         holes
-            .map(|(place, hole)| (place, hole, code.around(place)))
+            .map(|(place, hole)| {
+                limits.hold(0)?;
+                Ok((place, hole, code.around(place)))
+            })
             .collect()
     }
 }

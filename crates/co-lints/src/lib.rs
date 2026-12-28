@@ -18,7 +18,6 @@ mod growth;
 mod lints;
 mod project;
 mod script;
-mod solidity;
 mod tree;
 mod untested;
 mod words;
@@ -53,11 +52,5 @@ pub use project::Project;
 pub use script::{
     Script,
     Unparsed,
-};
-pub use solidity::{
-    InContracts,
-    Solidity,
-    Switched,
-    Texts,
 };
 pub use tree::Tree;

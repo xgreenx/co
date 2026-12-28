@@ -20,6 +20,16 @@ const GIT: Duration = Duration::from_secs(60);
 /// commit may name a lot.
 pub(crate) const MOST_TEXT: u64 = 64 << 20;
 
+/// The most bytes that the paths of a commit may take, or what else git lists of it.
+pub(crate) const MOST_PATHS: u64 = 16 << 20;
+
+/// The most bytes that the files of a commit may take on the disk. A tree that stands in many places of a commit is held
+/// once by git and written for each.
+pub(crate) const MOST_LAID: u64 = 2 << 30;
+
+/// The least that a file takes on the disk.
+const BLOCK: u64 = 4096;
+
 /// The text of each file of a commit, by its path.
 pub(crate) type Texts = BTreeMap<String, String>;
 
@@ -73,21 +83,47 @@ impl Ids {
 }
 
 impl Files<'_> {
+    /// What git lists of each as `form` says, a zero byte behind each.
+    pub(crate) fn listed(&self, form: &str) -> Result<Vec<u8>, RunError> {
+        let commit = self.commit.to_string();
+        let command = Command::git(["ls-tree", "-r", "-z", form, &commit], GIT)
+            .cwd(self.clone)
+            .env(Env::current().real().for_repo())
+            .at_most("the paths of the commit", MOST_PATHS);
+        Ok(self.runner.run(&command)?.checked()?.stdout)
+    }
+
+    /// Refuses them where they take more on the disk, with those `beside` them, than a build may lay there.
+    pub(crate) fn fit_the_disk(&self, beside: &[Files<'_>]) -> Result<(), RunError> {
+        let mut laid = self.on_the_disk()?;
+        for files in beside {
+            laid = laid.saturating_add(files.on_the_disk()?);
+        }
+        match laid > MOST_LAID {
+            true => Err(RunError::TooMuch {
+                what: "the files of the commit",
+                most: MOST_LAID,
+            }),
+            false => Ok(()),
+        }
+    }
+
+    /// How many bytes of the disk they take.
+    fn on_the_disk(&self) -> Result<u64, RunError> {
+        let sizes = self.listed("--format=%(objectsize)")?;
+        let sizes = String::from_utf8_lossy(&sizes);
+        // A submodule has none.
+        let sizes = sizes
+            .split('\0')
+            .filter_map(|size| size.trim().parse::<u64>().ok());
+        Ok(sizes.fold(0, |laid: u64, size| {
+            laid.saturating_add(size.max(1).next_multiple_of(BLOCK))
+        }))
+    }
+
     /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
     pub fn paths(&self) -> Result<Vec<String>, RunError> {
-        let command = Command::git(
-            [
-                "ls-tree",
-                "-r",
-                "-z",
-                "--name-only",
-                &self.commit.to_string(),
-            ],
-            GIT,
-        )
-        .cwd(self.clone)
-        .env(Env::current().real().for_repo());
-        let listed = self.runner.run(&command)?.checked()?.stdout;
+        let listed = self.listed("--name-only")?;
         let paths = listed
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty());

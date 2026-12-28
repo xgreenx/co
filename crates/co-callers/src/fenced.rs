@@ -152,6 +152,8 @@ impl Linker {
 pub(crate) enum Step {
     /// Gets the packages from other machines. No program but the toolchain's starts.
     Fetch,
+    /// Gets them too, and writes which versions it chose to the `Cargo.lock` that the commit lacks.
+    Lock,
     /// Compiles, and so runs what the project says, without a network.
     Compile,
 }
@@ -161,7 +163,7 @@ impl Step {
     /// cargo says, so none of that is told.
     fn failed(self) -> &'static str {
         match self {
-            Step::Fetch => {
+            Step::Fetch | Step::Lock => {
                 "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
             Step::Compile => "error: the code does not compile here, without a network",
@@ -202,6 +204,8 @@ pub(crate) struct Fenced {
     linker: Linker,
     /// The checkout.
     code: PathBuf,
+    /// The workspace, by its folder there.
+    workspace: PathBuf,
     /// The packages that cargo fetched for this build alone.
     store: PathBuf,
     built: PathBuf,
@@ -263,6 +267,7 @@ impl Fencing<'_> {
             linker: Linker::of(&toolchain, &folder, runner)?,
             toolchain,
             code,
+            workspace,
             store,
             built,
             programs: [real(self.program)?, real(self.clippy)?],
@@ -311,9 +316,12 @@ impl Fenced {
     ) -> Steps<'f> {
         let toolchain = self.toolchain.0.clone();
         let may = match step {
-            Step::Fetch => May {
+            Step::Fetch | Step::Lock => May {
                 starts: vec![toolchain],
-                writes: vec![self.store.clone()],
+                writes: [self.store.clone()]
+                    .into_iter()
+                    .chain((step == Step::Lock).then(|| self.workspace.clone()))
+                    .collect(),
                 outside: true,
                 ..May::default()
             },
@@ -362,7 +370,7 @@ impl CommandRunner for Steps<'_> {
             .program(&name)
             .to_string_lossy()
             .into_owned();
-        // In the fetch no word of the project's reaches a program that has a network.
+        // Where it fetches, no word of the project's reaches a program that has a network.
         let variables = (self.step == Step::Compile && name == "cargo")
             .then(|| self.fenced.variables.words());
         let argv = [program]

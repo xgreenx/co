@@ -21,8 +21,6 @@ pub enum CopyUse {
     Runs,
     /// A revert is tried, for a press and for a command that merges.
     Reverts,
-    /// What a repository names of others by their commits is built with it.
-    Submodules,
 }
 
 impl CopyUse {
@@ -37,7 +35,6 @@ impl CopyUse {
             CopyUse::Names => "names",
             CopyUse::Runs => "runs",
             CopyUse::Reverts => "reverts",
-            CopyUse::Submodules => "submodules",
         }
     }
 }

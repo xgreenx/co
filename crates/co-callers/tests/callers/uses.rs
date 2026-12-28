@@ -663,18 +663,20 @@ fn options_of_too_many_commands_are_told_as_not_looked_for() {
     assert_eq!(found.used, []);
 }
 
-/// Breaks, each in turn: hand git the fields however many they are; compare every line with every one; or keep every line
-/// that uses one.
+/// Breaks, each in turn: hand git the fields however many they are; compare every line with every one; keep every line
+/// that uses one; or hold all lines however long they are.
 #[test]
 fn fields_that_are_too_many_are_told_as_not_looked_for() {
     let named = |count: usize| (0..count).map(|one| format!("row_{one}"));
     let every = named(150).collect::<Vec<_>>().join(" ") + "\n";
     let long = format!("row_0 {}\n", " ".repeat(300_000));
     let many = every.repeat(150);
+    let longest = format!("row_0 {}\n", " ".repeat(64 << 20));
     for (count, script) in [
         (8_000, SCRIPT),
         (5_000, long.as_str()),
         (150, many.as_str()),
+        (1, longest.as_str()),
     ] {
         let shop = Shop::new();
         let fields: String = named(count)
