@@ -94,7 +94,7 @@ use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The guard on the second line of the contract.
-const GUARD: &str = r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4}}"#;
+const GUARD: &str = r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4},"word":"Random"}"#;
 
 /// Makes GitHub tell something else of a request.
 type Changes = fn(&mut Head);
