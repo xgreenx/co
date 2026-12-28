@@ -427,12 +427,12 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.plan(id), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
-        let takers =
-            rows.filter(|row| row.unfinished())
-                .filter_map(|row| match row.cell() {
-                    Some(OwnerCell::Took { by, .. }) => Some(by),
-                    _ => None,
-                });
+        let takers = rows
+            .filter(|row| row.open())
+            .filter_map(|row| match row.cell() {
+                Some(OwnerCell::Took { by, .. }) => Some(by),
+                _ => None,
+            });
         Ok(Look {
             still,
             hold: roster.hold.clone(),
@@ -591,11 +591,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         {
             let mut rows: BTreeMap<&str, Vec<String>> = BTreeMap::new();
             for task in open {
-                let taken = look
-                    .waits
-                    .rows(&task.id)
-                    .iter()
-                    .filter(|row| row.unfinished());
+                let taken = look.waits.rows(&task.id).iter().filter(|row| row.open());
                 let taken = taken.filter_map(|row| Taken::of(look, task, row));
                 for taken in taken.filter(|taken| taken.by == member.name) {
                     let lead = task.lead(gone).unwrap_or(MANAGER);
@@ -712,11 +708,7 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
         let mut took_back = BTreeSet::new();
         for task in open.iter().filter(|task| task.paused.is_none()) {
             let mut asked = before.remove(&task.id).unwrap_or_default();
-            let rows = look
-                .waits
-                .rows(&task.id)
-                .iter()
-                .filter(|row| row.unfinished());
+            let rows = look.waits.rows(&task.id).iter().filter(|row| row.open());
             for taken in rows
                 .filter_map(|row| Taken::of(&look, task, row))
                 .filter(|taken| !taken.held())

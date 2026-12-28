@@ -89,7 +89,7 @@ impl Stopped {
     fn with(store: &ReadStore, owner: &str, hold: Hold) -> Result<Stopped, Refusal> {
         let mut owned = Vec::new();
         for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
-            let rows = store.plan(&task.id)?.unfinished().into_iter();
+            let rows = store.plan(&task.id)?.open_rows().into_iter();
             owned.extend(rows.filter(|row| row.owned_by(owner)).map(|row| Owned {
                 task: task.id.clone(),
                 row: row.id().to_owned(),

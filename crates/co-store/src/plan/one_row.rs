@@ -97,15 +97,15 @@ impl Table {
 }
 
 impl Plan {
-    /// The one row named `id`: an unfinished one before those that are over.
+    /// The one row named `id`: an open one before those that are over.
     pub fn one_row(&self, id: &str) -> Result<Row, RowError> {
         let mut named: Vec<Row> = self
             .rows()
             .into_iter()
             .filter(|row| row.id() == id)
             .collect();
-        if named.iter().any(Row::unfinished) {
-            named.retain(Row::unfinished);
+        if named.iter().any(Row::open) {
+            named.retain(Row::open);
         }
         match (named.pop(), named.len()) {
             (Some(row), 0) => Ok(row),
@@ -134,7 +134,7 @@ impl Plan {
         Ok(self.with_line(&row.line, &format!("| {} |", line.join(" | "))))
     }
 
-    /// The text of this plan, of the task `own`, in which each unfinished row that waits for the row `ended` waits for
+    /// The text of this plan, of the task `own`, in which each open row that waits for the row `ended` waits for
     /// `parts` in its place.
     pub fn with_waits_on(
         &self,
@@ -144,7 +144,7 @@ impl Plan {
     ) -> Result<String, RowError> {
         let names = |need: &Need| need.row(own) == Some((own, ended));
         let mut plan = self.clone();
-        for row in self.unfinished() {
+        for row in self.open_rows() {
             if !row.needs.iter().any(names) {
                 continue;
             }

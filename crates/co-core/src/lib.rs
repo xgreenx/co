@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+mod ancestry;
 mod at;
 pub mod attached;
 pub mod blank;
@@ -65,6 +66,11 @@ mod way;
 mod whole;
 mod written;
 
+pub use ancestry::{
+    Ancestry,
+    Fork,
+    Holds,
+};
 pub use at::{
     At,
     AtError,
@@ -149,6 +155,7 @@ pub use event::{
     PointAnswered,
     PrHeld,
     PrHelped,
+    PrHolds,
     PrJoined,
     PrLinked,
     PrLook,

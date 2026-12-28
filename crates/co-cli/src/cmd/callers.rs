@@ -54,10 +54,13 @@ use co_callers::{
     Whose,
 };
 use co_core::{
+    Ancestry,
     Build,
     Command as Run,
     CommandRunner as _,
+    Done,
     Env,
+    Fork,
     GitDir,
     Globs,
     Home,
@@ -65,6 +68,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Repo,
+    RunError,
     Sha,
     ShortSha as _,
     System,
@@ -114,7 +118,8 @@ pub enum CallersArgs {
     /// Print each name that a change takes away or alters and that scripts, workflows or texts use, here and in the project's
     /// other repositories: a command, an option, a field or a word that is read.
     Uses(UsesArgs),
-    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them.
+    /// Print the tests that a change can affect, how many of how many first, and why where that is all of them. What a test
+    /// has another machine or a container run is not known.
     Tests(TestsArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
@@ -228,7 +233,7 @@ impl InClone {
     /// Where the change that ends at `head` starts.
     fn start(&self, head: &Sha) -> Result<Sha, Refusal> {
         match &self.base {
-            Some(base) => self.here.fork(base, head),
+            Some(base) => self.here.shared(base, head),
             None => self.here.base(head),
         }
     }
@@ -323,21 +328,21 @@ impl Here {
                 self.clone.display()
             ))
         })?;
-        self.fork(&main, head)
+        self.shared(&main, head)
     }
 
     /// The last commit that `main` and `head` share.
-    fn fork(&self, main: &Sha, head: &Sha) -> Result<Sha, Refusal> {
-        self.commit(&["merge-base", main.as_str(), head.as_str()])?
-            .ok_or_else(|| {
-                Refusal::new(format!(
-                    "co callers: {} finds no commit that {} and {} share: name the one that the change starts from with \
+    fn shared(&self, main: &Sha, head: &Sha) -> Result<Sha, Refusal> {
+        match self.fork(main.as_str(), head.as_str())? {
+            Fork::At(base) => base.parse().map_err(Refusal::of),
+            Fork::Apart | Fork::NotHere => Err(Refusal::new(format!(
+                "co callers: {} finds no commit that {} and {} share: name the one that the change starts from with \
                      `--since <commit>`",
-                    self.clone.display(),
-                    main.short_sha(),
-                    head.short_sha()
-                ))
-            })
+                self.clone.display(),
+                main.short_sha(),
+                head.short_sha()
+            ))),
+        }
     }
 
     /// The commit that `name` stands for here.
@@ -362,7 +367,7 @@ impl Here {
 
     /// The commit that git answers `args` with; none where it finds none.
     fn commit(&self, args: &[&str]) -> Result<Option<Sha>, Refusal> {
-        let done = System::default().run(&Run::git(args, GIT).cwd(&self.clone))?;
+        let done = self.ran(args)?;
         if !done.succeeded() {
             tracing::debug!(
                 stderr = %String::from_utf8_lossy(&done.stderr),
@@ -377,6 +382,12 @@ impl Here {
             .map_err(|error| {
                 Refusal::new(format!("co callers: git {}: {error}", args.join(" ")))
             })
+    }
+}
+
+impl Ancestry for Here {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        System::default().run(&Run::git(args, GIT).cwd(&self.clone))
     }
 }
 

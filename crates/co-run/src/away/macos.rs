@@ -16,6 +16,8 @@ use std::{
 };
 
 use co_core::{
+    Ancestry as _,
+    Fork,
     GitDir,
     Sha,
     Whole as _,
@@ -304,10 +306,16 @@ impl MacCode {
                 "its clone does not know origin's default branch, which `git remote set-head origin -a` asks for",
             )
         })?;
-        let base = git.sha(
-            git.read(&["merge-base", &main.in_clone(), commit.as_str()])?
-                .trim(),
-        )?;
+        let main = main.in_clone();
+        let base = match git.fork(&main, commit.as_str()).map_err(Stays::unread)? {
+            Fork::At(base) => Git::id(&base)?,
+            Fork::Apart => {
+                return Err(Stays::here(format!("{commit} and {main} share no commit")));
+            }
+            Fork::NotHere => {
+                return Err(Stays::here(format!("{commit} or {main} is not here")));
+            }
+        };
         let changed = git.names(&[
             "diff",
             "--name-only",

@@ -19,7 +19,10 @@ use crate::{
         Guard,
     },
     index::MAKER,
-    ran::Record,
+    ran::{
+        RECORD,
+        Record,
+    },
     script::holds_code,
     tests::Tests,
 };
@@ -65,6 +68,7 @@ use std::{
         self,
         BufRead as _,
         BufReader,
+        ErrorKind,
         Read as _,
         Write as _,
     },
@@ -97,8 +101,9 @@ const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
 const TESTS: &str = ".tests-2.gz";
-/// The ending of the file of what the tests of a commit ran. The record says its own form.
-const RAN: &str = ".ran.gz";
+/// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
+const RAN: &str = ".ran-1.gz";
+const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
 /// How many bytes those of all commits may take together before one goes that none needs.
 const MOST_OF_TESTS: u64 = 64 * 1024 * 1024;
 /// The file that names the newest commit of main.
@@ -303,6 +308,21 @@ pub enum ShelfError {
 
 impl Refuses for ShelfError {}
 
+impl ShelfError {
+    /// The file whose content does not read; none where the system kept it from being read.
+    fn damaged(&self) -> Option<&Path> {
+        match self {
+            ShelfError::Garbled { path, .. } => Some(path),
+            ShelfError::File { path, source } => matches!(
+                source.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::InvalidInput
+            )
+            .then_some(path),
+            ShelfError::Git(_) => None,
+        }
+    }
+}
+
 impl Shelf {
     /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
     /// `callers` of versions up to 0.8 is not read.
@@ -375,19 +395,26 @@ impl Shelf {
         )
     }
 
-    /// What was `read` of a file; none where an older maker's does not read, for this one makes it anew.
+    /// What was `read` of a file; none where it is damaged, or an older maker's that does not read. One of this maker is let go
+    /// then: a commit without its index is read again, one without its record or its tests stands behind an earlier one.
     fn or_none<T>(
         &self,
         read: Result<Option<T>, ShelfError>,
     ) -> Result<Option<T>, ShelfError> {
-        match read {
-            Err(ShelfError::File { .. } | ShelfError::Garbled { .. })
-                if !self.is_own() =>
-            {
-                Ok(None)
-            }
-            read => read,
+        let error = match read {
+            Err(error @ (ShelfError::File { .. } | ShelfError::Garbled { .. })) => error,
+            read => return read,
+        };
+        if !self.is_own() {
+            return Ok(None);
         }
+        let Some(path) = error.damaged() else {
+            return Err(error);
+        };
+        // Whoever may only read the folder cannot remove it: it counts as none all the same.
+        let is_gone = fs::remove_file(path).if_there().is_ok();
+        tracing::warn!(%error, is_gone, "a damaged file of a commit counts as none");
+        Ok(None)
     }
 
     /// Keeps `index`, that of a request's head where it is compared with `base`.
@@ -616,7 +643,8 @@ impl Shelf {
             if !bases.path_of_tests(&commit).is_file() {
                 continue;
             }
-            let record = bases.path_of_record(&commit).unpack(Record::read)?;
+            let record = bases.path_of_record(&commit).unpack(Record::read);
+            let record = bases.or_none(record)?;
             if let Some(record) = record.flatten()
                 && let Some(tests) = bases.tests(&commit)?
             {
@@ -780,7 +808,66 @@ impl Shelf {
 
     /// The tests of `commit`; none where they are not kept.
     fn tests(&self, commit: &Sha) -> Result<Option<Tests>, ShelfError> {
-        self.path_of_tests(commit).unpack(Tests::read)
+        self.or_none(self.path_of_tests(commit).unpack(Tests::read))
+    }
+
+    /// Keeps `record`, what the tests of a commit of main ran.
+    pub fn keep_record(&self, record: &Record) -> Result<(), ShelfError> {
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        let path = self.path_of_record(&record.commit);
+        path.pack(&record.written().map_err(garbled(&path))?)
+    }
+
+    /// Which commits at or before `commit` of the repository at `clone` have a list of their tests, and which a record of what
+    /// these ran. Git is asked where `last`, the look before this one, was at another commit or at other files.
+    pub fn recorded(
+        &self,
+        clone: &Path,
+        commit: &Sha,
+        last: Option<Look>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Look, ShelfError> {
+        let look = Look {
+            commit: commit.clone(),
+            listed: self.kept(TESTS)?,
+            records: self.kept(RAN)?,
+            recorded: Recorded::default(),
+        };
+        let is_same = |last: &Look| {
+            (&last.commit, &last.listed, &last.records)
+                == (&look.commit, &look.listed, &look.records)
+        };
+        if let Some(last) = last.filter(is_same) {
+            return Ok(last);
+        }
+        let Look {
+            listed, records, ..
+        } = &look;
+        if listed.is_empty() {
+            return Ok(look);
+        }
+        let asked = Asked {
+            clone,
+            base: commit.clone(),
+            head: commit.clone(),
+        };
+        let before = asked.before(runner)?;
+        let last = before.iter().enumerate().find_map(|(behind, commit)| {
+            // Without the list of its tests a record picks nothing.
+            let kept = records
+                .get(commit)
+                .filter(|_| listed.contains_key(commit))?;
+            Some(LastRecord {
+                commit: commit.clone(),
+                behind,
+                written: kept.written,
+            })
+        });
+        let listed = before
+            .into_iter()
+            .find(|commit| listed.contains_key(commit));
+        let recorded = Recorded { listed, last };
+        Ok(Look { recorded, ..look })
     }
 
     fn path_of_record(&self, commit: &Sha) -> PathBuf {
@@ -839,6 +926,36 @@ impl Shelf {
         }
         Ok(kept)
     }
+}
+
+/// A look at what is kept of the tests of a line of commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Look {
+    commit: Sha,
+    listed: BTreeMap<Sha, Kept>,
+    records: BTreeMap<Sha, Kept>,
+    /// What it saw.
+    pub recorded: Recorded,
+}
+
+/// What is kept of the tests of a line of commits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recorded {
+    /// The nearest commit with a list of its tests.
+    pub listed: Option<Sha>,
+    /// The nearest record of what the tests ran.
+    pub last: Option<LastRecord>,
+}
+
+/// A record of what the tests of a commit ran.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRecord {
+    /// The commit.
+    pub commit: Sha,
+    /// How many commits came after it.
+    pub behind: usize,
+    /// When it was kept.
+    pub written: SystemTime,
 }
 
 /// The traces of a pull request, one file for each head it had. They stay once it is merged, so that a later fault can be
@@ -1063,7 +1180,7 @@ impl Packed for PathBuf {
     fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         let packed = packed.write_all(bytes).and_then(|()| packed.finish());
-        self.replace_with(&packed.map_err(failed(self))?)
+        self.replace_synced(&packed.map_err(failed(self))?)
             .map_err(failed(self))
     }
 

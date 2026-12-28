@@ -65,6 +65,7 @@ mod prs;
 mod published;
 mod quiet;
 mod quote;
+mod recorded;
 mod refusals;
 mod reminders;
 mod renamed;

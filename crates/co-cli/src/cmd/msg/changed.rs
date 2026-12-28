@@ -6,14 +6,12 @@ use std::{
 };
 
 use co_core::{
+    Ancestry as _,
     Build,
     OneLine as _,
     Repo,
 };
-use co_github::{
-    Ancestry as _,
-    FileDiff,
-};
+use co_github::FileDiff;
 use co_roles::knowledge::Checkout;
 
 use crate::cmd::settings::Setting;

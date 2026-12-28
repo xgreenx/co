@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     Command,
     CommandRunner,
     Done,
@@ -15,6 +16,8 @@ use co_core::{
     RunError,
     Say,
 };
+
+use super::snapshot::OWN;
 
 /// How long a git of the store may run.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
@@ -127,5 +130,11 @@ impl<'a> Git<'a> {
             None => command,
             Some(lock) => command.hold(lock.as_fd()),
         }
+    }
+}
+
+impl Ancestry for Git<'_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.ask(&[&[OWN], args].concat())
     }
 }

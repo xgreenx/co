@@ -699,7 +699,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             let held =
                 |row: &Row| hold.as_ref().is_some_and(|hold| hold.stops(task, row));
             let lead = task.lead(&gone);
-            for row in plan.unfinished().iter().filter(|row| !held(row)) {
+            for row in plan.open_rows().iter().filter(|row| !held(row)) {
                 round.design(task, row, lead, told);
             }
         }
@@ -749,7 +749,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 merged.opens(before, days.contains(&subtask), &self.looks, &mut round);
                 continue;
             };
-            if !row.closed() && row.state.is_some() {
+            if !row.ended() && row.state.is_some() {
                 let merged = LookOpened {
                     row: row.id().to_owned(),
                     requests: look.requests.clone().into(),
@@ -851,11 +851,11 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
             return Ok(Vec::new());
         }
         let requests = |row: &Row| -> Option<BTreeSet<ChangeName>> {
-            if row.closed() {
+            if row.ended() {
                 return Some(task.open_look(row.id())?.requests.clone());
             }
             let merged = merged.get(row.id())?.iter().map(|(pr, _)| (*pr).clone());
-            (row.unfinished() && row.on_hold().is_none()).then(|| merged.collect())
+            (row.open() && row.on_hold().is_none()).then(|| merged.collect())
         };
         let plan = self.store.plan(&task.id)?;
         let whose = plan.every().iter().filter(|row| {

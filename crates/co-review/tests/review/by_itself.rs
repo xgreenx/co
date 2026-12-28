@@ -1393,7 +1393,7 @@ fn a_read_that_fails_merges_nothing_by_itself() -> Outcome {
     assert!(request.leaves().is_err());
     // Which branch is the default one is GitHub's word alone here.
     let mut request = Complete::open()?;
-    request.github.unnamed = true;
+    request.github.unnamed = true.into();
     assert!(request.leaves().is_err());
     Ok(())
 }

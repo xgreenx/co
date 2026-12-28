@@ -449,13 +449,13 @@ impl Plan {
         Ok(found)
     }
 
-    /// Its unfinished rows, of tables with the column `after`, that go on from none of `before`: a row of another name and
+    /// Its open rows, of tables with the column `after`, that go on from none of `before`: a row of another name and
     /// text is a new one, and so is one that opens again under the word of an ended row.
     pub fn new_rows(&self, before: &Plan) -> Vec<Row> {
         let (rows, was) = (self.rows(), before.rows());
         let olds = Plan::olds(&was, &rows);
         let new = rows.iter().zip(olds).filter(|(row, old)| {
-            row.unfinished()
+            row.open()
                 && self.table_of(row).is_some_and(Table::waits)
                 && old.is_none_or(|old| RowState::ended(old).is_some())
         });
@@ -498,7 +498,7 @@ impl Plan {
 
     /// Its open rows in a table without the column `after`: they wait for nothing that `co` reads.
     pub fn unordered(&self) -> Vec<Row> {
-        let mut rows = self.unfinished();
+        let mut rows = self.open_rows();
         rows.retain(|row| !self.table_of(row).is_some_and(Table::waits));
         rows
     }

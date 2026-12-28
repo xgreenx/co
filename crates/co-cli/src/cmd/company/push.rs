@@ -12,8 +12,11 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Ancestry as _,
     DecisionId,
     Env,
+    Fork,
+    Holds,
     PushRef,
     Refusal,
     Sha,
@@ -374,32 +377,18 @@ impl Pushing {
     /// leaves `trunk` for a new branch.
     fn base(&self, branch: &str, trunk: &str, sha: &Sha) -> Result<Sha, Refusal> {
         if let Some(tip) = self.here().tip(&self.address, branch)? {
-            let ancestor = self.here().ended(
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    &tip.to_string(),
-                    &sha.to_string(),
-                ],
-                "",
-            )?;
-            return match ancestor.succeeded() {
-                true => Ok(tip),
-                false => Err(Refusal::new(format!(
+            return match self.here().holds(sha.as_str(), tip.as_str())? {
+                Holds::Yes => Ok(tip),
+                Holds::No | Holds::NotHere => Err(Refusal::new(format!(
                     "{sha} does not hold {tip}, where {branch} stands: it lands only as a fast-forward."
                 ))),
             };
         }
         // The author's branch holds the trunk only as it stood where the branch was made.
         let main = self.fetch_from(&self.address, trunk)?;
-        let base = self
-            .here()
-            .ended(&["merge-base", &main.to_string(), &sha.to_string()], "")?;
-        match base.succeeded() {
-            true => self
-                .here()
-                .commit(String::from_utf8_lossy(&base.stdout).trim()),
-            false => Err(Refusal::new(format!(
+        match self.here().fork(main.as_str(), sha.as_str())? {
+            Fork::At(base) => self.here().commit(&base),
+            Fork::Apart | Fork::NotHere => Err(Refusal::new(format!(
                 "{sha} shares no commit with {trunk} of {}.",
                 self.address
             ))),

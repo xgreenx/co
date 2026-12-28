@@ -102,8 +102,8 @@ impl Opener<'_> {
         numbers.max().map_or(ChangeId::after(0), |last| last.next())
     }
 
-    /// Refused for the default branch that the settings name for its repository, for a branch that is a change of another task or member, and for any number but its own,
-    /// which for a new change is the next one.
+    /// Refused for the default branch that the settings name for its repository, for a branch that is a change of another
+    /// task or member, and for any number but its own, which for a new change is the next one.
     pub(crate) fn may_open(&self, opened: &ChangeOpened) -> Result<(), Refusal> {
         let branch = &opened.branch;
         if opened.repo.settled_branch() == Some(branch) {

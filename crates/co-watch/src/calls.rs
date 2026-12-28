@@ -1203,7 +1203,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 return helpers;
             }
         };
-        let rows = open.rows.iter().filter_map(|id| plan.unfinished_row(id));
+        let rows = open.rows.iter().filter_map(|id| plan.open_row(id));
         for row in rows {
             let names: Vec<&str> = match OwnerCell::try_from(row.owner.as_str()) {
                 Ok(OwnerCell::Only(names)) => names,
