@@ -28,6 +28,7 @@ use crate::{
     Provenance,
     cmd::{
         msg::Print as _,
+        settings::Setting,
         update::version::Trials,
     },
 };
@@ -48,9 +49,20 @@ impl Command for UnreleasedArgs {
     fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let build = Build::at(ctx.company.main_checkout()?.join("build"));
         let unreleased = Unreleased::of(&build)?.unwrap_or_default();
-        let [off, tried] = unreleased.split(&build)?;
+        let (switched, unread) = Setting::switched(&build);
+        let off = unreleased.off(&switched).map(ToString::to_string);
+        let unsaid = unreleased.unsaid(&switched).into_iter();
+        let unsaid = unsaid.map(|switch| format!("- {switch}: no entry says why"));
+        let off: Vec<String> = off.chain(unsaid).collect();
+        let tried: Vec<_> = unreleased.tried().collect();
         let mut told = String::new();
         UnreleasedArgs::part(&mut told, "Switched off", &off);
+        for file in unread {
+            let _ = writeln!(
+                told,
+                "Not read, so what it switches off is missing here: {file}"
+            );
+        }
         UnreleasedArgs::part(&mut told, "On trial", &tried);
         // What the settings say stands without GitHub too.
         ctx.out.print(told)?;

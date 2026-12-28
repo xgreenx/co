@@ -33,11 +33,13 @@ use co_core::{
     Done,
     IfThere as _,
     ORIGIN_MAIN,
+    Positions,
     PullRequestRef,
     Refusal,
     Replace as _,
     Sha,
     ShortSha as _,
+    Switches,
     System,
     SystemClock,
     company::{
@@ -337,6 +339,22 @@ struct Log {
     /// Parts of the faults that every start brings: they are named and stop nothing.
     #[serde(default)]
     starts: Vec<String>,
+}
+
+impl Switches for Trials {
+    fn switches(&self) -> Positions {
+        let Trials {
+            next,
+            follow,
+            trial: _,
+            look: _,
+            passed: _,
+            log: _,
+        } = self;
+        [("next", next.is_some()), ("follow", *follow)]
+            .map(|(key, is_on)| (key.to_owned(), is_on.into()))
+            .into()
+    }
 }
 
 impl Trials {

@@ -47,10 +47,13 @@ use co_core::{
     Approvals,
     Build,
     Config,
+    Positions,
     Refusal,
     Replace as _,
     SettingsReader,
     SettingsStamp,
+    SwitchPosition,
+    Switches as _,
     System,
     company::claude_env,
 };
@@ -78,11 +81,15 @@ use co_review::{
     fresh_reviews::FreshReviews,
     outside::OutsideCalls,
     scope::Scopes,
-    sets::Questions,
+    sets::{
+        QuestionSets,
+        Questions,
+    },
     shape::ShapeToml,
 };
 use co_run::Lanes;
 use co_shown::{
+    PageFile,
     PageList,
     PageLook,
 };
@@ -100,7 +107,7 @@ use co_watch::{
     pace::Budget,
     runners::Runners,
     unreleased::{
-        Switch,
+        Switched,
         Unreleased,
     },
     watched::WatchedRows,
@@ -110,7 +117,6 @@ use co_web::{
     WebPage,
     sample,
 };
-use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use self::{
@@ -717,57 +723,123 @@ impl Setting {
         )
     }
 
-    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
-    fn switches(self) -> &'static [&'static str] {
-        match self {
-            Setting::Disk => &["by_itself"],
-            Setting::Memory => &["only_way"],
-            Setting::SecondLook => &["only_read_by"],
-            Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
-            Setting::Shell => &["closed", "refuse_crashed"],
-            _ => &[],
+    /// Whether `build` holds its file.
+    fn is_there(self, build: &Build) -> io::Result<bool> {
+        build.path().join(self.file()).try_exists()
+    }
+
+    /// The switches of the file in `build`, as the type tells them that it is read into. None for a file that is not there,
+    /// without which all that it sets is off, but for one whose type starts with a switch on.
+    fn switches(self, build: &Build) -> Result<Option<Positions>, Box<dyn Error>> {
+        if self != Setting::SecondLook && !self.is_there(build)? {
+            return Ok(None);
         }
+        Ok(Some(match self {
+            Setting::Approvals => Config::load(build)?.approvals.merge.switches(),
+            Setting::Disk => DiskRules::of(build)?.switches(),
+            Setting::Fresh => {
+                return Ok(FreshReviews::of(build)?.map(|fresh| fresh.switches()));
+            }
+            Setting::Lanes => Lanes::of(build)?.switches(),
+            Setting::Lints => LintRules::of(build)?.switches(),
+            Setting::Memory => MemoryToml::of(build)?.switches(),
+            Setting::Outside => {
+                return Ok(OutsideCalls::of(build)?.map(|outside| outside.switches()));
+            }
+            Setting::Page => PageFile::of(build)?.switches(),
+            Setting::Questions => {
+                return Ok(QuestionSets::written(build)?.map(|sets| sets.switches()));
+            }
+            Setting::Reader => ReaderToml::of(build)?.switches(),
+            Setting::Routing => Config::load(build)?.routing.switches(),
+            Setting::SecondLook => SecondLook::of(build)?.switches(),
+            Setting::Shell => ShellToml::of(build)?.switches(),
+            Setting::Slack => build.read::<SlackSettings>(self.file())?.switches(),
+            Setting::Triggers => Table::of(build)?.switches(),
+            Setting::Version => Trials::of(build)?.switches(),
+            // None of these has a switch. Nothing notices the first one that comes into a file here, so whoever adds it gives
+            // the file's type its `Switches`.
+            Setting::Acts
+            | Setting::Alerts
+            | Setting::App
+            | Setting::Asks
+            | Setting::Aws
+            | Setting::Budget
+            | Setting::Buttons
+            | Setting::Checks
+            | Setting::Consents
+            | Setting::Deploys
+            | Setting::Docker
+            | Setting::Harness
+            | Setting::Issues
+            | Setting::Limits
+            | Setting::Names
+            | Setting::Notes
+            | Setting::Projects
+            | Setting::Recall
+            | Setting::Research
+            | Setting::Reviews
+            | Setting::Roles
+            | Setting::Runs
+            | Setting::Scopes
+            | Setting::Shape
+            | Setting::Tests
+            | Setting::Times
+            | Setting::Unreleased
+            | Setting::Wake => Vec::new(),
+        }))
     }
 
     /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does
     /// not run.
-    pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
-        if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
+    pub fn unsaid(self, build: &Build) -> Result<Vec<String>, Box<dyn Error>> {
+        if !self.is_there(build)? {
             return Ok(Vec::new());
         }
-        let said: BTreeMap<String, IgnoredAny> =
-            toml::from_str(&build.text(self.file())?)?;
-        let switches = self.switches().iter().copied();
-        Ok(switches
-            .filter(|switch| !said.contains_key(*switch))
-            .collect())
+        let switches = self.switches(build)?.unwrap_or_default();
+        let off = switches
+            .into_iter()
+            .filter(|(_, stands)| *stands == SwitchPosition::Off);
+        let mut off = off.map(|(key, _)| key).peekable();
+        if off.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let said: toml::Table = build.read(self.file())?;
+        let is_said = |key: &String| {
+            let mut parts = key.split('.');
+            let first = parts.next().and_then(|part| said.get(part));
+            first
+                .and_then(|first| {
+                    parts.try_fold(first, |above, part| above.as_table()?.get(part))
+                })
+                .is_some()
+        };
+        Ok(off.filter(|key| !is_said(key)).collect())
     }
 
-    /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false` or to nobody, each
-    /// `mode` that is `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company
-    /// without it does not use what it sets.
-    pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
-        let file = self.file();
-        let mut off = Switch::modes(build, file)?;
-        let Some(said) = build.read_if_there::<toml::Table>(file)? else {
-            return Ok(off);
-        };
-        if self == Setting::Outside && !said.contains_key("mode") {
-            off.push(Switch::of(file, "mode", None));
+    /// How each switch stands in the files of `build`, and why a file that is there does not tell.
+    pub fn switched(build: &Build) -> (Switched, Vec<String>) {
+        let mut switched = Switched::default();
+        let mut unread = Vec::new();
+        for setting in Setting::ALL {
+            let told = setting
+                .switches(build)
+                .and_then(|switches| Ok((switches, setting.is_there(build)?)));
+            match told {
+                Ok((Some(switches), true)) => switched.add(setting.file(), switches),
+                Ok((Some(switches), false)) => {
+                    switched.add_without_file(setting.file(), switches);
+                }
+                Ok((None, _)) => {}
+                Err(error) => unread.push(format!("build/{setting}: {error}")),
+            }
         }
-        let stands = self.switches().iter();
-        let stands = stands.map(|switch| (*switch, said.get(*switch)));
-        off.extend(
-            stands
-                .filter(|(_, stands)| !stands.is_some_and(Switch::turns_on))
-                .map(|(switch, stands)| Switch::of(file, switch, stands)),
-        );
-        Ok(off)
+        (switched, unread)
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
-        if !self.needed() && !build.path().join(self.file()).try_exists()? {
+        if !self.needed() && !self.is_there(build)? {
             return Ok(());
         }
         match self {

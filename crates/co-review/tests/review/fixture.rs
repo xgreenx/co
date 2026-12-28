@@ -698,6 +698,24 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk with the tested row of a new company, which asks each project for all its tests, and the rows `named`:
+    /// the company's own repository has no row either.
+    pub(crate) fn asking_every_test(mut self, named: &str) -> Outcome<Desk> {
+        let shipped = self.build.text("approvals.toml")?;
+        let (before, rest) =
+            shipped.split_once("[[gate.merge.tested]]").ok_or("a row")?;
+        let (_, after) = rest.split_once("\n[").ok_or("a table behind it")?;
+        let sample = include_str!("../../../../sample/build/approvals.toml");
+        let (_, every) = sample.split_once("[[gate.merge.tested]]").ok_or("a row")?;
+        let (every, _) = every.split_once("\n\n").ok_or("a line behind it")?;
+        let every = format!("[[gate.merge.tested]]{every}\n");
+        let approvals = format!("{before}{every}{named}\n[{after}");
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
     /// The staffed task on a second repo, [`SECOND_REPO`].
     pub(crate) fn with_second_repo(self) -> Outcome<Desk> {
         self.write_as(

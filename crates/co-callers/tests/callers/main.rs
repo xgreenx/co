@@ -16,6 +16,7 @@ mod lints;
 mod loaded;
 mod older;
 mod opens;
+mod own_tests;
 mod page;
 mod readers;
 mod scriptlints;

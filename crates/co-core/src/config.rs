@@ -63,6 +63,7 @@ mod newer;
 mod notes;
 mod roles;
 mod routing;
+mod switches;
 
 pub use acts::{
     Acts,
@@ -129,6 +130,11 @@ pub use routing::{
     Route,
     Routing,
     ScopeRule,
+};
+pub use switches::{
+    Positions,
+    SwitchPosition,
+    Switches,
 };
 
 /// One group of roles: an approval from any of them satisfies it.
