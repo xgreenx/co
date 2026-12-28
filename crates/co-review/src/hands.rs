@@ -220,6 +220,10 @@ impl Hands {
             Body::PrUntagged(untagged) if Designs::is_seat(&untagged.importance) => {
                 Hands::Manager
             }
+            // The daemon merges a change that no pull request shows, and nobody else says so.
+            Body::PrSettled(settled) if settled.url.pull_request().is_none() => {
+                Hands::Daemon
+            }
             // A member of a role that such a tag called takes it back too, which is asked beside this table.
             Body::PrUntagged(untagged) if untagged.reason.is_some() => Hands::Any,
             // A task's creation makes its writer the manager.

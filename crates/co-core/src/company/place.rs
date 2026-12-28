@@ -14,7 +14,7 @@ use crate::{
 
 /// Whose every repository here is, as a login at GitHub would be: none there holds a dot, so no request, event or merge
 /// there is ever such a repository's.
-pub(crate) const COMPUTER: &str = "this.computer";
+pub const COMPUTER: &str = "this.computer";
 
 /// A repository that no server holds: the company's own where the settings name none on GitHub, and each `[[repository]]`.
 #[derive(Clone, Debug, PartialEq, Eq)]

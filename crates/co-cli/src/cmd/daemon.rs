@@ -19,6 +19,7 @@ pub mod idlelints;
 pub mod installed;
 mod lacking;
 pub mod live;
+pub mod localmerge;
 pub mod locked;
 pub mod managers;
 pub mod moving;

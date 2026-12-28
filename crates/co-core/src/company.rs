@@ -31,12 +31,12 @@ use toml::{
     value::Datetime,
 };
 
-use self::place::{
-    COMPUTER,
-    Rows,
-};
+use self::place::Rows;
 pub use self::{
-    place::Place,
+    place::{
+        COMPUTER,
+        Place,
+    },
     session::NoVariable,
 };
 use crate::{

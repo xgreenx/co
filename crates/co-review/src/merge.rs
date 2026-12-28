@@ -98,6 +98,7 @@ pub use trunk::Trunk;
 
 mod approval;
 mod files;
+pub mod local;
 mod trunk;
 
 /// What keeps a request from merging inside a joint one.
