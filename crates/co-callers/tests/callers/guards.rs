@@ -51,7 +51,7 @@ fn looked_from(trees: &str, before: &[(&str, &str)]) -> Option<Vec<Switched>> {
     let library = ("lib/Own.sol", OWN);
     let block = [
         ("Dice.sol", "block.prevrandao"),
-        ("src/lib/Roll.sol", "block.prevrandao"),
+        ("more/lib/Roll.sol", "block.prevrandao"),
         ("test/Dice.t.sol", "vm.prevrandao(5);"),
         ("test/lib/Fork.sol", "vm.rollFork(5);"),
         ("test/Vault.t.sol", "vm.roll(5);"),
@@ -132,7 +132,7 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     );
     assert_eq!(
         project.reads_word,
-        ["chain/Dice.sol", "chain/src/lib/Roll.sol"]
+        ["chain/Dice.sol", "chain/more/lib/Roll.sol"]
     );
     assert_eq!(project.words().len(), named.len());
     assert_eq!(project.finds(LINT, |index| index == 2)[0], finds[2]);
