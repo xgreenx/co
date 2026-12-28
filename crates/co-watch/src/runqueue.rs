@@ -14,11 +14,11 @@ use co_core::{
     Sha,
 };
 use co_github::{
+    Beside as _,
     Conclusion,
     GitHub,
     GitHubError,
     JobAttempt,
-    Part,
     RunEvent,
     RunStatus,
 };
@@ -94,11 +94,11 @@ impl AtOnce for dyn GitHub + '_ {
         of: &[A],
         ask: impl Fn(&dyn GitHub, &A) -> T + Sync,
     ) -> Vec<T> {
-        let (ask, part) = (&ask, &Part::here());
+        let ask = &ask;
         thread::scope(|threads| {
             let asked: Vec<_> = of
                 .iter()
-                .map(|one| threads.spawn(move || part.clone().goes_on(|| ask(self, one))))
+                .map(|one| threads.beside(move || ask(self, one)))
                 .collect();
             asked.into_iter().map(ScopedAnswer::joined).collect()
         })
