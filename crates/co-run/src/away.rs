@@ -17,6 +17,7 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
+    CompanyRoles,
     Refuses,
     Repo,
     RoleKey,
@@ -159,6 +160,19 @@ impl Leaves {
     /// Whether the changes of `repo` may go before they are pushed.
     pub fn changes_of(&self, repo: &Repo) -> bool {
         self.unpushed.contains(repo)
+    }
+
+    /// Each name in `guarded` that guards nothing: a role that `roles` lacks, or a repository whose changes stay anyway.
+    pub fn idle_guards(&self, roles: &CompanyRoles) -> Vec<String> {
+        let Guarded {
+            roles: guarded,
+            repositories,
+        } = &self.guarded;
+        let unknown = guarded.iter().filter(|role| !roles.has(role.as_str()));
+        let unknown = unknown.map(|role| format!("{role}, no role of roles.toml"));
+        let idle = repositories.difference(&self.unpushed);
+        let idle = idle.map(|repo| format!("{repo}, which `unpushed` does not name"));
+        unknown.chain(idle).collect()
     }
 
     /// The tests of `repo` that GitHub's macOS machines run.
