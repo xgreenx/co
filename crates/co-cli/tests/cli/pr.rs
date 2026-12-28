@@ -2620,7 +2620,8 @@ fn the_author_of_a_branch_hears_once_when_its_last_review_is_in() {
         heard.into_iter().filter(|text| *text == in_now).count()
     };
     assert_eq!(heard_after("developer"), 0);
-    assert_eq!(heard_after("team-lead"), 1);
+    assert_eq!(heard_after("team-lead"), 0);
+    assert_eq!(heard_after("peer"), 1);
 }
 
 /// A change is opened, judged and approved with no request and no question to GitHub, and a link takes its verdicts over.
