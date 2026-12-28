@@ -13,6 +13,7 @@ mod chat_members;
 mod chat_news;
 mod chat_released;
 mod chat_tasks;
+mod checked_push;
 mod claude;
 mod cli;
 mod closed;
@@ -26,6 +27,7 @@ mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;
+mod decided;
 mod deciding;
 mod desk;
 mod docker;

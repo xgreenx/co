@@ -1,12 +1,18 @@
 //! `co verdict`: what it records, prints, answers and refuses.
 
+use std::error::Error;
+
+use co_core::PrDecided;
 use co_fixtures::{
     github::TRUNK,
     staff::hired,
 };
 
 use super::*;
-use crate::ran::Closed;
+use crate::{
+    decided::Decides as _,
+    ran::Closed,
+};
 
 /// The daemon hears of each approve and tells the author once the last came. Breaks: tell it of a `changes`; tell it of
 /// the last approve alone, which `co verdict` cannot know for sure; message the team lead, or name the one that merges
@@ -433,7 +439,7 @@ card = "cards/developer.md:5"
     assert_eq!(
         twice.to_string(),
         format!(
-            "{refused}\n--checks covers:all: covers: names one decision id, as covers:P-0001."
+            "{refused}\n--checks covers:all: covers: and not-covered: name one decision id, as covers:P-0001."
         )
     );
     assert!(!desk.thread().exists(), "no verdict is recorded");
@@ -755,4 +761,60 @@ fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
     assert!(refused.contains("and aud-2 reads it now"), "{refused}");
     assert_eq!(given(), before);
     desk.judge("peer", &["changes", "--note", "a race"]);
+}
+
+/// Breaks, each in turn: ask an architect for no word on the decision that the request names; take a yes with a no, alone or
+/// beside another decision's; tell the writer of an approve without either that it waits for the word while the merge is the
+/// company's, or not once it is the owner's; or ask a developer for a word.
+#[test]
+fn who_judges_a_merge_by_the_owners_word_is_told_the_decision()
+-> Result<(), Box<dyn Error>> {
+    let desk = Desk::new();
+    let case = &desk.case;
+    case.folder.root().decided(&["P-0001"])?;
+    let named = PrDecided {
+        url: URL.parse::<PullRequestRef>()?.into(),
+        decision: "P-0001".parse()?,
+    };
+    case.folder
+        .append(&case.task, &session("local_developer"), named.into(), None)?;
+    let asks = "approve with `--checks covers:P-0001`";
+    let told = desk.verdict("architect", &[URL])?;
+    assert!(told.contains(asks), "{told}");
+    let approve = |checks: &[&str]| {
+        let words = [&[URL, "approve", "--sha", HEAD], checks].concat();
+        desk.verdict("architect", &words)
+    };
+    for both in [
+        "covers:P-0001,not-covered:P-0001",
+        "covers:P-0001,not-covered:P-0001,not-covered:P-0002",
+        "covers:P-0002,covers:P-0001,not-covered:P-0001",
+    ] {
+        let both = approve(&["--checks", both])
+            .expect_err("yes and no")
+            .to_string();
+        assert!(both.contains("P-0001 covers the change and"), "{both}");
+        assert!(both.contains("say one of the two"), "{both}");
+    }
+    let unsaid = "says no word on the owner's decision";
+    let audits = |words: &[&str]| {
+        let line = [&[URL, "approve", "--sha", HEAD], words].concat();
+        desk.verdict("security-auditor", &line)
+    };
+    let company = audits(&["--checks", "not-critical"])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let company = approve(&[])?;
+    assert!(!company.contains(unsaid), "{company}");
+    let critical = audits(&["--critical", "it says who may merge"])?;
+    assert!(critical.contains(unsaid), "{critical}");
+    let bare = approve(&[])?;
+    assert!(bare.contains(unsaid), "{bare}");
+    let no = approve(&["--checks", "not-covered:P-0001"])?;
+    assert!(!no.contains(unsaid), "{no}");
+    let noes = approve(&["--checks", "not-covered:P-0001,not-covered:P-0002"])?;
+    assert!(!noes.contains(unsaid), "{noes}");
+    let peer = desk.verdict("peer", &[URL]);
+    let peer = peer.unwrap_or_else(|refused| refused.to_string());
+    assert!(!peer.contains("covers:"), "{peer}");
+    Ok(())
 }

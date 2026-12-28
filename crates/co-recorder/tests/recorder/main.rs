@@ -305,6 +305,66 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
     assert_eq!(record.commit.to_string(), commit);
 }
 
+/// Breaks: start cargo in the folder of the repository; name a file as seen from the workspace; run
+/// tests side by side that share a folder; or take one of two workspaces.
+#[test]
+fn a_workspace_in_a_folder_of_its_repository_is_recorded() {
+    let root = TempDir::new().unwrap();
+    let package = |folder: &str| {
+        let folder = root.path().join(folder);
+        fs::create_dir_all(folder.join("src")).unwrap();
+        let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n";
+        fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+        let code = "fn alone() {\n    std::fs::create_dir(\"open\").unwrap();\n    std::thread::sleep(std::time::Duration::from_millis(500));\n    \
+                    std::fs::remove_dir(\"open\").unwrap();\n}\n#[test]\nfn sells() {\n    alone();\n}\n#[test]\nfn buys() {\n    alone();\n}\n";
+        fs::write(folder.join("src/lib.rs"), code).unwrap();
+    };
+    package("rust");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let ended = recorder(commit, root.path()).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{said}");
+    let output = String::from_utf8(ended.stdout).unwrap();
+    let record = Record::in_output(&output, &commit.parse().unwrap());
+    let record = record.unwrap().unwrap();
+    assert_eq!(record.tests.len(), 2, "both passed");
+    let files: BTreeSet<&str> = record
+        .functions
+        .iter()
+        .map(|one| one.file.as_str())
+        .collect();
+    assert_eq!(files, BTreeSet::from(["rust/src/lib.rs"]));
+
+    package("tools");
+    let ended = recorder(commit, root.path()).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(!ended.status.success());
+    assert!(said.contains("2 of its folders have one"), "{said}");
+}
+
+/// Breaks: read a form at the places of the other.
+#[test]
+fn the_counts_of_both_forms_are_read() {
+    // The words of the head, the one that says how far the counters stood, and the words of a function up to their number.
+    for (version, head, delta, before) in [(10_u64, 16, 10, 6), (11, 19, 13, 7)] {
+        let mut words = vec![0_u64; head];
+        words[0] = 0xff_6c_70_72_6f_66_72_81;
+        words[1] = version;
+        words[3] = 2;
+        words[delta] = 1000;
+        let size = 8 * (before as u64 + 2);
+        // Its counters stand where the word says, less its own place: one of the first function, two of the second.
+        for (name, place, many) in [(7, 1000, 1), (8, 1008 - size, 2)] {
+            let mut function = vec![0; before + 2];
+            (function[0], function[2], function[before]) = (name, place, many);
+            words.extend(function);
+        }
+        words.extend([0, 0, 5]);
+        let raw: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(Counts(&raw).ran(), Ok(BTreeSet::from([8])), "{version}");
+    }
+}
+
 #[test]
 fn counts_of_another_form_are_refused() {
     assert_eq!(Counts(&[0; 200]).ran(), Ok(BTreeSet::new()));

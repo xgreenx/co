@@ -197,6 +197,7 @@ use crate::{
         Seats,
         Sizes,
     },
+    covers::Asks,
     crowded::{
         self,
         Judge,
@@ -533,6 +534,7 @@ impl Company {
             room: Arc::clone(&self.desk.room),
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
+            yes: Arc::new(Asks::of(false)),
             known: Known::new(self.desk.tasks.root().join("known")),
             unread: false,
         }
@@ -756,6 +758,7 @@ impl Company {
             ),
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
+            yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,
