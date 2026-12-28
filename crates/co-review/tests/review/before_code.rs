@@ -554,6 +554,15 @@ fn a_link_that_takes_a_row_asks_about_its_points_before_it() -> Outcome {
         co.rows_answered(id, Some(&name), Vec::new(), &[])?
             .is_empty()
     );
+    let silent = vec![co.open_row(id, "Silent")?];
+    let refused = co
+        .rows_answered(id, None, silent, &[])
+        .expect_err("Silent names no feature")
+        .to_string();
+    assert!(
+        refused.starts_with("Silent of T-0001 names no feature"),
+        "{refused}"
+    );
     let alone = vec![co.open_row(id, "Alone")?];
     let stray = co
         .rows_answered(id, None, alone, &both[..1])
@@ -811,5 +820,25 @@ fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     );
     case.set("questions.toml", "")?;
     assert_eq!(case.takes("Bare", &[])?, "");
+    Ok(())
+}
+
+/// Breaks: let a row that leaves its feature open join one that names its own, whose take is then refused.
+#[test]
+fn a_silent_row_joins_none_that_names_its_feature() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let path = case.desk.path("plan.md");
+    let plan = fs::read_to_string(&path)?;
+    fs::write(&path, plan.replace("| 3 | open |", "| 0 | open |"))?;
+    let wanted = Wanted {
+        rows: vec!["Oven".to_owned()],
+        said: TakeSaid::default(),
+        points: vec!["P-0001.1=as asked".parse()?, "P-0002.1=as asked".parse()?],
+    };
+    let took = case.desk.co("dev-a").take(case.desk.id(), wanted);
+    assert_eq!(took.map(|took| took.row.id().to_owned())?, "Oven");
+    let plan = case.desk.file("plan.md");
+    let silent = plan.lines().find(|line| line.starts_with("| Silent"));
+    assert!(silent.is_some_and(|line| line.contains("| free (developer) |")));
     Ok(())
 }
