@@ -182,13 +182,14 @@ impl Version {
             PathBuf::from(String::from_utf8(told.stdout)?.trim()).canonicalize()?;
         let [clippy, program] =
             ["clippy", "program"].map(|name| self.kept.path().join(name));
+        let runner = System::default();
         let making = |folder| Making {
             clone: self.clone.path(),
             commit: &self.commit,
             folder,
             toolchain: &toolchain,
             bounds: Bounds::default(),
-            runner: &System::default(),
+            runner: &runner,
         };
         let packed = match making(&clippy).clippy() {
             Ok(packed) => packed,
