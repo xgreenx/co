@@ -100,7 +100,7 @@ impl Bench {
 
     /// What the machine says for the job of `what`, and what each start of the tests there saw. `seconds` is for how long
     /// the job runs already.
-    fn did(&self, what: &What, seconds: &str) -> Outcome<(String, String)> {
+    fn did(&self, what: &What, seconds: &str) -> Outcome<(i32, String, String)> {
         let job = self.job(what)?;
         let folder = tempfile::tempdir()?;
         let there = folder.path().join("there");
@@ -120,12 +120,14 @@ impl Bench {
             .env("SAW", &saw)
             .env("SECONDS", seconds)
             .output()?;
-        assert!(done.status.success(), "{done:?}");
         // Whatever the trials did, the change stands there again.
-        assert_eq!(fs::read_to_string(there.join("src/rules.rs"))?, RULES);
-        assert!(there.join("src/old.rs").exists() && !there.join("src/new.rs").exists());
+        assert_eq!(
+            Bench::git_in(&there, &["status", "--porcelain", "src"])?,
+            ""
+        );
         let saw = fs::read_to_string(&saw).unwrap_or_default();
-        Ok((String::from_utf8(done.stdout)?, saw))
+        let ran = done.status.code().ok_or("it was killed")?;
+        Ok((ran, String::from_utf8(done.stdout)?, saw))
     }
 }
 
@@ -168,7 +170,8 @@ fn each_trial_is_tested_on_the_change_without_its_own_rule_alone() -> Outcome {
             &[("src/rules.rs", "rule one\nrule three\n")],
         ),
     ])?;
-    let (log, saw) = bench.did(&what, "0")?;
+    let (code, log, saw) = bench.did(&what, "0")?;
+    assert_eq!(code, 0, "{log}");
     let (lines, hold) = told(&what, &log)?;
     assert_eq!(
         lines,
@@ -199,7 +202,8 @@ fn what_the_first_job_leaves_goes_on_in_the_next() -> Outcome {
         ("one", &[("src/rules.rs", "rule two\n")]),
         ("two", &[("src/rules.rs", "rule one\n")]),
     ])?;
-    let (log, _) = bench.did(&what, "1500")?;
+    let (code, log, _) = bench.did(&what, "1500")?;
+    assert_eq!(code, 0, "{log}");
     let (lines, hold) = told(&what, &log)?;
     assert_eq!(
         lines,
@@ -261,6 +265,25 @@ fn a_change_that_fails_its_tests_is_not_tried_and_a_rule_out_of_reach_is_told() 
         ("one", &[("src/rules.rs", "rule two\n")]),
         ("two", &[("src/rules.rs", "rule one\n")]),
     ])?;
+    let red = Bench::open()?;
+    red.commit(&[("src/rules.rs", "rule one\n")])?;
+    let trees = red.edited("src/rules.rs", "rule two\n")?;
+    red.git(&["reset", "-q", "--hard"])?;
+    red.commit(&[(SETTINGS, "")])?;
+    let mut untried = red.run(&EVERY)?;
+    let trial = Trial {
+        name: "one".to_owned(),
+        tree: trees,
+        tests: ["tests::one".to_owned()].into(),
+    };
+    untried.picked = PickedTests::trying(vec![trial], 9);
+    let (code, log, saw) = red.did(&untried, "0")?;
+    assert_eq!((code, saw.lines().count()), (100, 1), "{log}");
+    assert!(
+        !told(&untried, &log)?.1 && !log.contains("\ntrials: 1"),
+        "{log}"
+    );
+
     let call = format!(
         "{TAKES}\n{STARTED}\necho 'test result: FAILED. 1 passed; 1 failed; 0 ignored'\n{}",
         ends(100)
