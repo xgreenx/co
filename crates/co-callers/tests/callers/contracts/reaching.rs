@@ -27,6 +27,8 @@ fn main() {
         (5, fs::write("left.txt", "left").is_ok()),
         (6, Command::new("/usr/bin/true").status().is_ok()),
         (7, TcpStream::connect(("140.82.121.3", 443)).is_ok()),
+        // Solc ends where it is not told.
+        (9, env::current_dir().is_err()),
     ];
     for (code, given) in faults {
         if given {

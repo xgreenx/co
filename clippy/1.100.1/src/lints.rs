@@ -4,12 +4,17 @@ use std::collections::BTreeSet;
 
 use co_facts::{
     Find,
+    SerdeCase,
     Stored,
     StoredField,
+    StoredName,
 };
-use rustc_ast::tokenstream::{
-    TokenStream,
-    TokenTree,
+use rustc_ast::{
+    token::TokenKind,
+    tokenstream::{
+        TokenStream,
+        TokenTree,
+    },
 };
 use rustc_attr_ir::{
     AttrArgs,
@@ -252,8 +257,8 @@ trait Stores {
     /// The form of the type `id`.
     fn stored_form(self, id: LocalDefId) -> Stored;
 
-    /// The bare words in the attributes of `id` that serde reads.
-    fn serde_words(self, id: HirId) -> BTreeSet<String>;
+    /// What the attributes of `id` tell serde.
+    fn serde(self, id: HirId) -> Serde;
 }
 
 impl Stores for TyCtxt<'_> {
@@ -267,40 +272,53 @@ impl Stores for TyCtxt<'_> {
                 from.as_str().starts_with("serde") && name.as_str() == wanted
             })
         };
-        derives("Serialize") && derives("Deserialize")
+        // One that is written as another type has that one's form.
+        let words = self.serde(self.local_def_id_to_hir_id(id)).words;
+        let is_another = ["from", "into", "remote", "try_from"]
+            .iter()
+            .any(|word| words.contains(*word));
+        derives("Serialize") && derives("Deserialize") && !is_another
     }
 
     fn stored_form(self, id: LocalDefId) -> Stored {
-        let whole = self.serde_words(self.local_def_id_to_hir_id(id));
+        let whole = self.serde(self.local_def_id_to_hir_id(id));
         let is_enum = self.def_kind(id) == DefKind::Enum;
+        let (file, line, _) = self.lines(self.def_span(id));
         let mut form = Stored {
-            file: self.lines(self.def_span(id)).0,
+            file,
+            line,
             path: self.path_of(id.to_def_id()),
-            strict: whole.contains("deny_unknown_fields"),
-            takes_any_kind: false,
+            strict: whole.words.contains("deny_unknown_fields"),
+            takes_any_kind: whole.words.contains("untagged"),
+            told_by: whole.told_by(),
             fields: Vec::new(),
             kinds: Vec::new(),
         };
         for variant in self.adt_def(id).variants() {
             let kind = is_enum.then(|| variant.name.to_string());
-            if let (Some(kind), Some(own)) = (&kind, variant.def_id.as_local()) {
-                let words = self.serde_words(self.local_def_id_to_hir_id(own));
-                if words.contains("skip") {
+            let mut case = whole.case.clone();
+            let mut of_kind = None;
+            if let (Some(kind), Some(own)) = (kind, variant.def_id.as_local()) {
+                let told = self.serde(self.local_def_id_to_hir_id(own));
+                if told.words.contains("skip") {
                     continue;
                 }
-                form.takes_any_kind |= words.contains("other");
-                form.kinds
-                    .push((kind.clone(), self.lines(variant.ident(self).span).1));
+                form.takes_any_kind |= told.words.contains("other");
+                let named = told.named(&kind, &whole.case, SerdeCase::variant);
+                of_kind = Some(named.writes.clone());
+                form.kinds.push(named);
+                case = told.case.or(&whole.case_of_fields);
             }
             for field in &variant.fields {
                 let Some(own) = field.did.as_local() else {
                     continue;
                 };
-                let words = self.serde_words(self.local_def_id_to_hir_id(own));
-                if words.contains("skip") {
+                let told = self.serde(self.local_def_id_to_hir_id(own));
+                if told.words.contains("skip") {
                     continue;
                 }
-                let has = |names: &[&str]| names.iter().any(|name| words.contains(*name));
+                let has =
+                    |names: &[&str]| names.iter().any(|name| told.words.contains(*name));
                 let of = self
                     .type_of(field.did)
                     .instantiate_identity()
@@ -311,20 +329,22 @@ impl Stores for TyCtxt<'_> {
                 // A reader of its own is called for a value that is there alone.
                 let may_lack = is_option && !has(&["with", "deserialize_with"]);
                 let spared = has(&["default", "flatten", "skip_deserializing"])
-                    || !is_enum && whole.contains("default");
+                    || !is_enum && whole.words.contains("default");
+                let flat = has(&["flatten"]).then(|| of.to_string());
                 form.fields.push(StoredField {
-                    name: field.name.to_string(),
-                    kind: kind.clone(),
+                    name: told.named(field.name.as_str(), &case, SerdeCase::field),
+                    kind: of_kind.clone(),
                     line: self.lines(self.type_span(own)).1,
                     required: !spared && !may_lack,
+                    flat,
                 });
             }
         }
         form
     }
 
-    fn serde_words(self, id: HirId) -> BTreeSet<String> {
-        let mut words = BTreeSet::new();
+    fn serde(self, id: HirId) -> Serde {
+        let mut told = Serde::default();
         for attribute in self.hir_attrs(id) {
             if let Attribute::Unparsed(written) = attribute
                 && written
@@ -334,28 +354,117 @@ impl Stores for TyCtxt<'_> {
                     .is_some_and(|first| first.as_str() == "serde")
                 && let AttrArgs::Delimited(args) = &written.args
             {
-                args.tokens.gather(&mut words);
+                told.take_in(&args.tokens, None);
             }
         }
-        words
+        told
     }
 }
 
-/// Reads the bare words of an attribute.
-trait Gathers {
-    /// Adds them to `words`.
-    fn gather(&self, words: &mut BTreeSet<String>);
+/// What the attributes of a type, a kind or a field tell serde.
+#[derive(Default)]
+struct Serde {
+    /// The bare words.
+    words: BTreeSet<String>,
+    /// The name that `rename` gives.
+    name: Sides,
+    /// Those that `alias` gives.
+    aliases: Vec<String>,
+    /// The case that `rename_all` gives.
+    case: Sides,
+    /// The one that `rename_all_fields` gives.
+    case_of_fields: Sides,
+    /// What tells a kind from another, by its word.
+    tags: Vec<String>,
 }
 
-impl Gathers for TokenStream {
-    fn gather(&self, words: &mut BTreeSet<String>) {
-        for token in self.iter() {
+/// What an attribute gives for a type that is written, and for one that is read.
+#[derive(Clone, Default)]
+struct Sides {
+    writes: Option<String>,
+    reads: Option<String>,
+}
+
+impl Sides {
+    /// Takes `text` for the side that `side` names; for both where it names none.
+    fn take(&mut self, side: Option<&str>, text: &str) {
+        if side != Some("deserialize") {
+            self.writes = Some(text.to_owned());
+        }
+        if side != Some("serialize") {
+            self.reads = Some(text.to_owned());
+        }
+    }
+
+    /// What it gives, and `other` for a side on which it gives nothing.
+    fn or(&self, other: &Sides) -> Sides {
+        Sides {
+            writes: self.writes.clone().or_else(|| other.writes.clone()),
+            reads: self.reads.clone().or_else(|| other.reads.clone()),
+        }
+    }
+}
+
+impl Serde {
+    /// Takes in the words of an attribute. Those in brackets belong to the word before these, `of`.
+    fn take_in(&mut self, tokens: &TokenStream, of: Option<&str>) {
+        let mut at: Option<String> = None;
+        for token in tokens.iter() {
             match token {
                 TokenTree::Token(token, _) => {
-                    words.extend(token.ident().map(|(word, _)| word.to_string()))
+                    if let Some((word, _)) = token.ident() {
+                        self.words.insert(word.to_string());
+                        at = Some(word.to_string());
+                    } else if let TokenKind::Literal(text) = token.kind {
+                        let text = text.symbol.as_str();
+                        let side = of.and(at.as_deref());
+                        match of.or(at.as_deref()) {
+                            Some("rename") => self.name.take(side, text),
+                            Some("alias") => self.aliases.push(text.to_owned()),
+                            Some("rename_all") => self.case.take(side, text),
+                            Some("rename_all_fields") => {
+                                self.case_of_fields.take(side, text)
+                            }
+                            Some(word @ ("tag" | "content")) => {
+                                self.tags.push(format!("{word} {text}"))
+                            }
+                            _ => {}
+                        }
+                    }
                 }
-                TokenTree::Delimited(_, _, _, inner) => inner.gather(words),
+                TokenTree::Delimited(_, _, _, inner) => {
+                    self.take_in(inner, at.as_deref())
+                }
             }
         }
+    }
+
+    /// How what the code calls `name` is stored, where its type gives it a `case`, which `write` applies.
+    fn named(
+        &self,
+        name: &str,
+        case: &Sides,
+        write: fn(SerdeCase, &str) -> String,
+    ) -> StoredName {
+        let by = |own: &Option<String>, case: &Option<String>| {
+            let case = case.as_deref().map(SerdeCase::from).unwrap_or_default();
+            own.clone().unwrap_or_else(|| write(case, name))
+        };
+        let read = by(&self.name.reads, &case.reads);
+        StoredName {
+            writes: by(&self.name.writes, &case.writes),
+            reads: [read]
+                .into_iter()
+                .chain(self.aliases.iter().cloned())
+                .collect(),
+        }
+    }
+
+    /// What tells the kinds of the type apart; nothing where it is their names around them.
+    fn told_by(&self) -> Vec<String> {
+        let bare = self.words.get("untagged").cloned();
+        let mut told: Vec<String> = self.tags.iter().cloned().chain(bare).collect();
+        told.sort();
+        told
     }
 }

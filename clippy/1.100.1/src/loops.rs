@@ -1,8 +1,14 @@
 //! The loops over items, by whom they call for each.
 
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeSet,
+    HashSet,
+};
 
-use clippy_utils::higher::ForLoop;
+use clippy_utils::{
+    higher::ForLoop,
+    ty::implements_trait_with_env,
+};
 use co_facts::How;
 use rustc_hir::{
     ClosureKind,
@@ -11,12 +17,19 @@ use rustc_hir::{
     CoroutineSource,
     Expr,
     ExprKind,
+    HirId,
+    MatchSource,
+    Pat,
     PatKind,
+    QPath,
     def::{
         DefKind,
         Res,
     },
-    def_id::LocalDefId,
+    def_id::{
+        DefId,
+        LocalDefId,
+    },
     intravisit::{
         self,
         Visitor,
@@ -28,12 +41,14 @@ use rustc_middle::ty::{
     TypeckResults,
 };
 use rustc_span::{
+    Span,
     Symbol,
     sym,
 };
 
 use crate::facts::{
     Body,
+    Reads as _,
     Runs,
     Used,
 };
@@ -71,6 +86,12 @@ pub(crate) trait Repeats<'tcx> {
 
     /// Whether it is a block that runs once somebody waits for it.
     fn waits(self) -> bool;
+
+    /// Whether it is a `return`, but of an error, which `?` writes too.
+    fn leaves(self) -> bool;
+
+    /// The function that it calls, with the span of its name.
+    fn calls(self, typeck: &TypeckResults<'tcx>) -> Option<(DefId, Span)>;
 }
 
 impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
@@ -161,6 +182,183 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
             )
         )
     }
+
+    fn leaves(self) -> bool {
+        let ExprKind::Ret(value) = &self.kind else {
+            return false;
+        };
+        let is_error = value.is_some_and(|value| {
+            matches!(
+                &value.kind,
+                ExprKind::Call(made, _) if matches!(
+                    &made.kind,
+                    ExprKind::Path(QPath::Resolved(_, path))
+                        if path.segments.last().is_some_and(|last| last.ident.name == sym::Err)
+                )
+            )
+        });
+        self.span.desugaring_kind().is_none() && !is_error
+    }
+
+    fn calls(self, typeck: &TypeckResults<'tcx>) -> Option<(DefId, Span)> {
+        match &self.kind {
+            ExprKind::MethodCall(name, ..) => {
+                Some((typeck.type_dependent_def_id(self.hir_id)?, name.ident.span))
+            }
+            ExprKind::Call(called, _) => match typeck.expr_ty(called).kind() {
+                ty::FnDef(of, _) => Some((*of, called.span)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// A call in a loop.
+struct Call {
+    name: Symbol,
+    line: u32,
+    /// Whether it gives what somebody has to wait for.
+    is_future: bool,
+    /// The variables that it is given.
+    given: HashSet<HirId>,
+}
+
+/// What one run of a loop does with the calls in it.
+struct Round<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    typeck: &'tcx TypeckResults<'tcx>,
+    calls: Vec<Call>,
+    /// The loops inside it.
+    inner: HashSet<HirId>,
+    /// The variables that it makes, and those that it sets.
+    made: HashSet<HirId>,
+    set: HashSet<HirId>,
+    /// The last line at which it may end the loop.
+    ends: Option<u32>,
+    /// Whether it waits for anything.
+    waits: bool,
+}
+
+impl<'tcx> Round<'tcx> {
+    /// That of the code `runs`.
+    fn of(
+        tcx: TyCtxt<'tcx>,
+        typeck: &'tcx TypeckResults<'tcx>,
+        runs: &'tcx Expr<'tcx>,
+    ) -> Round<'tcx> {
+        let mut round = Round {
+            tcx,
+            typeck,
+            calls: Vec::new(),
+            inner: HashSet::new(),
+            made: HashSet::new(),
+            set: HashSet::new(),
+            ends: None,
+            waits: false,
+        };
+        round.visit_expr(runs);
+        round
+    }
+
+    /// Whether the loop may be asked about the call `used`: it waits for it, neither ends by its answer nor hands the
+    /// answer to the next one.
+    fn asks_about(&self, used: &Used) -> bool {
+        let line = used.line();
+        let is_carried = |call: &Call| {
+            call.given
+                .iter()
+                .any(|of| self.set.contains(of) && !self.made.contains(of))
+        };
+        let mut same = self
+            .calls
+            .iter()
+            .filter(|call| used.is_of(call.name.as_str(), call.line));
+        self.ends.is_none_or(|end| end < line)
+            && !same.any(|call| call.is_future && !self.waits || is_carried(call))
+    }
+}
+
+impl<'tcx> Visitor<'tcx> for Round<'tcx> {
+    fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
+        if let PatKind::Binding(_, id, ..) = pat.kind {
+            self.made.insert(id);
+        }
+        intravisit::walk_pat(self, pat);
+    }
+
+    fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        // What it gives may ask, on a line below its first.
+        let line = self.tcx.lines(expr.span).2;
+        match &expr.kind {
+            ExprKind::Loop(..) => {
+                self.inner.insert(expr.hir_id);
+            }
+            ExprKind::Break(to, _)
+                if to.target_id.is_ok_and(|to| !self.inner.contains(&to)) =>
+            {
+                self.ends = self.ends.max(Some(line));
+            }
+            ExprKind::Match(_, _, MatchSource::AwaitDesugar) => self.waits = true,
+            ExprKind::Assign(to, ..) => {
+                self.set.extend(self.typeck.variable(to));
+            }
+            _ => {}
+        }
+        if expr.leaves() {
+            self.ends = self.ends.max(Some(line));
+        }
+        if let Some((of, name)) = expr.calls(self.typeck) {
+            let mut given = Variables {
+                typeck: self.typeck,
+                found: HashSet::new(),
+            };
+            intravisit::walk_expr(&mut given, expr);
+            let gives = self.typeck.expr_ty(expr);
+            let here = ty::TypingEnv::non_body_analysis(self.tcx, self.typeck.hir_owner);
+            let future = self.tcx.lang_items().future_trait();
+            self.calls.push(Call {
+                name: self.tcx.item_name(of),
+                line: self.tcx.lines(name).1,
+                is_future: future.is_some_and(|future| {
+                    implements_trait_with_env(self.tcx, here, gives, future, None, &[])
+                }),
+                given: given.found,
+            });
+        }
+        intravisit::walk_expr(self, expr);
+    }
+}
+
+/// What a piece of code says of variables.
+trait Names {
+    /// The variable that `expr` is.
+    fn variable(&self, expr: &Expr<'_>) -> Option<HirId>;
+}
+
+impl Names for TypeckResults<'_> {
+    fn variable(&self, expr: &Expr<'_>) -> Option<HirId> {
+        let ExprKind::Path(path) = &expr.kind else {
+            return None;
+        };
+        match self.qpath_res(path, expr.hir_id) {
+            Res::Local(of) => Some(of),
+            _ => None,
+        }
+    }
+}
+
+/// A walk that gathers the variables of a piece of code.
+struct Variables<'tcx> {
+    typeck: &'tcx TypeckResults<'tcx>,
+    found: HashSet<HirId>,
+}
+
+impl<'tcx> Visitor<'tcx> for Variables<'tcx> {
+    fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        self.found.extend(self.typeck.variable(expr));
+        intravisit::walk_expr(self, expr);
+    }
 }
 
 /// A walk through the loops of a piece of code.
@@ -180,7 +378,8 @@ impl<'tcx> Visitor<'tcx> for Loops<'_, 'tcx> {
             let mut once = Body::of(self.tcx, self.owner, Runs::ForEach, &mut calls);
             once.visit_expr(runs);
             once.end();
-            calls.retain(|call| call.how != How::Held);
+            let round = Round::of(self.tcx, self.typeck, runs);
+            calls.retain(|call| call.how != How::Held && round.asks_about(call));
             if !calls.is_empty() {
                 self.found.push(calls);
             }
