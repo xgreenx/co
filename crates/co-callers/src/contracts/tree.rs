@@ -37,6 +37,8 @@ pub(crate) struct Node {
     /// The text of a literal.
     pub(crate) text: Option<String>,
     pub(crate) visibility: String,
+    /// Where a variable of many parts lies, such as `memory`.
+    pub(crate) lies: String,
     /// The first four bytes of a call from outside, in hex.
     pub(crate) selector: Option<String>,
     /// The declaration that it names.
@@ -76,6 +78,8 @@ pub(crate) enum Role {
     Documentation,
     /// What a branch or a loop asks.
     Condition,
+    /// What a loop does before its first round.
+    First,
     /// What runs where the condition holds.
     Then,
     /// What runs where it does not.
@@ -98,6 +102,7 @@ impl From<&str> for Role {
             "functionName" => Role::FunctionName,
             "documentation" => Role::Documentation,
             "condition" => Role::Condition,
+            "initializationExpression" => Role::First,
             "trueBody" => Role::Then,
             "falseBody" => Role::Else,
             "body" => Role::Body,
@@ -253,7 +258,8 @@ impl<'de> Visitor<'de> for AnyValue {
                 ("src", Value::Text(src)) => {
                     node.src = src.parse().map_err(de::Error::custom)?
                 }
-                ("name", Value::Text(name)) => node.name = name,
+                // An import gives what it takes a name of its own.
+                ("name" | "local", Value::Text(name)) => node.name = name,
                 ("memberName", Value::Text(member)) => node.member = member,
                 ("kind" | "contractKind", Value::Text(sort)) => node.sort = sort,
                 ("value", Value::Text(text)) => node.text = Some(text),
@@ -262,6 +268,7 @@ impl<'de> Visitor<'de> for AnyValue {
                 ("mutability", Value::Text(how)) => node.is_fixed |= how == "immutable",
                 ("errorSelector" | "eventSelector", value) => node.mark = value.text(),
                 ("visibility", Value::Text(visibility)) => node.visibility = visibility,
+                ("storageLocation", Value::Text(lies)) => node.lies = lies,
                 ("functionSelector", value) => node.selector = value.text(),
                 // An operator that a library defines names its function.
                 (

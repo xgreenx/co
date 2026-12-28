@@ -12,9 +12,12 @@ use crate::{
     },
     lints::Place,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    iter,
 };
 
 /// How the code shows that flags stand together.
@@ -27,6 +30,53 @@ struct Together<'t> {
     holder: String,
     names: BTreeSet<String>,
     how: &'static str,
+}
+
+impl Node {
+    /// Itself without the parentheses around it.
+    fn bare(&self) -> &Node {
+        let mut below = self.below.iter().map(|(_, node)| node);
+        match (self.is("TupleExpression"), below.next(), below.next()) {
+            (true, Some(only), None) => only.bare(),
+            _ => self,
+        }
+    }
+
+    /// Whether the call ends where its condition holds, with an answer.
+    fn answers(&self) -> bool {
+        let last = self.at(Role::Then).map(|then| match then.is("Block") {
+            true => then.all(Role::Other).last().unwrap_or(then),
+            false => then,
+        });
+        last.is_some_and(|last| last.is("Return"))
+    }
+
+    /// The branch that is asked where its own condition fails.
+    fn asked_next(&self) -> Option<&Node> {
+        self.at(Role::Else).filter(|next| next.is("IfStatement"))
+    }
+
+    /// The branches in it of which one alone runs: each asked where the one before fails.
+    fn chains(&self) -> Vec<Vec<&Node>> {
+        let mut chains = Vec::new();
+        for node in self.within() {
+            for (role, below) in &node.below {
+                let goes_on = *role == Role::Else && node.is("IfStatement");
+                if below.is("IfStatement") && !goes_on {
+                    let steps = iter::successors(Some(below), |one| one.asked_next());
+                    chains.push(steps.collect());
+                }
+            }
+            if matches!(node.kind.as_str(), "Block" | "UncheckedBlock") {
+                let steps: Vec<&Node> = node.all(Role::Other).collect();
+                let answers = |one: &&Node| one.at(Role::Else).is_none() && one.answers();
+                let runs = steps.split(|one| !answers(one));
+                chains.extend(runs.map(<[_]>::to_vec));
+            }
+        }
+        chains.retain(|steps| steps.len() > 1);
+        chains
+    }
 }
 
 impl Look<'_, '_> {
@@ -78,16 +128,6 @@ impl Look<'_, '_> {
         Some((holder, self.text(flag), to.text.as_deref() == Some("true")))
     }
 
-    /// The condition of `statement`, where all it does is to refuse the call or to branch.
-    fn refuses(statement: &Node) -> Option<&Node> {
-        if statement.is("IfStatement") {
-            return statement.at(Role::Condition);
-        }
-        let call = statement.at(Role::Expression)?;
-        let called = call.at(Role::Expression)?;
-        (called.name == "require").then(|| call.at(Role::Argument))?
-    }
-
     fn together<'t>(&self, function: &'t Node) -> Vec<Together<'t>> {
         let mut all = Vec::new();
         let mut asked = |steps: Vec<(&'t Node, &'t Node)>| {
@@ -123,15 +163,7 @@ impl Look<'_, '_> {
                     .collect(),
             );
         }
-        let blocks = || function.within().filter(|node| node.is("Block"));
-        for block in blocks() {
-            let steps = block.all(Role::Other);
-            let steps: Vec<_> = steps.map(|at| Some((at, Look::refuses(at)?))).collect();
-            for run in steps.split(Option::is_none) {
-                asked(run.iter().flatten().copied().collect());
-            }
-        }
-        for block in blocks() {
+        for block in function.within().filter(|node| node.is("Block")) {
             let mut sets: BTreeMap<String, (BTreeSet<String>, BTreeSet<bool>)> =
                 BTreeMap::new();
             for (holder, flag, to) in

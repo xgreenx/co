@@ -66,6 +66,25 @@ contract Plain {
     }
 }
 
+/// Bytes and texts that are too short to say one thing.
+contract Codes {
+    bytes1 internal constant FIRST = 0x01;
+    bytes internal constant NAME = "id";
+
+    function starts(bytes1 with) external pure returns (bool) {
+        return with == FIRST || with == NAME[0];
+    }
+}
+
+contract Marks {
+    bytes1 internal constant PRESENT = 0x01;
+    bytes internal constant FIELD = "id";
+
+    function has(bytes1 mark) external pure returns (bool) {
+        return mark == PRESENT || mark == FIELD[0];
+    }
+}
+
 /// Two contracts that are deployed apart answer with the value that a standard sets: each must hold it.
 contract FirstToken {
     function supportsInterface(bytes4 id) external pure returns (bool) {

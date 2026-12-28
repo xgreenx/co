@@ -122,19 +122,6 @@ impl<'t> Walk<'_, 't> {
             }
             return all;
         }
-        let away = [
-            "external",
-            "barecall",
-            "baredelegatecall",
-            "barestaticcall",
-            "send",
-            "transfer",
-        ];
-        if away.iter().any(|away| kind.calls(away))
-            && let Expression::MemberAccess { member_name, .. } = called
-        {
-            self.asks(member_name, call.src);
-        }
         let target = self.value(&call.expression);
         if kind.calls("baredelegatecall") {
             let target = of.map(|of| self.value(of)).unwrap_or_default();

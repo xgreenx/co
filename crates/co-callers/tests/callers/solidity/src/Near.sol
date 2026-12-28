@@ -82,6 +82,21 @@ contract Near {
         emit Kept(at, half);
     }
 
+    /// One copies the list, and the other reads it where it lies.
+    function sumsCopied(uint256[] memory list) public pure returns (uint256 all) {
+        for (uint256 i; i < list.length; ++i) {
+            all = all * 31 + list[i];
+            if (all > 1e30) all = all % 1e30;
+        }
+    }
+
+    function sumsGiven(uint256[] calldata list) public pure returns (uint256 all) {
+        for (uint256 i; i < list.length; ++i) {
+            all = all * 31 + list[i];
+            if (all > 1e30) all = all % 1e30;
+        }
+    }
+
     function _halves(uint256 of_) private pure returns (uint256, uint256) {
         return (of_ >> 128, uint128(of_));
     }

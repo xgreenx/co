@@ -23,13 +23,18 @@ use crate::{
     contracts::{
         code::Limits,
         tree::{
+            Id,
             Node,
             Role,
         },
     },
     lints::Place,
 };
-use std::collections::BTreeSet;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashSet,
+};
 
 /// A loop over a list in storage that anybody makes longer, so that the call it stands in runs out of gas one day.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,9 +47,14 @@ pub(crate) struct Open<'t> {
 }
 
 impl Function {
-    /// Whether somebody calls it once the contract stands.
-    fn is_called(&self) -> bool {
+    /// Whether somebody calls it once the contract stands. An initializer runs once, as a constructor does.
+    fn is_called(&self, code: &Code<'_>) -> bool {
+        let mut names = self.modifiers.iter().filter_map(|one| {
+            let of = code.function(one.modifier_name.referenced_declaration)?;
+            Some(of.name.as_str())
+        });
         self.kind != Some(FunctionKind::Constructor)
+            && !names.any(|name| matches!(name, "initializer" | "reinitializer"))
     }
 
     /// Whether it may change what is stored.
@@ -68,7 +78,7 @@ impl<'t> Open<'t> {
         let anybody = || {
             entries().filter(|(entry, call)| {
                 let mut checks = call.checks.iter();
-                entry.is_called()
+                entry.is_called(code)
                     && !checks.any(|check| check.on.contains(&Origin::Caller))
             })
         };
@@ -95,15 +105,88 @@ impl<'t> Open<'t> {
     }
 }
 
+impl Node {
+    fn is_loop(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "ForStatement" | "WhileStatement" | "DoWhileStatement"
+        )
+    }
+
+    /// The variables that it declares or changes.
+    fn changed(&self) -> HashSet<Id> {
+        let mut changed = HashSet::new();
+        for node in self.within() {
+            let to = match node.kind.as_str() {
+                "VariableDeclaration" => {
+                    changed.insert(node.id);
+                    continue;
+                }
+                "Assignment" => node.at(Role::Left),
+                "UnaryOperation" => node.below.first().map(|(_, of)| of),
+                _ => None,
+            };
+            let names = to.into_iter().flat_map(Node::within);
+            changed.extend(names.filter_map(|node| node.names));
+        }
+        changed
+    }
+
+    /// What it asks and which of its functions, where it is a call of another contract that changes nothing.
+    fn asks(&self) -> Option<(&Node, &str)> {
+        let mut called = self
+            .at(Role::Expression)
+            .filter(|_| self.is("FunctionCall"))?;
+        if called.is("FunctionCallOptions") {
+            called = called.at(Role::Expression)?;
+        }
+        let reads = ["t_function_external_view$", "t_function_external_pure$"];
+        let mut reads = reads.iter();
+        reads
+            .any(|reads| called.kind_of_type.starts_with(reads))
+            .then(|| Some((called.at(Role::Expression)?, called.member.as_str())))?
+    }
+}
+
 impl Look<'_, '_> {
-    /// The list whose length ends the loop `node`.
+    /// The questions that a loop puts to one contract again in each round.
+    pub(crate) fn asked_again(&self) -> Result<Vec<Place>, NoPart> {
+        let mut places = BTreeMap::new();
+        for (_, function) in self.functions() {
+            for round in function.within().filter(|node| node.is_loop()) {
+                self.has_time()?;
+                let changed = round.changed();
+                for call in round.within() {
+                    let Some((of, called)) = call.asks() else {
+                        continue;
+                    };
+                    let mut names = of.within().filter_map(|node| node.names);
+                    if names.any(|id| changed.contains(&id)) {
+                        continue;
+                    }
+                    let of = self.text(of);
+                    let asks = Asks {
+                        lint: "ask-in-loop",
+                        says: format!("`{of}` is asked for `{called}` in each round"),
+                        of: vec![format!("{of}: {called}")],
+                        size: None,
+                    };
+                    if let Some(place) = self.place(call.src, asks) {
+                        places.insert(call.src.start, place);
+                    }
+                }
+            }
+        }
+        Ok(places.into_values().collect())
+    }
+
+    /// The list that the loop `node` goes over from its first item, or from the one behind another loop's: none for a loop
+    /// without a counter of its own, which may go on where another one stopped.
     fn goes_over(&self, node: &Node) -> Option<String> {
-        let is_loop = matches!(
-            node.kind.as_str(),
-            "DoWhileStatement" | "ForStatement" | "WhileStatement"
-        );
-        let condition = node.at(Role::Condition).filter(|_| is_loop)?;
-        let length = condition.within().find(|node| node.member == "length")?;
+        let counts = |one: &&Node| one.is("VariableDeclarationStatement");
+        node.all(Role::First).find(counts)?;
+        let length = node.at(Role::Condition)?.within();
+        let length = length.into_iter().find(|node| node.member == "length")?;
         Some(self.text(length.at(Role::Expression)?))
     }
 

@@ -63,13 +63,14 @@ impl Look<'_, '_> {
         for (id, one) in &code.declared {
             let value = one.node.at(Role::Value);
             let fixed = one.node.is("VariableDeclaration") && one.node.is_fixed;
-            let Some(value) =
-                value.filter(|value| fixed && code.is_own(*id) && value.is_written_out())
+            let Some(value) = value
+                .filter(|value| fixed && self.is_written(*id) && value.is_written_out())
             else {
                 continue;
             };
             let text = self.text(value).replace(' ', "");
-            if text.len() >= SHORTEST {
+            let bare = text.trim_start_matches("0x").trim_matches(['"', '\'']);
+            if bare.len() >= SHORTEST {
                 alike.entry(text).or_default().push(Constant {
                     id: *id,
                     node: one.node,

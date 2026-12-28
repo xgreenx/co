@@ -70,7 +70,9 @@ impl Look<'_, '_> {
         let numbers = own.iter().enumerate();
         let numbers: HashMap<Id, usize> =
             numbers.map(|(nth, node)| (node.id, nth)).collect();
-        let takes = own.iter().map(|node| node.type_text.clone());
+        let takes = own
+            .iter()
+            .map(|node| format!("{} {}", node.type_text, node.lies));
         let parts = body.within().filter(|node| !node.kind.is_empty());
         let parts = parts.map(|node| {
             let own = node.names.or(Some(node.id)).and_then(|id| numbers.get(&id));

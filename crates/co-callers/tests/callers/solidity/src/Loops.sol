@@ -6,6 +6,10 @@ interface IPrice {
     function prices(address[] calldata of_) external view returns (uint256[] memory);
 }
 
+interface IShop {
+    function buy(uint256 item) external;
+}
+
 /// Anybody lengthens its lists, and then every call that walks one costs more.
 contract Crowd {
     address[] public members;
@@ -62,12 +66,16 @@ contract Bounded {
     address public immutable owner = msg.sender;
     address[] internal keepers;
     address[] internal guests;
+    address[] internal helpers;
+    bool internal isMade;
     mapping(address => uint256[]) internal notes;
     uint256 internal all_;
     IPrice public immutable feed;
+    IShop public immutable shop;
 
-    constructor(IPrice from, address[] memory first) {
+    constructor(IPrice from, IShop shop_, address[] memory first) {
         feed = from;
+        shop = shop_;
         keepers = first;
     }
 
@@ -122,6 +130,47 @@ contract Bounded {
         uint256[] memory each = feed.prices(tokens);
         for (uint256 i; i < each.length; ++i) {
             all += each[i];
+        }
+    }
+
+    /// The inner loop moves the outer one on, so each byte is read once.
+    function words(bytes calldata text) external pure returns (uint256 all) {
+        uint256 at;
+        while (at < text.length) {
+            while (at < text.length && text[at] != " ") ++at;
+            ++at;
+            ++all;
+        }
+    }
+
+    /// Each feed is a contract of its own.
+    function each(IPrice[] calldata feeds, address of_) external view returns (uint256 all) {
+        for (uint256 i; i < feeds.length; ++i) {
+            all += feeds[i].price(of_);
+        }
+    }
+
+    /// Each call changes the shop, so none can stand for another.
+    function buy(uint256[] calldata items) external {
+        for (uint256 i; i < items.length; ++i) {
+            shop.buy(items[i]);
+        }
+    }
+
+    modifier initializer() {
+        require(!isMade);
+        isMade = true;
+        _;
+    }
+
+    /// Fills the list once, as a constructor does.
+    function initialize(address first) external initializer {
+        helpers.push(first);
+    }
+
+    function pay() external {
+        for (uint256 i; i < helpers.length; ++i) {
+            all_ += uint160(helpers[i]);
         }
     }
 }

@@ -1,6 +1,5 @@
 //! What the lints find in the contracts of a project, by the trees that one run of solc printed.
 
-mod branches;
 mod calls;
 mod code;
 mod doubles;
@@ -30,6 +29,7 @@ use crate::{
     NoPart,
     contracts::{
         Laid,
+        code::Declared,
         tree::{
             Id,
             Node,
@@ -42,10 +42,12 @@ use crate::{
         Places,
     },
 };
+use co_core::Made as _;
 use std::collections::{
     BTreeMap,
     BTreeSet,
     HashMap,
+    HashSet,
 };
 
 /// What the lints say of the contracts of a commit, one project after the other.
@@ -79,6 +81,8 @@ pub(crate) struct Look<'l, 't> {
     nodes: &'t BTreeMap<String, Node>,
     /// The path of each file, by the number that a place gives.
     files: HashMap<i64, &'t str>,
+    /// The numbers of those that a program made.
+    made: HashSet<i64>,
 }
 
 /// What a lint says of a place, before its line is known.
@@ -107,9 +111,15 @@ impl<'l, 't> Look<'l, 't> {
         nodes: &'t BTreeMap<String, Node>,
     ) -> Look<'l, 't> {
         let files = nodes.iter();
+        let texts = &laid.project.texts;
+        let made = files.clone().filter(|(path, _)| {
+            let text = texts.get(*path);
+            text.is_some_and(|text| text.is_made())
+        });
         Look {
             laid,
             nodes,
+            made: made.map(|(_, node)| node.src.source).collect(),
             files: files
                 .map(|(path, node)| (node.src.source, path.as_str()))
                 .collect(),
@@ -123,9 +133,9 @@ impl<'l, 't> Look<'l, 't> {
             self.unused()?,
             self.twins()?,
             self.doubles()?,
-            self.branches()?,
             self.flags()?,
             self.nested()?,
+            self.asked_again()?,
         ];
         let project = self.laid.project;
         let read = project.own.iter();
@@ -143,6 +153,13 @@ impl<'l, 't> Look<'l, 't> {
         self.laid.code.limits.hold(0)
     }
 
+    /// Whether a person of the project wrote the declaration `id`: what a program made is mended where that is.
+    fn is_written(&self, id: Id) -> bool {
+        let code = self.laid.code;
+        let made = |one: &Declared<'_>| self.made.contains(&one.node.src.source);
+        code.is_own(id) && !code.declared.get(&id).is_some_and(made)
+    }
+
     /// The trees of the project's own files.
     fn own(&self) -> impl Iterator<Item = (&'t str, &'t Node)> {
         let nodes = self.nodes.iter();
@@ -156,7 +173,7 @@ impl<'l, 't> Look<'l, 't> {
         let code = self.laid.code;
         let declared = code.declared.iter().filter(|(id, one)| {
             let function = one.node.is("FunctionDefinition");
-            code.is_own(**id) && (function || one.node.is("ModifierDefinition"))
+            self.is_written(**id) && (function || one.node.is("ModifierDefinition"))
         });
         let mut all: Vec<_> = declared.map(|(id, one)| (*id, one.node)).collect();
         all.sort_unstable_by_key(|(_, node)| (node.src.source, node.src.start));
@@ -205,7 +222,7 @@ impl<'l, 't> Look<'l, 't> {
     fn followed(&self, units: &BTreeMap<String, Unit>) -> Result<Vec<Place>, NoPart> {
         let code = Code::of(units, &self.laid.project.own);
         let (mut calls, mut loosened) = (Vec::new(), BTreeSet::new());
-        let (mut open, mut asks) = (BTreeSet::new(), BTreeSet::new());
+        let mut open = BTreeSet::new();
         let limits = &self.laid.code.limits;
         for contract in code.deployed() {
             let entries = contract.entries.iter();
@@ -214,7 +231,6 @@ impl<'l, 't> Look<'l, 't> {
                 .collect::<Result<Vec<_>, _>>()?;
             loosened.extend(Loosened::among(&code, &contract, &seen, limits)?);
             open.extend(Open::among(&code, &contract, &seen, limits)?);
-            asks.extend(seen.iter().flat_map(|seen| seen.asks.iter().cloned()));
             calls.extend(seen);
         }
         let mut places = Vec::new();
@@ -256,18 +272,6 @@ impl<'l, 't> Look<'l, 't> {
                 of: vec![format!("{function}: {hole:?}")],
                 size: None,
                 says: hole.to_string(),
-            };
-            places.extend(self.place(at.into(), asks));
-        }
-        for (at, called) in asks {
-            self.has_time()?;
-            let asks = Asks {
-                lint: "ask-in-loop",
-                of: vec![format!("{}: {called}", code.around(at))],
-                size: None,
-                says: format!(
-                    "`{called}` of another contract is called once in each round"
-                ),
             };
             places.extend(self.place(at.into(), asks));
         }

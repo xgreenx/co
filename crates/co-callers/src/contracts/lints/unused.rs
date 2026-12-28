@@ -51,7 +51,7 @@ impl Look<'_, '_> {
         let assembly = self.assembly();
         let unused = code.declared.iter().filter(|(id, one)| {
             let node = one.node;
-            code.is_own(**id)
+            self.is_written(**id)
                 && !used.contains(id)
                 && self.is_ours_alone(one)
                 // An event that a library emits is declared once more for whoever reads the contract.
@@ -61,7 +61,10 @@ impl Look<'_, '_> {
         for (id, one) in unused {
             self.has_time()?;
             let node = one.node;
-            if node.is_marked(&assembly) || self.laid.tests.know(&node.name) {
+            if node.is_marked(&assembly)
+                || self.laid.tests.know(&node.name)
+                || self.is_unread(&node.name)
+            {
                 continue;
             }
             let Some(name) = self.laid.name(*id) else {
@@ -140,6 +143,14 @@ impl Look<'_, '_> {
                 tree.all(Role::Other)
                     .filter(|one| one.is("ImportDirective"))
             };
+            // One that holds nothing else is there for whoever imports it.
+            let hands_all_on = tree
+                .all(Role::Other)
+                .filter(|one| !one.kind.is_empty())
+                .all(|one| matches!(&*one.kind, "ImportDirective" | "PragmaDirective"));
+            if hands_all_on {
+                continue;
+            }
             let mut rest = text.clone().into_bytes();
             for import in imports() {
                 let to = import.src.start + import.src.length;
@@ -173,6 +184,14 @@ impl Look<'_, '_> {
             }
         }
         Ok(places)
+    }
+
+    /// Whether a file that was left out names `name`.
+    fn is_unread(&self, name: &str) -> bool {
+        let lacking = self.laid.project.lacking.iter();
+        lacking
+            .flat_map(|lacking| &lacking.texts)
+            .any(|text| holds(text, name))
     }
 
     /// Whether another file may take `name` from the one at `path`.

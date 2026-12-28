@@ -130,8 +130,6 @@ pub(crate) struct Seen {
     pub(crate) checks: Vec<Check>,
     /// Holes, each with where it stands in the project, and what the caller picked in it.
     pub(crate) holes: BTreeSet<(Place, Hole, Vec<Origin>)>,
-    /// The calls of other contracts that a loop makes: where each stands in the project, and what it calls.
-    pub(crate) asks: BTreeSet<(Place, String)>,
     /// The loops that end where a list in storage does.
     pub(crate) rounds: BTreeSet<(Place, Field)>,
     /// The lists in storage that it makes longer, each with what decides where and that it does.
@@ -214,13 +212,6 @@ impl<'w, 't> Walk<'w, 't> {
     fn here(&self, place: Place) -> Option<Place> {
         let way = [&place].into_iter().chain(self.calls.iter().rev());
         way.copied().find(|place| self.code.file(*place).is_some())
-    }
-
-    /// Notes that a loop calls `what`, a function of another contract.
-    pub(crate) fn asks(&mut self, what: &str, at: Place) {
-        if let Some(at) = self.here(at).filter(|_| self.loops > 0) {
-            self.seen.asks.insert((at, what.to_owned()));
-        }
     }
 
     /// Notes that the list `of` gets longer by what comes from `by`.

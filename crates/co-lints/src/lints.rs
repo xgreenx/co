@@ -120,7 +120,7 @@ impl Lint {
             question: "Would a table or a `switch` say it once, with all its cases at one look?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Lint::SCRIPTS_AND_CONTRACTS,
+            compiled: Script::READS,
             finds: Finds::InChange,
         },
         Lint {
