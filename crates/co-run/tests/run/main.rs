@@ -1828,6 +1828,8 @@ fn a_run_taken_out_ends_with_all_it_started() {
         building: false,
     };
     assert_eq!(machine.ended(run), gone);
+    let entry = machine.runs.one(run).expect("the run").entry;
+    assert_eq!(entry.ended, Some(out.at), "its file tells when");
     let next = machine.add(machine.talking("next"));
     machine.started("next");
     machine.go("next");
