@@ -153,6 +153,8 @@ struct Given {
     holds_strangers: bool,
     /// The stranger's request whose build is to stop.
     stops: Option<u64>,
+    /// The repositories of which the folder of a change went that a command pointed at.
+    let_go: Vec<String>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
     kept: Option<BTreeMap<Repo, Option<BTreeSet<u64>>>>,
     /// The same, as it was when each build began.
@@ -182,6 +184,17 @@ impl Noted {
     /// The folder of each build, and who waited for it.
     pub(crate) fn places(&self) -> Vec<(Place, Pace)> {
         self.0.lock().expect("it").places.clone()
+    }
+
+    pub(crate) fn let_go(&self) -> Vec<String> {
+        self.0.lock().expect("it").let_go.clone()
+    }
+
+    /// Has each build fail for something that may pass.
+    pub(crate) fn lacks(&self, why: &str) {
+        self.set(|given| {
+            (given.refuses, given.may_pass) = (Some(why.to_owned()), true);
+        });
     }
 }
 
@@ -235,6 +248,10 @@ impl Compiles for Noted {
 
     fn stop(&self, _: &Repo, number: u64) {
         self.set(|given| given.stops = Some(number));
+    }
+
+    fn let_pointed_go(&self, repo: &Repo) {
+        self.set(|given| given.let_go.push(repo.to_string()));
     }
 
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>) {

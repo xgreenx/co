@@ -201,8 +201,8 @@ impl Contracts<'_> {
 
     /// Whether an index that a side of `asked` lacks may still come, and what is said of it.
     fn missing(&self, asked: &Asked<'_>) -> Result<(bool, &'static str), ShelfError> {
-        let head = self.shelf.waits(&asked.head)?;
-        let base = self.shelf.base_waits(&asked.base)?;
+        let head = self.shelf.waits(&asked.head, Some(&asked.base))?;
+        let base = self.shelf.waits(&asked.base, None)?;
         // Of a side that nobody read yet, no reason is kept.
         let is_on_its_way = (head && self.shelf.why(&asked.head)?.is_none())
             || (base && self.shelf.why(&asked.base)?.is_none());

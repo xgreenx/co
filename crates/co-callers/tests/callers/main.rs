@@ -688,6 +688,37 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     assert_eq!(names(), stay);
 }
 
+/// Breaks: say that a change brings nothing since it touched no code from another commit; wait for a build of it that never
+/// comes; or read it again where it is compared with the same one.
+#[test]
+fn a_head_that_touched_no_code_did_so_from_one_commit() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let head = post.change(&[("    1;", "    4;")]);
+    let older = "a".repeat(40).parse::<Sha>().expect("a commit");
+    let untouched = NoIndex::Never(Why::Untouched);
+    shelf
+        .keep_none(&head, Some(&post.base), untouched)
+        .expect("kept");
+    let brings = |base| {
+        let asked = post.asked(base, &head);
+        shelf
+            .brings(&asked, &[LIB].into(), &System::default())
+            .expect("an answer")
+    };
+    assert_eq!(brings(&post.base), Brought::Nothing);
+    let Brought::Not { why, by_change } = brings(&older) else {
+        panic!("another commit")
+    };
+    assert!(why.contains("changes no code since"), "{why}");
+    assert!(!by_change);
+    let now = Timestamp::UNIX_EPOCH;
+    let is_due = |base| shelf.is_due(&head, base, now).expect("a look");
+    let bases = [Some(&post.base), Some(&older), None];
+    assert_eq!(bases.map(is_due), [false, true, true]);
+    assert!(!shelf.change_waits(&head).expect("a look"));
+}
+
 /// Breaks: say nothing of a commit that nobody read where main holds no code, a stranger's too; or say it of one that a command
 /// pointed at.
 #[test]

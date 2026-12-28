@@ -147,7 +147,7 @@ fn an_older_index_answers_until_its_commit_is_read_again() {
     assert_eq!(case.older("before"), all);
     assert!(case.answers());
     for commit in &all {
-        let is_due = case.shelf.is_due(commit, Timestamp::UNIX_EPOCH);
+        let is_due = case.shelf.is_due(commit, None, Timestamp::UNIX_EPOCH);
         assert!(is_due.expect("a look"), "this version did not read it");
     }
 

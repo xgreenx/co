@@ -356,8 +356,10 @@ impl Waiting<'_> {
                 Some(note) if note.is_due(now) => true,
                 // What fails with its base is no reason to compile a stranger's again.
                 Some(_) if !ours => false,
+                // No build of its base tells more of it.
+                Some(note) if note.is_untouched() => false,
                 Some(note) => match note.base {
-                    Some(base) => shelf.is_due(&base, now)?,
+                    Some(base) => shelf.is_due(&base, None, now)?,
                     None => false,
                 },
             };

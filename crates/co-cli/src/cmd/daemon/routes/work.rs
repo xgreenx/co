@@ -3,6 +3,7 @@
 use std::sync::{
     Arc,
     Mutex,
+    atomic::AtomicUsize,
 };
 
 use co_core::company::REPOSITORY;
@@ -194,6 +195,8 @@ impl Common<'_> {
             }),
             Arc::new(self.daemon.head_looks.clone()),
             Arc::new(PointServed {
+                state: self.daemon.linter.state.clone(),
+                waiting: AtomicUsize::default(),
                 members: self.daemon.home.members_dir(&self.daemon.id),
                 reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
                 news: Arc::clone(&self.indexes),

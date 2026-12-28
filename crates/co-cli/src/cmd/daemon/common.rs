@@ -366,7 +366,6 @@ impl<'d> Common<'d> {
             carried: Arc::new(carried),
             turns: Arc::new(TurnServed {
                 state: daemon.linter.state.clone(),
-                build: daemon.build.clone(),
                 reviewed: Arc::clone(&standings) as _,
                 writes: Mutex::default(),
             }),

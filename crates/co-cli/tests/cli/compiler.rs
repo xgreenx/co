@@ -155,6 +155,9 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
     })
 }
 
+/// The project that the repository of these tests is of.
+const PROJECT: &str = "station = [\"acme/station\"]\n";
+
 /// Has the queue need more room than any disk has.
 fn fill(world: &Path) -> Outcome {
     fs::create_dir_all(world.join("build"))?;
@@ -476,15 +479,16 @@ fn a_change_that_a_command_points_at_builds_as_other_people_s_and_goes() -> Outc
         program,
         ..compiler
     };
-    let made = |digit: &str, first, last| -> Result<Unmade, Box<dyn Error>> {
-        let at = (Place::Pointed { first, last }, Pace::Awaited);
+    let made = |digit: &str, first| -> Result<Unmade, Box<dyn Error>> {
+        let at = (Place::Pointed { first }, Pace::Awaited);
         let commit = digit.repeat(40).parse()?;
         let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
         Ok(made.expect_err("no commit"))
     };
     let says = |says: &str| Unmade::ByCommit(says.to_owned());
-    assert_eq!(made("a", true, false)?, says("main --others"));
-    assert_eq!(made("b", false, true)?, says("main one --others"));
+    assert_eq!(made("a", true)?, says("main --others"));
+    assert_eq!(made("b", false)?, says("main one --others"));
+    compiler.let_pointed_go(&"acme/station".parse()?);
     assert!(!compiler.folder.join(left[1]).exists());
     assert!(compiler.folder.join(left[0]).exists());
     Ok(())
@@ -1677,6 +1681,7 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
     };
     let text = "starts = [\"~/tools/bin\"]\n[reads]\nTOLD_FILES = \"~/files\"\n";
     fs::write(compiler.build.path().join("compiles.toml"), text)?;
+    fs::write(compiler.build.path().join("projects.toml"), PROJECT)?;
     let commit = station(&path)?;
     for (place, reads) in [(Place::Request(7), true), (Place::Stranger(8), false)] {
         let at = (place, Pace::AtLeisure);
@@ -1688,6 +1693,18 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led
         assert!(why.contains("--starts="), "{place:?}: {why}");
         assert_eq!(why.contains("--reads="), reads, "{place:?}: {why}");
         assert_eq!(why.contains("do not get"), !reads, "{place:?}: {why}");
+    }
+    // Named by a task alone, or for its request, it may be anybody's.
+    fs::write(compiler.build.path().join("projects.toml"), "")?;
+    for place in [Place::Main, Place::Request(7)] {
+        let (at, copy) = ((place, Pace::AtLeisure), path.join("station"));
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        let why = made.expect_err("no index").to_string();
+        assert!(!why.contains("--reads="), "{place:?}: {why}");
+        assert!(
+            why.contains("that `projects.toml` names"),
+            "{place:?}: {why}"
+        );
     }
     Ok(())
 }
@@ -1722,6 +1739,7 @@ never "$(cat "$3/target/told" 2>&1 | sed 's/.*No such.*/nothing/')""#,
         path.join("build/shell.toml"),
         "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/closed\"]\nkept = [\"~/files\"]\n",
     )?;
+    fs::write(path.join("build/projects.toml"), PROJECT)?;
     let commit = station(&path)?;
     let says = |place| -> Result<String, Box<dyn Error>> {
         let at = (place, Pace::AtLeisure);

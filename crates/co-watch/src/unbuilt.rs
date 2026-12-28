@@ -93,7 +93,7 @@ impl Duty for Unbuilt {
             let is_told = told.0.get(&request.pr.to_string()) == Some(&request.head);
             let fault = || {
                 let shelf = Shelf::of(&self.state, &request.pr.repo);
-                shelf.fault(&request.head).map_err(Refusal::of)
+                shelf.fault(&request.head, None).map_err(Refusal::of)
             };
             let by_lints = || {
                 let stop =

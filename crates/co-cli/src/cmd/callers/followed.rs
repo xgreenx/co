@@ -42,6 +42,8 @@ use co_watch::pointed::{
     Pointing,
 };
 
+use jiff::Timestamp;
+
 use super::Here;
 use crate::{
     Company,
@@ -148,7 +150,8 @@ pub(crate) enum Answered<T> {
 }
 
 impl Company<'_> {
-    /// How `pointed` stands, after it was handed to the daemon from `clone` where it had to be. Whoever `waits` hears of the
+    /// How `pointed` stands, after it was handed to the daemon from `clone` where it had to be: not where both its commits were
+    /// read, or gave no index that another try now would. Whoever `waits` hears of the
     /// end of its build, or that it takes long; none where no daemon runs.
     pub(crate) fn point(
         &self,
@@ -156,6 +159,11 @@ impl Company<'_> {
         clone: &Path,
         waits: bool,
     ) -> Result<Option<Pointing>, Refusal> {
+        let shelf = Shelf::of(&self.state_dir()?, &pointed.repo).pointed();
+        let is_due = |commit| shelf.is_due(commit, None, Timestamp::now());
+        if !is_due(&pointed.base)? && !is_due(&pointed.head)? {
+            return Ok(Some(Pointing::Rests));
+        }
         let stands = |waits| {
             let asked = PointAsk {
                 pointed: pointed.clone(),
@@ -290,9 +298,7 @@ impl Followed {
                 return Ok(Answered::Now(answer));
             }
         }
-        let never = Self::is_never(&self.daemon, &self.head)?
-            || Self::is_never(&self.pointed, &self.head)?;
-        if self.at_hand.is_some() || never {
+        if self.at_hand.is_some() || self.is_settled()? {
             return Ok(Answered::Waits(NOT_YET));
         }
         let pointed = Pointed {
@@ -322,15 +328,21 @@ impl Followed {
         })
     }
 
-    /// Whether `shelf` says that no build gives an index of `commit`.
-    fn is_never(shelf: &Shelf, commit: &Sha) -> Result<bool, Refusal> {
-        Ok(shelf.note(commit)?.is_some_and(|note| note.is_never_read()))
+    /// Whether the daemon read the last commit as a request's, compared with the same base, and has no index of it: another
+    /// try comes by itself, or gives none.
+    fn is_settled(&self) -> Result<bool, Refusal> {
+        let (head, base) = (&self.head, Some(&self.base));
+        let has_none = !self.daemon.holds(head)?;
+        Ok(has_none && !self.daemon.is_due(head, base, Timestamp::now())?)
     }
 
     /// Why nobody can say who calls what it changes: the daemon's reason, where it knows one, else that it `waits`, and
     /// `again`, the command that answers once the daemon built it.
     pub(crate) fn no_index(&self, waits: &str, again: &str) -> Result<Refusal, Refusal> {
-        let why = match self.knowing()?.why(&self.head)? {
+        let why = self.knowing()?.why(&self.head)?;
+        // That it touches no code since another commit says nothing of this change.
+        let is_told = why != Some(Why::Untouched) || self.is_settled()?;
+        let why = match why.filter(|_| is_told) {
             Some(why @ (Why::NoCode | Why::Untouched)) => {
                 return Ok(Refusal::new(format!("co callers: {why}")));
             }

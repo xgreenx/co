@@ -72,6 +72,7 @@ use co_core::{
     System,
     Whole as _,
 };
+use co_ledger::Projects;
 use co_run::{
     Lane,
     Lanes,
@@ -247,6 +248,14 @@ impl Carried {
     }
 }
 
+impl OwnCompiler {
+    /// Whether `projects.toml` names `repo`.
+    fn is_of_a_project(&self, repo: &Repo) -> Result<bool, Refusal> {
+        let projects = Projects::if_there(&self.build).map_err(Refusal::of)?;
+        Ok(projects.is_some_and(|projects| projects.of_repo(repo).next().is_some()))
+    }
+}
+
 impl Compiles for OwnCompiler {
     fn is_busy(&self) -> bool {
         let seen = Runs::home(&self.home).and_then(|runs| runs.unsettled());
@@ -304,16 +313,22 @@ impl Compiles for OwnCompiler {
             lacking.lacks(refused.to_string());
         }
         let is_others = matches!(place, Place::Stranger(_) | Place::Pointed { .. });
-        let let_go = || {
-            if let Place::Pointed { last: true, .. } = place {
-                folder.let_go();
+        if !given.reads.is_empty() {
+            // They may hold what is ours alone, and a stranger's build can carry it into its index. A task may name a
+            // repository of strangers.
+            let withheld = match is_others {
+                true => {
+                    Some("a folder of `[reads]`, which the builds of others do not get")
+                }
+                false if !self.is_of_a_project(repo).map_err(for_now)? => Some(
+                    "a folder of `[reads]`, which a repository gets that `projects.toml` names",
+                ),
+                false => None,
+            };
+            if let Some(withheld) = withheld {
+                given.reads.clear();
+                lacking.withheld(withheld);
             }
-        };
-        if is_others && !given.reads.is_empty() {
-            // They may hold what is ours alone, and a stranger's build can carry it into its index.
-            given.reads.clear();
-            lacking
-                .withheld("a folder of `[reads]`, which the builds of others do not get");
         }
         let strangers = theirs.then_some(StrangerFolder {
             folder: &folder,
@@ -342,7 +357,6 @@ impl Compiles for OwnCompiler {
                 strangers.leave();
             }
             give_back(0);
-            let_go();
             return made.map_err(|why| lacking.told(why));
         }
         let begins = match (is_others, given.reads.is_empty()) {
@@ -371,7 +385,7 @@ impl Compiles for OwnCompiler {
         }
         // What the last build left may be what the disk lacks for this one.
         give_back(0);
-        if let Place::Pointed { first: true, .. } = place {
+        if let Place::Pointed { first: true } = place {
             // Another change may have left something of its own there.
             folder.vacate().map_err(for_now)?;
         }
@@ -403,9 +417,18 @@ impl Compiles for OwnCompiler {
                 false => fs::create_dir(&folder).map_err(folder.refused()),
             });
         }
-        let_go();
         drop(turn);
         made.map_err(|why| lacking.told(why))
+    }
+
+    fn let_pointed_go(&self, repo: &Repo) {
+        let site = Site::of(self.folder.join(repo.to_string()));
+        match site.wait(true) {
+            Ok(_turn) => site.of_repo.join(POINTED).let_go(),
+            Err(error) => {
+                tracing::warn!(%repo, %error, "what the builds of a change left that a command pointed at stays");
+            }
+        }
     }
 
     fn stop(&self, repo: &Repo, number: u64) {

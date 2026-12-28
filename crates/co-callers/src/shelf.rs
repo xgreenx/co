@@ -37,6 +37,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    ShortSha as _,
     SolidityPath as _,
 };
 use co_sys::OwnFolder as _;
@@ -160,6 +161,11 @@ pub enum NoIndex {
 }
 
 impl NoIndex {
+    /// Whether it is that a change touches no code.
+    pub fn is_untouched(&self) -> bool {
+        matches!(self, NoIndex::Never(Why::Untouched))
+    }
+
     fn into_why(self) -> Why {
         match self {
             NoIndex::Never(why) => why,
@@ -198,19 +204,22 @@ impl Note {
         matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
     }
 
-    /// Whether no build gives an index of it.
-    pub fn is_never_read(&self) -> bool {
-        matches!(self.reading, Reading::None(NoIndex::Never(_)))
-    }
-
     /// Whether it was not read for something that may pass, and another try comes.
     fn is_tried_again(&self) -> bool {
         matches!(self.reading, Reading::None(NoIndex::NotNow { .. }))
     }
 
     /// Whether it was not read, as the head of a request that touches no code.
-    fn is_untouched(&self) -> bool {
-        matches!(self.reading, Reading::None(NoIndex::Never(Why::Untouched)))
+    pub fn is_untouched(&self) -> bool {
+        matches!(&self.reading, Reading::None(why) if why.is_untouched())
+    }
+
+    /// Whether that was found by another commit than `base`, which it is asked about now: it tells nothing then. A commit
+    /// that a change starts from is compared with none.
+    fn is_untouched_since_another(&self, base: Option<&Sha>) -> bool {
+        // An older version kept no commit beside it.
+        self.is_untouched()
+            && base.is_none_or(|base| self.base.as_ref().is_some_and(|by| by != base))
     }
 
     /// Whether an index stands behind it.
@@ -412,38 +421,40 @@ impl Shelf {
         Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
     }
 
-    /// Whether the index of `commit` may still come: nobody read it yet, or what stood in the way may pass.
-    pub fn waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
+    /// Whether the index of `commit`, compared with `base`, may still come: nobody read it yet, or what stood in the way may
+    /// pass.
+    pub fn waits(&self, commit: &Sha, base: Option<&Sha>) -> Result<bool, ShelfError> {
         Ok(match self.note(commit)? {
-            Some(note) => note.is_tried_again(),
+            Some(note) => note.is_tried_again() || note.is_untouched_since_another(base),
             None => self.why(commit)?.is_none(),
         })
     }
 
-    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
-    pub fn base_waits(&self, commit: &Sha) -> Result<bool, ShelfError> {
-        let is_untouched = self.note(commit)?.is_some_and(|note| note.is_untouched());
-        Ok(is_untouched || self.waits(commit)?)
-    }
-
     /// Whether the index of `head`, that of a request, or of the commit that it is compared with may still come.
     pub fn change_waits(&self, head: &Sha) -> Result<bool, ShelfError> {
-        if self.waits(head)? {
-            return Ok(true);
+        let note = self.note(head)?;
+        if note.as_ref().is_some_and(Note::is_untouched) {
+            return Ok(false);
         }
-        let base = self.note(head)?.and_then(|note| note.base);
-        base.map_or(Ok(false), |base| self.base_waits(&base))
+        let base = note.and_then(|note| note.base);
+        Ok(self.waits(head, base.as_ref())?
+            || match &base {
+                Some(base) => self.waits(base, None)?,
+                None => false,
+            })
     }
 
-    /// Whether `commit` is to be read into it at `now`: nobody did yet, or what stood in the way may have passed.
-    pub fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
-        Ok(self.note(commit)?.is_none_or(|note| note.is_due(now)))
-    }
-
-    /// The same of `commit` as the one that a change is compared with: one that touched no code itself is read for that.
-    pub fn is_base_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, ShelfError> {
-        let note = self.note(commit)?;
-        Ok(note.is_none_or(|note| note.is_due(now) || note.is_untouched()))
+    /// Whether `commit`, compared with `base`, is to be read into it at `now`: nobody did yet, or what stood in the way may
+    /// have passed.
+    pub fn is_due(
+        &self,
+        commit: &Sha,
+        base: Option<&Sha>,
+        now: Timestamp,
+    ) -> Result<bool, ShelfError> {
+        Ok(self
+            .note(commit)?
+            .is_none_or(|note| note.is_due(now) || note.is_untouched_since_another(base)))
     }
 
     /// What `commit` gave; none where nobody read it yet.
@@ -743,7 +754,18 @@ impl Shelf {
         };
         let shelf = self.serving(&asked.head, Some(&asked.base))?;
         let Some(head) = shelf.read(&asked.head)? else {
-            let reading = self.note(&asked.head)?.map(|note| note.reading);
+            let note = self.note(&asked.head)?;
+            if let Some(Note { base: Some(by), .. }) = note
+                .as_ref()
+                .filter(|note| note.is_untouched_since_another(Some(&asked.base)))
+            {
+                return Ok(not(format!(
+                    "it is not read, since it changes no code since {}, which it was compared with: ask in a clone of it, where a \
+                     change from another commit is read too",
+                    by.short_sha()
+                )));
+            }
+            let reading = note.map(|note| note.reading);
             let why = match reading {
                 Some(Reading::Index { .. }) => return Ok(Brought::NotYet),
                 Some(Reading::None(why @ NoIndex::NotNow { .. })) => {
@@ -757,7 +779,7 @@ impl Shelf {
                 Some(Why::NoCode | Why::Untouched) => Brought::Nothing,
                 Some(Why::Hindered(why)) => Brought::Not {
                     why,
-                    by_change: self.fault(&asked.head)?.is_some(),
+                    by_change: self.fault(&asked.head, Some(&asked.base))?.is_some(),
                 },
             });
         };
@@ -793,18 +815,26 @@ impl Shelf {
         Ok(Brought::Looked {
             finds,
             unread: unread.into_iter().collect(),
-            fault: self.fault(&asked.head)?,
+            fault: self.fault(&asked.head, Some(&asked.base))?,
         })
     }
 
-    /// What of `head`, that of a request, can't be read by the fault of its change; none where that is not known, or where the
-    /// commit that it began from can't be read either.
-    pub fn fault(&self, head: &Sha) -> Result<Option<String>, ShelfError> {
+    /// What of `head` can't be read by the fault of its change from `base`, or from the commit that it was read with where
+    /// nobody read that one; none where that is not known, or where the commit that it began from can't be read either.
+    pub fn fault(
+        &self,
+        head: &Sha,
+        base: Option<&Sha>,
+    ) -> Result<Option<String>, ShelfError> {
         let Some(head) = self.note(head)? else {
             return Ok(None);
         };
-        let base = head.base.as_ref().map(|base| self.bases().note(base));
-        let base = base.transpose()?.flatten().map(|base| base.reading);
+        let bases = self.bases();
+        let mut before = None;
+        for base in base.into_iter().chain(&head.base) {
+            before = before.or(bases.note(base)?);
+        }
+        let base = before.map(|base| base.reading);
         let Some(Reading::Index { unread: before }) = base else {
             return Ok(None);
         };

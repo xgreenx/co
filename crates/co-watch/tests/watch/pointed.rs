@@ -5,11 +5,22 @@ use std::{
     os::unix::fs::symlink,
     path::PathBuf,
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::AtomicUsize,
+    },
     thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
-use co_callers::Shelf;
+use co_callers::{
+    NoIndex,
+    Shelf,
+    Why,
+};
 use co_core::{
     Sha,
     System,
@@ -103,11 +114,9 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
     assert!(clone.passes());
     let made = |commit: &Sha| ("far/away".to_owned(), commit.to_string());
     assert_eq!(clone.desk.compiler.asked(), [made(base), made(head)]);
-    let at = |first, last| (Place::Pointed { first, last }, Pace::Awaited);
-    assert_eq!(
-        clone.desk.compiler.places(),
-        [at(true, false), at(false, true)]
-    );
+    let at = |first| (Place::Pointed { first }, Pace::Awaited);
+    assert_eq!(clone.desk.compiler.places(), [at(true), at(false)]);
+    assert_eq!(clone.desk.compiler.let_go(), ["far/away"]);
     for commit in [base, head] {
         assert_eq!(clone.holds(commit), [true, false], "{commit}");
     }
@@ -122,7 +131,46 @@ fn a_change_of_a_clone_that_nobody_named_is_built_as_other_people_s() {
     clone.hands_over(&next);
     assert!(clone.passes() && clone.passes());
     assert_eq!(clone.desk.compiler.asked()[2..], [made(&next.head)]);
-    assert_eq!(clone.desk.compiler.places()[2..], [at(true, true)]);
+    assert_eq!(clone.desk.compiler.places()[2..], [at(true)]);
+    assert_eq!(clone.desk.compiler.let_go().len(), 2);
+
+    // The same last commit from one that nobody read: its folder goes though the last commit is not built there.
+    let wider = Pointed {
+        base: Desk::head(&clone.path, 4),
+        ..next.clone()
+    };
+    clone.hands_over(&wider);
+    assert!(clone.passes());
+    assert_eq!(clone.desk.compiler.asked()[3..], [made(&wider.base)]);
+    assert_eq!(clone.desk.compiler.let_go().len(), 3);
+    for commit in [&next.head, &wider.base] {
+        let note = clone.shelves()[0].note(commit).expect("a look");
+        assert_eq!(
+            note.expect("a note").base,
+            None,
+            "each base has its own answer"
+        );
+    }
+}
+
+/// Breaks: build it again at each command; or leave the folder of a build that failed.
+#[test]
+fn a_commit_that_does_not_compile_is_built_once_until_its_next_try() {
+    let clone = Clone::new();
+    let base = Pointed {
+        head: clone.pointed.base.clone(),
+        ..clone.pointed.clone()
+    };
+    clone.desk.compiler.lacks("no room");
+    let builds = |minutes| {
+        clone.hands_over(&base);
+        let mut duty = clone.desk.duty(FakeGitHub::new(), &[]);
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        clone.desk.compiler.asked().len()
+    };
+    assert_eq!([0, 1, 59, 61].map(builds), [1, 1, 1, 2]);
+    assert_eq!(clone.desk.compiler.let_go().len(), 2);
 }
 
 /// Breaks: read through a link what the command itself may not; take a file for the commits that its name tells; or let one
@@ -163,15 +211,18 @@ fn a_file_that_is_no_pack_of_its_commits_is_refused_alone() {
     assert_eq!(clone.holds(&alone.head), [true, false]);
 }
 
-/// Breaks: have a head built twice that the daemon builds by itself; say that a change was built that was not handed over; or
+/// Breaks: have a head built twice that the daemon builds by itself; wait for one that it read and passed over; hold a thread for
+/// each of any number of commands; say that a change was built that was not handed over; or
 /// keep whoever waits past the end of the build.
 #[test]
 fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     let clone = Clone::new();
     let (news, heard) = IndexNews::of();
     let news = Arc::new(news);
-    let served = |open| {
+    let served = |open, waiting| {
         Arc::new(PointServed {
+            state: clone.desk.state.path().to_owned(),
+            waiting: AtomicUsize::new(waiting),
             members: clone.members(),
             reviewed: Arc::new(Open(open)),
             news: Arc::clone(&news),
@@ -185,13 +236,30 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     ours.pr = "https://github.com/far/away/pull/7"
         .parse()
         .expect("a request");
-    let of_request = served(vec![ours]).serve(ask(true));
-    assert_eq!(of_request.expect("an answer"), Pointing::Soon);
-    let served = served(Vec::new());
+    let of_request = served(vec![ours], 0);
+    let stands = || of_request.serve(ask(true)).expect("an answer");
+    assert_eq!(stands(), Pointing::Soon);
+    let another = Desk::commit("c");
+    for (by, stands_so) in [
+        (&another, Pointing::Soon),
+        (&clone.pointed.base, Pointing::Rests),
+    ] {
+        let untouched = NoIndex::Never(Why::Untouched);
+        clone.shelves()[1]
+            .keep_none(&clone.pointed.head, Some(by), untouched)
+            .expect("kept");
+        assert_eq!(stands(), stands_so, "{by}");
+    }
+    let crowded = served(Vec::new(), 16);
+    let served = served(Vec::new(), 0);
     let stands = |waits| served.serve(ask(waits)).expect("an answer");
     assert_eq!(stands(true), Pointing::Rests);
     clone.hands_over(&clone.pointed);
     assert_eq!(stands(false), Pointing::UnderWay);
+    let began = Instant::now();
+    let at_once = crowded.serve(ask(true)).expect("an answer");
+    assert!(began.elapsed() < Duration::from_secs(50), "it waited");
+    assert_eq!(at_once, Pointing::UnderWay, "one more than wait at once");
 
     let mut duty = clone
         .desk

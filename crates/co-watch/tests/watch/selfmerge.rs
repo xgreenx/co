@@ -17,7 +17,6 @@ use std::{
 
 use co_core::{
     Acts,
-    Build,
     Decision,
     Doer,
     LintsPassed,
@@ -357,7 +356,6 @@ impl Desk {
             },
             turns: Arc::new(TurnServed {
                 state: tasks.suite().root().to_owned(),
-                build: Build::at(tasks.suite().root().join("build")),
                 reviewed: Arc::new(Unknown),
                 writes: Mutex::default(),
             }),

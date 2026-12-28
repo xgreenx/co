@@ -189,8 +189,6 @@ pub enum Place {
     Pointed {
         /// Whether it is made anew: it is for the first build of a change.
         first: bool,
-        /// Whether nothing of it stays: nothing does after the last build of a change.
-        last: bool,
     },
 }
 
@@ -218,12 +216,41 @@ pub trait Compiles: Send + Sync {
         commit: &Sha,
     ) -> Result<Index, Unmade>;
 
+    /// Removes the folder that the change of `repo` was built in which a command pointed at.
+    fn let_pointed_go(&self, repo: &Repo);
+
     /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
     fn stop(&self, repo: &Repo, number: u64);
 
     /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not. All
     /// of a repository stays whose open requests are not known, which it names with none.
     fn keep_only(&self, open: &BTreeMap<Repo, Option<BTreeSet<u64>>>);
+}
+
+/// The folder that the commits of one change are built in which a command pointed at: what the first build finds there of
+/// another change goes, and all of it with this value.
+struct PointedFolder<'c> {
+    compiler: &'c dyn Compiles,
+    repo: &'c Repo,
+    /// Whether a commit of the change was built there.
+    is_used: bool,
+}
+
+impl PointedFolder<'_> {
+    /// Where the next commit of the change is built.
+    fn place(&mut self) -> Place {
+        Place::Pointed {
+            first: !mem::replace(&mut self.is_used, true),
+        }
+    }
+}
+
+impl Drop for PointedFolder<'_> {
+    fn drop(&mut self) {
+        if self.is_used {
+            self.compiler.let_pointed_go(self.repo);
+        }
+    }
 }
 
 /// What tells the duty of a push.
@@ -793,6 +820,7 @@ impl<G: GitHub> CallersIndex<G> {
                 tracing::warn!(%repo, %head, %error, "a change that a command pointed at was not built");
                 let why = NoIndex::NotNow {
                     why: error.to_string(),
+                    // The next that is handed over of the same commit may read.
                     again: now,
                 };
                 let shelf = Shelf::of(&self.state, repo).pointed();
@@ -820,9 +848,13 @@ impl<G: GitHub> CallersIndex<G> {
         let git = System::default();
         let copied = pointed.copied(&self.members, &self.state, &git)?;
         let shelf = Shelf::of(&self.state, &pointed.repo).pointed();
-        let mut first = true;
+        let mut folder = PointedFolder {
+            compiler: &*self.compiler,
+            repo: &pointed.repo,
+            is_used: false,
+        };
         for commit in pointed.commits() {
-            if shelf.holds(commit)? {
+            if !shelf.is_due(commit, None, now)? {
                 continue;
             }
             if let Some(nothing) = Readers::nothing_at(&copied.git_dir, commit, &git) {
@@ -830,19 +862,14 @@ impl<G: GitHub> CallersIndex<G> {
                 continue;
             }
             self.stop_stranger_s();
-            let last = *commit == pointed.head;
-            let place = Place::Pointed {
-                first: mem::take(&mut first),
-                last,
-            };
-            let base = last.then_some(&pointed.base);
             let builder = Builder {
                 compiler: Arc::clone(&self.compiler),
                 repo: pointed.repo.clone(),
                 copy: copied.git_dir.clone(),
             };
-            let made = builder.index((place, Pace::Awaited), commit);
-            Built { shelf: &shelf, now }.keep(made, (commit, base))?;
+            let made = builder.index((folder.place(), Pace::Awaited), commit);
+            // Others may ask for the same commit from another base: its note names none.
+            Built { shelf: &shelf, now }.keep(made, (commit, None))?;
         }
         Ok(shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?)
     }
@@ -944,7 +971,7 @@ impl<G: GitHub> Watched<'_, G> {
         let newest = copy.base(main)?;
         let shelf = self.shelf();
         shelf.keep_main(&newest)?;
-        if !shelf.is_due(&newest, now)? {
+        if !shelf.is_due(&newest, None, now)? {
             return Ok(None);
         }
         if let Some(nothing) = Watched::<G>::nothing(&copy, &newest) {
@@ -1086,13 +1113,14 @@ impl<G: GitHub> Watched<'_, G> {
         let base = Watched::<G>::compared((&copy, &ends), request)?;
         let shelf = request.shelf(&self.duty.state);
         if let Some(why) = Watched::<G>::spared(&copy, &request.head, base.as_ref()) {
-            shelf.keep_none(&request.head, None, why)?;
+            let by = base.as_ref().filter(|_| why.is_untouched());
+            shelf.keep_none(&request.head, by, why.clone())?;
             return Ok(None);
         }
         let bases = self.shelf();
         let with_base = match &base {
             Some(base) => {
-                bases.is_base_due(base, now)?
+                bases.is_due(base, None, now)?
                     && Watched::<G>::nothing(&copy, base).is_none()
             }
             None => false,
@@ -1118,11 +1146,11 @@ impl<G: GitHub> Watched<'_, G> {
         let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(why) = Watched::<G>::spared(copy, head, base.as_ref()) {
-            // It names no base: a head waits for the build of the one it names.
-            return Ok(shelf.keep_none(head, None, why)?);
+            let by = base.as_ref().filter(|_| why.is_untouched());
+            return Ok(shelf.keep_none(head, by, why.clone())?);
         }
         if let Some(base) = &base
-            && shelf.is_base_due(base, now)?
+            && shelf.is_due(base, None, now)?
         {
             match Watched::<G>::nothing(copy, base) {
                 Some(nothing) => shelf.keep_none(base, None, nothing)?,
@@ -1132,7 +1160,7 @@ impl<G: GitHub> Watched<'_, G> {
                 }
             }
         }
-        if !shelf.is_due(head, now)? {
+        if !shelf.is_due(head, base.as_ref(), now)? {
             return Ok(());
         }
         let at = (Place::Request(request.pr.number), Pace::Awaited);

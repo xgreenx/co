@@ -339,9 +339,21 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     let again = world.co(&["of"])?;
     assert_eq!(again.stdout, expected, "it is asked for once: {again}");
     fs::write(clone.join("src/main.rs"), "fn main() {}\n\nfn stale() {}\n")?;
-    clone.commit_all("another function");
+    let stale = clone.commit_all("another function");
     let uses = world.co(&["uses"])?;
     assert_eq!(uses.code, Some(0), "git alone tells the names: {uses}");
+
+    // Both its commits were read, and another try comes later: the daemon, which knows no such change, is not asked.
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?).pointed();
+    for commit in [&world.base, &stale] {
+        let not_now = NoIndex::NotNow {
+            why: "no room".to_owned(),
+            again: Timestamp::MAX,
+        };
+        shelf.keep_none(&commit.parse()?, None, not_now)?;
+    }
+    let later = world.co(&["of"])?;
+    assert!(later.stderr.contains("no room; the next try"), "{later}");
     Ok(())
 }
 
@@ -396,6 +408,13 @@ fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
         let said = format!("co: co callers: {said} that can be read here\n");
         assert_eq!(told.stderr, said, "{told}");
     }
+    let (untouched, by) = (NoIndex::Never(Why::Untouched), "a".repeat(40).parse()?);
+    shelf.keep_none(&world.base.parse()?, Some(&by), untouched)?;
+    let told = world.co(&["of"])?;
+    assert!(
+        told.stderr.contains("`co daemon` starts one"),
+        "from another commit: {told}"
+    );
     Ok(())
 }
 

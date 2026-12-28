@@ -12,8 +12,19 @@ use std::{
         Path,
         PathBuf,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
     time::Duration,
+};
+
+use co_callers::{
+    Shelf,
+    ShelfError,
 };
 
 use co_core::{
@@ -32,6 +43,7 @@ use co_sys::{
     OwnFolder as _,
     PlainFile as _,
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -54,6 +66,8 @@ const PACKS: Duration = Duration::from_secs(5 * 60);
 const MOST: u64 = 2 * 1024 * 1024 * 1024;
 /// How long the daemon holds an answer back for a build: a harness ends a command that says nothing for two minutes.
 const WAITS: Duration = Duration::from_secs(100);
+/// How many commands the daemon holds an answer back from at once.
+const MOST_WAIT: usize = 16;
 /// How long a command waits for the answer.
 pub const ANSWERED: Duration = Duration::from_secs(WAITS.as_secs() + 20);
 
@@ -74,6 +88,9 @@ pub enum PointedError {
     /// Git did not list, pack or read them.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The indexes gave no answer.
+    #[error(transparent)]
+    Shelf(#[from] ShelfError),
     /// They take too much.
     #[error("the files of the two commits take more than {} GB packed", MOST >> 30)]
     TooMuch,
@@ -288,12 +305,50 @@ pub struct PointAsk {
 
 /// Answers [`PointRoute`].
 pub struct PointServed {
+    /// The daemon's folder.
+    pub state: PathBuf,
     /// The folder of the members' own files.
     pub members: PathBuf,
     /// Tells the open requests.
     pub reviewed: Arc<dyn Reviewed>,
     /// Has the duty look for what was handed over, and tells the end of each build.
     pub news: Arc<IndexNews>,
+    /// How many wait for the end of a build now.
+    pub waiting: AtomicUsize,
+}
+
+impl PointServed {
+    /// Whether the daemon builds the last commit of `pointed` by itself, and did not yet.
+    fn comes(&self, pointed: &Pointed) -> Result<bool, PointedError> {
+        let open = self.reviewed.under_review(&pointed.repo);
+        let is_ours = open.is_some_and(|open| {
+            open.iter().any(|one| one.ours && one.head == pointed.head)
+        });
+        let shelf = Shelf::of(&self.state, &pointed.repo);
+        Ok(is_ours
+            && shelf.is_due(&pointed.head, Some(&pointed.base), Timestamp::now())?)
+    }
+}
+
+/// The place of one that waits, given back when it is dropped.
+struct Waiter<'w>(&'w AtomicUsize);
+
+impl Waiter<'_> {
+    /// A place, while fewer than [`MOST_WAIT`] are taken.
+    fn of(waiting: &AtomicUsize) -> Option<Waiter<'_>> {
+        waiting
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
+                (taken < MOST_WAIT).then_some(taken + 1)
+            })
+            .ok()
+            .map(|_| Waiter(waiting))
+    }
+}
+
+impl Drop for Waiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Serves for PointServed {
@@ -303,18 +358,19 @@ impl Serves for PointServed {
     fn serve(&self, ask: PointAsk) -> Result<Pointing, PointedError> {
         let PointAsk { pointed, waits } = ask;
         if !pointed.waits(&self.members) {
-            let open = self.reviewed.under_review(&pointed.repo);
-            let is_ours = open.is_some_and(|open| {
-                open.iter().any(|one| one.ours && one.head == pointed.head)
-            });
-            return Ok(if is_ours {
-                Pointing::Soon
-            } else {
-                Pointing::Rests
+            return Ok(match self.comes(&pointed)? {
+                true => Pointing::Soon,
+                false => Pointing::Rests,
             });
         }
         self.news.point();
-        let longest = if waits { WAITS } else { Duration::ZERO };
+        // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
+        let waiter = waits.then(|| Waiter::of(&self.waiting)).flatten();
+        let longest = if waiter.is_some() {
+            WAITS
+        } else {
+            Duration::ZERO
+        };
         let ended = self
             .news
             .ends_within(longest, || pointed.waits(&self.members));
