@@ -20,6 +20,7 @@ use std::{
 
 use co_core::{
     IfThere as _,
+    ORIGIN_MAIN,
     PrState,
     PullRequestRef,
     Refusal,
@@ -650,6 +651,51 @@ impl Way<'_> {
                 "GitHub does not tell what became of {request}"
             ))),
         }
+    }
+
+    /// Removes each program that this machine built of a version before `serves`, but that of the version to which a way
+    /// back leads, and that of one whose request is open. Refused where GitHub does not tell of a request.
+    pub(crate) fn drops_built(&self, serves: &Commit) -> Result<(), Refusal> {
+        let proofs = self.proofs();
+        let mut old = proofs.versions().built()?;
+        old.retain(|rev| *rev != serves.rev);
+        if old.is_empty() {
+            return Ok(());
+        }
+        let main = self.main();
+        let head = main.commit(ORIGIN_MAIN)?;
+        let back = Next::of(&To::Back, &main, proofs.versions(), (&head, serves))?;
+        let history = self.history(serves)?;
+        let beyond = format!("^{}", serves.rev);
+        let newer = ["rev-list", &beyond]
+            .into_iter()
+            .chain(old.iter().map(Sha::as_str))
+            .collect::<Vec<_>>();
+        let newer = GitIn::of(&history, self.update.env).git(&newer)?;
+        old.retain(|rev| {
+            *rev != back.commit.rev && !newer.lines().any(|line| line == rev.as_str())
+        });
+        let mut requests = BTreeMap::new();
+        for rev in old {
+            let commit = Commit {
+                repo: serves.repo.clone(),
+                rev,
+            };
+            let request = proofs.kept::<PullRequestRef>(&commit, REQUEST)?;
+            requests.insert(commit.rev, request);
+        }
+        let asked: Vec<_> = requests.values().flatten().cloned().collect();
+        let states = self.update.github.pr_states(&asked);
+        let states = states.and_then(Answers::whole).map_err(Refusal::of)?;
+        for (rev, request) in &requests {
+            let over = request.as_ref().is_none_or(|request| {
+                matches!(states.get(request), Some(PrState::Closed | PrState::Merged))
+            });
+            if over {
+                proofs.versions().drop_built(rev)?;
+            }
+        }
+        Ok(())
     }
 
     /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.

@@ -6199,6 +6199,45 @@ fn a_version_that_this_machine_built_goes_live_without_a_tag() {
     assert!(!live.contains("it acts"), "{live}");
 }
 
+/// Breaks: keep each program for good; or remove that of the version before, of a newer one, or of an open request.
+#[test]
+fn a_program_that_this_machine_built_goes_once_nothing_leads_to_it() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    let kept: Vec<_> = ["0.2.0", "0.3.0", "0.4.0"]
+        .iter()
+        .zip(&versions.commits)
+        .map(|(version, rev)| {
+            let program = versions.checkout.keeps(rev, (version, HERE), RELEASED);
+            (program.with_file_name("release.json"), program)
+        })
+        .collect();
+    let stay = || {
+        let stays = kept.iter().map(|(record, program)| {
+            assert_eq!(record.exists(), program.exists());
+            program.exists()
+        });
+        stays.collect::<Vec<_>>()
+    };
+    for to in ["0.3.0", "0.3.0"] {
+        versions.go(to).expect("live in the end");
+    }
+    assert_eq!(stay(), [true, true, true]);
+
+    // The branch of the merged request leads to an open one again.
+    let first = kept[0].1.with_file_name("request.json");
+    let request = serde_json::to_vec(&Origin::link(3)).expect("a request");
+    fs::write(&first, request).expect("its request");
+    versions.go("0.4.0").expect("a request");
+    let open = ("co-0.3.0".to_owned(), String::new());
+    versions.requests.lock().whole().push(open);
+    versions.go("0.4.0").expect("live");
+    assert_eq!(stay(), [true, true, true]);
+    versions.requests.lock().whole()[2].0.clear();
+    versions.go("0.4.0").expect("a look at the one that serves");
+    assert_eq!(stay(), [false, true, true]);
+}
+
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author
 /// answers first. The later call, which another member may make, links nothing. Breaks: open it without `--draft`; link
 /// it at the later call too.

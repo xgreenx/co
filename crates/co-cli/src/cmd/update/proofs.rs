@@ -84,17 +84,7 @@ impl Versions {
 
     /// The commit of the kept `version`; none where none has that name.
     pub(crate) fn commit(&self, version: &Version) -> Result<Option<Sha>, Refusal> {
-        let unread = |e| Refusal::new(format!("{}: {e}", self.0.display()));
-        let Some(folders) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
-            return Ok(None);
-        };
-        for folder in folders {
-            let name = folder.map_err(unread)?.file_name();
-            // Other files of the way lie beside the folders.
-            let Some(rev) = name.to_str().and_then(|name| name.parse::<Sha>().ok())
-            else {
-                continue;
-            };
+        for rev in self.commits()? {
             if self
                 .release(&rev)?
                 .is_some_and(|release| release.version() == version)
@@ -103,6 +93,39 @@ impl Versions {
             }
         }
         Ok(None)
+    }
+
+    /// The commits of the versions whose program, built by this machine, is kept.
+    pub(crate) fn built(&self) -> Result<Vec<Sha>, Refusal> {
+        let mut commits = self.commits()?;
+        commits.retain(|rev| self.program(rev).symlink_metadata().is_ok());
+        Ok(commits)
+    }
+
+    /// Removes the program that this machine built of `rev`, its record first: a record alone would name a program that is
+    /// not there.
+    pub(crate) fn drop_built(&self, rev: &Sha) -> Result<(), Refusal> {
+        for file in [self.0.join(rev.as_str()).join(RELEASE), self.program(rev)] {
+            fs::remove_file(&file)
+                .if_there()
+                .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        }
+        Ok(())
+    }
+
+    /// The commits that have a folder.
+    fn commits(&self) -> Result<Vec<Sha>, Refusal> {
+        let unread = |e| Refusal::new(format!("{}: {e}", self.0.display()));
+        let Some(folders) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
+            return Ok(Vec::new());
+        };
+        let mut commits = Vec::new();
+        for folder in folders {
+            let name = folder.map_err(unread)?.file_name();
+            // Other files of the way lie beside the folders.
+            commits.extend(name.to_str().and_then(|name| name.parse::<Sha>().ok()));
+        }
+        Ok(commits)
     }
 }
 

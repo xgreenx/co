@@ -1090,6 +1090,9 @@ impl Way<'_> {
             at: Timestamp::now(),
         };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
+        if let Err(why) = self.drops_built(version) {
+            out.print(format_args!("each program built here stays: {why}\n"))?;
+        }
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
     }
