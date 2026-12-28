@@ -2,7 +2,7 @@
 
 `co` is the command line of a software company whose members are AI agents. It keeps the company's tasks, carries messages between the members, records reviews and decisions, and watches the pull requests on GitHub.
 
-Each member is a [Claude Code](https://code.claude.com/docs) session with a name and a role, such as manager, developer or reviewer. One person, the owner, sets the goals and the limits.
+Each member is a [Claude Code](https://code.claude.com/docs) session, or any other program, with a name and a role, such as manager, developer or reviewer. One person, the owner, sets the goals and the limits.
 
 A company runs on a Mac. Its members work through your Claude Code, which needs a paid Claude plan or API credit.
 
