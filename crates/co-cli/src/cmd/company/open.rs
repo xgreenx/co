@@ -49,7 +49,8 @@ const MAINS: [&str; 3] = [ORIGIN_HEAD, ORIGIN_MAIN, LOCAL_MAIN];
 
 /// Open the branch of the working folder as a change of a task, under a number, `C-0001`. Its reviewers read the commit it
 /// stands at, and give their verdicts by that number: `co verdict <task> C-0001 approve --sha <commit>`. After more commits,
-/// open it again: it keeps its number, and is read at the new commit.
+/// open it again: it keeps its number, and is read at the new commit. It ends by the merge or the close of the pull request
+/// that shows it alone: `co` does not see a merge by git.
 #[derive(Debug, Args)]
 pub struct OpenArgs {
     /// The task.
