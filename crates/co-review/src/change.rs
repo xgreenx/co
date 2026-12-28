@@ -895,12 +895,14 @@ impl AtHand {
         repo: &Repo,
         commits: &[&Sha],
     ) -> Result<AtHand, ChangeError> {
-        let of_repo = match clone.holds_all(commits) || clone.is_of(repo) {
-            true => Some(clone),
-            false => kept,
-        };
-        if let Some(of_repo) = of_repo {
-            return AtHand::of_copy(of_repo, source, repo, commits);
+        if clone.holds_all(commits) {
+            return Ok(AtHand::whole(clone));
+        }
+        if clone.is_of(repo) {
+            return AtHand::over(&clone, source, repo, commits);
+        }
+        if let Some(kept) = kept {
+            return AtHand::of_copy(kept, source, repo, commits);
         }
         let borrowed = Borrowed::empty(&[])?;
         source.bring(repo, commits, &borrowed.path())?;
@@ -917,12 +919,31 @@ impl AtHand {
         repo: &Repo,
         commits: &[&Sha],
     ) -> Result<AtHand, ChangeError> {
-        let borrowed = (!copy.holds_all(commits))
-            .then(|| copy.beside(source, repo, commits))
-            .transpose()?;
+        match copy.holds_all(commits) {
+            true => Ok(AtHand::whole(copy)),
+            false => AtHand::over(&copy, source, repo, commits),
+        }
+    }
+
+    /// `clone`, which holds all.
+    fn whole(clone: Checkout) -> AtHand {
+        AtHand {
+            checkout: clone,
+            _borrowed: None,
+        }
+    }
+
+    /// What `source` brings beside `clone`, which lacks one of `commits`.
+    fn over(
+        clone: &Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        let borrowed = clone.beside(source, repo, commits)?;
         Ok(AtHand {
-            checkout: borrowed.as_ref().map_or(copy, Borrowed::checkout),
-            _borrowed: borrowed,
+            checkout: borrowed.checkout(),
+            _borrowed: Some(borrowed),
         })
     }
 

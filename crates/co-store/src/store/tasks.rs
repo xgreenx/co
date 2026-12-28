@@ -290,8 +290,14 @@ impl Tasks for Write<'_> {
             Some(index) => index.whole(id),
             None => {
                 let mut index = self.store.index.lock().whole();
-                Index::follow_one(&mut index, self.store, id)?;
-                index.whole(id)
+                match index.follows(id) {
+                    true => {
+                        Index::follow_one(&mut index, self.store, id)?;
+                        index.whole(id)
+                    }
+                    // Nobody read it here before, so a look at its log tells nothing of what it has to read.
+                    false => None,
+                }
             }
         };
         let Some(task) = kept else {

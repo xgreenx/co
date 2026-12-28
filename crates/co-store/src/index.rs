@@ -132,6 +132,11 @@ impl Index {
         Ok(index.tasks.get(id).map(Arc::clone))
     }
 
+    /// Whether it read the log of the task `id` before.
+    pub(crate) fn follows(&self, id: &str) -> bool {
+        self.stamps.contains_key(id)
+    }
+
     /// The task `id`; none where its log does not load, or ends in a line without its end.
     pub(crate) fn whole(&self, id: &str) -> Option<Arc<Task>> {
         self.closed.get(id)?.open?;
