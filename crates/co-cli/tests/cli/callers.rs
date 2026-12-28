@@ -239,19 +239,21 @@ fn the_tests_of_a_change_are_printed_by_program_and_name() -> Outcome {
     Ok(())
 }
 
-/// Break: call it a fault that code in no language of the index has none.
+/// Break: call it a fault that code in no language of the index has none, or a change that touches no code.
 #[test]
-fn a_repository_without_code_to_read_is_told_so() -> Outcome {
+fn a_repository_or_a_change_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
     shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
-    shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
-    let told = world.co(&["of"])?;
-    assert_eq!(
-        told.stderr,
-        "co: co callers: this repository holds no code that can be read here\n",
-        "{told}"
-    );
+    for (nothing, said) in [
+        (Why::NoCode, "this repository holds no code"),
+        (Why::Untouched, "the change touches no code"),
+    ] {
+        shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(nothing))?;
+        let told = world.co(&["of"])?;
+        let said = format!("co: co callers: {said} that can be read here\n");
+        assert_eq!(told.stderr, said, "{told}");
+    }
     Ok(())
 }
 

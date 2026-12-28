@@ -204,8 +204,8 @@ impl Followed {
     /// that answers once the daemon builds it.
     pub(crate) fn no_index(&self, again: &str) -> Result<Refusal, Refusal> {
         let why = match self.daemon.why(&self.head)? {
-            Some(Why::NoCode) => {
-                return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
+            Some(why @ (Why::NoCode | Why::Untouched)) => {
+                return Ok(Refusal::new(format!("co callers: {why}")));
             }
             Some(why) => why.to_string(),
             None => format!("{NOT_YET}: ask again then, `{again}`"),
