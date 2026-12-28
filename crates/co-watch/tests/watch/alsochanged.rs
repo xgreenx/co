@@ -33,6 +33,7 @@ use co_watch::{
         NamedFiles,
     },
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -78,9 +79,9 @@ impl Bakery {
     /// Puts the request `number` under review.
     fn reviews(&mut self, number: u32) {
         self.open.push(UnderReview {
-            pr: Bakery::request(number),
+            name: Bakery::request(number).into(),
             head: "a".repeat(40).parse::<Sha>().expect("a commit"),
-            base: "main".to_owned(),
+            base: ReviewBase::Branch("main".to_owned()),
             ours: true,
             draft: false,
             pushed: None,

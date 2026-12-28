@@ -136,6 +136,7 @@ impl Desk {
                 address: format!("file://{}/", root.join("origin").display()),
                 protocol: "file",
                 login: FetchLogin::Nobody,
+                checkouts: Default::default(),
             },
             forks: Arc::default(),
         };
