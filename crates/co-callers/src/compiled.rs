@@ -26,6 +26,7 @@ use crate::{
         Brought,
         Store,
     },
+    lints::Lock,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -87,6 +88,10 @@ const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
 /// How many bytes the facts of one build may take together. Those of a workspace with 25 crates take a fifth of it.
 const MOST_FACTS: u64 = 256 * 1024 * 1024;
+/// The file in which cargo writes down each package of a workspace.
+const LOCK: &str = "Cargo.lock";
+/// The most bytes of it that are read.
+const MOST_LOCK: u64 = 16 * 1024 * 1024;
 
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
@@ -334,6 +339,8 @@ pub struct Compiled {
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
+    /// The crates of other people that lead to a socket, by what the `Cargo.lock` of each workspace says.
+    pub(crate) leads: BTreeSet<String>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each workspace whose tests do not compile.
@@ -470,8 +477,11 @@ impl Build<'_> {
             }
         }
         let mut compiled = so_far.compiled;
-        // What is outside of one workspace may be a member of another.
         let facts = &compiled.facts;
+        compiled
+            .leads
+            .retain(|crate_name| !facts.keys().any(|target| target.name == *crate_name));
+        // What is outside of one workspace may be a member of another.
         compiled.outside.retain(|folder, package| {
             !facts.keys().any(|target| {
                 target.package == *package && Path::new(&target.root).starts_with(folder)
@@ -584,6 +594,7 @@ impl Build<'_> {
         {
             self.take(message, &workspace, so_far)?;
         }
+        so_far.compiled.leads.extend(self.leads(&at));
         so_far.done.insert(workspace.folder);
         Ok(())
     }
@@ -691,6 +702,17 @@ impl Build<'_> {
         Ok((file, facts))
     }
 
+    /// The crates that lead to a socket by the `Cargo.lock` in `workspace`; none where that does not read.
+    fn leads(&self, workspace: &Path) -> BTreeSet<String> {
+        let mut text = String::new();
+        let read = workspace
+            .join(LOCK)
+            .open_below(self.folder)
+            .is_some_and(|file| file.take(MOST_LOCK).read_to_string(&mut text).is_ok());
+        let lock = if read { Lock::read(&text).ok() } else { None };
+        lock.map(|lock| lock.leads()).unwrap_or_default()
+    }
+
     /// The checkout.
     fn code(&self) -> PathBuf {
         self.folder.join("code")
@@ -708,23 +730,24 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Option<Fenced>, FencedError> {
         let code = self.code();
-        let fencing = self.whose.bounds().map(|bounds| Fencing {
+        let Some(bounds) = self.whose.bounds() else {
+            return Ok(None);
+        };
+        let variables = so_far.left.variables(&code, folder)?;
+        let fencing = Fencing {
             folder: self.folder,
             code: &code,
             workspace: folder,
             built: self.target(),
             compiler: self.compiler,
             toolchain: self.toolchain,
-            program: self.program,
-            clippy: self.clippy,
+            wraps: Some([self.program, self.clippy]),
             others: self.whose.is_others(),
             opened: self.opened,
             bounds,
             began: so_far.began,
-        });
-        fencing
-            .map(|fencing| fencing.stand(&mut so_far.left, runner))
-            .transpose()
+        };
+        fencing.stand(variables, runner).map(Some)
     }
 
     /// The environment of a build, by our compiler whatever the project names.
@@ -746,8 +769,9 @@ impl Build<'_> {
             }
         };
         // Behind a link lies another path, and the fence lets only the program itself start.
-        let [program, clippy] =
-            fenced.map_or([self.program, self.clippy], Fenced::programs);
+        let [program, clippy] = fenced
+            .and_then(Fenced::programs)
+            .unwrap_or([self.program, self.clippy]);
         env.0
             .insert("RUSTUP_TOOLCHAIN".into(), self.compiler.version().into());
         for (name, value) in [

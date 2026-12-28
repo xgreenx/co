@@ -65,6 +65,7 @@ use crate::{
     },
     members::Reach,
     messages::{
+        WatcherNotice,
         mailroom::Mailroom,
         questions::{
             Asked,
@@ -1163,17 +1164,17 @@ impl Questioning {
                 at,
             )
         };
-        let told = Sent {
+        let whose = scene.directory().label(me);
+        let told = WatcherNotice {
+            address: to.to_owned(),
             to: self.reachable(scene, told),
-            notice: true,
-            wake: Some(Wake::Ride),
-            ..self.message(
-                by.into(),
-                to,
-                format!("{id}, a question of {about}, is taken back: it needs no answer. {what}"),
-                at,
-            )
-        };
+            text: format!(
+                "{id}, a question of {about}, needs no answer: {whose} took it back. {what}"
+            ),
+            at,
+            wake: Wake::Ride,
+        }
+        .sent(MessageId::DAEMON);
         let ended = Ended {
             id: *id,
             by: by.member.to_string(),

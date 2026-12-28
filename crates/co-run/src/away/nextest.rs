@@ -1,20 +1,26 @@
 //! A `cargo test` as another machine runs it in a project that has settings for nextest: as `cargo nextest run`, which
 //! starts the tests of all test programs side by side, each in a process of its own.
 
-use std::path::Path;
-
 use co_core::Sha;
 
 use super::{
     Git,
     Stays,
 };
-use crate::picked::PickedTests;
+use crate::{
+    entry::What,
+    picked::{
+        GOES_ON,
+        PickedTests,
+    },
+};
 
 /// What the machine runs in the place of the command.
 const SCRIPT: &str = include_str!("nextest.sh");
 /// By this file a project says that nextest runs its tests.
 const SETTINGS: &str = ".config/nextest.toml";
+/// The option of nextest by which a run ends at the first.
+const ENDS_EARLY: &str = "--fail-fast";
 /// The options of `cargo test` that nextest reads alike.
 const ALIKE: &[&str] = &[
     "--workspace",
@@ -52,15 +58,9 @@ impl Nextest {
             return None;
         }
         // One run tells every test that fails.
-        let mut words = [
-            "cargo",
-            "nextest",
-            "run",
-            "--no-fail-fast",
-            "--no-tests=pass",
-        ]
-        .map(str::to_owned)
-        .to_vec();
+        let mut words = ["cargo", "nextest", "run", GOES_ON, "--no-tests=pass"]
+            .map(str::to_owned)
+            .to_vec();
         let mut texts = true;
         let mut rest = rest.iter();
         while let Some(word) = rest.next() {
@@ -70,7 +70,7 @@ impl Nextest {
             };
             let valued = VALUED.contains(&option) || NAMED.contains(&option);
             match option {
-                "--no-fail-fast" => continue,
+                GOES_ON => continue,
                 "--" => {
                     Nextest::behind(rest.as_slice())?;
                     words.push(word.clone());
@@ -106,19 +106,18 @@ impl Nextest {
     }
 
     /// What the machine runs for `command`, which stands in `folder` of `commit`: `command` itself, unless nextest can take
-    /// its place there or it keeps to the tests `picked`.
+    /// its place there or it keeps to the tests that are picked for `what`.
     pub(crate) fn instead(
         git: &Git<'_>,
         commit: &Sha,
-        folder: &Path,
-        command: Vec<String>,
-        picked: Option<&PickedTests>,
+        what: &What,
     ) -> Result<Vec<String>, Stays> {
+        let (command, picked) = (what.typed(), what.picked.as_ref());
         let nextest = Nextest::of(&command);
         if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
-        let settings = folder.join(SETTINGS);
+        let settings = what.folder.join(SETTINGS);
         let settings = settings.to_string_lossy();
         let listed = git.read(&["ls-tree", "--name-only", commit.as_str(), &settings])?;
         let nextest = nextest.filter(|_| !listed.is_empty());
@@ -132,6 +131,10 @@ impl Nextest {
         let own = [digests, command.len().to_string()];
         let words = script.into_iter().chain(own).chain(command);
         let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
+        let nextest = nextest.map(|word| match word.as_str() {
+            GOES_ON if what.trial => ENDS_EARLY.to_owned(),
+            _ => word,
+        });
         Ok(words.chain(nextest).collect())
     }
 }

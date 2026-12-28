@@ -2,19 +2,26 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
     sync::mpsc,
     thread,
     time::Duration,
 };
 
-use co_command::laid::Laid;
-use co_core::company::WORK;
+use co_command::laid::{
+    Laid,
+    Places,
+};
+use co_core::company::{
+    Settings,
+    WORK,
+};
 use co_fixtures::Program as _;
 use tempfile::TempDir;
-
-use super::CompanyText as _;
 
 /// Says how it was started into the fifo beside the checkout, whose reader so waits for it.
 const CO: &str = r#"#!/bin/sh
@@ -22,31 +29,41 @@ echo "$@" > "$(dirname "$0")/../../said"
 "#;
 
 /// A home with a main checkout whose hook is the one co lays and whose `bin/co` is [`CO`], and a branch `merged` one
-/// commit ahead of `main`.
+/// commit ahead of its main branch.
 struct Fixture {
     home: TempDir,
 }
 
 impl Fixture {
-    fn open() -> Fixture {
+    /// The company of the tests, whose main branch is called `main`.
+    fn on(main: &str) -> Fixture {
         let fixture = Fixture {
             home: tempfile::tempdir().expect("a folder"),
         };
-        let main = fixture.main();
-        fs::create_dir_all(main.join("bin")).expect("a folder");
-        main.join("bin/co").script(CO).expect("a program");
+        let checkout = fixture.main();
+        fs::create_dir_all(checkout.join("bin")).expect("a folder");
+        checkout.join("bin/co").script(CO).expect("a program");
         let made = Command::new("mkfifo").arg(fixture.said()).status();
         assert!(made.expect("mkfifo runs").success());
-        fixture.git(&["init", "-q", "-b", "main"]);
+        fixture.git(&["init", "-q", "-b", main]);
         for commit in ["one", "two"] {
             fixture.git(&["commit", "-q", "--allow-empty", "-m", commit]);
         }
         fixture.git(&["branch", "merged"]);
         fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
-        main.join(".git/hooks/post-merge")
-            .script(&Laid::PostMerge.company_text())
+        checkout
+            .join(".git/hooks/post-merge")
+            .script(&Laid::PostMerge.text(&Fixture::places(main)))
             .expect("the hook");
         fixture
+    }
+
+    fn places(main: &str) -> Places {
+        let named = format!("[company]\nmain = {main:?}\n");
+        let settings = include_str!("../../../../co-fixtures/build/company.toml")
+            .replacen("[company]\n", &named, 1);
+        let settings = Settings::read(Path::new("company.toml"), &settings);
+        Places::of(&settings.expect("the settings")).expect("its places")
     }
 
     fn main(&self) -> PathBuf {
@@ -84,8 +101,14 @@ impl Fixture {
 /// Break: leave the start of `bin/co` out, or the `mkdir` of its log's folder.
 #[test]
 fn a_merge_updates_co_in_a_home_without_a_work_folder() {
-    let fixture = Fixture::open();
+    let fixture = Fixture::on("main");
     assert!(!fixture.home.path().join(&*WORK).exists());
 
     assert_eq!(fixture.merge(), "update\n");
+}
+
+/// Break: write `main` for `@MAIN@` in the hook.
+#[test]
+fn a_merge_updates_co_on_a_main_branch_of_another_name() {
+    assert_eq!(Fixture::on("trunk").merge(), "update\n");
 }

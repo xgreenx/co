@@ -408,6 +408,13 @@ impl Staffed for Read<'_> {
         running.after(last.as_deref()).parse().ok()
     }
 
+    fn takes_work(&self, session: &CompanySession) -> bool {
+        self.roster.as_ref().is_some_and(|roster| {
+            let member = roster.by_session(session.as_str());
+            member.is_some_and(|member| roster.rest_of(&member.name).is_none())
+        })
+    }
+
     fn begins_empty(&self, session: &CompanySession) -> bool {
         self.awaiting
             .get_or_init(|| self.awaiting())

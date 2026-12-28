@@ -377,6 +377,8 @@ impl Turn {
     fn anew(mut self) -> Result<Turn, TurnError> {
         self.entry.started = None;
         self.entry.place = None;
+        // The short ones added since never counted it. As a long one it would change their order while they wait.
+        self.entry.passes = Some(usize::MAX);
         // The next turn takes it anew, and would wait for itself.
         self.build = None;
         let old = mem::replace(&mut self.lock, self.runs.moved(&self.entry)?);
@@ -388,6 +390,15 @@ impl Turn {
     /// Ends the run at its turn with GitHub's answer, and starts nothing.
     pub fn answered(self, answer: String, clock: &impl Clock) -> Result<End, TurnError> {
         self.end(End::Answered(answer), clock)
+    }
+
+    /// Ends the run whose work this process did in its turn, and says whether that `passed`.
+    pub fn worked(self, passed: bool, clock: &impl Clock) -> Result<End, TurnError> {
+        let end = match passed {
+            true => End::Passed,
+            false => End::Failed(None),
+        };
+        self.end(end, clock)
     }
 
     fn end(mut self, end: End, clock: &impl Clock) -> Result<End, TurnError> {

@@ -312,7 +312,7 @@ impl<'l> Taken<'l> {
     fn step(&self) -> Option<&'l Event> {
         let own =
             |event: &&Event| Some(self.task.member_id(&event.session)) == self.session;
-        self.task.events.iter().rfind(own)
+        self.task.events.iter().map(Arc::as_ref).rfind(own)
     }
 
     /// The last run the taker asked for with the task since the take; none where the take is not known.

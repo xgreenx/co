@@ -7,6 +7,7 @@ use std::{
         BTreeSet,
     },
     ops::Range,
+    sync::Arc,
 };
 
 use crate::task::Of;
@@ -365,7 +366,7 @@ impl Task {
         else {
             return Vec::new();
         };
-        let beside = |event: &'t Event| match &event.body {
+        let beside = |event: &'t Arc<Event>| match &event.body {
             Body::Taken(taken) if event.session == take.session => {
                 Some(taken.row.as_str())
             }

@@ -231,12 +231,12 @@ pub trait Tasks {
     }
 
     /// A task log's events, a line cut short at its end, as a write cut off leaves it, among them.
-    fn events(&self, task_id: &str) -> Result<Vec<Event>, LoadError> {
+    fn events(&self, task_id: &str) -> Result<Vec<Arc<Event>>, LoadError> {
         self.events_of(self.log(self.spelt(task_id)?)?)
     }
 
     /// The events of `files`, one file's after another's.
-    fn events_of(&self, files: Vec<LogFile>) -> Result<Vec<Event>, LoadError> {
+    fn events_of(&self, files: Vec<LogFile>) -> Result<Vec<Arc<Event>>, LoadError> {
         let mut events = Vec::new();
         for LogFile { path, data } in files {
             events.extend(self.events_in(path, &data)?);
@@ -245,12 +245,12 @@ pub trait Tasks {
     }
 
     /// The events `data`, the log at `path`, holds.
-    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Event>, LoadError> {
+    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Arc<Event>>, LoadError> {
         let text = String::from_utf8_lossy(data);
         let mut events = Vec::new();
         for (line, text) in (1..).zip(json_lines(&text)) {
             match Event::from_json(text) {
-                Ok(event) => events.extend(event),
+                Ok(event) => events.extend(event.map(Arc::new)),
                 Err(source) => {
                     let place = self.place();
                     return Err(LoadError::Line {
@@ -281,7 +281,7 @@ pub trait Tasks {
     }
 
     /// The task that `events`, the log of `task_id`, fold to.
-    fn fold(&self, task_id: &str, events: Vec<Event>) -> Result<Task, LoadError> {
+    fn fold(&self, task_id: &str, events: Vec<Arc<Event>>) -> Result<Task, LoadError> {
         Task::fold(task_id, events).map_err(|source| LoadError::Fold {
             place: self.place(),
             path: format!("{task_id}/{CURRENT}"),

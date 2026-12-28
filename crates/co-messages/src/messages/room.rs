@@ -99,6 +99,8 @@ pub enum Part {
     Served,
     /// Whose finished change waits for a place among the ready requests.
     Line,
+    /// How the reviews of the open requests stand.
+    Seats,
     /// Where the buttons of the owner's list stand.
     Buttons,
     /// Which pull requests conflict with their base, and who mends them.
@@ -128,6 +130,7 @@ struct Moves {
     looks: AtomicU64,
     served: AtomicU64,
     line: AtomicU64,
+    seats: AtomicU64,
     buttons: AtomicU64,
     conflicts: AtomicU64,
     answers: AtomicU64,
@@ -148,6 +151,7 @@ impl Moves {
             Part::Looks => &self.looks,
             Part::Served => &self.served,
             Part::Line => &self.line,
+            Part::Seats => &self.seats,
             Part::Buttons => &self.buttons,
             Part::Conflicts => &self.conflicts,
             Part::Answers => &self.answers,

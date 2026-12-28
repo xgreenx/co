@@ -5,6 +5,8 @@ sample = true
 [company]
 # The repository that holds this file and the company's records.
 repository = "your-login/your-company"
+# Its main branch, where it is not called `main`.
+# main = "trunk"
 # The repository that holds co's own code.
 program = "xgreenx/co"
 # Your own repositories that strangers read. What is sent there with `gh`, and to `program`, passes `co names` first.

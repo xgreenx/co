@@ -71,6 +71,7 @@ use co_messages::{
         LimitedAsk,
         LimitedRoute,
         MessageId,
+        Overdue,
         Prompting,
         SentTo,
         Seq,
@@ -153,7 +154,7 @@ fn id(id: &str) -> MessageId {
 
 /// `msg.due` as the daemon answers it, or no answer while it is `down`.
 #[derive(Default)]
-struct Mailroom(Mutex<Vec<Due>>, Mutex<bool>);
+struct Mailroom(Mutex<DueSet>, Mutex<bool>);
 
 impl Mailroom {
     /// `name`'s unread prompting messages are `ids`, each `(id, summons)`, kept under the session `local_<name>`.
@@ -164,7 +165,7 @@ impl Mailroom {
     /// The unread prompting messages kept under `session` are `ids`, each `(id, summons)`, the daemon labelling that
     /// session `name`. With no `ids` it is not listed, as the daemon lists no member with nothing due.
     fn owes_as(&self, name: &str, session: &str, ids: &[(&str, bool)]) {
-        let mut due = self.0.lock().unwrap();
+        let due = &mut self.0.lock().unwrap().due;
         due.retain(|d| d.session.as_str() != session);
         if ids.is_empty() {
             return;
@@ -181,11 +182,24 @@ impl Mailroom {
                 .collect(),
         });
     }
+
+    /// The notices `ids` lie unread with `name` for too long, beside what it owes; none any more with no `ids`.
+    fn lies(&self, name: &str, ids: &[&str]) {
+        let overdue = &mut self.0.lock().unwrap().overdue;
+        overdue.retain(|late| late.name.as_str() != name);
+        if !ids.is_empty() {
+            overdue.push(Overdue {
+                name: member_name(name),
+                session: member(&format!("local_{name}")),
+                ids: ids.iter().map(|i| id(i)).collect(),
+            });
+        }
+    }
 }
 
 impl Mailroom {
     /// The due set the daemon's last answer gave, none while it is down.
-    fn due(&self) -> Option<Vec<Due>> {
+    fn due(&self) -> Option<DueSet> {
         (!*self.1.lock().unwrap()).then(|| self.0.lock().unwrap().clone())
     }
 }
@@ -199,6 +213,8 @@ struct Roster {
     sessions: BTreeMap<String, String>,
     launchers: BTreeSet<String>,
     off: BTreeSet<String>,
+    /// The sessions that take no work: put to rest, or of no standing member.
+    resting: BTreeSet<String>,
     /// By session, the conversation it began empty, which it left every other one for.
     cleared: BTreeMap<String, String>,
     /// The sessions that begin an empty conversation before anything new.
@@ -240,6 +256,10 @@ impl Staffed for &Roster {
     ) -> Option<SessionId> {
         let cleared = self.cleared.get(session.as_str());
         cleared.map_or(last.cloned(), |cleared| Some(conversation(cleared)))
+    }
+
+    fn takes_work(&self, session: &CompanySession) -> bool {
+        self.is_member(session) && !self.resting.contains(session.as_str())
     }
 
     fn begins_empty(&self, session: &CompanySession) -> bool {
@@ -632,7 +652,7 @@ impl Bench {
 
     /// Ticks once and runs every wake claimed, as the loop does: how each ended.
     fn tick(&self, ringer: &Ringer) -> Vec<(Wake, Ran)> {
-        let tick = ringer.tick(self.mail.due().as_deref()).unwrap();
+        let tick = ringer.tick(self.mail.due().as_ref()).unwrap();
         tick.wakes
             .into_iter()
             .map(|wake| (wake.clone(), ringer.run(&wake, &|| ()).unwrap()))
@@ -767,11 +787,11 @@ fn a_member_whose_wake_runs_is_not_claimed_again_for_a_new_message() {
     let bench = Bench::peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let first = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let first = ringer.tick(bench.mail.due().as_ref()).unwrap();
     bench
         .mail
         .owes("peer", &[("M-200001", false), ("M-200002", false)]);
-    assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().wakes, []);
+    assert_eq!(ringer.tick(bench.mail.due().as_ref()).unwrap().wakes, []);
     assert_eq!(
         bench.ring().wakes[&member(PEER)].unread,
         [id("M-200001")],
@@ -886,7 +906,7 @@ fn a_member_with_no_known_conversation_is_not_woken_and_named_once() {
     bench.starts_from(&RingState::default());
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(tick.wakes, []);
     assert_eq!(
         tick.stranded,
@@ -896,7 +916,7 @@ fn a_member_with_no_known_conversation_is_not_woken_and_named_once() {
         .mail
         .owes("peer", &[("M-200001", false), ("M-200002", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().stranded,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().stranded,
         [],
         "named once per ringer"
     );
@@ -959,7 +979,7 @@ fn a_session_no_longer_on_the_staff_is_named_stranded() {
     let bench = keyed(&[("peer", "local_new")]);
     let ringer = bench.ringer();
     bench.mail.owes_as("peer", PEER, &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(tick.wakes, []);
     assert_eq!(
         tick.stranded,
@@ -974,13 +994,13 @@ fn a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing() {
     let bench = Bench::peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     bench.machine.runs(77, Some(PEER), CONVERSATION);
     assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(LIVE));
     assert_eq!(bench.launched(), []);
     bench.machine.records.lock().unwrap().clear();
     bench.machine.left(PEER, CONVERSATION);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     let [wake] = tick.wakes.as_slice() else {
         panic!("the session ended before it read the message: {tick:?}");
     };
@@ -1077,18 +1097,18 @@ fn no_more_wakes_run_than_the_limit_and_the_longest_waiting_is_first() {
             .mail
             .owes(name, &[(&format!("M-20000{}", 5 - n), false)]);
     }
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     let woken: Vec<&str> = tick.wakes.iter().map(|w| w.member.as_str()).collect();
     assert_eq!(woken.len(), WAKES_AT_ONCE);
     assert_eq!(woken, ["local_e", "local_d", "local_c", "local_b"]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().wakes,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().wakes,
         [],
         "the next tick waits for a running one to end"
     );
     ringer.run(&tick.wakes[0], &|| ()).unwrap();
     let next: Vec<String> = ringer
-        .tick(bench.mail.due().as_deref())
+        .tick(bench.mail.due().as_ref())
         .unwrap()
         .wakes
         .iter()
@@ -1115,11 +1135,113 @@ fn a_member_that_is_off_is_neither_rung_nor_woken() {
     let ringer = bench.ringer();
     bench.mail.owes("kimi", &[("M-200001", true)]);
     bench.mail.owes("peer", &[("M-200002", true)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(
         (tick.rung, tick.wakes.len(), tick.stranded.len()),
         (vec![], 0, 0)
     );
+}
+
+/// Notices that lay unread too long wake a member whose session is down, all of them once; one that it read since
+/// wakes nobody. Break: wake for what prompts alone.
+#[test]
+fn overdue_notices_wake_a_down_member_once() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.mail.lies("peer", &["M-200001", "M-200002"]);
+    let ran = bench.tick(&ringer);
+    let woken: Vec<_> = ran.iter().map(|(wake, _)| wake.unread.clone()).collect();
+    assert_eq!(woken, [[id("M-200001"), id("M-200002")]]);
+    assert_eq!(bench.tick(&ringer), [], "woken once for both");
+    bench.mail.lies("peer", &[]);
+    assert_eq!(bench.tick(&ringer), [], "it read them");
+}
+
+/// An ask wakes its member before any notice does, though each notice is older. Break: order the wakes by age alone.
+#[test]
+fn an_ask_wakes_before_an_overdue_notice() {
+    let names = ["a", "b", "c", "d", "e"];
+    let sessions = names.map(|name| (name.to_owned(), format!("local_{name}")));
+    let staff = Roster {
+        sessions: BTreeMap::from(sessions),
+        ..Roster::default()
+    };
+    let bench = Bench::new(staff, Machine::default(), Doorbell::default());
+    bench.starts_from(&resumed(&[
+        "local_a", "local_b", "local_c", "local_d", "local_e",
+    ]));
+    for (name, notice) in [
+        ("a", "M-200001"),
+        ("b", "M-200002"),
+        ("c", "M-200003"),
+        ("d", "M-200004"),
+    ] {
+        bench.mail.lies(name, &[notice]);
+    }
+    bench.mail.owes("e", &[("M-200005", false)]);
+    let tick = bench.ringer().tick(bench.mail.due().as_ref()).unwrap();
+    let woken: Vec<&str> = tick.wakes.iter().map(|w| w.member.as_str()).collect();
+    assert_eq!(woken, ["local_e", "local_a", "local_b", "local_c"]);
+}
+
+/// Whoever runs is never rung for an overdue notice, at work or idle, nor is a launcher, and so spends nothing on it.
+/// Break: ring it like the rest.
+#[test]
+fn an_overdue_notice_rings_and_wakes_nobody_who_runs() {
+    let staff = Roster {
+        sessions: BTreeMap::from([
+            ("kimi".into(), "local_kimi".into()),
+            ("peer".into(), PEER.into()),
+        ]),
+        launchers: BTreeSet::from(["local_kimi".to_owned()]),
+        ..Roster::default()
+    };
+    let bench = Bench::new(staff, Machine::default(), Doorbell::default());
+    let ringer = bench.ringer();
+    bench.machine.runs(77, Some(PEER), CONVERSATION);
+    bench.mail.lies("kimi", &["M-200001"]);
+    bench.mail.lies("peer", &["M-200002"]);
+    for (seconds, status) in [(0, Some("busy")), (3600, None), (7200, None)] {
+        *bench.hands.0.lock().unwrap() = seconds;
+        bench.status(status);
+        assert_eq!(bench.tick(&ringer), []);
+    }
+    assert_eq!(*bench.doorbell.rung.lock().unwrap(), [] as [String; 0]);
+    assert!(bench.notices.unheard.lock().unwrap().is_empty());
+}
+
+/// An overdue notice leaves a down member alone that is off, at rest or on the staff no more, and an ask still wakes the
+/// one at rest, for itself. Breaks: ask nobody whether it takes work; or keep an ask from it too.
+#[test]
+fn an_overdue_notice_wakes_nobody_who_takes_no_work() {
+    let down = |staff: Roster| {
+        let machine = Machine::default();
+        machine.left(PEER, CONVERSATION);
+        let bench = Bench::new(staff, machine, Doorbell::default());
+        bench.mail.lies("peer", &["M-200001"]);
+        bench
+    };
+    let peer = || BTreeMap::from([("peer".to_owned(), PEER.to_owned())]);
+    let off = down(Roster {
+        sessions: peer(),
+        off: BTreeSet::from([PEER.to_owned()]),
+        ..Roster::default()
+    });
+    assert_eq!(off.tick(&off.ringer()), []);
+    let gone = down(Roster::default());
+    let tick = gone.ringer().tick(gone.mail.due().as_ref()).unwrap();
+    assert_eq!(tick, Tick::default(), "no line of the log names it");
+    let resting = down(Roster {
+        sessions: peer(),
+        resting: BTreeSet::from([PEER.to_owned()]),
+        ..Roster::default()
+    });
+    let ringer = resting.ringer();
+    assert_eq!(resting.tick(&ringer), []);
+    resting.mail.owes("peer", &[("M-200002", false)]);
+    let ran = resting.tick(&ringer);
+    let woken: Vec<_> = ran.iter().map(|(wake, _)| wake.unread.clone()).collect();
+    assert_eq!(woken, [[id("M-200002")]]);
 }
 
 /// `ring_launchers`: a member in another harness is rung, never woken, for the messages that summon it, once per new
@@ -1135,7 +1257,7 @@ fn a_launcher_is_rung_once_per_new_summons() {
     let ringer = bench.ringer();
     bench.mail.owes("kimi", &[("M-200001", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().rung,
         [],
         "an answer summons no launcher"
     );
@@ -1143,11 +1265,11 @@ fn a_launcher_is_rung_once_per_new_summons() {
         .mail
         .owes("kimi", &[("M-200001", false), ("M-200002", true)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().rung,
         [member("local_kimi")]
     );
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().rung,
         [],
         "rung once for M-200002"
     );
@@ -1155,14 +1277,14 @@ fn a_launcher_is_rung_once_per_new_summons() {
         .mail
         .owes("kimi", &[("M-200002", true), ("M-200003", true)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().rung,
         [member("local_kimi")],
         "again for a new one"
     );
     assert_eq!(bench.launched(), []);
 }
 
-/// A ring nothing listens to is not counted: the next tick rings again.
+/// A ring nothing listens to is not counted: the next tick rings again, and the log names the member once.
 #[test]
 fn a_ring_nothing_heard_is_rung_again() {
     let staff = Roster {
@@ -1177,9 +1299,16 @@ fn a_ring_nothing_heard_is_rung_again() {
     let bench = Bench::new(staff, Machine::default(), doorbell);
     let ringer = bench.ringer();
     bench.mail.owes("kimi", &[("M-200002", true)]);
-    ringer.tick(bench.mail.due().as_deref()).unwrap();
-    ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let (_, told) = Warnings::at(Level::INFO, || {
+        ringer.tick(bench.mail.due().as_ref()).unwrap();
+        ringer.tick(bench.mail.due().as_ref()).unwrap();
+    });
     assert_eq!(bench.doorbell.rung.lock().unwrap().len(), 2);
+    assert_eq!(
+        told.matches("nothing listens for the ring").count(),
+        1,
+        "{told}"
+    );
 }
 
 /// `end_wakes`: under the owner's hold a tick rings and wakes nobody, and ends each wake whose claude runs, asked at
@@ -1222,7 +1351,7 @@ fn the_owner_s_hold_ends_the_wakes_that_run_and_starts_none() {
     *bench.staff.hold.lock().unwrap() = true;
     bench.mail.owes("peer", &[("M-200003", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Default::default()
     );
     assert_eq!(
@@ -1231,7 +1360,7 @@ fn the_owner_s_hold_ends_the_wakes_that_run_and_starts_none() {
         "asked first; a gone process is left"
     );
     assert!(bench.ring().wakes[&member(PEER)].held);
-    ringer.tick(bench.mail.due().as_deref()).unwrap();
+    ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(
         *bench.machine.ended.lock().unwrap(),
         [(4242, false)],
@@ -1240,7 +1369,7 @@ fn the_owner_s_hold_ends_the_wakes_that_run_and_starts_none() {
     let asked = Timestamp::from(Bench::now());
     assert_eq!(ringer.next(), Some(asked + HOLD_GRACE));
     *bench.hands.0.lock().unwrap() = HOLD_GRACE.as_secs();
-    ringer.tick(bench.mail.due().as_deref()).unwrap();
+    ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(
         *bench.machine.ended.lock().unwrap(),
         [(4242, false), (4242, true)],
@@ -1256,7 +1385,7 @@ fn a_wake_claimed_before_the_owner_s_hold_launches_nothing() {
     let bench = Bench::peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     *bench.staff.hold.lock().unwrap() = true;
     assert_eq!(
         ringer.run(&tick.wakes[0], &|| ()).unwrap(),
@@ -1275,7 +1404,7 @@ fn a_roster_that_does_not_read_wakes_nobody() {
     *bench.staff.unread.lock().unwrap() = true;
     bench.mail.owes("peer", &[("M-200001", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Default::default()
     );
     assert_eq!(bench.ring().wakes, BTreeMap::new(), "nothing claimed");
@@ -1298,12 +1427,12 @@ fn session_records_that_do_not_read_wake_nobody() {
     *bench.machine.unlisted.lock().unwrap() = true;
     bench.mail.owes("peer", &[("M-200001", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Tick::default()
     );
     assert_eq!(bench.ring().wakes, BTreeMap::new(), "nothing claimed");
     *bench.machine.unlisted.lock().unwrap() = false;
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!((tick.wakes.len(), tick.rung), (0, vec![member(PEER)]));
 }
 
@@ -1326,7 +1455,7 @@ fn one_tick_serves_every_member_due() {
     bench.mail.owes("peer", &[("M-70131", false)]);
     bench.mail.owes("kimi", &[("M-200002", true)]);
     bench.mail.owes("arch-2", &[("M-200003", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(tick.rung, [member("local_kimi")]);
     assert_eq!(
         tick.wakes
@@ -1340,7 +1469,7 @@ fn one_tick_serves_every_member_due() {
         [(member_name("arch-2"), "it has no session on the staff")]
     );
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Tick::default(),
         "each once"
     );
@@ -1360,7 +1489,10 @@ fn a_tick_reads_the_staff_once_and_the_cuts_once_whatever_its_due_members() {
     };
     let bench = Bench::new(staff, Machine::default(), Doorbell::default());
     let ringer = bench.ringer();
-    assert_eq!(ringer.tick(Some(&[])).unwrap(), Tick::default());
+    assert_eq!(
+        ringer.tick(Some(&DueSet::default())).unwrap(),
+        Tick::default()
+    );
     assert_eq!(bench.staff.reads.load(Ordering::SeqCst), 1);
     assert_eq!(
         bench.machine.cuts_read.load(Ordering::SeqCst),
@@ -1371,7 +1503,7 @@ fn a_tick_reads_the_staff_once_and_the_cuts_once_whatever_its_due_members() {
     for (name, id) in names.iter().zip(&ids) {
         bench.mail.owes(name, &[(id.as_str(), false)]);
     }
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(
         tick.stranded.len(),
         30,
@@ -1396,7 +1528,7 @@ fn a_roster_that_does_not_read_ends_no_running_wake() {
     *bench.staff.unread.lock().unwrap() = true;
     bench.mail.owes("peer", &[("M-200001", false)]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Default::default()
     );
     assert_eq!(
@@ -1417,7 +1549,7 @@ fn a_wake_claimed_before_the_roster_stopped_reading_launches_nothing() {
     let bench = Bench::peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     *bench.staff.unread.lock().unwrap() = true;
     assert_eq!(
         ringer.run(&tick.wakes[0], &|| ()).unwrap(),
@@ -1432,7 +1564,7 @@ fn a_wake_claimed_before_the_session_records_stopped_reading_launches_nothing() 
     let bench = Bench::peer();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let tick = ringer.tick(bench.mail.due().as_ref()).unwrap();
     *bench.machine.unlisted.lock().unwrap() = true;
     assert_eq!(
         ringer.run(&tick.wakes[0], &|| ()).unwrap(),
@@ -1518,7 +1650,7 @@ fn a_started_wake_records_its_process_while_it_runs() {
 fn a_wake_claimed_by_a_ringer_that_stopped_before_its_launch_wakes_its_member_again() {
     let bench = Bench::peer();
     bench.mail.owes("peer", &[("M-200001", false)]);
-    let claimed = bench.ringer().tick(bench.mail.due().as_deref()).unwrap();
+    let claimed = bench.ringer().tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(claimed.wakes.len(), 1);
     let ringer = bench.ringer();
     assert_eq!(bench.tick(&ringer).len(), 1);
@@ -1547,10 +1679,10 @@ fn an_earlier_ringer_s_wake_that_ended_well_counts_its_messages_woken() {
     bench
         .mail
         .owes("peer", &[("M-200001", false), ("M-200002", false)]);
-    let claimed = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    let claimed = ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(claimed.wakes[0].unread, [id("M-200002")]);
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap(),
+        ringer.tick(bench.mail.due().as_ref()).unwrap(),
         Default::default(),
         "this ringer's own claim stands"
     );
@@ -1685,7 +1817,7 @@ fn a_tick_whose_save_fails_keeps_no_claim() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let watcher = bench.home().watcher();
     fs::set_permissions(&watcher, fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = ringer.tick(bench.mail.due().as_deref());
+    let failed = ringer.tick(bench.mail.due().as_ref());
     fs::set_permissions(&watcher, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(failed.is_err());
     assert_eq!(bench.tick(&ringer)[0].0.unread, [id("M-200001")]);
@@ -1712,7 +1844,7 @@ fn a_kill_past_the_limit_is_saved_before_it_is_sent() {
         .insert(4242, "start 4242".into());
     *bench.mail.1.lock().unwrap() = true;
     assert_eq!(
-        bench.ringer().tick(bench.mail.due().as_deref()).unwrap(),
+        bench.ringer().tick(bench.mail.due().as_ref()).unwrap(),
         Tick::default()
     );
     assert_eq!(*bench.machine.ended.lock().unwrap(), [(4242, true)]);
@@ -1747,11 +1879,11 @@ fn a_kill_whose_stop_cannot_be_saved_waits_for_one_that_can() {
     let ringer = bench.ringer();
     let watcher = bench.home().watcher();
     fs::set_permissions(&watcher, fs::Permissions::from_mode(0o500)).unwrap();
-    let unsaved = ringer.tick(bench.mail.due().as_deref());
+    let unsaved = ringer.tick(bench.mail.due().as_ref());
     fs::set_permissions(&watcher, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(unsaved.is_err());
     assert_eq!(*bench.machine.ended.lock().unwrap(), []);
-    ringer.tick(bench.mail.due().as_deref()).unwrap();
+    ringer.tick(bench.mail.due().as_ref()).unwrap();
     assert_eq!(*bench.machine.ended.lock().unwrap(), [(4242, true)]);
 }
 
@@ -1763,7 +1895,7 @@ fn an_earlier_wake_settled_by_a_tick_with_no_answer_is_saved_ended() {
     bench.left(&launched_earlier());
     *bench.mail.1.lock().unwrap() = true;
     assert_eq!(
-        bench.ringer().tick(bench.mail.due().as_deref()).unwrap(),
+        bench.ringer().tick(bench.mail.due().as_ref()).unwrap(),
         Tick::default()
     );
     assert_eq!(*bench.launch.asked.lock().unwrap(), [member(PEER)]);
@@ -1781,7 +1913,7 @@ fn a_member_whose_conversation_is_not_known_is_woken_in_the_conversation_its_liv
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().stranded,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().stranded,
         stranded
     );
     bench.machine.runs(77, Some(PEER), NEWER);
@@ -1880,7 +2012,7 @@ fn no_file_but_ring_json_names_a_member_s_conversation() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
     assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().stranded,
+        ringer.tick(bench.mail.due().as_ref()).unwrap().stranded,
         stranded
     );
     assert_eq!(bench.launched(), []);
@@ -1995,6 +2127,7 @@ impl Daemon for Appends {
             seq: Seq(log.0),
             served: 0,
             due: log.1.clone(),
+            overdue: Vec::new(),
             opens: None,
         };
         Ok(to_raw_value(&Reply::Answer(set)).expect("a due set's line"))

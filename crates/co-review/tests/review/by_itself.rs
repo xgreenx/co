@@ -45,16 +45,21 @@ use co_fixtures::{
 };
 use co_github::{
     Act,
+    BranchChecks,
     Carry,
     Ci,
     Committed,
+    Cut,
     JobAttempt,
+    LastCheck,
     Lent,
     Login,
     MainRow,
     MergeStatus,
     Note,
+    Outcome as CheckOutcome,
     ReviewDecision,
+    ReviewState,
     RollupState,
     RunStatus,
     Touched,
@@ -93,6 +98,7 @@ use crate::{
     merge::{
         Down,
         github,
+        review,
     },
 };
 
@@ -506,8 +512,9 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     );
     let mut unwatched = Complete::open()?;
     unwatched.mains.clear();
+    unwatched.ci()?.base = TRUNK.to_owned();
     let unwatched_why =
-        format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+        format!("no check that is required on {TRUNK} has a result on its last commits");
     assert_eq!(by_hand(&unwatched)?, Some(Hand::Ready(vec![unwatched_why])));
     let mut red_trunk = Complete::open()?;
     red_trunk.pushes(
@@ -898,16 +905,84 @@ fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -
     Ok(())
 }
 
-/// Break: take a repository without a row for one whose checks pass.
+/// A repository that no row names goes by the checks that its branch requires at GitHub, as each last ended there. Breaks:
+/// take one without a result there for one that passed, though not all was read; ask them of a repository
+/// that a row names; or let a red check that nobody requires keep the request, or a commit that was cut behind the results of
+/// all that are required.
 #[test]
-fn a_default_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome
-{
-    let unwatched = [format!(
-        "no [[main]] row of runs.toml names the checks on {TRUNK}"
-    )];
+fn a_branch_without_a_row_is_red_by_the_checks_that_it_requires() -> Outcome {
+    let mut request = Complete::open()?;
+    request.ci()?.base = TRUNK.to_owned();
+    let last = |request: &mut Complete, ended: &[(&str, CheckOutcome)]| -> Outcome {
+        let check = |(name, outcome): &(&str, CheckOutcome)| LastCheck {
+            name: (*name).to_owned(),
+            outcome: *outcome,
+            commit: commit_id(OLDER),
+        };
+        let asked = [REPO, TRUNK].map(str::to_owned);
+        let last = ended.iter().map(check).collect();
+        let ended = BranchChecks { last, cut: None };
+        request.github.branch_checks.insert(asked, ended);
+        request.ahead = Ahead::default();
+        Ok(())
+    };
+    let (passed, failed) = (CheckOutcome::Passed, CheckOutcome::Failed);
+    last(&mut request, &[("tests", failed)])?;
+    assert_eq!(
+        request.leaves()?,
+        Vec::<String>::new(),
+        "a row names others"
+    );
+
+    request.mains.clear();
+    let red = format!("{TRUNK} is red: the check \"tests\" failed at {OLDER}");
+    assert_eq!(request.leaves()?, [red]);
+    last(&mut request, &[("tests", passed), ("nightly", failed)])?;
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    request.ci()?.required.push("sign-off".to_owned());
+    request.ci()?.passed.push("sign-off".to_owned());
+    assert_eq!(
+        request.leaves()?,
+        Vec::<String>::new(),
+        "it runs on requests alone"
+    );
+    let cut = |request: &mut Complete, how: Cut| {
+        for checks in request.github.branch_checks.values_mut() {
+            checks.cut = Some(how.clone());
+        }
+        request.ahead = Ahead::default();
+    };
+    cut(&mut request, Cut::Commits(commit_id(OLDER)));
+    let hidden = format!(
+        "the commits of merged requests hide those of {TRUNK} before {OLDER}, and not each required check has a newer result"
+    );
+    assert_eq!(request.leaves()?, [hidden]);
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
+    let unread = format!(
+        "{OLDER} on {TRUNK} has more checks than co reads, and not each required one has a newer result"
+    );
+    assert_eq!(request.leaves()?, [unread]);
+    last(&mut request, &[("tests", passed), ("sign-off", passed)])?;
+    cut(&mut request, Cut::Checks(commit_id(OLDER)));
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    last(&mut request, &[("nightly", passed)])?;
+    let unsaid =
+        format!("no check that is required on {TRUNK} has a result on its last commits");
+    assert_eq!(request.leaves()?, [unsaid]);
+    Ok(())
+}
+
+/// Break: take a repository without a row and without a rule for one whose checks pass.
+#[test]
+fn a_branch_whose_checks_nobody_named_leaves_the_request_to_a_person() -> Outcome {
     let mut request = Complete::open()?;
     request.mains.clear();
-    assert_eq!(request.leaves()?, unwatched);
+    request.ci()?.required.clear();
+    let unwatched = format!(
+        "GitHub requires no check on {TRUNK}, and no [[main]] row of runs.toml names one"
+    );
+    let unchecked = "no check is required of it, or none ran at its head";
+    assert_eq!(request.leaves()?, [unchecked, &unwatched]);
     Ok(())
 }
 
@@ -1119,6 +1194,40 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     Ok(())
 }
 
+/// Breaks: count what a person asked for as settled by a person's merge; or tell the author to mend what only that person
+/// lifts, and the other way round where a rule of the branch counts it.
+#[test]
+fn a_line_on_which_a_person_asked_for_changes_names_who_clears_it() -> Outcome {
+    let by_a_rule = "its author clears it";
+    let by_a_word = "read it, then merge by hand or have it cleared";
+    for (decision, clears) in [
+        (None, by_a_word),
+        (Some(ReviewDecision::ChangesRequested), by_a_rule),
+    ] {
+        let mut vetoed = Complete::open()?;
+        let veto = vec![review(1, ReviewState::ChangesRequested)];
+        vetoed.github.posted.insert(URL.to_owned(), veto);
+        if decision.is_some() {
+            let states = &mut vetoed.github.merge_state;
+            let merge = states.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.status = MergeStatus::Blocked;
+            merge.decision = decision;
+        }
+        let told = format!(
+            "bo asked for changes on {URL}; each lifts it on GitHub first. ({clears})"
+        );
+        let standing = vetoed.found()?.standing();
+        assert!(
+            matches!(&standing, Standing::Left { why, .. } if *why == [told.as_str()]),
+            "{standing:?}"
+        );
+        vetoed.line()?.by_itself = None;
+        let hand = vetoed.found()?.by_hand(&vetoed.mains);
+        assert_eq!(hand, Some(Hand::Missing(told)));
+    }
+    Ok(())
+}
+
 /// Breaks: keep the daemon's request for its repository or a path of it; leave out the check of its files; let it past anything else, such as a `changes`.
 #[test]
 fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outcome {
@@ -1308,7 +1417,9 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
 
     let mut request = passes()?;
     request.desk = Complete::on(Desk::open()?.approved(URL)?)?;
-    let unwatched = format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+    let unwatched = format!(
+        "GitHub requires no check on {TRUNK}, and no [[main]] row of runs.toml names one"
+    );
     assert_eq!(
         request.leaves()?,
         [unchecked, &unwatched],

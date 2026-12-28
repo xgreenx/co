@@ -616,11 +616,11 @@ fn limited_tells_the_member_to_go_on() {
          unfinished."
     );
     assert_eq!((notice.sender.as_str(), notice.notice), (WATCHER, true));
-    let due = desk.room.read(|mailroom| mailroom.due());
-    assert!(
-        due.iter()
-            .any(|(member, ids)| member == ME && ids.iter().any(|p| p.id == told.id))
-    );
+    let prompts = |mailroom: &Mailroom| {
+        let mut prompting = mailroom.inbox(ME).prompting();
+        prompting.any(|p| p.id == told.id)
+    };
+    assert!(desk.room.read(prompts));
     assert!(matches!(
         desk.notices.limited(LimitedAsk {
             member: session(STRANGER)

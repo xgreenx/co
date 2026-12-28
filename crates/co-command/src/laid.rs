@@ -302,6 +302,8 @@ pub struct Places {
     checkout: Place,
     /// The folder of the members' clones, below the home.
     work: Place,
+    /// The company's main branch.
+    main: Place,
     /// The address of the owner's commits in a clone of a repository strangers read, where the settings name one.
     email: Option<Place>,
     /// The repositories strangers read.
@@ -335,6 +337,7 @@ impl Places {
         Ok(Places {
             checkout: settings.checkout.parse()?,
             work: settings.work.parse()?,
+            main: settings.main.parse()?,
             email: settings.email.as_deref().map(str::parse).transpose()?,
             public: settings.public_repositories.clone(),
         })
@@ -344,7 +347,8 @@ impl Places {
     fn fill(&self, template: &str) -> String {
         let filled = template
             .replace("@CHECKOUT@", &self.checkout.0)
-            .replace("@WORK@", &self.work.0);
+            .replace("@WORK@", &self.work.0)
+            .replace("@MAIN@", &self.main.0);
         match &self.email {
             Some(email) => filled.replace("@EMAIL@", &email.0),
             None => filled,
