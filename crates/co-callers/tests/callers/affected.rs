@@ -385,6 +385,7 @@ struct Change<'t>(&'t str, &'t str, &'t str);
 struct Base {
     program: Program,
     commit: Sha,
+    index: Index,
     shelf: Shelf,
     _state: TempDir,
 }
@@ -399,9 +400,22 @@ impl Base {
         Ok(Base {
             program,
             commit: index.commit().clone(),
+            index,
             shelf,
             _state: state,
         })
+    }
+
+    /// The same code with the manifests of `workspace`, so that nothing is compiled anew.
+    fn with(&mut self, workspace: &Workspace<'_>) -> Outcome {
+        for (file, text) in workspace.files() {
+            self.program.write(&file, &text)?;
+        }
+        self.program.lock()?;
+        self.commit = self.program.path().commit_all("other manifests").parse()?;
+        let index = serde_json::to_string(&self.index)?;
+        let index = index.replace(self.index.commit().as_str(), self.commit.as_str());
+        Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
     }
 
     /// What the files as they stand in `tree` pick.
@@ -1306,6 +1320,7 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
     let yard_s =
         "[lib]\nproc-macro = true\n[dependencies]\nyard = { path = \"../yard\" }\n";
     let builds = "[build-dependencies]\nkit = { path = \"../kit\" }\n";
+    let mut base = PLAIN.base()?;
     let two = "loud = \"1.0.0\"\nmore = { package = \"loud\", version = \"2.0.0\" }\n";
     for (why, workspace, says) in [
         ("another's is optional", with(optional), LOUD),
@@ -1399,7 +1414,7 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
             LOUD,
         ),
     ] {
-        let base = workspace.base()?;
+        base.with(&workspace)?;
         let edition = workspace.edition;
         let text = format!("{edition}{says}");
         let change = Change("kit/Cargo.toml", edition, &text);
@@ -1420,7 +1435,8 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
         ..older
     };
     let tall = "deep = { version = \"1.0.0\", features = [\"tall\"] }\n";
-    let found = named.base()?.affected(&Change("Cargo.toml", deep, tall))?;
+    base.with(&named)?;
+    let found = base.affected(&Change("Cargo.toml", deep, tall))?;
     assert!(matches!(found.picked, Picked::All(_)), "{found:?}");
     Ok(())
 }
