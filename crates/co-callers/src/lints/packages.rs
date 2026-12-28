@@ -1,0 +1,147 @@
+//! Which packages ask a network, a database or another program: ours of public ones, and the rows of a project.
+
+use crate::facts::{
+    crate_of,
+    last,
+};
+use serde::Deserialize;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::LazyLock,
+};
+use toml::de::Error as TomlError;
+
+/// The packages that everybody may use.
+#[expect(
+    clippy::expect_used,
+    reason = "each test of this lint reads the file, which no user can change"
+)]
+static PUBLIC: LazyLock<Known> = LazyLock::new(|| {
+    toml::from_str(include_str!("packages.toml")).expect("the file of this folder reads")
+});
+
+/// The packages of the file beside this one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Known {
+    /// The packages that open a socket themselves.
+    sockets: Vec<String>,
+    package: Vec<Package>,
+}
+
+/// What is known of a package, or of all whose names begin alike.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Package {
+    /// Its name; one that ends in `*` fits each that begins so.
+    name: String,
+    /// The names of its calls that ask; none where it asks nobody.
+    #[serde(default)]
+    calls: Vec<String>,
+    /// The parts of which a call's path holds one where it asks; none where the name alone tells.
+    #[serde(default)]
+    within: Vec<String>,
+}
+
+impl Package {
+    /// How many letters of `name`, a crate's, it fits; none where it is another's. A crate has `_` for each `-` of its
+    /// package.
+    fn fits(&self, name: &str) -> Option<usize> {
+        let own = self.name.replace('-', "_");
+        let fits = match own.strip_suffix('*') {
+            Some(begins) => name.starts_with(begins),
+            None => name == own,
+        };
+        fits.then_some(own.len())
+    }
+
+    /// Whether the call of `path` asks.
+    fn asks(&self, path: &str) -> bool {
+        let name = last(path);
+        self.calls.iter().any(|call| call == name)
+            && (self.within.is_empty()
+                || self.within.iter().any(|part| path.contains(part.as_str())))
+    }
+}
+
+/// What a call asks, by its package.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asking {
+    /// Another machine or program.
+    Asks,
+    /// Nobody.
+    Nobody,
+    /// Nobody told: the package leads to a socket, and no row names it.
+    NotKnown,
+}
+
+/// The packages of a project.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Packages<'p> {
+    /// The rows of its own, which go before ours.
+    pub(crate) own: &'p [Package],
+    /// Its crates of other people that lead to a socket.
+    pub(crate) leads: &'p BTreeSet<String>,
+}
+
+impl<'p> Packages<'p> {
+    /// What the call of `path` asks.
+    pub(crate) fn asking(&self, path: &str) -> Asking {
+        let of = crate_of(path);
+        let row = |rows: &'p [Package]| {
+            let fits = rows.iter().filter_map(|row| Some((row.fits(of)?, row)));
+            fits.max_by_key(|(letters, _)| *letters).map(|(_, row)| row)
+        };
+        match row(self.own).or_else(|| row(&PUBLIC.package)) {
+            Some(row) if row.asks(path) => Asking::Asks,
+            Some(_) => Asking::Nobody,
+            None if self.leads.contains(of) => Asking::NotKnown,
+            None => Asking::Nobody,
+        }
+    }
+}
+
+/// A `Cargo.lock`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Lock {
+    #[serde(default)]
+    package: Vec<Locked>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Locked {
+    name: String,
+    /// Each by its name, with its version behind a space where the lock has several.
+    #[serde(default)]
+    dependencies: Vec<String>,
+}
+
+impl Lock {
+    pub(crate) fn read(text: &str) -> Result<Lock, TomlError> {
+        toml::from_str(text)
+    }
+
+    /// The crates that lead to a socket, by the names that code calls them.
+    pub(crate) fn leads(&self) -> BTreeSet<String> {
+        let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for package in &self.package {
+            for on in &package.dependencies {
+                let on = on.split(' ').next().unwrap_or(on);
+                users.entry(on).or_default().push(&package.name);
+            }
+        }
+        let mut leads = BTreeSet::new();
+        let mut next: Vec<&str> = PUBLIC.sockets.iter().map(String::as_str).collect();
+        while let Some(one) = next.pop() {
+            for user in users.get(one).into_iter().flatten() {
+                if leads.insert(user.replace('-', "_")) {
+                    next.push(user);
+                }
+            }
+        }
+        leads
+    }
+}

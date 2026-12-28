@@ -1,14 +1,19 @@
 //! Where a person or a program comes into the code of a repository, as its settings tell it.
 
-use crate::Kind;
+use crate::{
+    Kind,
+    lints::Package,
+};
 use serde::Deserialize;
 
 /// The entry points of a repository.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct Rules {
     /// Each way to tell one. Of two that fit a command, the longer one holds.
     pub(crate) entry: Vec<Rule>,
+    /// Its own words on which packages ask a network, a database or a program.
+    pub(crate) package: Vec<Package>,
 }
 
 impl Default for Rules {
@@ -19,6 +24,7 @@ impl Default for Rules {
                 kind: Kind::Command,
                 by: By::Command(String::new()),
             }],
+            package: Vec::new(),
         }
     }
 }
