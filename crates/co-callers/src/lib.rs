@@ -61,6 +61,7 @@ pub use compiled::{
     Compiled,
     Whose,
 };
+pub use contracts::Switched;
 pub use fence::{
     Bounds,
     FenceError,

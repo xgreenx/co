@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use co_core::LONGEST_SOURCE;
 use similar::{
     DiffTag,
     TextDiff,
@@ -16,10 +17,7 @@ use similar::{
 use crate::{
     change::Edited,
     project::Project,
-    words::{
-        LONGEST,
-        Tongue,
-    },
+    words::Tongue,
 };
 
 /// A repository at the head of a change.
@@ -47,7 +45,7 @@ impl<'c> Tree<'c> {
     }
 
     /// The longest file in bytes that a lint reads.
-    pub const LONGEST: u64 = LONGEST as u64;
+    pub const LONGEST: u64 = LONGEST_SOURCE as u64;
 
     /// Whether the lints over a whole repository read the file at `path`.
     pub fn reads(path: &str) -> bool {

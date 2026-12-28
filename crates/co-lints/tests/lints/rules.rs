@@ -121,9 +121,9 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
     assert_eq!(unread.as_deref(), Some("line 1: no code"));
 }
 
-/// Breaks: take scripts for code that no compiler reads, or Rust for scripts; or hand a lint declarations of Solidity.
+/// Breaks: take scripts or contracts for code that no compiler reads, or Rust for scripts.
 #[test]
-fn a_compiler_reads_rust_and_scripts_for_the_lints() {
+fn a_compiler_reads_rust_scripts_and_contracts_for_the_lints() {
     let reads = |path: &str| -> Vec<&str> {
         let lints = Lint::ALL.iter().filter(|lint| lint.reads_compiled(path));
         lints.map(|lint| lint.name).collect()
@@ -141,9 +141,29 @@ fn a_compiler_reads_rust_and_scripts_for_the_lints() {
     }
     let rust = reads("src/a.rs");
     assert!(rust.contains(&"ask-in-loop") && !rust.contains(&"unused-code"));
-    for path in ["Gate.sol", "notes.md"] {
-        assert!(!Lint::is_compiled(path), "{path}");
-    }
+    assert_eq!(
+        reads("src/Gate.sol"),
+        [
+            "flags-for-one-state",
+            "loop-in-loop",
+            "value-written-twice",
+            "unused-code",
+            "copied-block",
+            "loosened-check",
+            "contract-hole",
+            "open-list-loop",
+        ]
+    );
+    assert!(!Lint::is_compiled("notes.md"));
+}
+
+/// Break: refuse the sums of compilers that the settings of an earlier version hold.
+#[test]
+fn settings_of_an_earlier_version_read() {
+    let sums =
+        "[solc]\n\"0.8.33\" = [\"e3b0c442\"]\n[lint.unused-code]\nmode = \"off\"\n";
+    let rules = rules(sums).expect("they read");
+    assert_eq!(rules.mode("unused-code"), LintMode::Off);
 }
 
 /// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.

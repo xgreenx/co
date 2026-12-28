@@ -34,12 +34,14 @@ mod json;
 mod launchd;
 mod lenient;
 mod live;
+mod made;
 mod okapi;
 mod orbit;
 mod pattern;
 mod point;
 mod pr_state;
 mod process;
+mod random;
 mod realpath;
 mod refusal;
 pub mod replace;
@@ -212,6 +214,10 @@ pub use lenient::{
     Object,
 };
 pub use live::Live;
+pub use made::{
+    LONGEST_SOURCE,
+    Made,
+};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use point::{
@@ -263,6 +269,10 @@ pub use process::{
     System,
     UNSTARTED,
     Wakes,
+};
+pub use random::{
+    RANDOM,
+    Random,
 };
 pub use realpath::Realpath;
 pub use refusal::{

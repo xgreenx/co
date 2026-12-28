@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use co_callers::Switched;
 use co_core::{
     Clock as _,
     CommandRunner,
@@ -11,8 +12,8 @@ use co_core::{
     SystemClock,
 };
 use co_lints::{
+    Lint,
     Linted,
-    Switched,
 };
 use co_run::{
     End,
@@ -24,7 +25,10 @@ use co_run::{
     State,
     What,
 };
-use co_watch::lints::LintAsk;
+use co_watch::lints::{
+    ByIndex as _,
+    LintAsk,
+};
 use jiff::SignedDuration;
 
 use crate::{
@@ -74,20 +78,22 @@ impl Guards<'_, '_> {
     ) -> Result<Linted, Refusal> {
         let mut linted = Linted::default();
         if switched.is_empty() {
-            linted.read.extend(whole.then(Switched::lint));
+            if whole {
+                linted.by_index(&Lint::UNTESTED_GUARD, []);
+            }
             return Ok(linted);
         }
         let queue = Queue::of(self.company)?;
         let since = SystemClock.now() - BACK;
         let runs = queue.runs.added_since(since.into())?;
-        let mut ended = whole;
+        let (mut ended, mut finds) = (whole, Vec::new());
         for project in switched {
             match self.tried(&queue, &runs, change, project)? {
                 Tried::Heard(heard) => {
                     let of = |index: usize| heard.get(index).copied();
-                    linted
-                        .finds
-                        .extend(project.finds(|index| of(index) == Some(Heard::Missed)));
+                    finds.extend(project.finds(Lint::UNTESTED_GUARD.name, |index| {
+                        of(index) == Some(Heard::Missed)
+                    }));
                     let untried = project.words().len()
                         - heard.iter().filter(|one| **one != Heard::Unsure).count();
                     if untried > 0 {
@@ -105,7 +111,10 @@ impl Guards<'_, '_> {
                 }
             }
         }
-        linted.read.extend(ended.then(Switched::lint));
+        linted.by_index(&Lint::UNTESTED_GUARD, finds);
+        if !ended {
+            linted.read.remove(Lint::UNTESTED_GUARD.name);
+        }
         Ok(linted)
     }
 
@@ -183,6 +192,7 @@ impl Guards<'_, '_> {
             clone: self.clone.to_owned(),
             folder: project.folder.trim_end_matches('/').into(),
             commit: Some(change.head.clone()),
+            branch: None,
             tree: Some(head),
             command: TESTS.map(str::to_owned).into(),
             lane: Lane::Away,

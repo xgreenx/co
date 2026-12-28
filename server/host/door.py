@@ -76,7 +76,7 @@ def code(first: bytes, last: bytes) -> int:
     """From the answer's first and last bytes. A line `base …` may stand before the first."""
     if not first:
         return FULL
-    start = re.match(rb"(?:base (?:[0-9a-f]{40}|none)\n)?started \d+ ([0-9a-f]{32})\n", first)
+    start = re.match(rb"(?:base (?:[0-9a-f]{40}|none)(?: built (?:[0-9a-f]{40}|none))?\n)?started \d+ ([0-9a-f]{32})\n", first)
     end = start and re.search(rb"\nended " + start[1] + rb" (\d+) \d+\n\Z", last)
     return min(int(end[1]), 255) if end else BROKE
 

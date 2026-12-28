@@ -1270,6 +1270,26 @@ fn a_build_tells_which_submodule_it_lacked() -> Outcome {
     Ok(())
 }
 
+/// Breaks: hold the names of the submodules however long they are; or try such a commit again.
+#[test]
+fn a_build_of_submodules_with_too_many_names_is_not_tried_again() -> Outcome {
+    let (cups, program) = (Cups::new()?, with_cups()?);
+    program.write("src/lib.rs", FILLS)?;
+    let long = format!("{}{}", Cups::ADDRESS, "/".repeat(16 << 20));
+    let named = (
+        "lib/cups".to_owned(),
+        long.as_str(),
+        cups.commits[0].as_str(),
+    );
+    let commit = program.path().commit_with(&[named]);
+    let refused = program.build().run(&commit, &cups.served()).map(drop);
+    let refused = refused.expect_err("it reads no such list");
+    let why = "the names of its libraries take more than 16 MB";
+    assert_eq!(refused.sentence(), why);
+    assert!(refused.lies_in_commit());
+    Ok(())
+}
+
 /// Break: lay a submodule's files where a link of the commit leads: a disk that takes both for one name has the link in the
 /// folder's place.
 #[cfg(target_os = "macos")]

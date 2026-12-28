@@ -3,10 +3,13 @@
 
 mod calls;
 mod code;
+mod lints;
 mod project;
 mod solc;
 mod tree;
 
+pub(crate) use self::lints::Guard;
+pub use self::lints::Switched;
 use crate::{
     Files,
     Index,
@@ -21,6 +24,10 @@ use crate::{
         code::{
             Code,
             Deployed,
+        },
+        lints::{
+            Look,
+            Said,
         },
         project::Project,
         solc::{
@@ -80,6 +87,12 @@ pub(crate) fn is_test(file: &str) -> bool {
         && (file.ends_with(".t.sol")
             || file.ends_with(".s.sol")
             || file.split('/').any(beside))
+}
+
+/// Whether `file` holds contracts that are deployed and no library's, so that the lints ask about them.
+pub(crate) fn is_asked(file: &str) -> bool {
+    let is_library = |part: &str| matches!(part, "lib" | "node_modules");
+    is_contract(file) && !is_test(file) && !file.split('/').any(is_library)
 }
 
 /// Whether what the contracts are compiled with stands in `file`: the project's settings.
@@ -223,8 +236,9 @@ impl Reader for Contracts<'_> {
             source: Source::default(),
         };
         let mut refused = Vec::new();
+        let mut said = Said::default();
         for folder in Project::folders(&paths) {
-            match commit.add(folder, &mut index) {
+            match commit.add(folder, &mut index, &mut said) {
                 Ok(()) => {}
                 Err(NoContracts::Part(
                     why @ (NoPart::ForNow(_) | NoPart::NoNetwork(_)),
@@ -255,6 +269,7 @@ impl Reader for Contracts<'_> {
                 index.unread.insert(what, why);
             }
         }
+        index.lints = Some(said.into());
         Ok(index)
     }
 }
@@ -280,8 +295,13 @@ struct Commit<'c> {
 }
 
 impl Commit<'_> {
-    /// Adds the project in `folder` to `index`.
-    fn add(&mut self, folder: &str, index: &mut Index) -> Result<(), NoContracts> {
+    /// Adds the project in `folder` to `index`, and what the lints find in it to `said`.
+    fn add(
+        &mut self,
+        folder: &str,
+        index: &mut Index,
+        said: &mut Said,
+    ) -> Result<(), NoContracts> {
         let project = Project::read(folder, self.paths, &mut self.whole)?;
         let lacks = project.lacking.as_ref().map(|lacking| {
             let files = match lacking.files {
@@ -311,10 +331,11 @@ impl Commit<'_> {
                 solc.trees(&sources, self.empty, &fenced)?
             }
         };
-        let trees = trees.iter().map(|(path, tree)| (path.as_str(), tree));
-        let code = Code::of(trees, &project.own, self.fence)?;
+        let nodes = trees.nodes.iter().map(|(path, tree)| (path.as_str(), tree));
+        let code = Code::of(nodes, &project.own, self.fence)?;
+        let laid = Laid::of(&project, &code, &self.tests);
         let before = index.items.len();
-        if let Err(why) = Laid::of(&project, &code, &self.tests).add_to(index) {
+        if let Err(why) = laid.add_to(index) {
             // Without their callers they would look as if nobody named them.
             index.items.truncate(before);
             return Err(why.into());
@@ -322,6 +343,23 @@ impl Commit<'_> {
         let read = project.own.iter().map(|path| format!("{folder}{path}"));
         index.files.get_or_insert_default().extend(read);
         index.gaps.extend(lacks.map(|lacks| format!("{lacks}.")));
+        // Who calls whom is known without them.
+        let told = match trees.units {
+            Ok(units) => Look::at(&laid, &trees.nodes)
+                .tell(&units)
+                .map_err(|why| why.to_string()),
+            // What it says may hold the words of others.
+            Err(_) if self.fence.is_some() => {
+                Err("their trees have another form".to_owned())
+            }
+            Err(why) => Err(why.to_string()),
+        };
+        match told {
+            Ok(told) => said.join(told),
+            Err(why) => index.gaps.push(format!(
+                "The lints did not read the contracts in `./{folder}`: {why}."
+            )),
+        }
         Ok(())
     }
 }
@@ -337,6 +375,11 @@ impl<'t> Tests<'t> {
             words.filter(|word| !word.is_empty()).collect()
         };
         Tests(texts.values().map(words).collect())
+    }
+
+    /// Whether one of them names `word`.
+    fn know(&self, word: &str) -> bool {
+        self.0.iter().any(|words| words.contains(word))
     }
 
     /// Whether one of them names both.

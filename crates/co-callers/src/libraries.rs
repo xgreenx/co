@@ -11,6 +11,7 @@ use crate::{
     },
     submodules::Submodule,
     texts::{
+        MOST_PATHS,
         MOST_TEXT,
         Texts,
     },
@@ -63,6 +64,8 @@ const FOR_GOOD: [&str; 4] = [
 ];
 /// How git lists a submodule: by its commit.
 const LINK: &str = "160000 commit ";
+/// Git's own form, which has the commit of each.
+const LISTED: &str = "--full-tree";
 
 /// A public repository on GitHub, in each form that git takes. No other machine is asked: the address is written by whoever
 /// wrote the commit.
@@ -143,7 +146,8 @@ impl Module {
         let git = |words: &[&str]| {
             let command = Command::git(words, GIT)
                 .cwd(files.clone)
-                .env(Env::current().real().for_repo().own_git());
+                .env(Env::current().real().for_repo().own_git())
+                .at_most("the names of its libraries", MOST_PATHS);
             files.runner.run(&command)
         };
         let blob = format!("{commit}:{MODULES}");
@@ -176,7 +180,7 @@ impl Module {
             .into_values()
             .filter_map(|(path, url)| Some((path?, url?)))
             .collect();
-        let listed = git(&["ls-tree", "-r", "-z", &commit])?.checked()?.stdout;
+        let listed = files.listed(LISTED)?;
         let listed = String::from_utf8_lossy(&listed);
         let modules = listed.split('\0').filter_map(|line| {
             let (commit, path) = line.strip_prefix(LINK)?.split_once('\t')?;

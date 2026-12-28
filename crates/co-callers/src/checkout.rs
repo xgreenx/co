@@ -118,6 +118,7 @@ impl Files<'_> {
     /// Brings the checkout in `folder` to them by a git of `env`. A link of the commit is one on the disk too where it has
     /// `links`; else it is a file that holds where it leads.
     fn lay_by(&self, folder: &Path, env: &Env, links: bool) -> Result<(), CheckoutError> {
+        self.fit_the_disk()?;
         let failed = CheckoutError::at;
         fs::create_dir_all(folder).map_err(failed(folder))?;
         let links = format!("core.symlinks={links}");

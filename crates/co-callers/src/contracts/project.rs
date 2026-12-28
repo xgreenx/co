@@ -103,6 +103,8 @@ pub(crate) struct Lacking {
     /// The first import, as it is written, and the file that writes it.
     pub(crate) import: String,
     pub(crate) by: String,
+    /// The text of each of them.
+    pub(crate) texts: Vec<String>,
 }
 
 /// `path` without its `.`; none where it leads out of the folder that it is below.
@@ -348,8 +350,12 @@ impl Project {
             return Ok(());
         };
         let mut without: Vec<String> = absent.into_iter().map(|(_, by)| by).collect();
+        let mut texts = Vec::new();
         while let Some(path) = without.pop() {
-            if self.texts.remove(&path).is_some() {
+            if let Some(text) = self.texts.remove(&path) {
+                if self.own.contains(&path) {
+                    texts.push(text);
+                }
                 without.extend(importers.remove(&path).into_iter().flatten());
             }
         }
@@ -359,6 +365,7 @@ impl Project {
             files: all - self.own.len(),
             import,
             by: format!("{}{by}", self.folder),
+            texts,
         });
         Ok(())
     }

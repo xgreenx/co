@@ -167,6 +167,8 @@ impl CompileError {
     /// bound of the fence. Another try at the code of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
+            CompileError::Run(RunError::TooMuch { .. })
+            | CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
             CompileError::Run(refused) => refused.names_a_place(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),

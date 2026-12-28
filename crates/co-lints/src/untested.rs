@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use co_core::Made as _;
+
 use crate::{
     find::Find,
     tree::Tree,
@@ -83,7 +85,7 @@ impl Tree<'_> {
             let before = Tongue::Solidity.words(file.before.unwrap_or_default());
             stood.extend(Declared::among(&before).into_iter().map(|one| one.name));
             let after = file.after.unwrap_or_default();
-            if ours(file.path) && !Tongue::is_made(after) {
+            if ours(file.path) && !after.is_made() {
                 let after = Tongue::Solidity.words(after);
                 let declared = Declared::among(&after).into_iter();
                 added.extend(declared.map(|one| (file.path, one)));

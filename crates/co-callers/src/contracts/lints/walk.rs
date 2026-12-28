@@ -6,6 +6,11 @@ use std::collections::{
     HashMap,
 };
 
+use crate::{
+    NoPart,
+    contracts::code::Limits,
+};
+
 use super::{
     code::{
         Code,
@@ -23,12 +28,15 @@ use super::{
     },
 };
 
+/// How many functions deep a call is followed: far deeper than code that somebody wrote goes.
+const DEEPEST: usize = 100;
+
 /// A place in storage: a state variable, and the members of a struct on the way to it, up to the first key.
 #[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Field {
     pub(crate) path: Vec<Id>,
     /// Whether it lies below a key, so that its members are no fields of their own.
-    keyed: bool,
+    pub(crate) keyed: bool,
 }
 
 impl Field {
@@ -43,6 +51,8 @@ impl Field {
 pub(crate) enum Origin {
     /// Storage.
     Stored(Field),
+    /// How many items a list in storage has.
+    Length(Field),
     /// What the caller gives as this parameter.
     Given(Id),
     /// A choice between what the contract holds, by what the caller gives as this parameter.
@@ -120,6 +130,10 @@ pub(crate) struct Seen {
     pub(crate) checks: Vec<Check>,
     /// Holes, each with where it stands in the project, and what the caller picked in it.
     pub(crate) holes: BTreeSet<(Place, Hole, Vec<Origin>)>,
+    /// The loops that end where a list in storage does.
+    pub(crate) rounds: BTreeSet<(Place, Field)>,
+    /// The lists in storage that it makes longer, each with what decides where and that it does.
+    pub(crate) grows: Vec<Write>,
 }
 
 /// A call that ran: the function, its arguments, what it hung on and whether a loop made it.
@@ -146,6 +160,9 @@ pub(crate) struct Walk<'w, 't> {
     gives: Vec<Origins>,
     ran: HashMap<Ran, Origins>,
     seen: Seen,
+    limits: &'w Limits<'w>,
+    /// Why it goes no further.
+    stopped: Option<NoPart>,
 }
 
 impl<'w, 't> Walk<'w, 't> {
@@ -154,7 +171,8 @@ impl<'w, 't> Walk<'w, 't> {
         code: &'w Code<'t>,
         contract: &'w Deployed<'t>,
         entry: &'t Function,
-    ) -> Seen {
+        limits: &'w Limits<'w>,
+    ) -> Result<Seen, NoPart> {
         let mut walk = Walk {
             code,
             contract,
@@ -168,19 +186,45 @@ impl<'w, 't> Walk<'w, 't> {
             gives: Vec::new(),
             ran: HashMap::new(),
             seen: Seen::default(),
+            limits,
+            stopped: None,
         };
         let parameters = entry.parameters.parameters.iter();
         let given = parameters
             .map(|parameter| [Origin::Given(parameter.id)].into())
             .collect();
         walk.runs(entry, given, Vec::new());
-        walk.seen
+        match walk.stopped {
+            Some(why) => Err(why),
+            None => Ok(walk.seen),
+        }
+    }
+
+    /// Counts `values` that it notes, and says whether it goes on.
+    fn notes(&mut self, values: usize) -> bool {
+        if self.stopped.is_none() {
+            self.stopped = self.limits.note(values).err();
+        }
+        self.stopped.is_none()
     }
 
     /// Where `place` is in the project: itself, or for one in a library the last call on the way that is the project's.
     fn here(&self, place: Place) -> Option<Place> {
         let way = [&place].into_iter().chain(self.calls.iter().rev());
         way.copied().find(|place| self.code.file(*place).is_some())
+    }
+
+    /// Notes that the list `of` gets longer by what comes from `by`.
+    pub(crate) fn grows(&mut self, of: &'t Expression, by: &Origins) {
+        let mut by: Origins = by.union(&self.control).cloned().collect();
+        by.extend(self.value(of));
+        for field in self.points(of) {
+            if !self.notes(by.len()) {
+                return;
+            }
+            let by = by.clone();
+            self.seen.grows.push(Write { field, by });
+        }
     }
 
     pub(crate) fn hole(&mut self, hole: Hole, at: Place, by: &Origins) {
@@ -198,17 +242,26 @@ impl<'w, 't> Walk<'w, 't> {
         given: Vec<Origins>,
         points: Vec<Vec<Field>>,
     ) -> Origins {
-        let all = || given.iter().flatten().cloned().collect::<Origins>();
+        let all =
+            |given: &[Origins]| given.iter().flatten().cloned().collect::<Origins>();
         let Some(body) = function
             .body
             .as_ref()
             .filter(|_| !self.running.contains(&function.id))
         else {
-            return all();
+            return all(&given);
         };
         let ran = (function.id, given, self.control.clone(), self.loops > 0);
         if let Some(gave) = self.ran.get(&ran) {
             return gave.clone();
+        }
+        if self.running.len() > DEEPEST {
+            self.stopped.get_or_insert(NoPart::InCommit(format!(
+                "a call of the contracts goes more than {DEEPEST} functions deep"
+            )));
+        }
+        if !self.notes(ran.1.iter().map(Origins::len).sum::<usize>() + ran.2.len()) {
+            return all(&ran.1);
         }
         let parameters = &function.parameters.parameters;
         for (parameter, origins) in parameters.iter().zip(&ran.1) {
@@ -264,6 +317,9 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     fn statement(&mut self, statement: &'t Statement) {
+        if !self.notes(0) {
+            return;
+        }
         match statement {
             Statement::Block(block) | Statement::UncheckedBlock(block) => {
                 self.block(block);
@@ -286,6 +342,7 @@ impl<'w, 't> Walk<'w, 't> {
                 origins.extend(self.control.iter().cloned());
                 let points = self.pointed(value);
                 for local in declarations.iter().flatten() {
+                    self.notes(origins.len());
                     self.locals.insert(local.id, origins.clone());
                     self.pointers.insert(local.id, points.clone());
                 }
@@ -309,6 +366,7 @@ impl<'w, 't> Walk<'w, 't> {
                 });
             }
             Statement::For {
+                src,
                 initialization_expression,
                 condition,
                 loop_expression,
@@ -317,16 +375,24 @@ impl<'w, 't> Walk<'w, 't> {
                 if let Some(first) = initialization_expression {
                     self.statement(first);
                 }
-                self.repeated(condition.as_ref(), |walk| {
+                self.repeated(*src, condition.as_ref(), |walk| {
                     walk.statement(body);
                     if let Some(next) = loop_expression {
                         walk.statement(next);
                     }
                 });
             }
-            Statement::While { condition, body }
-            | Statement::DoWhile { condition, body } => {
-                self.repeated(Some(condition), |walk| walk.statement(body));
+            Statement::While {
+                src,
+                condition,
+                body,
+            }
+            | Statement::DoWhile {
+                src,
+                condition,
+                body,
+            } => {
+                self.repeated(*src, Some(condition), |walk| walk.statement(body));
             }
             Statement::Return { expression } => {
                 let mut gives = self.control.clone();
@@ -363,6 +429,7 @@ impl<'w, 't> Walk<'w, 't> {
                 let mut all: Origins = all.flatten().cloned().collect();
                 all.extend(self.control.iter().cloned());
                 for id in held {
+                    self.notes(all.len());
                     self.locals
                         .entry(id)
                         .or_default()
@@ -374,10 +441,23 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     /// Runs `body` as a loop does: twice, since what one round sets the next one reads.
-    fn repeated(&mut self, condition: Option<&'t Expression>, body: impl Fn(&mut Self)) {
+    fn repeated(
+        &mut self,
+        at: Place,
+        condition: Option<&'t Expression>,
+        body: impl Fn(&mut Self),
+    ) {
         self.loops += 1;
         for _ in 0..2 {
             let on = condition.map(|on| self.condition(on)).unwrap_or_default();
+            // Of one that ends earlier where the caller says so, the caller picks the length.
+            if let Some(at) = self.here(at).filter(|_| on.picked().next().is_none()) {
+                let lists = on.iter().filter_map(|on| match on {
+                    Origin::Length(list) => Some((at, list.clone())),
+                    _ => None,
+                });
+                self.seen.rounds.extend(lists);
+            }
             self.under(&on, &body);
         }
         self.loops -= 1;
@@ -395,7 +475,8 @@ impl<'w, 't> Walk<'w, 't> {
     }
 
     pub(crate) fn check(&mut self, on: &Origins, at: Place) {
-        let on = on.union(&self.control).cloned().collect();
+        let on: Origins = on.union(&self.control).cloned().collect();
+        self.notes(on.len());
         let at = self.here(at);
         self.seen.checks.push(Check { on, at });
     }
@@ -565,6 +646,9 @@ impl<'w, 't> Walk<'w, 't> {
                     _ => true,
                 });
                 origins.extend(whole.into_iter().map(Origin::Stored));
+                if name == "length" && kind.any_length() {
+                    origins.extend(of.into_iter().map(Origin::Length));
+                }
             }
             return origins;
         };
@@ -684,6 +768,7 @@ impl<'w, 't> Walk<'w, 't> {
             .filter(|origin| !matches!(origin, Origin::Stored(_)));
         let mut by: Origins = by.union(&self.control).cloned().collect();
         by.extend(keys);
+        self.notes(by.len() * fields.len());
         let writes = fields.into_iter().map(|field| Write {
             field,
             by: by.clone(),

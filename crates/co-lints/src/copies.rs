@@ -14,6 +14,7 @@ use std::{
     iter,
 };
 
+use co_core::Made as _;
 use cpd_core::{
     detect::{
         PathFilters,
@@ -50,7 +51,7 @@ impl Tongue {
     /// The words of `text` that a copy counts by: none of a generated file, and none of the lines that name what the
     /// file uses, which are alike wherever the same things are used.
     fn counted(self, text: &str) -> Vec<Word<'_>> {
-        if Tongue::is_made(text) {
+        if text.is_made() {
             return Vec::new();
         }
         let (mut counted, mut skips, mut last) = (Vec::new(), false, 0);

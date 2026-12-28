@@ -2,6 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use crate::{
+    NoPart,
+    contracts::code::Limits,
+};
+
 use super::{
     code::{
         Code,
@@ -11,7 +16,6 @@ use super::{
         Function,
         FunctionKind,
         Id,
-        Mutability,
         Place,
     },
     walk::{
@@ -51,11 +55,7 @@ impl Function {
             code.function(id)
                 .is_some_and(|modifier| ONCE.contains(&modifier.name.as_str()))
         });
-        let changes = !matches!(
-            self.state_mutability,
-            Some(Mutability::Pure | Mutability::View)
-        );
-        changes && !once && self.kind != Some(FunctionKind::Constructor)
+        self.changes() && !once && self.kind != Some(FunctionKind::Constructor)
     }
 }
 
@@ -97,43 +97,71 @@ impl<'t> Loosened<'t> {
         code: &Code<'t>,
         contract: &Deployed<'t>,
         calls: &[Seen],
-    ) -> BTreeSet<Loosened<'t>> {
+        limits: &Limits<'_>,
+    ) -> Result<BTreeSet<Loosened<'t>>, NoPart> {
         let entries = contract.entries.iter().copied().zip(calls);
-        let setters: Vec<(&Function, &Seen)> =
-            entries.filter(|(entry, _)| entry.sets(code)).collect();
+        let setters = Setters {
+            code,
+            limits,
+            all: entries.filter(|(entry, _)| entry.sets(code)).collect(),
+        };
         let mut loosened = BTreeSet::new();
-        for (checker, call) in &setters {
-            let checks = call.checks.iter();
+        for checker in &setters.all {
+            let checks = checker.1.checks.iter();
             for check in checks.filter(|check| !check.on.contains(&Origin::Caller)) {
-                let stores = call.under(check);
-                let Some(check_at) = check.at.filter(|_| !stores.is_empty()) else {
-                    continue;
-                };
-                for field in check.on.fields().filter(|field| !call.writes(field)) {
-                    let others = setters.iter().filter(|(setter, other)| {
-                        setter.id != checker.id
-                            && other.writes(field)
-                            && other.callers() == call.callers()
-                            && !other.looks_at(&stores)
-                    });
-                    loosened.extend(others.map(|(setter, _)| Loosened {
-                        setter_at: setter.src,
-                        check_at,
-                        setter: setter.called(),
-                        changes: code.named([field]),
-                        checker: checker.called(),
-                        stores: code.named(stores.iter().copied()),
-                    }));
-                }
+                loosened.extend(setters.loosen(*checker, check)?);
             }
         }
-        loosened
+        Ok(loosened)
+    }
+}
+
+/// The entries of a contract that set what it stores, each with what it does.
+struct Setters<'c, 't> {
+    code: &'c Code<'t>,
+    limits: &'c Limits<'c>,
+    all: Vec<(&'t Function, &'c Seen)>,
+}
+
+impl<'t> Setters<'_, 't> {
+    /// Those that change what `check` of `checker` looks at, and don't look at what it stores.
+    fn loosen(
+        &self,
+        (checker, call): (&'t Function, &Seen),
+        check: &Check,
+    ) -> Result<Vec<Loosened<'t>>, NoPart> {
+        let mut loosened = Vec::new();
+        let stores = call.under(check);
+        let Some(check_at) = check.at.filter(|_| !stores.is_empty()) else {
+            return Ok(loosened);
+        };
+        for field in check.on.fields().filter(|field| !call.writes(field)) {
+            self.limits.hold(0)?;
+            let others = self.all.iter().filter(|(setter, other)| {
+                setter.id != checker.id
+                    && other.writes(field)
+                    && other.callers() == call.callers()
+                    && !other.looks_at(&stores)
+            });
+            loosened.extend(others.map(|(setter, _)| Loosened {
+                setter_at: setter.src,
+                check_at,
+                setter: setter.called(),
+                changes: self.code.named([field]),
+                checker: checker.called(),
+                stores: self.code.named(stores.iter().copied()),
+            }));
+        }
+        Ok(loosened)
     }
 }
 
 impl Code<'_> {
     /// The names of `fields`, each once: "`fee` and `share.rate`".
-    fn named<'f>(&self, fields: impl IntoIterator<Item = &'f Field>) -> String {
+    pub(crate) fn named<'f>(
+        &self,
+        fields: impl IntoIterator<Item = &'f Field>,
+    ) -> String {
         let names: BTreeSet<String> = fields
             .into_iter()
             .map(|field| {

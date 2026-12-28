@@ -229,6 +229,26 @@ impl Case {
         )
     }
 
+    /// Keeps the index of `commit`, whose compiler read the contract `file` and found `places` in it.
+    fn keep_contract(&self, commit: &Sha, file: &str, places: &str) {
+        let contracts = format!(
+            r#""uncalled":[],"contracts":{{"read":["{file}"],"places":[{places}]}}"#
+        );
+        let index =
+            Case::written(commit, &[], "null").replace(r#""uncalled":[]"#, &contracts);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        let base = Some(&self.base).filter(|base| *base != commit);
+        self.shelf().keep(&index, base).expect("kept");
+    }
+
+    /// Commits `text` as the contract `file` on the base, both built and nothing found in them.
+    fn push_built(&self, file: &str, text: &str) -> Sha {
+        let head = self.push(file, text);
+        self.keep_contract(&self.base, file, "");
+        self.keep_contract(&head, file, "");
+        head
+    }
+
     /// Keeps what the build of `head` finds.
     fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
@@ -473,6 +493,32 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
     );
 }
 
+/// Breaks: ask for a member's clone where the index of the head holds what the lints find in its contracts; or tell a find
+/// of the base too.
+#[test]
+fn a_change_of_contracts_is_told_what_its_build_finds_without_a_clone() {
+    let case = Case::new();
+    let place = |line: usize, name: &str| {
+        format!(
+            r#"{{"file":"src/Gate.sol","line":{line},"lint":"unused-code","of":["{name}"],"says":"nobody uses `{name}`"}}"#
+        )
+    };
+    case.keep_contract(&case.base, "src/Gate.sol", &place(2, "Gate::Old"));
+    let text = "contract Gate {\n    error Old();\n    error Spare();\n}\n";
+    let head = case.push("src/Gate.sol", text);
+    assert!(case.said_by(&case.asks(), &head).waits);
+    let places = [place(2, "Gate::Old"), place(3, "Gate::Spare")].join(",");
+    case.keep_contract(&head, "src/Gate.sol", &places);
+    let linted = case.said_by(&case.asks(), &head);
+    assert!(!linted.waits, "{linted:?}");
+    let told = linted.to_string();
+    assert!(
+        told.contains("- src/Gate.sol:3: nobody uses `Gate::Spare`"),
+        "{told}"
+    );
+    assert!(!told.contains("Gate::Old"), "{told}");
+}
+
 /// Break: have a change of a text alone wait for a build.
 #[test]
 fn a_change_without_code_says_nothing() {
@@ -498,7 +544,7 @@ fn contract(name: &str) -> String {
 fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     let mut case = Case::new();
     case.base = case.push("onchain/there.sol", &contract("THERE"));
-    let head = case.push("onchain/here.sol", &contract("HERE"));
+    let head = case.push_built("onchain/here.sol", &contract("HERE"));
     assert_eq!(case.says(&head).finds, [], "nobody is asked");
 
     let asks = case.asks();
@@ -542,7 +588,7 @@ fn a_file_whose_path_is_not_ascii_is_compared_with_the_change() {
 fn a_comparison_past_its_time_is_said_and_holds_no_approve() {
     let mut case = Case::new();
     case.base = case.push("onchain/there.sol", "contract There {}\n");
-    let head = case.push("onchain/here.sol", "contract Here {}\n");
+    let head = case.push_built("onchain/here.sol", "contract Here {}\n");
     let slow = Linter {
         reader: Reader(Arc::new(SlowOverTree::default())),
         ..case.asks()
@@ -581,7 +627,10 @@ fn what_is_too_large_is_not_read_and_said() {
         case.write(&format!("onchain/large/{number}.sol"), &mebibyte);
     }
     case.base = case.push("onchain/large/last.sol", &mebibyte);
-    let linted = case.said_by(&asks, &case.push("onchain/Late.sol", "error Late();\n"));
+    let linted = case.said_by(
+        &asks,
+        &case.push_built("onchain/Late.sol", "error Late();\n"),
+    );
     assert_eq!(linted.finds, []);
     let [unread] = linted.unread.as_slice() else {
         panic!("one line: {linted:?}")

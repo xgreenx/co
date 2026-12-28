@@ -32,6 +32,7 @@ use std::{
     fs,
     io::ErrorKind,
     path::Path,
+    time::Duration,
 };
 use tempfile::TempDir;
 
@@ -109,6 +110,24 @@ impl Station {
 
     pub(crate) fn commit(&self) -> Outcome<Sha> {
         Ok(self.code.path().commit_all("a train").parse()?)
+    }
+
+    /// A commit that holds what is there now in each of `times` folders, which git keeps once.
+    fn repeated(&self, times: usize) -> Outcome<Sha> {
+        let code = self.code.path();
+        let git = |args: &[&str], input: String| -> Outcome<String> {
+            let command = Command::git(args, Duration::from_secs(60));
+            let done = System::default().run(&command.cwd(code).input(input))?;
+            Ok(String::from_utf8(done.checked()?.stdout)?.trim().to_owned())
+        };
+        let once = git(
+            &["rev-parse", &format!("{}^{{tree}}", self.commit()?)],
+            String::new(),
+        )?;
+        let folders = (0..times).map(|nth| format!("040000 tree {once}\t{nth}\n"));
+        let tree = git(&["mktree"], folders.collect())?;
+        let commit = git(&["commit-tree", "-m", "many trains", &tree], String::new())?;
+        Ok(commit.parse()?)
     }
 
     /// What all readers find in `commit`, with the programs in `typescript`.
@@ -317,5 +336,58 @@ fn a_checkout_that_was_cut_off_goes_on() -> Outcome {
         .put("src/main.rs", &RUST.replace("drop(1)", "drop(2)"))?;
     station.written(place.path())?;
     assert!(code.join("kept").exists());
+    Ok(())
+}
+
+/// Breaks: hold the paths of a commit however many they are; write its files to the disk however much they take; or take such
+/// a commit for one that another try may read.
+#[test]
+fn a_commit_that_takes_too_much_is_not_read() -> Outcome {
+    let large = "/".repeat(1 << 20);
+    let long = format!("{}.js", "a".repeat(200));
+    let script = ("package.json", "{}");
+    let rust = (
+        "Cargo.toml",
+        "[package]\nname = \"station\"\nversion = \"0.1.0\"\n",
+    );
+    let paths = "the paths of the commit take more than 16 MB";
+    let files = "the files of the commit take more than 2048 MB";
+    let place = Place::that_writes(TOLD)?;
+    for (first, second, times, why) in [
+        (script, (long.as_str(), PAGE), 80_000, paths),
+        (script, ("a.js", large.as_str()), 2_048, files),
+        // A small file takes a block of the disk.
+        (script, ("a.js", PAGE), 270_000, files),
+        (rust, ("src/main.rs", large.as_str()), 2_048, files),
+    ] {
+        let station = Station::of(&[first, second])?;
+        let refused = station.scripts_at(&station.repeated(times)?, place.path());
+        assert!(
+            matches!(&refused, Err(NoPart::InCommit(said)) if said == why),
+            "{why}: {refused:?}"
+        );
+        assert!(!station.kept.path().join("code").exists(), "{why}");
+    }
+    Ok(())
+}
+
+/// Break: hold all lines of a change however much they are.
+#[test]
+fn a_change_of_too_many_lines_is_not_followed() -> Outcome {
+    let station = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
+    let base = station.commit()?;
+    let index = station.scripts_at(&base, Place::that_writes(TOLD)?.path())?;
+    station.code().put("page/large.txt", &"/".repeat(1 << 20))?;
+    let asked = Asked {
+        clone: station.code(),
+        base,
+        head: station.repeated(64)?,
+    };
+    let refused = index.reaches(&asked, None, &System::default());
+    let why = "the lines that the change touches take more than 64 MB";
+    assert_eq!(
+        refused.err().map(|refused| refused.to_string()).as_deref(),
+        Some(why)
+    );
     Ok(())
 }

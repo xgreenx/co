@@ -1,0 +1,10 @@
+[Unit]
+Description=Takes what jobs ask of the build folders of their branches
+
+[Socket]
+ListenStream=/run/build-folders.sock
+SocketGroup=folder-asks
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target
