@@ -506,6 +506,8 @@ impl<'c> Change<'c> {
                     ),
                 );
             }
+            // No code calls a test: one that is not compiled where the index is made runs itself alone.
+            _ if part.was_test && part.now != Now::There => {}
             // Such as code for another system: a machine that compiles it may run it in any test.
             _ if !part.was.is_empty() => {
                 self.whole(

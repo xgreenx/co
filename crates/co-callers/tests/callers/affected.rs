@@ -857,7 +857,7 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
 }
 
 /// Breaks: take code that the compiler left out where the index was made for code that no test runs; or leave a test that it
-/// left out from those of its package, and say so neither there nor elsewhere.
+/// left out from those of its package, and say so neither there nor elsewhere; or pick others for a change of that test.
 #[test]
 fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let elsewhere = "#[cfg(target_os = \"none\")]\npub fn elsewhere() -> u8 {\n    1\n}\n\n\
@@ -886,11 +886,11 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     let other = base.affected(&Change(KIT_LIB, "drop(7)", "drop(27)"))?;
     let place = (KIT_LIB.to_owned(), "it_runs_elsewhere".to_owned());
     assert_eq!((other.all, other.left_out), (22, vec![place]));
-    let itself = base.affected(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
-    assert!(
-        matches!(&itself.picked, Picked::Some { tests, .. } if tests.iter().any(named)),
-        "{itself:?}"
-    );
+    let itself = base.picked(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
+    assert_eq!(itself, ["it_runs_elsewhere"]);
+    let gone = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
+    let none = base.picked(&Change(KIT_LIB, gone, ""))?;
+    assert!(none.is_empty(), "{none:?}");
     Ok(())
 }
 
