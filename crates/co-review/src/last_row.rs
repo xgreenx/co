@@ -490,7 +490,8 @@ impl<'r> Board<'r> {
     /// What the logs of its tasks hold, each line with its task.
     pub(crate) fn events(&self) -> impl Iterator<Item = (&str, &Event)> {
         let tasks = self.tasks.iter().map(|open| &open.task);
-        tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
+        tasks
+            .flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), &**event)))
     }
 
     /// Whether `member` has the last look at a row, of whatever task, a closed one too, that neither the owner's hold nor a

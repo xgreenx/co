@@ -102,9 +102,9 @@ use crate::github::{
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
-/// How many bytes of patches those hold at most where nobody says otherwise ([`Copies::holding`]): past it the ones asked
-/// for longest ago go.
-pub const KEPT_PATCHES: usize = 32 << 20;
+/// How many bytes of patches those hold at most: past it the ones asked for longest ago go, and are read from the copy's
+/// folder when asked for again.
+pub const KEPT_PATCHES: usize = 16 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
 /// carries, or None. It holds for good, and stays in this process: the merge gate reads it. What it rests on comes from
