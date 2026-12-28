@@ -31,6 +31,7 @@ use co_fixtures::tasks::{
 };
 use co_review::{
     answers::StillAsks,
+    at_rest::Moves,
     before_code::RowPoints,
     pr_row::RowOfPr,
     wanted::Wanted,
@@ -113,7 +114,7 @@ impl Case {
     fn offered(&self) -> Outcome<Vec<String>> {
         let co = self.desk.co("dev-a");
         let roster = self.desk.store().roster()?;
-        let free = co.free_rows(co.standing(&roster)?)?.0;
+        let free = co.free_rows(co.standing(&roster)?, &Moves::default())?.0;
         Ok(free.iter().map(|free| free.row.id().to_owned()).collect())
     }
 
@@ -134,6 +135,7 @@ impl Case {
                 .iter()
                 .map(|point| point.parse())
                 .collect::<Result<_, _>>()?,
+            moves: Moves::default(),
         };
         let took = self.desk.co(who).take(self.desk.id(), wanted);
         Ok(took.err().map(|why| why.to_string()).unwrap_or_default())
@@ -868,6 +870,7 @@ fn a_silent_row_joins_no_take_that_asks_about_points() -> Outcome {
                 true => vec!["P-0001.1=as asked".parse()?, "P-0002.1=as asked".parse()?],
                 false => Vec::new(),
             },
+            moves: Moves::default(),
         };
         let took = case.desk.co("dev-a").take(case.desk.id(), wanted);
         assert_eq!(took.map(|took| took.row.id().to_owned())?, "Oven");

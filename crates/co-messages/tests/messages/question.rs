@@ -3,6 +3,7 @@
 //! answer, and a question that ended or went on takes no second word.
 
 use std::{
+    collections::BTreeSet,
     fs,
     slice,
     sync::Arc,
@@ -299,6 +300,20 @@ fn a_question_that_links_one_request_waits_for_words_and_no_verdict() {
     );
 }
 
+/// Break: tell the ask that carries a question as one that names no row: the question names its own.
+#[test]
+fn the_ask_that_carries_a_question_is_none_that_its_asker_waits_for_beside_it() {
+    let kitchen = Kitchen::new();
+    kitchen
+        .ask(DEVELOPER, &kitchen.question())
+        .expect("a question");
+    let waits = kitchen
+        .desk
+        .room
+        .read(|mailroom| mailroom.awaits(DEVELOPER));
+    assert_eq!(waits, BTreeSet::new());
+}
+
 /// Break: wake the asker alone; ride the answer to who needs it; leave the ask in the lead's queue.
 #[test]
 fn an_answer_wakes_its_asker_and_who_needs_it_and_reaches_the_rest_as_a_line() {
@@ -496,6 +511,7 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             notice: false,
             ask: false,
             files: Vec::new(),
+            about: None,
         };
         let resolving = Resolving {
             sending: sending(),

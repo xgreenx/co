@@ -2049,7 +2049,7 @@ fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
 /// Breaks: say nothing of a kept folder that is gone where somebody looks at the disk or checks the settings; name the
 /// first one alone; name one that is there; or call it a fault of the checkout, which another machine reads too.
 #[test]
-fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
+fn a_kept_folder_that_is_gone_is_named() -> Outcome {
     let home = tempfile::tempdir()?;
     fs::create_dir_all(home.path().join("work/ada"))?;
     let installed = Installed::with(&settings("office"))?;
@@ -2070,10 +2070,9 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         assert!(!said.is_empty(), "{args:?}: {errors}");
         Ok(said)
     };
-    let gone =
-        "nothing goes while the settings keep what is not there: work/bob, work/eve\n";
+    let gone = "the settings keep what is not there, which holds nothing back: work/bob, work/eve\n";
     for (args, before) in [
-        (&["disk"][..], "A run would stop: "),
+        (&["disk"][..], "build/disk.toml: "),
         (
             &["settings", "check", "."][..],
             "Nothing wrong: build/disk.toml: ",
@@ -2082,7 +2081,7 @@ fn a_kept_folder_that_is_gone_is_named_before_a_run_stops_at_it() -> Outcome {
         let lost = said("\"work/bob\", \"work/ada\", \"work/eve\"", args)?;
         assert!(lost.contains(&format!("{before}{gone}")), "{lost}");
         let held = said("\"work/ada\"", args)?;
-        assert!(!held.contains("nothing goes"), "{held}");
+        assert!(!held.contains("the settings keep"), "{held}");
     }
     Ok(())
 }

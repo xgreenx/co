@@ -121,6 +121,19 @@ pub enum GitShimError {
     /// One of git's own options, or its program, is no text.
     #[error("`{0}` is no UTF-8 text, so git cannot be asked what this call would do")]
     NoText(String),
+    /// What it would push is no commit.
+    #[error("git finds no commit by the name {0}, so nothing was sent")]
+    NoCommit(String),
+    /// The remote did not tell what a ref holds that a forced push replaces.
+    #[error("{remote} did not say what {name} holds, so nothing was sent: {said}")]
+    NoAnswer {
+        /// The remote.
+        remote: String,
+        /// The ref there.
+        name: String,
+        /// What git said.
+        said: String,
+    },
     /// git did not start in place of this process.
     #[error("git: {0}")]
     Start(#[from] io::Error),
@@ -291,13 +304,27 @@ impl GitShim<'_> {
     }
 
     /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
-    fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
+    pub(crate) fn ask(
+        &self,
+        call: &GitCall,
+        question: &[&str],
+    ) -> Result<Done, GitShimError> {
         Ok(System::default().run(&self.question(call, question)?)?)
     }
 
     /// `question` to git, with the options of `call`, on the settings that `call` runs with.
     pub fn question(
         &self,
+        call: &GitCall,
+        question: &[&str],
+    ) -> Result<Command<'static>, GitShimError> {
+        self.within(TIMEOUT, call, question)
+    }
+
+    /// The same, answered within `time`.
+    pub(crate) fn within(
+        &self,
+        time: Duration,
         call: &GitCall,
         question: &[&str],
     ) -> Result<Command<'static>, GitShimError> {
@@ -313,6 +340,6 @@ impl GitShim<'_> {
         words.extend(question.iter().map(|word| (*word).to_owned()));
         let mut env = self.env();
         env.0.remove(OsStr::new(CONFIG_FILE));
-        Ok(Command::new(words, TIMEOUT).env(env))
+        Ok(Command::new(words, time).env(env))
     }
 }

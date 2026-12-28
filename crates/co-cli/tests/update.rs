@@ -827,6 +827,7 @@ impl Checkout {
         env.insert("HOME".into(), home.into());
         self.toolchains = Some(OwnToolchains {
             folder: toolchains,
+            compiler: Compiler::SERVES,
             archives: &[],
         });
         marks
@@ -4440,9 +4441,11 @@ impl Drafted for Offer<'_> {
         }
         let change = Change {
             own: None,
+            branch: Some(self.branch),
             files: &[],
             text: &self.text(),
         };
+        assert!(change.brings_version(), "{}: nothing joins it", self.branch);
         match change.alone() {
             true => Ok((self.branch.to_owned(), self.body.to_owned())),
             false => Err(Refusal::new(
@@ -4764,6 +4767,8 @@ struct Versions {
 struct ByMachine {
     /// Whether each passed its checks, the oldest commit first.
     passed: Vec<bool>,
+    /// The places of those whose checks go on.
+    checking: Vec<usize>,
     /// Whether main moves on to the branch `later` while a build waits for its turn.
     lands: bool,
     /// Why the next builds give no program, the last one first.
@@ -5269,21 +5274,26 @@ impl ByMachine {
     /// Has `github` tell of it, whose main holds the commits `merged`, the newest first.
     fn at(&self, merged: &str, github: &mut FakeGitHub) {
         let commits: Vec<_> = merged.lines().rev().skip(1).collect();
-        let runs = commits
-            .iter()
-            .zip(&self.passed)
-            .filter(|(_, passed)| **passed)
-            .map(|(rev, _)| WorkflowRun {
-                id: 7,
-                workflow: "ci.yml".to_owned(),
-                head: sha(rev),
-                head_repo: PROGRAM_REPOSITORY.to_owned(),
-                url: String::new(),
-                started: Timestamp::UNIX_EPOCH.into(),
-                changed: Timestamp::UNIX_EPOCH.into(),
-                conclusion: Some(Conclusion::Success),
-                attempt: 1,
-            });
+        let runs =
+            commits
+                .iter()
+                .zip(&self.passed)
+                .enumerate()
+                .map(|(place, (rev, passed))| WorkflowRun {
+                    id: 7,
+                    workflow: "ci.yml".to_owned(),
+                    head: sha(rev),
+                    head_repo: PROGRAM_REPOSITORY.to_owned(),
+                    url: String::new(),
+                    started: Timestamp::UNIX_EPOCH.into(),
+                    changed: Timestamp::UNIX_EPOCH.into(),
+                    conclusion: match passed {
+                        true => Some(Conclusion::Success),
+                        false if self.checking.contains(&place) => None,
+                        false => Some(Conclusion::Cancelled),
+                    },
+                    attempt: 1,
+                });
         let repo: &str = &PROGRAM_REPOSITORY;
         let asked = [repo, "ci.yml", "push", "main"].map(str::to_owned);
         let known = github.workflow_runs.get_mut().expect("its runs");
@@ -5417,6 +5427,43 @@ fn a_build_that_waits_gives_its_turn_to_the_newest_commit_that_passed() {
     }
 }
 
+/// Two commits land one after the other, and the checks of the older one end first. Breaks: build the older one then; wait
+/// for checks that did not pass; wait too for a commit that lands later; or go by what an
+/// earlier build waited for.
+#[test]
+fn a_build_waits_for_the_checks_of_the_newer_commits_that_are_there() {
+    let mut versions = Versions::without_releases([true, false, false]);
+    versions.here.checking = vec![2];
+    // What a build of an earlier version waited for.
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("a folder");
+    let earlier = "a".repeat(40);
+    let reached = format!("{{\"named\":\"{earlier}\",\"tip\":\"{earlier}\"}}");
+    fs::write(folder.join("build-reached"), reached).expect("a file");
+    assert_eq!(versions.once(), End::Newest);
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(program.join("co"), "five").expect("a file");
+    program.commit_all("five");
+    versions.here.passed = vec![true, false, false, false];
+    versions.here.checking = vec![3];
+    versions.once();
+    versions.puts_off("the disk is full");
+    assert_eq!(
+        versions.here.taken(),
+        [versions.commits[1].clone()],
+        "the newer one did not pass, and the third came later"
+    );
+    versions.once();
+    assert!(!versions.built() && versions.here.taken().is_empty());
+
+    versions.here.passed = vec![true, false, true, false];
+    versions.here.checking.clear();
+    versions.end();
+    assert_eq!(versions.here.taken(), [versions.commits[2].clone()]);
+}
+
 /// Breaks: test a commit that did not pass its checks; the one of a call that waited, once main moved on; the same one
 /// again; or one of a member's choice; or leave the files of the build.
 #[test]
@@ -5506,8 +5553,8 @@ fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
 }
 
-/// Breaks: leave a version for a bound that its build passed on a busy machine, or for tools that the machine lacks; or build
-/// again at each call what does not compile.
+/// Breaks: leave a version for a build that took too long on a busy machine, or for tools that the machine lacks; or build
+/// again at each call what does not compile or takes more than it may.
 #[test]
 fn only_a_fault_of_the_code_leaves_a_version() {
     let failed = |code| RunError::Failed {
@@ -5518,6 +5565,10 @@ fn only_a_fault_of_the_code_leaves_a_version() {
     let faulty = |error: MakeError| matches!(Unbuilt::from(error), Unbuilt::Faulty(_));
     assert!(faulty(MakeError::Run(failed(Some(101)))));
     assert!(!faulty(MakeError::Run(failed(None))));
+    let past = || RunError::PastBound("it took more memory".to_owned());
+    assert!(faulty(MakeError::Run(past())));
+    assert!(faulty(MakeError::Unfetched(past())));
+    assert!(!faulty(MakeError::Unfetched(failed(Some(101)))));
     let lacks = FencedError::Run(failed(Some(69)));
     assert!(!faulty(MakeError::Fenced(lacks)));
 }
@@ -5578,6 +5629,35 @@ fn builds_put_off_in_a_row_stop_the_way_until_one_gives_a_program() {
     versions.puts_off("no network");
     assert_eq!(stop(versions.once()), told);
 
+    assert!(versions.built(), "a program");
+    assert!(matches!(versions.once(), End::Opened(_)));
+}
+
+/// Breaks: tell of a compiler that this program lacks in the log alone; say that builds go on; count one with a full disk.
+#[test]
+fn a_version_whose_compiler_this_program_lacks_is_told_once_until_a_build_begins() {
+    let versions = Versions::without_releases([true; 3]);
+    let lacks = |named: &str| {
+        let named = named.to_owned();
+        let why = Unbuilt::Elsewhere(MakeError::OtherCompiler { named });
+        versions.here.fails.lock().whole().push(why);
+        assert!(!versions.built());
+    };
+
+    assert_eq!(versions.once(), End::Newest);
+    lacks("2.0.0");
+    assert_eq!(versions.once(), End::Newest);
+    lacks("2.0.0");
+    let told = versions.once();
+    assert!(
+        matches!(&told, End::Stopped(why) if why.contains("built by Rust 2.0.0") && !why.contains("goes on")),
+        "{told:?}"
+    );
+    lacks("2.0.0");
+    assert_eq!(versions.once(), told);
+
+    versions.puts_off("the disk is full");
+    assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "a program");
     assert!(matches!(versions.once(), End::Opened(_)));
 }

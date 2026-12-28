@@ -32,8 +32,11 @@ impl OwnRuns {
         }
     }
 
-    /// The tasks for which a run of `member` waits or goes on; none among them for a run that names no task.
-    pub fn queued(&self, member: &Member) -> Result<BTreeSet<Option<TaskId>>, Refusal> {
+    /// What the runs of `member` that wait or go on are for, as [`Runs::queued`] tells it.
+    pub fn queued(
+        &self,
+        member: &Member,
+    ) -> Result<BTreeSet<(TaskId, Option<String>)>, Refusal> {
         Runs::home(&self.home)
             .and_then(|runs| runs.queued(&member.name, &mut self.over.lock().whole()))
             .map_err(|error| Refusal::new(format!("the runs do not read: {error}")))

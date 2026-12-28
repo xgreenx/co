@@ -26,7 +26,6 @@ use co_core::{
     Refusal,
     SeenOnce,
     Stored,
-    TEAM_LEAD,
     TaskId,
     WATCHER,
 };
@@ -70,6 +69,14 @@ use crate::{
     },
 };
 
+mod parts;
+use parts::Parts;
+pub use parts::{
+    Saw,
+    SeenPart,
+    SeenPartError,
+};
+
 /// The longest that a look waits before somebody looks whether it waits still.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
 
@@ -80,6 +87,17 @@ pub struct EndWord {
     pub member: String,
     /// The words.
     pub text: String,
+}
+
+/// What a look goes on for.
+#[derive(Clone, Debug)]
+pub struct Rest<'r> {
+    /// What it waits for.
+    pub on: &'r str,
+    /// When that can be seen.
+    pub seen: SeenOnce,
+    /// What other parts of the row showed already.
+    pub shown: &'r [SeenPart],
 }
 
 /// What a look came to.
@@ -188,6 +206,9 @@ impl fmt::Display for OpenLooks {
             }
             if let Some(on) = &one.look.waits {
                 write!(f, "; it waits for: {on}")?;
+            }
+            if !one.look.seen.is_empty() {
+                write!(f, "; {} of its parts were seen", one.look.seen.len())?;
             }
             if let Some(day) = one.from {
                 write!(f, "; not before {day}")?;
@@ -484,15 +505,58 @@ impl Company<'_> {
         })
     }
 
+    /// Opens the look at the done row that `named` gives once more, about its merged requests, whatever the last one there
+    /// came to. Refused for an open row, whose last merge opens its look, for one that was given up, and for one without a
+    /// merged request.
+    pub fn look_again(
+        &mut self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<(Task, Row), CompanyError> {
+        let words: Vec<&str> = named.split_whitespace().collect();
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
+            let refused =
+                |why: &str| Refusal::new(format!("row {} of {task_id} {why}", row.id()));
+            if row.dropped() {
+                return Err(refused("was given up, so nobody looks at it.").into());
+            }
+            if !row.ended() {
+                return Err(refused("is open: its last merge opens its look.").into());
+            }
+            if task.open_look(row.id()).is_some() {
+                return Err(refused("has an open look already.").into());
+            }
+            let opened = task
+                .opens_again(row.id(), task.merged_for(row.id()))
+                .ok_or_else(|| refused("has no merged request to look at."))?;
+            let task = self.append(write, task_id.as_str(), opened.into(), None)?;
+            Ok((task, row))
+        })
+    }
+
+    /// The parts of `row` that a look at it still has to see, each with its number, a line each; nothing of a row of one.
+    pub fn parts_to_see(task: &Task, row: &Row) -> Result<String, Refusal> {
+        let look = task.open_look(row.id());
+        let parts = look
+            .map(|look| Parts::of(task, row, look, &[]))
+            .transpose()?;
+        Ok(parts.map_or(String::new(), |parts| parts.to_string()))
+    }
+
     /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:
-    /// the watcher gives it to a member at rest then. Refused for a moment that passed, or later than [`LONGEST`] from now.
+    /// the watcher gives it to a member at rest then. What was `shown` already stays seen, and the look goes on about the
+    /// other parts alone. Refused for a moment that passed, or later than [`LONGEST`] from now, and where nothing is left
+    /// to see.
     pub fn look_waits(
         &mut self,
         task_id: &TaskId,
         named: &str,
-        on: &str,
-        seen: SeenOnce,
+        rest: Rest<'_>,
     ) -> Result<(Task, Row), CompanyError> {
+        let Rest { on, seen, shown } = rest;
         let on = Company::worded(on, "say what the look waits for.")?;
         self.clean(on)?;
         match &seen {
@@ -519,10 +583,22 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &*self.staff()?, &row, look)?;
+            let parts = Parts::of(&task, &row, look, shown)?;
+            if !shown.is_empty() && parts.unseen().next().is_none() {
+                return Err(Refusal::new(format!(
+                    "each part of row {} of {task_id} was seen: `co look works` ends the look.",
+                    row.id()
+                ))
+                .into());
+            }
+            for part in &parts.told {
+                self.clean(&part.saw)?;
+            }
             let waits = LookWaits {
                 row: row.id().to_owned(),
                 on: on.to_owned(),
                 seen: Some(seen.clone()),
+                shown: parts.told,
             };
             let task = self.append(write, task_id.as_str(), waits.into(), None)?;
             Ok((task, row))
@@ -623,13 +699,14 @@ impl Company<'_> {
 
     /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over
     /// once none of its requests is open, and one that does not is free for its role again, with the finding for whoever
-    /// takes it.
+    /// takes it. The end names each part of a row that works of which nothing was said.
     pub fn settle_look(
         &mut self,
         task_id: &TaskId,
         named: &str,
-        found: Found,
+        saw: impl Into<Saw>,
     ) -> Result<Settled, CompanyError> {
+        let Saw { found, parts: told } = saw.into();
         let (Found::Works(text) | Found::Fails(text)) = &found;
         let said = Company::worded(text, "say what the look showed.")?.to_owned();
         self.clean(&said)?;
@@ -640,6 +717,16 @@ impl Company<'_> {
             let staff = self.staff()?;
             let (row, look) = self.looked(write, task_id, &task, named)?;
             self.may_say(&task, &staff, &row, look)?;
+            let (shown, unsaid) = match (&found, &told) {
+                (Found::Works(_), Some(told)) => {
+                    let parts = Parts::of(&task, &row, look, told)?;
+                    for part in &parts.told {
+                        self.clean(&part.saw)?;
+                    }
+                    parts.ends(&said)
+                }
+                _ => (look.seen.clone(), Vec::new()),
+            };
             // One may have merged since the look opened. While another is open, the row is not among the merged ones.
             let results: Vec<String> = match task.merged_rows(None).get(row.id()) {
                 Some(merged) => merged.iter().map(|(pr, _)| pr.to_string()).collect(),
@@ -648,6 +735,8 @@ impl Company<'_> {
             let ended = LookEnded {
                 row: row.id().to_owned(),
                 found: found.clone(),
+                shown,
+                unsaid,
             };
             if !found.fails() {
                 let requests = Requests {
@@ -679,19 +768,25 @@ impl Company<'_> {
                 let closed = self.end_row(write, task_id, end)?;
                 return Ok(Settled::Closed(Box::new(closed)));
             }
-            let builder = task.take_of(&row).map(|take| take.name.clone());
-            let Some(builder) = builder else {
-                return Err(Refusal::new(format!(
-                    "nobody took row {} of {task_id}, so a {TEAM_LEAD} opens it again.",
-                    row.id()
-                ))
-                .into());
-            };
             let done = row.ended().then(|| row.clone());
             if done.is_some() && !task.open() {
                 self.append(write, task_id.as_str(), ended.into(), None)?;
                 return Ok(Settled::Broken { row: Box::new(row) });
             }
+            let builder = task.take_of(&row).map(|take| take.name.clone());
+            let Some(builder) = builder else {
+                // Nobody has it to let go of: it stands open for whom its owner cell names.
+                if done.is_some() {
+                    self.write_state(write, task_id, &row, "open")?;
+                }
+                let task = self.append(write, task_id.as_str(), ended.into(), None)?;
+                let row =
+                    Company::one_row(task_id, &*write.plan(&task.id)?, &[row.id()])?;
+                return Ok(Settled::Freed {
+                    task: Box::new(task),
+                    row: Box::new(row),
+                });
+            };
             // One that is meant for that member alone stays so; any other is offered to its role.
             let alone = match OwnerCell::try_from(row.owner.as_str()) {
                 Ok(OwnerCell::Took { was, .. }) => {

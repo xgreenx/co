@@ -46,8 +46,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 10,
-                why: "ten duties ask for the time of each task's log once each",
+                each: 1,
+                why: "the duties share one look at the time of each task's log",
             },
         ],
         again: &[],
@@ -64,6 +64,19 @@ const LINES: &[Line] = &[
             each: 0,
             why: "the task's log and the record of the answers",
         }],
+    },
+    Line {
+        of: "app-approvals",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "who opened each request, all in one call",
+            },
+        ],
+        again: &[],
     },
     Line {
         of: "lead-last",
@@ -107,6 +120,11 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "left-rows",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "look-tells",
         first: &[LOG, STAMP],
         again: &[],
     },

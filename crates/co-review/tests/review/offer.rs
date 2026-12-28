@@ -34,6 +34,7 @@ use co_github::{
     Settlement,
     Title,
 };
+use co_lints::Gap;
 use co_messages::{
     button::Buttons,
     messages::record::{
@@ -46,9 +47,12 @@ use co_messages::{
         Whose,
     },
 };
-use co_review::merge::{
-    Files,
-    HeadFiles,
+use co_review::{
+    merge::{
+        Files,
+        HeadFiles,
+    },
+    tested::Tested,
 };
 use co_store::roster::Change;
 
@@ -321,6 +325,62 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
     Ok(())
 }
 
+/// Breaks, each in turn: tell of the company's merge as if its lints had looked; pass over a joint one; take one that lacks a
+/// review, a check or the owner's go for one that its lints alone keep; or keep it back for a check that no rule requires.
+#[test]
+fn a_merge_that_the_lints_alone_keep_is_told_whoever_merges_it() -> Outcome {
+    let company = Desk::open()?.approved(URL)?;
+    let owner = Desk::asking()?;
+    let unread = || Some(Gap::NotYet("its build waits".to_owned()));
+    let joint = MergeLine {
+        joint: true,
+        ..line()?
+    };
+    let github = titled(github())?;
+    // The check `tests`, which is required, passed or not; another one still runs.
+    let runs = |passed: bool| -> Outcome<FakeGitHub> {
+        let mut github = titled(with(|ci, _, _| ci.state = Some(RollupState::Pending))?)?;
+        let ci = github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        ci.running.push("Index".to_owned());
+        match passed {
+            true => ci.passed = ci.required.clone(),
+            false => {
+                ci.passed.clear();
+                ci.running.push("tests".to_owned());
+            }
+        }
+        Ok(github)
+    };
+    let approval = titled(with(|_, merge, _| {
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?)?;
+    for desk in [&company, &owner] {
+        desk.lints.0.replace(unread());
+        for line in [&line()?, &joint] {
+            assert_eq!(desk.whose(&github, line)?, Whose::Unread);
+        }
+        assert_eq!(desk.whose(&approval, &line()?)?, Whose::Unread);
+        assert_eq!(desk.whose(&runs(true)?, &line()?)?, Whose::Unread);
+        assert_eq!(desk.whose(&runs(false)?, &line()?)?, Whose::NotYet);
+        let unknown = titled(with(|_, merge, _| merge.status = MergeStatus::Unknown)?)?;
+        assert_eq!(desk.whose(&unknown, &line()?)?, Whose::Untold);
+    }
+    let unreviewed = Desk::open()?;
+    unreviewed.lints.0.replace(unread());
+    assert_eq!(unreviewed.whose(&github, &line()?)?, Whose::NotYet);
+
+    company
+        .lints
+        .0
+        .replace(Some(Gap::Author("it does not compile".to_owned())));
+    assert_eq!(company.whose(&github, &line()?)?, Whose::Company);
+    company.lints.0.replace(None);
+    assert_eq!(company.whose(&github, &line()?)?, Whose::Company);
+    assert_eq!(company.whose(&github, &joint)?, Whose::NotYet);
+    Ok(())
+}
+
 /// Breaks: leave the order of the line out, and the owner merges a request before the one it needs; or take a closed one
 /// for merged.
 #[test]
@@ -387,6 +447,10 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         .ok_or("PR 9's checks")?
         .required
         .clear();
+    let owed = Tested::Owed("no run ended on its files.".to_owned());
+    let passed = desk.tests.0.replace(owed);
+    assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
+    desk.tests.0.replace(passed);
     let offer = desk.offer(&github)?;
     assert!(
         offer.details.why.contains("Its checks: none at this head."),
@@ -402,6 +466,8 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         desk.asking_no_run()?.whose(&github, &line()?)?,
         Whose::NotYet
     );
+    let every = Desk::asking()?.asking_every_test("")?;
+    every.offer(&github)?;
     Ok(())
 }
 

@@ -30,6 +30,10 @@ use co_facts::{
     Variant,
 };
 use rustc_attr_ir::CfgEntry;
+use rustc_data_structures::base_n::{
+    CASE_INSENSITIVE,
+    ToBaseN as _,
+};
 use rustc_hir::{
     Attribute,
     BinOpKind,
@@ -123,6 +127,9 @@ const FOR_TESTS: [&str; 2] = ["fixture", "test"];
 pub(crate) trait Reads<'tcx> {
     /// Leaves the facts of the crate beside what the compiler makes of it.
     fn leave_facts(self) -> io::Result<()>;
+
+    /// The folder below the build's `incremental` from which the compiler takes up its work on the crate.
+    fn incremental(self) -> Option<String>;
 
     /// A digest of what `items` are, by their paths.
     fn digest_of(self, items: HashSet<DefId>) -> u64;
@@ -348,6 +355,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
             with_tests: self.sess.is_test_crate(),
+            incremental: self.incremental(),
             opens: self.opens(&mut paths),
             shapes: match self.sess.is_test_crate() {
                 true => Vec::new(),
@@ -366,6 +374,17 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         };
         let path = self.output_filenames(()).with_extension(ENDING);
         fs::write(path, facts.written()?)
+    }
+
+    fn incremental(self) -> Option<String> {
+        self.sess.opts.incremental.as_ref()?;
+        let id = self.stable_crate_id(LOCAL_CRATE).as_u64();
+        // As the compiler names it in `rustc_incremental::persist::fs`, which shows it to nobody.
+        Some(format!(
+            "{}-{}",
+            self.crate_name(LOCAL_CRATE),
+            id.to_base_fixed_len(CASE_INSENSITIVE)
+        ))
     }
 
     fn digest_of(self, items: HashSet<DefId>) -> u64 {

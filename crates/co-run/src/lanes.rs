@@ -40,6 +40,10 @@ use crate::{
     silent::Silent,
 };
 
+mod whole;
+
+pub use whole::WholeRun;
+
 /// The file's name in the build folder.
 const FILE: &str = "lanes.toml";
 /// The program that records what each test runs, with the commit as its one word.
@@ -218,18 +222,41 @@ struct RepoRun {
     ci: Option<Ci>,
     /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
     format: Option<String>,
-    /// The runs that are added beside others, on the same files.
-    #[serde(default)]
-    beside: Vec<Beside>,
+    /// What checks a commit before it is pushed: the runs of one step go side by side, and the next step starts once each
+    /// of them passed. Without it, what the manifest at the top of the clone asks for.
+    push: Option<Vec<Vec<Program>>>,
+    /// What a member starts by hand of the runs that a push makes by itself; all of them but Clippy without it.
+    by_hand: Option<ByHand>,
 }
 
-/// A run that is added beside each one that begins with the words of `with`: a quick test that a member would find red only
-/// after the push.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Beside {
-    with: Program,
-    run: Program,
+/// What a member may start of the runs that a push makes by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ByHand {
+    /// The tests that they name.
+    Named,
+}
+
+/// What checks a commit before it is pushed where the settings say nothing, by the manifest at the top of the clone.
+const PUSH: [(&str, &[&str]); 2] = [
+    (
+        "Cargo.toml",
+        &[
+            "cargo clippy --workspace --all-targets",
+            "cargo test --workspace --no-fail-fast",
+        ],
+    ),
+    ("foundry.toml", &["forge test"]),
+];
+
+/// The commands of [`PUSH`] for the manifests at the top of `clone`.
+fn asked_by_manifest(clone: &Path) -> impl Iterator<Item = Vec<String>> {
+    let there = |(manifest, _): &&(&str, _)| clone.join(manifest).is_file();
+    let commands = PUSH
+        .iter()
+        .filter(there)
+        .flat_map(|(_, commands)| *commands);
+    commands.map(|command| Program::from((*command).to_owned()).0)
 }
 
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
@@ -863,12 +890,38 @@ impl Lanes {
         self.repo.get(repo)?.format.as_deref()
     }
 
-    /// The commands that run beside `command` of `repo`, on the same files.
-    pub fn beside(&self, repo: &Repo, command: &[String]) -> Vec<Vec<String>> {
-        let rows = self.repo.get(repo).into_iter().flat_map(|row| &row.beside);
-        rows.filter(|row| row.with.starts(command))
-            .map(|row| row.run.0.clone())
+    /// The commands that check a commit of the clone at `clone` before it is pushed, step by step; none where nothing does.
+    pub fn push(&self, clone: &Path, repo: Option<&Repo>) -> Vec<Vec<Vec<String>>> {
+        let own = repo.and_then(|repo| self.repo.get(repo)?.push.as_ref());
+        if let Some(steps) = own {
+            let words = |step: &Vec<Program>| -> Vec<Vec<String>> {
+                step.iter().map(|run| run.0.clone()).collect()
+            };
+            return steps.iter().map(words).collect();
+        }
+        asked_by_manifest(clone)
+            .filter(|command| self.starts(command))
+            .map(|command| vec![command])
             .collect()
+    }
+
+    /// The commands that the manifest of the clone at `clone` asks for before a push and that `programs` does not name.
+    pub fn push_leaves(&self, clone: &Path, repo: Option<&Repo>) -> Vec<String> {
+        if repo
+            .is_some_and(|repo| self.repo.get(repo).is_some_and(|row| row.push.is_some()))
+        {
+            return Vec::new();
+        }
+        asked_by_manifest(clone)
+            .filter(|command| !self.starts(command))
+            .map(|command| command.join(" "))
+            .collect()
+    }
+
+    /// Whether a member of `repo` starts by hand, of what a push runs by itself, the tests that they name alone.
+    pub fn names_by_hand(&self, repo: &Repo) -> bool {
+        let row = self.repo.get(repo);
+        row.is_some_and(|row| row.by_hand == Some(ByHand::Named))
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.

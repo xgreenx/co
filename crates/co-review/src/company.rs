@@ -161,6 +161,7 @@ use crate::{
         Takes,
         Taking,
     },
+    tested::TellsTested,
     wanted::{
         Filled,
         Wanted,
@@ -409,6 +410,8 @@ pub struct Company<'a, S = Store> {
     pub holds: Box<dyn Holds + 'a>,
     /// What the lints keep from its merge.
     pub lints: Box<dyn HeadLints + 'a>,
+    /// Whether the tests of a request passed that GitHub runs no check of.
+    pub tests: Box<dyn TellsTested + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
@@ -426,6 +429,7 @@ impl<'a, S> Company<'a, S> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             lints: Box::new(Untold),
+            tests: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }
@@ -1077,7 +1081,7 @@ impl Company<'_> {
             let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
             let ended = co
                 .fresh_start(&roster, None)
-                .ended_in(&write.tasks()?.tasks)
+                .ended_in(&write.tasks()?.tasks, Some(&member.session))
                 .remove(&member.session);
             let known = Known {
                 questions,
@@ -1238,14 +1242,17 @@ impl Company<'_> {
             };
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
-                let before = rows().fold(board.now(member).in_work(), |sum, row| {
-                    sum.without(task_id.as_str(), row)
-                });
+                let hand = board.in_hand(member, &wanted.moves);
+                let before =
+                    rows().fold(hand, |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
                     && let Some(refusal) =
                         rows().find_map(|row| before.refuses(&task, row))
                 {
-                    return Err(refusal.into());
+                    let unnamed = board.unnamed(&before, member, &wanted.moves);
+                    return Err(
+                        Refusal::new(format!("{}{unnamed}", refusal.reason())).into()
+                    );
                 }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);

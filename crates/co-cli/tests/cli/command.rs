@@ -1398,6 +1398,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "look fails T-0001 Core w",
                 "look waits T-0001 Core w",
                 "look later T-0001 Core w",
+                "look again T-0001 Core",
                 "shape ask T-0001 Core --body-file s.md",
                 "shape taken T-0001 Core",
                 "shape not T-0001 Core w",

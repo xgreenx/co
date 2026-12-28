@@ -69,10 +69,7 @@ use crate::{
         OfferNews,
         Subject,
     },
-    turns::{
-        Head,
-        TurnServed,
-    },
+    turns::TurnServed,
 };
 
 /// The shortest sleep, and how soon a merge whose end nobody knows is read again.
@@ -375,20 +372,6 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
 }
 
 impl<G, J, A> SelfMerging<G, J, A> {
-    /// Has the index that `line` alone waits for at `now` built first. Where that is not kept, its build comes in its usual
-    /// turn.
-    fn has_built(&self, line: &MergeLine, now: Timestamp) {
-        let head = line.sha.parse().map_err(Refusal::of).map(|sha| Head {
-            name: line.pr.clone().into(),
-            sha,
-        });
-        let kept =
-            head.and_then(|head| self.turns.merge_waits(&head, now).map_err(Refusal::of));
-        if let Err(error) = kept {
-            tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: its index is not built first");
-        }
-    }
-
     /// Keeps what `looked` at `line` found, and gives what a member has to clear.
     fn keep(
         &mut self,
@@ -433,7 +416,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
                 Vec::new()
             }
             Ok(Standing::Unread) => {
-                self.has_built(line, now);
+                self.turns.line_waits(line, now);
                 read.again = now + AGAIN;
                 Vec::new()
             }

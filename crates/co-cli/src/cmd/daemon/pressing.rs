@@ -40,8 +40,10 @@ use co_core::{
 };
 use co_github::{
     Act,
+    Approval,
     AskAgain,
     Carry,
+    Copies,
     FileDiff,
     Gh,
     Known,
@@ -119,6 +121,12 @@ use co_store::{
     task::Tasks as _,
 };
 use co_watch::{
+    appapprovals::{
+        AppApprovals,
+        ApprovalNews,
+        Looked as Approved,
+        Rounds,
+    },
     event::GitHubEvent,
     leftapprovals::LeftApprovalsDuty,
     lints::HeadLooks,
@@ -145,6 +153,7 @@ use co_watch::{
 use super::{
     Daemon,
     copies::CopyUse,
+    headtests::HeadRuns,
     serves::Serves,
 };
 use crate::{
@@ -174,6 +183,8 @@ pub struct LiveLooks {
     pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The copies in which the head of a request is read.
+    copies: Arc<Copies>,
     /// The main checkout.
     main: PathBuf,
     /// The home whose skills the check of the company's settings knows.
@@ -252,6 +263,12 @@ impl LiveLooks {
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             lints: Box::new(Looked(&self.lints)),
+            tests: Box::new(HeadRuns {
+                set,
+                main: &self.main,
+                home: &self.home,
+                copies: &self.copies,
+            }),
             questions: Box::new(&*self.room),
             stages: Box::new(&self.stages),
         }
@@ -291,6 +308,13 @@ impl Judges for LiveLooks {
         Ok(self
             .company(&set)
             .whose(&*self.github, &self.buttons(), &files, line)?)
+    }
+}
+
+impl Rounds for LiveLooks {
+    fn approval(&self, pr: &PullRequestRef) -> Result<Approval, Refusal> {
+        let set = self.settings.now();
+        Ok(self.company(&set).approval(&*self.github, pr)?)
     }
 }
 
@@ -629,6 +653,7 @@ impl Daemon {
             stages: self.stages.clone(),
             lints: self.head_looks.clone(),
             mirrors: self.mirrors(CopyUse::Presses),
+            copies: Arc::clone(&self.linter.copies),
             main: self.main.clone(),
             home: self.home.clone(),
         }
@@ -684,6 +709,35 @@ impl Daemon {
             news,
             judged: Judged::default(),
         })
+    }
+
+    /// What gives the App's approvals and takes them back; none where the company has no App.
+    pub fn app_approvals(
+        &self,
+        room: &Arc<Room>,
+        staff: &Arc<KeptStaff>,
+        news: ApprovalNews,
+    ) -> Result<Option<AppApprovals<Gh, CompanyDoers, LiveLooks>>, ActsError> {
+        if !Acts::app_named(&self.build)? {
+            return Ok(None);
+        }
+        let github = self.github();
+        let folder = self.home.state_dir(&self.id);
+        Ok(Some(AppApprovals {
+            staff: Arc::clone(staff),
+            settings: self.settings.clone(),
+            acting: CompanyDoers::installed(
+                &github,
+                &self.build,
+                &self.settings,
+                &self.home,
+                &folder,
+            )?,
+            rounds: self.looks(room, &github, Arc::clone(staff) as _),
+            github,
+            news,
+            looked: Approved::default(),
+        }))
     }
 
     /// What takes back an approval that a dead run left; none where the company approves in no repository.

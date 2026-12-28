@@ -647,8 +647,8 @@ impl Found {
         let Ok(rules) = DiskRules::of(build) else {
             return;
         };
-        if let Err(why) = rules.keep_holds(home.path()) {
-            self.told.push(format!("build/{}: {why}", DiskRules::FILE));
+        if let Some(told) = rules.told_of_keep(home.path()) {
+            self.told.push(format!("build/{}: {told}", DiskRules::FILE));
         }
     }
 

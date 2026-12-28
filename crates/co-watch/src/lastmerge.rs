@@ -15,6 +15,7 @@
 //! The team lead hears once of each merged design of an open row, with the command that writes its rows into the plan.
 
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -249,7 +250,7 @@ struct Merged<'p> {
     row: &'p Row,
     requests: BTreeSet<ChangeName>,
     /// Reads the steps of a task's rows, for a row that has something to say of them.
-    steps: &'p dyn Fn(&Arc<Task>) -> Option<RowSteps>,
+    steps: &'p dyn Fn(&Arc<Task>) -> Option<Arc<RowSteps>>,
     now: Timestamp,
 }
 
@@ -455,11 +456,11 @@ impl Merged<'_> {
         self.requests.iter().map(|pr| format!("- {pr}\n")).collect()
     }
 
-    /// Its builder's name; empty where nobody has the row.
+    /// Its builder's name; `Somebody` where nobody has the row.
     fn builder(&self) -> &str {
         self.task
             .take_of(self.row)
-            .map_or("", |take| take.name.as_str())
+            .map_or("Somebody", |take| take.name.as_str())
     }
 
     /// Whether `member` ever took the row.
@@ -515,11 +516,22 @@ impl Merged<'_> {
                 holder.at
             ),
         };
+        let mut parts = self.task.looked_parts(self.row);
+        let all = parts.len();
+        parts.retain(|says| look.seen.iter().all(|part| part.says != *says));
+        let parts = match all {
+            0 | 1 => String::new(),
+            _ => format!(
+                "Say of each of its {all} parts what you saw, {} of them still to see: `bin/co look take {task} {row}` \
+                 numbers them.\n",
+                parts.len()
+            ),
+        };
         let waits = look.waits.as_ref();
         let waits =
             waits.map_or(String::new(), |waits| format!("It waited for: {waits}\n"));
         format!(
-            "{opens}\n{}{}{waits}\
+            "{opens}\n{}{}{parts}{waits}\
              - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the look.\n\
              - It does not: `bin/co look fails {task} {row} \"<what you saw>\"` opens the row for anybody.\n\
              - Nothing to see yet: `bin/co look waits {task} {row} \"<for what>\" --at <time>`, or `--event \"<what has to \
@@ -725,7 +737,15 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         } else {
             self.later_days(now)?
         };
-        let steps = |task: &Arc<Task>| self.steps(task, &tasks);
+        // One task's take long to work out, and many of its rows ask after a new version.
+        let read = RefCell::<HashMap<String, Option<Arc<RowSteps>>>>::default();
+        let steps = |task: &Arc<Task>| {
+            let mut read = read.borrow_mut();
+            let steps = read.entry(task.id.clone());
+            steps
+                .or_insert_with(|| self.steps(task, &tasks).map(Arc::new))
+                .clone()
+        };
         let mut ripe = Vec::new();
         for (task, row, requests) in &rows {
             let Ok(id) = task.id.parse::<TaskId>() else {
@@ -860,7 +880,8 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         let plan = self.store.plan(&task.id)?;
         let whose = plan.every().iter().filter(|row| {
             let held = hold.is_some_and(|hold| hold.stops(task, row));
-            !held && row.taker().is_some() && task.take_of(row).is_some()
+            let taken = row.taker().is_some() && task.take_of(row).is_some();
+            !held && (taken || row.ended())
         });
         Ok(whose
             .filter_map(|row| Some((row.clone(), requests(row)?)))

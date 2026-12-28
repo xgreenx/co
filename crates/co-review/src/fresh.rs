@@ -407,15 +407,16 @@ impl FreshStart<'_> {
         since.collect()
     }
 
-    /// Goes through what the events of `tasks` tell of each of them since its conversation began: `tells` says of which
-    /// session an event tells, and what.
+    /// Goes through what the events of `tasks` tell of each of them since its conversation began, of `one` alone where that
+    /// names a session: `tells` says of which session an event tells, and what.
     fn told<'t, T>(
         &self,
-        tasks: &'t [Arc<Task>],
+        (tasks, one): (&'t [Arc<Task>], Option<&str>),
         tells: impl Fn(&'t Task, &'t Event) -> Option<(&'t str, T)>,
         mut each: impl FnMut(&'t str, T),
     ) {
-        let since = self.since();
+        let mut since = self.since();
+        since.retain(|session, _| one.is_none_or(|one| one == *session));
         let Some(oldest) = since.values().min() else {
             return;
         };
@@ -435,30 +436,43 @@ impl FreshStart<'_> {
         }
     }
 
-    /// The row that each of them ended last since its conversation began, by session, as `tasks` tell.
-    pub(crate) fn ended_in(&self, tasks: &[Arc<Task>]) -> BTreeMap<String, EndedRow> {
+    /// The row that each of them ended last since its conversation began, by session, as `tasks` tell; of
+    /// `one` alone, where that names a session.
+    pub(crate) fn ended_in(
+        &self,
+        tasks: &[Arc<Task>],
+        one: Option<&str>,
+    ) -> BTreeMap<String, EndedRow> {
         let mut awaiting: BTreeMap<String, EndedRow> = BTreeMap::new();
-        self.told(tasks, EndedRow::of, |session, ended| {
-            match awaiting.get_mut(session) {
-                Some(last) if last.at >= ended.at => {}
-                Some(last) => *last = ended,
-                None => {
-                    awaiting.insert(session.to_owned(), ended);
-                }
+        self.told((tasks, one), EndedRow::of, |session, ended| match awaiting
+            .get_mut(session)
+        {
+            Some(last) if last.at >= ended.at => {}
+            Some(last) => *last = ended,
+            None => {
+                awaiting.insert(session.to_owned(), ended);
             }
         });
         awaiting
     }
 
-    /// The row that each of them ended last since its conversation began, by session, as the logs of `store`'s tasks
-    /// tell.
-    fn ended(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
-        Ok(self.ended_in(&store.tasks()?.tasks))
+    /// The same, as the logs of `store`'s tasks tell.
+    fn ended(
+        &self,
+        store: &ReadStore,
+        one: Option<&str>,
+    ) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+        Ok(self.ended_in(&store.tasks()?.tasks, one))
     }
 
-    /// Those whose conversation is over, by session, and by what: the row they ended last, or enough reviews.
-    fn over(&self, store: &ReadStore) -> Result<BTreeMap<String, Over>, StoreError> {
-        let rows = self.ended(store)?.into_iter();
+    /// Those whose conversation is over, by session, and by what: the row they ended last, or enough reviews; of
+    /// `one` alone, where that names a session.
+    fn over(
+        &self,
+        store: &ReadStore,
+        one: Option<&str>,
+    ) -> Result<BTreeMap<String, Over>, StoreError> {
+        let rows = self.ended(store, one)?.into_iter();
         let mut over: BTreeMap<String, Over> = rows
             .map(|(session, ended)| (session, Over::Row(ended)))
             .collect();
@@ -468,7 +482,7 @@ impl FreshStart<'_> {
         let listing = store.tasks()?;
         let mut judged: BTreeMap<&str, Judged<'_>> = BTreeMap::new();
         self.told(
-            &listing.tasks,
+            (&listing.tasks, one),
             |task, event| Some((event.session.as_str(), (task, event))),
             |session, (task, event)| judged.entry(session).or_default().take(task, event),
         );
@@ -496,8 +510,7 @@ impl FreshStart<'_> {
         allowance: u8,
         one: Option<&str>,
     ) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
-        let ended = self.ended(store)?.into_iter();
-        let ended = ended.filter(|(session, _)| one.is_none_or(|one| one == session));
+        let ended = self.ended(store, one)?.into_iter();
         let over = ended
             .map(|(session, row)| (session, Over::Row(row)))
             .collect();
@@ -509,16 +522,17 @@ impl FreshStart<'_> {
         Ok(rows.collect())
     }
 
-    /// The members whose conversation is over and whose memory nothing needs any more, each with its note.
-    /// `allowance` is what a member may hold, and `work` holds the members' folders.
+    /// The members whose conversation is over and whose memory nothing needs any more, each with its note; of `one` alone,
+    /// where that names a session. `allowance` is what a member may hold, and `work` holds the members' folders.
     pub fn due(
         &self,
         store: &ReadStore,
         tells: Tells<'_>,
-        allowance: u8,
+        (allowance, one): (u8, Option<&str>),
         work: &Path,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
-        let unneeded = self.unneeded(store, self.over(store)?, tells, allowance)?;
+        let over = self.over(store, one)?;
+        let unneeded = self.unneeded(store, over, tells, allowance)?;
         Ok(self.with_notes(unneeded, work))
     }
 
@@ -622,19 +636,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .awaiting(store, self.tells(), allowance, one)
     }
 
-    /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them;
-    /// `work` holds the members' folders.
+    /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them; `one` alone, where that names a
+    /// session. `work` holds the members' folders.
     pub fn due_fresh(
         &self,
         roster: &Roster,
         work: &Path,
+        one: Option<&str>,
     ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let allowance = self.config.routing.allowance;
         let reviews = FreshReviews::of(self.build)?;
         self.fresh_start(roster, reviews.as_ref()).due(
             self.store.as_ref(),
             self.tells(),
-            allowance,
+            (allowance, one),
             work,
         )
     }

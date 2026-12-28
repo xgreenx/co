@@ -1387,10 +1387,8 @@ fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
     let [taken, main] = [laid(&more)?, laid(&lib)?];
     let commit = laid(&brings(&more))?;
     let picked = |tree: &Sha| -> Outcome<Vec<String>> {
-        let found =
-            base.shelf
-                .picked_since(clone, (&base.commit, &commit), tree, &runner)?;
-        match found.ok_or("no list")?.picked {
+        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
+        match since.ok_or("no list")?.picked(tree, &runner)?.picked {
             Picked::Some { tests, .. } => {
                 Ok(tests.into_iter().map(|test| test.name).collect())
             }
@@ -1432,13 +1430,12 @@ fn a_trial_of_new_code_picks_by_the_list_of_its_commit() -> Outcome {
     };
     let commit = base.head(&Change(KIT_LIB, old, &new(44)), true)?;
     let tree = base.head(&Change(KIT_LIB, old, &new(45)), false)?;
-    let found = base.shelf.picked_since(
-        base.program.path(),
-        (&base.commit, &commit),
-        &tree,
-        &System::default(),
-    )?;
-    let names = found.ok_or("no list")?.picked.one_by_one()?;
+    let runner = System::default();
+    let since =
+        base.shelf
+            .since(base.program.path(), (&base.commit, &commit), &runner)?;
+    let found = since.ok_or("no list")?.picked(&tree, &runner)?;
+    let names = found.picked.one_by_one()?;
     assert_eq!(names, ["it_stands_alone", "the_program_runs"]);
     Ok(())
 }
@@ -1459,10 +1456,8 @@ fn a_trial_tells_the_unread_files_that_it_changes_itself() -> Outcome {
     let commit = laid("two\n", "two\n")?;
     let tree = laid("one\n", "two\n")?;
     let unread = || -> Outcome<Vec<String>> {
-        let found =
-            base.shelf
-                .picked_since(clone, (&base.commit, &commit), &tree, &runner)?;
-        Ok(found.ok_or("no list")?.unread)
+        let since = base.shelf.since(clone, (&base.commit, &commit), &runner)?;
+        Ok(since.ok_or("no list")?.picked(&tree, &runner)?.unread)
     };
     assert_eq!(unread()?, ["notes/one.txt"], "without a list of the commit");
     base.lists(&commit)?;

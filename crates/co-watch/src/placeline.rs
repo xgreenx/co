@@ -188,9 +188,12 @@ pub struct Finished {
     /// How many lines it changes; none where that is not known.
     #[serde(default)]
     pub lines: Option<u64>,
-    /// Whether its text says that it stands alone.
+    /// Whether its text says that nothing goes in with it.
     #[serde(default)]
     pub alone: bool,
+    /// Whether it brings a version, which goes in by itself.
+    #[serde(default)]
+    pub version: bool,
     /// How many others its request took in, as that says.
     #[serde(default)]
     pub took: usize,
@@ -322,7 +325,8 @@ impl Finished {
             ran_out: false,
             files: change.files.to_vec(),
             lines,
-            alone: change.alone(),
+            alone: change.closed(),
+            version: change.brings_version(),
             took: change.joined(),
             together: None,
             apart: None,
@@ -512,7 +516,8 @@ impl Finished {
         self.own.get_or_insert_with(|| draft.pr.clone());
         self.files = change.files.to_vec();
         self.lines = Some(draft.lines);
-        self.alone = change.alone();
+        self.alone = change.closed();
+        self.version = change.brings_version();
         self.took = change.joined();
     }
 

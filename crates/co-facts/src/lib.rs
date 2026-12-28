@@ -35,6 +35,8 @@ pub struct Facts {
     pub compiler: String,
     /// Whether it was compiled with its tests.
     pub with_tests: bool,
+    /// The folder below the build's `incremental` from which the compiler takes up its work on it; none where it keeps none.
+    pub incremental: Option<String>,
     /// The paths, each once: elsewhere stands the number of one.
     pub paths: Vec<String>,
     /// The files of its code, as the compiler was given them.

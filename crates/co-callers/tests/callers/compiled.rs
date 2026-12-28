@@ -2,6 +2,7 @@
 //! changes a copy of it.
 
 use std::{
+    collections::BTreeSet,
     error::Error,
     fs::{
         self,
@@ -17,6 +18,7 @@ use std::{
         Output,
     },
     sync::LazyLock,
+    time::Duration,
 };
 
 use co_callers::{
@@ -28,6 +30,7 @@ use co_callers::{
     Compiler,
     Index,
     NoPart,
+    NoWorkspace,
     Opened,
     Reaches,
     Readers,
@@ -1138,6 +1141,191 @@ fn a_program_with_other_lints_reads_the_same_commit_anew() -> Outcome {
     Ok(())
 }
 
+/// The incremental folders of a program's build.
+trait Taken {
+    /// Their names.
+    fn taken(&self) -> Outcome<BTreeSet<String>>;
+}
+
+impl Taken for Program {
+    fn taken(&self) -> Outcome<BTreeSet<String>> {
+        let folder = self.kept.path().join("target/debug/incremental");
+        let names = fs::read_dir(folder)?
+            .map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
+        names.collect()
+    }
+}
+
+/// Another version of this program, which stands at another path.
+fn another_version(folder: &Path) -> Outcome<std::path::PathBuf> {
+    let at = folder.join("co-callers");
+    fs::copy(env!("CARGO_BIN_EXE_co-callers"), &at)?;
+    Ok(at)
+}
+
+/// Breaks: leave what an earlier version built from; or remove the folder of a crate that did not change, or of a package
+/// outside of the workspace, which the next build takes up.
+#[test]
+fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
+    let program = Program::new()?;
+    let first: Sha = program.path().commit_all("the program").parse()?;
+    let build = program.build();
+    build.run(&first, &System::default())?;
+    let before = program.taken()?;
+    for of in ["lend-", "shop-", "plain-"] {
+        assert!(before.iter().any(|name| name.starts_with(of)), "{before:?}");
+    }
+    build.run(&first, &System::default())?;
+    assert_eq!(program.taken()?, before, "nothing changed");
+    program.write("shop/tests/plain.rs", &format!("{TEST}\n"))?;
+    let second: Sha = program.path().commit_all("a change").parse()?;
+    build.run(&second, &System::default())?;
+    assert_eq!(program.taken()?, before, "one crate changed");
+    let folder = tempfile::tempdir()?;
+    let other = another_version(folder.path())?;
+    let of_other = Build {
+        program: &other,
+        ..build
+    };
+    of_other.run(&second, &System::default())?;
+    let after = program.taken()?;
+    let is_outside = |name: &&String| {
+        ["axum-", "clap-", "clap_derive-"]
+            .iter()
+            .any(|of| name.starts_with(of))
+    };
+    let both: Vec<_> = before.intersection(&after).collect();
+    assert_eq!(both.len(), 3, "{before:?}, then {after:?}");
+    assert!(both.iter().all(is_outside), "{both:?}");
+    assert_eq!(after.len(), before.len(), "{before:?}, then {after:?}");
+    Ok(())
+}
+
+/// Breaks: remove an incremental folder after a build that lacks a crate or the tests of one.
+#[test]
+fn a_build_that_lacks_a_part_leaves_each_incremental_folder() -> Outcome {
+    const WRONG: &str = "pub fn wrong() -> u8 {\n    \"1\"\n}\n";
+    let folder = tempfile::tempdir()?;
+    let other = another_version(folder.path())?;
+    for file in ["shop/src/lib.rs", "shop/tests/plain.rs"] {
+        let program = Program::new()?;
+        let commit: Sha = program.path().commit_all("the program").parse()?;
+        let build = program.build();
+        build.run(&commit, &System::default())?;
+        let before = program.taken()?;
+        program.write(file, WRONG)?;
+        let commit: Sha = program.path().commit_all("a fault").parse()?;
+        let of_other = Build {
+            program: &other,
+            ..build
+        };
+        of_other.run(&commit, &System::default())?;
+        let after = program.taken()?;
+        assert!(after.is_superset(&before), "{file}");
+        assert!(after.len() > before.len(), "{file}: the build began");
+    }
+    Ok(())
+}
+
+/// Breaks: remove the incremental folders of a workspace that did not compile, which its next commit may mend; or have one that
+/// cargo itself refuses keep those of the others for good; or remove any where another machine gave no answer.
+#[test]
+fn a_workspace_that_is_not_read_keeps_its_own_incremental_folders_alone() -> Outcome {
+    const LACKS: &str = "[dependencies]\nlacking = { path = \"lacking\" }\n";
+    const AWAY: &str = "[dependencies]\naway = { git = \"https://127.0.0.1:1/away\" }\n";
+    let manifest = |more: &str| {
+        format!(
+            "[package]\nname = \"apart\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n{more}"
+        )
+    };
+    let folder = tempfile::tempdir()?;
+    let other = another_version(folder.path())?;
+    for (file, fault, own, others) in [
+        (
+            "apart/src/lib.rs",
+            "pub fn wrong() -> u8 {\n    \"1\"\n}\n",
+            true,
+            false,
+        ),
+        ("apart/Cargo.toml", &manifest(LACKS), false, false),
+        ("apart/Cargo.toml", &manifest(AWAY), true, true),
+    ] {
+        let program = Program::new()?;
+        program.write("apart/Cargo.toml", &manifest(""))?;
+        program.write(
+            "apart/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"apart\"\nversion = \"0.1.0\"\n",
+        )?;
+        program.write("apart/src/lib.rs", "pub fn right() {}\n")?;
+        let commit: Sha = program.path().commit_all("the program").parse()?;
+        let build = program.build();
+        build.run(&commit, &System::default())?;
+        let before = program.taken()?;
+        program.write(file, fault)?;
+        let commit: Sha = program.path().commit_all("a fault").parse()?;
+        let of_other = Build {
+            program: &other,
+            ..build
+        };
+        of_other.run(&commit, &System::default())?;
+        let after = program.taken()?;
+        let of = |name: &str| -> Vec<&String> {
+            before.iter().filter(|one| one.starts_with(name)).collect()
+        };
+        let (apart, shop) = (of("apart-"), of("shop-"));
+        assert!(!apart.is_empty() && !shop.is_empty(), "{before:?}");
+        for (folders, stay) in [(apart, own), (shop, others)] {
+            let stays = |one: &&String| after.contains(*one) == stay;
+            assert!(folders.iter().all(stays), "{fault}: {after:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Break: remove the incremental folders of a crate whose facts name none.
+#[test]
+fn a_crate_that_names_no_incremental_folder_keeps_each() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let build = program.build();
+    build.run(&commit, &System::default())?;
+    let before = program.taken()?;
+    let folder = tempfile::tempdir()?;
+    let other = another_version(folder.path())?;
+    let silent = folder.path().join("silent-clippy");
+    clippy_that(
+        "sed -i.of-ours 's/\"incremental\":\"[^\"]*\"/\"incremental\":null/' {}",
+        &silent,
+    )?;
+    let of_other = Build {
+        program: &other,
+        clippy: &silent,
+        ..build
+    };
+    of_other.run(&commit, &System::default())?;
+    let after = program.taken()?;
+    assert!(after.is_superset(&before), "{before:?}, then {after:?}");
+    assert!(after.len() > before.len(), "the build began");
+    Ok(())
+}
+
+/// Break: remove folders behind a link that the compiled code laid.
+#[test]
+fn a_build_removes_no_incremental_folder_behind_a_link() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let elsewhere = tempfile::tempdir()?;
+    let own = elsewhere.path().join("own-1");
+    fs::create_dir(&own)?;
+    let built = program.kept.path().join("target/debug");
+    fs::create_dir_all(&built)?;
+    symlink(elsewhere.path(), built.join("incremental"))?;
+    program.build().run(&commit, &System::default())?;
+    assert!(program.taken()?.len() > 1, "the build wrote there");
+    assert!(own.exists());
+    Ok(())
+}
+
 /// Break: leave any of the locks that git left in the checkout when the build before was cut.
 #[test]
 fn a_build_goes_on_where_one_was_cut_while_git_wrote() -> Outcome {
@@ -1417,6 +1605,36 @@ fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
     Ok(())
 }
 
+/// Breaks: try a build again that took more than the fence lets it, or give up one that ran out of time.
+#[test]
+fn a_build_past_a_bound_of_the_fence_lies_in_the_commit_and_one_past_its_time_does_not() {
+    let past = || RunError::PastBound("it took more memory".to_owned());
+    let slow = || RunError::Timeout {
+        program: "cargo".to_owned(),
+        deadline: Duration::from_secs(1),
+    };
+    let cases: [(&dyn Fn() -> RunError, bool); 2] = [(&past, true), (&slow, false)];
+    for (ended, lies) in cases {
+        let nothing = CompileError::from(NoWorkspace::Run(ended()));
+        for refused in [CompileError::from(ended()), nothing] {
+            assert_eq!(refused.lies_in_commit(), lies, "{refused:?}");
+        }
+        let part = NoPart::from(ended());
+        assert_eq!(matches!(part, NoPart::InCommit(_)), lies, "{part:?}");
+    }
+}
+
+/// Breaks: move co to another compiler without the folder of its clippy, or without the one that reads the projects.
+#[test]
+fn co_names_the_compiler_that_serves_and_holds_its_clippy() -> Outcome {
+    let co = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let named = Compiler::named_in(&fs::read_to_string(co.join("rust-toolchain.toml"))?)?;
+    assert_eq!(named, Compiler::SERVES);
+    let clippy = co.join("clippy").join(named.version()).join("Cargo.toml");
+    assert!(clippy.is_file(), "{}", clippy.display());
+    Ok(())
+}
+
 /// Break: say that nobody calls it.
 #[test]
 fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
@@ -1565,7 +1783,7 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     let program = Program::new()?;
     program.indexed()?;
     // A new clone has other times, which count for nothing.
-    let fresh = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let fresh = std::time::SystemTime::now() + Duration::from_secs(5);
     for (file, _) in FILES {
         let path = program.clone.path().join(file);
         fs::File::options()

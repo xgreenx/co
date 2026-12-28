@@ -60,7 +60,6 @@ use co_messages::queue::HeldPr;
 use co_store::{
     called::called,
     task::{
-        Judge,
         Listing,
         NoReviews,
         Pin,
@@ -90,6 +89,7 @@ use crate::{
         Standing,
         State,
     },
+    tested::Tested,
     verdict::Writer,
 };
 
@@ -398,6 +398,15 @@ impl StopKind {
     }
 }
 
+/// What a request lacks whose last commit the lints have not looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unlinted {
+    /// Their word alone: whoever merges it lifts all else by the merge.
+    Alone,
+    /// Something else too.
+    Beside,
+}
+
 /// One thing that keeps a PR from merging.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stop {
@@ -554,6 +563,8 @@ pub struct Attempt<'a> {
     pub state: Option<State>,
     /// How it merged, or why it did not.
     pub merged: Result<Merged, Refusal>,
+    /// Whether whoever asked may merge it, and nothing kept it but that the lints have not looked at its last commit.
+    pub unread: bool,
 }
 
 impl State {
@@ -701,6 +712,7 @@ impl Company<'_, Store> {
                 state,
                 mergeable,
             } = looked;
+            let mut unread = false;
             let merged = by.trunk.lets(by.github, request).and_then(|told| {
                 let merged = match mergeable {
                     Ok(mergeable) => self.land(&by, mergeable, &before),
@@ -708,6 +720,13 @@ impl Company<'_, Store> {
                         .merged_with_approval(&by, request, state.as_ref(), &before)
                         .unwrap_or_else(|| Err(why.into())),
                 };
+                if let (Err(_), Some(state)) = (&merged, &state)
+                    && self.may_merge(&request.pr).is_ok()
+                {
+                    // What does not read is no reason to build it first.
+                    let lacks = self.unlinted(by.github, request, state);
+                    unread = matches!(lacks, Ok(Some(Unlinted::Alone)));
+                }
                 let merged = merged?;
                 let trunk = match by.trunk.mends {
                     Some(_) => told.map(|told| self.noted(request, told)),
@@ -720,6 +739,7 @@ impl Company<'_, Store> {
                 request,
                 state,
                 merged,
+                unread,
             }
         })
     }
@@ -1089,6 +1109,35 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Some(Stop::new(kind, why)))
     }
 
+    /// What `request`'s PR lacks at its last commit by `state` and what `github` tells; none once the lints looked there. A
+    /// merger reads open points and gives the approval, and a check that no rule requires holds no merge.
+    pub(crate) fn unlinted(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<Option<Unlinted>, CompanyError> {
+        let unread = |stop: &Stop| stop.kind == StopKind::Unread;
+        let of_lints = self.stop_of_lints(&request.pr.clone().into(), &request.sha)?;
+        if !of_lints.as_ref().is_some_and(unread) {
+            return Ok(None);
+        }
+        if state.standing.merge.status == MergeStatus::Unknown {
+            return Ok(Some(Unlinted::Beside));
+        }
+        let passes = state.standing.ci.passes_the_rules();
+        let stops = self.stops(github, request, state)?;
+        let alone = stops.iter().all(|stop| match stop.kind {
+            StopKind::Unread | StopKind::ToRead | StopKind::Approval => true,
+            StopKind::Checks | StopKind::Denied => passes,
+            _ => false,
+        });
+        Ok(Some(match alone {
+            true => Unlinted::Alone,
+            false => Unlinted::Beside,
+        }))
+    }
+
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member or joins a request that is, or goes into a branch that is not the repo's default;
@@ -1180,6 +1229,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 "{pr} is {}.",
                 RequiredChecks::Untested(untested)
             )));
+        }
+        if let Some(Tested::Owed(why)) = &state.tests {
+            stops.push(Stop::company(format!("{pr} does not merge yet: {why}")));
         }
         if state.reviews.is_some() {
             // Read again at the merge, where the store's reviews are not at hand.
@@ -1331,11 +1383,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if yes.links || request.reverts.is_some() {
             return Ok(yes);
         }
-        let reviews = self
-            .reviews(&request.pr)?
-            .map(|(_, reviews)| reviews)
-            .unwrap_or_default();
-        match self.uncovered(&reviews, &request.sha, id) {
+        let listing = self.store.as_ref().tasks()?;
+        let task = self.linking(&listing, &request.pr)?;
+        let own = |member: &str| task.self_reviewer(&request.pr) == Some(member);
+        let on = (&request.pr).into();
+        match self.uncovered(task, &on, (&request.sha, id), own) {
             None => Ok(yes),
             Some(lacks) => Err(Refusal::new(format!(
                 "{} is not merged by {id} before {lacks}.",
@@ -1367,10 +1419,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         state: &State,
     ) -> Result<Ruling, CompanyError> {
         let table = &self.config.approvals.merge;
-        let judge = Judge { table, github };
         // The pin as `Company::state` judged it with the store's reviews.
         let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
-        Ok(judge.ruled(pr, &state.approved.said, state.files(github)?, pin)?)
+        let said = &state.approved.said;
+        Ok(said.ruled(table, &pr.repo, state.files(github)?, pin)?)
     }
 
     /// Refused as [`Company::merger`] refuses it.
