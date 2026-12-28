@@ -83,7 +83,7 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
                 "any",
                 "open",
             ),
-            ("Later. bake more", "developer", "after Oven", "open"),
+            ("Later. bake more", "developer", "Oven", "open"),
             ("Held. bake less", "developer", "any", "held (P-1)"),
             ("Gone. bake none", "developer", "any", "done (live)"),
         ],
@@ -157,7 +157,7 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
             &[
                 mill,
                 oven,
-                ("Later. bake more", "developer", "after Oven", "open"),
+                ("Later. bake more", "developer", "Oven", "open"),
             ],
         )
     };

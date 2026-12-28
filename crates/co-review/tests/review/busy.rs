@@ -151,7 +151,7 @@ fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
 #[test]
 fn a_row_done_with_a_note_holds_no_other() -> Outcome {
     let rows = format!(
-        "| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | after A | open |\n"
+        "| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | A | open |\n"
     );
     assert!(busy(&rows, false)?);
     Ok(())

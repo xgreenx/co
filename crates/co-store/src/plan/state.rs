@@ -50,8 +50,8 @@ impl<'r> RowState<'r> {
         if let Some(ended) = RowState::ended(row) {
             return ended;
         }
-        if let Some(why) = row.held_as() {
-            return RowState::Held(why);
+        if let Some(why) = row.on_hold() {
+            return RowState::Held(Row::cut(why));
         }
         let by = row.taker();
         if let Some(wait) = wait {

@@ -292,15 +292,6 @@ impl Row {
         }
     }
 
-    /// Why its state cell holds it, as a text behind `is`; none where it holds it not.
-    fn held_as(&self) -> Option<String> {
-        match self.stated() {
-            Ok(StateCell::Held(_)) => self.state.as_deref().map(Row::cut),
-            Ok(StateCell::Open | StateCell::Done(_) | StateCell::Dropped(_)) => None,
-            Err(unknown) => Some(format!("held, since {unknown}")),
-        }
-    }
-
     /// The request whose review is the row's whole work: its files cell reads `review <link>`.
     pub fn review_of(&self) -> Option<PullRequestRef> {
         self.files.trim().strip_prefix(REVIEW)?.parse().ok()

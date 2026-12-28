@@ -256,7 +256,7 @@ fn the_first_pass_gives_the_lead_one_list_and_rings_no_owner() {
         "| Free | dry-peer | | open |",
         "| Held | dry-peer | Free | open |",
     ]);
-    let list = "Unfinished rows whose wait is over, or never ends:\n- T-0001 `Last`, waiting: `Mark` has come\n- T-0001 \
+    let list = "Unfinished rows whose wait is over, or never ends:\n- T-0001 `Last`, open: `Mark` has come\n- T-0001 \
                 `Lost`, open: `Gone` (dropped) never comes\n";
     assert_eq!(desk.heard(), [told(LEAD, list)]);
     assert_eq!(desk.heard(), []);
@@ -669,8 +669,8 @@ fn a_stop_that_excepts_a_row_keeps_no_review_of_a_request_from_outside() {
         format!(
             "| task | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
              | Mark | dry-developer | a.rs | | {mark} | 1 |\n{}{}{}{}",
-            review("Ours", ours, "Mark", "waiting"),
-            review("Theirs", theirs, "Mark", "waiting"),
+            review("Ours", ours, "Mark", "open"),
+            review("Theirs", theirs, "Mark", "open"),
             review("Wet", ours, "", state),
             review("Damp", theirs, "", state),
         )

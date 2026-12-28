@@ -557,8 +557,8 @@ impl Row {
 
     /// Why nobody can start it now, where what it names stands as `needed` says; none for a row to start.
     pub fn held(&self, mut needed: Vec<Needed>) -> Option<Wait> {
-        if let Some(why) = self.held_as() {
-            return Some(Wait::State(why));
+        if let Some(state) = self.on_hold() {
+            return Some(Wait::State(Row::cut(state)));
         }
         needed.retain(|one| one.stands != Stands::Done);
         (!needed.is_empty()).then_some(Wait::For(needed))

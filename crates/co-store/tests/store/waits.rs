@@ -159,7 +159,7 @@ fn a_name_that_never_comes_holds_the_row() {
     let own = plan(&[
         "| Mark | dev-1 | | dropped |",
         "| Last | dev-1 | Mark | open |",
-        "| Typo | dev-1 | Mrak and T-0009 Runs | open |",
+        "| Typo | dev-1 | Mrak, T-0009 Runs | open |",
     ]);
     assert_eq!(
         own.wait_beside(&Plan::default(), "Last"),
@@ -179,7 +179,7 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
         "https://github.com/o/r/releases/tag/v1.2",
     );
     let own = plan(&[&format!(
-        "| Last | dev-1 | run 128, {release} and <{request}> | open |"
+        "| Last | dev-1 | run 128, {release}, <{request}> | open |"
     )]);
     let said =
         format!("waits for `run 128`, `{release}`, `{request}` (linked in no task)");
@@ -258,7 +258,7 @@ fn a_state_a_person_wrote_holds_the_row_whatever_it_names() {
                | Later | dev-1 | waiting |\n";
     assert_eq!(
         Plan::from(old).wait_beside(&Plan::default(), "Later"),
-        "is held, since the state `waiting` is none of `open`, `held (<why>)`, `done` and `dropped`"
+        "is waiting"
     );
 }
 

@@ -251,14 +251,14 @@ fn a_row_of_another_task_comes_first_where_the_after_cell_names_it() {
         "Prices | dev-1 | any | open",
         "Quill | dev-1 | any | open",
         "Nib | dev-1 | any | open",
-        "Brush | dev-1 (took; was free (developer)) | after Nib | open",
+        "Brush | dev-1 (took; was free (developer)) | Nib | open",
     ];
     page.write("T-0004", "plan.md", &ordered(&theirs));
     let rows = [
         "Nib | dev-1 | any | done",
-        "Shelf | dev-1 | after T-0004 Brush | open",
+        "Shelf | dev-1 | T-0004 Brush | open",
         "Cart | dev-1 | T-0004 Pen | open",
-        "Till | dev-1 | after T-0004 Ink, T-0004 Pen, T-0004 Ink | open",
+        "Till | dev-1 | T-0004 Ink, T-0004 Pen, T-0004 Ink | open",
         "Sign | dev-1 | `T-0004 Quill` | open",
         "Door | dev-1 | T-0004 Paint | open",
     ];

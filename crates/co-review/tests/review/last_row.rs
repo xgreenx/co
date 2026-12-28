@@ -136,7 +136,7 @@ fn a_row_that_waits_for_an_open_row_is_named_and_not_counted() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
-        ("B", "dev-row", "after A", "open"),
+        ("B", "dev-row", "A", "open"),
     ])?;
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?.to_string();
@@ -310,7 +310,7 @@ fn a_free_row_that_waits_is_not_named() -> Outcome {
     let desk = desk()?;
     desk.plan(&[
         ("A", "dev-row", "any", "open"),
-        ("F", "free (developer)", "after A", "open"),
+        ("F", "free (developer)", "A", "open"),
     ])?;
     desk.linked(ONE)?;
     let last = desk.heard(&[])?.ok_or("nobody heard")?;

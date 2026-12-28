@@ -425,8 +425,11 @@ fn a_row_says_when_its_line_was_last_written() {
             .collect::<Vec<_>>()
     };
     fs::create_dir_all(git.root().join("T-0001")).expect("the folder");
-    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"]))
-        .expect("the plan");
+    fs::write(
+        &file,
+        plan(&["Cart | dev-1 | open", "Till | free (developer) | open"]),
+    )
+    .expect("the plan");
     let days = ["2026-05-01T01:00:00+00:00", "2026-05-02T01:00:00+00:00"];
     for args in [
         &["add", "T-0001/plan.md"][..],
