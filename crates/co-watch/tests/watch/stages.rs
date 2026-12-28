@@ -481,6 +481,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             public: false,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         };
         let [added, started, ended] = times.map(|time| time.map(at));

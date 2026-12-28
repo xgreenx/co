@@ -272,8 +272,8 @@ impl Callers for InClone {
 /// The clone that the caller stands in.
 #[derive(Debug)]
 pub(crate) struct Here {
-    clone: PathBuf,
-    repo: Repo,
+    pub(crate) clone: PathBuf,
+    pub(crate) repo: Repo,
 }
 
 impl Here {
@@ -311,7 +311,7 @@ impl Here {
     }
 
     /// Where the change that ends at `head` left origin's main branch: the one that the clone was told of, else `main`.
-    fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
+    pub(crate) fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
         let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD])?;
         let main = match told {
             Some(main) => Some(main),

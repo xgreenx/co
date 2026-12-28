@@ -14,10 +14,13 @@ layer = 1
 test = false
 
 [dependencies]
+# base64, flate2: the names of the tests that a run keeps to, as one word of its command.
+base64.workspace = true
 # cargo_metadata: the messages in which a build names the programs it made.
 cargo_metadata.workspace = true
 co-core.workspace = true
 co-sys.workspace = true
+flate2.workspace = true
 jiff.workspace = true
 # hex: the name of a clone's build folder on the other machine, as text.
 hex.workspace = true

@@ -361,11 +361,7 @@ impl<'l> Taken<'l> {
                 .end
                 .as_ref()
                 .map_or("not ended".to_owned(), ToString::to_string);
-            done.push(format!(
-                "run {} of `{}`: {end}",
-                run.id,
-                run.what.command.join(" ")
-            ));
+            done.push(format!("run {} of `{}`: {end}", run.id, run.what.said()));
         }
         if let Some(step) = self
             .step()

@@ -571,6 +571,7 @@ impl Lanes {
             && what.server.is_none()
             && what.in_turn.is_none()
             && self.leaves(what)
+            && what.picked.is_none()
             && NamedTests::every(&what.command).is_some()
     }
 

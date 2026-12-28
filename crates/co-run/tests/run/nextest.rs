@@ -5,6 +5,8 @@ use std::{
     process::Command,
 };
 
+use co_run::PickedTests;
+
 use crate::away::{
     Bench,
     Outcome,
@@ -29,9 +31,9 @@ impl Bench {
         if words.join(" ") == command {
             return Ok(None);
         }
-        assert_eq!(words[5], own.to_string(), "{command}");
-        assert_eq!(words[6..6 + own].join(" "), command);
-        Ok(Some((words[6 + own..].join(" "), words[4] == "texts")))
+        assert_eq!(words[5..7], ["", &own.to_string()], "{command}");
+        assert_eq!(words[7..7 + own].join(" "), command);
+        Ok(Some((words[7 + own..].join(" "), words[4] == "texts")))
     }
 }
 
@@ -138,5 +140,42 @@ fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
         let told = printed.split_whitespace().collect::<Vec<_>>().join(" ");
         assert_eq!((told.as_str(), done.status.code()), (ran, Some(code)));
     }
+    Ok(())
+}
+
+/// Breaks: run every test on a machine or for a project without nextest; test the texts beside the picked ones; or hide the
+/// end of a run.
+#[test]
+fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Outcome {
+    let bench = Bench::open()?;
+    let command = "cargo test --workspace";
+    let sent = |bench: &Bench| -> Outcome<Vec<String>> {
+        let names = ["shims::a_link_stands", "it_stands"].map(str::to_owned);
+        let mut what = bench.run(&command.split(' ').collect::<Vec<_>>())?;
+        what.picked = PickedTests::of(names.into(), 9)?;
+        assert_eq!(what.said(), "cargo test --workspace (2 of 9 tests)");
+        Ok(bench.job(&what)?.command)
+    };
+    let without = sent(&bench)?;
+    bench.commit(&[(SETTINGS, "")])?;
+    let with = sent(&bench)?;
+    let picks = "-- --exact it_stands shims::a_link_stands";
+    let own = format!("{command} {picks}\n");
+    let nextest = format!("{BEGINS} --workspace {picks}\n");
+    for (words, has, ran) in [(&without, 0, &own), (&with, 1, &own), (&with, 0, &nextest)]
+    {
+        let cargo = format!(
+            "cargo() {{ [ \"$*\" = 'nextest --version' ] && return {has}; echo \"cargo $*\"; return 100; }}\n"
+        );
+        let done = Command::new("bash")
+            .arg("-c")
+            .arg(cargo + &words[2])
+            .args(&words[3..])
+            .output()?;
+        assert_eq!(&String::from_utf8(done.stdout)?, ran);
+        assert_eq!(done.status.code(), Some(100));
+    }
+    let many = (0..20_000).map(|number| format!("a::test_{}", number * 7_919));
+    assert_eq!(PickedTests::of(many.collect(), 20_000)?, None);
     Ok(())
 }

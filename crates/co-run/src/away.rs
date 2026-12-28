@@ -411,7 +411,9 @@ impl Away<'_> {
                 // What `command` has before the member's own words leads to their folder.
                 let mut command = command;
                 let own = command.split_off(command.len() - what.command.len());
-                command.extend(Nextest::instead(&git, &goes, &what.folder, own)?);
+                let picked = what.picked.as_ref();
+                let own = Nextest::instead(&git, &goes, &what.folder, own, picked)?;
+                command.extend(own);
                 (goes, command)
             }
         };

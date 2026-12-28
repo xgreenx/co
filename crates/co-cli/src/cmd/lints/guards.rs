@@ -203,6 +203,7 @@ impl Guards<'_, '_> {
             public: false,
             part: None,
             in_turn: Some(turn.clone()),
+            picked: None,
             github: None,
         };
         if !Lanes::of(self.company.build())?.leaves(&what) {
