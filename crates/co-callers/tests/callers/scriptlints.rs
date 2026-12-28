@@ -157,13 +157,14 @@ fn told_of(names: &str) -> String {
     )
 }
 
-/// Breaks: walk to each name from the begin of its line; or look through all names, or all strings, for each listener: then
-/// this takes hours. Or count a column in bytes.
+/// Breaks: walk to each name from the begin of its line; look through all names, or all strings, for each listener; or look
+/// for each name on its whole line, as a route of Rust is looked for: then this takes minutes or hours, and a run ends it.
+/// Or count a column in bytes.
 #[test]
 fn a_packed_script_is_read_in_one_pass() -> Outcome {
     let shown = "/* \u{fc} \u{1f600} */const a = () => 1;";
     let heard = "x.addEventListener('click',a);";
-    let (begins, many) = (shown.encode_utf16().count(), 5_000);
+    let (begins, many) = (shown.encode_utf16().count(), 10_000);
     let names = (0..many).map(|nth| {
         let begins = begins + nth * heard.len();
         format!("[1,{},5],[1,{},1]", begins + 2, begins + 27)

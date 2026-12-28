@@ -496,12 +496,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         let mut tried = BTreeSet::new();
         kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
         let mut followed: Vec<_> = repos.iter().cloned().collect();
-        followed.sort_by_cached_key(|repo| Reverse(self.last_push(repo)));
         if !followed.is_empty() {
-            turns.lines.mains.keep_only(&followed);
+            turns.lines.cut_mains.keep_only(&followed);
         }
-        turns.lines.mains.join(&followed);
-        for repo in turns.lines.mains.waiting().to_vec() {
+        // Where nobody works, nobody waits.
+        followed.sort_by_cached_key(|repo| {
+            let cut = turns.lines.cut_mains.place(repo);
+            (cut, Reverse(self.last_push(repo)))
+        });
+        for repo in followed {
             kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
             kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
@@ -659,7 +662,6 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        turns.lines.mains.begins(repo);
         turns.lines.under_way = Some(UnderWay {
             repo: repo.clone(),
             head: None,
@@ -669,6 +671,7 @@ impl<G: GitHub> CallersIndex<G> {
         let watched = self.watched(repo);
         let built = watched.build(at, &watched.shelf(), (&newest, None), now);
         turns.lines.under_way = None;
+        turns.lines.cut_mains.ends(repo);
         saved
             .and(built)
             .and(turns.save().map_err(CallersIndexError::from))

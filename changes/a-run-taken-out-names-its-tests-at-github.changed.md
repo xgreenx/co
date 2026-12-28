@@ -1,0 +1,1 @@
+- **`co run out` names the tests of a run that go on at GitHub,** and the command by which the manager ends them.
