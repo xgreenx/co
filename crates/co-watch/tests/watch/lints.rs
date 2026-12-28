@@ -177,11 +177,21 @@ pub(crate) struct Case {
 
 /// The requests that were turned back into drafts, by their links.
 #[derive(Default)]
-pub(crate) struct Turned(Mutex<Vec<String>>);
+pub(crate) struct Turned {
+    links: Mutex<Vec<String>>,
+    /// Whether GitHub refuses each.
+    refuses: AtomicBool,
+}
 
 impl ToDraft for Turned {
     fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
-        self.0.lock().expect("the requests").push(pr.to_string());
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err(Refusal::new("GitHub does not answer"));
+        }
+        self.links
+            .lock()
+            .expect("the requests")
+            .push(pr.to_string());
         Ok(())
     }
 }
@@ -387,6 +397,11 @@ impl Case {
         let mut case = Case::new();
         case.passes(&commit_id("c"), Arc::new(Elsewhere));
         case.looks
+    }
+
+    /// The links of those turned back so far.
+    fn turned(&self) -> Vec<String> {
+        self.turned.links.lock().expect("the requests").clone()
     }
 
     /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
@@ -772,8 +787,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         tell.text
     );
     assert_eq!(case.pass(&head), (Vec::new(), false), "the same head");
-    let turned = case.turned.0.lock().expect("the requests").clone();
-    assert_eq!(turned, [URL], "it is a draft again");
+    assert_eq!(case.turned(), [URL], "it is a draft again");
 
     let broken = case.push("onchain/program/src/next.rs", "pub fn next(row: Row {}\n");
     let why = Why::Hindered("error: no `)`, at next.rs:1:16".to_owned());
@@ -797,6 +811,29 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         (Vec::new(), false),
         "a head that adds none"
     );
+}
+
+/// Breaks: turn a request back at the pass whose message may still be lost, so that its author never hears of it; or try it
+/// once alone where GitHub does not answer.
+#[test]
+fn a_request_goes_back_to_a_draft_once_its_author_was_told() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[NEXT]);
+    assert_eq!(case.pass(&head).0.len(), 1);
+    assert!(case.turned().is_empty(), "its message is not posted yet");
+
+    // The daemon ended before the message went out.
+    case.told = LintsTold::default();
+    case.looks = HeadLooks::default();
+    assert_eq!(case.pass(&head).0.len(), 1, "it is told again");
+    assert!(case.turned().is_empty());
+
+    case.turned.refuses.store(true, Ordering::Relaxed);
+    assert_eq!(case.pass(&head).0, []);
+    case.turned.refuses.store(false, Ordering::Relaxed);
+    assert_eq!(case.pass(&head).0, []);
+    assert_eq!(case.turned(), [URL]);
 }
 
 /// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it.

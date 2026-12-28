@@ -510,8 +510,8 @@ pub trait ToDraft: Send + Sync {
 }
 
 /// The duty: it keeps what the lints say of the last commit of each request that is ready, by which that merges or not. One
-/// whose later push adds what they refuse, or what they can't read for its own fault, goes back to a draft, and its author
-/// hears why.
+/// whose later push adds what they refuse, or what they can't read for its own fault, goes back to a draft at the pass
+/// after the one that told its author why.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -536,6 +536,21 @@ pub struct Lints<G> {
 pub struct LintsTold(pub BTreeMap<String, Sha>);
 
 impl<G> Lints<G> {
+    /// Turns back each of the `ready` requests whose author was `told` at its last commit, while that still stops it. So the
+    /// message always goes first, and a try that failed is made again at the next pass.
+    fn turn_back(&self, ready: &[UnderReview], told: &LintsTold) {
+        for UnderReview { pr, head, .. } in ready {
+            let is_told = told.0.get(&pr.to_string()) == Some(head);
+            let stop = self.looks.stops(pr, head, &UnreadFiles::default());
+            if is_told
+                && let Some(Gap::Author(_)) = stop
+                && let Err(error) = self.drafts.to_draft(pr)
+            {
+                tracing::warn!(%pr, %error, "lints: it was not made a draft");
+            }
+        }
+    }
+
     /// Those of `open` to look at `now`, each with the builds there are of it. One whose builds do not read is tried at the
     /// next pass.
     fn due(
@@ -606,6 +621,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
             links.contains(link) || link.parse().is_ok_and(of_unknown)
         });
+        self.turn_back(&due, told);
         let due = self.due(due, now);
         if due.is_empty() {
             return Ok(Vec::new());
@@ -640,17 +656,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             // One message says all of a commit: it waits for the first build, but for no other try of one that failed.
             let is_whole = !linted.waits(&rules) || builds.are_tried_again();
             if let Some(Gap::Author(why)) = stop.filter(|_| is_whole && !is_told) {
-                let turned = self.drafts.to_draft(&request.pr);
-                let stands = match &turned {
-                    Ok(()) => format!(
-                        "is a draft again. Mend it, then run `gh pr ready {link}`"
-                    ),
-                    Err(error) => {
-                        tracing::warn!(%link, %error, "lints: it was not made a draft");
-                        "does not merge until it is mended".to_owned()
-                    }
-                };
-                let text = format!("**{link} {stands}.** At {}, {why}", request.head);
+                let text = format!(
+                    "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
+                    request.head
+                );
                 let author = authors.get(&request.pr);
                 tells.extend(
                     author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
