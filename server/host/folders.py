@@ -18,8 +18,8 @@ from pathlib import Path
 
 STORE = Path("/var/lib/build-server/folders")
 SOCKET = "/run/build-folders.sock"
-# Of a disk, by what it takes on the server. A job of xgreenx/co writes 3 GB at most.
-LARGEST = 3 * 10**9
+# Of a disk, by what it takes on the server. The build of the largest tests of xgreenx/co writes 5 GB.
+LARGEST = 6 * 10**9
 STANDING = 60
 TOGETHER = 200 * 10**9
 FREE = 100 * 10**9

@@ -326,6 +326,11 @@ impl Target {
 }
 
 impl Piece {
+    /// Whether it is a function or a method.
+    pub(crate) fn is_function(&self) -> bool {
+        self.name.ends_with("().")
+    }
+
     /// Its last name, without what tells its kind.
     pub(crate) fn last(&self) -> &str {
         let name = self.name.trim_end_matches(['(', ')', '.', '#', '!']);

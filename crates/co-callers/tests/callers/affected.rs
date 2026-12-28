@@ -3,7 +3,11 @@
 use co_callers::{
     Affected,
     Picked,
+    RECORD,
+    RanFunction,
+    Record,
     Shelf,
+    Test,
 };
 use co_core::{
     Sha,
@@ -424,6 +428,42 @@ impl Base {
         self.affected_by(&head)
     }
 
+    /// Keeps a record by which each test of `kit` ran the functions that begin with a text of its commit, in `lib.rs` or, where
+    /// that has none, in `near.rs`.
+    fn record(&self, tests: &[(&str, &[&str])]) -> Outcome {
+        let mut record = Record {
+            version: RECORD,
+            commit: self.commit.clone(),
+            functions: Vec::new(),
+            tests: BTreeMap::new(),
+            skipped: BTreeSet::new(),
+        };
+        for (name, begins) in tests {
+            let mut ran = BTreeSet::new();
+            for begins in *begins {
+                let found = [KIT_LIB, "kit/src/near.rs"].into_iter().find_map(|file| {
+                    let text = fs::read_to_string(self.program.path().join(file)).ok()?;
+                    let (above, _) = text.split_once(begins)?;
+                    Some((file, above.lines().count() + begins.lines().count()))
+                });
+                let (file, first) = found.ok_or("no such function")?;
+                let first = u32::try_from(first)?;
+                ran.insert(u32::try_from(record.functions.len())?);
+                record.functions.push(RanFunction {
+                    file: file.to_owned(),
+                    first,
+                    last: first + 2,
+                });
+            }
+            let test = Test {
+                program: "kit::kit".to_owned(),
+                name: (*name).to_owned(),
+            };
+            record.tests.insert(test, ran);
+        }
+        Ok(self.shelf.keep_record(&record)?)
+    }
+
     /// The names of the tests that `change` picks, none for a whole package.
     fn picked(&self, change: &Change<'_>) -> Outcome<Vec<String>> {
         match self.affected(change)?.picked {
@@ -807,6 +847,48 @@ fn a_piece_counts_as_it_stands_with_the_comments_that_code_may_read() -> Outcome
         ("    fails()?;\n", "    fails(\n    )?;\n", &[]),
     ] {
         assert_eq!(base.picked(&Change(KIT_LIB, old, new))?, tests, "{old}");
+    }
+    Ok(())
+}
+
+/// Breaks: follow the calls of a test past what it ran; miss what it ran by a way that no call shows; forget a function that
+/// no test ran, or a type that a function names which ran; or pick no test that the record lacks.
+#[test]
+fn a_test_is_picked_by_what_it_ran() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let put = "impl Store for Disk {\n    fn put(&self) -> u8 {";
+    base.record(&[
+        ("a_disk_is_written", &["pub fn writes(", put]),
+        ("a_fake_is_written", &["pub fn writes("]),
+        ("a_step_is_gone", &["pub fn steps("]),
+        ("one_is_chosen", &["pub fn chooses(", "    pub fn go("]),
+        ("a_type_is_made", &[]),
+        ("it_stands_alone", &[]),
+    ])?;
+    let near = "kit/src/near.rs";
+    let of_disk = "1\n    }\n}\n\npub struct Fake";
+    let changed = of_disk.replacen('1', "21", 1);
+    for (change, tests) in [
+        (
+            Change(KIT_LIB, of_disk, &changed),
+            &["a_disk_is_written"][..],
+        ),
+        (Change(near, "11", "31"), &["one_is_chosen"]),
+        (
+            Change(KIT_LIB, "        3\n", "        23\n"),
+            &["a_disk_is_written", "a_fake_is_written"],
+        ),
+        (
+            Change(KIT_LIB, "pub wide", "#[doc(hidden)]\n    pub wide"),
+            &["a_type_is_made"],
+        ),
+        (
+            Change(KIT_LIB, "    10\n", "    30\n"),
+            &["it_stands_alone", "the_program_runs"],
+        ),
+        (Change(KIT_LIB, "drop(7)", "drop(27)"), &["a_lock_is_held"]),
+    ] {
+        assert_eq!(base.picked(&change)?, tests, "{}", change.1);
     }
     Ok(())
 }
