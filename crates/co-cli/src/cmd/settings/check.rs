@@ -7,6 +7,7 @@ use std::{
     },
     fmt,
     fs,
+    io,
     path::{
         Path,
         PathBuf,
@@ -32,6 +33,7 @@ use co_core::{
     Build,
     Compaction,
     Config,
+    ConfigError,
     Env,
     Home,
     IfThere as _,
@@ -546,7 +548,20 @@ impl Found {
     /// Each folder that a build gets is one that it may have; one that is not installed is told.
     fn compiles(&mut self, build: &Build, home: &Home) {
         let what = format!("build/{COMPILES}");
-        let given = Machine::of(build).and_then(|table| table.given(build, home));
+        let Some(table) = self.hold(&what, Machine::of(build)) else {
+            return;
+        };
+        let given = match table.given(build, home) {
+            // Under the lock nobody looks into its places; the daemon, which gives the folders, does.
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                self.told
+                    .push(format!("the folders of {what} are not checked: {source}"));
+                return;
+            }
+            given => given,
+        };
         let Some(given) = self.hold(&what, given) else {
             return;
         };
