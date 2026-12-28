@@ -659,6 +659,11 @@ impl JobLog<'_> {
         }
     }
 
+    /// Whether it holds the last line that GitHub's runner writes of a job.
+    pub fn is_whole(&self) -> bool {
+        self.0.trim_end().ends_with(" Cleaning up orphan processes")
+    }
+
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
     /// job never ran what it means.
     pub fn results(&self, named: &NamedTests) -> Option<Results> {
