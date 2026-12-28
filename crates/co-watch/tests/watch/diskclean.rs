@@ -132,6 +132,7 @@ fn the_manager_hears_once_what_went() {
     watch.comes_to(CameTo::Went(Ran {
         began: began(),
         ended: Some(began()),
+        by_itself: true,
         free_before: 40 * GB,
         free_after: Some(63 * GB),
         went: vec![

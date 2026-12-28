@@ -1,7 +1,11 @@
 //! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
 
 use std::{
-    fs,
+    fs::{
+        self,
+        File,
+    },
+    os::unix::fs::MetadataExt as _,
     slice,
     sync::{
         Arc,
@@ -15,6 +19,7 @@ use std::{
     time::{
         Duration,
         Instant,
+        SystemTime,
     },
 };
 
@@ -376,6 +381,38 @@ fn what_nobody_used_for_a_day_goes_without_a_press() {
     assert!(ran.ended.is_some() && !page.has_package());
 }
 
+/// Break: go by the time a file was written alone. An installed package keeps the one it had elsewhere.
+#[test]
+fn what_came_lately_stays_whatever_time_it_bears() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let year = Duration::from_secs(365 * 24 * 3600);
+    for path in ["cache/package", "cache"] {
+        let held = File::open(page.home.path().join(path)).expect("a path");
+        held.set_modified(SystemTime::now() - year).expect("a time");
+    }
+    assert_eq!(page.freed(), CameTo::Nothing);
+    assert!(page.has_package());
+}
+
+/// Break: tell of the last run, whoever asked for it.
+#[test]
+fn a_press_after_a_run_without_one_is_not_told_as_that_run() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    fs::write(page.home.path().join("cache/closed"), "").expect("a file");
+    let began = page.looks.begin().expect("a run").expect("one begins");
+    for _ in 0..2 {
+        page.go.send(()).expect("a machine");
+    }
+    let marks = [page.settled().kinds[1].mark.clone()];
+    page.looks.free(&marks).expect("a press");
+    for _ in 0..2 {
+        page.go.send(()).expect("a machine");
+    }
+    assert!(page.settled().facts.run.is_some() && !page.has_package());
+    let came_to = page.looks.came_to(began).expect("an answer");
+    assert_eq!(came_to, CameTo::Nothing);
+}
+
 /// Breaks: leave out the age, the closed paths, or what goes at a press alone.
 #[test]
 fn what_is_new_closed_or_the_owners_to_press_stays_without_a_press() {
@@ -628,4 +665,41 @@ fn a_text_with_what_the_page_never_shows_has_a_stand_in_there() {
     let run = page.settled().facts.run.expect("a run");
     let stand_in = "a name the page does not show".to_owned();
     assert_eq!(run.docker, Some(GaveBack::Nothing(stand_in)));
+}
+
+/// Break: end nothing that a dead run left where a look finds nothing else to go.
+#[test]
+fn a_run_without_a_press_ends_what_a_dead_one_moved_aside() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    let aside = page.home.path().join("cache/.co-disk-goes");
+    fs::create_dir(&aside).expect("a folder");
+    fs::rename(page.home.path().join("cache/package"), aside.join("0")).expect("a move");
+    let held = fs::symlink_metadata(&aside).expect("the folder");
+    let line = format!(
+        r#"{{"takes":{{"kind":"caches","name":"cache","aside":"{}","dev":{},"ino":{},"paths":[]}}}}"#,
+        aside.display(),
+        held.dev(),
+        held.ino()
+    );
+    fs::write(page.home.path().join("runs"), line).expect("the log");
+    page.freed();
+    assert!(!aside.exists(), "what was moved aside stays on the disk");
+}
+
+/// Break: answer a press with the run that no press began.
+#[test]
+fn a_press_beside_a_run_without_one_deletes_or_is_refused() {
+    let page = Page::itself(BY_ITSELF, LATER);
+    fs::write(page.home.path().join("cache/closed"), "").expect("a file");
+    let marks = [page.looked().kinds[1].mark.clone()];
+    page.looks.begin().expect("a run").expect("one begins");
+    let pressed = page.looks.free(&marks);
+    for _ in 0..5 {
+        page.go.send(()).expect("a machine");
+    }
+    page.settled();
+    assert!(
+        pressed.is_err() || !page.has_package(),
+        "the press came to nothing: {pressed:?}"
+    );
 }
