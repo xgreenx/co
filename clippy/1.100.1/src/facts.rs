@@ -849,9 +849,8 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             return;
         };
         // A closure or a `static` inside of a function, as `tracing` writes one, does not run that function.
-        let runs = |id: DefId| {
-            matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
-        };
+        let runs =
+            |id: DefId| matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn);
         if runs(item) && !runs(id) {
             return;
         }

@@ -1,10 +1,8 @@
 //! The loops over items, by whom they call for each.
 
-use std::{
-    collections::{
-        BTreeSet,
-        HashSet,
-    },
+use std::collections::{
+    BTreeSet,
+    HashSet,
 };
 
 use clippy_utils::higher::ForLoop;
@@ -371,8 +369,7 @@ pub(crate) struct Loops<'l, 'tcx> {
 
 impl<'tcx> Visitor<'tcx> for Loops<'_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-        if let Some([_, runs]) = expr.each_item(self.typeck, self.tcx)
-        {
+        if let Some([_, runs]) = expr.each_item(self.typeck, self.tcx) {
             let mut calls = BTreeSet::new();
             let mut once = Body::of(self.tcx, self.owner, Runs::ForEach, &mut calls);
             once.visit_expr(runs);
