@@ -83,6 +83,7 @@ fn linted(functions: &[&str], from: usize) -> Outcome<Linted> {
     Ok(Linted {
         looks: [(lint.clone(), BTreeMap::new())].into(),
         finds: finds.collect(),
+        by_hand: Vec::new(),
     })
 }
 

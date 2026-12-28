@@ -15,10 +15,6 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
-use flate2::{
-    Compression,
-    write::GzEncoder,
-};
 use std::{
     collections::{
         BTreeMap,
@@ -26,9 +22,9 @@ use std::{
     },
     fs::{
         self,
-        File,
+        Permissions,
     },
-    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
 };
 use tempfile::TempDir;
 
@@ -390,7 +386,7 @@ struct Base {
     program: Program,
     commit: Sha,
     shelf: Shelf,
-    state: TempDir,
+    _state: TempDir,
 }
 
 impl Base {
@@ -404,7 +400,7 @@ impl Base {
             program,
             commit: index.commit().clone(),
             shelf,
-            state,
+            _state: state,
         })
     }
 
@@ -470,12 +466,7 @@ impl Base {
             };
             record.tests.insert(test, ran);
         }
-        let folder = self.state.path().join("indexes/a/shop");
-        let file = File::create(folder.join(format!("{}.ran.gz", self.commit)))?;
-        let mut packed = GzEncoder::new(file, Compression::fast());
-        serde_json::to_writer(&mut packed, &record)?;
-        packed.finish()?;
-        Ok(())
+        Ok(self.shelf.keep_record(&record)?)
     }
 
     /// The names of the tests that `change` picks, none for a whole package.
@@ -967,6 +958,7 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
         ("", "a", ".b()", 3_000, true),
         ("if a {} else ", "{}", "", 3_000, true),
         ("[", "1", "]", 3_000, true),
+        ("<", "1", "", 12_000, false),
         ("(1>", "1", ")", 60_000, false),
         ("match a { _ => ", "1", " }", 50_000, false),
         ("!", "true", "", 200_000, false),
@@ -984,12 +976,23 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
             "{deep} times {opens:.20}{closes:.20}"
         );
     }
+    for (deep, whole) in [(100, 0), (12_000, 1)] {
+        let modules = ["mod a { ", "}"].map(|one| one.repeat(deep)).concat();
+        let new = format!("{modules}\n\n{before}");
+        let found = base.affected(&Change(KIT_LIB, before, &new))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { whole: all, .. } if all.len() == whole),
+            "{deep} modules: {:?}",
+            found.picked
+        );
+    }
     Ok(())
 }
 
 /// Breaks: hold a change against its own base alone; take a list that is not there for one without a change; ask for an
 /// index of the change; take the farther of two lists, or the nearer one where only the other has a record; or let go of the
-/// lists that open requests need, a stranger's among them.
+/// lists that open requests need, a stranger's among them; or fail for a record or a list that is damaged, also where it may
+/// not be removed.
 #[test]
 fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcome {
     let program = Program::of(&FILES)?;
@@ -1029,17 +1032,31 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
     let nearer = picked(&shelf)?.ok_or("no list")?;
     assert_eq!(nearer.since, base, "both have one");
 
-    let record = format!(
-        r#"{{"version":{RECORD},"commit":"{}","functions":[],"tests":{{}},"skipped":[]}}"#,
-        first.commit()
-    );
-    let kept = state.path().join("indexes/a/shop");
-    let file = File::create(kept.join(format!("{}.ran.gz", first.commit())))?;
-    let mut packed = GzEncoder::new(file, Compression::fast());
-    packed.write_all(record.as_bytes())?;
-    packed.finish()?;
+    shelf.keep_record(&Record {
+        version: RECORD,
+        commit: first.commit().clone(),
+        functions: Vec::new(),
+        tests: BTreeMap::new(),
+        skipped: BTreeSet::new(),
+    })?;
     let recorded = picked(&shelf)?.ok_or("no list")?;
     assert_eq!(recorded.since, *first.commit(), "it alone has a record");
+
+    let folder = state.path().join("indexes/a/shop");
+    let record = folder.join(format!("{}.ran-1.gz", first.commit()));
+    let whole = fs::read(&record)?;
+    for (bytes, mode) in [(&whole[..whole.len() / 2], 0o500), (&[], 0o700)] {
+        fs::write(&record, bytes)?;
+        fs::set_permissions(&folder, Permissions::from_mode(mode))?;
+        let without = picked(&shelf)?.ok_or("no list")?;
+        assert_eq!(without.since, base, "a damaged record is none");
+    }
+    let list = folder.join(format!("{base}.tests-2.gz"));
+    assert!(list.is_file(), "{}", list.display());
+    fs::write(&list, [])?;
+    assert_eq!(picked(&shelf)?, None);
+    let farther = picked(&shelf)?.ok_or("no list")?;
+    assert_eq!(farther.since, *first.commit(), "a damaged list is let go");
     Ok(())
 }
 

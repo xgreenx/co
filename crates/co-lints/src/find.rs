@@ -136,6 +136,9 @@ pub struct Linted {
     pub looks: BTreeMap<LintName, BTreeMap<String, Gap>>,
     /// What they found.
     pub finds: Vec<Found>,
+    /// What no lint can look at in such a change, a line each: somebody does it by hand.
+    #[serde(default)]
+    pub by_hand: Vec<String>,
 }
 
 impl Linted {
@@ -151,6 +154,7 @@ impl Linted {
             self.looks.entry(lint).or_default().extend(gaps);
         }
         self.finds.extend(other.finds);
+        self.by_hand.extend(other.by_hand);
         self
     }
 
@@ -268,10 +272,17 @@ impl Linted {
     /// What did not read, a line each; none where all did.
     pub fn unread(&self) -> Option<String> {
         let gaps = self.gaps(|_| true);
-        let lines: String = gaps
-            .iter()
-            .map(|(gap, files)| format!("- {}\n", Linted::told(gap, files)))
-            .collect();
+        let gaps = gaps.iter().map(|(gap, files)| Linted::told(gap, files));
+        Linted::lines(gaps)
+    }
+
+    /// What somebody looks at by hand, a line each; none where there is nothing.
+    pub fn by_hand(&self) -> Option<String> {
+        Linted::lines(self.by_hand.iter())
+    }
+
+    fn lines(all: impl Iterator<Item = impl fmt::Display>) -> Option<String> {
+        let lines: String = all.map(|one| format!("- {one}\n")).collect();
         (!lines.is_empty()).then_some(lines)
     }
 }

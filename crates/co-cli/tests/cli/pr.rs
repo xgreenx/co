@@ -2727,6 +2727,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
+            by_hand: Vec::new(),
         },
         missed(Gap::NotYet("its build has not come".to_owned())),
         missed(Gap::Tool("the disk is full".to_owned())),

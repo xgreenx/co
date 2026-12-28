@@ -85,7 +85,12 @@ impl Place {
     pub(crate) fn holds(self, other: Place) -> bool {
         self.source == other.source
             && self.start <= other.start
-            && other.start + other.length <= self.start + self.length
+            && other.end() <= self.end()
+    }
+
+    /// The first byte behind it.
+    pub(crate) fn end(self) -> usize {
+        self.start + self.length
     }
 }
 
@@ -132,6 +137,16 @@ pub(crate) enum Declared {
     StructDefinition(Struct),
     #[serde(other)]
     Other,
+}
+
+impl Declared {
+    /// The function it is; none for a modifier.
+    pub(crate) fn function(&self) -> Option<&Function> {
+        match self {
+            Declared::FunctionDefinition(function) => Some(function),
+            _ => None,
+        }
+    }
 }
 
 /// A contract, an interface or a library.
@@ -187,6 +202,9 @@ pub(crate) struct Function {
     /// Those it takes the place of.
     #[serde(default)]
     pub(crate) base_functions: Vec<Id>,
+    /// The same of a modifier.
+    #[serde(default)]
+    pub(crate) base_modifiers: Vec<Id>,
 }
 
 /// What a function is.
@@ -278,6 +296,7 @@ pub(crate) enum Changes {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Invocation {
+    pub(crate) src: Place,
     pub(crate) modifier_name: Path,
     #[serde(default)]
     pub(crate) arguments: Option<Vec<Expression>>,
@@ -386,6 +405,7 @@ pub(crate) struct Clause {
 #[serde(tag = "nodeType", rename_all_fields = "camelCase")]
 pub(crate) enum Expression {
     Assignment {
+        src: Place,
         operator: String,
         left_hand_side: Box<Expression>,
         right_hand_side: Box<Expression>,
@@ -397,10 +417,12 @@ pub(crate) enum Expression {
         right_expression: Box<Expression>,
     },
     UnaryOperation {
+        src: Place,
         operator: String,
         sub_expression: Box<Expression>,
     },
     Conditional {
+        src: Place,
         condition: Box<Expression>,
         true_expression: Box<Expression>,
         false_expression: Box<Expression>,
@@ -413,6 +435,7 @@ pub(crate) enum Expression {
         type_descriptions: Kind,
     },
     Identifier {
+        src: Place,
         name: String,
         #[serde(default)]
         referenced_declaration: Option<Id>,
@@ -420,6 +443,7 @@ pub(crate) enum Expression {
         type_descriptions: Kind,
     },
     IndexAccess {
+        src: Place,
         base_expression: Box<Expression>,
         index_expression: Option<Box<Expression>>,
         #[serde(default)]
@@ -443,6 +467,7 @@ pub(crate) enum Expression {
     },
     #[serde(rename = "TupleExpression")]
     Tuple {
+        src: Place,
         /// None for a place that is left out.
         components: Vec<Option<Expression>>,
         #[serde(default)]
@@ -498,6 +523,26 @@ impl Expression {
                 type_descriptions, ..
             } => type_descriptions,
             _ => NONE,
+        }
+    }
+}
+
+impl Expression {
+    /// Where one stands that can be a condition; none for a literal.
+    pub(crate) fn place(&self) -> Option<Place> {
+        match self {
+            Expression::Assignment { src, .. }
+            | Expression::BinaryOperation { src, .. }
+            | Expression::UnaryOperation { src, .. }
+            | Expression::Conditional { src, .. }
+            | Expression::FunctionCall(Call { src, .. })
+            | Expression::Identifier { src, .. }
+            | Expression::IndexAccess { src, .. }
+            | Expression::MemberAccess { src, .. }
+            | Expression::Tuple { src, .. } => Some(*src),
+            Expression::FunctionCallOptions { .. }
+            | Expression::IndexRangeAccess { .. }
+            | Expression::Other => None,
         }
     }
 }
