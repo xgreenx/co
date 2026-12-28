@@ -31,6 +31,9 @@ use tempfile::TempDir;
 
 use crate::ran::short_home;
 
+#[cfg(target_os = "macos")]
+mod sandbox;
+
 /// Starts a program in a sandbox that lets `ps` go, which the trial's member needs and no sandbox starts otherwise.
 #[cfg(target_os = "macos")]
 const AROUND: [&str; 3] = [
@@ -225,32 +228,6 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
         "{passed:?}"
     );
     assert!(!tried.folder().exists());
-}
-
-/// macOS starts no sandbox inside another one. Breaks: take the sandbox for there where its program lies; or let a trial
-/// pass that left a step out.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_trial_inside_a_sandbox_names_the_step_it_left_out_and_does_not_pass() {
-    let tried = Tried::open();
-    tried.serves();
-
-    let ran = Process::new(AROUND[0])
-        .args(&AROUND[1..])
-        .arg(tried.company.at("bin/co"))
-        .args(["update", "try", "co"])
-        .current_dir(tried.company.at("bin"))
-        .env("HOME", tried.home.path())
-        .output()
-        .expect("the command");
-
-    let said = String::from_utf8_lossy(&ran.stdout);
-    let why = String::from_utf8_lossy(&ran.stderr);
-    assert!(!ran.status.success(), "{said}{why}");
-    assert!(!said.contains("passed its trial"), "{said}");
-    assert!(why.contains("not tried: the records"), "{why}");
-    assert!(why.contains("Each other step passed"), "{why}");
-    assert!(why.contains("outside the lock"), "{why}");
 }
 
 /// Break: copy the program over what stands there.
