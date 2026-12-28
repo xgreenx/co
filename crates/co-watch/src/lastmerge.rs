@@ -228,16 +228,11 @@ impl<'t> MergedRows<'t> {
         let name = ChangeName::from(pr.clone());
         let merged = self.task.merged_rows(Some((&name, at)));
         let told = plan.every().iter().filter(|row| {
-            let requests = merged.get(row.id()).into_iter().flatten();
-            let requests: BTreeSet<ChangeName> =
-                requests.map(|(one, _)| (*one).clone()).collect();
+            let mut requests = merged.get(row.id()).into_iter().flatten();
             MergedRows::opens(row)
                 && row.state.is_some()
                 && !self.held(row)
-                && requests
-                    .iter()
-                    .any(|one: &ChangeName| self.task.is_one(one, &name))
-                && self.task.opens_look(row.id(), requests).is_some()
+                && requests.any(|(one, _)| self.task.is_one(*one, &name))
         });
         told.filter_map(|row| Some(self.task.take_of(row)?.name.clone()))
             .collect()
