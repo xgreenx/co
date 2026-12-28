@@ -9,7 +9,7 @@ const here = import.meta.dirname
 const typescript = path.join(process.env.CO_TYPESCRIPT ?? here, 'node_modules/typescript')
 
 /** What the script writes of a project of `files`, by their paths. */
-const told = (files) => {
+const told = (files, modules = [[], []]) => {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'lints-')))
   try {
     const project = path.join(folder, 'project')
@@ -19,15 +19,15 @@ const told = (files) => {
       writeFileSync(at, text)
     }
     const facts = path.join(folder, 'facts.json')
-    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify(Object.keys(files)) })
+    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify({ paths: Object.keys(files), modules }) })
     return JSON.parse(readFileSync(facts, 'utf8'))
   } finally {
     rmSync(folder, { recursive: true })
   }
 }
 /** The finds of `lint`, a line each. */
-const finds = (lint, files) =>
-  told(files)
+const finds = (lint, files, modules) =>
+  told(files, modules)
     .finds.filter((one) => one.lint === lint)
     .map((one) => `${one.file}:${one.line} ${one.says}`)
 const branches = (text) => finds('branches-on-one-value', { 'a.ts': text })
@@ -126,11 +126,79 @@ test('a request in a loop is found through the functions that send it', () => {
   assert.deepEqual(requests(`${load}export const all = (ids: number[]) => Promise.all(ids.map((id) => read(id)))\n`), [])
 })
 
+/** What is known of packages: a project's own rows, then the others. */
+const KNOWN = [
+  [{ name: 'heron', calls: [] }],
+  [
+    { name: 'heron', calls: ['ask'] },
+    { name: 'gull', calls: ['default', 'ask', 'query'] },
+    { name: '@shore/*', calls: [] },
+    { name: '@shore/tern-*', calls: ['send'] },
+  ],
+]
+const NEEDS = JSON.stringify({ name: 'shore', dependencies: { gull: '1', heron: '1', crab: '1', '@shore/tern-east': '1', '@shore/sand': '1', shore: '1' } })
+/** What a file with `lines` gives, whose function goes over `ids` with `body`: each find of `lint` without its place. */
+const packaged = (lint, lines, body, more = {}) =>
+  finds(lint, { 'package.json': NEEDS, 'a.ts': `${lines}\nexport const all = async (ids: number[]) => {\n  for (const id of ids) ${body}\n}\n`, ...more }, KNOWN).map((one) => one.replace(/^\S+ /, ''))
+
+// Breaks: know a package by nothing but a declaration; lose it where a name is changed, a value is made, handed on, kept in a
+// field or in another file, or where a type alone names it; or miss a call of the package itself, or of a template.
+test('a call of a package that asks is found by the import that brings it', () => {
+  const asks = (lines, body, more) => packaged('ask-in-loop', lines, body, more)
+  const found = (name) => [`\`${name}\` runs once for each item`]
+  assert.deepEqual(asks("import gull from 'gull'", 'await gull(id)'), found('gull'))
+  assert.deepEqual(asks("import * as birds from 'gull/east'", 'await birds.ask(id)'), found('ask'))
+  assert.deepEqual(asks("import { ask as call } from 'gull'", 'await call(id)'), found('ask'))
+  assert.deepEqual(asks("import { ask } from 'gull'", 'await ask`${id}`'), found('ask'))
+  assert.deepEqual(asks("const { ask } = require('gull')", 'await ask(id)'), found('ask'))
+  assert.deepEqual(asks("const gull = await import('gull')", 'await gull.ask(id)'), found('ask'))
+  assert.deepEqual(asks("import { Gull } from 'gull'\nconst one = new Gull({})", 'await one.nest.query(id)'), found('query'))
+  assert.deepEqual(asks("import { one } from './one'", 'await one.query(id)', { 'one.ts': "import { Gull } from 'gull'\nexport const one = new Gull()\n" }), found('query'))
+  assert.deepEqual(asks("import type { Gull } from 'gull'\nconst through = async (one: Gull, id: number) => await one.query(id)\ndeclare const own: Gull", 'await through(own, id)'), ['`through` runs once for each item and reaches `query`'])
+  const made = "import { Gull } from 'gull'\nconst open = (at: string) => {\n  if (at) return new Gull(at)\n  return undefined\n}\n"
+  assert.deepEqual(asks(`${made}const one = open('a')`, 'await one.query(id)'), found('query'))
+  assert.deepEqual(asks("import { Gull } from 'gull'\nconst open = () => new Gull()", 'await open().query(id)'), found('query'))
+  assert.deepEqual(asks(`${made}type Open = Awaited<ReturnType<typeof open>>\ndeclare const one: Open`, 'await one.query(id)'), found('query'))
+  assert.deepEqual(asks("import type { Gull } from 'gull'\nconst open = async (): Promise<Gull> => JSON.parse('')\nconst one = await open()", 'await one.query(id)'), found('query'))
+  const store = "import { Gull } from 'gull'\nclass Store {\n  constructor(private one: Gull) {}\n  async load(id: number) { await this.one.query(id) }\n}\ndeclare const store: Store"
+  assert.deepEqual(asks(store, 'await store.load(id)'), ['`load` runs once for each item and reaches `query`'])
+})
+
+// Breaks: take what a server answered for the package that asked it; name another call of a package that is known; or go by
+// our rows before the project's, or by the shorter of two names that fit.
+test('a call that is known to ask nobody is right as it is', () => {
+  const both = (lines, body) => ['ask-in-loop', 'ask-not-known'].flatMap((lint) => packaged(lint, lines, body))
+  assert.deepEqual(both("import gull from 'gull'\nconst rows = await gull.ask(0)", 'await rows.ask(id)'), [])
+  assert.deepEqual(both("import gull from 'gull'", 'await gull.nest(id)'), [])
+  assert.deepEqual(both("import heron from 'heron'", 'await heron.ask(id)'), [])
+  assert.deepEqual(both("import sand from '@shore/sand'", 'await sand.send(id)'), [])
+  assert.deepEqual(both("import tern from '@shore/tern-east'", 'await tern.send(id)'), ['`send` runs once for each item'])
+})
+
+// Breaks: say nothing of a package that nobody told of; name one twice, one that no loop waits for, one beside a call that is
+// known to ask, one that the project needs nowhere, as a folder of its own or a part of Node, or the project itself.
+test('a package that nobody knows is named once where a loop waits for it', () => {
+  const unknown = (lines, body) => packaged('ask-not-known', lines, body)
+  const crab = "import crab from 'crab'\nimport gull from 'gull'\nconst through = async (id: number) => await crab.dig(id)"
+  assert.deepEqual(unknown(crab, 'await crab.dig(id)'), ['`dig` of `crab`'])
+  assert.deepEqual(unknown(crab, 'await through(id)'), ['`dig` of `crab`'])
+  assert.deepEqual(unknown(crab, '{ await crab.dig(id); await crab.walk(id) }'), ['`dig` of `crab`'])
+  assert.deepEqual(unknown(crab, '{ const dug = crab.dig(id); await null; void dug }'), [])
+  assert.deepEqual(unknown(crab, '{ await crab.dig(id); await gull.ask(id) }'), [])
+  for (const from of ['src/sand', 'node:fs/promises', 'shore', '@/sand']) assert.deepEqual(unknown(`import sand from '${from}'`, 'await sand.dig(id)'), [], from)
+})
+
 /** What the lint of requests says of a loop over `ids` that runs `body`, with `above` in the lines before it. */
-const looped = (body, above = '') =>
+const looped = (body, above = '', first = '') =>
   requests(
-    `declare const ids: number[]\ndeclare const show: (text: unknown) => void\nconst ask = async (id: number, after?: string) => (await fetch(\`/r/\${id}?\${after}\`)).json()\nexport const all = async () => {\n  let last: string | undefined\n${above}  for (const id of ids) {\n${body}  }\n  return last\n}\n`,
+    `${first}declare const ids: number[]\ndeclare const show: (text: unknown) => void\nconst ask = async (id: number, after?: string) => (await fetch(\`/r/\${id}?\${after}\`)).json()\nexport const all = async () => {\n  let last: string | undefined\n${above}  for (const id of ids) {\n${body}  }\n  return last\n}\n`,
   ).length
+
+// Breaks: take a method at its object for another than at its class.
+test('a request in a loop is found through the method that sends it', () => {
+  const store = 'class Store {\n  async load(id: number) { return fetch(`/r/${id}`) }\n}\nconst store = new Store()\n'
+  assert.equal(looped('    await store.load(id)\n', '', store), 1)
+})
 
 // Breaks: ask about a request that the loop leaves to itself, in each way to leave it; or pass over one that it waits for later.
 test('a loop that waits for no request is right as it is', () => {

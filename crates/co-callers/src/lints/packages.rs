@@ -1,4 +1,5 @@
-//! Which packages ask a network, a database or another program: ours of public ones, and the rows of a project.
+//! Which packages ask a network, a database or another program: ours of public ones, and the rows of a project. Crates and
+//! packages of npm stand apart, since one name may be both.
 
 use crate::facts::{
     crate_of,
@@ -7,6 +8,7 @@ use crate::facts::{
 use serde::{
     Deserialize,
     Deserializer,
+    Serialize,
 };
 use std::{
     collections::{
@@ -33,6 +35,7 @@ struct Known {
     /// The packages that open a socket themselves.
     sockets: Vec<String>,
     package: Vec<Package>,
+    module: Vec<Module>,
 }
 
 /// What is known of a package, or of all whose names begin alike.
@@ -48,6 +51,24 @@ pub(crate) struct Package {
     /// The parts of which a call's path holds one where it asks; none where the name alone tells.
     #[serde(default)]
     within: Vec<String>,
+}
+
+/// What is known of a package of npm, or of all whose names begin alike.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Module {
+    /// Its name, as an import says it; one that ends in `*` fits each that begins so.
+    name: String,
+    /// The names of its calls that ask, `default` for what it is called by itself; none where it asks nobody.
+    #[serde(default)]
+    calls: Vec<String>,
+}
+
+impl Module {
+    /// Those that everybody may use.
+    pub(crate) fn public() -> &'static [Module] {
+        &PUBLIC.module
+    }
 }
 
 /// The name of a package's crate.

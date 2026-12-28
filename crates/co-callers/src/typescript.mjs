@@ -31,7 +31,8 @@ const ONCE = new Set(['catch', 'finally', 'then'])
 /** What asks a server, by its name in the browser's and Node's own library. */
 const ASKS = new Set(['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'sendBeacon'])
 
-const given = JSON.parse(readFileSync(0, 'utf8'))
+/** The paths of the commit; and the packages that are known, the project's own rows before ours. */
+const { paths: given, modules } = JSON.parse(readFileSync(0, 'utf8'))
 const scripts = given.filter((file) => SCRIPT.test(file) && !DECLARES.test(file))
 const whole = (file) => path.join(root, file)
 
@@ -477,13 +478,121 @@ const runsIn = (node) => {
   return undefined
 }
 
-/** Every call and `new`, with what it means. */
+const isCall = (node) => ast.isCallExpression(node) || ast.isNewExpression(node) || ast.isTaggedTemplateExpression(node)
+/** What a call calls. */
+const calledBy = (node) => bare(ast.isTaggedTemplateExpression(node) ? node.tag : node.expression)
+/** Every call and `new`, with what it means and what it asks. A package is not there, so a call of it may mean nothing. */
 const callsOf = (all) =>
-  all.flatMap((node) => {
-    if (!ast.isCallExpression(node) && !ast.isNewExpression(node)) return []
-    const symbol = means(node.expression)
-    return symbol ? [{ node, symbol }] : []
+  all.filter(isCall).flatMap((node) => {
+    const symbol = means(calledBy(node))
+    const asks = askOf(node, symbol)
+    return symbol || asks ? [{ node, symbol, asks }] : []
   })
+
+/** What a package is known by: the row that fits its name the closest, of the project's own before ours. */
+const rowOf = (module) => {
+  const fits = ({ name }) => (name === module ? Infinity : name.endsWith('*') && module.startsWith(name.slice(0, -1)) ? name.length : 0)
+  for (const rows of modules) {
+    const row = rows.filter(fits).sort((one, other) => fits(other) - fits(one))[0]
+    if (row) return row
+  }
+  return undefined
+}
+/** The packages that the project says it needs, but for its own. */
+const needed = new Set(
+  [...manifests.values()].flatMap((says) =>
+    ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((field) => (says[field] && typeof says[field] === 'object' ? Object.keys(says[field]) : [])),
+  ),
+)
+for (const { name } of manifests.values()) needed.delete(name)
+
+/** The package of `text`, what an import names: `@a/b` of `@a/b/c`. `name` is what is taken out of it. */
+const packageAt = (text, name) => ({ module: text.split('/').slice(0, text.startsWith('@') ? 2 : 1).join('/'), name })
+/** The text of an import that stands as a call: `import('a')` or `require('a')`. */
+const loadedBy = (node) => {
+  if (!ast.isCallExpression(node) || !(node.expression.kind === SyntaxKind.ImportKeyword || (ast.isIdentifier(node.expression) && node.expression.text === 'require'))) return undefined
+  const [one] = node.arguments
+  return one && ast.isStringLiteral(one) ? one.text : undefined
+}
+const origins = new Map()
+/** The package that `node` comes from, by the import that brings it or what it is made of; `name` where it is the import's own. */
+const originOf = (node) => {
+  if (!node) return undefined
+  if (!origins.has(node)) {
+    // One that is made of itself comes from nowhere.
+    origins.set(node, undefined)
+    origins.set(node, originAt(bare(node)))
+  }
+  return origins.get(node)
+}
+const partOf = (node) => {
+  const of = originOf(node)
+  return of && { module: of.module }
+}
+const originAt = (node) => {
+  if (ast.isIdentifier(node)) return declaredOf(meaning(node))
+  if (ast.isPropertyAccessExpression(node)) return partOf(node.expression) ?? declaredOf(meaning(node.name))
+  if (ast.isElementAccessExpression(node)) return partOf(node.expression)
+  if (ast.isAwaitExpression(node) || ast.isAsExpression(node) || ast.isSatisfiesExpression(node)) return originOf(node.expression)
+  if (!isCall(node)) return undefined
+  const loads = loadedBy(node)
+  if (loads !== undefined) return packageAt(loads, 'default')
+  // What a server answers is no part of the package that asked it.
+  return askOf(node)?.is === true ? undefined : (partOf(calledBy(node)) ?? returnedBy(means(calledBy(node))))
+}
+/** The package that what a function of the project returns comes from. */
+const returnedBy = (symbol) => {
+  const at = symbol?.declarations?.[0]?.resolve()
+  const by = at && ast.isVariableDeclaration(at) && at.initializer ? bare(at.initializer) : at
+  if (!by || !ast.isFunctionLike(by)) return undefined
+  const returned = by.body && !ast.isBlock(by.body) ? [by.body] : partsOf(by).filter(ast.isReturnStatement).map((one) => one.expression)
+  return typedOf(by.type) ?? returned.map(partOf).find(Boolean)
+}
+const originsAt = new Map()
+const declaredOf = (symbol) => {
+  if (!symbol) return undefined
+  if (!originsAt.has(symbol.id)) {
+    originsAt.set(symbol.id, undefined)
+    originsAt.set(symbol.id, declaredAt(symbol.declarations?.[0]?.resolve()))
+  }
+  return originsAt.get(symbol.id)
+}
+const declaredAt = (at) => {
+  if (!at) return undefined
+  if (ast.isImportSpecifier(at)) return packageAt(at.parent.parent.parent.moduleSpecifier.text, (at.propertyName ?? at.name).text)
+  if (ast.isNamespaceImport(at)) return packageAt(at.parent.parent.moduleSpecifier.text, 'default')
+  if (ast.isImportClause(at)) return packageAt(at.parent.moduleSpecifier.text, 'default')
+  if (ast.isBindingElement(at)) {
+    const of = declaredAt(at.parent.parent)
+    return of && { module: of.module, name: of.name && (at.propertyName ?? at.name).text }
+  }
+  if (ast.isTypeAliasDeclaration(at)) return typedOf(at.type)
+  if (!ast.isVariableDeclaration(at) && !ast.isParameterDeclaration(at) && !ast.isPropertyDeclaration(at)) return undefined
+  return typedOf(at.type) ?? originOf(at.initializer)
+}
+/** The package of a type that is written out, that of what a function returns or a promise gives included. */
+const typedOf = (type) => {
+  if (!type || !ast.isTypeReferenceNode(type)) return undefined
+  const [one] = type.typeArguments ?? []
+  const wraps = one && ast.isIdentifier(type.typeName) ? type.typeName.text : undefined
+  if (wraps === 'Awaited' || wraps === 'Promise') return typedOf(one)
+  if (wraps === 'ReturnType' && ast.isTypeQueryNode(one)) return returnedBy(meaning(one.exprName))
+  const name = ast.isQualifiedName(type.typeName) ? type.typeName.left : type.typeName
+  const of = ast.isIdentifier(name) && declaredOf(meaning(name))
+  return of ? { module: of.module } : undefined
+}
+/** What the call `node` of `symbol` asks: whether it `is` known to, and its name; none where it asks nobody. */
+const askOf = (node, symbol) => {
+  if (symbol && ASKS.has(symbol.name) && isLibrary(symbol)) return { is: true, name: symbol.name }
+  const calls = calledBy(node)
+  const of = loadedBy(node) === undefined ? originOf(ast.isPropertyAccessExpression(calls) ? calls.expression : calls) : undefined
+  if (!of) return undefined
+  const called = ast.isPropertyAccessExpression(calls) ? calls.name.text : (of.name ?? 'default')
+  const row = rowOf(of.module)
+  const name = called === 'default' ? of.module : called
+  if (row) return row.calls.includes(called) ? { is: true, name } : undefined
+  return needed.has(of.module) ? { is: false, name, module: of.module } : undefined
+}
 
 /** The function around `node`, or the file. */
 const functionOf = (node) => {
@@ -501,15 +610,17 @@ const partsOf = (node) => {
   node.forEachChild(walk)
   return all
 }
-/** Whether the next item of `loop` waits for what `node` asks. */
-const isWaited = (loop, node) => {
+/** Whether an `await` of `loop` itself is around `node`: true or false where that is plain, none where the loop keeps it for later. */
+const isAwaited = (loop, node) => {
   const home = functionOf(loop)
   for (let above = node.parent; above !== loop; above = above.parent) {
     if (ast.isAwaitExpression(above) && functionOf(above) === home) return true
     if (functionOf(above) === home && ast.isExpressionStatement(above)) return false
   }
-  return partsOf(loop).some((one) => ast.isAwaitExpression(one) && one.pos > node.end)
+  return undefined
 }
+/** Whether the next item of `loop` waits for what `node` asks. */
+const isWaited = (loop, node) => isAwaited(loop, node) ?? partsOf(loop).some((one) => ast.isAwaitExpression(one) && one.pos > node.end)
 /** Whether what `node` asks may end `loop`, or decides what it asks next. */
 const isStep = (loop, node) => {
   const all = partsOf(loop)
@@ -530,53 +641,81 @@ const isStep = (loop, node) => {
   return partsOf(node).some((one) => ast.isIdentifier(one) && meaning(one) && carried.includes(meaning(one).id) && !isInside(meaning(one)))
 }
 
-/** A request to a server that a loop waits for before it sends the next, by itself or through functions that send it. */
-const requests = () => {
+const keys = new Map()
+/** What stands for a function: where it is declared, since a method has another symbol at its class than at an object of it. */
+const keyOf = (symbol) => {
+  if (!keys.has(symbol.id)) keys.set(symbol.id, symbol.declarations?.[0]?.resolve() ?? symbol.id)
+  return keys.get(symbol.id)
+}
+/** The functions that ask, themselves or through one another, each with the ask that it leads to; `is` says whether that is known. */
+const askers = (calls, is) => {
   const callers = new Map()
   const asking = new Map()
   const open = []
-  const calls = trees.map((one) => [one, callsOf(one.all)])
   for (const [, all] of calls) {
-    for (const { node, symbol } of all) {
-      const by = runsIn(node)
-      if (!by) continue
-      if (ASKS.has(symbol.name) && isLibrary(symbol)) {
-        if (!asking.has(by.id)) {
-          asking.set(by.id, symbol.name)
-          open.push(by.id)
-        }
+    for (const { node, symbol, asks } of all) {
+      const within = runsIn(node)
+      if (!within) continue
+      const by = keyOf(within)
+      if (asks) {
+        if (asks.is !== is || asking.has(by)) continue
+        asking.set(by, asks)
+        open.push(by)
       } else {
-        if (!callers.has(symbol.id)) callers.set(symbol.id, [])
-        callers.get(symbol.id).push([by.id, symbol.name])
+        const calls = keyOf(symbol)
+        if (!callers.has(calls)) callers.set(calls, [])
+        callers.get(calls).push(by)
       }
     }
   }
   while (open.length) {
     const at = open.shift()
-    for (const [by] of callers.get(at) ?? []) {
+    for (const by of callers.get(at) ?? []) {
       if (asking.has(by)) continue
       asking.set(by, asking.get(at))
       open.push(by)
     }
   }
+  return asking
+}
+
+/** A request to a server that a loop waits for before it sends the next, by itself or through functions that send it; and each
+ * package that a loop without one waits for, where nobody told whether it asks. */
+const requests = () => {
+  const calls = trees.map((one) => [one, callsOf(one.all)])
+  const known = askers(calls, true)
+  const unknown = askers(calls, false)
   for (const [{ file, tree, test }, all] of calls) {
     if (test || isPacked(tree.text)) continue
     const loops = new Map()
-    for (const { node, symbol } of all) {
-      const itself = ASKS.has(symbol.name) && isLibrary(symbol)
-      const by = itself ? symbol.name : asking.get(symbol.id)
+    const untold = new Map()
+    for (const { node, symbol, asks } of all) {
+      const by = asks ?? known.get(keyOf(symbol)) ?? unknown.get(keyOf(symbol))
       if (!by) continue
       const [loop] = around(node)
       // A method of a list waits for nothing that it calls.
       if (!loop || ast.isCallExpression(loop) || !isWaited(loop, node) || isStep(loop, node)) continue
-      const own = loops.get(loop) ?? { node, by, names: new Set() }
+      if (!by.is) {
+        if (isAwaited(loop, node)) untold.set(loop, [...(untold.get(loop) ?? []), { node, by }])
+        continue
+      }
+      const own = loops.get(loop) ?? { node, by: by.name, names: new Set() }
       loops.set(loop, own)
-      own.names.add(symbol.name)
+      own.names.add(asks ? asks.name : symbol.name)
     }
     for (const { node, by, names } of loops.values()) {
       const all = [...names].map((one) => `\`${one}\``).join(', ')
       const reaches = names.has(by) ? '' : ` and ${names.size > 1 ? 'reach' : 'reaches'} \`${by}\``
       finds.push({ file, line: line(tree, node), lint: 'ask-in-loop', of: [...names], says: `${all} ${names.size > 1 ? 'run' : 'runs'} once for each item${reaches}` })
+    }
+    const told = new Set()
+    for (const [loop, all] of untold) {
+      if (loops.has(loop)) continue
+      for (const { node, by } of all) {
+        if (told.has(by.module)) continue
+        told.add(by.module)
+        finds.push({ file, line: line(tree, node), lint: 'ask-not-known', of: [by.module], says: `\`${by.name}\` of \`${by.module}\`` })
+      }
     }
   }
 }

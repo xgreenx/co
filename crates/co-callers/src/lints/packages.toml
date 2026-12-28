@@ -3,6 +3,7 @@
 # rows that fit, the longer name holds. A row without calls says that the package asks nobody.
 # A project's rows, in its `callers.toml`, take the place of these where both fit.
 # `within` takes a call alone where its path holds one of these words.
+# A package of npm has a `[[module]]`, by the name that its import says; `default` is what the package is called by itself.
 
 # The packages that open a socket, or guard what goes through one. One that leads to them and stands in no row may ask. A
 # package over the standard library's plain sockets leads to none of them, so it needs a row to be known.
@@ -108,3 +109,140 @@ calls = ["connect"]
 [[package]]
 name = "socket2"
 calls = ["connect", "connect_timeout"]
+
+# The packages of npm.
+
+[[module]]
+name = "axios"
+calls = ["default", "delete", "get", "head", "options", "patch", "post", "postForm", "put", "request"]
+
+[[module]]
+name = "cross-fetch"
+calls = ["default", "fetch"]
+
+[[module]]
+name = "got"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "ky"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "node-fetch"
+calls = ["default"]
+
+[[module]]
+name = "ofetch"
+calls = ["$fetch", "ofetch", "raw"]
+
+[[module]]
+name = "superagent"
+calls = ["default", "delete", "get", "head", "patch", "post", "put"]
+
+[[module]]
+name = "undici"
+calls = ["fetch", "request"]
+
+[[module]]
+name = "@aws-sdk/*"
+calls = ["send"]
+
+[[module]]
+name = "@prisma/client"
+calls = [
+  "$executeRaw", "$executeRawUnsafe", "$queryRaw", "$queryRawUnsafe", "$transaction", "aggregate", "count", "create",
+  "createMany", "createManyAndReturn", "delete", "deleteMany", "findFirst", "findFirstOrThrow", "findMany",
+  "findUnique", "findUniqueOrThrow", "groupBy", "update", "updateMany", "upsert",
+]
+
+[[module]]
+name = "@supabase/supabase-js"
+calls = ["delete", "download", "getUser", "insert", "invoke", "remove", "rpc", "select", "update", "upload", "upsert"]
+
+[[module]]
+name = "drizzle-orm"
+calls = ["delete", "execute", "findFirst", "findMany", "insert", "select", "selectDistinct", "update"]
+
+[[module]]
+name = "ioredis"
+calls = [
+  "del", "exec", "exists", "expire", "get", "hget", "hgetall", "hset", "incr", "keys", "lpush", "mget", "mset",
+  "publish", "rpush", "sadd", "set", "smembers", "zadd",
+]
+
+[[module]]
+name = "kysely"
+calls = ["execute", "executeTakeFirst", "executeTakeFirstOrThrow"]
+
+[[module]]
+name = "mongodb"
+calls = [
+  "bulkWrite", "connect", "countDocuments", "deleteMany", "deleteOne", "distinct", "findOne", "findOneAndDelete",
+  "findOneAndReplace", "findOneAndUpdate", "insertMany", "insertOne", "replaceOne", "toArray", "updateMany",
+  "updateOne",
+]
+
+[[module]]
+name = "mongoose"
+calls = [
+  "aggregate", "bulkWrite", "connect", "countDocuments", "create", "deleteMany", "deleteOne", "distinct", "exists",
+  "find", "findById", "findByIdAndDelete", "findByIdAndUpdate", "findOne", "findOneAndDelete", "findOneAndUpdate",
+  "insertMany", "replaceOne", "updateMany", "updateOne",
+]
+
+[[module]]
+name = "mysql2"
+calls = ["createConnection", "execute", "getConnection", "query"]
+
+[[module]]
+name = "pg"
+calls = ["connect", "query"]
+
+[[module]]
+name = "redis"
+calls = [
+  "connect", "del", "exec", "exists", "expire", "get", "hGet", "hGetAll", "hSet", "incr", "keys", "lPush", "mGet",
+  "mSet", "publish", "rPush", "sAdd", "sMembers", "set", "zAdd",
+]
+
+[[module]]
+name = "viem"
+calls = [
+  "call", "estimateContractGas", "estimateGas", "getBalance", "getBlock", "getBlockNumber", "getBytecode", "getCode",
+  "getContractEvents", "getGasPrice", "getLogs", "getStorageAt", "getTransaction", "getTransactionCount",
+  "getTransactionReceipt", "multicall", "readContract", "request", "sendRawTransaction", "sendTransaction",
+  "simulateContract", "waitForTransactionReceipt", "writeContract",
+]
+
+# What these are awaited for stands on this machine.
+
+[[module]]
+name = "fast-glob"
+
+[[module]]
+name = "fs-extra"
+
+[[module]]
+name = "globby"
+
+[[module]]
+name = "jose"
+
+[[module]]
+name = "p-limit"
+
+[[module]]
+name = "p-map"
+
+[[module]]
+name = "p-queue"
+
+[[module]]
+name = "prettier"
+
+[[module]]
+name = "sharp"
+
+[[module]]
+name = "zod"

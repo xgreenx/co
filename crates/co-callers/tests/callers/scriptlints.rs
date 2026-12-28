@@ -113,10 +113,9 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
     let place = Place::that_writes(TOLD)?;
     let after = station.scripts(place.path())?;
-    assert_eq!(
-        fs::read_to_string(place.path().join("given"))?,
-        "[\"package.json\",\"page.ts\"]"
-    );
+    let given = fs::read_to_string(place.path().join("given"))?;
+    let paths = r#"{"paths":["package.json","page.ts"],"modules":"#;
+    assert!(given.starts_with(paths), "{given}");
     let finds = after.brings(&index(&[])?, &BTreeSet::from(["page.ts"]));
     let finds = finds.expect("both have lints");
     let told: Vec<_> = finds
@@ -130,6 +129,24 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
             ("unused-code", 6, "spare")
         ]
     );
+    Ok(())
+}
+
+/// Breaks: keep a project's own packages from the script; hand them over after ours, so that ours win; or take a crate for a
+/// package of npm.
+#[test]
+fn the_packages_of_a_project_reach_the_script_before_ours() -> Outcome {
+    let rules = "[[package]]\nname = \"plover\"\ncalls = [\"ask\"]\n\n[[module]]\nname = \"@gull/*\"\ncalls = [\"ask\"]\n\n[[module]]\nname = \"axios\"\n";
+    let station = Station::of(&[
+        ("callers.toml", rules),
+        ("package.json", "{}"),
+        ("page.ts", "1\n"),
+    ])?;
+    let place = Place::that_writes(TOLD)?;
+    station.scripts(place.path())?;
+    let given = fs::read_to_string(place.path().join("given"))?;
+    let own = r#""modules":[[{"name":"@gull/*","calls":["ask"]},{"name":"axios","calls":[]}],[{"name":"axios","calls":["default","#;
+    assert!(given.contains(own), "{given}");
     Ok(())
 }
 
