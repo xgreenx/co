@@ -6,6 +6,7 @@ use crate::{
         Target,
     },
     testcode::TestCode,
+    tests::Test,
 };
 use co_facts::{
     Facts,
@@ -349,5 +350,13 @@ impl Piece {
     pub(crate) fn called(&self) -> String {
         let place = self.name.split_once(' ').map_or("", |(_, place)| place);
         place.trim_end_matches("().").replace('/', "::")
+    }
+
+    /// The test that it is; none where it is other code.
+    pub(crate) fn as_test(&self) -> Option<Test> {
+        Some(Test {
+            program: self.test.clone()?,
+            name: self.called(),
+        })
     }
 }

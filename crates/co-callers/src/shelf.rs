@@ -19,10 +19,12 @@ use crate::{
         Guard,
     },
     index::MAKER,
+    missing::Missing,
     ran::{
         RECORD,
         Record,
     },
+    reader::Taken as _,
     script::holds_code,
     tests::Tests,
 };
@@ -188,6 +190,12 @@ pub enum Reading {
         /// When it is made again, where something that may pass kept a part out of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<Timestamp>,
+        /// Where a program would stand that reads more of it. It is made again once one does.
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        absent: BTreeSet<PathBuf>,
+        /// What is missing from it, a sentence each, where it is made again.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lacks: Vec<String>,
         /// Whether it names nothing that anybody calls, since the code was not read.
         #[serde(default, skip_serializing_if = "Not::not")]
         bare: bool,
@@ -209,12 +217,11 @@ impl Note {
     /// Whether the commit is to be read again at `now`.
     pub fn is_due(&self, now: Timestamp) -> bool {
         match &self.reading {
-            Reading::None(NoIndex::NotNow { again, .. })
-            | Reading::Index {
-                again: Some(again), ..
-            } => *again <= now,
-            Reading::None(NoIndex::Never(_)) | Reading::Index { again: None, .. } => {
-                false
+            Reading::None(NoIndex::NotNow { again, .. }) => *again <= now,
+            Reading::None(NoIndex::Never(_)) => false,
+            Reading::Index { again, absent, .. } => {
+                again.is_some_and(|again| again <= now)
+                    || absent.iter().any(|place| place.is_taken())
             }
         }
     }
@@ -506,10 +513,13 @@ impl Shelf {
     ) -> Result<(), ShelfError> {
         let before = again.map(|_| self.read(index.commit())).transpose()?;
         let fuller = before.flatten().filter(|one| one.reads_beyond(index));
+        let fuller = fuller.map(Index::waits_on);
         let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
             again,
+            absent: index.absent.clone(),
+            lacks: index.lacks_now(),
             bare: index.items.is_empty() && !index.unread.is_empty(),
         };
         let Some(tests) = &index.tests else {
@@ -535,7 +545,7 @@ impl Shelf {
         let Some(index) = self.read(commit)? else {
             return Ok(false);
         };
-        self.keep_until(&index, base, Some(again))?;
+        self.keep_until(&index.waits_on(), base, Some(again))?;
         Ok(true)
     }
 
@@ -761,6 +771,55 @@ impl Shelf {
         Ok(tests.flatten().map(picked).transpose()?)
     }
 
+    /// The tests that what differs between `commit`, which left main at `base`, and the files of `tree` can affect; none
+    /// where no list tells it.
+    ///
+    /// The code of main tells it by both: a test that neither `commit` nor `tree` affects there goes alike on the two, also
+    /// where `tree` takes back what `commit` brought. The list of `commit` itself, where it is kept, narrows that, and adds
+    /// the tests that main's does not know.
+    pub fn picked_since(
+        &self,
+        clone: &Path,
+        (base, commit): (&Sha, &Sha),
+        tree: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Affected>, ShelfError> {
+        let of_main = |tree| self.picked(clone, base, tree, runner);
+        let (Some(before), Some(after)) = (of_main(commit)?, of_main(tree)?) else {
+            return Ok(None);
+        };
+        let of_main = before.picked.or(after.picked);
+        let Some(tests) = self.tests(commit)? else {
+            let ids = |commit| {
+                let files = Files {
+                    clone,
+                    commit,
+                    runner,
+                };
+                files.ids()
+            };
+            let (was, now) = (ids(commit)?.0, ids(tree)?.0);
+            let unread: BTreeSet<String> = before
+                .unread
+                .into_iter()
+                .chain(after.unread)
+                .filter(|file| was.get(file) != now.get(file))
+                .collect();
+            return Ok(Some(Affected {
+                picked: of_main,
+                unread: unread.into_iter().collect(),
+                ..after
+            }));
+        };
+        let own = tests.picked(clone, tree, None, runner)?;
+        let mut known = before.known;
+        known.extend(after.known);
+        Ok(Some(Affected {
+            picked: own.picked.and(of_main, &known),
+            ..own
+        }))
+    }
+
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
     pub fn traces(
         &self,
@@ -851,14 +910,17 @@ impl Shelf {
         let Some(head) = self.note(head)? else {
             return Ok(None);
         };
-        let base = head.base.as_ref().map(|base| self.bases().note(base));
-        let base = base.transpose()?.flatten().map(|base| base.reading);
+        let Some(base) = &head.base else {
+            return Ok(None);
+        };
+        let bases = self.bases();
+        let note = bases.note(base)?.map(|note| note.reading);
         // What the base lacks for a cause that may pass is no reason to blame the change for the same.
         let Some(Reading::Index {
             unread: before,
             again: None,
             ..
-        }) = base
+        }) = note
         else {
             return Ok(None);
         };
@@ -866,14 +928,47 @@ impl Shelf {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
             Reading::Index { unread, .. } => {
-                let new: Vec<String> = unread
+                let mut by_reason = BTreeMap::<String, Vec<String>>::new();
+                for (part, why) in bases.broken(base, &before, unread)? {
+                    by_reason.entry(why).or_default().push(part);
+                }
+                let new: Vec<String> = by_reason
                     .into_iter()
-                    .filter(|(part, _)| !before.contains_key(part))
-                    .map(|(part, why)| format!("- {part}: {why}"))
+                    .flat_map(|(why, parts)| Missing::told(&parts, &why))
                     .collect();
                 (!new.is_empty()).then(|| new.join("\n"))
             }
         })
+    }
+
+    /// Those of the parts `unread` by a change that `base` did read, which itself lacked those of `before`.
+    fn broken(
+        &self,
+        base: &Sha,
+        before: &BTreeMap<String, String>,
+        mut unread: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, ShelfError> {
+        let lacked: Vec<Missing<'_>> =
+            before.keys().filter_map(|part| Missing::of(part)).collect();
+        unread.retain(|part, _| {
+            let was_missing = Missing::of(part)
+                .is_some_and(|part| lacked.iter().any(|one| one.takes(part)));
+            !before.contains_key(part) && !was_missing
+        });
+        if unread
+            .keys()
+            .all(|part| Missing::inside(part, &lacked).is_none())
+        {
+            return Ok(unread);
+        }
+        // Inside of a folder whose own code was missing the base may have read a package.
+        let read = self.read(base)?.and_then(|index| index.files);
+        let read = read.unwrap_or_default();
+        unread.retain(|part, _| {
+            Missing::inside(part, &lacked)
+                .is_none_or(|part| read.iter().any(|file| part.covers(file)))
+        });
+        Ok(unread)
     }
 
     /// The projects of contracts to which the change of `asked` adds a guard, each with a switch at it; none where the lints
@@ -1153,19 +1248,17 @@ impl TraceShelf {
         path.pack(&bytes)
     }
 
-    /// Whether those of `head` are kept.
-    pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
-        Ok(self.path(head).is_there()? || self.path_of_part(head).is_there()?)
-    }
-
     /// Whether those of `head` are to be made from its index, of which `note` tells: none are kept, or only those by an index
-    /// that lacked a part, and this one is whole.
+    /// that lacked something else than this one does.
     pub fn is_due(&self, head: &Sha, note: &Note) -> Result<bool, ShelfError> {
-        Ok(match &note.reading {
-            Reading::None(_) => false,
-            Reading::Index { again: None, .. } => !self.path(head).is_there()?,
-            Reading::Index { again: Some(_), .. } => !self.holds(head)?,
-        })
+        let Reading::Index { lacks, .. } = &note.reading else {
+            return Ok(false);
+        };
+        if self.path(head).is_there()? {
+            return Ok(false);
+        }
+        let part = self.path_of_part(head).unpack(Traces::read)?;
+        Ok(part.is_none_or(|part| part.lacked != *lacks))
     }
 
     /// Those of `head`; none where they are not kept.

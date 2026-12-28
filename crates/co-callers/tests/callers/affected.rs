@@ -413,8 +413,21 @@ impl Base {
         }
         self.program.lock()?;
         self.commit = self.program.path().commit_all("other manifests").parse()?;
+        self.lists(&self.commit)
+    }
+
+    /// Keeps the same index for `commit`, whose code has the same lines.
+    fn lists(&self, commit: &Sha) -> Outcome {
+        self.lists_as(commit, &[])
+    }
+
+    /// The same with other names in place of some.
+    fn lists_as(&self, commit: &Sha, names: &[(&str, &str)]) -> Outcome {
         let index = serde_json::to_string(&self.index)?;
-        let index = index.replace(self.index.commit().as_str(), self.commit.as_str());
+        let mut index = index.replace(self.index.commit().as_str(), commit.as_str());
+        for (name, other) in names {
+            index = index.replace(name, other);
+        }
         Ok(self.shelf.keep(&Index::read(index.as_bytes())?, None)?)
     }
 
@@ -528,7 +541,7 @@ fn whatever_a_test_names_is_run_by_it() -> Outcome {
         ("drop(13)", "drop(33)", "a_step_is_gone"),
     ] {
         let found = base.affected(&Change(KIT_LIB, old, new))?;
-        assert_eq!(found.all, 22);
+        assert_eq!(found.known.len(), 22);
         let Picked::Some { tests, whole } = found.picked else {
             return Err(format!("{old}: all").into());
         };
@@ -697,28 +710,36 @@ fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
     Ok(())
 }
 
-/// Break: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run.
+/// Breaks: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run; or say
+/// nothing of a change of its code, though a test may start what is built of it.
 #[test]
 fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
-    let apart = [
-        (
-            "tool/Cargo.toml",
-            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
-        ),
-        TOOL_LOCK,
-        ("tool/src/lib.rs", ""),
-    ];
-    let base = Base::of(&[&FILES[..], &apart].concat())?;
-    let index = String::from_utf8(base.index.written()?)?;
-    assert!(
-        index.contains("The code below `tool/` was not read"),
-        "{index}"
-    );
-    let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
-    assert!(
-        matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
-        "{found:?}"
-    );
+    // One lies beside the packages that were read, one inside of one.
+    for folder in ["tool", "kit/tool"] {
+        let [manifest, lock, code] = ["Cargo.toml", "Cargo.lock", "src/lib.rs"]
+            .map(|file| format!("{folder}/{file}"));
+        let apart = [
+            (
+                manifest.as_str(),
+                "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
+            ),
+            (lock.as_str(), TOOL_LOCK.1),
+            (code.as_str(), ""),
+        ];
+        let base = Base::of(&[&FILES[..], &apart].concat())?;
+        let index = String::from_utf8(base.index.written()?)?;
+        assert!(
+            index.contains(&format!("The code below `{folder}/` was not read")),
+            "{index}"
+        );
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
+            "{found:?}"
+        );
+        let found = base.affected(&Change(&code, "", "pub fn new() {}\n"))?;
+        assert_eq!(found.unread, [code]);
+    }
     Ok(())
 }
 
@@ -914,7 +935,7 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
         ),
     ] {
         let found = base.affected(&change)?;
-        assert_eq!(found.all, 23, "{program} {name}");
+        assert_eq!(found.known.len(), 23, "{program} {name}");
         let Picked::Some { tests, .. } = found.picked else {
             return Err(format!("{program}: all").into());
         };
@@ -925,7 +946,7 @@ fn a_new_test_is_picked_by_its_name_and_one_that_is_gone_is_not() -> Outcome {
         assert_eq!(tests, [(program, name)]);
     }
     let found = base.affected(&Change(KIT_KIT, stands, ""))?;
-    assert_eq!(found.all, 21);
+    assert_eq!(found.known.len(), 21);
     assert!(
         matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
         "{found:?}"
@@ -959,10 +980,17 @@ fn code_for_another_system_picks_every_test_of_its_package() -> Outcome {
     );
     let named = |one: &Test| one.name == "it_runs_elsewhere";
     assert!(tests.iter().any(named), "{found:?}");
-    assert_eq!((found.all, found.left_out.len()), (23, 0), "{found:?}");
+    assert_eq!(
+        (found.known.len(), found.left_out.len()),
+        (23, 0),
+        "{found:?}"
+    );
     let other = base.affected(&Change(KIT_LIB, "drop(7)", "drop(27)"))?;
     let place = (KIT_LIB.to_owned(), "it_runs_elsewhere".to_owned());
-    assert_eq!((other.all, other.left_out), (22, vec![place]));
+    assert_eq!(
+        (other.known.len(), other.left_out.into_keys().collect()),
+        (22, vec![place])
+    );
     let itself = base.picked(&Change(KIT_LIB, "elsewhere(), 1", "elsewhere(), 2"))?;
     assert_eq!(itself, ["it_runs_elsewhere"]);
     let gone = "#[cfg(target_os = \"none\")]\n#[test]\nfn it_runs_elsewhere() {\n    assert_eq!(elsewhere(), 1);\n}\n";
@@ -1243,6 +1271,83 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
     ] {
         assert_eq!(base.picked(&change)?, tests, "{}", change.1);
     }
+    Ok(())
+}
+
+/// Breaks: hold a trial against main alone, so that one which takes back all that its commit brought picks nothing, and any other
+/// what the whole commit picks; go past what the tests of main ran; or drop a test that the commit's list alone knows.
+#[test]
+fn a_trial_picks_what_it_changes_of_its_commit() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let (clone, runner) = (base.program.path(), System::default());
+    let lib = fs::read_to_string(clone.join(KIT_LIB))?;
+    let of_disk = "1\n    }\n}\n\npub struct Fake";
+    let brings = |lib: &str| lib.replace(of_disk, &of_disk.replacen('1', "21", 1));
+    let laid = |text: &str| -> Outcome<Sha> {
+        base.program.write(KIT_LIB, text)?;
+        Ok(clone.commit_all("a change").parse()?)
+    };
+    let more = lib.replace("MOST: u8 = 4", "MOST: u8 = 40");
+    let [taken, main] = [laid(&more)?, laid(&lib)?];
+    let commit = laid(&brings(&more))?;
+    let picked = |tree: &Sha| -> Outcome<Vec<String>> {
+        let found =
+            base.shelf
+                .picked_since(clone, (&base.commit, &commit), tree, &runner)?;
+        match found.ok_or("no list")?.picked {
+            Picked::Some { tests, .. } => {
+                Ok(tests.into_iter().map(|test| test.name).collect())
+            }
+            all => Err(format!("{all:?}").into()),
+        }
+    };
+    let both = ["a_constant_is_read", "a_disk_is_written"];
+    assert_eq!(picked(&main)?, both, "without a list of the commit");
+
+    base.lists(&commit)?;
+    assert_eq!(picked(&main)?, both);
+    assert_eq!(picked(&taken)?, both[1..]);
+    base.program.write(KIT_LIB, &lib)?;
+    base.record(&[
+        ("a_disk_is_written", &["pub fn writes("]),
+        (
+            "a_step_is_gone",
+            &["impl Store for Disk {\n    fn put(&self) -> u8 {"],
+        ),
+    ])?;
+    assert!(!picked(&taken)?.contains(&both[1].to_owned()));
+
+    // Such as one that a macro makes: main's list can't tell that the commit brings it.
+    let own = "a_macro_brings_it";
+    base.lists_as(&commit, &[(both[1], own)])?;
+    assert!(picked(&taken)?.contains(&own.to_owned()));
+    Ok(())
+}
+
+/// Breaks: ask main which files of a trial no code names: one that the trial takes back is none there, and one that the commit alone
+/// brings is.
+#[test]
+fn a_trial_tells_the_unread_files_that_it_changes_itself() -> Outcome {
+    let mut files = FILES.to_vec();
+    files.extend([("notes/one.txt", "one\n"), ("notes/two.txt", "one\n")]);
+    let base = Base::of(&files)?;
+    let (clone, runner) = (base.program.path(), System::default());
+    let laid = |one: &str, two: &str| -> Outcome<Sha> {
+        base.program.write("notes/one.txt", one)?;
+        base.program.write("notes/two.txt", two)?;
+        Ok(clone.commit_all("notes").parse()?)
+    };
+    let commit = laid("two\n", "two\n")?;
+    let tree = laid("one\n", "two\n")?;
+    let unread = || -> Outcome<Vec<String>> {
+        let found =
+            base.shelf
+                .picked_since(clone, (&base.commit, &commit), &tree, &runner)?;
+        Ok(found.ok_or("no list")?.unread)
+    };
+    assert_eq!(unread()?, ["notes/one.txt"], "without a list of the commit");
+    base.lists(&commit)?;
+    assert_eq!(unread()?, ["notes/one.txt"]);
     Ok(())
 }
 

@@ -6,6 +6,7 @@ use crate::{
     Place,
     Source,
     lints::Lints,
+    reader::Taken as _,
     tests::Tests,
 };
 use co_core::Sha;
@@ -25,6 +26,7 @@ use std::{
     },
     mem,
     ops::Not,
+    path::PathBuf,
 };
 
 /// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
@@ -50,6 +52,9 @@ pub struct Index {
     /// What the commit itself keeps the compiler from reading, a clause each, with why.
     #[serde(default)]
     pub(crate) unread: BTreeMap<String, String>,
+    /// Where a program would stand that reads some of what is missing: nothing stands there.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) absent: BTreeSet<PathBuf>,
     /// Whether another try may give some of what is missing.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) later: bool,
@@ -140,6 +145,9 @@ impl How {
         self != How::Named
     }
 }
+
+/// The most places that are kept for programs which are not installed: contracts may name as many compilers as they like.
+const MOST_ABSENT: usize = 60;
 
 /// The most letters of a name that others wrote.
 const LONGEST: usize = 240;
@@ -255,14 +263,41 @@ impl Index {
             NoPart::InCommit(why) => {
                 self.unread.insert(what, why);
             }
-            NoPart::NotInstalled(_) => {}
+            NoPart::NotInstalled { absent, .. } => self.lack(absent),
             NoPart::NoNetwork(_) | NoPart::ForNow(_) => self.later = true,
         }
+    }
+
+    /// Notes that a program is not installed, which one of the paths `absent` would hold.
+    fn lack(&mut self, absent: impl IntoIterator<Item = PathBuf>) {
+        let room = MOST_ABSENT.saturating_sub(self.absent.len());
+        self.absent.extend(absent.into_iter().take(room));
+    }
+
+    /// The same where it stays, since a later try gave less: it waits for the next one, and no more for a program that stands
+    /// where it was looked for.
+    pub(crate) fn waits_on(mut self) -> Index {
+        self.later = true;
+        self.absent.retain(|place| !place.is_taken());
+        self
     }
 
     /// Whether another try may give some of what is missing from it.
     pub fn may_grow(&self) -> bool {
         self.later
+    }
+
+    /// Whether it is made again: at a later try, or once a program is installed.
+    pub(crate) fn is_part(&self) -> bool {
+        self.later || !self.absent.is_empty()
+    }
+
+    /// What is missing from it, a sentence each, where it is made again.
+    pub(crate) fn lacks_now(&self) -> Vec<String> {
+        match self.is_part() {
+            true => self.gaps.clone(),
+            false => Vec::new(),
+        }
     }
 
     /// Whether it read a file that `other` did not.
@@ -298,6 +333,7 @@ impl Index {
         }
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
+        self.lack(part.absent);
         self.later |= part.later;
         match (&mut self.lints, part.lints) {
             (Some(lints), Some(more)) => lints.join(more),

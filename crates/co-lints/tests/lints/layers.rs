@@ -40,48 +40,25 @@ const APART: [&str; 4] = [
 ];
 
 /// How a line names the branch `main` by hand.
-const MAIN: [&str; 5] = [
-    "\"main\"",
-    "origin/main",
-    "heads/main",
-    "ORIGIN_MAIN",
-    "LOCAL_MAIN",
-];
+const MAIN: [&str; 3] = ["\"main\"", "origin/main", "heads/main"];
 
-/// The files that may, below `crates/`, by what they name so. The default branch of any other repository is what
-/// `co_github::FoundRepo` finds.
+/// The files that may, below `crates/`, by what they name so. The branch of the company's own repository is
+/// `co_core::company::MAIN`, the default branch of any other what `co_github::FoundRepo` finds.
 const NAMES_MAIN: [(&str, &[&str]); 5] = [
     (
-        "the branch of the company's own repository",
-        &[
-            "co-cli/src/cmd/settings/follow.rs",
-            "co-cli/src/cmd/settings/head.rs",
-            "co-cli/src/cmd/slack/merged.rs",
-            "co-cli/src/cmd/slack/shelf.rs",
-            "co-cli/src/cmd/update.rs",
-            "co-cli/src/cmd/update/proofs.rs",
-            "co-cli/src/git_in.rs",
-            "co-cli/src/main_head.rs",
-            "co-core/src/company.rs",
-            "co-core/src/lib.rs",
-            "co-core/src/sha.rs",
-            "co-github/src/github/checkout.rs",
-        ],
+        "what the branch of the company's own repository is called where its settings name none",
+        &["co-core/src/company.rs"],
     ),
     (
         "the branch that `co` itself is built from",
         &[
-            "co-cli/src/cmd/daemon/train.rs",
             "co-cli/src/cmd/unreleased.rs",
-            "co-cli/src/cmd/update/duties.rs",
             "co-cli/src/cmd/update/live.rs",
             "co-cli/src/cmd/update/next.rs",
-            "co-cli/src/cmd/update/version.rs",
             "co-cli/src/provenance.rs",
             "co-github/src/github/commit.rs",
-            "co-watch/src/followmain.rs",
+            "co-watch/src/fencetests.rs",
             "co-watch/src/program.rs",
-            "co-watch/src/train.rs",
         ],
     ),
     (
@@ -99,11 +76,7 @@ const NAMES_MAIN: [(&str, &[&str]); 5] = [
     ),
     (
         "a repository that a test makes",
-        &[
-            "co-fixtures/src/github.rs",
-            "co-fixtures/src/knowledge.rs",
-            "co-fixtures/src/renamed.rs",
-        ],
+        &["co-fixtures/src/github.rs", "co-fixtures/src/knowledge.rs"],
     ),
 ];
 

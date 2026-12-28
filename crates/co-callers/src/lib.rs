@@ -33,6 +33,7 @@ mod lints;
 mod loaded;
 mod making;
 mod manifests;
+mod missing;
 mod names;
 mod opened;
 mod own_tests;
@@ -48,6 +49,7 @@ mod script;
 mod sent;
 mod shelf;
 mod submodules;
+mod suites;
 mod symbol;
 mod testcode;
 mod tests;
@@ -78,6 +80,10 @@ pub use fenced::FencedError;
 pub use index::{
     Index,
     MAKER,
+};
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
 };
 pub use making::{
     MakeError,
@@ -140,6 +146,15 @@ pub use shelf::{
     TraceShelf,
     Unseen,
     Why,
+};
+pub use suites::{
+    Laid,
+    Outside,
+    Program,
+    Results,
+    Suite,
+    SuiteError,
+    Suites,
 };
 pub use tests::{
     Affected,

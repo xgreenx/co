@@ -630,7 +630,10 @@ fn a_compiler_is_a_file_that_forge_installed() {
     fs::remove_file(&program).expect("removed");
     symlink(Path::new(FIXTURES).join("solc"), &program).expect("a link");
     let refused = clone.read(&clone.commit(&[])).expect_err("no index");
-    assert!(matches!(refused, NoPart::NotInstalled(_)), "{refused:?}");
+    assert!(
+        matches!(refused, NoPart::NotInstalled { .. }),
+        "{refused:?}"
+    );
     assert_eq!(
         refused.to_string(),
         "solc 0.8.33 is not installed, by which the contracts are read; `svm install 0.8.33` installs it"

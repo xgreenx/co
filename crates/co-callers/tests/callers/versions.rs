@@ -4,14 +4,26 @@ use crate::{
     code::write,
     contracts::Clone,
 };
-use co_callers::Index;
+use co_callers::{
+    Index,
+    Reading,
+    Shelf,
+};
 use co_core::Sha;
 use co_fixtures::github::Repo as _;
+use jiff::Timestamp;
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    time::Duration,
 };
 
 const FEES: (&str, &str) = (
@@ -285,11 +297,17 @@ fn what_solc_refuses_leaves_the_others() {
         ("contracts/Over.sol", over.as_str()),
     ];
     let index = clone.index(&[&[FEES, NEW], &faulty[..]].concat()).text();
-    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier..";
+    let said = "3 files of contracts were not read, such as `contracts/Bad.sol`: solc 0.8.33 refuses the contracts with error 4907: Undeclared identifier.";
     assert!(
-        index.contains("New::sell") && index.contains(said),
+        index.contains("New::sell")
+            && index.contains(said)
+            && !index.contains("identifier.."),
         "{index}"
     );
+    for file in faulty.map(|(file, _)| file) {
+        let each = format!(r#""The contracts in `{file}` were not read":"#);
+        assert!(index.contains(&each), "{each}: {index}");
+    }
     let alone = clone.index(&faulty).text();
     assert!(
         alone.contains(said) && !alone.contains("New::sell"),
@@ -340,4 +358,216 @@ fn an_old_compiler_is_asked_for_what_it_knows() {
     };
     assert_eq!(words("0.6.8"), "--standard-json\n");
     assert_eq!(words("0.6.9"), "--standard-json --base-path .\n");
+}
+
+/// Breaks: have the folder that is marked nearest take contracts from the settings that name their folder; or give a project
+/// without settings to those around it.
+#[test]
+fn contracts_belong_to_the_settings_that_name_their_folder() {
+    let clone = of_both();
+    clone.index(&[
+        (
+            "foundry.toml",
+            "[profile.default]\nsrc = \"packages/contracts/src\"\n",
+        ),
+        ("packages/contracts/hardhat.config.ts", ""),
+        ("packages/contracts/src/New.sol", NEW.1),
+        ("packages/contracts/src/Fees.sol", FEES.1),
+        ("web/remappings.txt", ""),
+        ("web/contracts/Old.sol", OLD.1),
+        ("web/contracts/Fees.sol", FEES.1),
+    ]);
+    for (version, file) in [
+        ("0.8.33", "packages/contracts/src/New.sol"),
+        ("0.8.15", "contracts/Old.sol"),
+    ] {
+        let asked = clone.kept_by(version, "asked.json");
+        assert!(
+            asked.contains(&format!("\"{file}\":{{\"content\"")),
+            "{asked}"
+        );
+    }
+}
+
+/// Breaks: keep an index for good though a compiler that it lacked is installed since; make it again and again for a path
+/// that holds no such program; or do so where the try that the compiler brought gave nothing, or less.
+#[test]
+fn a_compiler_that_is_installed_later_brings_another_try() {
+    let clone = Clone::new();
+    clone.answers("0.8.33", NEW_TREES, &[]);
+    let commit = clone.alone(&[FEES, NEW, OLD]);
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"acme/vaults".parse().expect("a repository"));
+    let keep = || {
+        let index = clone.read(&commit).expect("an index");
+        assert!(!index.may_grow());
+        shelf.keep(&index, None).expect("kept");
+    };
+    let is_due = || {
+        let due = shelf.is_due(&commit, Timestamp::UNIX_EPOCH);
+        due.expect("an answer")
+    };
+    keep();
+    assert!(!is_due());
+    let place = clone.home.path().join(".svm/0.8.15/solc-0.8.15");
+    // Two that look for it at this place alone, and whose next try fails.
+    let folders = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
+    let [none, less] = folders.each_ref().map(|folder| {
+        let shelf =
+            Shelf::of(folder.path(), &"acme/vaults".parse().expect("a repository"));
+        let absent = serde_json::to_string(&[&place]).expect("text");
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],"files":["Fees.sol"],"gaps":["No solc."],"absent":{absent}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+        shelf
+    });
+    fs::create_dir_all(place.parent().expect("a folder")).expect("a folder");
+    symlink("/nowhere", &place).expect("a link");
+    assert!(is_due());
+    keep();
+    assert!(!is_due());
+
+    let next = Timestamp::UNIX_EPOCH + Duration::from_secs(3600);
+    assert!(none.put_off(&commit, None, next).expect("kept"));
+    let index = format!(r#"{{"commit":"{commit}","items":[],"later":true}}"#);
+    let index = Index::read(index.as_bytes()).expect("an index");
+    less.keep_until(&index, None, Some(next)).expect("kept");
+    for shelf in [none, less] {
+        let is_due = |now| shelf.is_due(&commit, now).expect("an answer");
+        assert!(!is_due(Timestamp::UNIX_EPOCH));
+        assert!(is_due(next));
+        // By these the traces that are made of it are known for a part.
+        let note = shelf.note(&commit).expect("an answer").expect("a note");
+        assert!(
+            matches!(note.reading, Reading::Index { lacks, .. } if !lacks.is_empty())
+        );
+    }
+}
+
+/// Break: hold every file for every file, where they all import each other.
+#[test]
+fn contracts_that_all_import_each_other_are_not_held_for_each() {
+    let clone = of_both();
+    let names: Vec<String> = (0..1500)
+        .map(|one| format!("contracts/F{one}.sol"))
+        .collect();
+    let hub: String = (0..1500)
+        .map(|one| format!("import \"./F{one}.sol\";\n"))
+        .collect();
+    let mut files: Vec<(&str, &str)> = names
+        .iter()
+        .map(|name| (name.as_str(), "import \"./Hub.sol\";\n"))
+        .collect();
+    files.push(("contracts/Hub.sol", &hub));
+    let refused = clone.read(&clone.alone(&files)).expect_err("too many");
+    let said = "the contracts lead to each other in more than 2000000 ways";
+    assert_eq!(refused.to_string(), said);
+}
+
+/// Breaks: blame a change for what was missing before it: for some of the contracts or crates of which more were, or for the
+/// tests of a crate whose code was; blame it for nothing; or let a change off that breaks what was read inside of a folder
+/// whose own code was missing.
+#[test]
+fn a_change_is_blamed_only_for_what_it_takes_away() {
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"acme/vaults".parse().expect("a repository"));
+    let [base, head]: [Sha; 2] =
+        ["a", "b"].map(|one| one.repeat(40).parse().expect("a commit"));
+    let keep = |commit: &Sha, unread: &[&str], files: &[&str], base: Option<&Sha>| {
+        let unread: BTreeMap<&str, &str> =
+            unread.iter().map(|part| (*part, "a fault")).collect();
+        let unread = serde_json::to_string(&unread).expect("text");
+        let files = serde_json::to_string(files).expect("text");
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],"files":{files},"unread":{unread}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        shelf.keep(&index, base).expect("kept");
+    };
+    let main = "The code of `shop/src/main.rs` was not read";
+    let one = "The contracts in `src/One.sol` were not read";
+    for (before, after, blamed) in [
+        (
+            &["The code below `shop` was not read"][..],
+            &[main][..],
+            false,
+        ),
+        (
+            &["The code below `shop` was not read"],
+            &["The tests of `shop/tests/it.rs` were not read"],
+            false,
+        ),
+        (
+            &["The Rust was not read"],
+            &[main, "None of the tests below `lend` was read"],
+            false,
+        ),
+        (
+            &["The contracts at the top of the repository were not read"],
+            &[one],
+            false,
+        ),
+        (&["The Solidity was not read"], &[one], false),
+        (&["The Solidity was not read"], &[main], true),
+        (&["None of the tests below `shop` was read"], &[main], true),
+        (&["The code below `sho` was not read"], &[main], true),
+        (&[main], &["The code below `shop` was not read"], true),
+        (&[], &[one], true),
+    ] {
+        keep(&base, before, &[], None);
+        keep(&head, after, &[], Some(&base));
+        let fault = shelf.fault(&head).expect("an answer");
+        assert_eq!(fault.is_some(), blamed, "{before:?} {after:?}: {fault:?}");
+    }
+    let top = "The code of the top folder was not read";
+    let deep = "The code below `deep` was not read";
+    let at_top = "The contracts at the top of the repository were not read";
+    let web = "The contracts in `web` were not read";
+    for (before, read, broken, blamed) in [
+        (top, &["deep/src/lib.rs"][..], deep, true),
+        (top, &["deeper/src/lib.rs"], deep, false),
+        (top, &["deep/New.sol"], deep, false),
+        (at_top, &["web/New.sol"], web, true),
+        (at_top, &["web/src/lib.rs"], web, false),
+        // The tests of a package whose code the change mends, with another package below it.
+        (
+            top,
+            &["deep/src/lib.rs"],
+            "None of the tests was read",
+            false,
+        ),
+        // One folder, told with its slash and without.
+        (
+            "The code below `fuzz/` was not read",
+            &["fuzz/tool/src/lib.rs"],
+            "None of the tests below `fuzz` was read",
+            false,
+        ),
+        (
+            "None of the tests below `shop` was read",
+            &["shop/src/lib.rs"],
+            "The tests of `shop/src/lib.rs` were not read",
+            false,
+        ),
+    ] {
+        keep(&base, &[before], read, None);
+        keep(&head, &[before, broken], &[], Some(&base));
+        let fault = shelf.fault(&head).expect("an answer");
+        let told = blamed.then(|| format!("- {broken}: a fault"));
+        assert_eq!(fault, told, "{before} {read:?}");
+    }
+    let many = ["One", "Two", "Three", "Four", "Five"]
+        .map(|one| format!("The contracts in `src/{one}.sol` were not read"));
+    keep(&base, &[], &[], None);
+    keep(
+        &head,
+        &many.each_ref().map(String::as_str),
+        &[],
+        Some(&base),
+    );
+    let fault = shelf.fault(&head).expect("an answer").expect("a fault");
+    assert_eq!(fault.lines().count(), 4, "{fault}");
+    assert!(fault.ends_with("- 2 more: a fault"), "{fault}");
 }

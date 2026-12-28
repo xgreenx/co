@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use co_core::{
     Build,
     CompanyRoles,
+    CompanySession,
     ConfigError,
     MANAGER,
 };
@@ -21,8 +22,33 @@ use co_store::{
     },
 };
 
+use crate::doorbell::Doorbell;
+
 /// How a Claude member gets its messages.
 const BROUGHT: &str = "Company messages come with their text, beside a prompt or with a tool result, and count as read";
+
+/// What brings a session its messages, which its card's loop follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hears {
+    /// Nothing: it is a wake, which reads its messages and ends with its turn.
+    Wake,
+    /// The mod that listens on its socket. A Claude member's alone: any other reads its inbox after a wait.
+    Mod,
+    /// A `co msg wait` in its background.
+    Wait,
+}
+
+impl Hears {
+    /// What brings `member`, whose session is no wake, its messages now: the mod where one listens at `doorbell`. A
+    /// member of another harness is not asked: its launcher takes any connection for a ring.
+    pub fn of(member: &Member, doorbell: &Doorbell) -> Hears {
+        let session = member.session.parse::<CompanySession>().ok();
+        match session.filter(|_| member.harness == CLAUDE) {
+            Some(session) if doorbell.is_heard(&session) => Hears::Mod,
+            Some(_) | None => Hears::Wait,
+        }
+    }
+}
 
 /// A role card at a commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,9 +93,9 @@ impl<'m> Card<'m> {
         self.templates.shown(part, values).unwrap_or_default()
     }
 
-    /// The card with the role card `pinned`, naming `co` as the command the member runs; a wake's loop has no wait,
-    /// since the wake ends with its turn.
-    pub fn text(&self, pinned: &Pinned, co: &str, in_wake: bool) -> String {
+    /// The card with the role card `pinned`, naming `co` as the command the member runs, for a session that `hears`
+    /// of its messages so.
+    pub fn text(&self, pinned: &Pinned, co: &str, hears: Hears) -> String {
         let (part, act, step) = match self.briefed {
             true => (
                 Part::CONTRACTOR,
@@ -91,7 +117,7 @@ impl<'m> Card<'m> {
                 Part::PERSONA,
             ),
         };
-        let (run, idle) = self.waits(co, &act, in_wake);
+        let (run, idle) = self.waits(co, &act, hears);
         let read = self.read(pinned, co);
         let role = called(&self.member.role).to_string();
         let skills = self.skills();
@@ -225,8 +251,9 @@ impl<'m> Card<'m> {
 
     /// How the member takes its messages and does what `act` says with each, and what it does with none. Claude Code's
     /// hooks bring a Claude member the messages themselves, except in a wake; any other reads its inbox.
-    fn waits(&self, co: &str, act: &str, in_wake: bool) -> (String, String) {
-        if in_wake {
+    /// A wait does no more there than start their turn, which the mod does where it listens.
+    fn waits(&self, co: &str, act: &str, hears: Hears) -> (String, String) {
+        if hears == Hears::Wake {
             return (
                 format!(
                     "This run is a wake: run `{co} msg inbox`, {act}, then end your turn."
@@ -234,14 +261,24 @@ impl<'m> Card<'m> {
                 "end your turn: the watcher wakes you for the next message.".to_owned(),
             );
         }
+        // What brings a message says beside it how to answer.
+        let act = match self.member.harness == CLAUDE && !self.briefed {
+            true => "do the work each asks",
+            false => act,
+        };
+        if self.member.harness == CLAUDE && hears == Hears::Mod {
+            return (
+                format!("{BROUGHT}: {act}."),
+                "stay idle: a message for you starts your turn, and the watcher wakes you if your session is down."
+                    .to_owned(),
+            );
+        }
         let wait = format!(
             "Run `{co} msg wait` as a background command, with no `--timeout`: where one of yours still runs, it says \
              so and ends, and you keep that one. When it exits, "
         );
         let run = match self.member.harness == CLAUDE {
-            true if self.briefed => format!("{BROUGHT}: {act}. {wait}run it again."),
-            // What brings a message says beside it how to answer.
-            true => format!("{BROUGHT}: do the work each asks. {wait}run it again."),
+            true => format!("{BROUGHT}: {act}. {wait}run it again."),
             false => format!(
                 "{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."
             ),

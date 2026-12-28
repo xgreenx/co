@@ -24,12 +24,14 @@ use crate::{
         code::{
             Code,
             Deployed,
+            Limits,
         },
         lints::{
             Look,
             Said,
         },
         project::{
+            Folders,
             Pass,
             Project,
         },
@@ -63,6 +65,7 @@ use crate::{
         Store,
         Whole,
     },
+    missing::Missing,
     texts::Texts,
 };
 use co_core::{
@@ -180,8 +183,9 @@ impl fmt::Display for Refused {
 }
 
 impl NoContracts {
-    /// What it means for the index of a commit; `others` wrote the contracts, whose words are not told.
-    fn part(self, others: bool) -> NoPart {
+    /// What it means for the index of a commit; `others` wrote the contracts, whose words are not told. The compilers stand below
+    /// the folder `home`.
+    fn part(self, others: bool, home: &Path) -> NoPart {
         let mut said = match &self {
             NoContracts::Lacking(_) if others => {
                 "the contracts import what is not there".to_owned()
@@ -197,9 +201,10 @@ impl NoContracts {
         }
         match self {
             NoContracts::Part(part) => part,
-            NoContracts::NotInstalled(_) | NoContracts::NoSolc => {
-                NoPart::NotInstalled(said)
+            NoContracts::NotInstalled(version) => {
+                NoPart::not_installed(said, Solc::places(home, version))
             }
+            NoContracts::NoSolc => NoPart::not_installed(said, Installed::folders(home)),
             NoContracts::Solc(SolcError::Run(RunError::Spawn { .. })) => {
                 NoPart::ForNow(said)
             }
@@ -257,8 +262,10 @@ impl Reader for Contracts<'_> {
         let store = Store::in_folder(&folder, fence.as_ref(), files.runner)?;
         let mut whole = Whole::of(files, store)?;
         let tests = whole.texts(tests.map(String::as_str))?;
+        let folders = Folders::of(&paths).with_sources(&paths, &mut whole)?;
         let mut commit = Commit {
             paths: &paths,
+            folders: &folders,
             tests: Tests::of(&tests),
             whole,
             installed: Installed::below(self.home).map_err(failed(self.home))?,
@@ -273,6 +280,7 @@ impl Reader for Contracts<'_> {
             files: Some(BTreeSet::new()),
             gaps: Vec::new(),
             unread: BTreeMap::new(),
+            absent: BTreeSet::new(),
             later: false,
             outside: None,
             lints: None,
@@ -282,32 +290,33 @@ impl Reader for Contracts<'_> {
         };
         let mut refused = Vec::new();
         let mut said = Said::default();
-        for folder in Project::folders(&paths) {
+        for folder in folders.projects(&paths) {
             match commit.add(folder, &mut index, &mut said) {
                 Ok(parts) => refused.extend(parts),
                 Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why),
                 Err(why) => {
-                    let what = match folder.trim_end_matches('/') {
-                        "" => "The contracts at the top of the repository were not read"
-                            .to_owned(),
-                        folder => format!("The contracts in `{folder}` were not read"),
-                    };
-                    refused.push((what, why));
+                    let what =
+                        Missing::Contracts(folder.trim_end_matches('/')).to_string();
+                    refused.push(Left {
+                        each: vec![what.clone()],
+                        what,
+                        why,
+                    });
                 }
             }
         }
         let others = self.whose.is_others();
         let refused = refused.into_iter();
-        let refused: Vec<(String, NoPart)> = refused
-            .map(|(what, why)| (what, why.part(others)))
+        let refused: Vec<(String, Vec<String>, NoPart)> = refused
+            .map(|left| (left.what, left.each, left.why.part(others, self.home)))
             .collect();
         // What was parsed is worth an index where the cause lies in the contracts, so that no other try reads more.
         let by_code = |why: &NoPart| matches!(why, NoPart::InCommit(_));
-        let is_final = refused.iter().all(|(_, why)| by_code(why))
+        let is_final = refused.iter().all(|(_, _, why)| by_code(why))
             && commit.whole.missing.values().all(by_code);
         let is_told = is_final && !said.parsed.is_empty();
         if index.items.is_empty() && !refused.is_empty() && !is_told {
-            let whys = refused.into_iter().map(|(_, why)| why);
+            let whys = refused.into_iter().map(|(_, _, why)| why);
             // With a library that comes later the contracts may be read.
             let missing = commit.whole.missing.into_values();
             let later = missing.filter(|why| matches!(why, NoPart::NoNetwork(_)));
@@ -320,8 +329,11 @@ impl Reader for Contracts<'_> {
                 why => index.leave_out(what, why),
             }
         }
-        for (what, why) in refused {
-            index.leave_out(what, why);
+        for (what, each, why) in refused {
+            index.gaps.push(format!("{what}: {why}."));
+            for one in each {
+                index.miss(one, why.clone());
+            }
         }
         index.lints = Some(said.into());
         Ok(index)
@@ -331,17 +343,28 @@ impl Reader for Contracts<'_> {
 impl Contracts<'_> {
     /// Whether `paths`, those of a commit, hold a project of contracts.
     pub(crate) fn is_among(paths: &[String]) -> bool {
-        !Project::folders(paths).is_empty() && paths.iter().any(|path| path.is_solidity())
+        paths.iter().any(|path| path.is_solidity())
+            && Folders::of(paths).hold_projects(paths)
     }
 }
 
 /// The files that a compiler could not read, with the reason of the first.
 type LeftOut = (Vec<String>, NoContracts);
 
+/// Contracts that were not read.
+struct Left {
+    /// They, in one sentence without its full stop.
+    what: String,
+    /// The same of each by itself.
+    each: Vec<String>,
+    why: NoContracts,
+}
+
 /// A commit with what is read of it once for all its projects.
 struct Commit<'c> {
     /// The path of each of its files.
     paths: &'c [String],
+    folders: &'c Folders<'c>,
     tests: Tests<'c>,
     whole: Whole<'c>,
     installed: Installed,
@@ -361,17 +384,16 @@ impl Commit<'_> {
         folder: &str,
         index: &mut Index,
         said: &mut Said,
-    ) -> Result<Vec<(String, NoContracts)>, NoContracts> {
-        let project = Project::read(folder, self.paths, &mut self.whole)?;
-        let parsed = project.parsed();
+    ) -> Result<Vec<Left>, NoContracts> {
+        let project = Project::read(folder, (self.paths, self.folders), &mut self.whole)?;
         let mut own = Said::default();
-        let refused = match self.compile(project, index, &mut own) {
+        let refused = match self.compile(&project, index, &mut own) {
             Err(why @ NoContracts::Part(NoPart::ForNow(_))) => return Err(why),
             told => told,
         };
         // Why a compiler left them out is told, so a parser that refuses them too has nothing to add.
         if let Err(why @ NoContracts::Part(NoPart::ForNow(_))) =
-            self.parse(parsed, &mut own)
+            self.parse(&project.parsed(), &mut own)
         {
             return Err(why);
         }
@@ -381,7 +403,7 @@ impl Commit<'_> {
 
     /// Has the contracts of `project` parsed alone where a compiler left one of them out. What the lints find then that need no
     /// types stands for all of them, so that a block in one that compiles is known in one that does not.
-    fn parse(&self, project: Project, said: &mut Said) -> Result<(), NoContracts> {
+    fn parse(&self, project: &Project, said: &mut Said) -> Result<(), NoContracts> {
         let path = |file: &String| format!("{}{file}", project.folder);
         if project
             .own
@@ -391,8 +413,10 @@ impl Commit<'_> {
             return Ok(());
         }
         let mut parsed = Said::default();
-        for Pass { mut project, solc } in project.passes(&self.installed)? {
+        let limits = Limits::of(self.fence, &self.quoted);
+        for Pass { files, solc } in project.passes(&self.installed, &limits)? {
             let Ok(solc) = solc else { continue };
+            let mut project = project.part(&files);
             let trees = match self.asked(&mut project, solc) {
                 Ok((trees, _)) => trees,
                 Err(NoContracts::Part(why)) => return Err(why.into()),
@@ -411,11 +435,11 @@ impl Commit<'_> {
     /// with the reason.
     fn compile(
         &self,
-        project: Project,
+        project: &Project,
         index: &mut Index,
         said: &mut Said,
-    ) -> Result<Vec<(String, NoContracts)>, NoContracts> {
-        let folder = &project.folder.clone();
+    ) -> Result<Vec<Left>, NoContracts> {
+        let folder = &project.folder;
         let lacks = project.lacking.as_ref().map(|lacking| {
             let files = match lacking.files {
                 1 => "1 file of contracts was".to_owned(),
@@ -431,11 +455,15 @@ impl Commit<'_> {
         index.gaps.extend(lacks.map(|lacks| format!("{lacks}.")));
         let mut refused = Vec::new();
         let mut known = Known::new();
-        for Pass { project, solc } in project.passes(&self.installed)? {
-            let own = project.own.iter().cloned().collect();
-            match solc
-                .and_then(|solc| self.read(project, solc, (index, &mut known), said))
-            {
+        let limits = Limits::of(self.fence, &self.quoted);
+        for Pass { files, solc } in project.passes(&self.installed, &limits)? {
+            let own = project.own.iter();
+            let own = own.filter(|file| files.contains(file.as_str())).cloned();
+            let own = own.collect();
+            let read = solc.and_then(|solc| {
+                self.read(project.part(&files), solc, (index, &mut known), said)
+            });
+            match read {
                 Ok(left) => refused.extend(left),
                 Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why.into()),
                 Err(why) => refused.push((own, why)),
@@ -450,7 +478,14 @@ impl Commit<'_> {
         let refused = refused.into_iter().filter_map(|(files, why)| {
             let files: Vec<String> =
                 files.into_iter().filter(|file| !is_read(file)).collect();
-            (!files.is_empty()).then(|| (project::unread(folder, &files), why))
+            (!files.is_empty()).then(|| Left {
+                what: project::unread(folder, &files),
+                each: files
+                    .chunks(1)
+                    .map(|file| project::unread(folder, file))
+                    .collect(),
+                why,
+            })
         });
         Ok(refused.collect())
     }

@@ -2,16 +2,8 @@
 //! of a version in the daemon's own name.
 
 use std::{
-    env,
-    fs,
-    fs::File,
     io,
-    os::unix::process::CommandExt as _,
     path::PathBuf,
-    process::{
-        Command as Process,
-        Stdio,
-    },
     sync::Arc,
 };
 
@@ -19,8 +11,10 @@ use co_core::{
     Env,
     Refusal,
     Repo,
-    StartsAlone as _,
-    company::REPOSITORY,
+    company::{
+        MAIN,
+        REPOSITORY,
+    },
 };
 use co_github::{
     Gh,
@@ -51,6 +45,7 @@ use super::{
 use crate::cmd::update::{
     BUILDS,
     live::CompanyRequests,
+    own::Beside,
     pin::{
         LOCKED,
         PIN,
@@ -60,9 +55,6 @@ use crate::cmd::update::{
         Way,
     },
 };
-
-/// The branch that each request goes into.
-const MAIN: &str = "main";
 
 /// What the duty over the versions does, by the daemon's own means.
 pub struct LiveDrives {
@@ -87,20 +79,12 @@ pub struct LiveDrives {
 }
 
 impl Drives for LiveDrives {
-    /// In a group of its own, since the update that it brings starts the daemon anew.
     fn start(&self) -> io::Result<()> {
-        if let Some(folder) = self.log.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let says = File::create(&self.log)?;
-        let call = Process::new(env::current_exe()?)
-            .args(["version", "next", "--by-itself"])
-            .current_dir(&self.main)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(says.try_clone()?)
-            .stderr(says)
-            .start_alone()?;
+        let beside = Beside {
+            main: &self.main,
+            log: &self.log,
+        };
+        let call = beside.start(&["version", "next", "--by-itself"])?;
         Arc::clone(&self.follow).after(call)
     }
 
@@ -137,7 +121,7 @@ impl Drives for LiveDrives {
             .into_iter()
             .chain(laid.iter().map(String::as_str))
             .collect();
-        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let tested_on = self.github.merge_base(&pr.repo, &MAIN, head.as_str());
         let unnamed = set
             .config
             .approvals

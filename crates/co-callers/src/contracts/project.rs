@@ -5,6 +5,7 @@ use crate::{
     NoPart,
     contracts::{
         NoContracts,
+        code::Limits,
         solc::{
             Installed,
             Solc,
@@ -12,6 +13,7 @@ use crate::{
         },
     },
     libraries::Whole,
+    missing::Missing,
     texts::Texts,
 };
 use co_core::{
@@ -33,6 +35,7 @@ use std::{
     },
     sync::LazyLock,
 };
+use toml::de;
 
 /// The settings of a project.
 pub(crate) const SETTINGS: &str = "foundry.toml";
@@ -79,6 +82,22 @@ struct Profile {
     solc: Option<String>,
     #[serde(alias = "evm-version")]
     evm_version: Option<String>,
+}
+
+impl Profile {
+    /// The one that forge goes by, out of the text of `foundry.toml`.
+    fn read(settings: &str) -> Result<Profile, de::Error> {
+        let mut foundry: Foundry = toml::from_str(settings)?;
+        Ok(foundry.profile.remove("default").unwrap_or_default())
+    }
+
+    /// The folder of the contracts in a project with the files `held`, as it is written.
+    fn source<'h>(&self, mut held: impl Iterator<Item = &'h str>) -> String {
+        self.src.clone().unwrap_or_else(|| {
+            let has = held.any(|path| path.starts_with("src/"));
+            if has { "src" } else { "contracts" }.to_owned()
+        })
+    }
 }
 
 /// Which paths stand for which others, as forge has it.
@@ -262,16 +281,17 @@ fn listed_in(text: &str) -> Vec<String> {
 }
 
 /// The folders of a repository in which the imports of contracts begin; one among libraries or tests is none.
-struct Folders<'p> {
-    /// Those with settings of Foundry.
-    settled: BTreeSet<&'p str>,
+pub(crate) struct Folders<'p> {
+    /// Those with settings of Foundry, each with the folder below it that these name for the contracts; none where that is not
+    /// known.
+    settled: BTreeMap<&'p str, Option<String>>,
     /// Those with one of [`MARKS`].
     marked: BTreeSet<&'p str>,
 }
 
 impl<'p> Folders<'p> {
-    fn of(paths: &'p [String]) -> Folders<'p> {
-        let with = |files: &[&str]| {
+    pub(crate) fn of(paths: &'p [String]) -> Folders<'p> {
+        let with = |files: &[&str]| -> BTreeSet<&'p str> {
             let folders = paths.iter().filter_map(|path| {
                 let (folder, name) =
                     path.split_at(path.rfind('/').map_or(0, |at| at + 1));
@@ -282,39 +302,96 @@ impl<'p> Folders<'p> {
                 .collect()
         };
         Folders {
-            settled: with(&[SETTINGS]),
+            settled: with(&[SETTINGS])
+                .into_iter()
+                .map(|folder| (folder, None))
+                .collect(),
             marked: with(&MARKS),
         }
     }
 
-    /// The nearest around `path`, else that of the repository.
+    /// The same with what the settings in `whole`, whose commit holds `paths`, say of where the contracts lie.
+    pub(crate) fn with_sources(
+        mut self,
+        paths: &[String],
+        whole: &mut Whole<'_>,
+    ) -> Result<Folders<'p>, NoPart> {
+        let files = self.settled.keys();
+        let files: Vec<String> =
+            files.map(|folder| format!("{folder}{SETTINGS}")).collect();
+        let texts = whole.texts(files.iter().map(String::as_str))?;
+        for (folder, source) in &mut self.settled {
+            // Settings that do not read are told where the project is read.
+            let settings = texts.get(&format!("{folder}{SETTINGS}"));
+            let profile = settings.and_then(|text| Profile::read(text).ok());
+            *source = profile.and_then(|profile| {
+                within(&profile.source(Folders::below(paths, folder)))
+            });
+        }
+        Ok(self)
+    }
+
+    /// The folder of the project that holds `path`: the nearest with settings where these name a folder around it, else the
+    /// nearest of all, else that of the repository.
     fn around(&self, path: &str) -> &'p str {
-        let folders = self.settled.union(&self.marked).copied();
-        let around = folders.filter(|folder| path.starts_with(folder));
+        // The nearest first. Each is looked up, since a commit may hold as many projects as contracts.
+        let mut above = path
+            .rmatch_indices('/')
+            .filter_map(|(at, _)| path.get(..=at))
+            .chain([""]);
+        let settled = above
+            .clone()
+            .find_map(|folder| self.settled.get_key_value(folder));
+        let is_named = settled.is_some_and(|(folder, source)| {
+            let below = path.strip_prefix(folder).unwrap_or(path);
+            source
+                .as_ref()
+                .is_some_and(|source| Path::new(below).starts_with(source))
+        });
+        let settled = settled.map(|(folder, _)| *folder);
+        let marked = match is_named {
+            true => None,
+            false => above.find_map(|folder| self.marked.get(folder).copied()),
+        };
+        let around = settled.into_iter().chain(marked);
         around.max_by_key(|folder| folder.len()).unwrap_or_default()
+    }
+
+    /// What lies in `folder` of `paths`, those of a commit in their order, each as it is written from there.
+    fn below<'a>(paths: &'a [String], folder: &str) -> impl Iterator<Item = &'a str> {
+        let begins = paths.partition_point(|path| path.as_str() < folder);
+        let paths = paths.iter().skip(begins);
+        paths.map_while(move |path| path.strip_prefix(folder))
+    }
+
+    /// The folder of the project of each of `paths` that such a project may deploy.
+    fn of_own(&self, paths: &[String]) -> impl Iterator<Item = &'p str> {
+        let own = paths.iter().filter(|path| Project::may_own(path));
+        own.filter_map(|path| {
+            let folder = self.around(path);
+            let below = Path::new(path.strip_prefix(folder)?);
+            (!below.starts_with(LIBRARIES)).then_some(folder)
+        })
+    }
+
+    /// Whether [`Folders::projects`] finds one among `paths`.
+    pub(crate) fn hold_projects(&self, paths: &[String]) -> bool {
+        !self.settled.is_empty() || self.of_own(paths).next().is_some()
+    }
+
+    /// The folder of each project among `paths`, those of a commit. Contracts without settings of Foundry around them are one
+    /// too.
+    pub(crate) fn projects(&self, paths: &[String]) -> Vec<&'p str> {
+        let mut found: BTreeSet<&str> = self.of_own(paths).collect();
+        found.extend(self.settled.keys());
+        found.into_iter().collect()
     }
 }
 
 impl Project {
     /// The folder of each project with settings of Foundry among `paths`, those of a commit: forge runs its tests.
     pub(crate) fn of_foundry(paths: &[String]) -> Vec<&str> {
-        Folders::of(paths).settled.into_iter().collect()
-    }
-
-    /// The folder of each project among `paths`, those of a commit. Contracts without settings of Foundry around them are one
-    /// too.
-    pub(crate) fn folders(paths: &[String]) -> Vec<&str> {
-        let folders = Folders::of(paths);
-        let own = paths.iter().filter(|path| Project::may_own(path));
-        let mut found: BTreeSet<&str> = own
-            .filter_map(|path| {
-                let folder = folders.around(path);
-                let below = Path::new(path.strip_prefix(folder)?);
-                (!below.starts_with(LIBRARIES)).then_some(folder)
-            })
-            .collect();
-        found.extend(&folders.settled);
-        found.into_iter().collect()
+        Folders::of(paths).settled.into_keys().collect()
     }
 
     /// Whether `path` is that of contracts which are deployed, and no package of others.
@@ -324,36 +401,31 @@ impl Project {
             && !path.split('/').any(|part| part == PACKAGES)
     }
 
-    /// The project in `folder` of `whole`, whose commit holds `paths`.
+    /// The project in `folder`, one of `folders`, of `whole`, whose commit holds `paths`.
     pub(crate) fn read(
         folder: &str,
-        paths: &[String],
+        (paths, folders): (&[String], &Folders<'_>),
         whole: &mut Whole<'_>,
     ) -> Result<Project, NoContracts> {
-        let held = || paths.iter().filter_map(|path| path.strip_prefix(folder));
         let settings = [SETTINGS, REMAPPINGS].map(|file| format!("{folder}{file}"));
         let texts = whole.texts(settings.iter().map(String::as_str))?;
         let has_settings = texts.contains_key(&settings[0]);
         let [settings, listed] =
             settings.map(|file| texts.get(&file).cloned().unwrap_or_default());
-        let mut foundry: Foundry =
-            toml::from_str(&settings).map_err(|_| NoContracts::Settings)?;
-        let profile = foundry.profile.remove("default").unwrap_or_default();
-        let src = profile.src.unwrap_or_else(|| {
-            let has = held().any(|path| path.starts_with("src/"));
-            if has { "src" } else { "contracts" }.to_owned()
-        });
+        let profile = Profile::read(&settings).map_err(|_| NoContracts::Settings)?;
         // Without settings any folder may hold them.
-        let src = if has_settings { src } else { String::new() };
+        let src = match has_settings {
+            true => profile.source(Folders::below(paths, folder)),
+            false => String::new(),
+        };
         let src = within(&src).ok_or(NoContracts::Outside)?;
         let libs = profile.libs.unwrap_or_else(|| vec![LIBRARIES.to_owned()]);
         // One out of the project holds nothing that is read.
         let libs: Vec<String> = libs.iter().filter_map(|lib| within(lib)).collect();
-        let folders = Folders::of(paths);
-        let own = paths
-            .iter()
-            .filter(|path| Project::may_own(path) && folders.around(path) == folder);
-        let own = own.filter_map(|path| path.strip_prefix(folder));
+        let own = Folders::below(paths, folder).filter(|below| {
+            let path = format!("{folder}{below}");
+            Project::may_own(&path) && folders.around(&path) == folder
+        });
         let own = own.filter(|path| {
             let path = Path::new(path);
             !libs.iter().any(|lib| path.starts_with(lib))
@@ -506,15 +578,18 @@ impl Project {
     /// The project by what reads it: whole by the compiler that its settings name; else each of its own files, with all that it
     /// imports, by one of `installed` that these allow. The compiler that most files allow comes first, of several the newest,
     /// so one that all allow reads the whole. Then come those that none reads.
-    pub(crate) fn passes(
-        self,
-        installed: &Installed,
-    ) -> Result<Vec<Pass<'_>>, NoContracts> {
+    ///
+    /// What the files import, and how many versions they name, is held to the `limits`.
+    pub(crate) fn passes<'p>(
+        &'p self,
+        installed: &'p Installed,
+        limits: &Limits<'_>,
+    ) -> Result<Vec<Pass<'p>>, NoContracts> {
         if let Some(version) = &self.solc {
             let version: Version = version.parse().map_err(|_| NoContracts::NoVersion)?;
             let solc = installed.0.get(&version);
             return Ok(vec![Pass {
-                project: self,
+                files: self.texts.keys().map(String::as_str).collect(),
                 solc: solc.ok_or(NoContracts::NotInstalled(version)),
             }]);
         }
@@ -525,24 +600,28 @@ impl Project {
                 imports.entry(by).or_default().push(file);
             }
         }
-        let own = self.own.iter();
-        let mut open: Vec<Asks<'_>> = own
-            .map(|file| Asks::of(file, &imports, &self.texts))
-            .collect();
+        let mut open: Vec<Asks<'_>> = Vec::new();
+        for file in &self.own {
+            let asks = Asks::of(file, &imports, &self.texts);
+            limits.hold(asks.files.len())?;
+            open.push(asks);
+        }
         let mut passes = Vec::new();
-        while let Some((version, read)) = Asks::most(&mut open, installed.0.keys()) {
+        while let Some((version, read)) =
+            Asks::most(&mut open, installed.0.keys(), limits)?
+        {
             let solc = installed.0.get(&version);
             passes.push(Pass {
-                project: self.part(&read),
+                files: Asks::files(&read),
                 solc: solc.ok_or(NoContracts::NotInstalled(version)),
             });
         }
         let bounds = open.iter().flat_map(|one| &one.bounds);
         let named: BTreeSet<Version> =
             bounds.flat_map(|bounds| Version::named(bounds)).collect();
-        while let Some((version, read)) = Asks::most(&mut open, &named) {
+        while let Some((version, read)) = Asks::most(&mut open, &named, limits)? {
             passes.push(Pass {
-                project: self.part(&read),
+                files: Asks::files(&read),
                 solc: Err(NoContracts::NotInstalled(version)),
             });
         }
@@ -554,7 +633,7 @@ impl Project {
         passes.extend(unread.into_iter().map(|(bounds, files)| {
             let bounds: Vec<&str> = bounds.into_iter().collect();
             Pass {
-                project: self.part(&files),
+                files: Asks::files(&files),
                 solc: Err(match bounds.is_empty() {
                     true => NoContracts::NoSolc,
                     false => NoContracts::NoneFits(bounds.join(" and ")),
@@ -564,10 +643,8 @@ impl Project {
         Ok(passes)
     }
 
-    /// The project with `files` alone, each with all that it imports.
-    fn part(&self, files: &[Asks<'_>]) -> Project {
-        let files: BTreeSet<&str> =
-            files.iter().flat_map(|one| &one.files).copied().collect();
+    /// The project with `files` alone, those of one of its passes.
+    pub(crate) fn part(&self, files: &BTreeSet<&str>) -> Project {
         let texts = files
             .iter()
             .filter_map(|file| self.texts.get_key_value(*file));
@@ -646,7 +723,7 @@ impl Project {
 pub(crate) fn unread(folder: &str, files: &[String]) -> String {
     let first = files.first().map_or("", String::as_str);
     match files.len() {
-        1 => format!("The contracts in `{folder}{first}` were not read"),
+        1 => Missing::Contracts(&format!("{folder}{first}")).to_string(),
         all => {
             format!("{all} files of contracts were not read, such as `{folder}{first}`")
         }
@@ -691,24 +768,35 @@ impl<'p> Asks<'p> {
     fn most<'v>(
         open: &mut Vec<Asks<'p>>,
         versions: impl IntoIterator<Item = &'v Version>,
-    ) -> Option<(Version, Vec<Asks<'p>>)> {
-        let fitting = versions.into_iter().map(|version| {
+        limits: &Limits<'_>,
+    ) -> Result<Option<(Version, Vec<Asks<'p>>)>, NoPart> {
+        let mut most = None;
+        for version in versions {
+            limits.hold(0)?;
             let fitting = open.iter().filter(|one| one.allows(*version));
-            (fitting.count(), *version)
-        });
-        let (_, version) = fitting.filter(|(count, _)| *count > 0).max()?;
+            most = most.max(Some((fitting.count(), *version)));
+        }
+        let Some((_, version)) = most.filter(|(count, _)| *count > 0) else {
+            return Ok(None);
+        };
         let (read, rest) = mem::take(open)
             .into_iter()
             .partition(|one| one.allows(version));
         *open = rest;
-        Some((version, read))
+        Ok(Some((version, read)))
+    }
+
+    /// All files of `each`.
+    fn files(each: &[Asks<'p>]) -> BTreeSet<&'p str> {
+        each.iter().flat_map(|one| &one.files).copied().collect()
     }
 }
 
 /// Files of a project that one compiler reads. A file that several of them import is among those of each.
-pub(crate) struct Pass<'i> {
-    /// Them, as a project of their own.
-    pub(crate) project: Project,
+pub(crate) struct Pass<'p> {
+    /// Their paths, and those of all that they import. Their texts are copied when their turn comes: together the passes may
+    /// name each text many times.
+    pub(crate) files: BTreeSet<&'p str>,
     /// The compiler; or why there is none.
-    pub(crate) solc: Result<&'i Solc, NoContracts>,
+    pub(crate) solc: Result<&'p Solc, NoContracts>,
 }

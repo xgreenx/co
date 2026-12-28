@@ -39,8 +39,10 @@ use super::{
     away::{
         Bench,
         EVERY,
+        HOSTED,
         Outcome,
         TEST,
+        boxed,
         sandboxes,
         shared,
     },
@@ -574,6 +576,20 @@ fn a_branch_that_can_not_be_deleted_keeps_no_other() -> Outcome {
     assert_eq!(bench.branches()?, format!("{first}\nrefs/heads/trunk"));
     let why = told.expect_err("one stays").to_string();
     assert!(why.contains(first.as_str()), "{why}");
+    Ok(())
+}
+
+/// Break: stop at a repository that gives no answer, so that the branches of those behind it stay.
+#[test]
+fn a_repository_that_is_gone_keeps_no_branch_of_another() -> Outcome {
+    let gone = HOSTED.replace("acme/tool", "acme/gone");
+    let bench = boxed(&format!("{gone}{HOSTED}"))?;
+    let commit = bench.commit(&[("kept.txt", "one\n")])?;
+    bench.push(&format!("macos/run-{}", &commit.as_str()[..12]))?;
+    let told = bench.clears(&Queue::new());
+    assert_eq!(bench.branches()?, "refs/heads/trunk");
+    let why = told.expect_err("one gives no answer").to_string();
+    assert!(why.contains("acme/gone"), "{why}");
     Ok(())
 }
 

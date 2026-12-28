@@ -25,6 +25,7 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::ScriptPrograms;
 use co_core::{
     Build,
     Clock as _,
@@ -32,7 +33,6 @@ use co_core::{
     CommandRunner as _,
     Done,
     IfThere as _,
-    ORIGIN_MAIN,
     Positions,
     PullRequestRef,
     Refusal,
@@ -43,6 +43,8 @@ use co_core::{
     System,
     SystemClock,
     company::{
+        MAIN,
+        ORIGIN_MAIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -145,8 +147,10 @@ pub(crate) const BRANCH: &str = "co-";
 const BACK: &str = "back-";
 /// The variable that names a trial's command the program under trial.
 const PROGRAM: &str = "CO_TRIED";
-/// The variable that names the number of the version that passed to a command.
+/// The variable that names the number of the version that passed to a command; unset where GitHub has no release of it.
 const NUMBER: &str = "CO_VERSION";
+/// The variable that names its commit.
+const COMMIT: &str = "CO_COMMIT";
 
 /// `co version`.
 #[derive(Debug, Args)]
@@ -175,6 +179,10 @@ pub struct VersionArgs {
     /// way.
     #[arg(long, hide = true, requires = "by_itself")]
     pub builds: bool,
+    /// With `next --by-itself`, as the daemon calls it: runs the tests that start a fence, of the newest commit whose checks
+    /// passed, and brings no version.
+    #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
+    pub fence_tests: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -236,6 +244,8 @@ pub(crate) enum Stage {
     Answer,
     Fetch,
     Pin,
+    /// This machine gives no program of it.
+    Build,
     Trial,
     Request,
     Merge,
@@ -250,6 +260,7 @@ impl fmt::Display for Stage {
             Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
+            Stage::Build => "build",
             Stage::Trial => "trial",
             Stage::Request => "request",
             Stage::Merge => "merge",
@@ -264,9 +275,12 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
-                false
-            }
+            Stage::Answer
+            | Stage::Pin
+            | Stage::Build
+            | Stage::Trial
+            | Stage::Install
+            | Stage::Look => false,
         }
     }
 }
@@ -315,7 +329,7 @@ pub struct Trials {
     /// The commands that look at the version once it serves, in the main checkout.
     #[serde(default)]
     look: Vec<Vec<String>>,
-    /// The commands that run once a version passed its look, with its number in [`NUMBER`]. One that fails is told of, and
+    /// The commands that run once a version passed its look, with [`NUMBER`] and [`COMMIT`]. One that fails is told of, and
     /// the version stays live.
     #[serde(default)]
     passed: Vec<Vec<String>>,
@@ -452,6 +466,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
+        let place = home.path().to_owned();
         let trial = Trial::at(home, &main);
         let toolchains = OwnToolchains::of(&work.join(BUILDS));
         let queue = Queue::of(&ctx.company)?;
@@ -461,6 +476,7 @@ impl CliCommand for VersionArgs {
             env,
             main: &main,
             versions: Proofs::folder_in(&work.join(BUILDS)),
+            scripts: ScriptPrograms::place(&place),
         };
         let way = Way {
             update: Update {
@@ -482,6 +498,8 @@ impl CliCommand for VersionArgs {
         };
         if self.builds {
             way.builds_own(ctx.out)?;
+        } else if self.fence_tests {
+            way.tests_fence(ctx.out)?;
         } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
@@ -809,7 +827,7 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         // The clone took the main checkout's own branch for origin's main, and that one may be behind.
         there
-            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
+            .git(&["update-ref", &ORIGIN_MAIN, next.on.as_str()])
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
@@ -1035,9 +1053,9 @@ impl Way<'_> {
     ) -> Result<(), Halt> {
         let main = self.main();
         let branch = main.git(&["branch", "--show-current"]).at(Stage::Install)?;
-        if branch.trim() != "main" {
+        if branch.trim() != MAIN {
             return Err(format!(
-                "the main checkout is on {:?}, not main",
+                "the main checkout is on {:?}, not {MAIN}",
                 branch.trim()
             ))
             .at(Stage::Install);
@@ -1115,13 +1133,13 @@ impl Way<'_> {
                 return Err(why).at(Stage::Look);
             }
         }
-        // They act on GitHub's release, and one that this machine built has none.
-        let ours = self.ours(version).at(Stage::Look)?;
-        if let (To::Version(number), None) = (to, ours) {
+        if let To::Version(number) = to {
+            let is_ours = self.ours(version).at(Stage::Look)?.is_some();
+            let number = (!is_ours).then(|| (NUMBER, number.to_string().into()));
+            let mut told = vec![(COMMIT, OsString::from(version.rev.as_str()))];
+            told.extend(number);
             for command in &trials.passed {
-                if let Err(why) =
-                    self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
-                {
+                if let Err(why) = self.ran(command, checkout, &told) {
                     out.print(format_args!(
                         "live, but `{}` failed: {why}\n",
                         command.join(" ")

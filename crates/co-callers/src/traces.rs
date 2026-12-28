@@ -56,6 +56,9 @@ pub struct Traces {
     /// Whether that index is made again, since another try may give some of it.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) later: bool,
+    /// What was missing from the index, where it is made again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lacked: Vec<String>,
     /// What lies on a way, and each changed name.
     items: Vec<Node>,
     /// Who names whom.
@@ -180,7 +183,8 @@ impl Traces {
             index: index.commit.clone(),
             source: index.source,
             gaps: graph.gaps(),
-            later: index.later,
+            later: index.is_part(),
+            lacked: index.lacks_now(),
             calls: links.collect(),
             items: kept
                 .iter()

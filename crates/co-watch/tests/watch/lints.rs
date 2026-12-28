@@ -21,6 +21,7 @@ use std::{
 use co_callers::{
     Index,
     MainBranch,
+    NOT_KNOWN,
     NoIndex,
     Shelf,
     Why,
@@ -661,6 +662,34 @@ fn a_base_whose_files_were_not_parsed_hides_what_stood_there() {
     };
     assert!(!is_told(r#""uncalled":[]"#));
     assert!(is_told(&parsed));
+}
+
+/// Breaks: keep the package to itself; name it at each place; or name it where the lint is off.
+#[test]
+fn a_package_that_nobody_knows_is_looked_at_by_hand() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let calls = |line| Found {
+        lint: NOT_KNOWN,
+        line,
+        says: "`ask` of `gull`",
+        ..NEXT
+    };
+    case.built(&head, &[calls(1), calls(2)]);
+    let told = case.said_by(&case.asks(), &head).by_hand();
+    let line = format!(
+        "- {}:1: a loop calls `ask` of `gull` for each item, and it is not known whether that asks a network or a database; \
+         a `[[package]]` row in callers.toml says so\n",
+        NEXT.file
+    );
+    assert_eq!(told, Some(line));
+    let mut off = case.asks();
+    let build = case.root().join("off");
+    fs::create_dir_all(&build).expect("a folder");
+    let mode = "[lint.ask-in-loop]\nmode = \"off\"\n";
+    fs::write(build.join("lints.toml"), mode).expect("the settings");
+    off.build = Build::at(build);
+    assert_eq!(case.said_by(&off, &head).by_hand(), None);
 }
 
 /// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while

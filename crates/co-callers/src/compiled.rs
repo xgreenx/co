@@ -26,6 +26,7 @@ use crate::{
         Brought,
         Store,
     },
+    lints::Lock,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -63,6 +64,7 @@ use std::{
         self,
         Read as _,
     },
+    iter,
     mem,
     path::{
         Path,
@@ -98,6 +100,10 @@ const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
 /// How many bytes the facts of one build may take together. Those of a workspace with 25 crates take a fifth of it.
 const MOST_FACTS: u64 = 256 * 1024 * 1024;
+/// The file in which cargo writes down each package of a workspace.
+const LOCK: &str = "Cargo.lock";
+/// The most bytes of it that are read.
+const MOST_LOCK: u64 = 16 * 1024 * 1024;
 
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
@@ -190,14 +196,13 @@ impl CompileError {
         }
     }
 
-    /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
+    /// Whether the commit itself gives no index, whenever it is tried: cargo refuses it without a sign of what may pass, or has
     /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
     /// bound of the fence. Another try at the code of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
-            CompileError::Run(RunError::TooMuch { .. })
-            | CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
-            CompileError::Run(refused) => refused.names_a_place(),
+            CompileError::Nothing(NoWorkspace::Run(RunError::TooMuch { .. })) => true,
+            CompileError::Run(refused) => !refused.may_pass(),
             CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
             CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
@@ -236,9 +241,25 @@ struct Message {
     profile: Option<Profile>,
     #[serde(default)]
     filenames: Vec<PathBuf>,
+    /// What the compiler says of the crate.
+    message: Option<Remark>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Remark {
+    level: String,
+    rendered: Option<String>,
 }
 
 impl Message {
+    /// The crate in which the compiler finds an error, by its first file, and the error as it is shown.
+    fn error(&self) -> Option<(&Path, &str)> {
+        let remark = self.message.as_ref()?;
+        let is_error = remark.level.starts_with("error");
+        let shown = remark.rendered.as_deref().filter(|_| is_error)?;
+        Some((&*self.target.as_ref()?.src_path, shown))
+    }
+
     /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
     fn made(&self) -> Option<(&Path, bool)> {
         let built = self.target.as_ref()?;
@@ -277,14 +298,13 @@ impl Built {
         self.kind.iter().any(|kind| kind == what)
     }
 
-    /// Whether it gives `part` in each check of all.
+    /// Whether it gives `part` where cargo compiles it.
     fn gives(&self, part: Part) -> bool {
-        self.needs.is_empty()
-            && match part {
-                Part::Code => self.is_library() || self.is("bin"),
-                Part::Tests => self.test && !self.is("custom-build") && !self.is("bench"),
-                Part::Beside => self.is("example") || self.is("bench"),
-            }
+        match part {
+            Part::Code => self.is_library() || self.is("bin"),
+            Part::Tests => self.test && !self.is("custom-build") && !self.is("bench"),
+            Part::Beside => self.is("example") || self.is("bench"),
+        }
     }
 
     /// How [`Message::made`] tells of its `part`: cargo compiles a bench as a test.
@@ -315,15 +335,48 @@ struct Metadata {
 
 #[derive(Debug, Deserialize)]
 struct Package {
+    name: String,
     manifest_path: PathBuf,
     targets: Vec<Built>,
+    /// What each of its features turns on.
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    dependencies: Vec<Dependency>,
+}
+
+/// A package that another one uses.
+#[derive(Debug, Deserialize)]
+struct Dependency {
+    /// Its folder, where it lies on this machine.
+    path: Option<PathBuf>,
 }
 
 impl Package {
+    /// Whether its features that are on by themselves are all that `built` needs.
+    fn compiles(&self, built: &Built) -> bool {
+        let mut on = BTreeSet::new();
+        let mut open = vec!["default"];
+        while let Some(feature) = open.pop() {
+            if on.insert(feature) {
+                let more = self.features.get(feature).into_iter().flatten();
+                open.extend(more.map(String::as_str));
+            }
+        }
+        built.needs.iter().all(|need| on.contains(need.as_str()))
+    }
+
+    fn library(&self) -> Option<&Built> {
+        self.targets.iter().find(|built| built.is_library())
+    }
+
     /// Those of its crates that give `part` in a check of all and are not among the ones `made`: its folder where that is
     /// each of them, else the first file of each. An example is always told by itself.
     fn lacks(&self, made: &BTreeSet<(&Path, bool)>, part: Part) -> Vec<&Path> {
-        let all = || self.targets.iter().filter(|built| built.gives(part));
+        let all = || {
+            let each = self.targets.iter();
+            each.filter(|built| built.gives(part) && self.compiles(built))
+        };
         let missing: Vec<&Path> = all()
             .filter(|built| !made.contains(&built.told(part)))
             .map(|built| &*built.src_path)
@@ -333,6 +386,109 @@ impl Package {
             Some(folder) if whole && part != Part::Beside => vec![folder],
             _ => missing,
         }
+    }
+}
+
+/// Why cargo refused a workspace, crate by crate.
+struct Faults<'f> {
+    /// What it said of the whole.
+    whole: &'f RunError,
+    /// Whether other people wrote the code, so that nothing but that is told.
+    others: bool,
+    /// The first error of each crate, by its first file.
+    each: BTreeMap<&'f Path, &'f str>,
+    /// The crates that were compiled, as [`Message::made`] tells of them.
+    made: &'f BTreeSet<(&'f Path, bool)>,
+    packages: &'f [Package],
+}
+
+impl Faults<'_> {
+    /// Why `part` of `package` is missing, its folder or the first file of a crate.
+    fn why(&self, package: &Package, part: &Path) -> NoPart {
+        let own = match self.others {
+            true => None,
+            false => self.of(package, part),
+        };
+        match (own, self.whole) {
+            (Some(own), RunError::Failed { program, code, .. }) => RunError::Failed {
+                program: program.clone(),
+                code: *code,
+                stderr: own.to_owned(),
+            }
+            .no_part(false),
+            _ => self.whole.no_part(self.others),
+        }
+    }
+
+    /// The error of the crate itself, else of what it needs; none where that is a package from elsewhere.
+    fn of(&self, package: &Package, part: &Path) -> Option<&str> {
+        let is_whole = package.manifest_path.parent() == Some(part);
+        let targets = package.targets.iter();
+        let mut code = targets.clone().filter(|built| built.gives(Part::Code));
+        let own = match is_whole {
+            true => code.find_map(|built| self.each.get(&*built.src_path)),
+            false => self.each.get(part),
+        };
+        own.copied()
+            .or_else(|| self.ended(package))
+            .or_else(|| self.of_needed(package))
+            .or_else(|| {
+                let mut targets = targets;
+                targets.find_map(|built| self.each.get(&*built.src_path).copied())
+            })
+    }
+
+    /// The error of the first library that `package` needs, itself or through others, and that was not compiled.
+    fn of_needed(&self, package: &Package) -> Option<&str> {
+        let mut seen = BTreeSet::new();
+        let mut open = vec![package];
+        while let Some(package) = open.pop() {
+            for folder in package
+                .dependencies
+                .iter()
+                .filter_map(|one| one.path.as_ref())
+            {
+                let mut packages = self.packages.iter();
+                let is_there =
+                    |one: &&Package| one.manifest_path.parent() == Some(&**folder);
+                let Some(needed) = packages.find(is_there) else {
+                    continue;
+                };
+                let Some(library) = needed.library() else {
+                    continue;
+                };
+                let is_made = self.made.contains(&(&*library.src_path, false));
+                if is_made || !seen.insert(folder) {
+                    continue;
+                }
+                let own = self.each.get(&*library.src_path).copied();
+                if let Some(own) = own.or_else(|| self.ended(needed)) {
+                    return Some(own);
+                }
+                open.push(needed);
+            }
+        }
+        None
+    }
+
+    /// What cargo says of `package` where its build script failed, or where the compiler ended without an error of the code.
+    fn ended(&self, package: &Package) -> Option<&str> {
+        const BEGINS: [&str; 2] = [
+            "error: could not compile `",
+            "error: failed to run custom build command for `",
+        ];
+        let RunError::Failed { stderr, .. } = self.whole else {
+            return None;
+        };
+        let mut errors = stderr.errors();
+        errors.find(|error| {
+            let mut named = BEGINS
+                .iter()
+                .filter_map(|begins| error.strip_prefix(begins));
+            let is_named = named
+                .any(|rest| rest.split([' ', '`']).next() == Some(package.name.as_str()));
+            is_named && error.contains("Caused by:")
+        })
     }
 }
 
@@ -372,13 +528,9 @@ impl Workspace {
         facts.runs.retain_mut(|run| ours(&mut run.file));
     }
 
-    /// Tells in `compiled` which crates are not among the ones `made`, since cargo `refused` one; false where none was made.
-    fn tell_missing(
-        &self,
-        made: &BTreeSet<(&Path, bool)>,
-        refused: &RunError,
-        compiled: &mut Compiled,
-    ) -> bool {
+    /// Tells in `compiled` which crates were not made, each by its own of the `faults`; false where none was made.
+    fn tell_missing(&self, faults: &Faults<'_>, compiled: &mut Compiled) -> bool {
+        let made = faults.made;
         // A build script alone gives no code.
         let mut each = self
             .packages
@@ -388,7 +540,6 @@ impl Workspace {
         if !each.any(|built| made.contains(&(&*built.src_path, false))) {
             return false;
         }
-        let others = compiled.others;
         for package in &self.packages {
             let code = package.lacks(made, Part::Code);
             let is_whole = code.first().copied() == package.manifest_path.parent();
@@ -403,9 +554,10 @@ impl Workspace {
                 (tests, &mut compiled.no_tests),
                 (beside, &mut compiled.beside),
             ] {
-                let parts = parts.into_iter().filter_map(|part| self.within(part));
-                let why = |part: &str| (part.to_owned(), refused.no_part(others));
-                into.extend(parts.map(why));
+                into.extend(parts.into_iter().filter_map(|part| {
+                    let place = self.within(part)?.to_owned();
+                    Some((place, faults.why(package, part)))
+                }));
             }
         }
         true
@@ -424,10 +576,12 @@ impl Workspace {
 
     /// Those that cargo passed over for want of a feature, by their first files, each with the features.
     fn off(&self, made: &BTreeSet<(&Path, bool)>) -> BTreeMap<String, String> {
-        let each = self.packages.iter().flat_map(|package| &package.targets);
-        let off = each.filter(|built| {
-            let is_made = |tests| made.contains(&(&*built.src_path, tests));
-            !built.needs.is_empty() && !is_made(true) && !is_made(false)
+        let off = self.packages.iter().flat_map(|package| {
+            let targets = package.targets.iter();
+            targets.filter(|built| {
+                let is_made = |tests| made.contains(&(&*built.src_path, tests));
+                !package.compiles(built) && !is_made(true) && !is_made(false)
+            })
         });
         off.filter_map(|built| {
             let needs: Vec<String> =
@@ -450,7 +604,7 @@ impl Workspace {
             "--workspace",
             "--locked",
             "--keep-going",
-            "--message-format=json-render-diagnostics",
+            "--message-format=json",
         ];
         let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
         let command = Command::new(argv, BUILD).cwd(&self.folder).env(env.clone());
@@ -494,6 +648,8 @@ pub struct Compiled {
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
+    /// The crates of other people that lead to a socket, by what the `Cargo.lock` of each workspace says.
+    pub(crate) leads: BTreeSet<String>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each package or workspace whose tests do not compile, or by the first file of
@@ -515,6 +671,40 @@ pub struct Compiled {
     pub(crate) unparsed: Option<NoPart>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
+}
+
+impl Compiled {
+    /// Of how many crates it has the facts.
+    fn crates(&self) -> usize {
+        self.facts.values().map(Vec::len).sum()
+    }
+
+    /// Takes in those of another workspace.
+    fn join(&mut self, more: Compiled) {
+        for (target, facts) in more.facts {
+            self.facts.entry(target).or_default().extend(facts);
+        }
+        self.scripts.extend(more.scripts);
+        self.packages.extend(more.packages);
+        self.outside.extend(more.outside);
+        self.leads.extend(more.leads);
+        self.written.extend(more.written);
+        self.no_tests.extend(more.no_tests);
+        self.unread.extend(more.unread);
+        self.beside.extend(more.beside);
+        self.off.extend(more.off);
+    }
+}
+
+/// What one try at a workspace gave.
+struct Read {
+    /// The workspace's own folder.
+    folder: PathBuf,
+    compiled: Compiled,
+    /// How many bytes of facts may still be read after it.
+    room: u64,
+    /// Whether some of it asks for a nightly and was not read.
+    asks_for_nightly: bool,
 }
 
 /// A build under way.
@@ -672,8 +862,11 @@ impl Build<'_> {
         if missing.iter().any(|parts| !parts.is_empty()) {
             compiled.other_rust = self.other_rust(&files);
         }
-        // What is outside of one workspace may be a member of another.
         let facts = &compiled.facts;
+        compiled
+            .leads
+            .retain(|crate_name| !facts.keys().any(|target| target.name == *crate_name));
+        // What is outside of one workspace may be a member of another.
         compiled.outside.retain(|folder, package| {
             !facts.keys().any(|target| {
                 target.package == *package && Path::new(&target.root).starts_with(folder)
@@ -744,7 +937,7 @@ impl Build<'_> {
 
     /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`
     /// of it, it is not `locked`: cargo then writes one to our checkout alone. One that asks for a nightly is compiled as by
-    /// one, with the same compiler.
+    /// one, with the same compiler; where that gives no more, what a stable one read stays.
     fn compile(
         &self,
         folder: &str,
@@ -752,24 +945,45 @@ impl Build<'_> {
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
-        match self.compile_as(false, (folder, locked), so_far, runner) {
-            Err(CompileError::Run(refused) | CompileError::Theirs(refused))
-                if refused.asks_for_nightly() =>
-            {
-                self.compile_as(true, (folder, locked), so_far, runner)
+        let stable = self.compile_as(false, (folder, locked), so_far, runner);
+        let asks_for_nightly = match &stable {
+            Ok(read) => read.as_ref().is_some_and(|read| read.asks_for_nightly),
+            Err(CompileError::Run(refused) | CompileError::Theirs(refused)) => {
+                refused.asks_for_nightly()
             }
-            compiled => compiled,
+            Err(_) => false,
+        };
+        let read = match asks_for_nightly {
+            false => stable?,
+            true => {
+                let nightly = self.compile_as(true, (folder, locked), so_far, runner);
+                match (stable, nightly) {
+                    (Ok(Some(stable)), Ok(Some(nightly)))
+                        if nightly.compiled.crates() > stable.compiled.crates() =>
+                    {
+                        Some(nightly)
+                    }
+                    (Ok(Some(stable)), _) => Some(stable),
+                    (_, nightly) => nightly?,
+                }
+            }
+        };
+        if let Some(read) = read {
+            so_far.done.insert(read.folder);
+            so_far.room = read.room;
+            so_far.compiled.join(read.compiled);
         }
+        Ok(())
     }
 
-    /// The same as by a `nightly`, or by a stable compiler; that one fails at the first sign that the code asks for the other.
+    /// What it gives as by a `nightly`, or by a stable compiler; none where it is one of those done.
     fn compile_as(
         &self,
         nightly: bool,
         (folder, locked): (&str, bool),
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
-    ) -> Result<(), CompileError> {
+    ) -> Result<Option<Read>, CompileError> {
         let at = self.code().join(folder);
         let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
@@ -816,7 +1030,8 @@ impl Build<'_> {
                 fetched => fetched,
             };
             if let Err(refused) = fetched {
-                if self.whose.is_others() && !Network::is_there(outer) {
+                let is_word = refused.asks_for_nightly();
+                if self.whose.is_others() && !is_word && !Network::is_there(outer) {
                     return Err(CompileError::NoNetwork);
                 }
                 return Err(theirs(refused.into()));
@@ -824,8 +1039,18 @@ impl Build<'_> {
         }
         let workspace = self.workspace(&at, &env, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
-            return Ok(());
+            return Ok(None);
         }
+        let others = self.whose.is_others();
+        let mut read = Read {
+            folder: workspace.folder.clone(),
+            compiled: Compiled {
+                others,
+                ..Compiled::default()
+            },
+            room: so_far.room,
+            asks_for_nightly: false,
+        };
         let mut targets = TARGETS.to_vec();
         let mut built = workspace.packages.iter().flat_map(|one| &one.targets);
         targets.extend(built.any(Built::is_library).then_some(LIBRARY));
@@ -836,9 +1061,8 @@ impl Build<'_> {
                 let done = workspace
                     .check(&[], &env, runner)
                     .map_err(|refused| theirs(refused.into()))?;
-                let no_tests = &mut so_far.compiled.no_tests;
-                let why = refused.no_part(self.whose.is_others());
-                no_tests.insert(folder.to_owned(), why);
+                let why = refused.no_part(others);
+                read.compiled.no_tests.insert(folder.to_owned(), why);
                 done
             }
         };
@@ -848,22 +1072,43 @@ impl Build<'_> {
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
         let made = messages.iter().filter_map(Message::made).collect();
-        so_far.compiled.off.extend(workspace.off(&made));
+        read.compiled.off = workspace.off(&made);
+        let mut each = BTreeMap::new();
+        for (file, error) in messages.iter().filter_map(Message::error) {
+            each.entry(file).or_insert(error);
+        }
+        if !others && !done.succeeded() {
+            // Cargo tells after them which crates did not compile.
+            let mut told = messages
+                .iter()
+                .filter_map(Message::error)
+                .map(|(_, error)| error)
+                .collect::<Vec<_>>()
+                .join("\n");
+            told.push('\n');
+            done.stderr.splice(..0, told.into_bytes());
+        }
         if let Err(refused) = done.checked() {
             // For an example alone the rest is not compiled in another way.
-            let for_more = !workspace.is_all_but_beside(&made);
-            if !nightly && for_more && refused.asks_for_nightly() {
-                return Err(theirs(refused.into()));
-            }
-            if !workspace.tell_missing(&made, &refused, &mut so_far.compiled) {
+            read.asks_for_nightly = !nightly
+                && refused.asks_for_nightly()
+                && !workspace.is_all_but_beside(&made);
+            let faults = Faults {
+                whole: &refused,
+                others,
+                each,
+                made: &made,
+                packages: &workspace.packages,
+            };
+            if !workspace.tell_missing(&faults, &mut read.compiled) {
                 return Err(theirs(refused.into()));
             }
         }
         for message in messages {
-            self.take(message, &workspace, so_far)?;
+            self.take(message, &workspace, &mut read)?;
         }
-        so_far.done.insert(workspace.folder);
-        Ok(())
+        read.compiled.leads = self.leads(&at);
+        Ok(Some(read))
     }
 
     /// Takes in the crate that `message` tells of.
@@ -871,7 +1116,7 @@ impl Build<'_> {
         &self,
         message: Message,
         workspace: &Workspace,
-        so_far: &mut SoFar,
+        read: &mut Read,
     ) -> Result<(), CompileError> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
@@ -883,14 +1128,14 @@ impl Build<'_> {
         let name = built.name.replace('-', "_");
         if built.kind.iter().any(|kind| kind == "custom-build") {
             // Cargo runs the driver for its members alone: the script of another package has no facts.
-            let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
-            so_far.compiled.scripts.extend(facts.map(|mut facts| {
+            let (_, facts) = self.told(message.filenames.first(), &name, read)?;
+            read.compiled.scripts.extend(facts.map(|mut facts| {
                 workspace.keeps_ours(&mut facts);
                 facts
             }));
             return Ok(());
         }
-        let into = &mut so_far.compiled;
+        let into = &mut read.compiled;
         let root = workspace.within(&built.src_path);
         let Some(root) = root.filter(|_| workspace.members.contains(&id)) else {
             // A registry's package may lie in the repository too, copied by `cargo vendor`.
@@ -902,7 +1147,7 @@ impl Build<'_> {
             into.packages.insert(name, package);
             return Ok(());
         };
-        let (file, facts) = self.told(message.filenames.first(), &name, so_far)?;
+        let (file, facts) = self.told(message.filenames.first(), &name, read)?;
         let Some(mut facts) = facts else {
             let built = self.target();
             fs::remove_dir_all(&built).map_err(io_at(&built))?;
@@ -919,8 +1164,7 @@ impl Build<'_> {
             if workspace.is_ours(&mut item.file) {
                 facts.items.push(item);
             } else if item.kind == Kind::Function && !item.uses.is_empty() {
-                so_far
-                    .compiled
+                read.compiled
                     .written
                     .extend(facts.path(item.path).map(str::to_owned));
             }
@@ -932,7 +1176,7 @@ impl Build<'_> {
             library: built.is_library(),
             beside: !built.test && (built.is("example") || built.is("bench")),
         };
-        so_far.compiled.facts.entry(target).or_default().push(facts);
+        read.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
     }
 
@@ -942,7 +1186,7 @@ impl Build<'_> {
         &self,
         made: Option<&PathBuf>,
         name: &str,
-        so_far: &mut SoFar,
+        read: &mut Read,
     ) -> Result<(PathBuf, Option<Facts>), CompileError> {
         // Beside `lib<crate>-<cargo's mark>.rmeta`, by the same name without `lib`.
         let stem = made.and_then(|file| file.file_stem()?.to_str());
@@ -956,11 +1200,11 @@ impl Build<'_> {
             .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(name)));
         let mut text = Vec::new();
         if let Some(file) = file.open_below(self.folder) {
-            file.take(so_far.room + 1)
+            file.take(read.room + 1)
                 .read_to_end(&mut text)
                 .map_err(io_at(self.folder))?;
         }
-        so_far.room = so_far
+        read.room = read
             .room
             .checked_sub(text.len() as u64)
             .ok_or(CompileError::TooMuch)?;
@@ -968,6 +1212,17 @@ impl Build<'_> {
             .ok()
             .filter(|facts| facts.maker == co_facts::CODE);
         Ok((file, facts))
+    }
+
+    /// The crates that lead to a socket by the `Cargo.lock` in `workspace`; none where that does not read.
+    fn leads(&self, workspace: &Path) -> BTreeSet<String> {
+        let mut text = String::new();
+        let read = workspace
+            .join(LOCK)
+            .open_below(self.folder)
+            .is_some_and(|file| file.take(MOST_LOCK).read_to_string(&mut text).is_ok());
+        let lock = if read { Lock::read(&text).ok() } else { None };
+        lock.map(|lock| lock.leads()).unwrap_or_default()
     }
 
     /// The checkout.
@@ -1098,9 +1353,6 @@ trait FirstError {
     /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
     fn first_error(&self) -> String;
 
-    /// Whether that error has a place in the code.
-    fn names_a_place(&self) -> bool;
-
     /// Whether one of its errors is that a stable compiler refuses what a nightly takes.
     fn asks_for_nightly(&self) -> bool;
 }
@@ -1150,11 +1402,12 @@ impl FirstError for RunError {
             "SIGKILL",
         ];
         match self {
+            // Another program than cargo tells nothing of the code.
             RunError::Failed {
+                program,
                 code: Some(_),
                 stderr,
-                ..
-            } => {
+            } if program == "cargo" => {
                 stderr.place().is_none()
                     && !stderr.contains(Self::NO_KEY)
                     && SIGNS.iter().any(|sign| stderr.contains(sign))
@@ -1164,22 +1417,8 @@ impl FirstError for RunError {
         }
     }
 
-    fn names_a_place(&self) -> bool {
-        matches!(self, RunError::Failed { stderr, .. } if stderr.place().is_some())
-    }
-
     fn asks_for_nightly(&self) -> bool {
-        const SIGNS: [&str; 4] = [
-            Step::REFUSES_UNSTABLE,
-            Step::UNSTABLE,
-            // Cargo's own words of a manifest, and of an option.
-            "requires a nightly version of Cargo",
-            "only accepted on the nightly channel",
-        ];
-        let RunError::Failed { stderr, .. } = self else {
-            return false;
-        };
-        SIGNS.iter().any(|sign| stderr.contains(sign))
+        matches!(self, RunError::Failed { stderr, .. } if Step::asks_for_nightly(stderr))
     }
 }
 
@@ -1212,6 +1451,9 @@ trait Said {
 
     /// The place in the code that the first error names.
     fn place(&self) -> Option<&str>;
+
+    /// Each error with the lines below it.
+    fn errors(&self) -> impl Iterator<Item = &str>;
 }
 
 impl Said for str {
@@ -1224,6 +1466,13 @@ impl Said for str {
             .nth(1)?
             .trim_start()
             .strip_prefix("--> ")
+    }
+
+    fn errors(&self) -> impl Iterator<Item = &str> {
+        let ends = || self.match_indices("\nerror").map(|(at, _)| at);
+        let begins = iter::once(0).chain(ends().map(|at| at + 1));
+        let each = begins.zip(ends().chain([self.len()]));
+        each.filter_map(|(begin, end)| self.get(begin..end))
     }
 }
 

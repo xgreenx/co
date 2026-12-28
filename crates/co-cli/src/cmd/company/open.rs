@@ -137,7 +137,7 @@ impl Command for OpenArgs {
 
 impl crate::Company<'_> {
     /// The branch that `folder` stands on, from where it left the repository's main branch to its newest commit.
-    fn branch_in(&self, folder: &Path) -> Result<Branch, Refusal> {
+    pub fn branch_in(&self, folder: &Path) -> Result<Branch, Refusal> {
         let git = self.git()?;
         let name = git.current_branch(folder)?;
         if name.is_empty() {
@@ -173,7 +173,8 @@ impl crate::Company<'_> {
         let here = GitDir::of(folder).ok_or_else(|| {
             Refusal::new(format!("{} is no checkout of git.", folder.display()))
         })?;
-        FoundRepo::in_clone(&here, places(), self.home()?).map_err(|why| {
+        // The home that the daemon merges by: `co init` writes a checkout below it, whatever `HOME` says.
+        FoundRepo::in_clone(&here, places(), &self.records_home()?).map_err(|why| {
             Refusal::new(match why {
                 NotFound::NoOrigin => format!(
                     "{why}, so co does not know whose change this is: open it from a clone of one of the task's repositories."

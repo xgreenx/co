@@ -1478,7 +1478,7 @@ fn a_crate_that_does_not_compile_leaves_the_others_of_its_workspace() -> Outcome
     Ok(())
 }
 
-/// Break: tell the same reason once for each crate that needs the broken one.
+/// Breaks: tell the same reason once for each crate that needs the broken one; or name the package at the top by nothing.
 #[test]
 fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     let program = Program::new()?;
@@ -1492,8 +1492,9 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     }
     program.write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\", \"lend\", \"whole\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\", \"shop\"]\nresolver = \"3\"\n",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlend = { path = \"lend\" }\n[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\", \"lend\", \"whole\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\", \"shop\"]\nresolver = \"3\"\n",
     )?;
+    program.write("src/lib.rs", "")?;
     program.write(
         "whole/Cargo.toml",
         "[package]\nname = \"whole\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -1502,7 +1503,7 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     program.write("lend/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
     program.lock()?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
-    let line = r#""gaps":["No code of `a`, `b`, `c` and 2 more was read: error[E0425]"#;
+    let line = r#""gaps":["No code of the top folder, `a`, `b` and 3 more was read: error[E0425]"#;
     assert!(index.contains(line), "{index}");
     assert!(
         index.contains(r#"at lend/src/lib.rs:2:5."],"unread""#),
@@ -1539,8 +1540,8 @@ fn examples_and_benches_are_read_as_tests_are() -> Outcome {
     let index = String::from_utf8(program.indexed()?.written()?)?;
     for told in [
         r#""files":["benches/times.rs","examples/shows.rs","src/inner.rs","src/lib.rs"]"#,
-        "`examples/broken.rs` was not read: error",
-        "`benches/night.rs` was not read: error",
+        "`examples/broken.rs` was not read: error[E0425]",
+        "`benches/night.rs` was not read: error[E0554]",
         "`examples/late.rs` was not read: cargo compiles it only with `more`.",
         r#""name":"fill","at":{"file":"examples/shows.rs""#,
         r#""lacks":[]"#,
@@ -1881,7 +1882,8 @@ fn only_what_may_pass_brings_another_try() -> Outcome {
     Ok(())
 }
 
-/// Break: tell the first line of cargo's error alone, which names the package and not what is wrong with it.
+/// Breaks: tell the first line of cargo's error alone, which names the package and not what is wrong with it; or compile the
+/// commit again for a folder that it does not hold.
 #[test]
 fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     let program = Program::new()?;
@@ -1898,7 +1900,7 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     fs::remove_dir_all(program.clone.path().join("aside"))?;
     let commit = program.clone.path().commit_all("a gap").parse()?;
     let refused = program.refused(&commit);
-    assert!(!refused.lies_in_commit(), "a package may come back");
+    assert!(refused.lies_in_commit(), "the commit does not hold it");
     assert_eq!(
         refused.sentence(),
         "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
@@ -2148,7 +2150,8 @@ fn crates_that_begin_after_one_failed_are_read() -> Outcome {
     Ok(())
 }
 
-/// Breaks: throw away a workspace that compiles since the one above it does not; or tell nothing of that one.
+/// Breaks: throw away a workspace that compiles since the one above it does not, whether the compiler or cargo itself refuses
+/// that; or tell nothing of that one.
 #[test]
 fn a_workspace_is_read_below_one_that_does_not_compile() -> Outcome {
     let program = Program::of(&BROKEN)?;
@@ -2165,6 +2168,19 @@ fn a_workspace_is_read_below_one_that_does_not_compile() -> Outcome {
     assert!(index.contains(r#""name":"turned""#), "{index}");
     assert!(
         index.contains("The code of the top folder was not read: error[E0425]"),
+        "{index}"
+    );
+    let needs = format!(
+        "{}[dependencies]\nlaid = {{ path = \"laid\" }}\n",
+        BROKEN[0].1
+    );
+    program.write("Cargo.toml", &needs)?;
+    let index = program.indexed()?;
+    assert!(!index.may_grow());
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains(r#""name":"turned""#), "{index}");
+    assert!(
+        index.contains("The code of the top folder was not read: error"),
         "{index}"
     );
     Ok(())
@@ -2299,5 +2315,177 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
         assert!(refused.contains("starts no sandbox here"), "{refused}");
         assert_eq!(fs::read_dir(kept.join("target"))?.count(), 0);
     }
+    Ok(())
+}
+
+/// A package `name` that needs those of `needs`, which lie beside it.
+fn member(name: &str, needs: &[&str]) -> String {
+    let needs = needs.iter();
+    let needs: String = needs
+        .map(|one| format!("{one} = {{ path = \"../{one}\" }}\n"))
+        .collect();
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{needs}"
+    )
+}
+
+/// Breaks: give each crate the first error of all; or give one that needs a broken crate no word of that.
+#[test]
+fn each_crate_that_is_missing_has_its_own_reason() -> Outcome {
+    let packages = [
+        ("one", &[][..], "pub fn one() {\n    missing();\n}\n"),
+        ("two", &[], "pub fn two() -> u8 {\n    \"\"\n}\n"),
+        ("above", &["two"], "pub fn above() {}\n"),
+        ("over", &["above"], "pub fn over() {}\n"),
+        ("beside", &["one"], "pub fn beside() {}\n"),
+        ("script", &[], "pub fn script() {}\n"),
+        ("whole", &[], "pub fn whole() {}\n"),
+    ];
+    let members: Vec<String> = packages.map(|(name, ..)| format!("\"{name}\"")).into();
+    let top = format!(
+        "[workspace]\nmembers = [{}]\nresolver = \"3\"\n",
+        members.join(", ")
+    );
+    let mut files = vec![("Cargo.toml".to_owned(), top)];
+    for (name, needs, code) in packages {
+        files.push((format!("{name}/Cargo.toml"), member(name, needs)));
+        files.push((format!("{name}/src/lib.rs"), code.to_owned()));
+    }
+    let fails = "fn main() {\n    panic!(\"no such tool\");\n}\n";
+    files.push(("script/build.rs".to_owned(), fails.to_owned()));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (file.as_str(), text.as_str()))
+        .collect();
+    let index = String::from_utf8(Program::of(&files)?.indexed()?.written()?)?;
+    for (name, why) in [
+        ("one", "error[E0425]"),
+        ("two", "error[E0308]"),
+        ("above", "error[E0308]"),
+        ("over", "error[E0308]"),
+        ("beside", "error[E0425]"),
+        ("script", "error: failed to run custom build command"),
+    ] {
+        let told = format!("The code below `{name}` was not read: {why}");
+        assert!(index.contains(&told), "{told}: {index}");
+    }
+    assert!(index.contains("no such tool"), "{index}");
+    assert!(!index.contains("The code below `whole`"), "{index}");
+    Ok(())
+}
+
+/// Break: tell of a program or a test whose features are on by themselves that cargo passes over it.
+#[test]
+fn what_needs_a_feature_that_is_on_is_missing_where_it_does_not_compile() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n\n[features]\ndefault = [\"all\"]\nall = [\"cli\"]\ncli = []\nmore = []\n\n[[bin]]\nname = \"run\"\nrequired-features = [\"cli\"]\n\n[[bin]]\nname = \"late\"\nrequired-features = [\"more\"]\n\n[[test]]\nname = \"checks\"\nrequired-features = [\"cli\"]\n",
+        ),
+        ("src/lib.rs", "pub fn opens() {}\n"),
+        ("src/bin/run.rs", "fn main() {\n    missing();\n}\n"),
+        ("src/bin/late.rs", "fn main() {}\n"),
+        (
+            "tests/checks.rs",
+            "#[test]\nfn checks() {\n    gone();\n}\n",
+        ),
+    ])?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let lacks = index.split(r#""lacks":["#).nth(1).ok_or("no list")?;
+    for (text, told) in [
+        (
+            &*index,
+            "The code of `src/bin/run.rs` was not read: error[E0425]",
+        ),
+        (
+            lacks,
+            "The tests of `tests/checks.rs` were not read: error[E0425]",
+        ),
+        (
+            &*index,
+            "`src/bin/late.rs` was not read: cargo compiles it only with `more`.",
+        ),
+    ] {
+        assert!(text.contains(told), "{told}: {index}");
+    }
+    Ok(())
+}
+
+/// Break: throw away what a stable compiler read, where the same as by a nightly reads less.
+#[test]
+fn a_try_as_by_a_nightly_takes_nothing_away() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"asks\", \"night\", \"user\"]\nresolver = \"3\"\n",
+        ),
+        ("asks/Cargo.toml", &member("asks", &[])),
+        (
+            "asks/build.rs",
+            "fn main() {\n    println!(\"cargo:rerun-if-env-changed=RUSTC_BOOTSTRAP\");\n    assert!(std::env::var_os(\"RUSTC_BOOTSTRAP\").is_none(), \"it is no nightly\");\n}\n",
+        ),
+        ("asks/src/lib.rs", "pub fn asked() {}\n"),
+        ("user/Cargo.toml", &member("user", &["asks"])),
+        (
+            "user/src/lib.rs",
+            "pub fn used() {\n    asks::asked();\n}\n",
+        ),
+        ("night/Cargo.toml", &member("night", &[])),
+        (
+            "night/src/lib.rs",
+            "#![feature(never_type)]\n\npub fn ends() -> ! {\n    loop {}\n}\n",
+        ),
+    ])?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    for name in ["asked", "used"] {
+        assert!(index.contains(&format!(r#""name":"{name}""#)), "{index}");
+    }
+    assert!(
+        index.contains("The code below `night` was not read: error[E0554]"),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Breaks: count a caller that was not read as none, where the change breaks its crate or where that was broken before; or
+/// tell nothing any more of a function that no code names.
+#[test]
+fn a_function_that_unread_code_names_has_a_caller() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"one\", \"two\"]\nresolver = \"3\"\n",
+        ),
+        ("kit/Cargo.toml", &member("kit", &[])),
+        ("kit/src/lib.rs", "pub fn kept() {}\n\npub fn used() {}\n"),
+        ("one/Cargo.toml", &member("one", &["kit"])),
+        ("one/src/main.rs", "fn main() {\n    kit::kept();\n}\n"),
+        ("two/Cargo.toml", &member("two", &["kit"])),
+        ("two/src/main.rs", "fn main() {\n    kit::used();\n}\n"),
+    ])?;
+    let brings = |after: &Index, before: &Index| -> Outcome<Vec<String>> {
+        let touched = ["kit/src/lib.rs", "two/src/main.rs"].into();
+        let finds = after.brings(before, &touched).ok_or("no lints")?;
+        Ok(finds.into_iter().map(|find| find.says).collect())
+    };
+    let whole = program.indexed()?;
+    program.write(
+        "two/src/main.rs",
+        "fn main() {\n    kit::used();\n    missing();\n}\n",
+    )?;
+    let broken = program.indexed()?;
+    assert_eq!(brings(&broken, &whole)?, Vec::<String>::new());
+    program.write(
+        "kit/src/lib.rs",
+        "pub fn kept() {}\n\npub fn used() {}\n\npub fn added() {}\n\npub fn alone() {}\n",
+    )?;
+    program.write(
+        "two/src/main.rs",
+        "fn main() {\n    kit::used();\n    kit::added();\n    missing();\n}\n",
+    )?;
+    assert_eq!(
+        brings(&program.indexed()?, &broken)?,
+        ["nothing outside tests calls the new `alone`"]
+    );
     Ok(())
 }

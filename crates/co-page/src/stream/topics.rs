@@ -509,6 +509,7 @@ impl<T, O> OpenWork<T, O> {
         Part::Looks,
         Part::Served,
         Part::Line,
+        Part::Seats,
         Part::Answers,
     ];
 }

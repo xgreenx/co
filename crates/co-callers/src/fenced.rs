@@ -185,28 +185,38 @@ impl Step {
     pub(crate) const BEHIND: &str = "error: its Cargo.lock is behind its Cargo.toml";
 
     /// The mark of the compiler's error where a stable one meets what only a nightly takes.
-    pub(crate) const REFUSES_UNSTABLE: &str = "error[E0554]";
+    const REFUSES_UNSTABLE: &str = "error[E0554]";
 
     /// What is said of code of others that uses what a stable compiler refuses.
-    pub(crate) const UNSTABLE: &str =
+    const UNSTABLE: &str =
         "error: the code asks for a nightly Rust, and does not compile here";
 
-    /// What is said of a step that `told` this as it failed over code of others, in the form in which cargo tells an error.
+    /// Whether `told`, what cargo or the compiler says, is that a stable one refuses what a nightly takes.
+    pub(crate) fn asks_for_nightly(told: &str) -> bool {
+        const SIGNS: [&str; 4] = [
+            Step::REFUSES_UNSTABLE,
+            Step::UNSTABLE,
+            // Cargo's own words of a manifest, and of an option.
+            "requires a nightly version of Cargo",
+            "only accepted on the nightly channel",
+        ];
+        SIGNS.iter().any(|sign| told.contains(sign))
+    }
+
+    /// What is said of a step that failed over code of others as `done` tells, in the form in which cargo tells an error.
     /// Their code writes what cargo says, so none of that is told.
-    fn failed(self, told: &[u8]) -> &'static str {
+    fn failed(self, done: &Done) -> &'static str {
+        // The compiler's errors are among cargo's messages.
+        let told = [&done.stderr, &done.stdout].map(|told| String::from_utf8_lossy(told));
         match self {
-            Step::Fetch
-                if String::from_utf8_lossy(told).contains("--locked was passed") =>
-            {
-                Step::BEHIND
-            }
-            Step::Fetch | Step::Lock | Step::Source => {
-                "error: a package of it is not to be had: only what everybody may fetch by https is"
-            }
-            Step::Compile
-                if String::from_utf8_lossy(told).contains(Step::REFUSES_UNSTABLE) =>
+            Step::Fetch | Step::Lock | Step::Compile
+                if told.iter().any(|told| Step::asks_for_nightly(told)) =>
             {
                 Step::UNSTABLE
+            }
+            Step::Fetch if told[0].contains("--locked was passed") => Step::BEHIND,
+            Step::Fetch | Step::Lock | Step::Source => {
+                "error: a package of it is not to be had: only what everybody may fetch by https is"
             }
             Step::Compile => "error: the code does not compile here, without a network",
         }
@@ -434,7 +444,7 @@ impl CommandRunner for Steps<'_> {
             stderr: match (self.fenced.others, done.succeeded()) {
                 (false, _) => done.stderr,
                 (true, true) => Vec::new(),
-                (true, false) => self.step.failed(&done.stderr).into(),
+                (true, false) => self.step.failed(&done).into(),
             },
             program: name,
             ..done

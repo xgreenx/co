@@ -163,6 +163,7 @@ fn run(
         part: None,
         in_turn: None,
         picked: None,
+        trial: false,
         adder: Adder::default(),
         github: None,
     };
@@ -171,6 +172,7 @@ fn run(
         id,
         what,
         added: ago(60),
+        passes: None,
         process: None,
         started,
         place: None,

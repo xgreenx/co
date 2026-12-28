@@ -11,6 +11,10 @@ use crate::{
     build::RULES,
     contracts::Contracts,
     loaded,
+    missing::{
+        Language,
+        Missing,
+    },
     script::is_script,
     typescript::TypeScript,
     workspaces::{
@@ -25,7 +29,14 @@ use co_core::{
     Sha,
     SolidityPath as _,
 };
-use std::path::Path;
+use std::{
+    fs,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// Why a commit gives no index, or none of one language. Each holds a sentence without its full stop.
 #[derive(Clone, Debug, thiserror::Error)]
@@ -34,8 +45,13 @@ pub enum NoPart {
     #[error("{0}")]
     InCommit(String),
     /// A program that this machine has not would read it.
-    #[error("{0}")]
-    NotInstalled(String),
+    #[error("{why}")]
+    NotInstalled {
+        /// Which, in a sentence without its full stop.
+        why: String,
+        /// The paths of which one holds it once it is installed; nothing stands there.
+        absent: Vec<PathBuf>,
+    },
     /// This machine reaches no other one now.
     #[error("{0}")]
     NoNetwork(String),
@@ -45,6 +61,18 @@ pub enum NoPart {
 }
 
 impl Refuses for NoPart {}
+
+/// A place where a program may come to stand.
+pub(crate) trait Taken {
+    /// Whether anything stands there, a link that leads nowhere too.
+    fn is_taken(&self) -> bool;
+}
+
+impl Taken for Path {
+    fn is_taken(&self) -> bool {
+        fs::symlink_metadata(self).is_ok()
+    }
+}
 
 impl From<RunError> for NoPart {
     fn from(error: RunError) -> NoPart {
@@ -192,10 +220,10 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 3] = [
-            ("Rust", &self.rust),
-            ("JavaScript and TypeScript", &self.scripts),
-            ("Solidity", &self.contracts),
+        let each: [(Language, &dyn Reader); 3] = [
+            (Language::Rust, &self.rust),
+            (Language::Scripts, &self.scripts),
+            (Language::Solidity, &self.contracts),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();
@@ -219,7 +247,7 @@ impl<'r> Readers<'r> {
             return Err(NoPart::of(missing.into_iter().map(|(_, why)| why)));
         };
         for (language, why) in missing {
-            whole.leave_out(format!("The {language} was not read"), why);
+            whole.leave_out(Missing::Language(language).to_string(), why);
         }
         Ok(match self.rust.whose.is_others() {
             true => whole.cut(),
@@ -229,9 +257,22 @@ impl<'r> Readers<'r> {
 }
 
 impl NoPart {
+    /// That a program is not installed, and `why`: one of `places` would hold it. Only those where nothing stands are kept,
+    /// since what stands there already is not what is wanted.
+    pub(crate) fn not_installed(
+        why: String,
+        places: impl IntoIterator<Item = PathBuf>,
+    ) -> NoPart {
+        let absent = places.into_iter().filter(|place| !place.is_taken());
+        NoPart::NotInstalled {
+            why,
+            absent: absent.collect(),
+        }
+    }
+
     /// Why there is no index at all, where each part is `missing`: by a cause that may pass, where one of them is.
     pub(crate) fn of(missing: impl Iterator<Item = NoPart>) -> NoPart {
-        let missing: Vec<NoPart> = missing.collect();
+        let mut missing: Vec<NoPart> = missing.collect();
         let mut why: Vec<String> = missing.iter().map(NoPart::to_string).collect();
         why.dedup();
         let why = why.join("; ");
@@ -243,8 +284,13 @@ impl NoPart {
             NoPart::ForNow(why)
         } else if is_any(|why| matches!(why, NoPart::NoNetwork(_))) {
             NoPart::NoNetwork(why)
-        } else if is_any(|why| matches!(why, NoPart::NotInstalled(_))) {
-            NoPart::NotInstalled(why)
+        } else if is_any(|why| matches!(why, NoPart::NotInstalled { .. })) {
+            let absent = missing.iter_mut().filter_map(|why| match why {
+                NoPart::NotInstalled { absent, .. } => Some(mem::take(absent)),
+                _ => None,
+            });
+            let absent = absent.flatten().collect();
+            NoPart::NotInstalled { why, absent }
         } else {
             NoPart::InCommit(why)
         }

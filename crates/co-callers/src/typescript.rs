@@ -91,7 +91,7 @@ struct Package {
 
 impl ScriptPrograms {
     /// The only version of `typescript` whose answers the script knows.
-    const VERSION: &str = "7.1.2";
+    pub const VERSION: &str = "7.1.2";
 
     /// The folder that holds `node` and `node_modules/typescript`: the one that `CO_TYPESCRIPT` names, else the one of the
     /// user whose home is `home`.
@@ -106,7 +106,8 @@ impl ScriptPrograms {
             let path = place.join(name);
             let found = path.canonicalize().if_there().map_err(failed(&path))?;
             found.ok_or_else(|| {
-                NoPart::NotInstalled(format!("{} is not there", path.display()))
+                let why = format!("{} is not there", path.display());
+                NoPart::not_installed(why, [path])
             })
         };
         let node = found("node")?;
@@ -116,11 +117,12 @@ impl ScriptPrograms {
         let Package { version } = serde_json::from_slice(&text)
             .map_err(|error| NoPart::ForNow(format!("{}: {error}", says.display())))?;
         if version != ScriptPrograms::VERSION {
-            return Err(NoPart::NotInstalled(format!(
+            let why = format!(
                 "`typescript` {} is not there: {} holds {version}",
                 ScriptPrograms::VERSION,
                 place.display()
-            )));
+            );
+            return Err(NoPart::not_installed(why, []));
         }
         let script = folder.join("typescript.mjs");
         fs::write(&script, SCRIPT).map_err(failed(&script))?;
@@ -135,7 +137,8 @@ impl ScriptPrograms {
     fn started(&self) -> Result<Vec<PathBuf>, NoPart> {
         let beside = self.typescript.with_file_name("@typescript");
         let beside = beside.canonicalize().map_err(|error| {
-            NoPart::NotInstalled(format!("{}: {error}", beside.display()))
+            let why = format!("{}: {error}", beside.display());
+            NoPart::not_installed(why, [beside.clone()])
         })?;
         let mut starts = vec![self.node.clone(), beside];
         // Homebrew's `node` has its libraries in other packages.

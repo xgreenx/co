@@ -47,7 +47,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo,
-    renamed::Renamed,
+    renamed::{
+        Renamed,
+        TRUNK,
+    },
     tasks::{
         TaskFolder,
         pull,
@@ -207,7 +210,7 @@ impl Case {
             settings.replacen(of, &format!("{of}{setting}\n"), 1),
         )
         .expect("the settings");
-        company.at("").init("main");
+        company.at("").init(TRUNK);
         company
             .at("bin/co")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
@@ -643,7 +646,7 @@ fn a_run_records_its_adder_s_role_and_whether_they_send_it() {
 }
 
 /// Breaks: say of a run that starts in its folder that it takes the files as they are now; or say so where the other
-/// machine may send it back to one.
+/// machine may send it back to one; or name the order of the other machine for a run here, or for none.
 #[test]
 fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
     for (setting, scripts, says) in [
@@ -668,7 +671,15 @@ fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
         }
         let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
         assert!(said.contains(says), "{setting}: {said}");
+        assert!(!said.contains("short runs go first"), "{setting}: {said}");
         case.ended(1);
+        let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+        let said = case.passes("ada", &named);
+        let goes_first = said.contains(
+            "waits in the away lane, where short runs go first, three for each",
+        );
+        assert_eq!(goes_first, setting.starts_with("away"), "{setting}: {said}");
+        case.ended(2);
     }
 }
 
@@ -2576,7 +2587,8 @@ const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMM
     {"package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
      "test":"engine::engine","for_tests":true,"uses":[1],"by_trait":[],"stands_for":null,"reads":[]}]}}}"#;
 
-/// Breaks: run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
+/// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
+/// failure, or run it whole where what it affects is not known; run every test where a few are affected, or name those only in what is said; start a run of none; leave out why
 /// all of them run, or that some are not known, or that no code names a changed file; put names behind words that a test program reads otherwise; or let `--all` stand beside a command that names its tests.
 #[test]
 fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect() {
@@ -2591,6 +2603,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         ("Cargo.toml", "[package]\nname = \"engine\"\n"),
         ("README.md", "An engine.\n"),
         ("src/lib.rs", lib),
+        ("src/mac.rs", "#[test]\nfn it_wakes() {}\n"),
         ("tests/engine.rs", tests),
     ] {
         fs::write(clone.join(file), text).expect("a file");
@@ -2658,6 +2671,101 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
     let printed = "cargo test --workspace -- --nocapture\n";
     assert_eq!(case.journal(), [whole, picked, whole, printed].concat());
 
+    let of = |file: &'static str, words: &[&'static str]| {
+        [
+            &["add"],
+            words,
+            &["--", "cargo", "test", "--workspace", "--test", file],
+        ]
+        .concat()
+    };
+    let said = case.passes("ada", &of("engine", &[]));
+    assert!(said.contains("1 of 2 tests run, those that"), "{said}");
+    case.ended(5);
+    let picked = "cargo test --workspace --test engine -- --exact reads_one\n";
+    assert!(case.journal().ends_with(picked));
+    // Cargo itself says that there is no such file.
+    let said = case.passes("ada", &of("other", &[]));
+    assert!(said.contains("the list has no test in `other`"), "{said}");
+    case.ended(6);
+    assert!(
+        case.journal()
+            .ends_with("cargo test --workspace --test other\n")
+    );
+
+    // A trial is held against the commit of the folder.
+    let commit = clone.commit_all("one is three");
+    let trial = [
+        "add",
+        "--trial",
+        "--",
+        "cargo",
+        "test",
+        "--workspace",
+        "--no-fail-fast",
+    ];
+    let said = case.refused("ada", &trial);
+    assert!(
+        said.contains("the folder is as its commit has it"),
+        "{said}"
+    );
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
+    let said = case.passes("ada", &trial);
+    assert!(
+        said.contains("differs from the commit")
+            && said.contains("ends at the first that fails"),
+        "{said}"
+    );
+    case.ended(7);
+    assert!(
+        case.journal()
+            .ends_with("\ncargo test --workspace -- --exact reads_one\n")
+    );
+    let said = case.refused("ada", &of("other", &["--trial"]));
+    assert!(said.contains("the list has no test in `other`"), "{said}");
+    // By the commit's own list `two` has its test in another file.
+    let of_two = r#""first":6,"last":9,
+     "test":"engine::engine""#;
+    let own = TWO_TESTS
+        .replace("COMMIT", &commit)
+        .replace(of_two, &of_two.replace("::engine", "::wheel"));
+    let keeps = |own: &str| {
+        let own = Index::read(own.as_bytes()).expect("an index");
+        Shelf::of(&state, &repo).keep(&own, None).expect("kept");
+    };
+    keeps(&own);
+    let said = case.passes("ada", &of("wheel", &["--trial"]));
+    assert!(
+        said.contains("Of the tests of other files 1 can, and 1 are not known"),
+        "{said}"
+    );
+    let beside = lib.replace("    1", "    3") + "\npub fn three() {}\n";
+    fs::write(clone.join("src/lib.rs"), beside).expect("a file");
+    let said = case.passes("ada", &of("engine", &["--trial"]));
+    assert!(
+        said.contains("none of those that this command names of the 2")
+            && said.contains("Of the tests of other files 0 can, and 1 are not known"),
+        "{said}"
+    );
+    let said = case.refused("ada", &trial);
+    assert!(
+        said.contains("not known is the test it_wakes in src/mac.rs"),
+        "{said}"
+    );
+    keeps(&own.replace(r#"[["src/mac.rs","it_wakes"]]"#, "[]"));
+    let said = case.passes("ada", &trial);
+    assert!(said.contains("No test notices it."), "{said}");
+    fs::write(clone.join("src/lib.rs"), lib).expect("a file");
+    let said = case.refused("ada", &[&trial[..], &["--", "--nocapture"]].concat());
+    assert!(
+        said.contains("which tests the trial can affect is not known"),
+        "{said}"
+    );
+    let one = ["add", "--trial", "--", "cargo", "test", "reads_one"];
+    let said = case.refused("ada", &one);
+    assert!(said.contains("`--trial` picks the tests itself"), "{said}");
+    clone.commit_all("one is one");
+
     fs::write(clone.join("src/lib.rs"), lib).expect("a file");
     fs::write(clone.join("README.md"), "One engine.\n").expect("a file");
     let said = case.passes("ada", &every);
@@ -2669,7 +2777,7 @@ fn a_run_of_every_test_keeps_to_those_that_the_change_in_the_folder_can_affect()
         said.contains("no code names 1 of the changed files"),
         "{said}"
     );
-    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 4);
+    assert_eq!(case.passes("ada", &["list", "--all"]).lines().count(), 7);
     let named = [
         "add",
         "--all",

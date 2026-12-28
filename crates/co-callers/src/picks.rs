@@ -150,14 +150,20 @@ impl Tests {
             was,
             now: now_texts,
         };
-        let known = links.pieces.iter().filter(|piece| piece.test.is_some());
         let mut affected = Affected {
             since: self.commit.clone(),
             head: tree.clone(),
             picked: Picked::All(String::new()),
-            all: known.count(),
+            known: links
+                .numbered()
+                .filter_map(|(_, piece)| piece.as_test())
+                .collect(),
             recorded: record.is_some(),
-            left_out: self.left_out.iter().cloned().collect(),
+            left_out: self
+                .left_out
+                .iter()
+                .map(|one| (one.clone(), None))
+                .collect(),
             unread: Vec::new(),
         };
         let why = match self.lacks.first() {
@@ -194,19 +200,23 @@ impl Tests {
             own.or_default().insert(test.clone());
         }
         affected.unread = mem::take(&mut change.found.unread);
-        let known = affected.all - change.found.gone.len();
-        let mut new = change.found.new.clone();
-        affected.picked = change.found.picked(links, record);
-        if let Picked::Some { tests, .. } = &affected.picked {
-            let runs = left_out
-                .into_iter()
-                .filter(|(_, test)| tests.contains(test));
-            for (place, test) in runs {
-                affected.left_out.retain(|one| one != place);
-                new.insert(test);
+        for number in &change.found.gone {
+            if let Some(test) = links.piece(*number).and_then(Piece::as_test) {
+                affected.known.remove(&test);
             }
         }
-        affected.all = known + new.len();
+        affected.known.extend(change.found.new.iter().cloned());
+        affected.picked = change.found.picked(links, record);
+        if let Picked::Some { tests, .. } = &affected.picked {
+            for (place, test) in left_out {
+                if tests.contains(&test) {
+                    affected.left_out.remove(place);
+                    affected.known.insert(test);
+                } else {
+                    affected.left_out.insert(place.clone(), Some(test));
+                }
+            }
+        }
         Ok(affected)
     }
 }
@@ -347,6 +357,23 @@ impl<'c> Change<'c> {
         self.pieces.get(file).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether a package that was read holds `file`, and none that was not read lies between them.
+    fn is_read(&self, file: &str) -> bool {
+        let Some((home, _)) = self.links.home_of(file) else {
+            return false;
+        };
+        let mut nearer = Path::new(file)
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| *folder != Path::new(home));
+        !nearer.any(|folder| {
+            let manifest = folder.join(MANIFEST);
+            manifest
+                .to_str()
+                .is_some_and(|manifest| self.ids.0.contains_key(manifest))
+        })
+    }
+
     /// Whether `file` is code of an example that no test is compiled with: a run of the tests starts none by itself.
     fn is_example(&self, file: &str) -> bool {
         let Some((home, _)) = self.links.home_of(file) else {
@@ -372,7 +399,8 @@ impl<'c> Change<'c> {
 
     /// Takes in a file for those who read it, whatever it is.
     fn take_file(&mut self, file: &str) {
-        let mut is_known = file.ends_with(".rs") && !self.is_example(file)
+        let is_code = file.ends_with(".rs") && self.is_read(file);
+        let mut is_known = is_code && !self.is_example(file)
             || Manifests::files(self.links).contains(file);
         for (number, piece) in self.links.numbered() {
             if piece.reads.iter().any(|reads| reads.covers(file)) {
@@ -718,20 +746,16 @@ impl Found {
         let left_out = left_out.filter(|(package, _)| above.contains(package));
         tests.extend(left_out.flat_map(|(_, own)| own));
         for (number, piece) in links.numbered() {
-            let Some(program) = &piece.test else {
+            let Some(test) = piece.as_test() else {
                 continue;
             };
             if self.gone.contains(&number) {
                 continue;
             }
-            let test = Test {
-                program: program.clone(),
-                name: piece.called(),
-            };
             let runs = above.contains(&piece.package) || {
                 let ran = ran.as_ref();
                 let ran = ran.and_then(|ran| Some((ran.by(&test)?, ran)));
-                let mark = ways.walk(number, ran, &mut seen);
+                let mark = ways.walk(number, ran, &self.changed, &mut seen);
                 let meets = |of: &BTreeSet<u32>| {
                     of.iter().any(|one| seen.get(*one as usize) == Some(&mark))
                 };

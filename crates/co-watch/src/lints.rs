@@ -10,6 +10,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     path::{
         Path,
         PathBuf,
@@ -22,6 +23,8 @@ use co_callers::{
     Asked,
     Brought,
     Files,
+    IN_LOOP,
+    NOT_KNOWN,
     Shelf,
     Unseen,
 };
@@ -107,6 +110,33 @@ use looks::{
     Builds,
     Said,
 };
+
+/// A package of which nobody knows whether it asks a network or a database, where a loop calls it.
+struct NotKnown<'f>(&'f co_callers::Find);
+
+impl<'f> NotKnown<'f> {
+    /// Those of `finds`, each package once, by the first place that calls it.
+    fn among(finds: &'f [co_callers::Find]) -> impl Iterator<Item = NotKnown<'f>> {
+        let mut told = BTreeSet::new();
+        let unknown = finds.iter().filter(|find| find.lint == NOT_KNOWN);
+        unknown
+            .filter(move |find| told.insert(&find.key))
+            .map(NotKnown)
+    }
+}
+
+impl fmt::Display for NotKnown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let co_callers::Find {
+            file, line, says, ..
+        } = self.0;
+        write!(
+            f,
+            "{file}:{line}: a loop calls {says} for each item, and it is not known whether that asks a network or a \
+             database; a `[[package]]` row in callers.toml says so"
+        )
+    }
+}
 
 /// How often the heads of the open requests are compared with those that were read: where nothing new came, that asks
 /// nobody anything.
@@ -332,6 +362,11 @@ impl Linter {
                         find.lint == lint.name && !unseen.is_some_and(|by| by.has(lint))
                     });
                     linted.by_index(lint, own.cloned());
+                }
+                if rules.compiled().any(|lint| lint.name == IN_LOOP) {
+                    linted
+                        .by_hand
+                        .extend(NotKnown::among(&finds).map(|one| one.to_string()));
                 }
                 let mut files: BTreeMap<&str, Unseen> = unread
                     .iter()

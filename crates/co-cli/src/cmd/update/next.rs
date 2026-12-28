@@ -20,13 +20,13 @@ use std::{
 
 use co_core::{
     IfThere as _,
-    ORIGIN_MAIN,
     PrState,
     PullRequestRef,
     Refusal,
     ReleaseRef,
     Replace as _,
     Sha,
+    company::ORIGIN_MAIN,
 };
 use co_github::{
     Answers,
@@ -247,7 +247,7 @@ impl Way<'_> {
         }
         drop(lock);
         if own {
-            return self.has_built(&next, out);
+            return self.has_built((&stands.named, &next), out);
         }
         let went = self.to(To::Version(next.version), stands, args, out);
         let lock = self.locks(KNOWN_LOCK)?;
@@ -278,14 +278,14 @@ impl Way<'_> {
         went
     }
 
-    /// The version that comes next, where this machine builds it.
-    pub(crate) fn next_own(&self) -> Result<Option<Out>, Refusal> {
+    /// The version that main names and the one that comes next, where this machine builds it.
+    pub(crate) fn next_own(&self) -> Result<Option<(Commit, Out)>, Refusal> {
         let stands = self.stands()?;
         let lock = self.locks(KNOWN_LOCK)?;
         let comes = self.newest(&stands.named, &mut self.known()?)?;
         drop(lock);
         Ok(match comes {
-            Comes::Own(next) => Some(next),
+            Comes::Own(next) => Some((stands.named, next)),
             Comes::Out(_) | Comes::Nothing => None,
         })
     }
@@ -324,6 +324,7 @@ impl Way<'_> {
             row: args.row.clone(),
             by_itself: args.by_itself,
             builds: false,
+            fence_tests: false,
         };
         self.on(stands, &args, out)
     }
@@ -508,6 +509,7 @@ impl Way<'_> {
             // It merges nothing.
             by_itself: true,
             builds: false,
+            fence_tests: false,
         };
         let end = match self.begun(&stands).at(Stage::Checks)? {
             // Nothing newer comes beside a way back.
@@ -739,7 +741,7 @@ impl Way<'_> {
             return Ok(());
         }
         let main = self.main();
-        let head = main.commit(ORIGIN_MAIN)?;
+        let head = main.commit(&ORIGIN_MAIN)?;
         let back = Next::of(&To::Back, &main, proofs.versions(), (&head, serves))?;
         let history = self.history(serves)?;
         let beyond = format!("^{}", serves.rev);
