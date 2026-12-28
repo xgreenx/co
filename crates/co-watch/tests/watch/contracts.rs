@@ -309,8 +309,6 @@ fn a_git_that_fails_is_no_clone_without_the_commits() {
     let head = case.commit("End.sol", END, None);
     let given = case.given_by(&Ended, &case.clone, (&main, &head), "");
     let given = given.expect("the clone holds it").expect("what failed");
-    let [why] = given.linted.unread.as_slice() else {
-        panic!("one reason: {:?}", given.linted.unread);
-    };
+    let why = given.unread.expect("a reason");
     assert!(why.contains("git exited"), "{why}");
 }
