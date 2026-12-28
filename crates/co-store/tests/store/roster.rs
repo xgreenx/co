@@ -29,7 +29,6 @@ use co_core::{
     Refusal,
     SessionRecord,
     SessionRecords,
-    StartedPrograms,
     WATCHER,
     company::{
         OWNER,
@@ -67,6 +66,7 @@ use co_store::{
         Session,
         SessionError,
         Standing,
+        StartedPrograms,
         Stops,
     },
     store::StoreError,

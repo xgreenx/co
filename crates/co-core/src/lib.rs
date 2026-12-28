@@ -265,7 +265,6 @@ pub use process::{
     SessionRecords,
     Sessions,
     SessionsError,
-    StartedPrograms,
     StartsAlone,
     System,
     UNSTARTED,

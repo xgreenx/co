@@ -13,7 +13,6 @@ use co_core::{
     StaffList,
     StaffRoute,
     StaffRow,
-    StartedPrograms,
     Wakes,
     daemon::Serves,
 };
@@ -27,6 +26,7 @@ use co_store::{
         Rest,
         RosterError,
         STARTED,
+        StartedPrograms,
     },
     settings::Settings,
     store::ReadStore,

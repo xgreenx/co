@@ -13,7 +13,6 @@ use co_core::{
     Pid,
     ProcessStart,
     Refusal,
-    StartedPrograms,
     Whole as _,
     daemon::{
         Caller,
@@ -29,6 +28,7 @@ use co_store::{
         Hire,
         Roster,
         STARTED,
+        StartedPrograms,
     },
     store::Store,
 };
@@ -50,7 +50,8 @@ pub struct StartRoute;
 impl Route for StartRoute {
     const NAME: &'static str = "staff.start";
     type Ask = Start;
-    type Answer = ();
+    /// The member's name.
+    type Answer = MemberName;
 }
 
 /// Which member the asking process becomes. Which process asks, the kernel says.
@@ -59,8 +60,8 @@ impl Route for StartRoute {
 pub struct Start {
     /// Its role, by its key or by what the company calls it.
     pub role: String,
-    /// Its name.
-    pub name: MemberName,
+    /// Its name; without one it takes its role's key and the first number that is free, such as `reviewer-1`.
+    pub name: Option<MemberName>,
 }
 
 /// Records who runs as which member.
@@ -80,26 +81,60 @@ pub struct Starts {
 }
 
 impl Starts {
-    fn start(&self, caller: &Caller, start: &Start) -> Result<(), Refusal> {
+    fn start(&self, caller: &Caller, start: Start) -> Result<MemberName, Refusal> {
         let program = self.program(caller)?;
-        self.leaves_free(start)?;
+        let Start { role, name } = start;
         let one = self.one.lock().whole();
-        if !self.has(start)? {
-            self.hire(start)?;
+        let name = match name {
+            Some(name) => name,
+            None => self.free_name(&role)?,
+        };
+        self.leaves_free(&role, &name)?;
+        if !self.has(&role, &name)? {
+            self.hire(&role, &name)?;
         }
         let unkept = |error| {
-            Refusal::new(format!(
-                "the program of {} is not recorded: {error}",
-                start.name
-            ))
+            Refusal::new(format!("the program of {name} is not recorded: {error}"))
         };
-        self.callers
-            .started
-            .keep(&start.name, &program)
-            .map_err(unkept)?;
+        self.callers.started.keep(&name, &program).map_err(unkept)?;
         drop(one);
-        tracing::info!(name = %start.name, role = start.role, pid = caller.pid, "co daemon: a member is started");
-        Ok(())
+        tracing::info!(%name, role, pid = caller.pid, "co daemon: a member is started");
+        Ok(name)
+    }
+
+    /// The name of a member of `role` whose program ended, or else one that nobody has, by the lowest number.
+    fn free_name(&self, role: &str) -> Result<MemberName, Refusal> {
+        let names = self.build.role_names().map_err(Refusal::of)?;
+        let key = names.key(role).unwrap_or(role);
+        let roster = Roster::of(&**self.store.reading())?;
+        let directory = self.staff.members()?.directory;
+        for number in 1_u32.. {
+            let name: MemberName =
+                format!("{key}-{number}").parse().map_err(Refusal::of)?;
+            let free = match roster.member(name.as_str()) {
+                Some(member) => {
+                    member.harness == STARTED
+                        && member.role == key
+                        && self.running(&name)?.is_none()
+                }
+                None => {
+                    let session = StartedPrograms::session_of(&name);
+                    directory
+                        .loses(&Starts::as_hire(role, &name, &session))
+                        .is_none()
+                }
+            };
+            if free {
+                return Ok(name);
+            }
+        }
+        Err(Refusal::new(format!("no name is free for a {role}")))
+    }
+
+    fn running(&self, name: &MemberName) -> Result<Option<ProcessStart>, Refusal> {
+        self.callers.started.running(name).map_err(|error| {
+            Refusal::new(format!("it is not known whether {name} runs: {error}"))
+        })
     }
 
     /// The process that asks. A member's own has none: it would be a second member, who approves the work of the first.
@@ -127,15 +162,14 @@ impl Starts {
     }
 
     /// Refuses a role that the company's lock leaves out: a program outside it would hold that role's rights.
-    fn leaves_free(&self, start: &Start) -> Result<(), Refusal> {
+    fn leaves_free(&self, role: &str, name: &MemberName) -> Result<(), Refusal> {
         let lock = ShellToml::of(&self.build).map_err(Refusal::of)?.lock;
         let names = self.build.role_names().map_err(Refusal::of)?;
-        let role = names.key(&start.role).unwrap_or(&start.role);
+        let key = names.key(role).unwrap_or(role);
         match lock {
-            Some(lock) if lock.on && !lock.who.holds(start.name.as_str(), role) => {
+            Some(lock) if lock.on && !lock.who.holds(name.as_str(), key) => {
                 Err(Refusal::new(format!(
-                    "`[lock]` of build/shell.toml leaves {} out, so no program is started as one",
-                    start.role
+                    "`[lock]` of build/shell.toml leaves {role} out, so no program is started as one"
                 )))
             }
             _ => Ok(()),
@@ -143,8 +177,7 @@ impl Starts {
     }
 
     /// Whether the member stands on the staff already, with no program that runs.
-    fn has(&self, start: &Start) -> Result<bool, Refusal> {
-        let Start { role, name } = start;
+    fn has(&self, role: &str, name: &MemberName) -> Result<bool, Refusal> {
         let roster = Roster::of(&**self.store.reading())?;
         let Some(member) = roster.member(name.as_str()) else {
             return Ok(false);
@@ -161,10 +194,7 @@ impl Starts {
                 names.called(&member.role)
             )));
         }
-        let running = self.callers.started.running(name).map_err(|error| {
-            Refusal::new(format!("it is not known whether {name} runs: {error}"))
-        })?;
-        match running {
+        match self.running(name)? {
             Some(program) => Err(Refusal::new(format!(
                 "{name} runs already, as process {}: end it first, or give another name",
                 program.pid.0
@@ -173,19 +203,22 @@ impl Starts {
         }
     }
 
-    fn hire(&self, start: &Start) -> Result<(), Refusal> {
-        let session = StartedPrograms::session_of(&start.name);
-        let hire = Hire {
-            session: &session,
-            name: start.name.as_str(),
-            role: &start.role,
+    fn as_hire<'h>(role: &'h str, name: &'h MemberName, session: &'h str) -> Hire<'h> {
+        Hire {
+            session,
+            name: name.as_str(),
+            role,
             harness: STARTED,
-        };
+        }
+    }
+
+    fn hire(&self, role: &str, name: &MemberName) -> Result<(), Refusal> {
+        let session = StartedPrograms::session_of(name);
+        let hire = Starts::as_hire(role, name, &session);
         let directory = self.staff.members()?.directory;
         if let Some(holder) = directory.loses(&hire) {
             return Err(Refusal::new(format!(
-                "{} is session {holder} in an open task, whose messages the member would get: give another name",
-                start.name
+                "{name} is session {holder} in an open task, whose messages the member would get: give another name"
             )));
         }
         self.store.write(|write| {
@@ -202,6 +235,6 @@ impl Handler for Starts {
     }
 
     fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        StartRoute::reply(ask, |start| self.start(caller, &start))
+        StartRoute::reply(ask, |start| self.start(caller, start))
     }
 }

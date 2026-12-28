@@ -9,14 +9,12 @@ use std::{
     },
 };
 
-use super::{
-    Proc,
-    ProcessStart,
-};
-use crate::{
+use co_core::{
     IfThere as _,
     MemberName,
-    replace::Replace as _,
+    Proc,
+    ProcessStart,
+    Replace as _,
 };
 
 /// Who runs as which member: a file for each in the daemon's own folder, named by the member, that holds its program's
@@ -44,7 +42,7 @@ impl StartedPrograms {
     pub fn session(&self, chain: &[Proc]) -> Option<String> {
         let records = self
             .all()
-            .inspect_err(|error| tracing::warn!(folder = %self.folder.display(), %error, "co_core::process::StartedPrograms::session: no started program names its member"))
+            .inspect_err(|error| tracing::warn!(folder = %self.folder.display(), %error, "co_store::roster::StartedPrograms::session: no started program names its member"))
             .ok()?;
         chain.iter().find_map(|proc| {
             let start = proc.start();

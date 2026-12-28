@@ -102,7 +102,6 @@ use co_core::{
     PullRequestRef,
     Refusal,
     SessionRecords,
-    StartedPrograms,
     System,
     SystemClock,
     Wakes,
@@ -166,6 +165,7 @@ use co_store::{
         Logs,
         Spawn,
     },
+    roster::StartedPrograms,
     settings::Settings,
     store::{
         ReadStore,

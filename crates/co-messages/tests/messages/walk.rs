@@ -27,7 +27,6 @@ use co_core::{
     Refusal,
     SessionRecord,
     SessionRecords,
-    StartedPrograms,
     System,
     daemon::Caller,
 };
@@ -43,6 +42,7 @@ use co_messages::{
 use co_store::roster::{
     Callers,
     Directory,
+    StartedPrograms,
 };
 use co_sys::Process;
 

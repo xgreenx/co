@@ -14,13 +14,15 @@ use co_core::{
     Pid,
     Refuses,
     SessionRecords,
-    StartedPrograms,
     System,
     WATCHER,
 };
 use thiserror::Error;
 
-use super::callers::Callers;
+use super::{
+    StartedPrograms,
+    callers::Callers,
+};
 
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";

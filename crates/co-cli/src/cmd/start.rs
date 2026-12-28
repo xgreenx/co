@@ -34,14 +34,14 @@ use crate::{
     },
 };
 
-/// `co start <role> --name <name> -- <program> [<argument>]...`
+/// `co start <role> [--name <name>] -- <program> [<argument>]...`
 #[derive(Debug, Args)]
 pub struct StartArgs {
     /// The member's role.
     pub role: String,
-    /// The member's name, which messages to it go to.
+    /// The member's name, which messages to it go to; without it the role and the first free number, such as `reviewer-1`.
     #[arg(long)]
-    pub name: MemberName,
+    pub name: Option<MemberName>,
     /// The program and its arguments.
     #[arg(required = true, last = true)]
     pub program: Vec<OsString>,
@@ -69,11 +69,10 @@ impl Command for StartArgs {
             .next()
             .ok_or_else(|| Refusal::new("co start: no program to run"))?;
         let start = Start { role, name };
-        ask::<StartRoute>(ctx.company.daemon()?, &start, ANSWER)?;
+        let name = ask::<StartRoute>(ctx.company.daemon()?, &start, ANSWER)?;
         ctx.out.print(format_args!(
-            "{} runs as {}. In it, `co staff card` prints the role and how it works.\n",
-            program.display(),
-            start.name
+            "{} runs as {name}. In it, `co staff card` prints the role and how it works.\n",
+            program.display()
         ))?;
         // `bin/co` set the variable for this call alone: a co that the program runs from another checkout serves its own.
         let failed = process::Command::new(&program)

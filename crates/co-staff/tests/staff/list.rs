@@ -22,7 +22,6 @@ use co_core::{
     SettingsStamp,
     StaffLimits,
     StaffList,
-    StartedPrograms,
     Wakes,
 };
 use co_fixtures::{
@@ -57,6 +56,7 @@ use co_store::{
     roster::{
         Change,
         Rest,
+        StartedPrograms,
     },
     store::Store,
 };

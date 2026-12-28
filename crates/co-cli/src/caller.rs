@@ -6,7 +6,6 @@ use co_core::{
     Proc,
     Refusal,
     SessionRecords,
-    StartedPrograms,
 };
 use co_store::{
     roster::{
@@ -15,6 +14,7 @@ use co_store::{
         Roster,
         Session,
         SessionError,
+        StartedPrograms,
     },
     store::ReadStore,
 };

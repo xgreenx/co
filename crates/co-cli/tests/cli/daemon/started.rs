@@ -33,6 +33,13 @@ impl Lab {
             .env(CLAUDE_CHILD, "1");
         command
     }
+
+    /// What a command of [`Lab::typed`] prints, its errors behind it.
+    fn printed(command: &mut Command) -> String {
+        let done = command.output().unwrap_or_else(|e| panic!("{e}"));
+        let text = |bytes| String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}"));
+        text(done.stdout) + &text(done.stderr)
+    }
 }
 
 /// The program and what it runs are the member; the variables alone make nobody one. Breaks: name the member by the
@@ -47,11 +54,7 @@ fn a_program_started_in_a_terminal_is_a_member_and_no_other_process_is() {
         let started = ["start", "developer", "--name", name, "--"];
         lab.typed("local_cook-1", &[&started, program].concat())
     };
-    let printed = |command: &mut Command| {
-        let done = command.output().unwrap_or_else(|e| panic!("{e}"));
-        let text = |bytes| String::from_utf8(bytes).unwrap_or_else(|e| panic!("{e}"));
-        text(done.stdout) + &text(done.stderr)
-    };
+    let printed = Lab::printed;
 
     let inbox = printed(&mut start(
         "cook-1",
@@ -61,11 +64,19 @@ fn a_program_started_in_a_terminal_is_a_member_and_no_other_process_is() {
         inbox.contains("cook-1") && inbox.contains("no unread messages"),
         "{inbox}"
     );
-    let posing = printed(&mut lab.typed("local_cook-1", &["msg", "inbox"]));
-    assert!(
-        posing.contains("no Claude Code process runs above"),
-        "{posing}"
-    );
+    let needs_a_name: [&[&str]; 4] = [
+        &["msg", "inbox"],
+        &["msg", "send", "dev-1", "--body-file", "/dev/null"],
+        &["take", "T-0001", "Brakes"],
+        &["verdict", "T-0001", "route", "approve"],
+    ];
+    for args in needs_a_name {
+        let posing = printed(&mut lab.typed("local_cook-1", args));
+        assert!(
+            posing.contains("no Claude Code process runs above"),
+            "{args:?}: {posing}"
+        );
+    }
 
     // The name is free again, as the program ended.
     let below = printed(&mut start(
@@ -99,6 +110,39 @@ fn a_program_started_in_a_terminal_is_a_member_and_no_other_process_is() {
     drop(runs.stdin.take());
     runs.wait().unwrap_or_else(|e| panic!("{e}"));
     assert!(twice.contains("cook-1 runs already"), "{twice}");
+}
+
+/// Breaks: give each program a new name, though the one before it ended; or give two that run the same.
+#[test]
+fn a_program_without_a_name_takes_the_first_free_one_of_its_role() {
+    let lab = Lab::open();
+    let _serving = lab.serving_by_home();
+    let start = |role: &str, program: &str| {
+        lab.typed("local_cook-1", &["start", role, "--", program])
+    };
+    for _ in 0..2 {
+        let said = Lab::printed(&mut start("reviewer", "/usr/bin/true"));
+        assert!(said.contains("runs as reviewer-1."), "{said}");
+    }
+
+    let mut runs = start("reviewer", "/bin/cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let out = runs.stdout.take().unwrap_or_else(|| panic!("its output"));
+    let said = BufReader::new(out).lines().next();
+    let beside = Lab::printed(&mut start("reviewer", "/usr/bin/true"));
+    drop(runs.stdin.take());
+    runs.wait().unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(said, Some(Ok(said)) if said.contains("runs as reviewer-1.")));
+    assert!(beside.contains("runs as reviewer-2."), "{beside}");
+
+    let unknown = Lab::printed(&mut start("juggler", "/usr/bin/true"));
+    assert!(
+        unknown.contains("no member of the staff has the role \"juggler\""),
+        "{unknown}"
+    );
 }
 
 /// Break: ask only who runs above the process, and nobody does once its parents ended.

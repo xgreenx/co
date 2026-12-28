@@ -62,6 +62,7 @@ mod proof;
 mod rest;
 mod seating;
 mod session;
+mod started;
 mod stop;
 
 pub use callers::Callers;
@@ -84,6 +85,7 @@ pub use session::{
     Session,
     SessionError,
 };
+pub use started::StartedPrograms;
 pub use stop::{
     EndedHold,
     Except,

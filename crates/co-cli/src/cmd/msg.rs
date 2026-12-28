@@ -61,7 +61,6 @@ use co_core::{
     QuestionId,
     Refusal,
     Sha,
-    StartedPrograms,
     daemon::{
         Daemon,
         Socket,
@@ -76,6 +75,7 @@ use co_store::{
     roster::{
         Roster,
         Session,
+        StartedPrograms,
     },
     store::Store,
 };

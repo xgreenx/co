@@ -20,10 +20,12 @@ use co_core::{
     Proc,
     RunError,
     SessionRecords,
-    StartedPrograms,
     company::LAUNCHD_PREFIX,
 };
-use co_store::roster::Callers;
+use co_store::roster::{
+    Callers,
+    StartedPrograms,
+};
 use tempfile::TempDir;
 
 /// When the launcher started, in seconds since the epoch, as the kernel gives it.
