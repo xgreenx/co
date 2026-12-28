@@ -846,23 +846,31 @@ fn a_kept_token_is_read_and_dropped_without_a_program() {
     assert_eq!(ENDED.get(), programs);
 }
 
-/// Break: end a question to the cache by the connection's end alone, which macOS does not always tell a reader of, and
-/// the kept token is minted anew.
+/// The stand-in answers a question for a token and closes on one that drops it, each once its empty line came. Break: end a
+/// question by the connection's end alone, which macOS does not always tell a reader of, and the kept token is minted anew.
 #[test]
 fn a_question_to_the_cache_ends_with_an_empty_line() {
     let folder = tempfile::tempdir().expect("a folder");
     let socket = folder.path().join("socket");
     let listener = UnixListener::bind(&socket).expect("a socket");
-    thread::scope(|scope| {
-        scope.spawn(|| {
+    let (ends, ended) = mpsc::channel();
+    // Nobody waits for it, so a question that never comes holds up no failure.
+    thread::spawn(move || {
+        for action in ["get", "get", "erase"] {
             let (mut asked, _) = listener.accept().expect("a question");
-            let lines = BufReader::new(&asked).lines().map_while(Result::ok);
-            if lines.into_iter().any(|line| line.is_empty()) {
+            let mut lines = BufReader::new(&asked).lines().map_while(Result::ok);
+            assert_eq!(lines.next(), Some(format!("action={action}")));
+            let by_itself = lines.any(|line| line.is_empty());
+            if by_itself && action == "get" {
                 asked.write_all(b"password=kept\n").expect("an answer");
             }
-        });
-        assert_eq!(TokenCache::at(socket).get(REPO).as_deref(), Some("kept"));
+            ends.send(by_itself).expect("the test");
+        }
     });
+    let cache = TokenCache::at(socket);
+    assert_eq!(cache.get(REPO).as_deref(), Some("kept"));
+    cache.forget(REPO, "kept");
+    assert_eq!(ended.try_iter().collect::<Vec<_>>(), [true; 3]);
 }
 
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays

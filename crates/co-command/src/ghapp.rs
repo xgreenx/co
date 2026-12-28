@@ -721,8 +721,8 @@ impl TokenCache {
         }
     }
 
-    /// What the cache is asked about `repo`. The empty line ends it: a reader told by the connection's end alone may wait
-    /// on, since macOS now and then does not wake it.
+    /// What the cache is asked about `repo`. The empty line ends it, as `credential_read` in git's `credential.c` reads a
+    /// request: a cache told by the connection's end alone may wait on, since macOS now and then does not wake it.
     fn request(repo: &str, token: Option<&str>) -> String {
         let login = token.map_or(String::new(), login);
         format!(
