@@ -13,6 +13,8 @@ use co_core::{
     ChangeName,
     Decision,
     Home,
+    MANAGER,
+    PrRow,
     PrState,
     Refusal,
     ReposAdded,
@@ -40,6 +42,7 @@ use co_review::{
         Files,
         local::{
             AsksBeforeMerge,
+            Cleared,
             EndedRun,
             Local,
             LocalMerge,
@@ -215,15 +218,20 @@ impl Shop {
         self.judges(("team-lead", "team-lead"), change, Decision::Approve)
     }
 
-    /// The merge of `change`, as the daemon makes it for `key`.
-    fn merges(&self, key: &str, change: ChangeId) -> Result<LocalMerge, CompanyError> {
+    /// `change` with every check of its merge for `key` behind it.
+    fn clears(&self, key: &str, change: ChangeId) -> Result<Cleared, CompanyError> {
         let places = [self.place.clone()];
         let local = Local {
             places: &places,
             home: &Home::at(self.clones.dir()),
             asks: &self.asks,
         };
-        let cleared = self.desk.co(key).clears(&local, change)?;
+        self.desk.co(key).clears(&local, change)
+    }
+
+    /// The merge of `change`, as the daemon makes it for `key`.
+    fn merges(&self, key: &str, change: ChangeId) -> Result<LocalMerge, CompanyError> {
+        let cleared = self.clears(key, change)?;
         cleared.moves()?;
         let daemon = Company {
             session: Session::watcher(),
@@ -240,6 +248,27 @@ impl Shop {
         assert_eq!(self.main(), before, "{why}");
         assert_eq!(self.end_of(change)?, None, "{why}");
         Ok(why)
+    }
+
+    /// `brakes` takes in what `master` has.
+    fn brakes_follow(&self) {
+        self.git(&["switch", "-q", "brakes"]);
+        self.git(&["merge", "-q", "--no-edit", "master"]);
+        self.git(&["switch", "-q", "master"]);
+    }
+
+    /// The files of `glob` go through a filter of the project from now on: the file that each start of it makes.
+    fn filters(&self, glob: &str) -> Outcome<PathBuf> {
+        let ran = self.clones.dir().join("ran");
+        fs::write(
+            self.folder().join(".git/info/attributes"),
+            format!("{glob} filter=scale\n"),
+        )?;
+        for side in ["clean", "smudge"] {
+            let program = format!("touch '{}'; cat", ran.display());
+            self.git(&["config", &format!("filter.scale.{side}"), &program]);
+        }
+        Ok(ran)
     }
 
     /// How `change` ended.
@@ -363,9 +392,7 @@ fn a_main_branch_that_moved_on_goes_into_the_change_first() -> Outcome {
     shop.commits("other.txt", "other\n")?;
     let why = shop.refuses(change)?;
     assert!(why.contains("`git merge master`"), "{why}");
-    shop.git(&["switch", "-q", "brakes"]);
-    shop.git(&["merge", "-q", "--no-edit", "master"]);
-    shop.git(&["switch", "-q", "master"]);
+    shop.brakes_follow();
     assert_eq!(shop.opens()?, change);
     shop.approves(change)?;
     shop.merges("team-lead", change)?;
@@ -517,5 +544,187 @@ fn a_change_of_a_repository_elsewhere_is_told_where_it_merges() -> Outcome {
     shop.place.repo = "this.computer/till".parse()?;
     let why = shop.refuses(change)?;
     assert!(why.contains("co init --project"), "{why}");
+    Ok(())
+}
+
+/// `brakes` holds the branch `below` and takes back what that did to `shop.txt`. Once `master` holds `below` too, the merge
+/// changes a file that the difference its reviewers read leaves out. Breaks: judge the files from the commit that the
+/// change was opened from, wherever the main branch stands.
+#[test]
+fn a_file_changed_back_after_the_main_branch_changed_it_is_read_first() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.desk = shop.desk.audited("shop.txt")?;
+    shop.git(&["switch", "-q", "-c", "below"]);
+    shop.commits("shop.txt", "closed\n")?;
+    shop.git(&["switch", "-q", "brakes"]);
+    shop.git(&["merge", "-q", "--no-edit", "below"]);
+    shop.commits("shop.txt", "open\n")?;
+    shop.git(&["switch", "-q", "master"]);
+    let change = shop.reviewed()?;
+    shop.git(&["merge", "-q", "--ff-only", "below"]);
+    let why = shop.refuses(change)?;
+    assert!(why.contains("its reviewers read it from"), "{why}");
+
+    assert_eq!(shop.opens()?, change);
+    shop.approves(change)?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("the approve of security-auditor"), "{why}");
+    let auditor = ("security-auditor", "security-auditor");
+    shop.judges(auditor, change, Decision::Approve)?;
+    shop.merges("team-lead", change)?;
+    assert_eq!(shop.main(), shop.head());
+    Ok(())
+}
+
+/// Breaks: count an approve given on the difference from another commit, since the head is the same.
+#[test]
+fn a_change_opened_from_another_commit_waits_for_its_reviews_again() -> Outcome {
+    let shop = Shop::open()?;
+    let older = shop.main();
+    shop.commits("shop.txt", "closed\n")?;
+    shop.brakes_follow();
+    let change = shop.opens_from(&older)?;
+    shop.approves(change)?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("its reviewers read it from"), "{why}");
+
+    assert_eq!(shop.opens()?, change);
+    let why = shop.refuses(change)?;
+    assert!(why.contains("it needs the approve of"), "{why}");
+    shop.approves(change)?;
+    // The same commit once more asks nobody again.
+    assert_eq!(shop.opens()?, change);
+    shop.merges("team-lead", change)?;
+    Ok(())
+}
+
+/// Breaks: let the manager's own approve go missing for whoever merges; or ask the manager for it beside the merge.
+#[test]
+fn a_file_that_the_manager_reads_is_merged_by_the_manager() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.desk = shop.desk.read_by(MANAGER, "brakes.txt")?;
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("the approve of manager"), "{why}");
+    shop.merges("manager", change)?;
+    assert_eq!(shop.main(), shop.head());
+    Ok(())
+}
+
+/// Breaks: hold every change while any row goes on; or merge one of a row that the stop holds.
+#[test]
+fn a_stop_that_lets_a_row_go_on_holds_the_changes_of_the_others() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let of_row = PrRow {
+        url: change.into(),
+        row: "Lock".to_owned(),
+        beside: Vec::new(),
+    };
+    shop.desk.write_as("local_developer", of_row)?;
+    let stops = |row: &str| {
+        shop.desk.staff(Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop".to_owned(),
+            except: [format!("{}/{row}", shop.desk.task)].into(),
+        })
+    };
+    stops("Door")?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("all work is"), "{why}");
+    stops("Lock")?;
+    shop.merges("team-lead", change)?;
+    Ok(())
+}
+
+/// Breaks: move the main branch wherever it stands by then.
+#[test]
+fn a_main_branch_that_moves_after_the_checks_stays_where_it_went() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let cleared = shop.clears("team-lead", change)?;
+    shop.commits("other.txt", "other\n")?;
+    let moved = shop.main();
+    shop.git(&["switch", "-q", "brakes"]);
+    cleared.moves().expect_err("the main branch moved on");
+    assert_eq!(shop.main(), moved);
+    Ok(())
+}
+
+/// Breaks: start the filter; lay the file as the filter stored it; or tell nobody the way in.
+#[test]
+fn a_file_that_a_filter_makes_is_merged_by_hand_and_then_recorded() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let ran = shop.filters("brakes.txt")?;
+    let why = shop.refuses(change)?;
+    let by_hand = format!("`git merge --ff-only {}`", shop.head());
+    assert!(
+        why.contains("brakes.txt goes through the filter `scale`")
+            && why.contains(&by_hand),
+        "{why}"
+    );
+    assert!(!ran.exists());
+    shop.git(&["merge", "-q", "--ff-only", &shop.head()]);
+    shop.merges("team-lead", change)?;
+    assert_eq!(shop.end_of(change)?, Some(PrState::Merged));
+    Ok(())
+}
+
+/// git looks at the text of each file with a new time. Breaks: leave the filters on for the files that stay as they are.
+#[test]
+fn no_filter_runs_for_a_file_that_the_change_leaves_alone() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    let ran = shop.filters("shop.txt")?;
+    fs::write(shop.folder().join("shop.txt"), "open\n")?;
+    shop.merges("team-lead", change)?;
+    assert!(!ran.exists());
+    Ok(())
+}
+
+/// Breaks: lay the files with the line ends of the commit, or take a file with the project's own for a changed one.
+#[test]
+fn the_files_of_the_checkout_keep_the_line_ends_of_the_project() -> Outcome {
+    let shop = Shop::open()?;
+    shop.pushes("shop.txt", "closed\n")?;
+    let change = shop.reviewed()?;
+    shop.git(&["config", "core.autocrlf", "true"]);
+    let file = shop.folder().join("shop.txt");
+    fs::remove_file(&file)?;
+    shop.git(&["checkout", "-q", "--", "shop.txt"]);
+    fs::write(&file, "open\r\n")?;
+    shop.merges("team-lead", change)?;
+    assert_eq!(fs::read_to_string(&file)?, "closed\r\n");
+    Ok(())
+}
+
+/// Breaks: merge as the settings of the branch say, which leaves the main branch where it is.
+#[test]
+fn a_branch_whose_settings_squash_takes_the_very_commit() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    shop.git(&["config", "branch.master.mergeOptions", "--squash"]);
+    shop.merges("team-lead", change)?;
+    assert_eq!(shop.main(), shop.head());
+    Ok(())
+}
+
+/// The folder that git lists on the main branch is a clone by now, with a `master` of its own. Breaks: take git's good end
+/// for the move of the main branch.
+#[test]
+fn a_merge_that_ended_elsewhere_records_nothing() -> Outcome {
+    let shop = Shop::open()?;
+    let change = shop.reviewed()?;
+    shop.git(&["switch", "-q", "brakes"]);
+    shop.git(&["worktree", "add", "-q", "../beside", "master"]);
+    fs::remove_dir_all(shop.clones.dir().join("beside"))?;
+    git(
+        shop.clones.dir(),
+        &["clone", "-q", "-b", "master", "shop", "beside"],
+    );
+    let why = shop.refuses(change)?;
+    assert!(why.contains("git ended well"), "{why}");
     Ok(())
 }

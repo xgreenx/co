@@ -147,6 +147,20 @@ impl<'lock> Command<'lock> {
         Command::git(Command::STEADY.iter().chain(args), deadline)
     }
 
+    /// [`Command::steady_git`] that lays the files of a checkout as its project has them: by the attributes of the commit
+    /// `attributes`, and with `line_ends` as `core.autocrlf`. Neither starts a program; a filter that they name does.
+    pub fn laying_git(
+        attributes: &str,
+        line_ends: &str,
+        args: &[&str],
+        deadline: Duration,
+    ) -> Command<'lock> {
+        let attributes = format!("--attr-source={attributes}");
+        let line_ends = format!("core.autocrlf={line_ends}");
+        let own = [attributes.as_str(), "-c", &line_ends];
+        Command::git(Command::STEADY.iter().chain(&own).chain(args), deadline)
+    }
+
     /// git with `args`, given up on past `deadline`.
     pub fn git(
         args: impl IntoIterator<Item = impl AsRef<str>>,

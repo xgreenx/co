@@ -1,6 +1,7 @@
 //! `co change merge`: a reviewed change goes into the main branch of a repository that stands on this computer.
 
 use std::{
+    collections::BTreeSet,
     path::{
         Path,
         PathBuf,
@@ -101,7 +102,7 @@ pub struct EndedRun {
 
 /// What a merge asks beside the store and git.
 pub trait AsksBeforeMerge {
-    /// The newest run of a command that holds `words`, over exactly the files of `tree`, among those that passed or failed.
+    /// The newest run of the command `words`, over exactly the files of `tree`, among those that passed or failed.
     /// None on these files is older than `since`.
     fn last_run(
         &self,
@@ -135,6 +136,8 @@ pub struct Cleared {
     main: String,
     /// Whether that holds the change.
     held: bool,
+    /// Every path that the change changes, one a line.
+    files: String,
     merge: LocalMerge,
 }
 
@@ -199,7 +202,7 @@ impl Company<'_> {
         let owners: Vec<&str> = owners
             .map(|gate| gate.owners.iter().map(String::as_str).collect())
             .unwrap_or_default();
-        self.member_in(task, &staff, &owners)?;
+        let role = self.member_in(task, &staff, &owners)?;
         if let Some(settled) = task.settled.get(name) {
             return Err(Refusal::new(format!("{name} is {}.", settled.body.state)).into());
         }
@@ -230,8 +233,27 @@ impl Company<'_> {
         let clone = Checkout::at(place.folder(local.home));
         let main_ref = place.main_ref();
         let stand = Stand::of(&clone, opened, &main_ref)?;
+        let main = &place.main;
+        if !stand.held {
+            let follows = clone.ancestor(&stand.main, opened.head.as_str());
+            if !follows.map_err(Refusal::from)? {
+                return Err(stays(format!(
+                    "{main} moved on. In its branch, `git merge {main}`, then open it again for its reviewers: co change open."
+                ))
+                .into());
+            }
+            // A file that the main branch changed since, and the change changes back, is in no difference from there.
+            if stand.main != opened.base.as_str() {
+                return Err(stays(format!(
+                    "its reviewers read it from {}, and {main} stands at {} now. Open it again for them: co change open.",
+                    opened.base.short_sha(),
+                    stand.main.parse::<Sha>().map_err(Refusal::of)?.short_sha()
+                ))
+                .into());
+            }
+        }
         let paths: Vec<&str> = stand.files.lines().collect();
-        if let Some(why) = self.unreviewed(task, opened, &paths)? {
+        if let Some(why) = self.unreviewed(task, opened, &paths, role)? {
             let unread = match stand.held {
                 true => format!(" {} holds it already, unread.", place.main),
                 false => String::new(),
@@ -296,14 +318,6 @@ impl Company<'_> {
             },
             None => None,
         };
-        let follows = clone.ancestor(&stand.main, opened.head.as_str());
-        if !stand.held && !follows.map_err(Refusal::from)? {
-            return Err(stays(format!(
-                "{main} moved on. In its branch, `git merge {main}`, then open it again for its reviewers: co change open.",
-                main = place.main
-            ))
-            .into());
-        }
         let tip = clone.resolve(&format!("refs/heads/{}", opened.branch)).ok();
         let ahead = tip.filter(|tip| tip != opened.head.as_str());
         Ok(Cleared {
@@ -311,6 +325,7 @@ impl Company<'_> {
             main_ref,
             main: stand.main,
             held: stand.held,
+            files: stand.files,
             clone,
             merge: LocalMerge {
                 change,
@@ -325,12 +340,14 @@ impl Company<'_> {
     }
 
     /// What the reviews of `opened`, which changes `paths`, still owe at its head, in words: whose turn it is, or a group
-    /// that the gate asks for whatever the record of the change says it needs.
+    /// that the gate asks for whatever the record of the change says it needs. A manager's own is given with the merge that
+    /// it asks for, in the position `role`.
     fn unreviewed(
         &self,
         task: &Task,
         opened: &ChangeOpened,
         paths: &[&str],
+        role: &str,
     ) -> Result<Option<String>, CompanyError> {
         let (name, head) = (&ChangeName::from(opened.change), &opened.head);
         let at = head.short_sha();
@@ -359,7 +376,7 @@ impl Company<'_> {
         let mut asked =
             self.config
                 .required(&opened.repo, &files, GateName::Merge, &tags);
-        asked.retain(|group| *group != [MANAGER]);
+        asked.retain(|group| role != MANAGER || *group != [MANAGER]);
         let reviews = turns.reviews(name, Some(head)).map_err(Refusal::of)?;
         let missing = Cast(reviews.into_values().collect()).unmet(&asked, &[]);
         Ok((!missing.is_empty()).then(|| needs(&missing)))
@@ -374,9 +391,70 @@ impl Company<'_> {
     }
 }
 
+/// What a project's git settings say of its files.
+struct OwnSettings {
+    /// Its `core.autocrlf`.
+    line_ends: String,
+    /// The filters that it names, each a program.
+    filters: BTreeSet<String>,
+}
+
+impl OwnSettings {
+    /// Those of the checkout at `folder`, or why git does not tell them.
+    fn of(folder: &Path) -> Result<OwnSettings, String> {
+        let list = Command::git(["config", "--list", "--null"], MOVE);
+        let told = Cleared::said(list, folder, Cleared::env())?;
+        let mut own = OwnSettings {
+            line_ends: "false".to_owned(),
+            filters: BTreeSet::new(),
+        };
+        for setting in told.split_terminator('\0') {
+            // A key without a value is a yes.
+            let (key, value) = setting.split_once('\n').unwrap_or((setting, "true"));
+            if key == "core.autocrlf" {
+                own.line_ends = value.to_owned();
+            }
+            let filter = key
+                .strip_prefix("filter.")
+                .and_then(|key| key.rsplit_once('.'));
+            if let Some((name, _)) = filter {
+                own.filters.insert(name.to_owned());
+            }
+        }
+        Ok(own)
+    }
+
+    /// The environment for a git that starts none of the filters: it looks at each file with a new time, also at one that
+    /// the change leaves alone.
+    fn unfiltered(&self) -> Env {
+        let off = [
+            ("clean", ""),
+            ("smudge", ""),
+            ("process", ""),
+            ("required", "false"),
+        ];
+        let settings = self.filters.iter().flat_map(|name| {
+            off.map(|(key, value)| (format!("filter.{name}.{key}"), value))
+        });
+        let mut env = Cleared::env();
+        let mut count = 0;
+        for (key, value) in settings {
+            env.0
+                .insert(format!("GIT_CONFIG_KEY_{count}").into(), key.into());
+            env.0
+                .insert(format!("GIT_CONFIG_VALUE_{count}").into(), value.into());
+            count += 1;
+        }
+        env.0
+            .insert("GIT_CONFIG_COUNT".into(), count.to_string().into());
+        env
+    }
+}
+
 impl Cleared {
-    /// Moves the main branch to the commit that was reviewed, with the files of the checkout that stands on it; nothing where
-    /// it holds that commit. git refuses it over a file that somebody changed there and did not commit.
+    /// Moves the main branch to the commit that was reviewed, with the files of the checkout that stands on it, their line
+    /// ends as the project sets them; nothing where it holds that commit. git refuses it over a file that somebody changed
+    /// there and did not commit, and co one that a filter such as Git LFS makes, since it starts no program of a project.
     pub fn moves(&self) -> Result<(), Refusal> {
         if self.held {
             return Ok(());
@@ -400,25 +478,49 @@ impl Cleared {
                 head,
                 &self.main,
             ];
-            return Cleared::git(self.clone.path(), &args)
-                .map(drop)
-                .map_err(refused);
+            Cleared::git(self.clone.path(), &args).map_err(refused)?;
+            return self.arrived();
         };
+        if let Some((path, filter)) = self.filtered(&folder).map_err(refused)? {
+            return Err(refused(format!(
+                "{path} goes through the filter `{filter}`, a program that co does not start. In {}, `git merge --ff-only {head}`, \
+                 then `co change merge {}` again records it.",
+                folder.display(),
+                self.merge.change
+            )));
+        }
+        let own = OwnSettings::of(&folder).map_err(refused)?;
         let args = [
             "merge",
             "--quiet",
             "--ff-only",
+            "--no-squash",
             "--no-autostash",
             "--no-verify-signatures",
             head,
         ];
-        Cleared::git(&folder, &args).map(drop).map_err(|why| {
+        let merge = Command::laying_git(head, &own.line_ends, &args, MOVE);
+        Cleared::said(merge, &folder, own.unfiltered()).map_err(|why| {
             refused(format!(
                 "git does not bring it into {}, which stands on {}: {why}",
                 folder.display(),
                 self.merge.main
             ))
-        })
+        })?;
+        self.arrived()
+    }
+
+    /// Refuses where the main branch does not hold the commit after the move: git may end well and leave it, as in a folder
+    /// that stands on another branch by then.
+    fn arrived(&self) -> Result<(), Refusal> {
+        let main = self.clone.resolve(&self.main_ref)?;
+        match self.clone.ancestor(self.merge.head.as_str(), &main)? {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "{} is not merged: git ended well, and {} does not hold it.",
+                self.merge.change, self.merge.main
+            ))),
+        }
     }
 
     /// The folder of `list`, git's worktrees, that stands on the main branch.
@@ -435,11 +537,35 @@ impl Cleared {
         None
     }
 
+    /// A file of the change that a filter makes, and the filter's name, as the attributes of the reviewed commit have it.
+    fn filtered(&self, folder: &Path) -> Result<Option<(String, String)>, String> {
+        let source = format!("--source={}", self.merge.head);
+        let files: String = self.files.lines().map(|path| format!("{path}\0")).collect();
+        let asks = Command::steady_git(
+            &["check-attr", &source, "-z", "--stdin", "filter"],
+            MOVE,
+        )
+        .input(files);
+        let told = Cleared::said(asks, folder, Cleared::env())?;
+        let words: Vec<&str> = told.split_terminator('\0').collect();
+        // Each file is three words: its path, the attribute and its value.
+        let mut files = words.as_chunks::<3>().0.iter();
+        let one = files.find(|[_, _, value]| !["unspecified", "unset"].contains(value));
+        Ok(one.map(|[path, _, filter]| ((*path).to_owned(), (*filter).to_owned())))
+    }
+
     /// What git prints to `args` in `folder`, or why it failed.
     fn git(folder: &Path, args: &[&str]) -> Result<String, String> {
-        let command = Command::steady_git(args, MOVE)
-            .cwd(folder)
-            .env(Env::current().real().for_repo());
+        Cleared::said(Command::steady_git(args, MOVE), folder, Cleared::env())
+    }
+
+    fn env() -> Env {
+        Env::current().real().for_repo()
+    }
+
+    /// What `command` prints in `folder` with `env`, or why it failed.
+    fn said(command: Command<'_>, folder: &Path, env: Env) -> Result<String, String> {
+        let command = command.cwd(folder).env(env);
         let done = System::default().run(&command).map_err(|e| e.to_string())?;
         if !done.succeeded() {
             return Err(done.said());
