@@ -526,6 +526,19 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
         (top, &["deep/New.sol"], deep, false),
         (at_top, &["web/New.sol"], web, true),
         (at_top, &["web/src/lib.rs"], web, false),
+        // The tests of a package whose code the change mends, with another package below it.
+        (
+            top,
+            &["deep/src/lib.rs"],
+            "None of the tests was read",
+            false,
+        ),
+        (
+            "None of the tests below `shop` was read",
+            &["shop/src/lib.rs"],
+            "The tests of `shop/src/lib.rs` were not read",
+            false,
+        ),
     ] {
         keep(&base, &[before], read, None);
         keep(&head, &[before, broken], &[], Some(&base));

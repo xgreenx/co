@@ -142,6 +142,13 @@ impl<'s> Missing<'s> {
             })
     }
 
+    /// Whether `other` lies in it and was missing with it, whatever else was read there: tests in missing tests, for a file that
+    /// was read tells of its code alone; and the tests at the very place of missing code.
+    pub(crate) fn takes(self, other: Missing<'_>) -> bool {
+        let is_sure = matches!(self, Missing::Tests(_)) || self.place() == other.place();
+        is_sure && self.holds(other)
+    }
+
     /// Whether `file`, one that was read, lies in it.
     pub(crate) fn covers(self, file: &str) -> bool {
         self.language().is_of(file)

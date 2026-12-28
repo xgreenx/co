@@ -926,9 +926,13 @@ impl Shelf {
         before: &BTreeMap<String, String>,
         mut unread: BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>, ShelfError> {
-        unread.retain(|part, _| !before.contains_key(part));
         let lacked: Vec<Missing<'_>> =
             before.keys().filter_map(|part| Missing::of(part)).collect();
+        unread.retain(|part, _| {
+            let was_missing = Missing::of(part)
+                .is_some_and(|part| lacked.iter().any(|one| one.takes(part)));
+            !before.contains_key(part) && !was_missing
+        });
         if unread
             .keys()
             .all(|part| Missing::inside(part, &lacked).is_none())
