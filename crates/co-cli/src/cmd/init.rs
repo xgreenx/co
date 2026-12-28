@@ -53,6 +53,7 @@ use co_core::{
         Settings,
         SettingsError,
     },
+    pattern,
 };
 use regex::{
     Captures,
@@ -60,6 +61,7 @@ use regex::{
 };
 use thiserror::Error;
 use toml_edit::{
+    Array,
     ArrayOfTables,
     DocumentMut,
     Item,
@@ -91,12 +93,9 @@ const FIRST: [&str; 2] = [
 const LINKED: &str = "../build/company.toml";
 /// The sample's words for a company: its repository, its owner's address, its folder below the home folder and its name.
 /// Each longer one comes first, so that none is taken for a part of another.
-static PLACEHOLDERS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?<repository>your-login/your-company)|(?<address>your-login@users\.noreply\.github\.com)|(?<folder>/your-company)|(?<name>your-company)",
-    )
-    .expect("a regular expression")
-});
+static PLACEHOLDERS: LazyLock<Regex> = pattern!(
+    r"(?<repository>your-login/your-company)|(?<address>your-login@users\.noreply\.github\.com)|(?<folder>/your-company)|(?<name>your-company)"
+);
 /// The oldest git that a company works with: it makes the tasks' branch and folder in one step.
 const OLDEST_GIT: GitVersion = GitVersion(2, 42);
 /// How long one git of `co init` may run.
@@ -236,7 +235,7 @@ pub enum InitError {
         /// Why.
         source: io::Error,
     },
-    /// The sample that this program carries has no settings, or not the table named.
+    /// The sample that this program carries has no settings, or not the table or the line named.
     #[error("the sample this program carries has no {0} to fill in")]
     NoSample(&'static str),
     /// The settings are no TOML, which an edit keeps.
@@ -315,27 +314,33 @@ impl Written {
         let mut written = Written(sample.parse()?);
         written.0.remove("sample");
         written.table("company")?.remove("repository");
-        let account = written.table("owner")?;
         match &owner.login {
-            Some(login) => account.insert("login", value(login)),
-            None => account.remove("login"),
-        };
-        let checkout = &owner.checkout;
-        for (table, key, own) in [
-            ("owner", "name", Value::from(&owner.name)),
-            ("owner", "email", Value::from(&owner.email)),
-            ("folders", "checkout", Value::from(checkout)),
-            ("folders", "work", Value::from(format!("{checkout}-work"))),
-            (
-                "launchd",
-                "prefix",
-                Value::from(format!("co.{}", owner.folder)),
-            ),
-            ("board", "accounts", Value::Array(Default::default())),
-        ] {
-            written.table(table)?.insert(key, value(own));
+            Some(login) => written.set("owner", "login", login.into())?,
+            None => {
+                written.table("owner")?.remove("login");
+            }
         }
+        let checkout = &owner.checkout;
+        let prefix = format!("co.{}", owner.folder);
+        written.set("owner", "name", Value::from(&owner.name))?;
+        written.set("owner", "email", Value::from(&owner.email))?;
+        written.set("folders", "checkout", Value::from(checkout))?;
+        written.set("folders", "work", Value::from(format!("{checkout}-work")))?;
+        written.set("launchd", "prefix", Value::from(prefix))?;
+        written.set("board", "accounts", Value::Array(Array::new()))?;
         Ok(written)
+    }
+
+    /// Puts `own` in place of the sample's value of `key` in `table`, below the comment that stands there.
+    fn set(
+        &mut self,
+        table: &'static str,
+        key: &'static str,
+        own: Value,
+    ) -> Result<(), InitError> {
+        let sample = self.table(table)?.get_mut(key);
+        *sample.ok_or(InitError::NoSample(key))? = value(own);
+        Ok(())
     }
 
     /// Its table `name`.
@@ -494,9 +499,9 @@ impl Display for Project {
                     };
                     write!(
                         f,
-                        " Nothing is pushed to its origin: who may push there does it by `{push}`. That origin does not \
-                         read as one on GitHub: if it is, give it the address `https://github.com/<owner>/<name>`, \
-                         take the project's row out of {SETTINGS} and name it again."
+                        " Nothing is pushed to its origin: who may push there does it by `{push}`. Is that origin on GitHub \
+                         after all, then give it the address `https://github.com/<owner>/<name>`, take the project's row \
+                         out of {SETTINGS} and name it again."
                     )?;
                 }
                 Ok(())

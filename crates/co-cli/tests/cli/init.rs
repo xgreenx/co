@@ -138,8 +138,8 @@ impl Ended for Output {
     }
 }
 
-/// Break: leave the line `sample = true` in the settings, or the sample's `bin/co` without its mode, and the new
-/// company's program refuses to start.
+/// Breaks: leave the line `sample = true` in the settings, or the sample's `bin/co` without its mode, and the new company's
+/// program refuses to start; or put a line in with its key, and the comment above it is gone.
 #[test]
 fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
     let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
@@ -161,6 +161,8 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         "email = \"lin@example.com\"".to_owned(),
         format!("checkout = \"{checkout}\""),
         format!("work = \"{checkout}-work\""),
+        "# What co calls you.\nname =".to_owned(),
+        "# Under your home folder:".to_owned(),
     ] {
         assert!(settings.contains(&line), "{line} in {settings}");
     }
