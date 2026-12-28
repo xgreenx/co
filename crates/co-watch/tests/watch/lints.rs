@@ -789,6 +789,39 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     );
 }
 
+/// Breaks: tell of a head while its build is awaited, and so never of what the compiler's lints find in it.
+#[test]
+fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let refuse = "[lint.value-written-twice]\nmode = \"refuse\"\n";
+    fs::write(case.root().join("build/lints.toml"), refuse).expect("the settings");
+    case.write("a.ts", "export const lamp = '#123ABC';\n");
+    case.write("b.ts", "export const ink = '#123ABC';\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    assert_eq!(
+        case.pass(&head).0,
+        Vec::new(),
+        "the compiler's lints may find more"
+    );
+    let pr = URL.parse().expect("a pull request");
+    assert!(
+        matches!(
+            case.looks.stops(&pr, &head, &UnreadFiles::default()),
+            Some(Gap::Author(_))
+        ),
+        "the text alone keeps it"
+    );
+    case.built(&head, &[NEXT]);
+    let (tells, _) = case.pass(&head);
+    let [tell] = tells.as_slice() else {
+        panic!("one message: {tells:?}")
+    };
+    for find in [NEXT.says, "is '#123ABC', and so is"] {
+        assert!(tell.text.contains(find), "{find}: {}", tell.text);
+    }
+}
+
 /// Breaks, each a way for unread code or a refused place to merge: let a head through before the first pass, one that
 /// opened since the last one or stands where nobody read which are open, before its build, at a later push, into another
 /// branch, or with a place that a lint refuses; or keep one whose lints found nothing.
