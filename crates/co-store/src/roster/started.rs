@@ -55,31 +55,35 @@ impl StartedPrograms {
 
     /// Whether a program of `chain` runs as a member of any store, whose daemons' folders are those of `state`. A record
     /// that does not read refuses the answer in the store at `own` alone, and so does that store where it is there and
-    /// does not open: a record of another store is passed over and logged.
+    /// does not open: a record of another store is passed over and logged. The own store is read first, so a member found in
+    /// another one hides no such refusal.
     pub fn any(state: &Path, own: Option<&Path>, chain: &[Proc]) -> io::Result<bool> {
         let own = own.map(|own| {
             let id = StoreId::of(own).map_err(|error| error.source);
             id.if_there().of(own)
         });
         let own = own.transpose()?.flatten();
+        let runs = |records: Vec<(MemberName, ProcessStart)>| {
+            let mut programs = records.iter().map(|(_, program)| program);
+            programs.any(|program| chain.iter().any(|proc| proc.start() == *program))
+        };
+        if let Some(own) = &own
+            && runs(StartedPrograms::of(&state.join(own.as_str())).all()?)
+        {
+            return Ok(true);
+        }
         let Some(stores) = fs::read_dir(state).if_there()? else {
             return Ok(false);
         };
         for store in stores {
             let store = store?;
-            if !store.file_type()?.is_dir() {
-                continue;
-            }
             let is_own = own
                 .as_ref()
                 .is_some_and(|own| store.file_name() == own.as_str());
-            let programs = StartedPrograms::of(&store.path());
-            let records = match is_own {
-                true => programs.all()?,
-                false => programs.readable(),
-            };
-            let mut programs = records.iter().map(|(_, program)| program);
-            if programs.any(|program| chain.iter().any(|proc| proc.start() == *program)) {
+            if is_own || !store.file_type()?.is_dir() {
+                continue;
+            }
+            if runs(StartedPrograms::of(&store.path()).readable()) {
                 return Ok(true);
             }
         }

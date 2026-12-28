@@ -265,7 +265,7 @@ fn a_program_started_in_any_store_is_found_among_them_all() {
 }
 
 /// Breaks: refuse for a record of another store that does not read, or pass over it without a word, or over those beside it;
-/// or take one of the own store for none.
+/// or take one of the own store for none, or read the own store after one that names a member.
 #[test]
 fn a_damaged_record_refuses_in_its_own_store_alone() {
     let state = TempDir::new().expect("a temp dir");
@@ -290,6 +290,12 @@ fn a_damaged_record_refuses_in_its_own_store_alone() {
     fs::create_dir_all(&folder).expect("the own store's folder");
     let damaged = folder.join("cook-1");
     fs::write(&damaged, "{").expect("a damaged record");
+    // The system lists the stores in an order of its own: of so many, one that names the member comes before the own.
+    for digit in 0..=0xf {
+        let other = format!("{digit:x}").repeat(StoreId::LEN);
+        let programs = StartedPrograms::of(&state.path().join(other));
+        programs.keep(&cook, &program).expect("the record is kept");
+    }
     let why = any(&chain()).expect_err("nobody can tell").to_string();
     assert!(why.contains(&damaged.display().to_string()), "{why}");
 }
