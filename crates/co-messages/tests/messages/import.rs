@@ -72,6 +72,7 @@ fn sent(n: u32, sender: &str, to: &str, text: &str) -> Record {
         follows: None,
         offer: false,
         wake: None,
+        about: None,
     })
 }
 

@@ -76,6 +76,7 @@ impl Answer<ResolveRoute> for Resolving {
                 notice,
                 ask,
                 files,
+                about,
             } => {
                 let sending = &self.sending;
                 if !files.is_empty() && to != OWNER_WORD {
@@ -98,6 +99,7 @@ impl Answer<ResolveRoute> for Resolving {
                     },
                     no_deadline: false,
                     merge: None,
+                    about,
                 };
                 match answer.address == OWNER_WORD {
                     true => sending.to_owner(
@@ -325,6 +327,7 @@ impl Sending {
             kind,
             no_deadline: false,
             merge: None,
+            about: None,
         };
         let resolves = Resolves {
             id: item,
