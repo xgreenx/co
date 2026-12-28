@@ -855,7 +855,7 @@ impl Post<'_, '_> {
             .parse()
             .unwrap_or_default();
         if !featureless.is_empty()
-            && (!spec.features().is_empty() || co.asks_before_code()?)
+            && (!spec.features().is_empty() || co.asks_before_code())
         {
             let text = format!(
                 "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or \

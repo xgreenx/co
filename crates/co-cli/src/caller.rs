@@ -118,9 +118,13 @@ impl Company<'_> {
                 if Process(Pid::own().0).sandboxed() {
                     return Ok(false);
                 }
-                let elsewhere =
-                    StartedPrograms::any(&user.state(), &Pid::own().ancestors());
-                if elsewhere.map_err(|e| {
+                let own = self.reader().inspect_err(
+                    |error| tracing::debug!(%error, "co: no store is the command's own"),
+                );
+                let own = own.ok().map(|store| store.root());
+                let chain = Pid::own().ancestors();
+                let started = StartedPrograms::any(&user.state(), own, &chain);
+                if started.map_err(|e| {
                     Refusal::new(format!("cannot tell who runs as a member: {e}"))
                 })? {
                     return Ok(false);

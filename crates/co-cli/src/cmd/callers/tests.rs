@@ -75,6 +75,13 @@ impl fmt::Display for Told<'_> {
                 }
             }
         }
+        if !affected.unread.is_empty() {
+            writeln!(
+                f,
+                "No code names these files, so a test that puts the path of one together as it runs is not among them: {}.",
+                affected.unread.join(", ")
+            )?;
+        }
         for (file, name) in &affected.left_out {
             writeln!(
                 f,

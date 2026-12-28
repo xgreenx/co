@@ -571,7 +571,7 @@ impl Company<'_> {
     ) -> Result<T, CompanyError> {
         let store = self.store;
         let mut asked = AskedQuestions {
-            asks_before_code: self.asks_before_code()?,
+            asks_before_code: self.asks_before_code(),
             ..AskedQuestions::default()
         };
         loop {

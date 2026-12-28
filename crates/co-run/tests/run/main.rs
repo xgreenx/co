@@ -331,7 +331,6 @@ impl Machine {
             clone: files.clone,
             folder: files.folder,
             commit: files.commit,
-            branch: files.branch,
             tree: Some(files.tree),
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Main,
