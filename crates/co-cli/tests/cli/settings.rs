@@ -923,6 +923,29 @@ fn a_company_without_the_owner_s_login_is_told_what_does_not_count() -> Outcome 
     Ok(())
 }
 
+/// Break: say nothing, and co looks for a branch that origin lacks.
+#[test]
+fn a_company_is_told_that_origin_calls_its_main_branch_otherwise() -> Outcome {
+    let checkout = Checkout::open()?;
+    let folder = checkout.0.path();
+    folder.init("trunk");
+    folder.commit_paths(&["build"], "the company");
+    folder.holds_origins("trunk", "HEAD");
+    let told = "Nothing wrong: build/company.toml: co takes main for the company's main branch, and origin's default \
+                branch is trunk: write `main = \"trunk\"` under `[company]`";
+    let said = checkout.said()?;
+    assert!(said.contains(told), "{said}");
+
+    let named = checkout.turned(
+        "build/company.toml",
+        "[company]\n",
+        "[company]\nmain = \"trunk\"\n",
+    )?;
+    let said = named.said()?;
+    assert!(!said.contains("origin's default branch is"), "{said}");
+    Ok(())
+}
+
 /// A skill lies in the home, no part of the checkout: a command it names that this program lacks is told apart, and the
 /// checkout has no fault. Break: add the skills' lines to `Found::wrong`.
 #[test]

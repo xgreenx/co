@@ -32,7 +32,6 @@ use co_core::{
     CommandRunner as _,
     Done,
     IfThere as _,
-    ORIGIN_MAIN,
     Positions,
     PullRequestRef,
     Refusal,
@@ -43,6 +42,8 @@ use co_core::{
     System,
     SystemClock,
     company::{
+        MAIN,
+        ORIGIN_MAIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -775,7 +776,7 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         // The clone took the main checkout's own branch for origin's main, and that one may be behind.
         there
-            .git(&["update-ref", ORIGIN_MAIN, next.on.as_str()])
+            .git(&["update-ref", &ORIGIN_MAIN, next.on.as_str()])
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
@@ -976,9 +977,9 @@ impl Way<'_> {
     ) -> Result<(), Halt> {
         let main = self.main();
         let branch = main.git(&["branch", "--show-current"]).at(Stage::Install)?;
-        if branch.trim() != "main" {
+        if branch.trim() != MAIN {
             return Err(format!(
-                "the main checkout is on {:?}, not main",
+                "the main checkout is on {:?}, not {MAIN}",
                 branch.trim()
             ))
             .at(Stage::Install);

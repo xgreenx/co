@@ -21,6 +21,7 @@ use co_core::{
     Repo,
     Sha,
     TEAM_LEAD,
+    company::MAIN,
 };
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
@@ -47,8 +48,6 @@ use crate::{
 
 /// How often the duty looks with no news, for an event that never came.
 const PACE: Duration = Duration::from_secs(60 * 60);
-/// The branch of the company's repository that names the version.
-const MAIN: &str = "main";
 
 /// A request that the program opened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +148,7 @@ impl Hears for TrainNews {
                         .is_none_or(|file| *file == self.releases)
             }
             Kind::Push => {
-                event.repo == self.company && event.branch.as_deref() == Some(MAIN)
+                event.repo == self.company && event.branch.as_deref() == Some(&*MAIN)
             }
             _ => false,
         };

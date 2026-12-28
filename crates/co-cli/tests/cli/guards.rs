@@ -29,7 +29,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo as _,
-    renamed::Renamed,
+    renamed::{
+        Renamed,
+        TRUNK,
+    },
     tasks::REPO,
 };
 use co_lints::Linted;
@@ -68,7 +71,7 @@ const TREES: &str = include_str!("../../../co-callers/tests/callers/guards/trees
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
-    company.at("").init("main");
+    company.at("").init(TRUNK);
     company
         .at("bin/co")
         .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))

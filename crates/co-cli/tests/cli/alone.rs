@@ -10,12 +10,20 @@ use co_cli::main_head::MainHead;
 use co_command::git::GitShimError;
 use co_core::{
     Env,
-    company::remote,
+    Repo,
+    company::{
+        MAIN,
+        REPOSITORY,
+        remote,
+    },
 };
 use co_fixtures::{
     Program as _,
     github::Repo as _,
-    renamed::Renamed,
+    renamed::{
+        Renamed,
+        TRUNK,
+    },
 };
 use co_github::{
     Git,
@@ -34,13 +42,13 @@ fn main_is_the_checkout_s_own_without_a_remote() -> Result<(), Box<dyn Error>> {
     }
     let folder = TempDir::new()?;
     let main = folder.path();
-    main.init("main");
+    main.init(TRUNK);
     main.run(&["commit", "-q", "--allow-empty", "-m", "first"]);
     let first = main.head();
     main.run(&["commit", "-q", "--allow-empty", "-m", "second"]);
     let second = main.head();
     main.run(&["remote", "add", "origin", "/nowhere"]);
-    main.run(&["update-ref", "refs/remotes/origin/main", &first]);
+    main.holds_origins(TRUNK, &first);
     main.run(&["switch", "-q", "-c", "work"]);
     main.run(&["commit", "-q", "--allow-empty", "-m", "unmerged"]);
     let unmerged = main.head();
@@ -60,6 +68,35 @@ fn main_is_the_checkout_s_own_without_a_remote() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The suite runs this again as a program of a company on GitHub whose main branch is called `trunk`, beside another branch
+/// `main`. Break: fetch or read `main` at any step.
+#[test]
+fn main_is_the_branch_of_origin_that_the_settings_name() -> Result<(), Box<dyn Error>> {
+    if *MAIN != *TRUNK {
+        return Ok(Renamed::open()?
+            .passes(&["alone::main_is_the_branch_of_origin_that_the_settings_name"])?);
+    }
+    let folder = TempDir::new()?;
+    let (origin, clone) = (folder.path().join("origin"), folder.path().join("clone"));
+    origin.init(TRUNK);
+    origin.run(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    let words = [&origin, &clone].map(|place| place.display().to_string());
+    origin.run(&["clone", "-q", &words[0], &words[1]]);
+    origin.run(&["commit", "-q", "--allow-empty", "-m", "second"]);
+    let merged = origin.head();
+    origin.run(&["switch", "-q", "-c", "main"]);
+    origin.run(&["commit", "-q", "--allow-empty", "-m", "aside"]);
+    let aside = origin.head();
+
+    let git = Git::new("git");
+    assert_eq!(git.pin_state(&clone, &merged.parse()?)?, PinState::Merged);
+    assert_eq!(MainHead::of(&Env::current(), &clone).newest()?, merged);
+    clone.run(&["fetch", "-q", "origin", "main"]);
+    assert_eq!(git.pin_state(&clone, &aside.parse()?)?, PinState::Unmerged);
+    assert_eq!(REPOSITORY.parse::<Repo>()?.settled_branch(), Some(TRUNK));
+    Ok(())
+}
+
 /// Breaks: take the checkout's own settings where they name a repository, or where origin's main still names one: nobody
 /// may have reviewed them; or ask for an `origin` that the company has not.
 #[test]
@@ -70,12 +107,12 @@ fn an_update_lays_missing_settings_from_the_company_s_own_main()
         let company = Renamed::open()?;
         let (laid, held) = (company.at("bin/co.toml"), company.at("build/company.toml"));
         let checkout = company.at(".");
-        checkout.init("main");
+        checkout.init(TRUNK);
         let reviewed = fs::read_to_string(&laid)?;
         fs::write(&held, &reviewed)?;
         checkout.commit_all("reviewed");
         if origin {
-            checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            checkout.holds_origins(TRUNK, "HEAD");
         }
         if leaves {
             company.leaves_github()?;
@@ -116,7 +153,7 @@ fn an_update_takes_no_settings_of_its_own_beside_an_origin_without_its_main()
     let company = Renamed::open()?;
     let (laid, held) = (company.at("bin/co.toml"), company.at("build/company.toml"));
     let checkout = company.at(".");
-    checkout.init("main");
+    checkout.init(TRUNK);
     fs::write(&held, fs::read_to_string(&laid)?)?;
     checkout.commit_all("reviewed");
     checkout.run(&["remote", "add", "origin", "https://github.com/ada/company"]);

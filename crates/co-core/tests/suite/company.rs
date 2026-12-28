@@ -116,6 +116,22 @@ fn a_company_merges_in_its_own_repository_without_github_and_in_each_project() {
     assert_eq!(alone.places, [own, shop]);
 }
 
+/// Breaks: take `main` for it where the settings name another, or demand the line.
+#[test]
+fn the_settings_name_the_company_s_main_branch() {
+    let named = settings("[company]\n", "[company]\nmain = \"trunk\"\n");
+    assert_eq!(named.main, "trunk");
+    assert_eq!(settings("sample = true", "sample = false").main, "main");
+    let alone = include_str!("../../../co-fixtures/build/company.toml").replacen(
+        "repository = \"ada/company\"",
+        "main = \"trunk\"",
+        1,
+    );
+    let alone = Settings::read(Path::new("company.toml"), &alone).expect("the settings");
+    let own = alone.places.first().expect("its own repository");
+    assert_eq!(own.main_ref(), "refs/heads/trunk");
+}
+
 /// Each name is one repository's, and none that GitHub can hold: two would move one main branch. Break: take any of the rows.
 #[test]
 fn a_project_has_a_name_of_this_computer_and_of_its_own() {

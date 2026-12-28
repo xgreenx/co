@@ -35,6 +35,7 @@ use co_core::{
     Config,
     ConfigError,
     Env,
+    GitDir,
     Home,
     IfThere as _,
     Refusal,
@@ -441,6 +442,17 @@ impl Found {
         }
         if let Some(places) = self.hold(&what, Places::of(&company)) {
             self.laid(root, &places, env);
+        }
+        // The clone can know an old name, so this holds no settings back.
+        let main = GitDir::of(root).and_then(|clone| clone.origin_main());
+        if let Some(main) =
+            main.filter(|main| company.remote && main.name != company.main)
+        {
+            self.told.push(format!(
+                "{what}: co takes {} for the company's main branch, and origin's default branch is {1}: write \
+                 `main = \"{1}\"` under `[company]`, or run `git remote set-head origin -a` if it was renamed since",
+                company.main, main.name
+            ));
         }
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
         if let Some(text) = &text {

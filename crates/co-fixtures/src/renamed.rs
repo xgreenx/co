@@ -1,4 +1,4 @@
-//! The sample company with another name for each role.
+//! The sample company with another name for each role and for its main branch.
 
 use std::{
     env,
@@ -16,6 +16,7 @@ use std::{
     },
 };
 
+use co_core::company::USUAL_MAIN;
 use tempfile::TempDir;
 
 use crate::{
@@ -36,6 +37,11 @@ pub const CALLED: [(&str, &str); 10] = [
     ("release-operator", "waiter"),
     ("on-call", "night-watch"),
 ];
+
+/// What this company calls its main branch.
+pub const TRUNK: &str = "trunk";
+/// The line of its settings that says so.
+const NAMES_TRUNK: &str = "main = \"trunk\"\n";
 
 /// A scope that each text is in, so that the texts of a change are read from GitHub.
 const SCOPES: &str = r#"
@@ -64,7 +70,7 @@ card = "cards/developer.md:4"
 pub struct Renamed(TempDir);
 
 impl Renamed {
-    /// The company, its roles renamed as [`CALLED`] says.
+    /// The company, its roles renamed as [`CALLED`] says and its main branch as [`TRUNK`].
     pub fn open() -> io::Result<Renamed> {
         let company = Renamed(TempDir::new()?);
         let sample = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -73,6 +79,10 @@ impl Renamed {
         }
         fs::create_dir(company.at("bin"))?;
         let settings = fs::read_to_string(company.at("build/company.toml"))?;
+        let section = "[company]\n";
+        let settings = settings.replacen(section, &format!("{section}{NAMES_TRUNK}"), 1);
+        assert!(settings.contains(NAMES_TRUNK), "no {section}");
+        fs::write(company.at("build/company.toml"), &settings)?;
         fs::write(
             company.at("bin/co.toml"),
             settings.replacen("sample = true\n", "", 1),
@@ -109,7 +119,7 @@ impl Renamed {
         self.0.path().join(name)
     }
 
-    /// The company whose program is a copy of `program`, as a checkout on main: a program finds the main checkout by the
+    /// The company whose program is a copy of `program`, as a checkout on [`TRUNK`]: a program finds the main checkout by the
     /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change and holds an
     /// approve until it has, so that a text which the program cannot read from GitHub stops it.
     pub fn serving(program: &Path) -> io::Result<Renamed> {
@@ -122,21 +132,26 @@ impl Renamed {
         assert_ne!(held, outside, "the sample asks nothing about calls");
         fs::write(company.at("build/outside.toml"), held)?;
         let folder = company.at(".");
-        folder.init("main");
+        folder.init(TRUNK);
         folder.commit_all("the company");
-        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        folder.holds_origins(TRUNK, "HEAD");
         company.at("bin/co").copy_of(program)?;
         Ok(company)
     }
 
     /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with its
     /// settings beside it, and `bin/co-current` a link to it. Its settings are the sample of its own version where that
-    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's.
+    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's. That sample's main
+    /// branch is `main`, so origin has one at the same commit.
     pub fn serves(&self, program: &Path) -> io::Result<()> {
         self.at("bin/co-serving").copy_of(program)?;
         let own = program.with_extension("toml");
         let settings = match fs::read_to_string(&own) {
-            Ok(sample) => sample.replacen("sample = true\n", "", 1),
+            Ok(sample) => {
+                let main = format!("refs/remotes/origin/{USUAL_MAIN}");
+                self.at(".").run(&["update-ref", &main, "HEAD"]);
+                sample.replacen("sample = true\n", "", 1)
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 fs::read_to_string(self.at("bin/co.toml"))?
             }

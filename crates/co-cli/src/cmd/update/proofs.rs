@@ -12,10 +12,10 @@ use std::{
 use co_core::{
     Env,
     IfThere as _,
-    ORIGIN_MAIN,
     Refusal,
     Replace as _,
     Sha,
+    company::ORIGIN_MAIN,
 };
 use co_github::{
     Commit,
@@ -134,7 +134,7 @@ impl Proofs<'_> {
     /// Whether origin's main still names the version over which `head`, the request of another one, was tried.
     pub(crate) fn stands(&self, head: &Sha) -> Result<bool, Refusal> {
         let over = self.pin(&format!("{head}^"))?.source();
-        Ok(over == self.pin(ORIGIN_MAIN)?.source())
+        Ok(over == self.pin(&ORIGIN_MAIN)?.source())
     }
 
     /// The version that origin's main names while its look has not passed, for which `head`, the request of the next one,
@@ -146,7 +146,7 @@ impl Proofs<'_> {
         {
             return Ok(None);
         }
-        let pin = self.pin(ORIGIN_MAIN)?;
+        let pin = self.pin(&ORIGIN_MAIN)?;
         if pin.version().is_none() {
             return Ok(None);
         }

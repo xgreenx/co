@@ -93,7 +93,7 @@ impl<'m> MainHead<'m> {
             .cwd(self.main)
             .env(self.env.clone());
         let unread = |why: &dyn Display| {
-            Refusal::new(format!("cannot read {path} in origin/main: {why}"))
+            Refusal::new(format!("cannot read {path} in {}: {why}", main_ref()))
         };
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;
@@ -115,7 +115,7 @@ impl<'m> MainHead<'m> {
             .cwd(self.main)
             .env(self.env.clone());
         let unread = |why: &dyn Display| {
-            Refusal::new(format!("cannot list {folder} in origin/main: {why}"))
+            Refusal::new(format!("cannot list {folder} in {}: {why}", main_ref()))
         };
         let done = System::default().run(&list).and_then(|done| done.checked());
         let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout)

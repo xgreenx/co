@@ -20,7 +20,10 @@ use co_core::{
     Refusal,
     Repo,
     StartsAlone as _,
-    company::REPOSITORY,
+    company::{
+        MAIN,
+        REPOSITORY,
+    },
 };
 use co_github::{
     Gh,
@@ -60,9 +63,6 @@ use crate::cmd::update::{
         Way,
     },
 };
-
-/// The branch that each request goes into.
-const MAIN: &str = "main";
 
 /// What the duty over the versions does, by the daemon's own means.
 pub struct LiveDrives {
@@ -137,7 +137,7 @@ impl Drives for LiveDrives {
             .into_iter()
             .chain(laid.iter().map(String::as_str))
             .collect();
-        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let tested_on = self.github.merge_base(&pr.repo, &MAIN, head.as_str());
         let unnamed = set
             .config
             .approvals
