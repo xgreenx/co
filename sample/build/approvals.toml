@@ -34,7 +34,7 @@ owners = ["developer"]
 requires = []
 
 [gate.merge]
-owners = ["manager"]
+owners = ["manager", "developer"]
 requires = []
 opener = { "*" = "owner" }
 retargeter = { "*" = "owner" }

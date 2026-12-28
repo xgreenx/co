@@ -372,6 +372,17 @@ impl Checkout {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
+    /// The tree of files that `commit` holds.
+    pub(crate) fn tree(&self, commit: &str) -> Result<String, ChangeError> {
+        let named = format!("{commit}^{{tree}}");
+        let env = Env::current().real().for_repo();
+        let done =
+            self.git(&["rev-parse", "--verify", "--end-of-options", &named], env)?;
+        Ok(String::from_utf8_lossy(&done.checked()?.stdout)
+            .trim()
+            .to_owned())
+    }
+
     /// Where `head` left `base`'s branch, as GitHub diffs a PR: a base tip ahead of it shows none of its own commits.
     pub fn merge_base(&self, base: &str, head: &str) -> Result<String, ChangeError> {
         match self.fork(base, head)? {

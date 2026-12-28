@@ -222,6 +222,7 @@ use crate::{
     ran::short_home,
 };
 
+mod merged;
 mod started;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
@@ -283,6 +284,8 @@ const ASK: &str = "CO_DAEMON_TEST_ASK";
 const ASKED: &str = "co-daemon-test: asked ";
 /// The line a daemon child prints once its socket is bound.
 const SERVING: &str = "co-daemon-test: serving";
+/// What the program itself says as a daemon that is bound, with its socket behind it.
+const SERVES: &str = "co daemon: serving on ";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
@@ -527,7 +530,7 @@ impl Serving {
         let (said, output) = mpsc::channel();
         thread::spawn(move || {
             let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
-            if lines.any(|line| line == SERVING) {
+            if lines.any(|line| line == SERVING || line.contains(SERVES)) {
                 // The receiver is gone only once the test panicked on its deadline.
                 let _ = said.send(());
                 lines.for_each(drop);

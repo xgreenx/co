@@ -782,6 +782,32 @@ impl Runs {
         Ok(self.ids()?.into_iter().rev().filter_map(read))
     }
 
+    /// The newest run over exactly the files of `tree` whose command holds `words`, among those that passed or failed: its
+    /// number, and whether it passed.
+    pub fn last_of(
+        &self,
+        tree: &str,
+        words: &str,
+    ) -> Result<Option<(u64, bool)>, RunsError> {
+        Ok(self.newest()?.find_map(|run| {
+            let passed = match run.end? {
+                End::Passed => true,
+                End::Failed(_) => false,
+                End::Moved
+                | End::Unstarted(_)
+                | End::Refused
+                | End::Answered(_)
+                | End::Released
+                | End::Over(_)
+                | End::Silent(_) => return None,
+            };
+            let what = run.what;
+            let there = what.tree.is_some_and(|own| own.as_str() == tree)
+                && what.command.join(" ").contains(words);
+            there.then_some((run.id, passed))
+        }))
+    }
+
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
     /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
     /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.

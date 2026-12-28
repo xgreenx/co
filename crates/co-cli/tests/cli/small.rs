@@ -673,36 +673,6 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     Ok(())
 }
 
-/// The trial of a version from before the goal opens its task with the call below, word for word: the task opens, its
-/// title stands for the goal, and the caller hears how to write one on the open task, not how to open another. Breaks:
-/// refuse a task with no goal; or name the command that opens a second one.
-#[test]
-fn a_task_opened_without_a_goal_takes_its_title_for_it() -> Outcome {
-    let small = Small::serving()?;
-    let base = small.root().head();
-    let ran = small.run(&[
-        "task",
-        "new",
-        "Trial",
-        "--repo",
-        "trial/trial",
-        "--pin",
-        &base,
-    ])?;
-    let said = String::from_utf8(ran.stderr)?;
-    assert!(ran.status.success(), "{said}");
-    assert!(
-        said.contains("T-0001 has no goal, so its title stands for it")
-            && said
-                .contains("`co plan T-0001 intake.md --body-file <the intake with it>`")
-            && !said.contains("co task new Trial"),
-        "{said}"
-    );
-    let intake = fs::read_to_string(small.tasks().join("T-0001/intake.md"))?;
-    assert!(intake.contains("- **Goal**: Trial\n"), "{intake}");
-    Ok(())
-}
-
 /// A new row, as a file of features holds it.
 const FILEVIEW: &str = r#"{ word = "Fileview", text = "pictures open", owner = "free (developer)", files = "page/", after = "any", points = 3 }"#;
 

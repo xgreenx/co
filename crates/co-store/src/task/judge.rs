@@ -17,6 +17,7 @@ use co_core::{
     Group,
     HeldBy,
     MergeTable,
+    NamesChange,
     PullRequestRef,
     Repo,
     Ruling,
@@ -58,6 +59,14 @@ impl Said {
             .any(|(by, said)| by == role && said == check)
     }
 
+    /// Whose merge one is by the table's `ruling`: the owner's too while a task asks them.
+    pub fn over(&self, ruling: Ruling) -> Ruling {
+        match ruling {
+            Ruling::Company => self.company(),
+            owner => owner,
+        }
+    }
+
     /// Whose merge one is that the table leaves to the company: the owner's while a task asks them.
     fn company(&self) -> Ruling {
         match &self.asking {
@@ -73,11 +82,11 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
     /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
     pub fn said<'a>(
         &mut self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let tally = self.tally(&pr.into(), sha, None)?;
+        let tally = self.tally(&pr.subject(), sha, None)?;
         let last: IndexMap<&str, &Verdict> = tally
             .whole
             .iter()

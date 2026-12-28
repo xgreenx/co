@@ -354,6 +354,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "change take", &["calls.take"]),
     asks(
         "developer",
+        "change merge C-0001",
+        &["queue.open", "change.merge"],
+    ),
+    asks(
+        "developer",
         "pr propose $PR --none busy",
         &["designs.hand-in"],
     ),

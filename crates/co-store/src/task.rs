@@ -599,7 +599,10 @@ impl Task {
             Body::Created(created) => {
                 self.title.clone_from(&created.title);
                 self.repos.clone_from(&created.repos);
-                self.members.insert(session.clone(), MANAGER.to_owned());
+                // One opened outside every session waits for its first manager.
+                if session != WATCHER {
+                    self.members.insert(session.clone(), MANAGER.to_owned());
+                }
                 self.steps.push(Stepped {
                     at: event.at,
                     session,

@@ -72,6 +72,13 @@ impl Seen {
         Seen(recorded.chain(read).collect())
     }
 
+    /// The end of one change of `task`, over what the task records for the others.
+    pub(crate) fn named(task: &Task, end: (ChangeName, PrState)) -> Seen {
+        let mut seen = Seen::reported(task, []);
+        seen.0.extend([end]);
+        seen
+    }
+
     /// The PR's state, when GitHub gave one.
     fn state(&self, pr: &ChangeName) -> Option<PrState> {
         self.0.get(pr).copied()

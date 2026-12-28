@@ -5,6 +5,7 @@ use std::fs;
 use co_core::{
     At,
     Body,
+    ChangeName,
     ChangeOpened,
     ChangeShown,
     Event,
@@ -12,6 +13,8 @@ use co_core::{
     LookOpened,
     LookTaken,
     PANEL,
+    PrSettled,
+    PrState,
     PrTagged,
     PrUntagged,
     PushLetGo,
@@ -751,6 +754,26 @@ fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
     ] {
         let taken = case.writes(key, name)?;
         assert_eq!(taken.is_ok(), may, "{key}, {name}: {taken:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: let a member say that a change is merged, which moves no main branch.
+#[test]
+fn a_change_without_a_pull_request_ends_by_the_daemon_alone() -> Outcome {
+    let case = Case::open()?;
+    let hands = |key: &str, url: ChangeName| {
+        let state = PrState::Merged;
+        case.adds(
+            key,
+            &case.log(),
+            &case.event(key, PrSettled { url, state })?,
+        )
+    };
+    for key in ["developer", "team-lead", "manager"] {
+        let taken = hands(key, "C-0001".parse()?)?;
+        assert!(matches!(taken, Err(NotHanded::Kind { .. })), "{taken:?}");
+        hands(key, URL.parse()?)??;
     }
     Ok(())
 }

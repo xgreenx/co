@@ -13,7 +13,10 @@ use std::{
     },
 };
 
-use co_core::Home as UserHome;
+use co_core::{
+    Home as UserHome,
+    company::Settings,
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -58,12 +61,54 @@ impl Home {
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_GLOBAL", &self.git)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            // Left by a session that is no longer above the command.
+            .env("CLAUDE_CODE_SESSION_ID", "0198c0de-0000-7000-8000-000000000000")
+            // The build folder may lie in a repository of its own.
+            .env("GIT_CEILING_DIRECTORIES", self.home.path().canonicalize()?)
             .output()?)
+    }
+
+    /// The git repository `name` below it, with one commit on `branch`.
+    fn project(&self, name: &str, branch: &str) -> Result<PathBuf, Box<dyn Error>> {
+        let folder = self.folder(name)?;
+        let git = |args: &[&str]| self.run(Path::new("git"), &folder, args)?.said();
+        git(&["init", "-q", "-b", branch])?;
+        git(&["commit", "-q", "--allow-empty", "-m", "Begin"])?;
+        Ok(folder)
+    }
+
+    /// `co args` in `folder`.
+    fn co(&self, folder: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+        self.run(Path::new(env!("CARGO_BIN_EXE_co")), folder, args)
     }
 
     /// `co init` in `folder`.
     fn init(&self, folder: &Path) -> Result<Output, Box<dyn Error>> {
-        self.run(Path::new(env!("CARGO_BIN_EXE_co")), folder, &["init"])
+        self.co(folder, &["init"])
+    }
+}
+
+/// How a command ended.
+trait Ended {
+    /// What it printed, once it exited 0.
+    fn said(self) -> Result<String, Box<dyn Error>>;
+    /// Why it was refused.
+    fn refused(self) -> Result<String, Box<dyn Error>>;
+}
+
+impl Ended for Output {
+    fn said(self) -> Result<String, Box<dyn Error>> {
+        match self.status.success() {
+            true => Ok(String::from_utf8(self.stdout)?),
+            false => Err(String::from_utf8(self.stderr)?.into()),
+        }
+    }
+
+    fn refused(self) -> Result<String, Box<dyn Error>> {
+        match self.status.code() {
+            Some(1) => Ok(String::from_utf8(self.stderr)?),
+            code => Err(format!("it ended with {code:?}").into()),
+        }
     }
 }
 
@@ -123,22 +168,18 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
     assert!(
         String::from_utf8(served.stdout)?.contains(&format!("$HOME/{checkout}/bin/co"))
     );
-    // The line `co init` prints for the first task, as its owner types it.
     let said = String::from_utf8(made.stdout)?;
-    let line = said
-        .lines()
-        .find_map(|line| line.strip_prefix("bin/co "))
-        .ok_or_else(|| format!("no command for the first task in {said:?}"))?
-        .replace("\"<title>\"", "\"First\"")
-        .replace("\"<what it is for>\"", "\"What-it-is-for\"");
-    assert!(line.contains("--repo this.computer/office"), "{line}");
-    let args: Vec<&str> = line.split(' ').map(|arg| arg.trim_matches('"')).collect();
-    // Outside a Claude Code session the line names where to type it.
-    let opened = home.run(&folder.join("bin/co"), &folder, &args)?;
-    let refused = String::from_utf8(opened.stderr)?;
+    assert!(said.contains("T-0001 is its first task"), "{said}");
+    let intake = fs::read_to_string(folder.join(".tasks/T-0001/intake.md"))?;
     assert!(
-        !opened.status.success() && refused.contains("run inside a Claude Code session"),
-        "{refused}"
+        intake.contains("- **Goal**: A reviewed change is on the main branch.\n")
+            && intake.contains("this.computer/office"),
+        "{intake}"
+    );
+    let events = fs::read_to_string(folder.join(".tasks/T-0001/events.jsonl"))?;
+    assert!(
+        !events.contains("\"assigned\""),
+        "nobody manages it: {events}"
     );
     Ok(())
 }
@@ -200,5 +241,116 @@ fn a_folder_that_holds_files_becomes_no_company() -> Outcome {
     assert_eq!(refused.status.code(), Some(1));
     assert!(String::from_utf8(refused.stderr)?.contains("is not empty"));
     assert!(!folder.join(".git").exists());
+    Ok(())
+}
+
+/// Two projects, the first with the branch `master`, stand in the settings of a new company and in its first task, and a
+/// third joins later. Breaks: name each project's branch `main`; leave a project's folder out of the first task; or take a
+/// folder of a name that the settings hold already.
+#[test]
+fn a_company_works_on_projects_of_this_computer() -> Outcome {
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let shop = home.project("shop", "master")?;
+    home.project("my site", "main")?;
+    home.project("later", "trunk")?;
+    let folder = home.folder("office")?;
+
+    let made = home.co(
+        &folder,
+        &["init", "--project", "../shop", "--project", "../my site"],
+    )?;
+
+    let said = made.said()?;
+    assert!(
+        said.contains(&format!(
+            "this.computer/shop is {}: its reviewed changes go into `master`.",
+            shop.display()
+        )),
+        "{said}"
+    );
+    let company = folder.join("build/company.toml");
+    let named = |name: &str| -> Result<Option<(String, String)>, Box<dyn Error>> {
+        let settings = Settings::read(&company, &fs::read_to_string(&company)?)?;
+        let place = settings
+            .places
+            .iter()
+            .find(|place| place.repo.as_str() == name);
+        Ok(place.map(|place| (place.checkout.clone(), place.main.clone())))
+    };
+    let below = |name: &str| -> Result<String, Box<dyn Error>> {
+        let user = UserHome::of_user()?.path().canonicalize()?;
+        let project = home.home.path().canonicalize()?.join(name);
+        Ok(project.strip_prefix(user)?.to_string_lossy().into_owned())
+    };
+    assert_eq!(
+        named("this.computer/shop")?,
+        Some((below("shop")?, "master".to_owned()))
+    );
+    assert_eq!(
+        named("this.computer/my-site")?,
+        Some((below("my site")?, "main".to_owned()))
+    );
+    let intake = fs::read_to_string(folder.join(".tasks/T-0001/intake.md"))?;
+    for repository in ["office", "shop", "my-site"] {
+        let repository = format!("this.computer/{repository}");
+        assert!(intake.contains(&repository), "{repository} in {intake}");
+    }
+    let status = home.run(Path::new("git"), &shop, &["status", "--porcelain"])?;
+    assert_eq!(status.said()?, "", "the project gets no file");
+
+    let joined = home.co(&folder, &["init", "--project", "../later"])?;
+    assert!(joined.said()?.contains("commit it"));
+    assert_eq!(
+        named("this.computer/later")?,
+        Some((below("later")?, "trunk".to_owned()))
+    );
+    let before = fs::read_to_string(&company)?;
+    let again = home.co(&folder, &["init", "--project", "../later"])?;
+    assert!(again.refused()?.contains("names this.computer/later twice"));
+    assert_eq!(fs::read_to_string(&company)?, before);
+    Ok(())
+}
+
+/// Breaks: take a folder without a commit for a project; take the commit of a checkout without a branch for one; or make
+/// the company in the project's own folder.
+#[test]
+fn what_is_no_project_beside_the_company_makes_none() -> Outcome {
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
+    let folder = home.folder("office")?;
+    let plain = home.folder("plain")?;
+    let bare = home.folder("bare")?;
+    home.run(Path::new("git"), &bare, &["init", "-q"])?.said()?;
+    let shop = home.project("shop", "main")?;
+    let inside = shop.join("office");
+    fs::create_dir(&inside)?;
+    let part = shop.join("part");
+    fs::create_dir(&part)?;
+    let loose = home.project("loose", "main")?;
+    home.run(Path::new("git"), &loose, &["checkout", "-q", "--detach"])?
+        .said()?;
+    let named = |project: &Path| project.to_string_lossy().into_owned();
+
+    for (company, project, why) in [
+        (&folder, named(&plain), "is no git repository with a commit"),
+        (&folder, named(&bare), "is no git repository with a commit"),
+        (&folder, named(&loose), "stands on no branch"),
+        (&folder, named(&part), "is a folder of the repository"),
+        (&folder, named(&folder.join("none")), "is unknown"),
+        (
+            &folder,
+            "/".to_owned(),
+            "is no git repository with a commit",
+        ),
+        (&inside, named(&shop), "lie in one another"),
+    ] {
+        let refused = home
+            .co(company, &["init", "--project", &project])?
+            .refused()?;
+        assert!(refused.contains(why), "{project}: {refused}");
+        assert_eq!(fs::read_dir(company)?.count(), 0, "nothing is written");
+    }
+    let refused = home.init(&shop)?.refused()?;
+    let command = format!("`co init --project {}`", shop.display());
+    assert!(refused.contains(&command), "{refused}");
     Ok(())
 }

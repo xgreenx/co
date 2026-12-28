@@ -1187,6 +1187,37 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     assert_eq!(since(2), [ids[2], ids[1]]);
 }
 
+/// Breaks: take the oldest; one over other files; one of another command; or one that nobody let end.
+#[test]
+fn the_last_run_of_some_words_is_the_newest_that_ended_over_the_same_files() {
+    let machine = Machine::new();
+    let words = |tree: &What, words| {
+        let tree = tree.tree.as_ref().expect("a tree").as_str();
+        machine.runs.last_of(tree, words).expect("the runs")
+    };
+    let ends = |command: &[&str]| {
+        let id = machine.add(machine.what(command));
+        machine.ended(id);
+        id
+    };
+    let what = machine.what(&["true", "--all"]);
+    assert_eq!(words(&what, "true --all"), None);
+    ends(&["true", "--all"]);
+    let failed = ends(&["false", "true", "--all"]);
+    assert_eq!(words(&what, "true --all"), Some((failed, false)));
+    let passed = ends(&["true", "--all", "-q"]);
+    ends(&["false"]);
+    let waits = machine.runs.add(what.clone(), SystemClock.now().into());
+    let waits = waits.expect("a place");
+    assert_eq!(words(&what, "true --all"), Some((passed, true)));
+    machine.leaves(waits);
+
+    fs::write(machine.clone().join("new.txt"), "new\n").expect("a file");
+    let changed = machine.what(&["true"]);
+    assert_ne!(changed.tree, what.tree);
+    assert_eq!(words(&changed, "true --all"), None);
+}
+
 /// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.
 #[test]
 fn the_runs_begin_at_the_oldest_that_is_open_or_added_since() {

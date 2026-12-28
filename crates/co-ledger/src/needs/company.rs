@@ -146,7 +146,7 @@ impl<'t> Company<'t> {
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };
-                let Ok(checks) = turns.said(pr, turn.sha.as_ref(), self.every.iter());
+                let Ok(checks) = turns.said(*pr, turn.sha.as_ref(), self.every.iter());
                 said.insert((*pr).clone(), checks);
                 true
             })

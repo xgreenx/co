@@ -116,8 +116,8 @@ impl<'lock> Command<'lock> {
     }
 
     /// The switches of a git that runs none of the repository's hooks and takes neither its attributes nor its settings on
-    /// changed files, line ends, signatures and upkeep. A path is a path.
-    pub const STEADY: [&'static str; 18] = [
+    /// changed files, line ends, signatures and upkeep. A pattern among the paths stays one.
+    pub const STEADY: [&'static str; 17] = [
         // The repository's own settings by which git takes a changed file for an unchanged one.
         "-c",
         "core.fsmonitor=false",
@@ -137,8 +137,6 @@ impl<'lock> Command<'lock> {
         // A signature asks a person for their key, and the write would hold the store until they answer.
         "-c",
         "commit.gpgsign=false",
-        // A path is that path, not a pattern.
-        "--literal-pathspecs",
         // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.
         "-c",
         "maintenance.auto=false",

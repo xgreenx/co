@@ -23,13 +23,17 @@ use co_core::{
     NamesChange as _,
     PullRequestRef,
     Refusal,
+    Repo,
     RoleKey,
     Sha,
     ShortSha,
     Subject,
     TEAM_LEAD,
     TaskId,
-    company::OWNER,
+    company::{
+        OWNER,
+        places,
+    },
     daemon::ask,
 };
 use co_github::{
@@ -869,8 +873,17 @@ impl Written<'_> {
         let author = task.developer(change, &self.roster.fired);
         match author {
             Some(author) if task.turns(carry).complete(change)? => {
-                let text = format!("{}: every review of {change} is in.", task.id);
-                post.tell(author, text, Kind::Notice)
+                let mut text = format!("{}: every review of {change} is in.", task.id);
+                let opened = task.unshown(&change.subject());
+                let here = |repo: &Repo| places().iter().any(|place| place.repo == *repo);
+                let kind = match opened.is_some_and(|opened| here(&opened.repo)) {
+                    true => {
+                        text += &format!(" `co change merge {change}` merges it.");
+                        Kind::Prompt
+                    }
+                    false => Kind::Notice,
+                };
+                post.tell(author, text, kind)
             }
             _ => Ok(()),
         }
