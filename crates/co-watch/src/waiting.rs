@@ -225,6 +225,7 @@ impl Waiting {
             &Reads {
                 store,
                 github: &look,
+                carried: self.requests.told().carried(),
             },
             now.into(),
         )
@@ -272,9 +273,11 @@ impl Waiting {
             source: Source::GitHub(outside),
             now,
         };
+        let told = self.requests.told();
         let reads = Reads {
             store: outside.store,
             github: &look,
+            carried: told.carried(),
         };
         Needs::of(&reads, now.into())?;
         let memory = Arc::new(self.memory().clone());

@@ -58,6 +58,7 @@ pub use announced::{
     STANDS,
 };
 pub use carried::{
+    AsTold,
     Carried,
     Recorder,
     Untold,

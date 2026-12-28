@@ -44,6 +44,7 @@ use co_core::{
 };
 use co_fixtures::{
     Suite,
+    carry::MainMerge,
     member_name,
     orders::Orders as _,
     settings::settings,
@@ -52,6 +53,7 @@ use co_fixtures::{
         pull,
     },
 };
+use co_github::Carried;
 use co_store::{
     board::{
         Board,
@@ -183,7 +185,7 @@ impl Case {
     }
 
     fn listed(&self, standing: &Seating) -> Listed {
-        Listed::of(&self.task(), standing)
+        Listed::of(&self.task(), standing, &Carried::default())
     }
 
     /// The PR `url` as the board shows it.
@@ -204,6 +206,29 @@ fn seat(group: &str, state: Seated, holders: &[&str]) -> ListedSeat {
         state,
         holders: holders.iter().map(|who| id(who)).collect(),
     }
+}
+
+/// A branch that merged main after its reviews lacks none of them. Break: count an approve at its own commit alone, in
+/// the board or in the table.
+#[test]
+fn an_approve_that_a_merge_of_main_carries_is_not_asked_again() -> Outcome {
+    let mut case = Case::new();
+    for who in ["developer", "peer", "security-auditor"] {
+        case.verdict(who, Decision::Approve, On::pr(OLD, GROUPS));
+    }
+    case.verdict("developer", Decision::Approve, On::pr(HEAD, GROUPS));
+    let merge = MainMerge {
+        pr: pull(URL),
+        merged: commit_id(HEAD),
+        reviewed: commit_id(OLD),
+    };
+    let carried = merge.recorded();
+    let lacking = |carried: &Carried| {
+        let listed = Listed::of(&case.task(), &standing(&[]), carried);
+        listed.prs[0].turn.missing.len()
+    };
+    assert_eq!((lacking(&Carried::default()), lacking(&carried)), (2, 0));
+    Ok(())
 }
 
 /// test_a_pr_shows_its_turn_missing_groups_and_rounds
@@ -321,7 +346,7 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
             word: None,
         },
     );
-    let listed = Listed::of(&case.task(), &Seating::default());
+    let listed = Listed::of(&case.task(), &Seating::default(), &Carried::default());
     let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
@@ -517,7 +542,7 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
         .unreadable
         .get("T-0099")
         .ok_or("T-0099 reads as unreadable")?;
-    let table = Table::of(&folder.store, &logs(), &decisions)?;
+    let table = Table::of(&folder.store, &logs(), &decisions, &Carried::default())?;
     assert_eq!(
         table.to_string(),
         format!(
@@ -603,7 +628,9 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     };
     folder.append(&task, "manager", settled, None)?;
     let loaded = folder.store.load(&task)?;
-    let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
+    let since = Listed::of(&loaded, &standing(&[]), &Carried::default()).prs[1]
+        .turn
+        .since;
 
     let stages = RowStages {
         sum: "1 working; 1 not started".to_owned(),
@@ -728,6 +755,7 @@ fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
             settings: settings(StaffLimits::default()),
             decisions: Box::new(|_| BTreeMap::new()),
             questions: Arc::new(questions),
+            carried: Box::new(|| Arc::new(Box::new(Carried::default()))),
         };
         boards.printed(Form::Json)
     };
@@ -799,7 +827,13 @@ fn the_table_prints_each_pr_as_the_store_recorded_it() -> Outcome {
         };
         folder.append(&task, "manager", settled, None)?;
     }
-    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
+    let table = Table::of(
+        &folder.store,
+        &logs(),
+        &BTreeMap::new(),
+        &Carried::default(),
+    )?
+    .to_string();
     let lines: Vec<&str> = table.lines().skip(1).collect();
     assert_eq!(
         lines[..2],
@@ -831,7 +865,13 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
         state: PrState::Closed,
     };
     folder.append(&task, "manager", closed, None)?;
-    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
+    let table = Table::of(
+        &folder.store,
+        &logs(),
+        &BTreeMap::new(),
+        &Carried::default(),
+    )?
+    .to_string();
 
     assert_eq!(
         table.lines().nth(1),
@@ -898,12 +938,24 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
             (&ids[1], None, None)
         ]
     );
-    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
+    let table = Table::of(
+        &folder.store,
+        &logs(),
+        &BTreeMap::new(),
+        &Carried::default(),
+    )?
+    .to_string();
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
 
     folder.store.order_tasks(&[&ids[1], &ids[0], &ids[2]]);
-    let table = Table::of(&folder.store, &logs(), &BTreeMap::new())?.to_string();
+    let table = Table::of(
+        &folder.store,
+        &logs(),
+        &BTreeMap::new(),
+        &Carried::default(),
+    )?
+    .to_string();
     let lines = table
         .lines()
         .take(3)
@@ -1044,7 +1096,7 @@ fn the_board_writes_its_document() -> Outcome {
             word: None,
         },
     );
-    let listed = Listed::of(&case.task(), &Seating::default());
+    let listed = Listed::of(&case.task(), &Seating::default(), &Carried::default());
     let board = Board {
         tasks: vec![listed],
         unreadable: BTreeMap::from([(

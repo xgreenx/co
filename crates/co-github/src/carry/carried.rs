@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    convert::Infallible,
     time::Duration,
 };
 
@@ -14,6 +15,7 @@ use thiserror::Error;
 
 use super::{
     Carries,
+    NoCarry,
     Step,
 };
 use crate::github::pull_request::Tips;
@@ -155,6 +157,69 @@ impl Carries for &Carried {
         after: &Verdict,
     ) -> Result<bool, Untold> {
         self.counts(pr, Question::reads_on(before, after))
+    }
+
+    /// Every answer is held.
+    fn hold(&mut self, _held: bool) {}
+
+    /// It asks GitHub nothing.
+    fn expect(&mut self, _prs: &[&PullRequestRef]) {}
+
+    /// It compares nothing.
+    fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
+}
+
+/// What a [`Carried`] answers for a reader that asks GitHub nothing: a verdict that GitHub did not tell of counts at its
+/// own commit alone, as [`NoCarry`] has it.
+#[derive(Clone, Copy, Debug)]
+pub struct AsTold<'c>(pub &'c Carried);
+
+impl Carries for AsTold<'_> {
+    type Error = Infallible;
+
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+        self.0
+            .heads(pr, sha)
+            .or_else(|Untold| NoCarry.heads(pr, sha))
+    }
+
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
+        let told = self.0.kept(pr, sha, verdict);
+        told.or_else(|Untold| NoCarry.kept(pr, sha, verdict))
+    }
+
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, Infallible> {
+        let told = self.0.step(pr, sha, verdict);
+        told.or_else(|Untold| NoCarry.step(pr, sha, verdict))
+    }
+
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
+        let told = self.0.on_base(pr, verdict);
+        told.or_else(|Untold| NoCarry.on_base(pr, verdict))
+    }
+
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, Infallible> {
+        let told = self.0.reads_on(pr, before, after);
+        told.or_else(|Untold| NoCarry.reads_on(pr, before, after))
     }
 
     /// Every answer is held.

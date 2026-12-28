@@ -56,11 +56,13 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let build = self.daemon.build.clone();
+        let requests = Arc::clone(&self.standings);
         let boards = Boards {
             store: Arc::clone(store.reading()),
             publish_logs: Logs::of(home, id),
             settings: self.daemon.settings.clone(),
             questions: self.room.clone(),
+            carried: Box::new(move || requests.told()),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| store.holding_counts(&projects));

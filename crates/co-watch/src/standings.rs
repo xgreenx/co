@@ -431,6 +431,12 @@ pub struct Outside<'r> {
     pub now: Timestamp,
 }
 
+impl AsRef<Carried> for Told {
+    fn as_ref(&self) -> &Carried {
+        &self.carried
+    }
+}
+
 impl Told {
     /// How old this is: when the last look began of which every read came through, else the first; none before one. What
     /// GitHub told less of is older, as [`Told::fresh`] has it.

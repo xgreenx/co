@@ -9,6 +9,8 @@ mod alike;
 #[cfg(feature = "test-helpers")]
 mod any_system;
 #[cfg(feature = "test-helpers")]
+pub mod carry;
+#[cfg(feature = "test-helpers")]
 pub mod clock;
 #[cfg(feature = "test-helpers")]
 pub mod cost;
