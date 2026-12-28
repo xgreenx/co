@@ -319,6 +319,16 @@ fn a_branch_that_cannot_be_a_change_is_refused() -> Outcome {
         desk.opens_change("developer", &main).refused(),
         "branch trunk is where changes go, and is none itself: put the work on a branch of its own."
     );
+    let stores = Branch {
+        name: "tasks".to_owned(),
+        ..good.clone()
+    };
+    assert_eq!(
+        desk.opens_change("developer", &stores).refused(),
+        format!(
+            "branch tasks of {REPO} holds the company's tasks, and `co` alone writes there: put the work on a branch of its own."
+        )
+    );
     let elsewhere = Branch {
         repo: "o/r".parse()?,
         ..good.clone()

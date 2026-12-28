@@ -134,7 +134,7 @@ fn a_run_says_which_tests_for_macos_it_left_out() -> Outcome {
         "#[test]\nfn a_lid_opens() {{}}\n\n{cfg}#[test]\nfn a_lid_closes() {{}}\n"
     );
     bench.commit(&[("tests/power.rs", &tests)])?;
-    bench.push("main")?;
+    bench.push("trunk")?;
     let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
     let id = queue.sent_by(&bench, bench.run(&["cargo", "test", "lid"])?, &call)?;
     let ended = queue.ended(id);
@@ -252,7 +252,7 @@ fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
         fs::write(&patch, diff)?;
         for words in [
             &["init", "-q"][..],
-            &["fetch", "-q", &from, "main"],
+            &["fetch", "-q", &from, "trunk"],
             &["read-tree", base.as_str()],
             &["apply", "--cached", &patch],
         ] {
@@ -620,7 +620,7 @@ fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
             bench.push(branch)?;
         }
         bench.clears(&queue)?;
-        let left = ["main", &door, &mine].map(|name| format!("refs/heads/{name}"));
+        let left = ["trunk", &door, &mine].map(|name| format!("refs/heads/{name}"));
         let left: BTreeSet<_> = left.into_iter().collect();
         let stands = bench.branches()?;
         assert_eq!(

@@ -885,7 +885,7 @@ fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dy
 }
 
 /// A member's pull request in a repository of its task starts as a draft, whichever call opens it. Break: let the
-/// member's call through.
+/// member's call through; or compare its files with a branch `main`, which this repository lacks.
 #[test]
 fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let folder = TaskFolder::open();
@@ -895,10 +895,10 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     company.asks()?;
     company.checkout.init("main");
     let clone = tempfile::tempdir()?;
-    clone.path().init("main");
+    clone.path().init("trunk");
     fs::write(clone.path().join("a.txt"), "one\n")?;
     clone.path().commit_paths(&["a.txt"], "a.txt");
-    clone.path().holds_origins("main", "HEAD");
+    clone.path().holds_origins("trunk", "HEAD");
     let bin = tempfile::tempdir()?;
     let none_open = r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#;
     bin.path()
@@ -928,7 +928,7 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     );
     let said = open(&["pr", "create", "--draft"])?;
     assert!(
-        !said.contains(held) && !said.contains("questions were not looked at"),
+        !said.contains(held) && !said.contains("were not looked at"),
         "{said}"
     );
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";

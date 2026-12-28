@@ -20,7 +20,7 @@ use crate::{
         BOARD_ACCOUNTS,
         OWNER_LOGIN,
     },
-    default_branch::ORIGIN_HEAD,
+    default_branch::DefaultBranch,
     pattern,
     process::{
         Command,
@@ -469,11 +469,12 @@ pub struct PushRef {
 
 impl PushRef {
     /// The branch of `repo` on origin that holds the commit a clone stands on: the one its branch follows, else the one of
-    /// the same name; none where neither is at that commit, and for a clone on no branch. Origin's default branch, which a
-    /// new one follows before its first commit, holds no work of the clone. `git` answers a question about the clone, none where
-    /// it fails.
+    /// the same name; none where neither is at that commit, and for a clone on no branch. Origin's default branch `main`,
+    /// which a new one follows before its first commit, holds no work of the clone. `git` answers a question about the clone,
+    /// none where it fails.
     pub fn pushed<E>(
         repo: Repo,
+        main: &DefaultBranch,
         git: impl Fn(&[&str]) -> Result<Option<String>, E>,
     ) -> Result<Option<PushRef>, E> {
         let Some(own) = git(&["symbolic-ref", "-q", "HEAD"])? else {
@@ -490,13 +491,11 @@ impl PushRef {
         let follows = follows
             .as_deref()
             .and_then(|name| name.strip_prefix(ORIGIN));
-        let main = git(&["symbolic-ref", "-q", ORIGIN_HEAD])?;
-        let main = main.as_deref().and_then(|name| name.strip_prefix(ORIGIN));
         let named = [follows, own.strip_prefix("refs/heads/")];
         let mut own_work = named
             .into_iter()
             .flatten()
-            .filter(|name| Some(*name) != main);
+            .filter(|name| *name != main.name);
         let branch = own_work.find(|branch| {
             let mut there = at_head.lines().filter_map(|name| name.strip_prefix(ORIGIN));
             there.any(|name| name == *branch)

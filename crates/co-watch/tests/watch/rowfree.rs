@@ -583,6 +583,31 @@ fn a_row_that_is_free_again_names_the_branch_that_its_clone_follows() {
     assert!(left.done.starts_with("branch `work` at "), "{}", left.done);
 }
 
+/// Break: say that origin does not have the commit, or name the branch that it follows, where nobody told the clone which
+/// branch is the default one.
+#[test]
+fn a_row_that_is_free_again_says_that_its_clone_knows_no_default_branch() {
+    let case = Case::new();
+    let clone = case.clone();
+    clone.holds_origins("main", "HEAD");
+    git(&clone, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]);
+    git(
+        &clone,
+        &["branch", "-q", "--set-upstream-to", "origin/main"],
+    );
+    Case::touch(&clone.join(".git/logs/HEAD"), AT);
+    assert_eq!(case.told().len(), 1);
+    case.told_at(NEXT);
+    let left = case.left().expect("the let-go");
+    assert_eq!(left.branch, None);
+    assert!(
+        left.done
+            .contains("does not know the default branch of its origin: `git remote set-head origin -a`"),
+        "{}",
+        left.done
+    );
+}
+
 /// Break: name the branch that a clone follows whatever it is, and a branch begun at the trunk is told as pushed to it.
 #[test]
 fn a_row_that_is_free_again_names_no_trunk_as_its_work() {

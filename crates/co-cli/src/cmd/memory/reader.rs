@@ -15,6 +15,7 @@ use co_core::{
     NoteId,
     Refusal,
     System,
+    company::places,
 };
 use co_github::Gh;
 use co_ledger::{
@@ -94,6 +95,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             github,
             approvals: &self.company.config()?.approvals,
             closed: self.company.build().closed_tasks()?,
+            places: places(),
             runner: &self.runner,
             co: home.co(),
             env: self.company.env().clone(),

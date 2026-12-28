@@ -1231,6 +1231,23 @@ fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_repository() {
     }
 }
 
+/// Two rows of one repository name the same branch, whatever each says. Break: take the jobs of both.
+#[test]
+fn a_repository_has_one_row() {
+    let row = |branch: &str| {
+        format!(
+            "[[main]]\nrepo = \"acme/site\"\nbranch = {branch:?}\nworkflows = {{ \"ci.yml\" = \"ci\" }}\nrepair = \"30m\"\n"
+        )
+    };
+    let refused = MainRow::read(&[row("main"), row("release")].concat())
+        .expect_err("two rows")
+        .to_string();
+    assert!(
+        refused.contains("names acme/site twice") && refused.contains("default branch"),
+        "{refused}"
+    );
+}
+
 /// The checks that the settings require for a repository stand in place of those that the rules of its default branch name at
 /// GitHub. A row that names none, one of another repository, and a request into another branch leave GitHub's; a branch that
 /// the row names decides nothing. Break: add them to GitHub's, or read each row for every base.

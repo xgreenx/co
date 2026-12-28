@@ -218,6 +218,16 @@ pub enum ConfigError {
         /// The file and the setting.
         place: String,
     },
+    /// One thing named by two entries of which one alone can count.
+    #[error("{place} names {named} twice: {why}")]
+    Twice {
+        /// The file and the setting.
+        place: String,
+        /// What they name.
+        named: String,
+        /// Why one alone counts.
+        why: &'static str,
+    },
     /// A regular expression that does not compile.
     #[error("{place}: {source}")]
     Pattern {

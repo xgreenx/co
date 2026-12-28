@@ -20,13 +20,14 @@ use co_core::{
     DefaultBranch,
     Env,
     GitDir,
+    NamedBy,
     OneLine as _,
     PullRequestRef,
     RunError,
     company::{
+        self,
         OWNER,
         REPOSITORY,
-        places,
     },
 };
 use co_github::{
@@ -274,6 +275,8 @@ pub struct World<'w> {
     pub approvals: &'w Approvals,
     /// The tasks whose decisions stay with their members.
     pub closed: ClosedTasks,
+    /// The repositories of this computer, whose default branches the settings name.
+    pub places: &'w [company::Place],
     /// What runs git and the commands.
     pub runner: &'w dyn CommandRunner,
     /// The co whose help is read.
@@ -298,23 +301,6 @@ impl Looks for World<'_> {
 struct Place<'p> {
     name: &'p str,
     clone: &'p PathBuf,
-}
-
-impl Place<'_> {
-    /// Its default branch: of a repository of this computer as the settings have it, of any other as the clone was told.
-    fn main(&self) -> Result<DefaultBranch, LookError> {
-        let held = places().iter().find(|held| self.name == held.repo.as_str());
-        let main = match held {
-            Some(held) => Some(held.default_branch()),
-            None => GitDir::of(self.clone).and_then(|clone| clone.origin_main()),
-        };
-        main.ok_or_else(|| {
-            LookError::refused(format!(
-                "the clone of {} does not know the default branch of its origin",
-                self.name
-            ))
-        })
-    }
 }
 
 /// The lines of an answer, cut where it is full.
@@ -346,13 +332,36 @@ impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
 }
 
 impl World<'_> {
-    /// Brings the default branch of origin up to date in each clone, and names those it could not reach.
+    /// The default branch of `place`: of a repository of this computer as the settings have it, of any other as the clone
+    /// was told.
+    fn main(&self, place: &Place<'_>) -> Result<DefaultBranch, LookError> {
+        let held = self
+            .places
+            .iter()
+            .find(|held| place.name == held.repo.as_str());
+        let main = match held {
+            Some(held) => Some(held.default_branch()),
+            None => GitDir::of(place.clone).and_then(|clone| clone.origin_main()),
+        };
+        main.ok_or_else(|| {
+            LookError::refused(format!(
+                "the clone of {} does not know the default branch of its origin",
+                place.name
+            ))
+        })
+    }
+
+    /// Brings the default branch of origin up to date in each clone, and names those it could not reach. A repository of
+    /// this computer has no origin that is ahead of it.
     pub fn fetch(&self) -> Vec<String> {
         self.clones
             .iter()
             .filter(|(name, clone)| {
                 let place = Place { name, clone };
-                let fetched = place.main().and_then(|main| {
+                let fetched = self.main(&place).and_then(|main| {
+                    if main.by == NamedBy::Settings {
+                        return Ok(String::new());
+                    }
                     let words = ["fetch", "--quiet", "--no-tags", "origin", &main.name];
                     self.git(&place, &words, &[0])
                 });
@@ -463,7 +472,7 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            let main = place.main()?.in_clone();
+            let main = self.main(&place)?.in_clone();
             args.extend(["-e", &search.text, &main, "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
@@ -480,7 +489,7 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{}:{path}", place.main()?.in_clone());
+        let object = format!("{}:{path}", self.main(&place)?.in_clone());
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
@@ -529,7 +538,7 @@ impl World<'_> {
         ];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        let main = place.main()?.in_clone();
+        let main = self.main(&place)?.in_clone();
         args.extend([&main, "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))

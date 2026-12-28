@@ -32,6 +32,7 @@ use co_review::{
         Shown,
     },
 };
+use co_store::store::ReadStore;
 use tempfile::TempDir;
 
 use crate::{
@@ -165,6 +166,7 @@ impl PushArgs {
             ));
         }
         push.refusal(&System::default())?;
+        ReadStore::is_not_on(&push.repo, &push.branch)?;
         let trunk = github.repo_default_branch(&push.repo)?;
         if push.branch == trunk || github.guarded(&push.repo, &push.branch)? {
             return Err(Refusal::new(format!(

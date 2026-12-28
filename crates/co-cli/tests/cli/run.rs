@@ -1817,7 +1817,7 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     public.copy_to(&merged);
     merged.run(&["add", "notes.md"]);
     merged.run(&["commit", "-q", "-m", "Notes"]);
-    merged.holds_origins("main", "HEAD");
+    merged.holds_origins("trunk", "HEAD");
     let added = case.run_in(&merged, "ada", &whole);
     assert!(
         added.status.success(),
