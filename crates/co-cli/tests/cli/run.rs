@@ -1255,6 +1255,43 @@ fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
     );
 }
 
+/// A session's PATH holds no folder with the real cargo or forge. Breaks: give a run in the clone, a run over a copy or a
+/// script by hand the PATH of whoever adds it.
+#[test]
+fn what_co_starts_finds_cargo_and_forge_where_the_caller_has_neither_on_path() {
+    let script = "echo \"cargo $*\" >> \"$HOME/journal\"";
+    for (company, case) in [Case::scripted(""), Case::copied(script)] {
+        let real = case.path(".cargo/bin/cargo");
+        fs::rename(case.path("bin/cargo"), real).expect("the real cargo");
+        let lanes = company.at("build/lanes.toml");
+        let settings = fs::read_to_string(&lanes).expect("the settings");
+        let settings = format!("by_hand = [\"vendor.sh\"]\n{settings}");
+        fs::write(&lanes, settings).expect("the settings");
+        case.path("clone/vendor.sh")
+            .script("#!/bin/sh\nset -e\ncargo build\nforge build\n")
+            .expect("a script");
+        let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+        for words in [&test[..], &["hand", "./vendor.sh"]] {
+            let ran = case
+                .command(&case.path("clone"), "ada", words)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .expect("co runs");
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success(), "{words:?}: {said}");
+            if words[0] == "add" {
+                case.ended(1);
+            }
+        }
+        let journal = case.journal();
+        let ran: Vec<_> = journal.lines().collect();
+        assert!(
+            matches!(ran[..], [test, "cargo build", "forge build"] if test.starts_with("cargo test")),
+            "{journal}"
+        );
+    }
+}
+
 /// Break: lay the files once and give up, and no run goes there again.
 #[test]
 fn a_copy_whose_git_a_command_broke_is_made_anew() {

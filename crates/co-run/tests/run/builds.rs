@@ -36,3 +36,23 @@ fn a_build_co_starts_passes_cargo_s_shim_alone() {
     let built = env.without_builds();
     assert_eq!(built.0.get(OsStr::new("PATH")), Some(&kept));
 }
+
+/// A folder that PATH names keeps its place before those of rustup and Foundry. Breaks: put them before the caller's own; or
+/// leave out where `CARGO_HOME` has cargo.
+#[test]
+fn the_folders_of_cargo_and_forge_stand_behind_the_others() {
+    let given = [
+        ("PATH", "/usr/bin"),
+        ("HOME", "/home/ada"),
+        ("CARGO_HOME", "/opt/cargo"),
+    ];
+    let env = Env(given
+        .map(|(name, value)| (name.into(), value.into()))
+        .into());
+    let path = env.with_programs().0.remove(OsStr::new("PATH"));
+    let path = path.expect("a PATH").into_string().expect("text");
+    assert_eq!(
+        path,
+        "/usr/bin:/opt/cargo/bin:/home/ada/.cargo/bin:/home/ada/.foundry/bin"
+    );
+}
