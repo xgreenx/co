@@ -311,12 +311,26 @@ impl DiskLooks {
             Refusal::new(format!("the work on the disk didn't start: {error}"))
         })
     }
+
+    /// Does `run`, which began at `began`, on a thread of its own, and tells the page.
+    fn runs(
+        &self,
+        mut looks: MutexGuard<'_, Looks>,
+        began: At,
+        run: impl FnOnce(&DiskLooker) -> Result<(), Refusal> + Send + 'static,
+    ) -> Result<(), Refusal> {
+        self.apart(move |kept| kept.free(run))?;
+        looks.freeing = Some(began);
+        drop(looks);
+        self.0.looker.room.moved(Part::Disk);
+        Ok(())
+    }
 }
 
 impl OwnersDisk for DiskLooks {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         let looker = &self.0.looker;
-        let mut looks = self.0.looks();
+        let looks = self.0.looks();
         if let Some(began) = looks.freeing {
             return Ok(began);
         }
@@ -325,10 +339,7 @@ impl OwnersDisk for DiskLooks {
         if looker.stopped(Some(began)) {
             return Err(Refusal::new("you stopped all work, so nothing is deleted"));
         }
-        self.apart(move |kept| kept.free(|looker| looker.free(&chosen, began)))?;
-        looks.freeing = Some(began);
-        drop(looks);
-        looker.room.moved(Part::Disk);
+        self.runs(looks, began, move |looker| looker.free(&chosen, began))?;
         Ok(began)
     }
 
@@ -356,15 +367,12 @@ impl FreesItself for DiskLooks {
 
     fn begin(&self) -> Result<Option<At>, Refusal> {
         let looker = &self.0.looker;
-        let mut looks = self.0.looks();
+        let looks = self.0.looks();
         if looks.looking || looks.freeing.is_some() || looker.stopped(None) {
             return Ok(None);
         }
         let began = looker.clock.now().into();
-        self.apart(move |kept| kept.free(|looker| looker.free_unpressed(began)))?;
-        looks.freeing = Some(began);
-        drop(looks);
-        looker.room.moved(Part::Disk);
+        self.runs(looks, began, move |looker| looker.free_unpressed(began))?;
         Ok(Some(began))
     }
 
