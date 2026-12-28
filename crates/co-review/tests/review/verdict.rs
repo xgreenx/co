@@ -681,6 +681,28 @@ fn an_author_s_own_review_in_claude_code_names_its_findings() -> Outcome {
     Ok(())
 }
 
+/// Breaks: ask the author's own approve to end what a reviewer raised; or a reviewer's to end what the author raised.
+#[test]
+fn the_author_and_a_reviewer_of_its_position_answer_each_for_their_own_findings()
+-> Outcome {
+    for (raises, approves) in [("peer", "developer"), ("developer", "peer")] {
+        let bench = Bench::shipped()?;
+        bench.hire("local_developer", "dev-x", "developer", CLAUDE)?;
+        let gives = |key: &str, doc: &Doc<'_>| -> Outcome<String> {
+            let typed = bench.typed(doc)?;
+            let asked = Judgment {
+                typed: Some(&typed),
+                ..bench.ask()
+            };
+            Ok(bench.verdict(key, asked).refused())
+        };
+        assert_eq!(gives(raises, &Doc::of("changes", &[KEPT]))?, "");
+        assert_eq!(gives(approves, &Doc::of("approve", &[]))?, "", "{raises}");
+        assert_eq!(bench.load()?.open_findings(&pull(URL)).len(), 1);
+    }
+    Ok(())
+}
+
 /// Breaks: let any decision leave a finding as it is; or ask for its repair though the owner's decision for this task
 /// leaves it.
 #[test]
