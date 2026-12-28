@@ -8,6 +8,8 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
     TakeSaid,
     Taken,
 };
@@ -369,6 +371,26 @@ fn a_design_linked_by_hand_is_no_work_of_its_row() -> Outcome {
             usize::from(!is_design)
         );
     }
+    Ok(())
+}
+
+/// Breaks: take every file for work where no setting says where designs lie, and a tagged design becomes work.
+#[test]
+fn a_tagged_design_stays_one_where_no_repository_of_designs_is_named() -> Outcome {
+    const LINKED: &str = pr!(12);
+    let desk = Desk::open()?;
+    let files = ["designs/T-0001-Menu/design.md"];
+    let design = link(LINKED, &files, false)?;
+    desk.co("developer").link(&desk.task, &design)?;
+    let seat = PrTagged {
+        url: pull(LINKED).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![named(&["architect"])],
+        holds: ScopePlaces::default(),
+    };
+    desk.write_as("team-lead", seat)?;
+    let again = desk.co("developer").link(&desk.task, &design)?;
+    assert!(again.task.is_design(&pull(LINKED)));
     Ok(())
 }
 

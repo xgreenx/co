@@ -220,7 +220,7 @@ impl Company<'_> {
     }
 
     /// `task` with what the `files` of `pr` say it holds, the design of its rows or their work, where it took it for the
-    /// other. No file says nothing.
+    /// other. No file says nothing, nor does any where no repository of designs is named.
     pub(crate) fn reads_kind(
         &mut self,
         write: &mut Write<'_>,
@@ -228,8 +228,10 @@ impl Company<'_> {
         pr: &PullRequestRef,
         files: &[String],
     ) -> Result<Task, CompanyError> {
-        let designs = self.config.routing.designs();
-        let design = designs.is_some_and(|designs| designs.hold(&pr.repo, files));
+        let Some(designs) = self.config.routing.designs() else {
+            return Ok(task);
+        };
+        let design = designs.hold(&pr.repo, files);
         if files.is_empty() || design == task.is_design(pr) {
             return Ok(task);
         }
