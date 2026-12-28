@@ -653,7 +653,7 @@ impl Case {
         let hired = keys.iter().map(hired).collect::<Result<Vec<_>, _>>()?;
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired))?;
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(hired.clone()))?;
         Ok(())
     }
 }
