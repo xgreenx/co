@@ -278,6 +278,7 @@ impl Hands {
             | Body::PrLinked(_)
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
+            | Body::PrHolds(_)
             | Body::PrMends(_)
             | Body::PrJoined(_)
             | Body::PushCounts(_)

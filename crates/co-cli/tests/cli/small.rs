@@ -758,7 +758,7 @@ fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() ->
     assert!(recorded.status.success(), "{said}\n{file}");
     let office = Office::of(&small.root().join("build"), &tasks)?;
     let plan = Plan::from(office.store.text("T-0001", TaskFile::Plan)?.as_str());
-    let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+    let row = plan.open_row("Fileview").ok_or("no row")?;
     let plain = row.plain.ok_or("no plain words")?;
     assert_eq!(
         (
@@ -841,7 +841,7 @@ fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outc
     );
     let row = |task: &str| -> Outcome<Vec<(String, String)>> {
         let plan = Plan::from(office.store.text(task, TaskFile::Plan)?.as_str());
-        let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+        let row = plan.open_row("Fileview").ok_or("no row")?;
         Ok(row
             .features
             .iter()

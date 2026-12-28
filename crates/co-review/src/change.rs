@@ -17,12 +17,15 @@ use std::{
 };
 
 use co_core::{
+    Ancestry,
     At,
     Command,
     CommandRunner,
     Done,
     Env,
+    Fork,
     GitDir,
+    Holds,
     Refuses,
     Repo,
     RoleKey,
@@ -31,11 +34,8 @@ use co_core::{
     System,
 };
 use co_github::{
-    Ancestry,
-    Fork,
     GitHub,
     GitHubError,
-    Holds,
     Merging,
     PullRequest,
     Source,

@@ -332,7 +332,7 @@ impl<'r> Board<'r> {
             let rows = waits
                 .rows(&task.id)
                 .iter()
-                .filter(|row| row.unfinished())
+                .filter(|row| row.open())
                 .cloned();
             let rows: Vec<Row> = rows.collect();
             // One that somebody looks at live counts among nobody's rows.
@@ -492,7 +492,7 @@ impl<'r> Board<'r> {
                 let mut rows = self.waits.rows(&task.id).iter();
                 self.hold.is_some_and(|hold| hold.holds(&task.id, row))
                     || rows.any(|one| {
-                        one.id() == row && !one.closed() && one.on_hold().is_some()
+                        one.id() == row && !one.ended() && one.on_hold().is_some()
                     })
             };
             let mut looks = task.looked_rows().filter(|row| !held(row));

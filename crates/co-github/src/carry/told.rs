@@ -46,7 +46,7 @@ const MOST: u64 = 64 << 20;
 /// The code that has git compare, reads what it prints and gives the answer its shape.
 const MAKERS: [&str; 5] = [
     include_str!("../github/mirror.rs"),
-    include_str!("../github/ancestry.rs"),
+    include_str!("../../../co-core/src/ancestry.rs"),
     include_str!("../github/process.rs"),
     include_str!("../github/copied.rs"),
     include_str!("../github/pull_request.rs"),

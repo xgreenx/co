@@ -1229,7 +1229,7 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     });
     let open = |case: &Case| {
         let plan = case.desk.store.plan(TASK).unwrap();
-        plan.unfinished_row("Menu").is_some()
+        plan.open_row("Menu").is_some()
     };
     assert!(open(&case));
     case.told();

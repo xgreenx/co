@@ -317,7 +317,7 @@ impl Company<'_> {
             let mut waiting = Vec::new();
             let mut before = None;
             // It ends first: the plan has to read as `co plan` wrote it for that.
-            if large.unfinished() {
+            if large.open() {
                 let tasks = write.tasks()?.tasks;
                 let waits = Waits::of(&tasks, |id| write.plan(id), &told)?;
                 let staff = self.staff()?;

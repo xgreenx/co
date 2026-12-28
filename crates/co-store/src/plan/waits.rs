@@ -284,10 +284,10 @@ impl Stands {
         }
         let (mut stands, mut open) = (Stands::Dropped, false);
         for row in named {
-            if row.done() || row.half_done() {
+            if row.done() {
                 stands = Stands::Done;
             }
-            open |= !row.closed() && !row.half_closed();
+            open |= !row.ended();
         }
         if open { Stands::Open } else { stands }
     }

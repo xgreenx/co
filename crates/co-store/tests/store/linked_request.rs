@@ -56,6 +56,12 @@ fn designs(number: u32) -> String {
     line("tagged", "lead", &rest)
 }
 
+/// What its files said it holds.
+fn holds(number: u32, design: bool) -> String {
+    let rest = format!(r#""url":"{}","design":{design}"#, url(number));
+    line("pr-holds", "ada", &rest)
+}
+
 fn mends(number: u32, merged: u32) -> String {
     let rest = format!(r#""url":"{}","mends":"{}""#, url(number), url(merged));
     line("pr-mends", "ada", &rest)
@@ -201,6 +207,10 @@ fn a_change_takes_what_its_pull_request_was_recorded_with() -> Outcome {
         let rest = format!(r#""url":"C-0001","row":"{row}","beside":[]"#);
         line("pr-row", "ada", &rest)
     };
+    let own_holds = |design: bool| {
+        let rest = format!(r#""url":"C-0001","design":{design}"#);
+        line("pr-holds", "ada", &rest)
+    };
     let own_mends = line(
         "pr-mends",
         "ada",
@@ -240,6 +250,34 @@ fn a_change_takes_what_its_pull_request_was_recorded_with() -> Outcome {
             with(designs(1)),
             "Door",
             RequestKind::Design,
+        ),
+        (
+            "the link's files, over its tag",
+            vec![],
+            [of_link.clone(), vec![holds(1, false), designs(1)]].concat(),
+            "Oven",
+            work(None)?,
+        ),
+        (
+            "the link's files, once it is no work any more",
+            vec![],
+            with(holds(1, true)),
+            "Oven",
+            RequestKind::Design,
+        ),
+        (
+            "the link's files, over its own",
+            vec![own_holds(true)],
+            with(holds(1, false)),
+            "Oven",
+            work(None)?,
+        ),
+        (
+            "its own files, over the link's tag",
+            vec![own_holds(false)],
+            with(designs(1)),
+            "Oven",
+            work(None)?,
         ),
         (
             "the link's repair",
