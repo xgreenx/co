@@ -23,8 +23,6 @@ const FORMS: [Form; 2] = [
         counters: 56,
     },
 ];
-/// The words of the longest head.
-const HEAD: usize = 19;
 /// The bytes of a word.
 const WORD: usize = 8;
 
@@ -81,7 +79,12 @@ impl Counts<'_> {
     /// or an empty head, and ran none.
     pub fn ran(&self) -> Result<BTreeSet<u64>, CountsError> {
         let Counts(raw) = self;
-        if raw.iter().take(HEAD * WORD).all(|byte| *byte == 0) {
+        let head = FORMS.iter().map(|form| form.head * WORD).max();
+        if raw
+            .iter()
+            .take(head.unwrap_or_default())
+            .all(|byte| *byte == 0)
+        {
             return Ok(BTreeSet::new());
         }
         let head = |word: usize| raw.word(word * WORD).ok_or(CountsError::Cut);
