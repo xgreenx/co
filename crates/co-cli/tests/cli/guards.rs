@@ -10,6 +10,7 @@ use co_callers::{
     Asked,
     Build,
     Compiler,
+    Opened,
     Readers,
     Shelf,
     Switched,
@@ -231,6 +232,8 @@ impl Built for Asked<'_> {
             compiler: Compiler::SERVES,
             typescript: nowhere,
             whose: Whose::Ours,
+            submodules: &[],
+            opened: Opened::default(),
         };
         let readers = Readers::of(build, home.path());
         for commit in [&self.base, &self.head] {

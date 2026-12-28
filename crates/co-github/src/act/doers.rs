@@ -256,7 +256,9 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
     fn before(&self, act: &Act, doer: &Doer, pressed: bool) -> Result<Before, ActError> {
         let on = act.on_github().ok_or(ActError::NoStart)?;
         let by = match doer {
-            Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
+            Doer::Account(Account::Owner) => {
+                Some(OWNER_LOGIN.get().ok_or(ActError::NoOwnerLogin)?.to_owned())
+            }
             Doer::Account(Account::App) => {
                 self.token(act.repo())?;
                 APP_LOGIN.get().map(str::to_owned)

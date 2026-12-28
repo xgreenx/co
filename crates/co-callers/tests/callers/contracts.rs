@@ -11,6 +11,7 @@ use co_callers::{
     Compiler,
     Index,
     NoPart,
+    Opened,
     Reaches,
     Readers,
     Whose,
@@ -208,6 +209,8 @@ impl Clone {
             compiler: Compiler::SERVES,
             typescript: nowhere,
             whose,
+            submodules: &[],
+            opened: Opened::default(),
         };
         Readers::of(build, self.home.path()).index(commit, machine)
     }

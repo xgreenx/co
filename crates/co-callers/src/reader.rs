@@ -6,6 +6,7 @@ use crate::{
     CompileError,
     Files,
     Index,
+    STOP,
     Why,
     contracts::Contracts,
     typescript::TypeScript,
@@ -117,6 +118,11 @@ impl<'r> Readers<'r> {
         }
     }
 
+    /// Whether somebody has the build in the folder stop.
+    fn is_stopped(&self) -> bool {
+        self.rust.folder.with_extension(STOP).exists()
+    }
+
     /// Why no reader finds anything to read at `commit` of the repository at `clone`; none where one does. Where git gives no
     /// answer, the reading itself says why.
     pub fn nothing_at(
@@ -172,6 +178,10 @@ impl<'r> Readers<'r> {
                     Some(whole) => whole.join(part),
                     None => whole = Some(part),
                 },
+                // What the stop cut off is no fault of the commit.
+                Err(_) if self.is_stopped() => {
+                    return Err(NoPart::ForNow("it was stopped".to_owned()));
+                }
                 Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
                     missing.push((language, why));
                 }

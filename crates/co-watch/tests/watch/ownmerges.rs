@@ -7,12 +7,12 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Sha,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
         ci_at,
     },
     tasks::commit_id,

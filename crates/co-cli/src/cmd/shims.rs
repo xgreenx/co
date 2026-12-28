@@ -547,6 +547,7 @@ impl RealGh<'_> {
         }
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let mut unbuilt = None;
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let own = self.opened(
@@ -564,12 +565,11 @@ impl RealGh<'_> {
                     )));
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
-                    return Ok(Some(format!(
+                    unbuilt = Some(format!(
                         "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
-                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
-                         once the build gives them nothing to look at",
+                         its way",
                         own.reference
-                    )));
+                    ));
                 }
                 let tip = Tip {
                     branch: own.head_branch,
@@ -593,9 +593,19 @@ impl RealGh<'_> {
             text: text.to_owned(),
             tip,
             draft: opening.kind == OpeningKind::Drafted,
+            unbuilt: unbuilt.is_some(),
         };
-        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
-        Ok(crowded)
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED);
+        // What is not built stays a draft, also by a daemon that knows no such change or does not answer.
+        match unbuilt {
+            Some(unbuilt) => Ok(Some(match crowded {
+                Ok(Some(line)) => format!("{unbuilt}. {line}"),
+                Ok(None) | Err(_) => {
+                    format!("{unbuilt}. Send the command again once it is built")
+                }
+            })),
+            None => Ok(crowded?),
+        }
     }
 
     /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder
