@@ -19,6 +19,17 @@ const SETTINGS: &str = ".config/nextest.toml";
 const BEGINS: &str = "cargo nextest run --no-fail-fast --no-tests=pass";
 
 impl Bench {
+    /// The words that a machine gets for a run of every test that keeps to `names`.
+    fn kept_to(&self, names: &[String]) -> Outcome<Vec<String>> {
+        let mut what = self.run(&["cargo", "test", "--workspace"])?;
+        what.picked = PickedTests::of(names.iter().cloned().collect(), 9_000);
+        assert_eq!(
+            what.said(),
+            format!("cargo test --workspace ({} of 9000 tests)", names.len())
+        );
+        Ok(self.job(&what)?.command)
+    }
+
     /// The words that the machine gets for `command`.
     fn sent(&self, command: &str) -> Outcome<Vec<String>> {
         let words: Vec<&str> = command.split(' ').collect();
@@ -192,17 +203,6 @@ impl Built<'_> {
     }
 }
 
-/// The words that a machine gets for a run of every test that keeps to `names`.
-fn kept_to(bench: &Bench, names: &[String]) -> Outcome<Vec<String>> {
-    let mut what = bench.run(&["cargo", "test", "--workspace"])?;
-    what.picked = PickedTests::of(names.iter().cloned().collect(), 9_000);
-    assert_eq!(
-        what.said(),
-        format!("cargo test --workspace ({} of 9000 tests)", names.len())
-    );
-    Ok(bench.job(&what)?.command)
-}
-
 /// Breaks: run every test on a machine or for a project without nextest; test the texts beside the picked ones; hide the end
 /// of a run; or call one good that finds none of its tests.
 #[test]
@@ -210,9 +210,9 @@ fn a_run_of_every_test_keeps_to_the_picked_ones_with_nextest_and_without() -> Ou
     let bench = Bench::open()?;
     let names = ["it_stands", "shims::a_link_stands"].map(str::to_owned);
     let others = ["it_stands_too", "shims::a_link"].map(str::to_owned);
-    let without = kept_to(&bench, &names)?;
+    let without = bench.kept_to(&names)?;
     bench.commit(&[(SETTINGS, "")])?;
-    let with = kept_to(&bench, &names)?;
+    let with = bench.kept_to(&names)?;
     let picks = "-- 2: it_stands shims::a_link_stands\n";
     let own = format!("cargo test --workspace {picks}");
     let nextest = format!("{BEGINS} --workspace {picks}");
@@ -241,12 +241,12 @@ fn thousands_of_picked_tests_go_to_another_machine() -> Outcome {
     bench.commit(&[(SETTINGS, "")])?;
     let named = |number: usize| format!("{:a<54}{number:06}", "crowded::room::");
     let names: Vec<String> = (0..3_000).map(named).collect();
-    let words = kept_to(&bench, &names)?;
+    let words = bench.kept_to(&names)?;
     let (ran, _) = Built(&[("one", &names)]).ran(&words, true)?;
     let all = format!("{BEGINS} --workspace -- 3000: {}\n", names.join(" "));
     assert_eq!(ran, all);
 
-    let most = kept_to(&bench, &(0..6_000).map(named).collect::<Vec<_>>())?;
+    let most = bench.kept_to(&(0..6_000).map(named).collect::<Vec<_>>())?;
     assert!(
         serde_json::to_string(&most)?.len() < 30_000,
         "with the rest of an order"
