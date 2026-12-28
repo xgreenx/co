@@ -70,6 +70,7 @@ use co_messages::{
 };
 use co_watch::{
     callersindex::{
+        ReviewBase,
         Reviewed,
         UnderReview,
     },
@@ -271,9 +272,9 @@ impl Case {
         self.write(path, text);
         let head = commit_id(&self.origin().commit_all("a change"));
         *self.open.0.lock().expect("the requests") = Some(vec![UnderReview {
-            pr: URL.parse().expect("a pull request"),
+            name: URL.parse().expect("a pull request"),
             head: head.clone(),
-            base: TRUNK.to_owned(),
+            base: ReviewBase::Branch(TRUNK.to_owned()),
             ours: true,
             draft: false,
             pushed: None,
@@ -384,6 +385,7 @@ impl Case {
                     address: format!("file://{}/", self.root().join("origin").display()),
                     protocol: "file",
                     login: FetchLogin::Nobody,
+                    checkouts: Default::default(),
                 },
                 forks: Arc::default(),
             })),
@@ -911,7 +913,7 @@ fn a_request_without_a_known_author_stays_ready() {
         .iter_mut()
         .flatten()
     {
-        request.pr = pr.clone();
+        request.name = pr.clone().into();
     }
     case.built(&head, &[NEXT]);
     let link = pr.to_string();
@@ -924,7 +926,7 @@ fn a_request_without_a_known_author_stays_ready() {
         assert_eq!(case.passes_over(github, open).0, []);
     }
     assert!(case.turned().is_empty(), "nobody would hear why");
-    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    let stop = case.looks.stops(&pr.into(), &head, &UnreadFiles::default());
     assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
@@ -997,10 +999,10 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
         Vec::new(),
         "the compiler's lints may find more"
     );
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     assert!(
         matches!(
-            case.looks.stops(&pr, &head, &UnreadFiles::default()),
+            case.looks.stops(&pr.into(), &head, &UnreadFiles::default()),
             Some(Gap::Author(_))
         ),
         "the text alone keeps it"
@@ -1053,18 +1055,26 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let not_yet = |stop: Option<Gap>| matches!(stop, Some(Gap::NotYet(_)));
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "no pass was made"
     );
     case.pass(&head);
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "it waits for its build"
     );
 
     case.built(&head, &[NEXT]);
     case.pass(&head);
-    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    let Some(Gap::Author(why)) =
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default())
     else {
         panic!("it has a place that a lint refuses")
     };
@@ -1073,23 +1083,31 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let mended = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
     case.built(&mended, &[]);
     assert!(
-        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &mended, &UnreadFiles::default())
+        ),
         "a push came"
     );
     case.pass(&mended);
     assert_eq!(
-        case.looks.stops(&pr, &mended, &UnreadFiles::default()),
+        case.looks
+            .stops(&pr.clone().into(), &mended, &UnreadFiles::default()),
         None
     );
     assert!(
-        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        ),
         "it is another commit"
     );
 
     let elsewhere = "https://github.com/a/other/pull/7".parse();
-    let elsewhere = elsewhere.expect("a pull request");
+    let elsewhere: PullRequestRef = elsewhere.expect("a pull request");
     assert_eq!(
-        case.looks.stops(&elsewhere, &head, &UnreadFiles::default()),
+        case.looks
+            .stops(&elsewhere.into(), &head, &UnreadFiles::default()),
         None,
         "nobody watches it"
     );
@@ -1098,27 +1116,36 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
         ..pr.clone()
     };
     assert!(
-        not_yet(case.looks.stops(&new, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&new.into(), &head, &UnreadFiles::default())
+        ),
         "it opened since the last pass"
     );
 
     let unread = format!("https://github.com/{UNREAD}/pull/7");
-    let unread = unread.parse().expect("a pull request");
+    let unread: PullRequestRef = unread.parse().expect("a pull request");
     assert!(
-        not_yet(case.looks.stops(&unread, &head, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&unread.into(), &head, &UnreadFiles::default())
+        ),
         "nobody read which are open there"
     );
 
     let mut open = case.open.0.lock().expect("the requests");
     open.iter_mut()
         .flatten()
-        .for_each(|request| request.base = "release".to_owned());
+        .for_each(|request| request.base = ReviewBase::Branch("release".to_owned()));
     drop(open);
     // No look at the other branch succeeds.
     let base = mem::replace(&mut case.base, commit_id("d"));
     case.pass(&mended);
     assert!(
-        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        not_yet(
+            case.looks
+                .stops(&pr.clone().into(), &mended, &UnreadFiles::default())
+        ),
         "it goes into another branch"
     );
     case.base = base;
@@ -1129,7 +1156,7 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     drop(open);
     case.pass(&mended);
     assert_eq!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        case.looks.stops(&pr.into(), &head, &UnreadFiles::default()),
         None,
         "nothing reads a stranger's"
     );
@@ -1140,7 +1167,7 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
 #[test]
 fn what_a_change_breaks_elsewhere_keeps_its_merge() {
     let mut case = Case::new();
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     for files in [format!(r#"["{}"]"#, NEXT.file), "[]".to_owned()] {
         let broken = r#""unread":{"the tests":"error: no `old`, at main.rs:2:1"}"#;
@@ -1154,7 +1181,8 @@ fn what_a_change_breaks_elsewhere_keeps_its_merge() {
         case.looks = HeadLooks::default();
         case.pass(&head);
         let Some(Gap::Author(why)) =
-            case.looks.stops(&pr, &head, &UnreadFiles::default())
+            case.looks
+                .stops(&pr.clone().into(), &head, &UnreadFiles::default())
         else {
             panic!("{files}: it does not compile")
         };
@@ -1223,12 +1251,13 @@ fn a_merge_line_is_read_again_once_the_lints_let_its_request_go() {
 #[test]
 fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     let mut case = Case::new();
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     case.built(&head, &[NEXT]);
     case.pass(&head);
     assert!(matches!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        case.looks
+            .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
         Some(Gap::Author(_))
     ));
     case.build = case.asks().build;
@@ -1236,7 +1265,7 @@ fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     fs::write(case.root().join("build/lints.toml"), told).expect("the settings");
     case.pass(&head);
     assert_eq!(
-        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        case.looks.stops(&pr.into(), &head, &UnreadFiles::default()),
         None,
         "it only tells"
     );
@@ -1252,8 +1281,9 @@ fn a_head_that_can_not_be_read_is_read_later() {
     let aside = case.root().join("aside");
     fs::rename(&origin, &aside).expect("it moves");
     assert_eq!(case.pass(&head), (Vec::new(), true));
-    let pr = URL.parse().expect("a pull request");
-    let Some(Gap::NotYet(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
+    let Some(Gap::NotYet(why)) =
+        case.looks.stops(&pr.into(), &head, &UnreadFiles::default())
     else {
         panic!("nobody read it")
     };

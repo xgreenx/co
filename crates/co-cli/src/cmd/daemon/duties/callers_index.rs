@@ -12,10 +12,7 @@ use co_core::{
     Env,
     Refusal,
 };
-use co_watch::callersindex::{
-    CallersIndex,
-    Reviewed,
-};
+use co_watch::callersindex::CallersIndex;
 
 use super::Starting;
 use crate::cmd::{
@@ -37,7 +34,6 @@ impl Starting<'_> {
     pub(crate) fn callers_index(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
-            standings,
             indexes_heard,
             ..
         } = self.common;
@@ -64,7 +60,8 @@ impl Starting<'_> {
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
-            reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+            reviewed: Arc::new(self.common.open_changes()),
+            here: daemon.here(),
             runs,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),

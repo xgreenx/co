@@ -95,7 +95,7 @@ impl Duty for LintGaps {
                     let mut quiet = told.told.get(&link).cloned().unwrap_or_default();
                     quiet.join(task.lints_passed.get(&pr).unwrap_or(&UnreadFiles::default()));
                     let stood = before.get(&link).is_some_and(|before| files.is_in(before));
-                    let gap = self.looks.stops(&pr, &head, &quiet);
+                    let gap = self.looks.stops(&pr.clone().into(), &head, &quiet);
                     let Some(gap @ Gap::Tool(_)) = gap.filter(|_| stood) else {
                         continue;
                     };

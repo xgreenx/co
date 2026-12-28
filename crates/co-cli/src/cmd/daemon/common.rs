@@ -97,6 +97,7 @@ use co_watch::{
     mergelooks::MergeLooks,
     offers::OfferNews,
     onduty::OnDuty,
+    openchanges::OpenChanges,
     placeline::PlaceLine,
     program::{
         Built,
@@ -226,6 +227,15 @@ pub struct Common<'d> {
 }
 
 impl<'d> Common<'d> {
+    /// Tells the open requests, and the open changes of the repositories of this computer.
+    pub(crate) fn open_changes(&self) -> OpenChanges {
+        OpenChanges {
+            requests: Arc::clone(&self.standings),
+            staff: Arc::clone(&self.staff),
+            here: self.daemon.here(),
+        }
+    }
+
     /// What the parts of `daemon` share over `room` and the members of `staff`, with the machine that `docker` keeps.
     pub fn of(
         daemon: &'d Daemon,
@@ -246,7 +256,7 @@ impl<'d> Common<'d> {
         let (runs, runs_heard) =
             RunNews::of(daemon.parts.deploys.clone(), Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
-        let (indexes, indexes_heard) = IndexNews::of();
+        let (indexes, indexes_heard) = IndexNews::of(Arc::clone(&room));
         let (train, train_heard) = TrainNews::of(
             PROGRAM_REPOSITORY.parse()?,
             Release::workflow(),

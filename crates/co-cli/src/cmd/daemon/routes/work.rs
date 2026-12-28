@@ -196,7 +196,8 @@ impl Common<'_> {
             Arc::new(TurnServed {
                 state: self.daemon.linter.state.clone(),
                 build: self.daemon.build.clone(),
-                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                reviewed: Arc::new(self.open_changes()),
+                here: self.daemon.here(),
                 writes: Mutex::default(),
             }),
             Arc::new(Served::<ApartRoute, _>::of(

@@ -216,7 +216,7 @@ impl HeadLints for Looked<'_> {
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.stops(pr, head, passed))
+        Ok(self.0.stops(&pr.clone().into(), head, passed))
     }
 }
 

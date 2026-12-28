@@ -52,6 +52,7 @@ mod notesources;
 mod notices;
 mod offers;
 mod oldsettings;
+mod openchanges;
 mod openers;
 mod opening;
 mod overtime;

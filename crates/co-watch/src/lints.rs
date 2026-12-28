@@ -460,7 +460,10 @@ impl LintsServed {
     /// When the head of `pr` is built: soon where it is under review and no stranger's. While that is not known it may be.
     fn builds(&self, pr: &PullRequestRef) -> HeadBuild {
         let open = self.reviewed.under_review(&pr.repo);
-        match open.is_none_or(|open| open.iter().any(|one| one.pr == *pr && one.ours)) {
+        match open.is_none_or(|open| {
+            open.iter()
+                .any(|one| one.name.pull_request() == Some(pr) && one.ours)
+        }) {
             true => HeadBuild::Soon,
             false => HeadBuild::Never,
         }
@@ -518,11 +521,12 @@ impl<G> Lints<G> {
     /// Turns back each of the `ready` requests whose author was `told` at its last commit, while that still stops it. So the
     /// message always goes first, and a try that failed is made again at the next pass.
     fn turn_back(&self, ready: &[UnderReview], told: &LintsTold) {
-        for UnderReview { pr, head, .. } in ready {
-            let is_told = told.0.get(&pr.to_string()) == Some(head);
-            let stop = self.looks.stops(pr, head, &UnreadFiles::default());
+        for UnderReview { name, head, .. } in ready {
+            let is_told = told.0.get(&name.to_string()) == Some(head);
+            let stop = self.looks.stops(name, head, &UnreadFiles::default());
             if is_told
                 && let Some(Gap::Author(_)) = stop
+                && let Some(pr) = name.pull_request()
                 && let Err(error) = self.drafts.to_draft(pr)
             {
                 tracing::warn!(%pr, %error, "lints: it was not made a draft");
@@ -539,15 +543,15 @@ impl<G> Lints<G> {
     ) -> Vec<(UnderReview, Builds)> {
         let mut due = Vec::new();
         for request in open {
-            let shelf = Shelf::of(&self.linter.state, &request.pr.repo);
+            let shelf = Shelf::of(&self.linter.state, request.name.repo());
             match Builds::of(&shelf, &request.head) {
                 Ok(builds) if self.looks.is_due(&request, &builds, now) => {
                     due.push((request, builds));
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    tracing::warn!(pr = %request.pr, %error, "lints: the builds of the head do not read");
-                    self.looks.failed(&request.pr, &error);
+                    tracing::warn!(name = %request.name, %error, "lints: the builds of the head do not read");
+                    self.looks.failed(&request.name, &error);
                     self.again = true;
                 }
             }
@@ -600,42 +604,49 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             .filter(|request| !request.draft)
             .cloned()
             .collect();
-        let links: Vec<String> =
-            ready.iter().map(|request| request.pr.to_string()).collect();
+        let links: Vec<String> = ready
+            .iter()
+            .map(|request| request.name.to_string())
+            .collect();
         told.0.retain(|link, _| {
             let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
             links.contains(link) || link.parse().is_ok_and(of_unknown)
         });
         self.turn_back(&ready, told);
-        let due = self.due(due, now);
+        let due: Vec<_> = self
+            .due(due, now)
+            .into_iter()
+            .filter_map(|(request, builds)| {
+                Some((request.name.pull_request()?.clone(), request, builds))
+            })
+            .collect();
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        let prs: Vec<PullRequestRef> =
-            due.iter().map(|(request, _)| request.pr.clone()).collect();
+        let prs: Vec<PullRequestRef> = due.iter().map(|(pr, ..)| pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
         let authors = self.staff.authors()?;
         let mut tells = Vec::new();
-        for (request, builds) in due {
-            let Some(tips) = tips.get(&request.pr) else {
+        for (pr, request, builds) in due {
+            let Some(tips) = tips.get(&pr) else {
                 self.again = true;
                 continue;
             };
             let linted = self.linter.linted(
-                &request.pr.repo,
+                request.name.repo(),
                 (&tips.base.tip, &request.head),
                 HeadBuild::Soon,
             );
             let linted = match linted {
                 Ok(linted) => linted,
                 Err(error) => {
-                    tracing::warn!(pr = %request.pr, %error, "lints: the head was not read");
-                    self.looks.failed(&request.pr, &error);
+                    tracing::warn!(name = %request.name, %error, "lints: the head was not read");
+                    self.looks.failed(&request.name, &error);
                     self.again = true;
                     continue;
                 }
             };
-            let link = request.pr.to_string();
+            let link = request.name.to_string();
             let stop = linted.stops(&rules, &UnreadFiles::default());
             let is_told = told.0.get(&link) == Some(&request.head);
             // One message says all of a commit, so it waits for the first build.
@@ -644,7 +655,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let is_new = !request.draft && is_whole && !is_told;
             // One that nobody can be told of stays ready, and its merge waits.
             if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
-                && let Some(author) = authors.get(&request.pr)
+                && let Some(author) = authors.get(&pr)
             {
                 let text = format!(
                     "**{link} goes back to a draft. Mend it, then run `gh pr ready {link}`.** At {}, {why}",
@@ -662,8 +673,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 linted,
             };
             if self.looks.look(&request, said) && !request.draft {
-                self.merges.moved(&request.pr);
-                self.judged.linted(&request.pr);
+                self.merges.moved(&pr);
+                self.judged.linted(&pr);
             }
         }
         Ok(tells)

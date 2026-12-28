@@ -1,0 +1,1 @@
+- **The head of a change that has no pull request gets its index and its traces,** as that of a request does. The daemon fetches it from the checkout of its repository on this computer, builds it as soon as the change is opened, and compares it with the commit that it was opened from. Before, only open requests at GitHub were built.

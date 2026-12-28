@@ -166,7 +166,7 @@ impl Company<'_> {
     /// now on; none where it waits for no build.
     pub(crate) fn turn(&self, pr: &PullRequest) -> Result<Option<Wait>, Refusal> {
         let head = Head {
-            pr: pr.reference.clone(),
+            name: pr.reference.clone().into(),
             sha: pr.head_sha.clone(),
         };
         Ok(ask::<TurnRoute>(self.daemon()?, &head, JUDGED)?)

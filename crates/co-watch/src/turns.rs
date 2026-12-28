@@ -20,7 +20,6 @@ use std::{
 use co_callers::Shelf;
 use co_core::{
     Build,
-    PullRequestRef,
     Repo,
     Sha,
     Whole as _,
@@ -44,6 +43,10 @@ use crate::{
         CallersIndexError,
         Reviewed,
         UnderReview,
+    },
+    openchanges::{
+        Here,
+        ReviewName,
     },
     state::{
         StateError,
@@ -98,7 +101,8 @@ impl<T: Clone + PartialEq> Line<T> {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Head {
     /// Which request.
-    pub pr: PullRequestRef,
+    #[serde(rename = "pr")]
+    pub name: ReviewName,
     /// The commit.
     pub sha: Sha,
 }
@@ -107,7 +111,7 @@ impl Head {
     /// That of `request`.
     pub fn of(request: &UnderReview) -> Head {
         Head {
-            pr: request.pr.clone(),
+            name: request.name.clone(),
             sha: request.head.clone(),
         }
     }
@@ -158,7 +162,7 @@ impl Lines {
     /// Whether the turn of `head`, which begins, tells how long a build takes: it does not where its own went on from a daemon
     /// before, or where another of its repository did and is waited for.
     pub(crate) fn tells_time(&mut self, head: &Head) -> bool {
-        let of_repo = |build: &UnderWay| build.repo == head.pr.repo;
+        let of_repo = |build: &UnderWay| build.repo == *head.name.repo();
         let tells = !self.outlived.as_ref().is_some_and(of_repo);
         self.outlived.take_if(|build| {
             of_repo(build) && build.head.as_ref().is_none_or(|own| own == head)
@@ -239,7 +243,7 @@ struct Asked {
 /// That of each request.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-struct Asks(BTreeMap<PullRequestRef, Asked>);
+struct Asks(BTreeMap<ReviewName, Asked>);
 
 impl Asks {
     fn file(state: &Path) -> Result<StateFile<Asks>, StateError> {
@@ -254,7 +258,7 @@ impl Asks {
         if !request.draft {
             return Turn::Ready(pushed);
         }
-        let asked = self.0.get(&request.pr);
+        let asked = self.0.get(&request.name);
         match asked.filter(|asked| asked.head == request.head) {
             Some(asked) => Turn::Refused(asked.at),
             None => Turn::Rests(pushed),
@@ -291,6 +295,8 @@ pub(crate) struct Waiting<'w> {
     pub(crate) reviewed: &'w dyn Reviewed,
     /// The repositories whose code is compiled.
     pub(crate) projects: &'w Projects,
+    /// Those of this computer, whose code is too.
+    pub(crate) here: &'w Here,
 }
 
 impl Waiting<'_> {
@@ -310,7 +316,7 @@ impl Waiting<'_> {
         };
         for repo in &repos {
             due.known &= self.reviewed.under_review(repo).is_some();
-            if self.projects.of_repo(repo).next().is_none() {
+            if !self.here.compiles(self.projects, repo) {
                 continue;
             }
             match self.heads(repo, true, now) {
@@ -388,7 +394,7 @@ impl Wait {
             .filter(|_| !begun)
             .map(|build| &build.repo)
             .into_iter()
-            .chain(ahead.map(|one| &one.pr.repo))
+            .chain(ahead.map(|one| one.name.repo()))
             .collect();
         let took = |repo: &Repo| lines.took.get(repo).copied();
         Some(Wait {
@@ -397,7 +403,7 @@ impl Wait {
             takes: repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
                 Some(all.saturating_add(took(repo)?))
             }),
-            own: took(&head.pr.repo),
+            own: took(head.name.repo()),
         })
     }
 
@@ -455,6 +461,8 @@ pub struct TurnServed {
     pub build: Build,
     /// Tells the open requests.
     pub reviewed: Arc<dyn Reviewed>,
+    /// The repositories that stand on this computer.
+    pub here: Here,
     /// Held while the file of the asks is written.
     pub writes: Mutex<()>,
 }
@@ -466,17 +474,17 @@ impl TurnServed {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
-        asks.0.retain(|pr, _| {
-            let open = self.reviewed.under_review(&pr.repo);
-            open.is_none_or(|open| open.iter().any(|one| one.pr == *pr))
+        asks.0.retain(|name, _| {
+            let open = self.reviewed.under_review(name.repo());
+            open.is_none_or(|open| open.iter().any(|one| one.name == *name))
         });
         let asked = Asked {
             head: head.sha.clone(),
             at: now,
         };
-        let known = asks.0.get(&head.pr);
+        let known = asks.0.get(&head.name);
         if known.is_none_or(|known| known.head != head.sha) {
-            asks.0.insert(head.pr.clone(), asked);
+            asks.0.insert(head.name.clone(), asked);
         }
         let saved = file.save(&asks).map(drop);
         drop(writes);
@@ -496,6 +504,7 @@ impl Serves for TurnServed {
             state: &self.state,
             reviewed: &*self.reviewed,
             projects: &Projects::of(&self.build)?,
+            here: &self.here,
         };
         let due = waiting.ours(kept.state(), now)?;
         due.read?;

@@ -107,7 +107,10 @@ use co_core::{
     System,
     SystemClock,
     Wakes,
-    company::LAUNCHD_PREFIX,
+    company::{
+        LAUNCHD_PREFIX,
+        places,
+    },
     daemon::{
         Handler,
         Socket,
@@ -211,6 +214,7 @@ use co_watch::{
         Moves,
         Sources,
     },
+    openchanges::Here,
     ownlogin::Refused,
     resolved::Resolved,
     ring::RingState,
@@ -741,7 +745,7 @@ impl Daemon {
         let forks = Arc::<Forks>::default();
         let copies = Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
-            source: serves.source(build.fetches_as()),
+            source: serves.source(build.fetches_as(), &home),
             forks: Arc::clone(&forks),
         });
         let copies = Arc::new(copies.holding(PATCHES));
@@ -1221,11 +1225,18 @@ impl Daemon {
         StateCopies::of(self.home.state_dir(&self.id))
     }
 
+    /// The repositories that stand on this computer.
+    pub(crate) fn here(&self) -> Here {
+        Here {
+            places: places().to_vec(),
+        }
+    }
+
     /// The copies of the repositories for `used`, signed in as the App where it is installed.
     pub fn mirrors(&self, used: CopyUse) -> Mirrors {
         Mirrors {
             folder: self.copies().at(used),
-            source: self.serves.source(self.build.fetches_as()),
+            source: self.serves.source(self.build.fetches_as(), &self.home),
             forks: Arc::clone(&self.forks),
         }
     }

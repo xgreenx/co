@@ -58,6 +58,7 @@ pub mod notesources;
 pub mod offers;
 pub mod oldsettings;
 pub mod onduty;
+pub mod openchanges;
 pub mod openers;
 pub mod overtime;
 pub mod ownlogin;

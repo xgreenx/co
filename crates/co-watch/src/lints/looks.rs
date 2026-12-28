@@ -44,7 +44,10 @@ use serde::{
     Serialize,
 };
 
-use crate::callersindex::UnderReview;
+use crate::{
+    callersindex::UnderReview,
+    openchanges::ReviewName,
+};
 
 /// What is said before they have looked at a request.
 const NO_LOOK: &str = "the lints have not looked at its last commit yet";
@@ -119,7 +122,7 @@ struct Looks {
     repos: BTreeSet<Repo>,
     /// Those of them of which nobody read yet which requests are open.
     unknown: BTreeSet<Repo>,
-    of: BTreeMap<PullRequestRef, Look>,
+    of: BTreeMap<ReviewName, Look>,
 }
 
 /// What the lints said of each open request. Its duty alone writes it, and every daemon begins with none: what a later
@@ -143,7 +146,7 @@ impl HeadLooks {
         let mut looks = self.looks();
         let mut before = looks.take().unwrap_or_default().of;
         let kept = open.iter().map(|request| {
-            let stood = before.remove(&request.pr);
+            let stood = before.remove(&request.name);
             let same = |look: &Look| {
                 look.request.head == request.head && look.request.base == request.base
             };
@@ -158,7 +161,7 @@ impl HeadLooks {
                 }),
                 fault,
             };
-            (request.pr.clone(), look)
+            (request.name.clone(), look)
         });
         *looks = Some(Looks {
             repos,
@@ -176,7 +179,7 @@ impl HeadLooks {
         now: Timestamp,
     ) -> bool {
         let looks = self.looks();
-        let look = looks.as_ref().and_then(|looks| looks.of.get(&request.pr));
+        let look = looks.as_ref().and_then(|looks| looks.of.get(&request.name));
         let said = look.and_then(|look| look.said.as_ref());
         said.is_none_or(|said| {
             let is_ready_now = said.draft && !request.draft;
@@ -187,9 +190,9 @@ impl HeadLooks {
     /// Keeps what they `said` of `request`; gives whether that lets it merge or keeps it, other than before.
     pub(crate) fn look(&self, request: &UnderReview, said: Said) -> bool {
         let none = UnreadFiles::default();
-        let before = self.stops(&request.pr, &request.head, &none);
+        let before = self.stops(&request.name, &request.head, &none);
         if let Some(looks) = self.looks().as_mut() {
-            let last = looks.of.get(&request.pr);
+            let last = looks.of.get(&request.name);
             let last = last.and_then(|look| look.said.as_ref());
             let said = Said {
                 again: last.is_some_and(|last| last.builds == said.builds),
@@ -200,24 +203,28 @@ impl HeadLooks {
                 said: Some(said),
                 fault: None,
             };
-            looks.of.insert(request.pr.clone(), look);
+            looks.of.insert(request.name.clone(), look);
         }
-        before != self.stops(&request.pr, &request.head, &none)
+        before != self.stops(&request.name, &request.head, &none)
     }
 
-    /// Keeps why the lints could not look at `pr`, which waits for the next try.
-    pub(crate) fn failed(&self, pr: &PullRequestRef, why: &impl fmt::Display) {
-        if let Some(look) = self.looks().as_mut().and_then(|looks| looks.of.get_mut(pr)) {
+    /// Keeps why the lints could not look at `name`, which waits for the next try.
+    pub(crate) fn failed(&self, name: &ReviewName, why: &impl fmt::Display) {
+        if let Some(look) = self
+            .looks()
+            .as_mut()
+            .and_then(|looks| looks.of.get_mut(name))
+        {
             look.fault = Some(why.to_string());
         }
     }
 
-    /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
+    /// Why `name` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
     /// nothing, which is all that is said of a stranger's request and of a repository that nobody watches. One that opened
     /// since their last pass waits.
     pub fn stops(
         &self,
-        pr: &PullRequestRef,
+        name: &ReviewName,
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Option<Gap> {
@@ -226,8 +233,8 @@ impl HeadLooks {
         let Some(looks) = looks.as_ref() else {
             return not_yet();
         };
-        let Some(look) = looks.of.get(pr) else {
-            return not_yet().filter(|_| looks.repos.contains(&pr.repo));
+        let Some(look) = looks.of.get(name) else {
+            return not_yet().filter(|_| looks.repos.contains(name.repo()));
         };
         let Look {
             request,
@@ -260,7 +267,8 @@ impl HeadLooks {
         let looks = self.looks();
         let unread = looks.as_ref()?.of.values().filter_map(|look| {
             let files = look.said.as_ref()?.linted.unread_by_tool(rules);
-            let UnderReview { pr, head, .. } = &look.request;
+            let UnderReview { name, head, .. } = &look.request;
+            let pr = name.pull_request()?;
             (!files.0.is_empty()).then(|| (pr.clone(), head.clone(), files))
         });
         Some(unread.collect())
@@ -273,7 +281,7 @@ impl HeadLooks {
         let Some(looks) = looks.as_ref() else {
             return false;
         };
-        let Some(look) = looks.of.get(pr) else {
+        let Some(look) = looks.of.get(&ReviewName::from(pr.clone())) else {
             return !looks.unknown.contains(&pr.repo);
         };
         let said = look.said.as_ref();
@@ -308,6 +316,6 @@ impl Serves for HeadLooks {
     type Error = Refusal;
 
     fn serve(&self, ask: StopsAsk) -> Result<Option<Gap>, Refusal> {
-        Ok(self.stops(&ask.pr, &ask.sha, &ask.passed))
+        Ok(self.stops(&ask.pr.into(), &ask.sha, &ask.passed))
     }
 }

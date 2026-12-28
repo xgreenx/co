@@ -1010,11 +1010,16 @@ pub struct TraceShelf(PathBuf);
 impl TraceShelf {
     /// Those of `pr` below `state`, the folder of what co keeps between runs.
     pub fn of(state: &Path, pr: &PullRequestRef) -> TraceShelf {
+        TraceShelf::numbered(state, &pr.repo, pr.number)
+    }
+
+    /// Those of the change of `repo` that has this `number`, a request or one that no server holds.
+    pub fn numbered(state: &Path, repo: &Repo, number: u64) -> TraceShelf {
         TraceShelf(
             state
                 .join("traces")
-                .join(pr.repo.to_string())
-                .join(pr.number.to_string()),
+                .join(repo.to_string())
+                .join(number.to_string()),
         )
     }
 

@@ -406,6 +406,7 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
         address: format!("file://{}/", folder.join("github").display()),
         protocol: "file",
         login: FetchLogin::Nobody,
+        checkouts: Default::default(),
     };
     let at_hand = AtHand::of(
         Checkout::at(&clone),
