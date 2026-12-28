@@ -125,6 +125,7 @@ pub use github::{
         GitReads,
     },
     commit::{
+        Checked,
         Commit,
         CommitError,
     },
