@@ -31,6 +31,7 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
+mod manifests;
 mod names;
 mod opened;
 mod page;

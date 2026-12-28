@@ -6,6 +6,12 @@ use crate::{
         Piece,
         Reads,
     },
+    manifests::{
+        Cargos as _,
+        LOCK,
+        MANIFEST,
+        Manifests,
+    },
     parts::{
         ALL,
         Differs,
@@ -18,6 +24,7 @@ use crate::{
     ran::Record,
     tests::{
         Affected,
+        EXAMPLES,
         Lined as _,
         Picked,
         SCRIPT,
@@ -41,15 +48,12 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    mem,
     ops::RangeInclusive,
     path::Path,
 };
 use toml::Value;
 
-/// The versions of all packages.
-const LOCK: &str = "Cargo.lock";
-/// What cargo reads of a package or a workspace.
-const MANIFEST: &str = "Cargo.toml";
 /// The files and the folder at the top by which everything is built or run.
 const FOR_ALL: [&str; 4] = [
     MANIFEST,
@@ -58,15 +62,15 @@ const FOR_ALL: [&str; 4] = [
     ".config/nextest.toml",
 ];
 const CARGO_S: &str = ".cargo/";
-/// What a dependency is built with: cargo builds it once, with all that any package asks for.
-const FEATURES: [&str; 2] = ["features", "default-features"];
 
 /// The files of a change on both its sides.
 struct Sides {
-    /// The folders of the packages with changed code that hold macros for the compiler.
-    macros: BTreeSet<String>,
+    /// The manifests before the change of the packages whose code it changes, by their folders.
+    of_homes: BTreeMap<String, Value>,
     was: Texts,
     now: Texts,
+    /// The manifests of all packages; none where none of them differs, or one does not read.
+    manifests: Option<Manifests>,
 }
 
 /// A change in the reading.
@@ -97,6 +101,8 @@ struct Found {
     left_out: BTreeMap<String, BTreeSet<Test>>,
     /// The packages all of whose tests run, each with why.
     whole: BTreeMap<String, String>,
+    /// The files that it changes and that are neither built nor named by any code.
+    unread: Vec<String>,
 }
 
 impl Tests {
@@ -124,15 +130,25 @@ impl Tests {
         let is_read = |file: &&str| {
             file.ends_with(".rs") || *file == LOCK || file.last_name() == MANIFEST
         };
-        let read: Vec<&str> = differing.iter().copied().filter(is_read).collect();
+        let mut read: BTreeSet<&str> =
+            differing.iter().copied().filter(is_read).collect();
         let changes_code = read.iter().filter(|file| file.ends_with(".rs"));
         let homes: BTreeSet<&str> = changes_code
             .filter_map(|file| Some(links.home_of(file)?.0))
             .collect();
+        let of_homes = Sides::of_homes(homes, &files)?;
+        let manifests = Manifests::files(links);
+        let builds = manifests.iter().any(|file| read.contains(file.as_str()));
+        if builds {
+            read.extend(manifests.iter().map(String::as_str));
+        }
+        let (was, now_texts) = (files.texts(read.iter().copied())?, now.texts(read)?);
+        let manifests = builds.then(|| Manifests::of(links, &was, &now_texts));
         let sides = Sides {
-            macros: Sides::macros(homes, &files)?,
-            was: files.texts(read.iter().copied())?,
-            now: now.texts(read)?,
+            of_homes,
+            manifests: manifests.flatten(),
+            was,
+            now: now_texts,
         };
         let known = links.pieces.iter().filter(|piece| piece.test.is_some());
         let mut affected = Affected {
@@ -142,6 +158,7 @@ impl Tests {
             all: known.count(),
             recorded: record.is_some(),
             left_out: self.left_out.iter().cloned().collect(),
+            unread: Vec::new(),
         };
         let why = match self.lacks.first() {
             Some(lacks) => Some(format!("the index is not whole: {lacks}")),
@@ -176,6 +193,7 @@ impl Tests {
             let own = change.found.left_out.entry(of.unwrap_or_default());
             own.or_default().insert(test.clone());
         }
+        affected.unread = mem::take(&mut change.found.unread);
         let known = affected.all - change.found.gone.len();
         let mut new = change.found.new.clone();
         affected.picked = change.found.picked(links, record);
@@ -206,24 +224,21 @@ impl LastName for str {
 }
 
 impl Sides {
-    /// Those of `homes`, folders of packages, whose manifests in `files` say that they hold macros for the compiler.
-    fn macros(
+    /// The manifests in `files` of the packages in the folders `homes`, each by its folder.
+    fn of_homes(
         homes: BTreeSet<&str>,
         files: &Files<'_>,
-    ) -> Result<BTreeSet<String>, RunError> {
+    ) -> Result<BTreeMap<String, Value>, RunError> {
         let manifests: BTreeMap<String, &str> = homes
             .into_iter()
             .filter_map(|home| Some((Ids::led(home, MANIFEST)?, home)))
             .collect();
         let texts = files.texts(manifests.keys().map(String::as_str))?;
-        let holds = |file: &str| {
-            let manifest: toml::Table = texts.get(file)?.parse().ok()?;
-            manifest.get("lib")?.get("proc-macro")?.as_bool()
-        };
-        let macros = manifests
-            .iter()
-            .filter(|(file, _)| holds(file) == Some(true));
-        Ok(macros.map(|(_, home)| (*home).to_owned()).collect())
+        let read = manifests.into_iter().filter_map(|(file, home)| {
+            let manifest = texts.get(&file)?.parse().ok()?;
+            Some((home.to_owned(), Value::Table(manifest)))
+        });
+        Ok(read.collect())
     }
 
     /// Why all tests run, where one of the files `differing` decides how everything is built or run.
@@ -231,7 +246,8 @@ impl Sides {
         let everything =
             |file: &str| format!("`{file}` differs, by which everything is built or run");
         for file in differing {
-            if FOR_ALL.contains(file) || file.starts_with(CARGO_S) {
+            let is_same = *file == MANIFEST && self.build_alike(file);
+            if FOR_ALL.contains(file) && !is_same || file.starts_with(CARGO_S) {
                 return Some(everything(file));
             }
             if *file == LOCK && self.reads_as(file, Value::others_packages) {
@@ -246,21 +262,27 @@ impl Sides {
             if is_new && home.is_none_or(str::is_empty) {
                 return Some(format!("`{file}` is new, and no list has its tests"));
             }
-            if file.ends_with(".rs")
-                && home.is_some_and(|home| self.macros.contains(home))
-            {
+            let manifest = home.and_then(|home| self.of_homes.get(home));
+            if file.ends_with(".rs") && manifest.is_some_and(Value::is_macro) {
                 return Some(format!(
                     "`{file}` differs, code of a macro that runs as other code is compiled"
                 ));
             }
             let is_ours = folder.is_some_and(|one| links.packages.contains_key(one));
-            if is_ours && self.reads_as(file, Value::features) {
+            if is_ours && !self.build_alike(file) && self.reads_as(file, Value::features)
+            {
                 return Some(format!(
                     "`{file}` differs in the features of a dependency, which every package shares"
                 ));
             }
         }
         None
+    }
+
+    /// Whether cargo builds the same by the manifest `file` on both sides.
+    fn build_alike(&self, file: &str) -> bool {
+        let manifests = self.manifests.as_ref();
+        manifests.is_some_and(|manifests| manifests.build_alike(file))
     }
 
     /// Whether `file` has another `part` on each side; so where one does not read.
@@ -275,53 +297,6 @@ impl Sides {
     }
 }
 
-/// A file of cargo's.
-trait Cargos {
-    /// The packages of others in a `Cargo.lock`.
-    fn others_packages(&self) -> Vec<Value>;
-
-    /// What a manifest asks of the features of its dependencies, each by its path.
-    fn features(&self) -> BTreeMap<String, Value>;
-
-    /// A manifest without what cargo leaves to other programs.
-    fn built(&self) -> Value;
-}
-
-impl Cargos for Value {
-    fn others_packages(&self) -> Vec<Value> {
-        let all = self.get("package").and_then(Value::as_array);
-        let all = all.into_iter().flatten();
-        all.filter(|one| one.get("source").is_some())
-            .cloned()
-            .collect()
-    }
-
-    fn features(&self) -> BTreeMap<String, Value> {
-        let mut found = BTreeMap::new();
-        let mut open = vec![(String::new(), self)];
-        while let Some((path, value)) = open.pop() {
-            for (name, value) in value.as_table().into_iter().flatten() {
-                let path = format!("{path}/{name}");
-                if FEATURES.contains(&name.as_str()) {
-                    found.insert(path, value.clone());
-                } else {
-                    open.push((path, value));
-                }
-            }
-        }
-        found
-    }
-
-    fn built(&self) -> Value {
-        let mut built = self.clone();
-        let package = built.get_mut("package").and_then(Value::as_table_mut);
-        if let Some(package) = package {
-            package.remove("metadata");
-        }
-        built
-    }
-}
-
 impl<'c> Change<'c> {
     fn take(&mut self, differing: &BTreeSet<&str>) {
         let sides = self.sides;
@@ -333,7 +308,7 @@ impl<'c> Change<'c> {
         let mut both = BTreeMap::new();
         for file in differing {
             self.take_file(file);
-            if !file.ends_with(".rs") {
+            if !file.ends_with(".rs") || self.is_example(file) {
                 continue;
             }
             match (read(&sides.was, file), read(&sides.now, file)) {
@@ -372,6 +347,19 @@ impl<'c> Change<'c> {
         self.pieces.get(file).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether `file` is code of an example that no test is compiled with: a run of the tests starts none by itself.
+    fn is_example(&self, file: &str) -> bool {
+        let Some((home, _)) = self.links.home_of(file) else {
+            return false;
+        };
+        let below = file.strip_prefix(home).unwrap_or(file);
+        let mut below = below.split('/').filter(|part| !part.is_empty());
+        let manifest = self.sides.of_homes.get(home);
+        below.next() == Some(EXAMPLES)
+            && !self.pieces.contains_key(file)
+            && manifest.is_some_and(|manifest| !manifest.tests_examples())
+    }
+
     /// Runs all tests of the package that holds `file`.
     fn whole(&mut self, file: &str, what: &str) {
         if let Some((_, package)) = self.links.home_of(file) {
@@ -384,9 +372,11 @@ impl<'c> Change<'c> {
 
     /// Takes in a file for those who read it, whatever it is.
     fn take_file(&mut self, file: &str) {
+        let mut is_known = file.ends_with(".rs") && !self.is_example(file);
         for (number, piece) in self.links.numbered() {
             if piece.reads.iter().any(|reads| reads.covers(file)) {
                 self.found.changed.insert(number);
+                is_known = true;
             }
         }
         let scripts = self.scripts;
@@ -398,18 +388,19 @@ impl<'c> Change<'c> {
                 "All tests of {package} and of the packages that use it: `{file}` differs, which its `{SCRIPT}` reads."
             );
             self.found.whole.entry(package.clone()).or_insert(why);
+            is_known = true;
         }
-        let Some((folder, _)) = self.links.home_of(file) else {
-            return;
-        };
-        let below = file.strip_prefix(folder).unwrap_or(file);
-        let builds = match below.trim_start_matches('/') {
-            SCRIPT => true,
-            MANIFEST => self.sides.reads_as(file, Value::built),
+        let home = self.links.home_of(file).map(|(folder, _)| folder);
+        let below = home.and_then(|folder| file.strip_prefix(folder));
+        let builds = match below.map(|below| below.trim_start_matches('/')) {
+            Some(SCRIPT) => true,
+            Some(MANIFEST) => !self.sides.build_alike(file),
             _ => false,
         };
         if builds {
             self.whole(file, &format!("`{file}` differs"));
+        } else if !is_known {
+            self.found.unread.push(file.to_owned());
         }
     }
 

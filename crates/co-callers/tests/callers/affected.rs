@@ -1051,7 +1051,7 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
         let without = picked(&shelf)?.ok_or("no list")?;
         assert_eq!(without.since, base, "a damaged record is none");
     }
-    let list = folder.join(format!("{base}.tests-2.gz"));
+    let list = folder.join(format!("{base}.tests-3.gz"));
     assert!(list.is_file(), "{}", list.display());
     fs::write(&list, [])?;
     assert_eq!(picked(&shelf)?, None);
@@ -1165,6 +1165,353 @@ fn a_test_is_picked_by_what_it_ran() -> Outcome {
         (Change(KIT_LIB, "drop(7)", "drop(27)"), &["a_lock_is_held"]),
     ] {
         assert_eq!(base.picked(&change)?, tests, "{}", change.1);
+    }
+    Ok(())
+}
+
+/// The packages of [`Workspace`], each with what its manifest says beside its name.
+struct Workspace<'t> {
+    top: &'t str,
+    kit: &'t str,
+    yard: &'t str,
+    shop: &'t str,
+    makes: &'t str,
+}
+
+/// `yard` asks for `loud` as the workspace says it, and `kit` for nothing.
+const PLAIN: Workspace<'_> = Workspace {
+    top: "loud = \"1.0.0\"\n",
+    kit: "",
+    yard: "[dependencies]\nloud.workspace = true\n",
+    shop: "",
+    makes: "[lib]\nproc-macro = true\n",
+};
+
+const LOUD: &str = "[dependencies]\nloud.workspace = true\n";
+
+impl Workspace<'_> {
+    /// Its files, with one test in each package but the macros'.
+    fn files(&self) -> Vec<(String, String)> {
+        let mut files = vec![
+            (
+                "Cargo.toml".to_owned(),
+                format!(
+                    "[workspace]\nmembers = [\"kit\", \"yard\", \"shop\", \"makes\"]\nresolver = \"3\"\n[workspace.dependencies]\n{}",
+                    self.top
+                ),
+            ),
+            (
+                ".cargo/config.toml".to_owned(),
+                "[source.crates-io]\nreplace-with = \"near\"\n[source.near]\ndirectory = \"vendor\"\n".to_owned(),
+            ),
+        ];
+        let packages = [
+            ("kit", self.kit),
+            ("yard", self.yard),
+            ("shop", self.shop),
+            ("makes", self.makes),
+        ];
+        for (name, says) in packages {
+            files.push((
+                format!("{name}/Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{says}"
+                ),
+            ));
+            let text = match name {
+                "makes" => String::new(),
+                _ => format!("#[test]\nfn a_{name}_stands() {{}}\n"),
+            };
+            files.push((format!("{name}/src/lib.rs"), text));
+        }
+        for (folder, name, version) in [
+            ("loud", "loud", "1.0.0"),
+            ("loud-2", "loud", "2.0.0"),
+            ("deep", "deep", "1.0.0"),
+        ] {
+            files.push((
+                format!("vendor/{folder}/Cargo.toml"),
+                format!(
+                    "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2024\"\n[features]\ntall = []\n"
+                ),
+            ));
+            files.push((format!("vendor/{folder}/src/lib.rs"), String::new()));
+            files.push((
+                format!("vendor/{folder}/.cargo-checksum.json"),
+                "{\"files\":{}}".to_owned(),
+            ));
+        }
+        files
+    }
+
+    fn base(&self) -> Outcome<Base> {
+        let files = self.files();
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(file, text)| (&**file, &**text))
+            .collect();
+        Base::of(&files)
+    }
+}
+
+/// Breaks: take a dependency that comes or goes for a change of what is built, where another package asks for the same one all
+/// along; or a line of the workspace that no package names.
+#[test]
+fn a_plain_dependency_that_another_package_has_too_picks_by_the_code_alone() -> Outcome {
+    let base = PLAIN.base()?;
+    let edition = "\"2024\"\n";
+    for (file, table) in [
+        ("kit/Cargo.toml", "dependencies"),
+        ("shop/Cargo.toml", "dev-dependencies"),
+    ] {
+        let text = format!("{edition}[{table}]\nloud.workspace = true\n");
+        let found = base.picked(&Change(file, edition, &text))?;
+        assert!(found.is_empty(), "{file}: {found:?}");
+    }
+    let unused =
+        "loud = \"1.0.0\"\ndeep = { version = \"1.0.0\", features = [\"tall\"] }\n";
+    let found = base.picked(&Change("Cargo.toml", "loud = \"1.0.0\"\n", unused))?;
+    assert!(found.is_empty(), "{found:?}");
+
+    let both = Workspace { kit: LOUD, ..PLAIN }.base()?;
+    let found = both.picked(&Change("kit/Cargo.toml", LOUD, ""))?;
+    assert!(found.is_empty(), "{found:?}");
+    Ok(())
+}
+
+/// Breaks: take a package for one that asks for the dependency all along, though it may not be built, asks for another
+/// kind, is built for the machine that compiles, or asks on one side alone; or a dependency for one that no change of a
+/// feature reaches, though it stands with its own, in two versions, or in the repository.
+#[test]
+fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome {
+    let optional = "[dependencies]\nloud = { workspace = true, optional = true }\n";
+    let for_a_system = "[target.'cfg(unix)'.dependencies]\nloud.workspace = true\n";
+    let tall = "[dependencies]\nloud = { workspace = true, features = [\"tall\"] }\n";
+    let for_tests = "[dev-dependencies]\nloud.workspace = true\n";
+    let for_a_build = "[build-dependencies]\nloud.workspace = true\n";
+    let with = |yard| Workspace { yard, ..PLAIN };
+    let of_a_macro =
+        "[lib]\nproc-macro = true\n[dependencies]\nkit = { path = \"../kit\" }\n";
+    let yard_s =
+        "[lib]\nproc-macro = true\n[dependencies]\nyard = { path = \"../yard\" }\n";
+    let builds = "[build-dependencies]\nkit = { path = \"../kit\" }\n";
+    let two = "loud = \"1.0.0\"\nmore = { package = \"loud\", version = \"2.0.0\" }\n";
+    for (why, workspace, says) in [
+        ("another's is optional", with(optional), LOUD),
+        ("another's is for one system", with(for_a_system), LOUD),
+        ("another's is for its tests", with(for_tests), LOUD),
+        ("another's is for its build", with(for_a_build), LOUD),
+        ("nobody else has it", with(""), LOUD),
+        ("it is for a build", with(for_a_build), for_a_build),
+        ("it is optional", PLAIN, optional),
+        ("it is for one system", PLAIN, for_a_system),
+        ("it has a feature", PLAIN, tall),
+        (
+            "a macro uses its package",
+            Workspace {
+                makes: of_a_macro,
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
+            "a macro uses the other",
+            Workspace {
+                makes: yard_s,
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
+            "a build uses its package",
+            Workspace {
+                shop: builds,
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
+            "there are two versions",
+            Workspace {
+                top: two,
+                shop: "[dependencies]\nmore.workspace = true\n",
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
+            "it is the repository's",
+            Workspace {
+                top: "loud = { path = \"makes\", package = \"makes\" }\n",
+                ..PLAIN
+            },
+            LOUD,
+        ),
+    ] {
+        let base = workspace.base()?;
+        let edition = "\"2024\"\n";
+        let text = format!("{edition}{says}");
+        let change = Change("kit/Cargo.toml", edition, &text);
+        let found = base.affected(&change)?;
+        let whole = match &found.picked {
+            Picked::All(why) => why.contains("`kit/Cargo.toml`"),
+            Picked::Some { tests, whole } => {
+                whole.len() == 1 && tests.iter().any(|test| test.program == "kit")
+            }
+        };
+        assert!(whole, "{why}: {found:?}");
+    }
+    Ok(())
+}
+
+/// Break: look for another package that asks for the dependency on the side of the change alone.
+#[test]
+fn a_dependency_that_another_package_lets_go_picks_whole_packages() -> Outcome {
+    let base = PLAIN.base()?;
+    let kit = "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    base.program
+        .write("kit/Cargo.toml", &format!("{kit}{LOUD}"))?;
+    let found = base.affected(&Change("yard/Cargo.toml", LOUD, ""))?;
+    let Picked::Some { tests, .. } = &found.picked else {
+        return Err(format!("{found:?}").into());
+    };
+    let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    assert_eq!(names, ["a_kit_stands", "a_yard_stands"]);
+    Ok(())
+}
+
+/// Breaks: pick nothing for a manifest whose build stays, though a test reads it, by its name or by asking cargo; or take
+/// the word of cargo's command for it where cargo is not asked.
+#[test]
+fn a_manifest_picks_the_tests_that_read_it() -> Outcome {
+    let mut files = PLAIN.files();
+    files.push((
+        "shop/tests/shop.rs".to_owned(),
+        "use std::process::Command;
+
+#[test]
+fn cargo_is_asked() {
+    let asked = Command::new(env!(\"CARGO\")).arg(\"metadata\").output();
+    assert!(asked.is_ok());
+}
+
+#[test]
+fn a_manifest_is_read() {
+    assert!(!include_str!(\"../../kit/Cargo.toml\").is_empty());
+}
+
+#[test]
+fn a_word_is_said() {
+    assert_ne!(\"metadata\", \"\");
+}
+"
+        .to_owned(),
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (&**file, &**text))
+        .collect();
+    let base = Base::of(&files)?;
+    let edition = "\"2024\"\n";
+    let text = format!("{edition}{LOUD}");
+    let found = base.picked(&Change("kit/Cargo.toml", edition, &text))?;
+    assert_eq!(found, ["a_manifest_is_read", "cargo_is_asked"]);
+    let unused = "loud = \"1.0.0\"\ndeep = \"1.0.0\"\n";
+    let found = base.picked(&Change("Cargo.toml", "loud = \"1.0.0\"\n", unused))?;
+    assert_eq!(found, ["cargo_is_asked"]);
+    Ok(())
+}
+
+/// Breaks: pick a package for an example, which no run of its tests starts; leave out a test that starts one; or let an example
+/// go whose own tests run.
+#[test]
+fn an_example_picks_the_tests_that_start_one() -> Outcome {
+    let shown = "#![allow(unused)]\n\nfn main() {\n    println!(\"1\");\n}\n";
+    let mut files = PLAIN.files();
+    let own = [
+        ("kit/examples/shown.rs", shown),
+        ("kit/examples/more/main.rs", shown),
+        (
+            "yard/tests/yard.rs",
+            "#[test]\nfn an_example_is_started() {\n    assert_ne!([\"run\", \"--example\", \"shown\"].len(), 0);\n}\n",
+        ),
+        ("shop/examples/tested.rs", shown),
+    ];
+    files.extend(own.map(|(file, text)| (file.to_owned(), text.to_owned())));
+    for (file, text) in &mut files {
+        if file == "shop/Cargo.toml" {
+            text.push_str("[[example]]\nname = \"tested\"\ntest = true\n");
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (&**file, &**text))
+        .collect();
+    let base = Base::of(&files)?;
+    for (file, old, new) in [
+        ("kit/examples/shown.rs", "\"1\"", "\"2\""),
+        ("kit/examples/shown.rs", "allow(unused)", "warn(unused)"),
+        ("kit/examples/more/main.rs", "fn main", "fn main fn"),
+        ("kit/examples/new.rs", "", shown),
+    ] {
+        let found = base.picked(&Change(file, old, new))?;
+        assert_eq!(found, ["an_example_is_started"], "{file}");
+    }
+    let tested = Change("shop/examples/tested.rs", "allow(unused)", "warn(unused)");
+    let found = base.affected(&tested)?;
+    assert!(
+        matches!(&found.picked, Picked::Some { tests, whole } if whole.len() == 1
+            && tests.iter().any(|test| test.name == "a_shop_stands")),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave out a test that puts the path of a file together, though its text says the folder or how the path ends; or say
+/// nothing of a file that no code names.
+#[test]
+fn a_file_whose_path_is_put_together_picks_by_what_the_code_says_of_it() -> Outcome {
+    let mut files = PLAIN.files();
+    let own = [
+        (
+            "kit/tests/kit.rs",
+            "#[test]
+fn a_folder_is_said() {
+    let name = 1;
+    assert!(std::fs::read(format!(\"texts/deep/{name}.txt\")).is_ok());
+}
+
+#[test]
+fn an_end_is_said() {
+    let folder = [\"wor\", \"ds\"].concat();
+    assert!(std::fs::read(format!(\"{folder}/last.txt\")).is_ok());
+}
+
+#[test]
+fn nothing_is_said() {
+    let name = 1;
+    assert!(std::fs::read(format!(\"{name}.txt\")).is_ok());
+}
+",
+        ),
+        ("kit/texts/deep/1.txt", "one\n"),
+        ("kit/words/last.txt", "last\n"),
+        ("kit/1.txt", "one\n"),
+    ];
+    files.extend(own.map(|(file, text)| (file.to_owned(), text.to_owned())));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (&**file, &**text))
+        .collect();
+    let base = Base::of(&files)?;
+    for (file, picks, unread) in [
+        ("kit/texts/deep/1.txt", &["a_folder_is_said"][..], &[][..]),
+        ("kit/words/last.txt", &["an_end_is_said"], &[]),
+        ("kit/1.txt", &[], &["kit/1.txt"]),
+    ] {
+        let change = Change(file, "", "other\n");
+        assert_eq!(base.picked(&change)?, picks, "{file}");
+        assert_eq!(base.affected(&change)?.unread, unread, "{file}");
     }
     Ok(())
 }

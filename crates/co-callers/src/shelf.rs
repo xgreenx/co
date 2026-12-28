@@ -97,7 +97,7 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The ending of the file of a commit's tests. Its number is that of the file's form: a change of that raises it, and each
 /// version finds none of another's.
-const TESTS: &str = ".tests-2.gz";
+const TESTS: &str = ".tests-3.gz";
 /// The ending of the file of what the tests of a commit ran, by the number of [`RECORD`]: a record of another form is none.
 const RAN: &str = ".ran-1.gz";
 const _: () = assert!(RECORD == 1, "the ending of a record's file names its form");
