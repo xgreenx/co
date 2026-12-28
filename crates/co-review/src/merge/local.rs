@@ -343,14 +343,12 @@ impl Company<'_> {
         let mut nothing = NoCarry;
         let mut turns = task.turns(&mut nothing);
         let turn = turns.turn(name).map_err(Refusal::of)?;
-        let ready = turn.as_ref().is_some_and(|turn| {
-            turn.who == Who::Merge && turn.sha.as_ref() == Some(head)
-        });
+        // The turn is at `head`: no pull request shows the change, so it stands where its author opened it last.
         match turn {
             Some(turn) if !turn.missing.is_empty() => {
                 return Ok(Some(needs(&turn.missing)));
             }
-            Some(turn) if !ready => {
+            Some(turn) if turn.who != Who::Merge => {
                 return Ok(Some(format!("it waits for its {} at {at}.", turn.who)));
             }
             None => return Ok(Some(format!("nobody has read it at {at}."))),
