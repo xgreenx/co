@@ -15,6 +15,7 @@ use crate::{
     Whose,
     checkout::CheckoutError,
     fenced::{
+        AppleGit as _,
         Fenced,
         Fencing,
         Step,
@@ -229,14 +230,7 @@ impl Making<'_> {
                 named: toolchain.channel,
             });
         }
-        let asked = |words: &[&str], at: &Path| -> Result<PathBuf, RunError> {
-            let words = words.iter().map(|word| (*word).to_owned());
-            let told = self.runner.run(&Command::new(words, ASK).cwd(at))?;
-            let told = told.checked()?.stdout;
-            Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
-        };
-        // The git in `/usr/bin` looks this one up at each start, and refuses to in a fence.
-        let git = asked(&["/usr/bin/xcrun", "--find", "git"], folder)?;
+        let git = self.runner.apple_git(folder)?;
         let mut starts =
             vec![Started::at(git.parent().unwrap_or(&git).to_owned(), None)?];
         // The checkout reads its commit from the clone, and the program's build script asks for it.

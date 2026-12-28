@@ -152,6 +152,21 @@ impl Linker {
     }
 }
 
+/// Tells where the git of Apple's tools lies.
+pub(crate) trait AppleGit {
+    /// It, asked for in `folder`. The one in `/usr/bin` looks this one up at each start, and refuses to in a fence.
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError>;
+}
+
+impl AppleGit for dyn CommandRunner + '_ {
+    fn apple_git(&self, folder: &Path) -> Result<PathBuf, RunError> {
+        let asked = ["/usr/bin/xcrun", "--find", "git"].map(str::to_owned);
+        let told = self.run(&Command::new(asked, ASK).cwd(folder))?;
+        let told = told.checked()?.stdout;
+        Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+    }
+}
+
 /// What cargo does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
