@@ -147,8 +147,15 @@ fn a_name_that_a_file_imports_and_never_uses_is_named() {
 /// Break: read a file that a program made as one that a person can mend.
 #[test]
 fn what_a_program_made_is_not_judged() {
-    let made = ("src/Made.sol", include_str!("solidity/src/Made.sol"));
-    assert_eq!(brought(made), [""; 0]);
+    let own = include_str!("solidity/src/Copies.sol");
+    // As long as the line it replaces, so that the tree names the same places.
+    let made = own.replace(
+        "// SPDX-License-Identifier: MIT",
+        "// This file is auto-generated.",
+    );
+    assert_ne!(made, own);
+    assert_eq!(made.len(), own.len());
+    assert_eq!(brought(("src/Copies.sol", &made)), [""; 0]);
 }
 
 /// Break: name what a file uses that was left out for want of what it imports.
