@@ -32,6 +32,10 @@ use serde::{
 };
 
 use super::{
+    fetch::{
+        Release,
+        Version,
+    },
     next::LAST_CALL,
     pin::{
         LOCKED,
@@ -51,6 +55,55 @@ pub(crate) const CHECKOUT: &str = "checkout";
 const TRIAL: &str = "tried.json";
 /// The program of a version as it is laid again before its merge, beside it.
 const AGAIN: &str = "again";
+
+/// What a version is, in its folder: a tag of GitHub leads to it, and may go while its request is open.
+const RELEASE: &str = "release.json";
+/// The program that this machine built of a version, beside it.
+const PROGRAM: &str = "program";
+
+/// The versions that this machine keeps, each in a folder of its commit's name.
+#[derive(Clone, Debug)]
+pub(crate) struct Versions(PathBuf);
+
+impl Versions {
+    /// Those in the update's folder `builds`.
+    pub(crate) fn of(builds: &Path) -> Versions {
+        Versions(builds.join("versions"))
+    }
+
+    /// What is kept of the version of `rev`; none where this machine never had its program.
+    pub(crate) fn release(&self, rev: &Sha) -> Result<Option<Release>, Refusal> {
+        Proofs::read(&self.0.join(rev.as_str()).join(RELEASE))
+    }
+
+    /// Where the program that this machine built of `rev` lies.
+    pub(crate) fn program(&self, rev: &Sha) -> PathBuf {
+        self.0.join(rev.as_str()).join(PROGRAM)
+    }
+
+    /// The commit of the kept `version`; none where none has that name.
+    pub(crate) fn commit(&self, version: &Version) -> Result<Option<Sha>, Refusal> {
+        let unread = |e| Refusal::new(format!("{}: {e}", self.0.display()));
+        let Some(folders) = fs::read_dir(&self.0).if_there().map_err(unread)? else {
+            return Ok(None);
+        };
+        for folder in folders {
+            let name = folder.map_err(unread)?.file_name();
+            // Other files of the way lie beside the folders.
+            let Some(rev) = name.to_str().and_then(|name| name.parse::<Sha>().ok())
+            else {
+                continue;
+            };
+            if self
+                .release(&rev)?
+                .is_some_and(|release| release.version() == version)
+            {
+                return Ok(Some(rev));
+            }
+        }
+        Ok(None)
+    }
+}
 
 /// What a trial passed on.
 #[derive(Serialize, Deserialize)]
@@ -78,7 +131,7 @@ pub struct Proofs<'a> {
     /// Where a version's commit, its checks and its program are read.
     github: &'a dyn GitHub,
     /// The folder of the trials, one for each commit.
-    folder: PathBuf,
+    versions: Versions,
 }
 
 impl<'a> Proofs<'a> {
@@ -92,7 +145,7 @@ impl<'a> Proofs<'a> {
         Proofs {
             main: GitIn::of(main, env),
             github,
-            folder: Proofs::folder_in(builds),
+            versions: Versions::of(builds),
         }
     }
 }
@@ -161,18 +214,18 @@ impl Proofs<'_> {
 
     /// Whether the daemon's last call stopped, as at a look that failed.
     pub(crate) fn stopped(&self) -> Result<bool, Refusal> {
-        let last = Proofs::read::<LastCall>(&self.folder.join(LAST_CALL))?;
+        let last = Proofs::read::<LastCall>(&self.versions.0.join(LAST_CALL))?;
         Ok(last.is_some_and(|last| matches!(last.end, End::Stopped(_))))
     }
 
     /// Refused unless what `head` pins is `commit`, on main with its checks passed, and a program of the pinned checksum
-    /// with its signed record.
+    /// with its signed record, or the one that this machine built and keeps.
     pub(crate) fn sound(&self, commit: &Commit, head: &Sha) -> Result<(), Refusal> {
         commit.prove(self.github)?;
         let again = self.own(commit).join(AGAIN);
         let laid = Some(self.pin(head)?)
             .filter(|pin| pin.rev() == commit.rev.as_str())
-            .and_then(|pin| pin.lay(self.github, self.main.env, &again))
+            .and_then(|pin| pin.lay(self.github, self.main.env, &self.versions, &again))
             .ok_or_else(|| Refusal::new(format!("{head} pins no program of {commit}")))?;
         laid.map_err(Refusal::of)?;
         fs::remove_file(&again)
@@ -188,17 +241,31 @@ impl Proofs<'_> {
 
     /// The folder of the trials, in the update's folder `builds`.
     pub(crate) fn folder_in(builds: &Path) -> PathBuf {
-        builds.join("versions")
+        Versions::of(builds).0
+    }
+
+    /// The versions that this machine keeps.
+    pub(crate) fn versions(&self) -> &Versions {
+        &self.versions
+    }
+
+    /// Keeps what the version `release` of `commit` is.
+    pub(crate) fn released(
+        &self,
+        commit: &Commit,
+        release: &Release,
+    ) -> Result<(), Refusal> {
+        self.keep(commit, RELEASE, release)
     }
 
     /// The folder of the trial of `version`.
     pub(crate) fn own(&self, version: &Commit) -> PathBuf {
-        self.folder.join(version.rev.as_str())
+        self.versions.0.join(version.rev.as_str())
     }
 
     /// What the last trial of `version` on this machine passed on; none without one that passed.
     pub(crate) fn tried(&self, version: &Commit) -> Result<Option<Tried>, Refusal> {
-        Tried::of(&self.folder, version)
+        Tried::of(&self.versions.0, version)
     }
 
     /// Keeps what the trial of `version` passed on.

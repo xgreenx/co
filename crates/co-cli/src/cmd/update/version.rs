@@ -99,6 +99,7 @@ use super::{
         CHECKOUT,
         Proofs,
         Tried,
+        Versions,
     },
     trial::{
         Trial,
@@ -525,7 +526,8 @@ impl Way<'_> {
         // Once main is back at a version, the one before main's last move is the one it left.
         let went_back = *to == To::Back && self.went_back(named).at(Stage::Checks)?;
         if !went_back {
-            let next = Next::of(to, &main, (head, named)).at(Stage::Checks)?;
+            let next = Next::of(to, &main, self.proofs().versions(), (head, named))
+                .at(Stage::Checks)?;
             if next.commit != *named {
                 if args.seen.is_some() {
                     return Err(format!(
@@ -758,17 +760,43 @@ impl Way<'_> {
             .at(Stage::Pin)?;
         fs::create_dir_all(&bin).at(Stage::Pin)?;
         let laid = bin.join(CURRENT);
+        let ours = self.ours(&next.commit).at(Stage::Fetch)?;
         match &next.made {
             Made::Release(version) => {
-                let release = Release::unpinned(
-                    version.clone(),
-                    &next.commit,
-                    self.update.github,
-                    self.update.env,
-                    &laid,
-                );
-                let release = release.at(Stage::Fetch)?;
-                out.print(format_args!("fetched {version} with its signed record\n"))?;
+                let release = match &ours {
+                    Some(ours) => {
+                        let proofs = self.proofs();
+                        ours.lay(
+                            &next.commit,
+                            self.update.github,
+                            self.update.env,
+                            proofs.versions(),
+                            &laid,
+                        )
+                        .at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "took {version}, which this machine built\n"
+                        ))?;
+                        ours.clone()
+                    }
+                    None => {
+                        let release = Release::unpinned(
+                            version.clone(),
+                            &next.commit,
+                            self.update.github,
+                            self.update.env,
+                            &laid,
+                        );
+                        let release = release.at(Stage::Fetch)?;
+                        out.print(format_args!(
+                            "fetched {version} with its signed record\n"
+                        ))?;
+                        self.proofs()
+                            .released(&next.commit, &release)
+                            .at(Stage::Fetch)?;
+                        release
+                    }
+                };
                 let manifest = checkout.join(PIN);
                 let text = fs::read_to_string(&manifest).at(Stage::Pin)?;
                 let text = release.pinned_in(&text, &next.named).at(Stage::Pin)?;
@@ -801,7 +829,11 @@ impl Way<'_> {
                 } else {
                     let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
                     let pin = Pin::of(&text).at(Stage::Pin)?;
-                    pin.and_then(|pin| pin.lay(self.update.github, self.update.env, &laid))
+                    pin.and_then(|pin| {
+                        let proofs = self.proofs();
+                        let versions = proofs.versions();
+                        pin.lay(self.update.github, self.update.env, versions, &laid)
+                    })
                         .ok_or_else(|| {
                             format!(
                                 "bin holds {} no longer and its pin names no release: open a request that puts the pin \
@@ -883,7 +915,7 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, &laid, took);
+        let body = next.body(&trials, &laid, took, ours.is_some());
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -903,6 +935,12 @@ impl Way<'_> {
             passed: trials.commands(),
             laid,
         })
+    }
+
+    /// The version of `commit` that this machine built; none where it built none.
+    pub(crate) fn ours(&self, commit: &Commit) -> Result<Option<Release>, Refusal> {
+        let kept = self.proofs().versions().release(&commit.rev)?;
+        Ok(kept.filter(Release::is_ours))
     }
 
     /// Has `program` lay its own texts in `checkout`: the files that it wrote.
@@ -1033,7 +1071,9 @@ impl Way<'_> {
                 return Err(why).at(Stage::Look);
             }
         }
-        if let To::Version(number) = to {
+        // They act on GitHub's release, and one that this machine built has none.
+        let ours = self.ours(version).at(Stage::Look)?;
+        if let (To::Version(number), None) = (to, ours) {
             for command in &trials.passed {
                 if let Err(why) =
                     self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
@@ -1150,7 +1190,7 @@ impl Log {
 
 /// What the request of a version is made from.
 enum Made {
-    /// GitHub's release.
+    /// The version's program, GitHub's or the one that this machine built.
     Release(Version),
     /// The merge that moved the pin away from it.
     Merge(Sha),
@@ -1169,10 +1209,12 @@ pub(crate) struct Next {
 }
 
 impl Next {
-    /// That of `to`, where origin's main stands at `head`.
+    /// That of `to`, where origin's main stands at `head`: the commit of a version is the one that `versions` keep, else the
+    /// one of its tag.
     pub(crate) fn of(
         to: &To,
         main: &GitIn<'_>,
+        versions: &Versions,
         (head, named): (&Sha, &Commit),
     ) -> Result<Next, Refusal> {
         match to {
@@ -1182,6 +1224,17 @@ impl Next {
                     repo,
                     rev: head.clone(),
                 };
+                let next = |commit| Next {
+                    on: head.clone(),
+                    named: named.clone(),
+                    commit,
+                    made: Made::Release(version.clone()),
+                    branch: format!("{BRANCH}{version}"),
+                };
+                if let Some(rev) = versions.commit(version)? {
+                    commit.rev = rev;
+                    return Ok(next(commit));
+                }
                 let tag = format!("refs/tags/{version}");
                 let told = main.git(&[
                     "ls-remote",
@@ -1200,13 +1253,7 @@ impl Next {
                 commit.rev = rev
                     .parse()
                     .map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
-                Ok(Next {
-                    on: head.clone(),
-                    named: named.clone(),
-                    commit,
-                    made: Made::Release(version.clone()),
-                    branch: format!("{BRANCH}{version}"),
-                })
+                Ok(next(commit))
             }
             To::Next => Err(Refusal::new("`next` is no version")),
             To::Back => {
@@ -1250,8 +1297,15 @@ impl Next {
         }
     }
 
-    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial ran.
-    fn body(&self, trials: &Trials, laid: &[String], took: Option<Duration>) -> String {
+    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial
+    /// ran, and `ours` whether this machine built it.
+    fn body(
+        &self,
+        trials: &Trials,
+        laid: &[String],
+        took: Option<Duration>,
+        ours: bool,
+    ) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -1275,6 +1329,12 @@ impl Next {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
         });
+        let unsigned = match (&self.made, ours) {
+            (Made::Release(_), true) => {
+                "- What built the program: this company's own machine did, and GitHub has no signed record of it.\n"
+            }
+            _ => "",
+        };
         let passed: String = trials
             .trial
             .iter()
@@ -1283,7 +1343,7 @@ impl Next {
         format!(
             "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
-             the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
+             the settings of this request.\n{served}{passed}\n**Not verified**\n{unsigned}- The program on the live store: `co version` \
              looks at it once it serves.\n",
             self.commit.url(),
             self.commit.rev,

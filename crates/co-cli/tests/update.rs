@@ -1339,6 +1339,98 @@ fn a_program_without_the_record_of_its_release_never_runs() {
     assert!(!checkout.builds.with_extension("ran").exists());
 }
 
+impl Checkout {
+    /// Keeps `program` as the one of `rev` whose record says `lines`, among the versions that this machine keeps, and answers
+    /// where it lies.
+    fn keeps(&self, rev: &str, lines: (&str, &str), program: &str) -> PathBuf {
+        let builds = self._folder.path().join("co-update");
+        let own = builds.join("versions").join(rev);
+        fs::create_dir_all(&own).expect("its folder");
+        let (version, built) = lines;
+        let sum = hex::encode(Sha256::digest(program));
+        let sums = [
+            "aarch64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ]
+        .map(|platform| format!("\"{platform}\":\"{sum}\""))
+        .join(",");
+        let record = format!(
+            "{{\"version\":\"{version}\",\"commit\":\"{rev}\"{built},\"sha256\":{{{sums}}}}}"
+        );
+        fs::write(own.join("release.json"), record).expect("its record");
+        let kept = own.join("program");
+        fs::write(&kept, program).expect("the program");
+        kept
+    }
+}
+
+/// How the record of a program that this machine built says so.
+const HERE: &str = ",\"built\":\"here\"";
+
+/// Breaks: ask GitHub for its record, fetch it, or build it anew.
+#[test]
+fn installs_the_program_that_this_machine_built() {
+    let checkout = Checkout::open();
+    let rev = checkout.release(&format!("built = \"here\"\n{}", release_of(RELEASED)));
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    let server = Releases::open(Vec::new());
+    let ran = checkout.fetch_with(&rev, &server, NO_DISK, []);
+
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.serves(), "built by GitHub");
+    assert_eq!(checkout.builds(), 0);
+}
+
+/// Breaks: compare the pin with the record alone, or with the file alone; follow a link; take a program that GitHub built
+/// for one of this machine; or build one where none is kept.
+#[test]
+fn a_program_that_is_not_the_one_this_machine_kept_never_serves() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&format!("built = \"here\"\n{}", release_of(RELEASED)));
+    let stops = |step, said: &str| {
+        let server = Releases::open(Vec::new());
+        let ran = checkout.fetch_with(&rev, &server, 0, []);
+        let failed = checkout.fetched(&rev, RELEASED).failed(step);
+        assert_eq!(ran.told(), [failed], "{}", ran.err);
+        assert!(ran.err.contains(said), "{}", ran.err);
+        assert_eq!(checkout.serves(), serves);
+        assert_eq!(checkout.builds(), 1);
+    };
+    stops(Step::Fetch, "no record");
+    let kept = checkout.keeps(&rev, ("0.2.0", ""), RELEASED);
+    stops(Step::Fetch, "no record");
+    checkout.keeps(&rev, ("0.2.0", HERE), WRONG);
+    fs::write(&kept, RELEASED).expect("the pinned program");
+    stops(Step::Checksum, "has the SHA-256");
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    fs::write(&kept, WRONG).expect("a changed program");
+    stops(Step::Checksum, "has the SHA-256");
+    let beside = kept.with_extension("beside");
+    fs::write(&beside, RELEASED).expect("a program beside it");
+    fs::remove_file(&kept).expect("room for a link");
+    symlink(&beside, &kept).expect("a link");
+    stops(Step::Fetch, "keeps no program");
+}
+
+/// Break: take the program that this machine built of a commit where the pin names GitHub's.
+#[test]
+fn a_kept_program_stands_in_for_no_release_without_its_record() {
+    let checkout = Checkout::open();
+    assert_eq!(checkout.update(&[]).result, Ok(()));
+    let serves = checkout.serves();
+    let rev = checkout.release(&release_of(RELEASED));
+    checkout.keeps(&rev, ("0.2.0", HERE), RELEASED);
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    let ran = checkout.fetch_with(&rev, &server, 0, []);
+
+    let failed = checkout.fetched(&rev, RELEASED).failed(Step::Record);
+    assert_eq!(ran.told(), [failed], "{}", ran.err);
+    assert_eq!(checkout.serves(), serves);
+}
+
 /// Break: build here what was not fetched, or say nothing of it.
 #[test]
 fn a_program_that_is_not_there_stops_the_update() {
@@ -5987,6 +6079,33 @@ fn a_state_of_main_goes_live_by_its_name() {
         live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
         "{live}"
     );
+}
+
+/// A version that this machine built has no tag at GitHub from its request to its look. Breaks: look for its commit by a tag
+/// alone; say nothing of the missing record in its request; or run what acts on GitHub's release.
+#[test]
+fn a_version_that_this_machine_built_goes_live_without_a_tag() {
+    let mut versions =
+        Versions::open("passed = [[\"/bin/sh\", \"-c\", \"echo it acts; exit 1\"]]\n");
+    versions
+        .checkout
+        ._folder
+        .path()
+        .join("program")
+        .run(&["tag", "-d", "0.3.0"]);
+    let rev = versions.commits[1].clone();
+    let state = format!("main-{}", &rev[..8]);
+    versions.checkout.keeps(&rev, (&state, HERE), RELEASED);
+    versions.server = Releases::open(Vec::new());
+
+    let opened = versions.go("next").expect("a request");
+    assert!(opened.contains(&format!("took {state}")), "{opened}");
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(body.contains("GitHub has no signed record of it"), "{body}");
+    versions.approved = true;
+    let live = versions.go("next").expect("live");
+    assert!(live.ends_with(&format!("live: {}\n", own(&rev))), "{live}");
+    assert!(!live.contains("it acts"), "{live}");
 }
 
 /// A version's request says how to link it, or is linked to the row that the call names; either way it says what its author

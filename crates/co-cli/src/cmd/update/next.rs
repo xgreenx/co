@@ -464,7 +464,12 @@ impl Way<'_> {
     /// Leaves the version that the company went back from, and forgets those that the serving one holds.
     fn leaves(&self, stands: &Stands, known: &mut Known) -> Result<(), Refusal> {
         if self.went_back(&stands.named)? {
-            let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
+            let left = Next::of(
+                &To::Back,
+                &self.main(),
+                self.proofs().versions(),
+                (&stands.head, &stands.named),
+            )?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
         }
         self.drop_older(&stands.named, known)
@@ -565,7 +570,7 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// The newest version after `named` that is out; none where a version that was left is newer than all others. One
+    /// The newest version after `named` that is out, or that this machine built; none where a version that was left is newer than all others. One
     /// whose request was closed is left from then on.
     fn newest(&self, named: &Commit, known: &mut Known) -> Result<Option<Out>, Refusal> {
         let main = self.main();
@@ -586,24 +591,26 @@ impl Way<'_> {
             {
                 return Ok(None);
             }
-            let Some(version) = tags.version(&landed.commit) else {
-                continue;
-            };
-            let release = ReleaseRef {
-                repo: named.repo.clone(),
-                tag: version.to_string(),
-            };
-            if !self
-                .update
-                .github
-                .published(&release)
-                .map_err(Refusal::of)?
-            {
-                continue;
-            }
             let commit = Commit {
                 repo: named.repo.clone(),
                 rev: landed.commit.clone(),
+            };
+            let version = match self.ours(&commit)? {
+                Some(ours) => ours.version().clone(),
+                None => {
+                    let Some(version) = tags.version(&landed.commit) else {
+                        continue;
+                    };
+                    let release = ReleaseRef {
+                        repo: named.repo.clone(),
+                        tag: version.to_string(),
+                    };
+                    let published = self.update.github.published(&release);
+                    if !published.map_err(Refusal::of)? {
+                        continue;
+                    }
+                    version
+                }
             };
             if let Some(why) = self.closed(&commit, &version)? {
                 known.tried();

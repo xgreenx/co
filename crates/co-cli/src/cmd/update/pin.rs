@@ -1,6 +1,6 @@
 //! The commit of co's own repository a company runs: the `co-cli` line of the main checkout's [`PIN`], and GitHub's
 //! word that this commit is on that repository's main and that its files passed the checks. Beside it may stand the
-//! release that holds the program GitHub built of it.
+//! release that holds the program GitHub built of it, or the word that this machine built it.
 
 use std::{
     fmt,
@@ -21,11 +21,14 @@ use co_github::{
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::fetch::{
-    FetchError,
-    Release,
-    Sum,
-    Version,
+use super::{
+    fetch::{
+        FetchError,
+        Release,
+        Sum,
+        Version,
+    },
+    proofs::Versions,
 };
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -157,16 +160,24 @@ impl Pin {
         self.source.url()
     }
 
-    /// Lays the program GitHub built of it at `to` ([`Release::lay`]); none where the manifest names no release.
+    /// Whether its program is one that this machine built.
+    pub(crate) fn is_ours(&self) -> bool {
+        self.release
+            .as_ref()
+            .is_some_and(|release| release.is_ours())
+    }
+
+    /// Lays its program at `to` ([`Release::lay`]); none where the manifest names no release.
     pub(crate) fn lay(
         &self,
         github: &dyn GitHub,
         env: &Env,
+        versions: &Versions,
         to: &Path,
     ) -> Option<Result<(), FetchError>> {
         self.release
             .as_ref()
-            .map(|release| release.lay(&self.source, github, env, to))
+            .map(|release| release.lay(&self.source, github, env, versions, to))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
