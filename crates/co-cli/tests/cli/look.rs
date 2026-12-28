@@ -18,13 +18,21 @@ fn a_look_that_waits_says_when_it_can_be_seen() {
     assert!(refused.contains(&command), "{refused}");
 }
 
-/// Break: look once more at an open row, whose last merge opens its look.
+/// Breaks: look once more at an open row, whose last merge opens its look; or refuse a done one.
 #[test]
-fn an_open_row_is_not_looked_at_again() {
+fn a_done_row_alone_is_looked_at_again() {
     let desk = Desk::new();
-    let refused = desk
-        .runs("dev-1", &["look", "again", desk.task(), "A"])
-        .expect_err("a refusal")
-        .to_string();
+    let plan = |state: &str| {
+        desk.plans(&format!(
+            "| row | owner | state |\n|---|---|---|\n| Menu | dry-developer | {state} |\n"
+        ));
+    };
+    desk.merged("https://github.com/acme/site/pull/7", "Menu");
+    let again = || desk.runs("dev-1", &["look", "again", desk.task(), "Menu"]);
+    plan("open");
+    let refused = again().expect_err("a refusal").to_string();
     assert!(refused.contains("is open"), "{refused}");
+    plan("done");
+    let noted = again().expect("a look");
+    assert!(noted.contains("once more whether row Menu"), "{noted}");
 }
