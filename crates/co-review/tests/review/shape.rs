@@ -1,5 +1,6 @@
 //! `co shape`: what a fresh architect is told of a row, who asks and how often, and what is counted.
 
+use co_fixtures::assert_alike;
 use std::fs;
 
 use co_core::{
@@ -265,7 +266,7 @@ fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
         HOLDS_TOKEN
     );
     let kept = co.without_credentials(asked);
-    assert_eq!(
+    assert_alike!(
         kept,
         quotes(
             "The answer held a credential, so its words are left out, and so is another main object if it named one."
@@ -300,7 +301,7 @@ fn a_proposal_that_is_not_taken_is_told_to_the_next_architect() -> Outcome {
         pr: None,
         refused: Some("the fire is rented".into()),
     };
-    assert_eq!(settled, refused);
+    assert_alike!(settled, refused);
     desk.co("dev-9")
         .settle_shape(desk.id(), "Oven", None)
         .refused();

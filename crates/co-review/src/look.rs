@@ -168,7 +168,12 @@ impl Company<'_> {
         };
         let store = self.store;
         store.write(|write| {
-            if write.load(task_id.as_str())?.looks.get(&look.row) != Some(&look) {
+            let task = write.load(task_id.as_str())?;
+            let same = |told: &PrLook| {
+                (&told.how, &told.shows) == (&look.how, &look.shows)
+                    && told.url.of(&task).first() == look.url.of(&task).first()
+            };
+            if !task.looks.get(&look.row).is_some_and(same) {
                 self.append(write, task_id.as_str(), look.clone().into(), None)?;
             }
             Ok(())

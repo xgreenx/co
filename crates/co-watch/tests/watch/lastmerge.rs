@@ -151,7 +151,12 @@ impl Looks for Kept {
             return Err(Refusal::new("the disk is full"));
         }
         let task = self.store.load(TASK).unwrap();
-        if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
+        let requests = opened
+            .requests
+            .of(&task)
+            .map(|request| request.first().into_owned())
+            .collect();
+        if let Some(opened) = task.opens_look(&opened.row, requests) {
             self.append(opened);
         }
         let file = self.store.root().join(TASK).join("plan.md");
@@ -744,7 +749,7 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
         comes: "the printer".to_owned(),
     });
     for at in ["2026-12-17T10:20:00Z", "2026-12-18T10:05:00Z"] {
@@ -909,7 +914,7 @@ fn each_member_at_rest_gets_one_look_the_oldest_first() {
         clock.set(format!("2026-12-17T10:0{minute}:00Z").parse().unwrap());
         case.log(LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::from([pull(url).into()]),
+            requests: BTreeSet::from([pull(url).into()]).into(),
         });
     }
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
@@ -1101,7 +1106,7 @@ fn the_rows_of_one_builder_are_one_question() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
         comes: "the printer".to_owned(),
     });
     case.desk.at("2026-12-17T10:07:00Z");
@@ -1175,7 +1180,7 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     let mut case = Case::merged();
     case.log(LookOpened {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
     });
     let open = |case: &Case| {
         let plan = case.desk.store.plan(TASK).unwrap();
@@ -1205,7 +1210,7 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
         if looked {
             case.log(LookOpened {
                 row: "Menu".to_owned(),
-                requests: BTreeSet::from([pull(URL).into()]),
+                requests: BTreeSet::from([pull(URL).into()]).into(),
             });
         }
         let word = (PEER.to_owned(), "row Menu done.".to_owned());

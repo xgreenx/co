@@ -1,5 +1,6 @@
 //! The index of every task: kept from one ask to the next, and equal to a whole fold after any change.
 
+use co_fixtures::assert_alike;
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -112,7 +113,7 @@ impl Logs {
     /// The index the store keeps, checked equal to that of a store opened anew, which folds every log whole.
     fn updated(&self) -> Result<Arc<Index>, Box<dyn Error>> {
         let kept = self.store.index()?;
-        assert_eq!(kept, Store::folder(&self.root).index()?);
+        assert_alike!(kept, Store::folder(&self.root).index()?);
         Ok(kept)
     }
 }
@@ -152,7 +153,7 @@ fn noted(step: &str, note: &str) -> Body {
 
 fn approve(url: &str) -> Body {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         sha: Some(commit_id("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
         role: "developer".into(),
         decision: Decision::Approve,
@@ -252,8 +253,8 @@ fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
     let text = fs::read_to_string(folder.join("events.jsonl"))?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let read = |moment: &str| -> Outcome {
-        assert_eq!(logs.store.load("T-0001")?, whole, "{moment}");
-        assert_eq!(
+        assert_alike!(logs.store.load("T-0001")?, whole, "{moment}");
+        assert_alike!(
             logs.updated()?.task(&"T-0001".parse()?),
             Some(&whole),
             "{moment}"
@@ -368,7 +369,7 @@ fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
 fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
     let logs = readers()?;
     let first = logs.store.shared("T-0001")?;
-    assert_eq!(*first, logs.store.load("T-0001")?);
+    assert_alike!(*first, logs.store.load("T-0001")?);
     logs.write("T-0003", &[("local_manager", created())])?;
     assert!(Arc::ptr_eq(&first, &logs.store.shared("T-0001")?));
     logs.write("T-0001", &[("local_member", noted("execution", "more"))])?;
@@ -402,7 +403,7 @@ fn an_edit_that_leaves_the_last_line_is_read() -> Outcome {
     let task = &listing.tasks[1];
     assert_eq!(task.events.len(), edited.lines().count() + 1);
     let first = Event::from_json(edited.lines().next().ok_or("a line")?)?;
-    assert_eq!(task.events.first(), first.as_ref());
+    assert_alike!(task.events.first(), first.as_ref());
     fs::remove_file(&log)?;
     assert_eq!(ids(logs.store.tasks()?.iter()), ["T-0001", "T-0003"]);
     Ok(())
@@ -652,7 +653,10 @@ fn a_kind_to_come_leaves_its_task_readable() -> Outcome {
     )?;
     let after = logs.store.index()?;
     assert!(after.broken().is_empty(), "{:?}", after.broken());
-    assert!(before.tasks().eq(after.tasks()));
+    assert_alike!(
+        before.tasks().collect::<Vec<_>>(),
+        after.tasks().collect::<Vec<_>>()
+    );
     logs.write("T-0001", &[("local_manager", step("done"))])?;
     let closed = logs.store.index()?;
     assert!(

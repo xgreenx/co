@@ -892,7 +892,7 @@ impl<'t> Table<'t> {
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }

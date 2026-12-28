@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     Finished,
     Found,
     Left,
@@ -25,6 +26,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     SeenOnce,
+    Stored,
     TEAM_LEAD,
     TaskId,
     WATCHER,
@@ -350,7 +352,11 @@ impl Company<'_> {
                 &*write.plan(&task.id)?,
                 &[opened.row.as_str()],
             )?;
-            let requests = opened.requests.clone();
+            let requests: BTreeSet<ChangeName> = opened
+                .requests
+                .of(&task)
+                .map(|pr| pr.first().into_owned())
+                .collect();
             let opens = task.opens_look(row.id(), requests.clone());
             let task = match opens {
                 Some(opened) => {
@@ -471,7 +477,7 @@ impl Company<'_> {
             }
             let later = LookLater {
                 row: row.id().to_owned(),
-                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>(),
+                requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>().into(),
                 comes: comes.to_owned(),
             };
             let task = self.append(write, task_id.as_str(), later.into(), None)?;
@@ -706,7 +712,7 @@ impl Company<'_> {
                 changes: String::new(),
                 because: None,
                 back: (!alone).then(|| said.clone()),
-                handed_on: BTreeMap::new(),
+                handed_on: Stored::default(),
             };
             self.append(write, task_id.as_str(), ended.into(), None)?;
             let (task, row) = self.let_go(write, task_id, left, done.as_ref())?;

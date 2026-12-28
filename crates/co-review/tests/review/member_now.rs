@@ -136,7 +136,7 @@ fn a_look_comes_before_a_row() -> Outcome {
     ])?;
     let opened = LookOpened {
         row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
     };
     desk.write_as("dev-two", opened)?;
     assert_eq!(desk.dev_row()?.doing(), Doing::Works);

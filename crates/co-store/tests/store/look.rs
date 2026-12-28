@@ -1,5 +1,6 @@
 //! The look at a plan row whose work is merged, as the task's log tells it.
 
+use co_fixtures::assert_alike;
 use std::{
     collections::BTreeSet,
     fs,
@@ -78,7 +79,7 @@ impl Case {
     fn opened(&self, prs: &[&str]) -> Task {
         let opened = LookOpened {
             row: "Menu".into(),
-            requests: about(prs),
+            requests: about(prs).into(),
         };
         self.after("local_manager", opened)
     }
@@ -144,12 +145,15 @@ fn a_look_keeps_who_has_it_until_it_waits() {
 fn the_same_merges_open_one_look_and_another_merge_opens_the_next() {
     let case = Case::new();
     let task = case.opened(&[ONE]);
-    assert_eq!(task.opens_look("Menu", about(&[ONE])), None);
+    assert_alike!(task.opens_look("Menu", about(&[ONE])), None);
     let task = case.ended(Found::Works("both rows show".into()));
     assert_eq!(task.open_look("Menu"), None);
-    assert_eq!(task.opens_look("Menu", about(&[ONE])), None, "it was seen");
+    assert_alike!(task.opens_look("Menu", about(&[ONE])), None, "it was seen");
     let next = task.opens_look("Menu", about(&[ONE, TWO]));
-    assert_eq!(next.expect("another merge").requests, about(&[ONE, TWO]));
+    assert_alike!(
+        next.expect("another merge").requests,
+        about(&[ONE, TWO]).into()
+    );
 }
 
 /// Break: leave the row its builder's after a look that failed, or take it from them after one that did not.

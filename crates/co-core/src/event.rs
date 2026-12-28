@@ -10,7 +10,6 @@ use std::{
         BTreeSet,
     },
     fmt,
-    mem,
     ops::Not,
     str::FromStr,
     sync::Arc,
@@ -54,6 +53,7 @@ use crate::{
     },
     scope::ScopePlaces,
     sha::Sha,
+    stored::Stored,
     subject::{
         ChangeName,
         PullRequestRef,
@@ -322,21 +322,21 @@ pub struct Finished {
 }
 
 /// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LookOpened {
     /// The row's id.
     pub row: String,
     /// Its merged requests. The same ones open no second look.
-    pub requests: BTreeSet<ChangeName>,
+    pub requests: Stored<BTreeSet<ChangeName>>,
 }
 
 /// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LookLater {
     /// The row's id.
     pub row: String,
     /// Its merged requests then.
-    pub requests: BTreeSet<ChangeName>,
+    pub requests: Stored<BTreeSet<ChangeName>>,
     /// What comes.
     pub comes: String,
 }
@@ -402,13 +402,13 @@ pub struct LookEnded {
 }
 
 /// An agent with an architect's card and nothing else in mind was asked one question about the design of a plan row.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShapeAsked {
     /// The row's id.
     pub row: String,
     /// The request whose code it read; none where it read a shape in words, before the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<ChangeName>,
+    pub pr: Option<Stored<ChangeName>>,
     /// Its answer; none where none came in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -435,13 +435,13 @@ impl ShapeAsked {
 }
 
 /// Whoever has a plan row says what became of the answer about its design.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ShapeSettled {
     /// The row's id.
     pub row: String,
     /// The request whose code was read; none for the shape in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<ChangeName>,
+    pub pr: Option<Stored<ChangeName>>,
     /// Why it is not taken; none where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
@@ -503,7 +503,7 @@ pub struct PartEnd {
 }
 
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Left {
     /// The member's session name.
     pub name: String,
@@ -532,8 +532,8 @@ pub struct Left {
     pub back: Option<String>,
     /// That member's open requests for the row, each with the name of the member asked first to go on with it; they go
     /// with the row to whoever takes it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub handed_on: BTreeMap<ChangeName, String>,
+    #[serde(default, skip_serializing_if = "Stored::is_empty")]
+    pub handed_on: Stored<BTreeMap<ChangeName, String>>,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -856,10 +856,10 @@ impl fmt::Display for Learned {
 }
 
 /// A PR the member running `co pr link` linked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrLinked {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
@@ -914,10 +914,10 @@ pub struct PushCounts {
 }
 
 /// The plan rows a linked PR is for, in place of those named before.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrRow {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The row's id.
     pub row: String,
     /// The ids of its other rows.
@@ -926,38 +926,38 @@ pub struct PrRow {
 }
 
 /// A plan row that leaves a linked PR, which goes on for its other rows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrRowLeft {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The row's id.
     pub row: String,
 }
 
 /// Rows of this task whose change went into a PR that another task links: that one keeps its thread and its reviews.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrJoined {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The ids of the rows, in place of those named before.
     pub rows: Vec<String>,
 }
 
 /// A linked PR that repairs a merged one, for whose rows it is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrMends {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The link of the merged one.
-    pub mends: ChangeName,
+    pub mends: Stored<ChangeName>,
 }
 
 /// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
 /// reviewed it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrLook {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The row's id.
     pub row: String,
     /// The command to run, or where to look.
@@ -967,10 +967,18 @@ pub struct PrLook {
 }
 
 /// What a member did for a PR of somebody else beside a review, such as a mend or a merge of main, as they said after it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrHelped {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
+    /// The help.
+    #[serde(flatten)]
+    pub help: HelpGiven,
+}
+
+/// Who helped with a PR, and how.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelpGiven {
     /// The helper's name.
     pub name: String,
     /// What they did, in one line.
@@ -979,7 +987,7 @@ pub struct PrHelped {
     pub minutes: u32,
 }
 
-impl fmt::Display for PrHelped {
+impl fmt::Display for HelpGiven {
     /// `dry-peer, 10 min: merged main in`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}, {} min: {}", self.name, self.minutes, self.what)
@@ -998,10 +1006,10 @@ pub struct PrOutside {
 
 /// The state on GitHub of a PR, linked or joined, once it settles or reopens: merged or closed is no one's turn after
 /// it; open is a closed PR reopened, whose turns start again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// Merged or closed, or open again.
     pub state: PrState,
 }
@@ -1031,10 +1039,10 @@ pub struct PrHeld {
 
 /// A linked PR that carries an importance of routing.toml by a tag, of its team lead or for what its change holds: that
 /// importance's review groups join the ones its paths name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The importance.
     pub importance: String,
     /// The importance's review groups when it was tagged.
@@ -1046,10 +1054,10 @@ pub struct PrTagged {
 }
 
 /// A tag taken back from a linked PR: that importance's review groups leave it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
-    pub url: ChangeName,
+    pub url: Stored<ChangeName>,
     /// The importance.
     pub importance: String,
     /// Why, in the words of whoever took it back. With it, no later push brings the tag again for the places it was there
@@ -1059,10 +1067,10 @@ pub struct PrUntagged {
 }
 
 /// A message in a PR's review thread; its text is in the task's `threads/` file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
     /// The subject the thread is about.
-    pub subject: Subject,
+    pub subject: Stored<Subject>,
     /// The head it was written at.
     pub sha: Sha,
     /// The writer's role.
@@ -1076,10 +1084,10 @@ pub struct Message {
 }
 
 /// A review's verdict on a subject at a head.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Verdict {
     /// The subject: a PR link, a release, a push or `route`.
-    pub subject: Subject,
+    pub subject: Stored<Subject>,
     /// The head it judged; none for the route.
     pub sha: Option<Sha>,
     /// The reviewer's role.
@@ -1175,10 +1183,8 @@ impl Verdict {
 
     /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
     pub fn given_on(&self) -> String {
-        match &self.subject {
-            Subject::Push(push) => format!(", given on {push}"),
-            _ => String::new(),
-        }
+        let push = self.subject.push();
+        push.map_or_else(String::new, |push| format!(", given on {push}"))
     }
 
     /// Whether it read only the change since an earlier commit of its reviewer's: a typed since-read, or a since-run a
@@ -1530,7 +1536,7 @@ struct Line<'a, B> {
 macro_rules! bodies {
     ($($variant:ident => $kind:literal,)*) => {
         /// What an event records: one variant per kind.
-        #[derive(Clone, Debug, PartialEq, Eq)]
+        #[derive(Clone, Debug)]
         pub enum Body {
             $(
                 #[doc = concat!("A `", $kind, "` line.")]
@@ -1650,7 +1656,7 @@ bodies! {
 }
 
 /// One line of a task's log: when, by which session, and what.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Event {
     /// When it was written.
     pub at: At,
@@ -1667,51 +1673,31 @@ impl Body {
         mut self,
         number_of: impl Fn(&PullRequestRef) -> Option<ChangeId>,
     ) -> Body {
-        let first = |name: &mut ChangeName| {
-            if let Some(number) = name.pull_request().and_then(&number_of) {
-                *name = number.into();
-            }
-        };
-        let judged = |subject: &mut Subject| {
-            if let Some(number) = subject.pull_request().and_then(&number_of) {
-                *subject = Subject::Change(number);
-            }
-        };
-        let all = |names: &mut BTreeSet<ChangeName>| {
-            let named = mem::take(names).into_iter().map(|mut name| {
-                first(&mut name);
-                name
-            });
-            *names = named.collect();
-        };
         match &mut self {
-            Body::PrLinked(body) => first(&mut body.url),
-            Body::PrRow(body) => first(&mut body.url),
-            Body::PrRowLeft(body) => first(&mut body.url),
-            Body::PrJoined(body) => first(&mut body.url),
+            Body::PrLinked(body) => body.url.by_number(&number_of),
+            Body::PrRow(body) => body.url.by_number(&number_of),
+            Body::PrRowLeft(body) => body.url.by_number(&number_of),
+            Body::PrJoined(body) => body.url.by_number(&number_of),
+            Body::PrLook(body) => body.url.by_number(&number_of),
+            Body::PrHelped(body) => body.url.by_number(&number_of),
+            Body::PrSettled(body) => body.url.by_number(&number_of),
+            Body::PrTagged(body) => body.url.by_number(&number_of),
+            Body::PrUntagged(body) => body.url.by_number(&number_of),
             Body::PrMends(body) => {
-                first(&mut body.url);
-                first(&mut body.mends);
+                body.url.by_number(&number_of);
+                body.mends.by_number(&number_of);
             }
-            Body::PrLook(body) => first(&mut body.url),
-            Body::PrHelped(body) => first(&mut body.url),
-            Body::PrSettled(body) => first(&mut body.url),
-            Body::PrTagged(body) => first(&mut body.url),
-            Body::PrUntagged(body) => first(&mut body.url),
-            Body::Message(body) => judged(&mut body.subject),
-            Body::Verdict(body) => judged(&mut body.subject),
-            Body::ShapeAsked(body) => body.pr.iter_mut().for_each(first),
-            Body::ShapeSettled(body) => body.pr.iter_mut().for_each(first),
-            Body::LookOpened(body) => all(&mut body.requests),
-            Body::LookLater(body) => all(&mut body.requests),
-            Body::Left(body) => {
-                let handed_on = mem::take(&mut body.handed_on).into_iter();
-                let handed_on = handed_on.map(|(mut name, to)| {
-                    first(&mut name);
-                    (name, to)
-                });
-                body.handed_on = handed_on.collect();
+            Body::Message(body) => body.subject.by_number(&number_of),
+            Body::Verdict(body) => body.subject.by_number(&number_of),
+            Body::ShapeAsked(body) => {
+                body.pr.iter_mut().for_each(|pr| pr.by_number(&number_of));
             }
+            Body::ShapeSettled(body) => {
+                body.pr.iter_mut().for_each(|pr| pr.by_number(&number_of));
+            }
+            Body::LookOpened(body) => body.requests.by_number(&number_of),
+            Body::LookLater(body) => body.requests.by_number(&number_of),
+            Body::Left(body) => body.handed_on.by_number(&number_of),
             _ => {}
         }
         self

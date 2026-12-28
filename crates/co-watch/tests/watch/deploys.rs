@@ -1,5 +1,6 @@
 //! The ends of deployments: which task's log tells of one, and that it tells each attempt once.
 
+use co_fixtures::assert_alike;
 use std::{
     collections::{
         BTreeMap,
@@ -341,7 +342,7 @@ fn the_line_holds_the_row_s_words_and_github_s_times() {
         started: at("2026-12-20T09:50:00+00:00"),
         ended: at("2026-12-20T09:58:00+00:00"),
     };
-    assert_eq!(
+    assert_alike!(
         task.events.last().map(|event| &event.body),
         Some(&line.into())
     );

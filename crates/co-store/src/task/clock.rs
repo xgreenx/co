@@ -207,8 +207,8 @@ impl Helped {
                         (name, Timestamp::from(taken))
                     }
                     Body::PrHelped(help) => {
-                        let took = SignedDuration::from_mins(help.minutes.into());
-                        (help.name.as_str(), end - took)
+                        let took = SignedDuration::from_mins(help.help.minutes.into());
+                        (help.help.name.as_str(), end - took)
                     }
                     _ => continue,
                 };

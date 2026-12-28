@@ -2,6 +2,7 @@
 //! capped (`SinceRead`), an approve at the live head (`LiveHead`), no pass asked (`NoPass`), a verdict's message
 //! (`VerdictWithMessage`) and the change `co pr diff` prints (`PrDiff`), and each refusal's words.
 
+use co_fixtures::assert_alike;
 use std::{
     cell::Cell,
     env,
@@ -518,7 +519,7 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
     }
     .to_json()?;
     let back = Event::from_json(&line)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, verdict.into());
+    assert_alike!(back.body, verdict.into());
     Ok(())
 }
 
@@ -2294,7 +2295,7 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
         .to_json()
     };
     let back = Event::from_json(&line(last)?)?.ok_or("a verdict line")?;
-    assert_eq!(back.body, last.clone().into());
+    assert_alike!(back.body, last.clone().into());
     assert!(
         line(whole)?.contains(r#","read":"whole"}"#),
         "{}",

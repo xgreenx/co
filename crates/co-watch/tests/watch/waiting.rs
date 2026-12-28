@@ -324,7 +324,7 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
 
     let approve = |key, role, checks| {
         let verdict = Verdict {
-            subject: subject(APPROVED),
+            subject: subject(APPROVED).into(),
             required: [vec!["developer".to_owned()]].into(),
             checks,
             ..verdict_of(role, Decision::Approve)

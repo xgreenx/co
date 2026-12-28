@@ -1,5 +1,6 @@
 //! `page.rows`: how far each row of a plan is, what it comes after, and what stays off the page.
 
+use co_core::PullRequestRef;
 use std::{
     fs::{
         self,
@@ -321,7 +322,7 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     }
     let url = "https://github.com/acme/shop/pull/71";
     let row = PrRow {
-        url: url.parse().expect("a link"),
+        url: url.parse::<PullRequestRef>().expect("a link").into(),
         row: "Shelf".into(),
         beside: Vec::new(),
     };

@@ -1,6 +1,7 @@
 //! The store as its branch's last commit has it, read from the main checkout: test_scan's `Snapshot` readers, and the
 //! plan `co plan` last committed, which `co take`, `co unassign` and the gate rest on.
 
+use co_fixtures::assert_alike;
 use std::{
     error::Error,
     fs::{
@@ -190,7 +191,7 @@ fn a_log_in_parts_reads_whole_from_the_branch() -> Outcome {
     branch
         .root
         .commit_paths(&paths.each_ref().map(String::as_str), "a cut");
-    assert_eq!(branch.store.snapshot()?.load(&task)?, whole);
+    assert_alike!(branch.store.snapshot()?.load(&task)?, whole);
     Ok(())
 }
 

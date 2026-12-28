@@ -1,6 +1,9 @@
 //! `co look`: who looks whether a merged row works, and what becomes of the row.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     Assigned,
@@ -554,7 +557,11 @@ fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
 fn at_gate(prs: &[&str]) -> LookOpened {
     LookOpened {
         row: "A".into(),
-        requests: prs.iter().map(|pr| pull(pr).into()).collect(),
+        requests: prs
+            .iter()
+            .map(|pr| pull(pr).into())
+            .collect::<BTreeSet<_>>()
+            .into(),
     }
 }
 

@@ -530,7 +530,7 @@ impl Company {
                 };
                 for (by, role) in members {
                     let verdict = Verdict {
-                        subject: Subject::PullRequest(pr.clone()),
+                        subject: Subject::PullRequest(pr.clone()).into(),
                         sha: Some(open.sha.clone()),
                         required: vec![
                             vec!["developer".to_owned()],

@@ -44,7 +44,7 @@ impl Desk {
         self.write_as(
             by,
             Verdict {
-                subject: subject(url),
+                subject: subject(url).into(),
                 required: groups.iter().map(|role| vec![(*role).to_owned()]).collect(),
                 ..verdict_of("developer", Decision::Approve)
             },
@@ -54,7 +54,7 @@ impl Desk {
     /// `url`, linked by `author`, read by `reader` and merged after it.
     fn merged(&self, url: &str, author: &str, reader: &str, groups: &[&str]) -> Outcome {
         let link = PrLinked {
-            url: url.parse()?,
+            url: url.parse::<PullRequestRef>()?.into(),
             author: String::new(),
         };
         self.write_as(author, link)?;
@@ -62,7 +62,7 @@ impl Desk {
         self.write_as(
             "manager",
             PrSettled {
-                url: url.parse()?,
+                url: url.parse::<PullRequestRef>()?.into(),
                 state: PrState::Merged,
             },
         )
@@ -119,7 +119,7 @@ fn a_reader_is_known_by_its_name_in_a_new_session() -> Outcome {
     desk.hire_as("dev-b-anew", "dev-e", "developer", "claude")?;
     desk.merged(ONE, "dev-a", "dev-b", &["developer"])?;
     let read = Verdict {
-        subject: subject(TWO),
+        subject: subject(TWO).into(),
         name: "dev-e".to_owned(),
         ..verdict_of("developer", Decision::Approve)
     };

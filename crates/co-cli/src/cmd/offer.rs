@@ -402,9 +402,9 @@ impl LiveOffers {
         let left = one.task.row_lefts.get(one.row.id());
         let let_go = left
             .filter(|left| left.back.is_none())
-            .map(|left| &left.name);
-        let first = let_go.or_else(|| left?.handed_on.values().next());
-        let lost = one.had.filter(|had| let_go.is_none_or(|name| name != had));
+            .map(|left| left.name.as_str());
+        let first = let_go.or_else(|| Some(left?.handed_on.of(one.task).next()?.1));
+        let lost = one.had.filter(|had| let_go != Some(*had));
         // Whoever had it last and lost it comes after the others.
         let took = one
             .task
@@ -449,7 +449,7 @@ impl LiveOffers {
             let size = round.sizes.get(&member.session).copied().flatten();
             let turn = round.turns.get(&member.session);
             (
-                Some(&member.name) != first,
+                Some(member.name.as_str()) != first,
                 Some(&member.session) == took,
                 named,
                 heard.unwrap_or_default(),

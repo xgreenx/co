@@ -43,7 +43,7 @@ use crate::{
 };
 
 /// The rows a pull request is for, as far as the plan tells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum RowOfPr {
     /// These rows, which the task's log holds.
     Named(Vec<String>),
@@ -602,7 +602,7 @@ impl Company<'_> {
                 rows = task.last_rows.get(pr).cloned().unwrap_or_default();
                 rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
-                    url: pr.name(),
+                    url: pr.name().into(),
                     row: row.clone(),
                     beside: rows.clone(),
                 };

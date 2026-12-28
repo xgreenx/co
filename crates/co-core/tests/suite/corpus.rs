@@ -3,6 +3,7 @@
 //! Run it on a store by path, which it only reads:
 //! `CO_TASKS=<the store> cargo test -p co-core --test suite corpus -- --ignored --nocapture`
 
+use co_fixtures::assert_alike;
 use std::{
     collections::BTreeMap,
     fs,
@@ -111,7 +112,7 @@ fn every_live_line_comes_back() {
                 }
             };
             let written = event.to_json().expect("an event writes");
-            assert_eq!(
+            assert_alike!(
                 Event::from_json(&written).expect("its own line reads"),
                 Some(event),
                 "{at}"

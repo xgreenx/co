@@ -126,8 +126,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         for task in &tasks {
             for given in task.verdicts() {
-                let Some(one) = task
-                    .request_of(&given.body.subject)
+                let Some(one) = given
+                    .body
+                    .subject
+                    .of(task)
+                    .link()
                     .and_then(|pr| merged.get_mut(pr))
                 else {
                     continue;

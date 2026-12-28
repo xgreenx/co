@@ -1,5 +1,6 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
+use co_core::PullRequestRef;
 use std::{
     fs::{
         self,
@@ -170,7 +171,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!(pr.rows, Vec::<String>::new());
 
     let named = PrRow {
-        url: OPEN.parse().expect("a link"),
+        url: OPEN.parse::<PullRequestRef>().expect("a link").into(),
         row: "Cart".into(),
         beside: vec!["Shelf".into()],
     };

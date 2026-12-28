@@ -1,5 +1,6 @@
 //! What the threads of the tasks from the chat hear, over a real store.
 
+use co_core::PullRequestRef;
 use std::{
     fs,
     slice,
@@ -96,7 +97,10 @@ impl Given {
 
 fn linked() -> PrLinked {
     PrLinked {
-        url: URL.parse().expect("a pull request link"),
+        url: URL
+            .parse::<PullRequestRef>()
+            .expect("a pull request link")
+            .into(),
         author: String::new(),
     }
 }
@@ -112,7 +116,7 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
     given.writes(linked())?;
     given.writes(PrSettled {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         state: PrState::Merged,
     })?;
     given.writes(step(Step::Done, "painted"))?;

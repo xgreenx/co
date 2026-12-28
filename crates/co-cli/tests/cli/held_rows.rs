@@ -126,7 +126,7 @@ fn a_row_that_a_look_opened_again_is_offered_with_what_was_found() {
     offers.case.plans();
     let opened = LookOpened {
         row: "Page".into(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
     };
     let ended = LookEnded {
         row: "Page".into(),

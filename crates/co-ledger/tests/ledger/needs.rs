@@ -266,7 +266,7 @@ impl Case {
             .cloned()
             .unwrap_or_else(|| key.to_owned());
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             required: required
                 .iter()
                 .map(|group| group.iter().map(|g| (*g).to_owned()).collect())
@@ -794,7 +794,7 @@ mod approved_ours {
         case.github.states.insert(URL.into(), PrState::Open);
         assert_eq!(case.after(SignedDuration::from_mins(60))?.approved.len(), 1);
         let pushed = Message {
-            subject: subject(URL),
+            subject: subject(URL).into(),
             sha: commit_id(&"c".repeat(40)),
             role: "developer".into(),
             required: vec![vec!["developer".to_owned()], vec!["manager".to_owned()]]

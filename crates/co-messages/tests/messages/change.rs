@@ -1,5 +1,6 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
+use co_fixtures::assert_alike;
 use std::{
     collections::BTreeSet,
     fs,
@@ -406,10 +407,10 @@ fn each_word_changes_its_task_under_its_number() {
     let task = desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
     let word = Some(id("W-0001"));
     let to = Orbit::Later;
-    assert_eq!(task.last_event(), ("owner", &Moved { to, word }.into()));
+    assert_alike!(task.last_event(), ("owner", &Moved { to, word }.into()));
 
     let task = desk.press(2, desk.pause(true)).expect("the pause");
-    assert_eq!(
+    assert_alike!(
         task.last_event(),
         ("owner", &Paused { word: id("W-0002") }.into())
     );
@@ -418,7 +419,7 @@ fn each_word_changes_its_task_under_its_number() {
     let task = desk
         .press(3, desk.pause(false))
         .expect("the end of the pause");
-    assert_eq!(
+    assert_alike!(
         task.last_event(),
         ("owner", &Resumed { word: id("W-0003") }.into())
     );
@@ -533,7 +534,7 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
             .press("this Mac, Safari", form, word)
             .expect("a word");
         for _ in 0..2 {
-            assert_eq!(desk.applied(&said).expect("the order"), Applied::Order);
+            assert_alike!(desk.applied(&said).expect("the order"), Applied::Order);
         }
     }
     let placed = || {
@@ -607,11 +608,11 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
         desk.applied(&said).map_err(|why| why.to_string())
     };
     let closed = format!("{}/D is no open row", desk.task);
-    assert_eq!(place(1, "D"), Err(closed));
-    assert_eq!(place(2, "B"), Ok(Applied::Order));
+    assert_alike!(place(1, "D"), Err(closed));
+    assert_alike!(place(2, "B"), Ok(Applied::Order));
     let old =
         "the order changed since you read it; the list shows it as it is now".to_owned();
-    assert_eq!(place(3, "A"), Err(old));
+    assert_alike!(place(3, "A"), Err(old));
     let unset = Word::UnsetRow {
         task: desk.task.clone(),
         row: "B".parse().expect("a row"),
@@ -622,7 +623,7 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
         .press("this Mac, Safari", 4, unset)
         .expect("a word");
     let refused = desk.applied(&said).map_err(|why| why.to_string());
-    assert_eq!(
+    assert_alike!(
         refused,
         Err(format!("{}/B has no place of its own", desk.task))
     );
@@ -870,7 +871,7 @@ fn a_word_on_the_builds_is_written_once_and_taken_back() {
         .press("this Mac, Safari", 2, quiet(true))
         .expect("a word");
     for _ in 0..2 {
-        assert_eq!(
+        assert_alike!(
             desk.applied(&said).expect("slowly"),
             Applied::Builds { slow: true }
         );
@@ -1002,7 +1003,7 @@ fn a_go_on_lifts_the_stop_before_it_once() {
             .expect("a word")
     };
     let work = |said: &Said, held| {
-        assert_eq!(
+        assert_alike!(
             desk.applied(said).expect("a change"),
             Applied::Work { held }
         )
@@ -1109,7 +1110,7 @@ fn a_word_moves_a_row_and_its_undo_sets_it_back() {
         to: Some(Orbit::Later),
         word: Some(id("W-0001")),
     };
-    assert_eq!(task.last_event(), ("owner", &moved.into()));
+    assert_alike!(task.last_event(), ("owner", &moved.into()));
     desk.press(2, desk.row_orbit("Menu", Orbit::Next))
         .expect("the second move");
     let task = desk
@@ -1381,7 +1382,7 @@ fn a_cancel_drops_its_row_and_the_undo_gives_it_its_state_back() {
             state: Some("held (the bank)".into()),
             word: id("W-0001"),
         };
-        assert_eq!(task.last_event(), ("owner", &cancelled.into()));
+        assert_alike!(task.last_event(), ("owner", &cancelled.into()));
         assert_eq!(task.cancelled.keys().collect::<Vec<_>>(), ["Till"]);
         assert_eq!(desk.states(), ["open", "dropped"]);
     }

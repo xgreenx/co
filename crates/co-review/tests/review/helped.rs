@@ -55,12 +55,19 @@ fn a_help_is_told_once_and_stands_in_the_thread_of_its_request() -> Outcome {
     let desk = desk()?;
     for _ in 0..2 {
         let told = desk.co("team-lead").helped(&help(URL, "merged main in")?)?;
-        assert_eq!(told.to_string(), "dry-team-lead, 10 min: merged main in");
+        assert_eq!(
+            told.help.to_string(),
+            "dry-team-lead, 10 min: merged main in"
+        );
     }
     desk.co("peer").helped(&help(URL, "merged main in")?)?;
 
     let task = desk.store().load(&desk.task)?;
-    let helpers: Vec<&str> = task.helps.iter().map(|help| &*help.body.name).collect();
+    let helpers: Vec<&str> = task
+        .helps
+        .iter()
+        .map(|help| &*help.body.help.name)
+        .collect();
     assert_eq!(helpers, ["dry-team-lead", "dry-peer"]);
     let thread = desk.file(&Task::thread_path(&pull(URL)));
     assert!(
@@ -92,7 +99,7 @@ fn what_is_no_help_for_somebody_else_is_recorded_nowhere() -> Outcome {
     assert!(help(URL, " ").is_err());
 
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.helps, []);
+    assert!(task.helps.is_empty(), "{:?}", task.helps);
     Ok(())
 }
 
@@ -109,7 +116,7 @@ fn a_request_has_its_own_helps_alone() -> Outcome {
     let at = pull(URL);
     let own: Vec<&PrHelped> = task.helps_of(&at).map(|help| &help.body).collect();
     assert_eq!(own.len(), 1);
-    assert_eq!(own[0].what, "mended a test");
+    assert_eq!(own[0].help.what, "mended a test");
     Ok(())
 }
 

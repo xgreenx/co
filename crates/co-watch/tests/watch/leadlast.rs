@@ -1,6 +1,7 @@
 //! The requests that lack their lead's verdict alone: who is asked, when, once for each turn, and what takes the ask
 //! back.
 
+use co_core::PullRequestRef;
 use co_fixtures::github::APP_LOGIN;
 use std::{
     sync::Arc,
@@ -136,7 +137,7 @@ impl Asks {
                 .into();
             let verdict = Verdict {
                 required: required.into(),
-                subject: url.parse().unwrap(),
+                subject: url.parse::<PullRequestRef>().unwrap().into(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
             };

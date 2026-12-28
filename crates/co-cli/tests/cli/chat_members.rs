@@ -1,5 +1,6 @@
 //! What a member does in the chat: who may, what the thread then hears, and what is let go.
 
+use co_core::PullRequestRef;
 use std::{
     fs,
     sync::Arc,
@@ -214,7 +215,7 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
     let opened = last(&desk.fetches(None)?);
     assert_eq!(desk.says(MANAGER, &id, "Which door?")?, None);
     let linked = PrLinked {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         author: String::new(),
     };
     desk.office.writes(&id, linked)?;

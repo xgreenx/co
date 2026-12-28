@@ -172,7 +172,7 @@ pub enum Merges {
 }
 
 /// What a take gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Took {
     /// The task, with the takes.
     pub task: Task,
@@ -1291,12 +1291,12 @@ impl Company<'_> {
             }
             for url in now.goes_with(row.id()) {
                 let linked = PrLinked {
-                    url: url.clone(),
+                    url: url.clone().into(),
                     author: String::new(),
                 };
                 self.append(write, task_id.as_str(), linked.into(), None)?;
                 let named = PrRow {
-                    url,
+                    url: url.into(),
                     row: row.id().to_owned(),
                     beside: Vec::new(),
                 };

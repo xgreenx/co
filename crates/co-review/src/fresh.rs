@@ -186,7 +186,7 @@ impl<'t> Judged<'t> {
         let Body::Verdict(verdict) = &event.body else {
             return;
         };
-        let Some(pr) = task.request_of(&verdict.subject) else {
+        let Some(pr) = verdict.subject.of(task).link() else {
             return;
         };
         if task.self_reviewer(pr) == Some(task.member_id(&event.session)) {

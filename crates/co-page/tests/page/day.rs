@@ -274,7 +274,7 @@ pub(crate) fn resolved(decision: &str) -> Body {
 
 pub(crate) fn verdict(on: &str) -> Verdict {
     Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         sha: None,
         role: "developer".into(),
         decision: Decision::Changes,
@@ -427,11 +427,11 @@ fn a_change_with_a_number_is_told_by_its_request() {
         }
         let name = || ChangeName::from(ChangeId::after(0));
         let link = PrLinked {
-            url: name(),
+            url: name().into(),
             author: String::new(),
         };
         let end = PrSettled {
-            url: name(),
+            url: name().into(),
             state: PrState::Merged,
         };
         page.log(task, 2, "local_dev", link.into());

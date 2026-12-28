@@ -52,6 +52,7 @@ mod seen;
 mod settings_stamp;
 mod sha;
 mod staff;
+mod stored;
 mod subject;
 mod text;
 mod there;
@@ -109,6 +110,7 @@ pub use event::{
     Fix,
     Found,
     Granted,
+    HelpGiven,
     Joined,
     KeptBack,
     LastRows,
@@ -328,6 +330,11 @@ pub use staff::{
     StaffList,
     StaffRoute,
     StaffRow,
+};
+pub use stored::{
+    Opened,
+    Shows,
+    Stored,
 };
 pub use subject::{
     ChangeName,

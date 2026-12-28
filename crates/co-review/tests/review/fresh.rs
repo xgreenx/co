@@ -157,7 +157,8 @@ impl Desk {
         self.write_as(
             key,
             Verdict {
-                subject: subject(&format!("https://github.com/acme/shop/pull/{number}")),
+                subject: subject(&format!("https://github.com/acme/shop/pull/{number}"))
+                    .into(),
                 sha: Some(commit_id(&letter.repeat(40))),
                 ..verdict_of("developer", Decision::Approve)
             },
@@ -246,7 +247,7 @@ fn leaves(row: &str, branch: Option<PushRef>) -> Left {
         changes: said(),
         because: None,
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     }
 }
 
@@ -534,7 +535,8 @@ fn a_member_that_waits_gets_no_look_before_its_empty_conversation() -> Outcome {
     desk.logs_end("dev-row", "A", None)?;
     let opened = LookOpened {
         row: "F".to_owned(),
-        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7").into()]),
+        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7").into()])
+            .into(),
     };
     desk.write_as(MANAGER, opened)?;
     let free = [Subtask {

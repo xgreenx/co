@@ -1,5 +1,6 @@
 //! `co change open`: a branch becomes a change of a task by its number, and its reviewers read it at its head.
 
+use co_fixtures::assert_alike;
 use std::{
     fmt,
     time::Duration,
@@ -110,7 +111,7 @@ impl OpensChanges for Desk {
         self.write_as(
             key,
             Verdict {
-                subject: Subject::Change(change),
+                subject: Subject::Change(change).into(),
                 sha: Some(commit_id(sha)),
                 ..verdict_of(role, decision)
             },
@@ -311,7 +312,7 @@ fn a_change_is_for_the_rows_it_names() -> Outcome {
     );
     let row = desk.co("developer").open_row(desk.id(), "A")?;
     let named = desk.co("developer").row_of(desk.id(), &name, Some(row))?;
-    assert_eq!(named, RowOfPr::Named(vec!["A".into()]));
+    assert_alike!(named, RowOfPr::Named(vec!["A".into()]));
     assert_eq!(desk.now()?.rows_of(&name), ["A"]);
     Ok(())
 }
@@ -383,7 +384,7 @@ fn a_verdict_given_on_the_link_before_still_counts() -> Outcome {
         desk.write_as(
             key,
             Verdict {
-                subject: pr.subject(),
+                subject: pr.subject().into(),
                 sha: Some(commit_id(HEAD)),
                 ..verdict_of(role, Decision::Approve)
             },

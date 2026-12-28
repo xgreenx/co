@@ -408,7 +408,7 @@ impl Post<'_, '_> {
         reviewer: &str,
         verdict: &Verdict,
     ) -> Result<(), Refusal> {
-        let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
+        let mut text = format!("{}: {}", asked.task.id, Recorded(asked.task, verdict));
         let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
         if corrected {
             text.push_str("Would one line have saved this round? `co memory propose`");
@@ -1016,16 +1016,21 @@ impl Writer {
 }
 
 /// The line `co verdict` prints for what it recorded.
-struct Recorded<'a>(&'a Verdict);
+struct Recorded<'a>(&'a Task, &'a Verdict);
 
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verdict = self.0;
+        let Recorded(task, verdict) = self;
         write!(f, "recorded: {}", called(verdict.role.as_str()))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
-        write!(f, " {} on {}", verdict.decision, verdict.subject)?;
+        write!(
+            f,
+            " {} on {}",
+            verdict.decision,
+            verdict.subject.of(*task).first()
+        )?;
         if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }

@@ -1,6 +1,7 @@
 //! Tasks in a store: a new task from the build's templates, its events appended under the store lock, each write
 //! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
 
+use co_fixtures::assert_alike;
 use std::{
     convert::Infallible,
     fs::{
@@ -217,7 +218,7 @@ fn its_creator_manages_it_at_intake() {
     let task = folder.create("One", &manager);
     assert_eq!(task.role_of(&manager), Some("manager"));
     assert_eq!(task.step(), Step::Intake);
-    assert_eq!(folder.store().load("T-0001").expect("the task"), task);
+    assert_alike!(folder.store().load("T-0001").expect("the task"), task);
 }
 
 /// A template's `$id`, `$title` and `$repos` are filled in, `$$` is a `$`, and a name with no value stays as written.
@@ -534,7 +535,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &developer, checked.into(), None)
         .expect("a verdict with checks");
     let message = Message {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: commit_id(HEAD),
         role: "team-lead".into(),
         required: Default::default(),
@@ -614,7 +615,7 @@ fn advance_writes_until_the_decision_takes_none() {
     let steps: Vec<Step> = task.steps.iter().map(|s| s.step).collect();
     assert_eq!(steps, [Step::Intake, Step::Triage, Step::Execution]);
     let log = folder.file(&task.id, CURRENT);
-    assert_eq!(advance(), task);
+    assert_alike!(advance(), task);
     assert_eq!(folder.file(&task.id, CURRENT), log);
 }
 
@@ -799,7 +800,7 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
             .append(&task.id, &developer, link.into(), None)
             .expect("a link");
         let review = Verdict {
-            subject: subject(&url),
+            subject: subject(&url).into(),
             ..verdict_of("developer", Decision::Approve)
         };
         folder
@@ -981,7 +982,7 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
         assert!(unjudged.holds(&subject(on)), "{on}");
     }
     let given = |on: &str| Verdict {
-        subject: subject(on),
+        subject: subject(on).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for on in ["C-0001", link, URL] {
@@ -992,7 +993,7 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
     let task = folder.store().load(&task.id).expect("a task");
     let judged: Vec<String> = task
         .verdicts()
-        .map(|given| given.body.subject.to_string())
+        .map(|given| given.body.subject.of(&task).first().to_string())
         .collect();
     assert_eq!(judged, ["route", "C-0001", "C-0001", URL]);
     for on in ["C-0001", link] {
@@ -1009,7 +1010,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let message = Message {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: commit_id(HEAD),
         role: "security-auditor".into(),
         required: Default::default(),
@@ -1050,7 +1051,7 @@ fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
     );
 
     let approve = Verdict {
-        subject: subject(link),
+        subject: subject(link).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     folder

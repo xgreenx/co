@@ -94,7 +94,7 @@ fn looking() -> Outcome<Desk> {
     ])?;
     let opened = LookOpened {
         row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21)).into()]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]).into(),
     };
     desk.write_as("dev-two", opened)?;
     desk.co("dev-row").take_look(desk.id(), "A")?;

@@ -747,7 +747,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             if !row.closed() && row.state.is_some() {
                 let merged = LookOpened {
                     row: row.id().to_owned(),
-                    requests: look.requests.clone(),
+                    requests: look.requests.clone().into(),
                 };
                 match self.looks.open(&id, merged) {
                     Ok(tells) => round.tells.extend(tells),

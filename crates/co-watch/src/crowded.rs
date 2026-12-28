@@ -511,7 +511,7 @@ impl<'l> Look<'l> {
     fn finished(&self, pr: &PullRequestRef, tip: &Tip) -> bool {
         self.index.open().any(|task| {
             let mut own = task.verdicts().filter(|given| {
-                task.request_of(&given.body.subject) == Some(pr)
+                given.body.subject.of(task).link() == Some(pr)
                     && Some(task.member_id(given.session)) == task.self_reviewer(pr)
             });
             let last = own.next_back();
@@ -528,7 +528,7 @@ impl<'l> Look<'l> {
         let judges = self.index.open().flat_map(|task| {
             let verdicts = task
                 .verdicts()
-                .filter(|given| task.request_of(&given.body.subject) == Some(&one.pr));
+                .filter(|given| given.body.subject.of(task).link() == Some(&one.pr));
             verdicts.map(|given| task.member_id(given.session))
         });
         judges.filter(|judge| Some(*judge) != author).collect()

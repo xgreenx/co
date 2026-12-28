@@ -1,6 +1,7 @@
 //! `co leave`: a member lets go of a row it took, with how far it came and the question the row waits for; the row
 //! reads free again, and nobody takes it before the answer.
 
+use co_fixtures::assert_alike;
 use std::{
     collections::BTreeMap,
     fs,
@@ -134,11 +135,11 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         changes: "yes: one file; no: a file a task".to_owned(),
         because: None,
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     };
-    assert_eq!(task.row_lefts.get("A"), Some(&left));
+    assert_alike!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
-    assert_eq!(last, Some(&Body::from(left)));
+    assert_alike!(last, Some(&Body::from(left)));
     assert!(!task.row_takes.contains_key("A"), "the take ended");
     Ok(())
 }
@@ -181,7 +182,7 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         changes: String::new(),
         because: Some("is off".to_owned()),
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     };
     let refused = desk
         .co("watcher")
@@ -198,7 +199,7 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         .co("watcher")
         .take_back(desk.id(), taken, left.clone())?;
     assert_eq!(row.owner, "free (developer)");
-    assert_eq!(task.row_lefts.get("A"), Some(&left));
+    assert_alike!(task.row_lefts.get("A"), Some(&left));
     Ok(())
 }
 
@@ -684,7 +685,11 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     assert_eq!(row.owner, "free (developer)");
     let kept = |task: &Task| -> Outcome<(Option<String>, BTreeMap<ChangeName, String>)> {
         let left = task.row_lefts.get("A").ok_or("no let-go")?;
-        Ok((left.back.clone(), left.handed_on.clone()))
+        let handed_on = left
+            .handed_on
+            .of(task)
+            .map(|(request, name)| (request.first().into_owned(), name.to_owned()));
+        Ok((left.back.clone(), handed_on.collect()))
     };
     let why = Some("The door comes first.".to_owned());
     assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
@@ -737,7 +742,7 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
         "{other}"
     );
     let verdict = || Verdict {
-        subject: Subject::from(&url),
+        subject: Subject::from(&url).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for member in ["dev-11", "dev-12"] {
@@ -813,7 +818,7 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
         desk.hire(member, "developer", "claude")?;
     }
     let verdict = || Verdict {
-        subject: Subject::from(&url),
+        subject: Subject::from(&url).into(),
         ..verdict_of("developer", Decision::Approve)
     };
     for member in ["dev-9", "dev-11"] {

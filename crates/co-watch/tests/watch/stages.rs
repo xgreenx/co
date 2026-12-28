@@ -17,6 +17,7 @@ use co_core::{
     Build,
     Decision,
     Found,
+    HelpGiven,
     LookEnded,
     LookOpened,
     LookTaken,
@@ -845,9 +846,11 @@ fn a_row_names_who_helped_with_its_request() {
     let epic = Epic::open();
     let help = PrHelped {
         url: pull(URL).into(),
-        name: "dry-peer".to_owned(),
-        what: "merged main in".to_owned(),
-        minutes: 10,
+        help: HelpGiven {
+            name: "dry-peer".to_owned(),
+            what: "merged main in".to_owned(),
+            minutes: 10,
+        },
     };
     epic.folder
         .append(&epic.task, &session("local_peer"), help.into(), None)
@@ -1084,7 +1087,7 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     let row = || "Oven".to_owned();
     says(Body::from(LookOpened {
         row: row(),
-        requests: BTreeSet::from([pull(URL).into()]),
+        requests: BTreeSet::from([pull(URL).into()]).into(),
     }));
     let free = "its last look is free since 2026-12-17T10:00:00";
     oven(Stage::Merged, "merged, last look", free);

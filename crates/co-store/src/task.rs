@@ -24,7 +24,6 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
-        HashMap,
     },
     fmt,
     str::FromStr,
@@ -73,6 +72,7 @@ use co_core::{
     RunRef,
     ScopePlaces,
     Sha,
+    Shows,
     Subject,
     TEAM_LEAD,
     TaskId,
@@ -322,7 +322,7 @@ impl<B: Clone> Recorded<B> {
 }
 
 /// A verdict as its event recorded it: when, by which session, and the verdict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Given<'t> {
     /// When.
     pub at: At,
@@ -407,7 +407,7 @@ pub enum TagNote {
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Task {
     /// Its id, `T-0001`.
     pub id: String,
@@ -528,11 +528,11 @@ pub struct Task {
     /// Every event, in order.
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
-    pub threads: HashMap<Subject, Vec<usize>>,
+    pub threads: IndexMap<Subject, Vec<usize>>,
     /// The linked PRs that are for each plan row, by its id: `pr_rows` from the other side.
-    pub row_prs: HashMap<String, Vec<ChangeName>>,
+    pub row_prs: IndexMap<String, Vec<ChangeName>>,
     /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
-    pub row_events: HashMap<String, Vec<usize>>,
+    pub row_events: IndexMap<String, Vec<usize>>,
     /// The repositories of the PRs it links or holds a verdict on.
     pub pr_repos: BTreeSet<Repo>,
 }
@@ -548,6 +548,17 @@ pub struct Note<'t> {
     pub by: &'t str,
     /// What it says.
     pub told: &'t Told,
+}
+
+impl Shows for Task {
+    fn number_of(&self, link: &PullRequestRef) -> Option<ChangeId> {
+        self.shown.get(link).copied()
+    }
+
+    fn link_of_number(&self, number: ChangeId) -> Option<&PullRequestRef> {
+        let mut shown = self.shown.iter();
+        shown.find(|(_, one)| **one == number).map(|(pr, _)| pr)
+    }
 }
 
 impl Task {
@@ -658,11 +669,13 @@ impl Task {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
                 let member = self.member_id(&session).to_owned();
-                for pr in left.handed_on.keys() {
-                    self.wrote
-                        .entry(pr.clone())
-                        .or_default()
-                        .insert(member.clone());
+                let handed: Vec<ChangeName> = left
+                    .handed_on
+                    .of(&*self)
+                    .map(|(pr, _)| pr.first().into_owned())
+                    .collect();
+                for pr in handed {
+                    self.wrote.entry(pr).or_default().insert(member.clone());
                 }
                 self.row_lefts.insert(row, (**left).clone());
             }
@@ -714,14 +727,14 @@ impl Task {
                 self.shows(&link, number);
             }
             Body::PrLinked(linked) => {
+                let url = linked.url.of(&*self).first().into_owned();
                 let author = self.member_id(&session).to_owned();
-                if self.prs.insert(linked.url.clone(), author.clone()) != Some(author) {
-                    self.names_rows(&linked.url, None);
+                if self.prs.insert(url.clone(), author.clone()) != Some(author) {
+                    self.names_rows(&url, None);
                 }
-                self.links_repo(linked.url.pull_request());
+                self.links_repo(linked.url.of(&*self).link().cloned().as_ref());
                 if !linked.author.is_empty() {
-                    self.outside
-                        .insert(linked.url.clone(), linked.author.clone());
+                    self.outside.insert(url.clone(), linked.author.clone());
                 }
             }
             Body::PrLook(look) => {
@@ -733,13 +746,14 @@ impl Task {
                     .insert(outside.url.clone().into(), outside.author.clone());
             }
             Body::PrRow(named) => {
+                let url = named.url.of(&*self).first().into_owned();
                 let rows: Vec<String> =
                     named.beside.iter().chain([&named.row]).cloned().collect();
-                match self.designs.get_mut(&named.url) {
+                match self.designs.get_mut(&url) {
                     Some(held) => *held = rows,
                     None => {
-                        self.last_rows.insert(named.url.clone(), rows.clone());
-                        self.names_rows(&named.url, Some(rows));
+                        self.last_rows.insert(url.clone(), rows.clone());
+                        self.names_rows(&url, Some(rows));
                     }
                 }
             }
@@ -749,28 +763,31 @@ impl Task {
                 }
             }
             Body::PrRowLeft(left) => {
-                if let Some(mut rows) = self.pr_rows.get(&left.url).cloned() {
+                let url = left.url.of(&*self).first().into_owned();
+                if let Some(mut rows) = self.pr_rows.get(&url).cloned() {
                     rows.retain(|row| *row != left.row);
-                    self.names_rows(&left.url, Some(rows));
+                    self.names_rows(&url, Some(rows));
                 }
-                if let Some(rows) = self.last_rows.get_mut(&left.url) {
+                if let Some(rows) = self.last_rows.get_mut(&url) {
                     rows.retain(|row| *row != left.row);
                 }
             }
             Body::PrJoined(joined) => {
-                let joins = self.joins.entry(joined.url.clone()).or_default();
+                let url = joined.url.of(&*self).first().into_owned();
+                let joins = self.joins.entry(url.clone()).or_default();
                 for row in &joined.rows {
                     joins.entry(row.clone()).or_insert_with(|| Mark {
                         at: event.at,
                         session: session.clone(),
                     });
                 }
-                self.last_rows
-                    .insert(joined.url.clone(), joined.rows.clone());
-                self.names_rows(&joined.url, Some(joined.rows.clone()));
+                self.last_rows.insert(url.clone(), joined.rows.clone());
+                self.names_rows(&url, Some(joined.rows.clone()));
             }
             Body::PrMends(mend) => {
-                self.mends.insert(mend.url.clone(), mend.mends.clone());
+                let url = mend.url.of(&*self).first().into_owned();
+                let merged = mend.mends.of(&*self).first().into_owned();
+                self.mends.insert(url, merged);
             }
             Body::PushCounts(counts) => {
                 let subject = Subject::Push(counts.push.clone());
@@ -801,11 +818,12 @@ impl Task {
                 self.pushed.insert(counts.url.clone(), (**counts).clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
-                self.settled.shift_remove(&settled.url);
+                let url = settled.url.of(&*self).first().into_owned();
+                self.settled.shift_remove(&url);
             }
             Body::PrSettled(settled) => {
-                self.settled
-                    .insert(settled.url.clone(), Recorded::of(&event, settled));
+                let url = settled.url.of(&*self).first().into_owned();
+                self.settled.insert(url, Recorded::of(&event, settled));
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
@@ -814,20 +832,21 @@ impl Task {
                 self.runs_over.insert(over.run);
             }
             Body::PrTagged(tagged) => {
+                let url = tagged.url.of(&*self).first().into_owned();
                 if Designs::is_seat(&tagged.importance)
-                    && !self.designs.contains_key(&tagged.url)
+                    && !self.designs.contains_key(&url)
                 {
-                    let rows = self.rows_of(&tagged.url).to_vec();
-                    self.names_rows(&tagged.url, None);
-                    self.designs.insert(tagged.url.clone(), rows);
+                    let rows = self.rows_of(&url).to_vec();
+                    self.names_rows(&url, None);
+                    self.designs.insert(url.clone(), rows);
                 }
-                let tags = self.tags.entry(tagged.url.clone()).or_default();
+                let tags = self.tags.entry(url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
                     tags.push(tagged.importance.clone());
                 }
-                let groups = self.tagged.entry(tagged.url.clone()).or_default();
+                let groups = self.tagged.entry(url.clone()).or_default();
                 groups.insert(tagged.importance.clone(), tagged.groups.clone());
-                let notes = self.tag_notes.entry(tagged.url.clone()).or_default();
+                let notes = self.tag_notes.entry(url.clone()).or_default();
                 match tagged.holds.is_empty() {
                     true => drop(notes.shift_remove(&tagged.importance)),
                     false => {
@@ -837,16 +856,17 @@ impl Task {
                 }
             }
             Body::PrUntagged(untagged) => {
-                let kept = self.tags.get(&untagged.url).into_iter().flatten();
+                let url = untagged.url.of(&*self).first().into_owned();
+                let kept = self.tags.get(&url).into_iter().flatten();
                 let kept = kept
                     .filter(|t| **t != untagged.importance)
                     .cloned()
                     .collect();
-                self.tags.insert(untagged.url.clone(), kept);
-                if let Some(groups) = self.tagged.get_mut(&untagged.url) {
+                self.tags.insert(url.clone(), kept);
+                if let Some(groups) = self.tagged.get_mut(&url) {
                     groups.shift_remove(&untagged.importance);
                 }
-                let notes = self.tag_notes.entry(untagged.url.clone()).or_default();
+                let notes = self.tag_notes.entry(url.clone()).or_default();
                 match &untagged.reason {
                     Some(why) => {
                         let places = match notes.get(&untagged.importance) {
@@ -865,7 +885,8 @@ impl Task {
             }
             Body::Verdict(verdict) => {
                 self.judged.push(self.events.len());
-                self.links_repo(verdict.subject.pull_request());
+                let link = verdict.subject.of(&*self).link().cloned();
+                self.links_repo(link.as_ref());
             }
             Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
@@ -977,8 +998,7 @@ impl Task {
             | Body::FeatureSaid(_)
             | Body::Message(_) => {}
         }
-        if let Some(subject) = Entry::threaded(&event) {
-            let first = self.first_name(&subject).into_owned();
+        if let Some(first) = Entry::threaded(&event, self) {
             self.threads
                 .entry(first)
                 .or_default()
@@ -1015,7 +1035,7 @@ impl Task {
     fn shows(&mut self, link: &PullRequestRef, number: ChangeId) {
         self.links_repo(Some(link));
         self.shown.insert(link.clone(), number);
-        if let Some(before) = self.threads.remove(&Subject::from(link)) {
+        if let Some(before) = self.threads.shift_remove(&Subject::from(link)) {
             let thread = self.threads.entry(Subject::Change(number)).or_default();
             thread.extend(before);
             thread.sort_unstable();
@@ -1203,14 +1223,9 @@ impl Task {
     pub fn request_of<'s>(&'s self, subject: &'s Subject) -> Option<&'s PullRequestRef> {
         match subject {
             Subject::PullRequest(pr) => Some(pr),
-            Subject::Change(number) => self.shows_number(number),
+            Subject::Change(number) => self.link_of_number(*number),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         }
-    }
-
-    fn shows_number(&self, number: &ChangeId) -> Option<&PullRequestRef> {
-        let mut shown = self.shown.iter();
-        shown.find(|(_, one)| *one == number).map(|(pr, _)| pr)
     }
 
     /// Whether `one` and `other` name one change, each by its number or by the PR that shows it.
@@ -1222,14 +1237,14 @@ impl Task {
     pub fn shown_by<'s>(&'s self, change: &'s ChangeName) -> Option<&'s PullRequestRef> {
         match change {
             ChangeName::PullRequest(pr) => Some(pr),
-            ChangeName::Number(number) => self.shows_number(number),
+            ChangeName::Number(number) => self.link_of_number(*number),
         }
     }
 
     /// The PR that `body` links, on its own or as the one that shows a change opened before it.
     pub fn links<'s>(&'s self, body: &'s Body) -> Option<&'s PullRequestRef> {
         match body {
-            Body::PrLinked(linked) => self.shown_by(&linked.url),
+            Body::PrLinked(linked) => linked.url.of(self).link(),
             Body::ChangeShown(shown) => Some(&shown.url),
             _ => None,
         }
@@ -1240,7 +1255,9 @@ impl Task {
         match body {
             Body::ChangeOpened(opened) => self.is_one(pr, &opened.change.into()),
             Body::ChangeShown(shown) => self.is_one(pr, &shown.change.into()),
-            Body::PrLinked(linked) => self.is_one(pr, &linked.url),
+            Body::PrLinked(linked) => {
+                self.is_one(pr, linked.url.of(self).first().as_ref())
+            }
             _ => false,
         }
     }
@@ -1377,13 +1394,13 @@ impl Task {
         let first = self.first_name(&pr.subject()).into_owned();
         self.helps
             .iter()
-            .filter(move |help| *self.first_name(&help.body.url.subject()) == first)
+            .filter(move |help| help.body.url.of(self).first().subject() == first)
     }
 
     /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.
     pub fn look_of(&self, row: &str) -> Option<&PrLook> {
         let closed = |look: &&PrLook| {
-            let settled = self.settled.get(&look.url);
+            let settled = self.settled.get(look.url.of(self).first().as_ref());
             settled.is_some_and(|settled| settled.body.state == PrState::Closed)
         };
         self.looks.get(row).filter(|look| !closed(look))
@@ -1454,7 +1471,9 @@ impl Task {
         let open = self
             .unsettled_links()
             .filter(|(_, by)| self.names.get(*by) == Some(&left.name))
-            .filter(|(pr, _)| left.handed_on.contains_key(*pr));
+            .filter(|(pr, _)| {
+                left.handed_on.of(self).any(|(one, _)| *one.first() == **pr)
+            });
         open.map(|(pr, _)| pr.clone()).collect()
     }
 
@@ -1844,7 +1863,7 @@ impl Task {
     pub fn requests(&self) -> impl Iterator<Item = &PullRequestRef> {
         let judged = self
             .verdicts()
-            .filter_map(|given| self.request_of(&given.body.subject));
+            .filter_map(|given| given.body.subject.of(self).link());
         self.linked_prs().chain(judged)
     }
 

@@ -449,7 +449,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .asked
                 .pr
                 .as_ref()
-                .filter(|other| !task.is_one(pr, other))
+                .map(|other| other.of(task).first())
+                .filter(|other| !task.is_one(pr, other.as_ref()))
             {
                 let _ = writeln!(
                     text,

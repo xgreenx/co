@@ -405,7 +405,7 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
         desk.link(&desk.task, OTHER)?;
         if sent_back {
             let changes = Verdict {
-                subject: subject(OTHER),
+                subject: subject(OTHER).into(),
                 ..verdict_of("architect", Decision::Changes)
             };
             desk.write_as("architect", changes)?;
@@ -528,7 +528,7 @@ fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
         Step::Execution
     );
     let changes = Verdict {
-        subject: subject(OTHER),
+        subject: subject(OTHER).into(),
         ..verdict_of("architect", Decision::Changes)
     };
     desk.write_as("architect", changes)?;

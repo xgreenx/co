@@ -263,7 +263,7 @@ impl TaskFolder {
             note: String::new(),
         };
         let route = Verdict {
-            subject: Subject::Route,
+            subject: Subject::Route.into(),
             sha: None,
             ..verdict_of("security-auditor", Decision::Approve)
         };
@@ -388,7 +388,7 @@ pub fn resolved(id: &str) -> Resolved {
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: subject(URL),
+        subject: subject(URL).into(),
         sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,

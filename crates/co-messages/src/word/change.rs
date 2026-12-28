@@ -115,7 +115,7 @@ pub struct Changes<'c> {
 }
 
 /// What a word changed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Applied {
     /// Nothing in the store: the word is for a member.
     Nothing,

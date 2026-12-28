@@ -221,10 +221,9 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         met: Vec::new(),
     };
     let task = desk.task()?;
-    let said = task
-        .events
-        .iter()
-        .filter(|event| event.body == Body::from(finished.clone()));
+    let said = task.events.iter().filter(
+        |event| matches!(&event.body, Body::Finished(kept) if **kept == finished),
+    );
     assert_eq!(said.count(), 1);
     Ok(())
 }

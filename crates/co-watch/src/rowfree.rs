@@ -30,6 +30,7 @@ use co_core::{
     Presence,
     Refusal,
     StaffRow,
+    Stored,
     TaskId,
     WATCHER,
 };
@@ -389,7 +390,7 @@ impl<'l> Taken<'l> {
             changes: String::new(),
             because: Some(because),
             back: None,
-            handed_on: BTreeMap::new(),
+            handed_on: Stored::default(),
         }
     }
 }

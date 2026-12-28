@@ -479,7 +479,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(task);
         }
         let linked = PrLinked {
-            url: pr.name(),
+            url: pr.name().into(),
             author: String::new(),
         };
         let now = self.append(write, &task.id, linked.into(), None)?;
@@ -488,7 +488,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(now)
         };
         let named = PrRow {
-            url: pr.name(),
+            url: pr.name().into(),
             row: row.clone(),
             beside: beside.to_vec(),
         };

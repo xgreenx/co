@@ -1,6 +1,7 @@
 //! `co take`: a standing member takes an open plan row marked free for its role, and holds that role on the
 //! task in the repos the row works in.
 
+use co_fixtures::assert_alike;
 use std::fs;
 
 use co_core::{
@@ -107,7 +108,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
         word: None,
         said: TakeSaid::default(),
     });
-    assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
+    assert_alike!(task.events.last().map(|e| &e.body), Some(&taken));
     desk.hire("dev-8", "developer", "claude")?;
     let before = Used::so_far().looks;
     let again = desk.co("dev-8").take(desk.id(), "A").refused();

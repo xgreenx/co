@@ -1,5 +1,6 @@
 //! `co pr design`: who opens the design of a row, whom it calls, and who takes a role off.
 
+use co_fixtures::assert_alike;
 use std::fs;
 
 use co_core::{
@@ -359,7 +360,7 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
             let mut co = desk.co("architect");
             for row in [None, Some(co.open_row(desk.id(), "Door")?)] {
                 let of = co.row_of(desk.id(), &pull(DRAFT), row)?;
-                assert_eq!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
+                assert_alike!(of, RowOfPr::Named(named(&["Menu"])), "it stays its row's");
             }
             assert_eq!(task.design_seats(&pull(DRAFT)).len(), 2);
         }
