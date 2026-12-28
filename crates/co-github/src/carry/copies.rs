@@ -196,6 +196,15 @@ impl Copies {
         }
     }
 
+    /// The same, whose compares on disk are written in the shape that `shape` tells.
+    #[cfg(feature = "test-helpers")]
+    pub fn filed_as(self, shape: fn() -> serde_json::Result<String>) -> Copies {
+        Copies {
+            files: self.files.shaped(shape),
+            ..self
+        }
+    }
+
     /// The same, whose compares on disk are told to come from `git`.
     #[cfg(feature = "test-helpers")]
     pub fn filed_by(self, git: &Path) -> Copies {

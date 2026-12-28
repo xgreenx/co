@@ -66,6 +66,8 @@ pub(crate) struct ToldFiles {
     /// The name of their folder, a digest of what makes them and of the shape they are written in: that of another git, of
     /// other code or of another shape is not read.
     made_by: OnceLock<Option<String>>,
+    /// Tells the shape they are written in.
+    shape: fn() -> serde_json::Result<String>,
     most: u64,
 }
 
@@ -102,6 +104,7 @@ impl ToldFiles {
         ToldFiles {
             git: None,
             made_by: OnceLock::new(),
+            shape: ToldFiles::shape,
             most: MOST,
         }
     }
@@ -119,6 +122,12 @@ impl ToldFiles {
             git: Some(git.to_owned()),
             ..self
         }
+    }
+
+    /// The same, written in the shape that `shape` tells.
+    #[cfg(feature = "test-helpers")]
+    pub(crate) fn shaped(self, shape: fn() -> serde_json::Result<String>) -> ToldFiles {
+        ToldFiles { shape, ..self }
     }
 
     /// The comparison of `pair` in `repo` that the copy in `git_dir` keeps; none where it keeps none that reads.
@@ -161,7 +170,8 @@ impl ToldFiles {
     }
 
     /// Keeps `compare` as what the copy in `git_dir` tells of `pair` in `repo`. A copy that can't keep it is asked again
-    /// after the next start.
+    /// after the next start. What fills the folder is trimmed here: a start takes one block, and each new head keeps a
+    /// comparison.
     pub(crate) fn keep(
         &self,
         git_dir: &Path,
@@ -179,7 +189,12 @@ impl ToldFiles {
             head,
             compare,
         };
-        self.put(&path, &telling);
+        ToldFiles::put(&path, &telling);
+        if let Some(folder) = path.parent()
+            && let Err(error) = self.trim(folder)
+        {
+            tracing::warn!(%error, folder = %folder.display(), "co_github::carry::told::ToldFiles::keep: the folder of the comparisons is not trimmed");
+        }
     }
 
     /// Keeps that the head of `pair` left its base in `repo` at `start`, unless the copy in `git_dir` does already.
@@ -203,20 +218,20 @@ impl ToldFiles {
             head: head.clone(),
             start: start.clone(),
         };
-        self.put(&path, &left);
+        ToldFiles::put(&path, &left);
     }
 
     /// Writes `told` to `path`, or logs why it is not kept.
-    fn put(&self, path: &Path, told: &impl Serialize) {
+    fn put(path: &Path, told: &impl Serialize) {
         let kept = serde_json::to_vec(told)
             .map_err(io::Error::from)
-            .and_then(|text| self.write(path, &text));
+            .and_then(|text| ToldFiles::write(path, &text));
         if let Err(error) = kept {
             tracing::warn!(%error, path = %path.display(), "co_github::carry::told::ToldFiles::put: what git told is not kept");
         }
     }
 
-    fn write(&self, path: &Path, text: &[u8]) -> io::Result<()> {
+    fn write(path: &Path, text: &[u8]) -> io::Result<()> {
         let Some(folder) = path.parent() else {
             return Ok(());
         };
@@ -232,7 +247,7 @@ impl ToldFiles {
                 }
             }
         }
-        self.trim(folder)
+        Ok(())
     }
 
     /// Lets go of those in `folder` that were asked for longest ago, until the rest hold no more than they may.
@@ -278,7 +293,7 @@ impl ToldFiles {
                 .inspect_err(|error| tracing::warn!(%error, "co_github::carry::told::ToldFiles::folder: no comparison is kept on disk"))
                 .ok()?;
             let mut hash = Sha256::new();
-            let shape = ToldFiles::shape()
+            let shape = (self.shape)()
                 .inspect_err(|error| tracing::warn!(%error, "co_github::carry::told::ToldFiles::folder: no comparison is kept on disk"))
                 .ok()?;
             for part in MAKERS.into_iter().chain([version.as_str(), &shape]) {

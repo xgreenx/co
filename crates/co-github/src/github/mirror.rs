@@ -58,11 +58,11 @@ use crate::{
 
 mod compared;
 
-/// Where git looks for grafts: no file can stand there. Of one that opens, an empty one too, git prints a hint each time.
-const NO_GRAFTS: &str = "/dev/null/grafts";
-/// The variable that names git's list of commits whose parents a copy lacks, and a path where no file can stand.
-const SHALLOW: &str = "GIT_SHALLOW_FILE";
-const NOT_SHALLOW: &str = "/dev/null/shallow";
+use compared::{
+    AS_THEY_STAND,
+    SHALLOW,
+};
+
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
 /// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
@@ -142,14 +142,8 @@ impl Source {
     /// The copy of `repo` in the bare repository at `path`.
     fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
         let mut git = Tool::own_git().with_deadline(DEADLINE);
-        // A line in a file of the copy could else give a commit other parents, or put another object in its place.
-        let alone = [
-            ("GIT_GRAFT_FILE", NO_GRAFTS),
-            ("GIT_NO_REPLACE_OBJECTS", "1"),
-            (SHALLOW, NOT_SHALLOW),
-        ];
-        let alone = alone.map(|(name, value)| (name.into(), value.into()));
-        git.env.0.extend(alone);
+        let settings = AS_THEY_STAND.map(|(name, value)| (name.into(), value.into()));
+        git.env.0.extend(settings);
         if self.login == FetchLogin::Nobody {
             // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());

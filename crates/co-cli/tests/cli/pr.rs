@@ -2699,6 +2699,12 @@ fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
         let ran = case.co("developer", call, nowhere.path());
         assert!(ran.err.contains(says), "{call:?}: {}", ran.err);
     }
+
+    let closed_draft = with_text.replacen(r#""isDraft":false"#, r#""isDraft":true"#, 1);
+    assert_ne!(closed_draft, with_text);
+    gh.script(&closed_draft).expect("the stand-in gh");
+    let ran = case.co("developer", &reopen, nowhere.path());
+    assert!(ran.err.contains("A draft: true. On Some"), "{}", ran.err);
 }
 
 /// What the shim asks the daemon at `gh pr ready`.

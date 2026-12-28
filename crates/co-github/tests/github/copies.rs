@@ -1297,6 +1297,13 @@ fn a_kept_compare_of_something_else_is_made_again() {
     fs::copy(other.expect("the other pair"), &own).expect("it is written");
     assert!(made_again(shelf.copies()));
 
+    let shaped = shelf.copies().filed_as(|| Ok("another shape".to_owned()));
+    assert!(made_again(shaped));
+    assert!(
+        made_again(shelf.copies()),
+        "the other shape's folder is gone"
+    );
+
     let newer = shelf.root.path().join("newer-git");
     fs::write(&newer, "#!/bin/sh\necho git version 99\n").expect("a program");
     fs::set_permissions(&newer, Permissions::from_mode(0o755)).expect("it runs");

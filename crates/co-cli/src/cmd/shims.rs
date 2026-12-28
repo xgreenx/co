@@ -771,7 +771,8 @@ impl RealGh<'_> {
             ))),
             OpeningKind::Api => Ok(Some(
                 "nothing is sent: a pull request of a task is opened by `gh pr create --draft` and `gh pr ready <link>`, \
-                 which ask its author the questions on it first"
+                 which ask its author the questions on it first, and opened again by `gh pr reopen <link>`, which counts \
+                 the open ones"
                     .to_owned(),
             )),
             OpeningKind::Drafted | OpeningKind::Reopened(_) => Ok(None),
