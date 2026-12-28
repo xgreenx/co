@@ -2,10 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc,
-        Mutex,
-    },
+    sync::Arc,
 };
 
 use co_core::{
@@ -73,13 +70,10 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
         .append("T-0001", &session("local_manager"), merged.into(), None)
         .expect("the merge");
     // One approval is left on [`LEFT`], and [`UNREAD`] gives no answer.
-    let github = Site {
-        left: Arc::new(Mutex::new(BTreeMap::from([
-            (LEFT.to_owned(), Some(vec![HEAD.parse().expect("a commit")])),
-            (UNREAD.to_owned(), None),
-        ]))),
-        ..Site::default()
-    };
+    let github = Site::leaving(BTreeMap::from([
+        (LEFT.to_owned(), Some(vec![HEAD.parse().expect("a commit")])),
+        (UNREAD.to_owned(), None),
+    ]));
     let mut duty = LeftApprovalsDuty {
         acting: github.clone(),
         repos: vec!["acme/site".parse().expect("a repository")],

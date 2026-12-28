@@ -105,10 +105,18 @@ pub(crate) struct Site {
     /// The status that GitHub refuses with.
     refuses: Arc<Mutex<Option<u16>>>,
     /// The commits of the approvals that a dead run left, by the link of the request; none where GitHub gives no answer.
-    pub(crate) left: Arc<Mutex<BTreeMap<String, Option<Vec<Sha>>>>>,
+    left: Arc<Mutex<BTreeMap<String, Option<Vec<Sha>>>>>,
 }
 
 impl Site {
+    /// A GitHub where a dead run left the approvals of the commits in `left`.
+    pub(crate) fn leaving(left: BTreeMap<String, Option<Vec<Sha>>>) -> Site {
+        Site {
+            left: Arc::new(Mutex::new(left)),
+            ..Site::default()
+        }
+    }
+
     fn asks(&self, what: String) -> Result<(), ActError> {
         self.asked.lock().whole().push(what);
         match *self.refuses.lock().whole() {
