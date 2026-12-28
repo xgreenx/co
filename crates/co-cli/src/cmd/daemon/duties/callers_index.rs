@@ -7,6 +7,7 @@ use std::{
     },
 };
 
+use co_callers::Bounds;
 use co_core::{
     Env,
     Refusal,
@@ -50,6 +51,7 @@ impl Starting<'_> {
                 env: Env::current(),
                 laying: Mutex::default(),
                 longest: LONGEST,
+                most: Bounds::default().folder,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),

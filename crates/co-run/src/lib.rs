@@ -57,7 +57,10 @@ pub use away::{
     Whole,
 };
 pub use begun::Begun;
-pub use builds::PastBuilds;
+pub use builds::{
+    PROGRAMS,
+    PastBuilds,
+};
 pub use cache::{
     CachePort,
     Listener,

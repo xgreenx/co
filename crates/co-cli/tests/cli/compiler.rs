@@ -42,6 +42,7 @@ use std::{
 #[cfg(target_os = "macos")]
 use co_callers::LeftIn;
 use co_callers::{
+    Bounds,
     MAKER,
     Started,
 };
@@ -66,6 +67,7 @@ use co_core::{
     Sha,
 };
 use co_fixtures::github::Repo as _;
+use co_sys::Bytes;
 use co_watch::callersindex::{
     Compiles as _,
     Pace,
@@ -132,6 +134,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         env: Env::current(),
         laying: Mutex::default(),
         longest: LONGEST,
+        most: Bounds::default().folder,
     })
 }
 
@@ -172,6 +175,103 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     );
     for folder in left {
         assert!(!compiler.folder.join(folder).exists(), "{folder}");
+    }
+    Ok(())
+}
+
+/// How a script in the compiler's place ends without an answer.
+const FAILS: &str = "{ echo 'it wrote too much'; exit 1; }";
+
+/// The most that a folder holds in these tests.
+const MOST: u64 = 5_000_000;
+
+/// A compiler in whose place a script adds `first` bytes to an empty folder and 1.5 MB to any other, which may hold [`MOST`].
+/// Then it does what `ends` says, and answers how many builds the folder held before.
+fn adding(world: &Path, first: u64, ends: &str) -> Result<OwnCompiler, Box<dyn Error>> {
+    let program = world.join("co");
+    let does = format!(
+        r#"echo >> "$0.tries"
+had=$(ls "$3" | grep -c '^made')
+adds=1500000
+[ "$had" -gt 0 ] || adds={first}
+head -c "$adds" /dev/zero > "$3/made$had"
+holds=$(cat "$3"/made* | wc -c)
+{ends}
+never "$had""#
+    );
+    fs::write(&program, script(&does))?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    Ok(OwnCompiler {
+        program,
+        most: Bytes(MOST),
+        ..compiler(world, &[])?
+    })
+}
+
+/// Breaks: keep a folder in which the next build finds too little room; or take one away after its first build, which adds
+/// more than any later one.
+#[test]
+fn a_folder_goes_before_a_build_would_fill_it() -> Outcome {
+    let world = tempfile::tempdir()?;
+    // Twice the first build passes the bound, and the first with two later ones too.
+    let ends = format!("[ \"$holds\" -le {MOST} ] || {FAILS}");
+    let compiler = adding(world.path(), 2_600_000, &ends)?;
+    for (digit, had) in [("a", "0"), ("b", "1"), ("c", "0")] {
+        let at = (Place::Main, Pace::AtLeisure);
+        let commit = digit.repeat(40).parse()?;
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        assert_eq!(
+            made.expect_err("no index"),
+            Unmade::ByCommit(had.to_owned()),
+            "{digit}"
+        );
+    }
+    let tries = fs::read_to_string(world.path().join("co.tries"))?;
+    assert_eq!(tries.lines().count(), 3);
+    Ok(())
+}
+
+/// Breaks: leave a build that found a full folder for an hour; begin it again with main's, which is as full; keep an answer
+/// that a full folder cut short; build again where the folder had room; or build again what fills an empty folder alone.
+#[test]
+fn a_build_that_finds_a_full_folder_is_made_once_more_from_an_empty_one() -> Outcome {
+    let where_full = format!("[ \"$holds\" -le {MOST} ] || {FAILS}");
+    let (some, all) = (2_600_000, MOST + 1_000_000);
+    for (place, stood, first, ends, tried, came) in [
+        // The folder of the request begins as a copy of main's.
+        (
+            Place::Request(7),
+            2_000_000,
+            some,
+            where_full.as_str(),
+            2,
+            Some("0"),
+        ),
+        (Place::Main, 2_000_000, some, &where_full, 2, Some("0")),
+        (Place::Main, 2_000_000, some, "", 2, Some("0")),
+        (Place::Request(8), 1, some, FAILS, 1, None),
+        (Place::Main, 0, all, &where_full, 1, None),
+    ] {
+        let case = format!("{place:?}, {stood} bytes twice, {ends:?}");
+        let world = tempfile::tempdir()?;
+        let compiler = adding(world.path(), first, ends)?;
+        let main = compiler.folder.join("acme/station/main");
+        fs::create_dir_all(&main)?;
+        for number in (0..2).filter(|_| stood > 0) {
+            fs::write(main.join(format!("made{number}")), vec![1; stood])?;
+        }
+        let commit = "a".repeat(40).parse()?;
+        let at = (place, Pace::AtLeisure);
+        let made = compiler
+            .index(&"acme/station".parse()?, at, world.path(), &commit)
+            .expect_err("no index");
+        let expected = match came {
+            Some(had) => Unmade::ByCommit(had.to_owned()),
+            None => Unmade::ForNow("it wrote too much".to_owned()),
+        };
+        assert_eq!(made, expected, "{case}");
+        let tries = fs::read_to_string(world.path().join("co.tries"))?;
+        assert_eq!(tries.lines().count(), tried, "{case}");
     }
     Ok(())
 }
