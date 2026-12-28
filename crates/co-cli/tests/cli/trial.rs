@@ -61,6 +61,11 @@ impl Tried {
 
     /// One whose program is this build, but for the calls that begin with `call`: they run `instead`.
     fn faulty(call: &str, instead: &str) -> Tried {
+        Tried::other(&[(call, instead)])
+    }
+
+    /// The same for each of `calls`; `real` in one is this build.
+    fn other(calls: &[(&str, &str)]) -> Tried {
         let tried = Tried::open();
         let at = |name: &str| tried.company.at(name);
         fs::create_dir(at("bin/real")).expect("a folder");
@@ -74,8 +79,13 @@ impl Tried {
             fs::copy(at("bin/co.toml"), at(&format!("bin/real/{name}.toml")))
                 .expect("its settings");
         }
+        let cases: String = calls
+            .iter()
+            .map(|(call, instead)| format!("\"{call}\"*) {instead} ;;\n"))
+            .collect();
         let script = format!(
-            "#!/bin/sh\ncase \"$*\" in\n\"{call}\"*) {instead} ;;\n*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
+            "#!/bin/sh\nreal() {{ \"${{0%/*}}/real/${{0##*/}}\" \"$@\"; }}\ncase \"$*\" in\n\
+             {cases}*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
         );
         at("bin/co").script(&script).expect("the wrong program");
         tried
@@ -114,14 +124,14 @@ impl Tried {
 
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
-        self.run_with(GITHUB)
+        self.run_with(None)
     }
 
-    /// Tries it while `github` answers for GitHub: why it failed.
-    fn run_with(&self, github: &str) -> Result<(), String> {
+    /// Tries it while `github` answers for GitHub, where named: why it failed.
+    fn run_with(&self, github: Option<&str>) -> Result<(), String> {
         let trial = Trial {
             home: Home::at(self.home.path()),
-            github: github.to_owned(),
+            github: github.map(str::to_owned),
             before: self.company.at("bin/co-current"),
         };
         let passed = trial.run(&self.company.at("bin/co"));
@@ -319,6 +329,33 @@ fn a_ringer_that_ends_fails_the_trial() {
     );
 }
 
+/// The program refuses a plan without a column that its own sample alone has. Break: try it with the plan of the version
+/// that serves.
+#[test]
+fn a_program_is_tried_with_the_samples_that_it_brings() {
+    let column = "sed -e '/^|/s/$/ colour |/' -e '/^|---/s/ colour |$/---|/' \"$3/plan.md\" > \"$3/new\"";
+    let lays = format!("real \"$@\" && {column} && mv \"$3/new\" \"$3/plan.md\"");
+    let needs = "held=$(cat); case \"$held\" in *'colour |'*) printf '%s\\n' \"$held\" | real \"$@\" ;; \
+                 *) echo 'no row says its colour' >&2; exit 1 ;; esac";
+
+    let own = Tried::other(&[("update samples", &lays), ("plan T-0001", needs)]);
+    assert_eq!(own.run(), Ok(()));
+    let why = Tried::faulty("plan T-0001", needs).run();
+    let why = why.expect_err("its sample has no such column");
+    assert!(why.contains("no row says its colour"), "{why}");
+}
+
+/// Breaks: ask a program for its samples that does not know the call; go on where the call fails.
+#[test]
+fn a_program_that_brings_no_samples_is_tried_with_those_that_serve() {
+    let older = Tried::other(&[
+        ("commands", "real commands | grep -v '^update samples$'"),
+        ("update samples", "exit 2"),
+    ]);
+    assert_eq!(older.run(), Ok(()));
+    fails("update samples", "echo no room >&2; exit 1", "samples: ");
+}
+
 /// Break: try the program with this version's own answers whatever is named.
 #[test]
 fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words() {
@@ -329,7 +366,7 @@ fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words
     assert_ne!(other, GITHUB);
 
     let why = Tried::open()
-        .run_with(&other)
+        .run_with(Some(&other))
         .expect_err("no answer to the compare");
 
     assert!(

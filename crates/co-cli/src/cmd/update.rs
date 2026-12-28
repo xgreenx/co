@@ -125,6 +125,7 @@ pub use stopped::{
 };
 pub use swapped::Job;
 use trial::{
+    Samples,
     Trial,
     Tries as _,
 };
@@ -208,10 +209,17 @@ pub enum Only {
     Try {
         /// The program, such as bin/co of a checkout.
         program: PathBuf,
-        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, by which that version
-        /// tries the program. This version's own without it.
+        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, in place of the
+        /// program's own.
         #[arg(long, value_name = "FILE")]
         github: Option<PathBuf>,
+    },
+    /// Write what `co version` gives this program while it tries it, such as the plan of the trial's task, into a folder. The
+    /// version that serves asks it of the one it tries.
+    #[command(hide = true)]
+    Samples {
+        /// The folder, made where it is not there.
+        folder: PathBuf,
     },
 }
 
@@ -368,14 +376,19 @@ impl Only {
                 let mut trial =
                     Trial::at(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
                 if let Some(github) = github {
-                    trial.github =
-                        fs::read_to_string(&github).map_err(|e| at(&github, &e))?;
+                    let answers = fs::read_to_string(&github);
+                    trial.github = Some(answers.map_err(|e| at(&github, &e))?);
                 }
                 let passed = trial.run(&program)?;
                 Ok(format!(
                     "{} passed its trial and {passed}\n",
                     program.display()
                 ))
+            }
+            Only::Samples { folder } => {
+                let laid = Samples::lay(&folder);
+                laid.map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+                Ok(String::new())
             }
         }
     }
