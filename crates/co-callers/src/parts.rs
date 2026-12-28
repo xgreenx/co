@@ -240,6 +240,9 @@ impl Parts {
         // Modules in modules, without a level of the call stack for each.
         let mut open = vec![(String::new(), file.items)];
         while let Some((module, items)) = open.pop() {
+            if module.matches("::").count() > DEEPEST_MODULE {
+                return None;
+            }
             for item in items {
                 parts.take(&module, &item);
                 if let Item::Mod(ItemMod {
@@ -460,10 +463,12 @@ impl Parts {
     }
 }
 
+/// How deep modules may stand in one another: the key of each part holds the names of all around it.
+const DEEPEST_MODULE: usize = 100;
 /// The stack that the parser takes at most for a sign of the text: one alone, such as a `!`, takes it a level down.
-const FOR_A_SIGN: usize = 32 * 1024;
+const FOR_A_SIGN: usize = 64 * 1024;
 /// The largest stack that it gets, of which a text takes what its depth needs: enough for 130,000 signs.
-const LARGEST_STACK: usize = 4 * 1024 * 1024 * 1024;
+const LARGEST_STACK: usize = 8 * 1024 * 1024 * 1024;
 
 /// A text of code.
 trait Signs {

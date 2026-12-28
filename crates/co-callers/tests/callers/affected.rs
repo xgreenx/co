@@ -954,6 +954,7 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
         ("", "a", ".b()", 3_000, true),
         ("if a {} else ", "{}", "", 3_000, true),
         ("[", "1", "]", 3_000, true),
+        ("<", "1", "", 12_000, false),
         ("(1>", "1", ")", 60_000, false),
         ("match a { _ => ", "1", " }", 50_000, false),
         ("!", "true", "", 200_000, false),
@@ -969,6 +970,16 @@ fn code_of_any_depth_is_read_or_picks_its_package() -> Outcome {
             told,
             (is_read, is_read),
             "{deep} times {opens:.20}{closes:.20}"
+        );
+    }
+    for (deep, whole) in [(100, 0), (12_000, 1)] {
+        let modules = ["mod a { ", "}"].map(|one| one.repeat(deep)).concat();
+        let new = format!("{modules}\n\n{before}");
+        let found = base.affected(&Change(KIT_LIB, before, &new))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { whole: all, .. } if all.len() == whole),
+            "{deep} modules: {:?}",
+            found.picked
         );
     }
     Ok(())
