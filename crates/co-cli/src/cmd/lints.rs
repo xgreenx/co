@@ -74,11 +74,7 @@ pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
-    Checked,
-    Command,
     Company,
-    Context,
-    QueueCheck,
     cmd::msg::ANSWER,
 };
 
@@ -303,34 +299,13 @@ impl FreeFunctionsArgs {
 
     /// Answers as a process that reads nothing but its standard input; 1 with `co: <why>` where that does not read.
     pub(crate) fn alone(&self) -> ExitCode {
-        match self.answer(io::stdout()) {
+        match Sides::answer(io::stdin().lock(), io::stdout()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(refusal) => {
+            Err(why) => {
                 // Standard error may be closed; the exit code still tells.
-                writeln!(io::stderr(), "co: {refusal}").ok();
+                writeln!(io::stderr(), "co: co {}: {why}", Self::NAME).ok();
                 ExitCode::FAILURE
             }
         }
-    }
-
-    fn answer(&self, out: impl Write) -> Result<(), Refusal> {
-        Sides::answer(io::stdin().lock(), out)
-            .map_err(|e| Refusal::new(format!("co {}: {e}", Self::NAME)))
-    }
-}
-
-impl Command for FreeFunctionsArgs {
-    /// It reads its standard input alone, so it never waits on a queue.
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Read
-    }
-
-    fn run(
-        self,
-        ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
-    ) -> Result<ExitCode, Refusal> {
-        self.answer(&mut ctx.out)?;
-        Ok(ExitCode::SUCCESS)
     }
 }

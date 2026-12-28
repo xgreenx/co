@@ -1831,6 +1831,30 @@ fn what_a_stranger_wrote_comes_out_cut() {
     }
 }
 
+/// Breaks: keep every find of a stranger's text, whose number they choose; say nothing of those left out; or let a request go
+/// whose finds are more than are kept.
+#[test]
+fn a_stranger_s_finds_are_kept_up_to_a_number() {
+    let mut case = Case::new();
+    case.build = case.asks().build;
+    let all = |text: &dyn Fn(&str) -> String| -> String {
+        (0..25).map(|n| text(&format!("f{n}"))).collect()
+    };
+    case.base = case.push("a.ts", &all(&|name| format!("function {name}() {{}}\n")));
+    let head = case.push("a.ts", &all(&|name| large(name)));
+    case.opened_outside();
+    case.pass(&head);
+    let linted = case.says(&head);
+    let lint = &linted.finds.first().expect("a find").lint;
+    let of_it = linted.finds.iter().filter(|one| one.lint == *lint);
+    assert_eq!(of_it.count(), 20);
+    let more = format!("{lint} finds 5 more places, which are not shown");
+    assert!(linted.by_hand.contains(&more), "{:?}", linted.by_hand);
+    let refuses = format!("[lint.{lint}]\nmode = \"refuse\"\n");
+    fs::write(case.root().join("build/lints.toml"), refuses).expect("the settings");
+    assert!(case.stops(&linted).is_some(), "its merge waits");
+}
+
 /// Breaks: tell a find at the name that is left of its path once that is cut, where another file may stand, and say nothing of
 /// it; or cut the path of what a build finds before anybody sees that it changed.
 #[test]
