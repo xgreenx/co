@@ -70,7 +70,10 @@ use co_github::{
     PLACE,
     PullRequest,
 };
-use co_lints::Linted;
+use co_lints::{
+    Gap,
+    Linted,
+};
 use co_messages::queue::QueueCheck;
 use co_review::answers::{
     Callers,
@@ -601,13 +604,11 @@ impl RealGh<'_> {
                 )?;
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
-                if let Some(refused) = linted.and_then(|linted| linted.refused(&rules)) {
-                    return Ok(Some(format!(
-                        "{} stays a draft until each of these is mended:\n{refused}",
-                        own.reference
-                    )));
+                let stop = linted.and_then(|linted| linted.stops(&rules));
+                if let Some(Gap::Author(why) | Gap::Tool(why)) = &stop {
+                    return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
                 }
-                if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                if let Some(Gap::NotYet(why)) = &stop {
                     // From this ask on, its build goes before those that nobody asked for.
                     let wait = match self.company.turn(&own) {
                         Ok(Some(wait)) => wait.to_string(),
@@ -616,10 +617,8 @@ impl RealGh<'_> {
                             format!("how long its build takes is not known: {why}")
                         }
                     };
-                    unbuilt = Some(format!(
-                        "{} stays a draft: the compiler's lints have not looked at its last commit yet; {wait}",
-                        own.reference
-                    ));
+                    unbuilt =
+                        Some(format!("{} stays a draft: {why}; {wait}", own.reference));
                 }
                 let tip = Tip {
                     branch: own.head_branch,

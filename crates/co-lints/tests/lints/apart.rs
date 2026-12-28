@@ -141,7 +141,7 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
     );
     let told = added.linted().unread().unwrap_or_default();
     assert!(
-        told.contains("- b.ts does not read, so a lint says nothing of it: "),
+        told.contains("- `b.ts`, `c.ts`: it nests too deep"),
         "{told}"
     );
 }
@@ -207,8 +207,5 @@ fn a_lint_that_gives_up_on_a_file_silences_no_other() {
         .expect("it is read");
     let said = added.linted();
     assert_eq!(said.finds.len(), 1, "{said}");
-    assert_eq!(
-        said.unread,
-        ["a.ts does not read, so a lint says nothing of it: too long"]
-    );
+    assert_eq!(said.unread().as_deref(), Some("- `a.ts`: too long\n"));
 }

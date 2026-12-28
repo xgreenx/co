@@ -128,6 +128,13 @@ impl OfferNews {
         self.room.wake();
     }
 
+    /// Has the line on `pr` read again.
+    pub fn moved(&self, pr: &PullRequestRef) {
+        self.named().requests.insert(pr.clone());
+        self.heard.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
+    }
+
     /// What wakes a duty that follows them: an event of a request with a line, another line, hold or merge on the owner's
     /// list, or a change of the tasks, whose verdicts and switches it reads.
     pub(crate) fn wakes(&self) -> Box<dyn News> {

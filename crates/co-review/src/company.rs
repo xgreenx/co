@@ -139,6 +139,7 @@ use crate::{
     },
     free::FreeRow,
     holds::{
+        HeadLints,
         Holds,
         TellsStages,
         Untold,
@@ -406,6 +407,8 @@ pub struct Company<'a, S = Store> {
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
     /// Which pull requests members hold back from their merge.
     pub holds: Box<dyn Holds + 'a>,
+    /// What the lints keep from its merge.
+    pub lints: Box<dyn HeadLints + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
@@ -422,6 +425,7 @@ impl<'a, S> Company<'a, S> {
             session: Session::watcher(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
+            lints: Box::new(Untold),
             questions: Box::new(Untold),
             stages: Box::new(Untold),
         }

@@ -231,6 +231,11 @@ impl Leaves {
         }
     }
 
+    /// Whether it is that the lints have not looked yet.
+    fn is_unread(&self) -> bool {
+        matches!(self, Leaves::Stop(stop) if stop.kind == StopKind::Unread)
+    }
+
     /// Whether a person's merge settles it on `repo`: it keeps the line from merging by itself, not from a merge by hand.
     /// A red branch stops a merge by hand only where a `[[main]]` row of `mains` for it says `stops_merges`.
     fn is_for_a_person(&self, repo: &Repo, mains: &[MainRow]) -> bool {
@@ -285,9 +290,11 @@ impl Leaves {
                 | StopKind::Rule
                 | StopKind::Denied
                 | StopKind::Draft
+                | StopKind::Lints
                 | StopKind::Bond(Compares::Author)
                 | StopKind::Run => "its author clears it",
                 StopKind::Held => "whose word ends the hold lets it go",
+                StopKind::Unread => "it passes",
                 StopKind::Review | StopKind::Bond(Compares::Reviewer(_)) => {
                     "a reviewer clears it"
                 }
@@ -477,9 +484,9 @@ impl Found {
         }
         match merge {
             Some(complete) if leaves.is_empty() => Standing::Merges(Box::new(complete)),
-            _ if leaves
-                .iter()
-                .any(|why| matches!(why, Leaves::Work(_) | Leaves::Unsettled)) =>
+            _ if leaves.iter().any(|why| {
+                matches!(why, Leaves::Work(_) | Leaves::Unsettled) || why.is_unread()
+            }) =>
             {
                 Standing::Untold
             }
