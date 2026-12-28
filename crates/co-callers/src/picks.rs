@@ -46,7 +46,6 @@ use co_core::{
     Sha,
 };
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -797,42 +796,5 @@ impl Found {
                 .chain(self.programs.into_values())
                 .collect(),
         }
-    }
-}
-
-/// The first line of the innermost pieces that a line belongs to and their last one, with their numbers.
-type Innermost = (Option<(u32, Reverse<u32>)>, Vec<u32>);
-
-/// The text of a file.
-trait Lined {
-    /// The lines of each of `pieces`, which it holds, by their numbers: those of a piece inside another are that one's.
-    fn own_lines(&self, pieces: &[(u32, &Piece)]) -> BTreeMap<u32, Vec<&str>>;
-}
-
-impl Lined for str {
-    fn own_lines(&self, pieces: &[(u32, &Piece)]) -> BTreeMap<u32, Vec<&str>> {
-        let lines: Vec<&str> = self.lines().collect();
-        let mut innermost: Vec<Innermost> = vec![(None, Vec::new()); lines.len()];
-        for (number, piece) in pieces {
-            let place = Some((piece.first, Reverse(piece.last)));
-            let first = piece.first.saturating_sub(1) as usize;
-            let own = innermost.iter_mut().take(piece.last as usize).skip(first);
-            for (known, owners) in own {
-                if place > *known {
-                    *known = place;
-                    owners.clear();
-                }
-                if place == *known {
-                    owners.push(*number);
-                }
-            }
-        }
-        let mut own: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
-        for (line, (_, owners)) in lines.into_iter().zip(innermost) {
-            for owner in owners {
-                own.entry(owner).or_default().push(line);
-            }
-        }
-        own
     }
 }
