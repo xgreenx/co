@@ -1,34 +1,32 @@
-//! Whose word a note is in a company whose settings leave out `[app]`. The settings are read once in a process, so a
-//! copy of this test binary runs the child test with such settings beside it.
-
-use std::{
-    env,
-    fs,
-    process::Command,
-};
+//! Whose word a note is in a company whose settings leave out `[app]`, or the owner's login.
 
 use co_core::{
     At,
     company::{
+        self,
         APP_LOGIN,
         APP_SINCE,
         BOT_LOGIN,
-        OWNER_LOGIN,
     },
 };
 use co_fixtures::{
-    Program as _,
-    github::APP_LOGIN as TESTS_APP,
+    github::{
+        APP_LOGIN as TESTS_APP,
+        BOT_LOGIN as TESTS_BOT,
+        OWNER_LOGIN,
+    },
+    settings::without,
 };
 use co_github::{
+    Association,
+    GitHubReview,
     Login,
     Note,
+    ReviewState,
 };
 
-/// The tests' settings: the sample's, whose `[app]` the copy leaves out.
-const SETTINGS: &str = include_str!("../../../co-fixtures/build/company.toml");
-/// The child test, by its path in this binary.
-const CHILD: &str = "without_app::the_child_without_an_app";
+/// A commit.
+const HEAD: &str = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
 
 /// A note of `author` at `at`, signed by an agent where `agent`.
 fn note(author: &str, at: &str, agent: bool) -> Note {
@@ -51,35 +49,10 @@ fn note(author: &str, at: &str, agent: bool) -> Note {
 /// no `since` is set, or take a login for the App's without one.
 #[test]
 fn without_an_app_the_owner_s_unsigned_note_is_the_owner_s() {
-    let folder = tempfile::tempdir().expect("a folder");
-    let program = folder.path().join("noapp");
-    program
-        .copy_of(&env::current_exe().expect("this test binary"))
-        .expect("a copy of the tests");
-    let (before, app) = SETTINGS
-        .split_once("[app]\n")
-        .expect("the settings hold [app]");
-    let (_, after) = app.split_once("\n\n").expect("a line after [app]");
-    let settings = format!("{before}{after}").replace("sample = true\n", "");
-    fs::write(folder.path().join("noapp.toml"), settings).expect("its settings");
-
-    let ran = Command::new(&program)
-        .args([
-            "--ignored",
-            "--exact",
-            CHILD,
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .output()
-        .expect("the copy runs");
-
-    let said = String::from_utf8_lossy(&ran.stdout);
-    assert!(
-        ran.status.success() && said.contains("1 passed"),
-        "{said}\n{}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
+    let app = "[app]\n# `app/<login>` in gh's answers, `<login>[bot]` in the REST API's.\nlogin = \"ada-s-agent\"\n\
+               # From here on an unsigned note from the owner's login is the owner's own: agents post as the App.\n\
+               since = 2026-11-01T00:00:00Z\n";
+    without(app, "without_app::the_child_without_an_app");
 }
 
 /// The child that the case above runs with settings without `[app]`.
@@ -92,9 +65,51 @@ fn the_child_without_an_app() {
     );
     assert!(!Login::from(TESTS_APP).is_app());
     for at in ["2020-01-01T00:00:00+00:00", "2026-12-26T00:00:00+00:00"] {
-        let unsigned = note(&OWNER_LOGIN, at, false);
+        let unsigned = note(OWNER_LOGIN, at, false);
         assert!(!unsigned.ours() && unsigned.asks(), "{at}");
-        let signed = note(&OWNER_LOGIN, at, true);
+        let signed = note(OWNER_LOGIN, at, true);
         assert!(signed.ours() && !signed.asks(), "{at}");
     }
+}
+
+/// In a company that names no login of its owner no account is the owner's: a comment by the login that the sample names is
+/// a stranger's, and no approval is the owner's. Breaks: take a missing login for an empty one, which a
+/// deleted account's review has; or for the login a review names.
+#[test]
+fn without_the_owner_s_login_nothing_on_github_is_the_owner_s() {
+    without(
+        "login = \"ada\"\n",
+        "without_app::the_child_without_the_owner_s_login",
+    );
+}
+
+/// The child that the case above runs with settings without the owner's login.
+#[test]
+#[ignore = "the child that a company without the owner's login runs"]
+fn the_child_without_the_owner_s_login() {
+    assert_eq!(company::OWNER_LOGIN.get(), None);
+    for login in [OWNER_LOGIN, ""] {
+        assert!(!Login::from(login).is_owner(), "{login:?}");
+        let review = GitHubReview {
+            commit: Some(HEAD.parse().expect("a commit")),
+            body: String::new(),
+            state: ReviewState::Approved,
+            author: login.to_owned(),
+            association: Association::Owner,
+            bot: false,
+            id: 7,
+            at: None,
+        };
+        let head = HEAD.parse().expect("a commit");
+        assert!(
+            !review.owner_approves() && !review.owners_at(&head),
+            "{login:?}"
+        );
+    }
+    let before_the_app = note(OWNER_LOGIN, "2020-01-01T00:00:00+00:00", false);
+    assert!(!before_the_app.ours(), "no member posted under it");
+    assert!(
+        Login::from(TESTS_BOT).is_app(),
+        "the App is the company's still"
+    );
 }

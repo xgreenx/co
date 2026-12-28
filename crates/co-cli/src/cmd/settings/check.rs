@@ -37,7 +37,10 @@ use co_core::{
     IfThere as _,
     Refusal,
     SettingsStamp,
-    company::Settings,
+    company::{
+        OWNER,
+        Settings,
+    },
     pattern,
 };
 use co_github::Mirror;
@@ -381,6 +384,11 @@ impl Found {
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
         if let Some(text) = &text {
             self.stamp(text);
+        }
+        if company.owner_login.is_none() {
+            self.told.push(format!(
+                "{what}: no `login` under `[owner]`, so no comment, review or merge on GitHub counts as {OWNER}'s"
+            ));
         }
         let hooks = text.and_then(|text| {
             self.hold(SETTINGS, serde_json::from_str::<Standings>(&text))

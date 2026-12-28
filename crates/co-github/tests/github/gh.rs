@@ -14,11 +14,11 @@ use co_core::{
     Conclusion,
     PrState,
     RunError,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         Answer,
+        OWNER_LOGIN,
         ScriptedGh,
         opened,
     },
@@ -647,7 +647,7 @@ mod times {
     #[test]
     fn the_owners_unsigned_note_is_ours_only_before_the_app() {
         let note = |when: &str| Note {
-            author: Login::from(&*OWNER_LOGIN),
+            author: Login::from(OWNER_LOGIN),
             at: at(when),
             edited: None,
             url: URL.into(),

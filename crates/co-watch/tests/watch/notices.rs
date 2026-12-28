@@ -62,10 +62,7 @@ use co_core::{
     Unassigned,
     Verdict,
     Whole as _,
-    company::{
-        OWNER,
-        OWNER_LOGIN,
-    },
+    company::OWNER,
     daemon::{
         Caller,
         Handler,
@@ -79,6 +76,7 @@ use co_fixtures::{
     github::{
         Batch,
         FakeGitHub,
+        OWNER_LOGIN,
         app,
         ci_at,
     },
@@ -1188,7 +1186,7 @@ fn request(login: &str, at: Option<&str>) -> Asked {
 /// [`asking`], the owner's review requested at `at` when GitHub gives its time.
 fn asking_at(at: Option<&str>) -> Head {
     Head {
-        asked: vec![request("dee", Some(ASKED_AGAIN)), request(&OWNER_LOGIN, at)],
+        asked: vec![request("dee", Some(ASKED_AGAIN)), request(OWNER_LOGIN, at)],
         ..asking()
     }
 }
@@ -1209,7 +1207,7 @@ fn asking() -> Head {
         deleted_base: None,
         asked: vec![
             request("dee", Some(ASKED)),
-            request(&OWNER_LOGIN, Some(ASKED)),
+            request(OWNER_LOGIN, Some(ASKED)),
         ],
     }
 }
@@ -1240,7 +1238,10 @@ fn hit(number: u64) -> SearchHit {
 
 /// `github`, whose search for the PRs requesting the owner's review finds the PRs `numbers`.
 fn finding<const N: usize>(numbers: [u64; N], github: FakeGitHub) -> FakeGitHub {
-    let search = (SearchKind::Prs, REVIEW_REQUESTED.to_owned());
+    let search = (
+        SearchKind::Prs,
+        REVIEW_REQUESTED.clone().expect("the owner's login"),
+    );
     FakeGitHub {
         found: [(search, numbers.map(hit).into())].into(),
         ..github
@@ -2888,7 +2889,7 @@ fn a_new_issue_waits_for_its_first_comment() {
     assert_eq!(watched.next(), watched.reviewed());
 
     let url = pr(60);
-    watched.ground.github.say(&url, comment(&OWNER_LOGIN, 1));
+    watched.ground.github.say(&url, comment(OWNER_LOGIN, 1));
     watched.event(Kind::IssueComment, Some(60));
 
     assert!(watched.next().staffs(60));
@@ -3035,7 +3036,7 @@ fn the_newest_review_is_told_once_with_no_word_of_its_text() {
             URL.to_owned(),
             vec![
                 review("bo", 7, ReviewState::ChangesRequested),
-                review(&OWNER_LOGIN, 3, ReviewState::Approved),
+                review(OWNER_LOGIN, 3, ReviewState::Approved),
             ],
         )]
         .into(),
@@ -3093,7 +3094,7 @@ fn the_company_s_own_reviews_are_not_told() {
         body: "Changes requested by the security-auditor agent: see the PR's thread."
             .into(),
         association: Association::Owner,
-        ..review(&OWNER_LOGIN, 9, ReviewState::ChangesRequested)
+        ..review(OWNER_LOGIN, 9, ReviewState::ChangesRequested)
     };
     let github = FakeGitHub {
         posted: [(URL.to_owned(), vec![app, agent])].into(),
@@ -3181,10 +3182,10 @@ fn each_new_comment_is_told_in_its_turn() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 1));
 
-    watched.ground.github.say(URL, comment(&OWNER_LOGIN, 2));
+    watched.ground.github.say(URL, comment(OWNER_LOGIN, 2));
     watched.event(Kind::IssueComment, Some(9));
 
-    assert_eq!(watched.next(), watched.commented(&OWNER_LOGIN, 2));
+    assert_eq!(watched.next(), watched.commented(OWNER_LOGIN, 2));
 }
 
 /// Break: read the conversation at a comment from outside, and each one costs a read; tell each link, and twenty reach
@@ -3617,13 +3618,13 @@ fn the_company_s_own_comments_are_not_told() {
     let agent = Note {
         agent: true,
         text: "Answered by the developer agent: see the diff.".into(),
-        ..comment(&OWNER_LOGIN, 2)
+        ..comment(OWNER_LOGIN, 2)
     };
     let before_the_app = Note {
         at: "2026-10-31T23:59:00+00:00"
             .parse()
             .expect("co's form of a time"),
-        ..comment(&OWNER_LOGIN, 3)
+        ..comment(OWNER_LOGIN, 3)
     };
     let github = FakeGitHub {
         conversations: conversation(vec![before_the_app, app, agent]),
@@ -5054,11 +5055,11 @@ fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
     let approved = |author: &str| review(author, 7, ReviewState::Approved);
     let earlier = GitHubReview {
         at: Some("2026-12-17T00:00:00+00:00".parse().expect("a moment")),
-        ..approved(&OWNER_LOGIN)
+        ..approved(OWNER_LOGIN)
     };
-    let dismissed = review(&OWNER_LOGIN, 7, ReviewState::Dismissed);
+    let dismissed = review(OWNER_LOGIN, 7, ReviewState::Dismissed);
     for (posted, listed) in [
-        (approved(&OWNER_LOGIN), vec![]),
+        (approved(OWNER_LOGIN), vec![]),
         (approved("bo"), vec![1]),
         (earlier, vec![1]),
         (dismissed, vec![1]),
@@ -5085,7 +5086,7 @@ fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
 #[test]
 fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
     let items = [item(1, "local_manager", &pr(12))];
-    let approval = vec![review(&OWNER_LOGIN, 7, ReviewState::Approved)];
+    let approval = vec![review(OWNER_LOGIN, 7, ReviewState::Approved)];
     for github in [
         twelve_settled(PrState::Merged),
         twelve_reviewed(PrState::Open, approval),
@@ -5271,7 +5272,7 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     let infra = Landed {
         url: INFRA,
         path: CODE,
-        by: &OWNER_LOGIN,
+        by: OWNER_LOGIN,
         before: Before::default(),
     };
 

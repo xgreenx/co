@@ -73,8 +73,8 @@ pub static OWNER: Setting = Setting(|settings| &settings.owner);
 pub static OWNER_NAME_WORD: Setting = Setting(|settings| &settings.owner_name_word);
 /// The owner's members panel, as a message's sender.
 pub static PANEL: Setting = Setting(|settings| &settings.panel);
-/// The owner's GitHub login.
-pub static OWNER_LOGIN: Setting = Setting(|settings| &settings.owner_login);
+/// The owner's GitHub login; none in a company that names none: nothing on GitHub is the owner's word there.
+pub static OWNER_LOGIN: Part = Part(|settings| settings.owner_login.as_deref());
 /// The App's login as `gh pr view` gives it; none without an App.
 pub static APP_LOGIN: Part = Part(|settings| settings.app_login.as_deref());
 /// The App's login as the REST API gives it; none without an App.
@@ -256,7 +256,8 @@ pub struct Settings {
     owner: String,
     owner_name_word: String,
     panel: String,
-    owner_login: String,
+    /// The owner's GitHub login; none where the settings name none.
+    pub owner_login: Option<String>,
     app_login: Option<String>,
     bot_login: Option<String>,
     app_since: Option<String>,
@@ -353,7 +354,7 @@ impl From<Document> for Settings {
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
-            owner_login: file.owner.login.0,
+            owner_login: file.owner.login.map(|login| login.0),
             app_login: app.as_ref().map(|app| format!("app/{app}")),
             bot_login: app.as_ref().map(|app| format!("{app}[bot]")),
             app_since: file.app.map(|app| app.since.0),
@@ -540,7 +541,9 @@ struct Company {
 #[serde(deny_unknown_fields)]
 struct Owner {
     name: Text,
-    login: Text,
+    /// None in a company whose owner has no account at GitHub.
+    #[serde(default)]
+    login: Option<Text>,
     #[serde(default)]
     email: Option<Text>,
 }

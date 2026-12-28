@@ -901,6 +901,23 @@ fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Ou
     Ok(())
 }
 
+/// A company that names no login of its owner has no fault, and the check says what does not count there. Break: say
+/// nothing, and an owner waits for their comment on GitHub to be heard.
+#[test]
+fn a_company_without_the_owner_s_login_is_told_what_does_not_count() -> Outcome {
+    let login = "login = \"your-login\"\n";
+    let checkout = Checkout::open()?.turned("build/company.toml", login, "")?;
+
+    let said = checkout.said()?;
+
+    assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
+    assert!(
+        said.contains("Nothing wrong: build/company.toml: no `login` under `[owner]`"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// A skill lies in the home, no part of the checkout: a command it names that this program lacks is told apart, and the
 /// checkout has no fault. Break: add the skills' lines to `Found::wrong`.
 #[test]

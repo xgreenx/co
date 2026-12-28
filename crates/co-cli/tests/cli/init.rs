@@ -71,11 +71,7 @@ impl Home {
 /// company's program refuses to start.
 #[test]
 fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
-    let home = Home::with(&[
-        ("user.name", "Lin"),
-        ("user.email", "lin@example.com"),
-        ("github.user", "lin"),
-    ])?;
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
     let folder = home.folder("office")?;
     // co reads `~/` as the home the user database records, which holds the test's home.
     let user = UserHome::of_user()?.path().canonicalize()?;
@@ -91,7 +87,6 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
     let settings = fs::read_to_string(folder.join("build/company.toml"))?;
     for line in [
         "name = \"Lin\"".to_owned(),
-        "login = \"lin\"".to_owned(),
         "email = \"lin@example.com\"".to_owned(),
         format!("checkout = \"{checkout}\""),
         format!("work = \"{checkout}-work\""),
@@ -99,9 +94,14 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         assert!(settings.contains(&line), "{line} in {settings}");
     }
     assert!(
-        !settings.contains("sample = true") && !settings.contains("repository ="),
-        "the company stands on this computer alone: {settings}"
+        ["sample = true", "repository =", "\nlogin ="]
+            .iter()
+            .all(|key| !settings.contains(key)),
+        "the company stands on this computer alone, and its owner has no account: {settings}"
     );
+    let sandbox = fs::read_to_string(folder.join("build/slack/sandbox"))?;
+    let table = format!("\"/{checkout}/build/routing.toml\"");
+    assert!(sandbox.contains(&table), "{table} in {sandbox}");
     assert!(folder.join("agents/CORE.md").is_file());
     assert!(folder.join(".claude/settings.json").is_file());
     let log = home.run(Path::new("git"), &folder, &["log", "--format=%an %s"])?;
@@ -145,11 +145,7 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
 /// account or none at all.
 #[test]
 fn a_new_company_names_its_owner_and_no_other_account() -> Outcome {
-    let home = Home::with(&[
-        ("user.name", "Lin"),
-        ("user.email", "lin@example.com"),
-        ("github.user", "lin"),
-    ])?;
+    let home = Home::with(&[("user.name", "Lin"), ("user.email", "lin@example.com")])?;
     let folder = home.folder("office")?;
 
     let made = home.init(&folder)?;
@@ -175,29 +171,10 @@ fn a_new_company_names_its_owner_and_no_other_account() -> Outcome {
     Ok(())
 }
 
-/// Break: take a login from anywhere but git's `github.user`, and a company is made with a guessed owner.
-#[test]
-fn without_the_owner_s_github_login_no_company_is_made() -> Outcome {
-    let home = Home::with(&[("user.name", "Lin")])?;
-    let folder = home.folder("office")?;
-
-    let refused = home.init(&folder)?;
-
-    assert_eq!(refused.status.code(), Some(1));
-    let said = String::from_utf8(refused.stderr)?;
-    assert!(said.contains("git config --global github.user"), "{said}");
-    assert_eq!(fs::read_dir(&folder)?.count(), 0, "nothing is written");
-    Ok(())
-}
-
 /// Break: leave the address to git's commit, and it fails in a folder full of files that the next `co init` refuses.
 #[test]
 fn where_git_knows_no_address_no_company_is_made() -> Outcome {
-    let home = Home::with(&[
-        ("user.name", "Lin"),
-        ("user.useConfigOnly", "true"),
-        ("github.user", "lin"),
-    ])?;
+    let home = Home::with(&[("user.name", "Lin"), ("user.useConfigOnly", "true")])?;
     let folder = home.folder("office")?;
 
     let refused = home.init(&folder)?;
@@ -212,7 +189,7 @@ fn where_git_knows_no_address_no_company_is_made() -> Outcome {
 /// Break: drop the check for an empty folder, and a folder's own files are committed into a company.
 #[test]
 fn a_folder_that_holds_files_becomes_no_company() -> Outcome {
-    let home = Home::with(&[("user.name", "Lin"), ("github.user", "lin")])?;
+    let home = Home::with(&[("user.name", "Lin")])?;
     let folder = home.folder("office")?;
     fs::write(folder.join("notes.txt"), "mine")?;
 

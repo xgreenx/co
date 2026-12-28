@@ -14,11 +14,11 @@ use co_core::{
     PrState,
     Ruling,
     Sha,
-    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         opened,
     },
     tasks::{
@@ -636,7 +636,7 @@ fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_
     let after = || format!("{} merged without the reviews it needed", pull(MERGED));
     for (merges, fact) in [
         (vec![(Some(MERGED), "dev")], after()),
-        (vec![(Some(MERGED), &*OWNER_LOGIN)], after()),
+        (vec![(Some(MERGED), OWNER_LOGIN)], after()),
         (
             vec![(None, "")],
             format!("{} came to main through no pull request", commit_id(NEW)),

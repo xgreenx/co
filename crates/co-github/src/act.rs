@@ -310,15 +310,20 @@ pub struct Before {
 }
 
 impl Before {
+    /// Whether the owner's account does it; never where the company names none.
+    fn by_owner(&self) -> bool {
+        self.by.as_deref().is_some_and(|by| by == OWNER_LOGIN)
+    }
+
     /// Whether it is done from the owner's account, and they pressed nothing for it.
     fn by_agent(&self) -> bool {
-        !self.pressed && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        !self.pressed && self.by_owner()
     }
 
     /// Whether a rule of the branch is GitHub's to judge: the owner decided the merge, and it runs on their account.
     /// Any other merge stops at the rule here, since GitHub's call lets an account pass that the rule doesn't bind.
     fn passes_rules(&self) -> bool {
-        self.pressed && !self.program && self.by.as_deref() == Some(&*OWNER_LOGIN)
+        self.pressed && !self.program && self.by_owner()
     }
 
     /// Whether `login` is the doer's, as far as the company names it.
@@ -565,6 +570,12 @@ pub enum ActError {
     /// The account that does it can't sign in.
     #[error("no sign-in for it: {0}")]
     SignIn(#[source] Box<dyn Error + Send + Sync>),
+    /// It is done from the owner's account, and the settings name none.
+    #[error(
+        "it is done from the owner's GitHub account, and the settings name none: write `login = \"<it>\"` under `[owner]` in \
+         build/company.toml"
+    )]
+    NoOwnerLogin,
     /// GitHub did not answer as the account signed in.
     #[error("GitHub did not answer the sign-in: {0}")]
     Unanswered(#[source] Box<dyn Error + Send + Sync>),
