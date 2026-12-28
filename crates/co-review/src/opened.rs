@@ -13,7 +13,6 @@ use co_core::{
     Repo,
     Sha,
     TaskId,
-    company::settled_branch,
 };
 use co_store::{
     roster::Left,
@@ -107,7 +106,7 @@ impl Opener<'_> {
     /// which for a new change is the next one.
     pub(crate) fn may_open(&self, opened: &ChangeOpened) -> Result<(), Refusal> {
         let branch = &opened.branch;
-        if settled_branch(&opened.repo) == Some(branch) {
+        if opened.repo.settled_branch() == Some(branch) {
             return Err(Branch::is_the_main(branch));
         }
         let number = match self.tasks.opened_on(&opened.repo, branch) {
