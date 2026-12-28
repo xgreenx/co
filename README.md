@@ -170,6 +170,8 @@ Each prints the member's name, here `developer-1` and `reviewer-1`; `--name rev-
 
 A change goes the same way in the company and in each project. The developer takes the first task's row with `co take T-0001 First`. Then `co change open T-0001 --body-file <what it changes and why>` on the change's branch gives it a number, `C-0001`, and calls its reviewers. They read it with `co pr diff C-0001` and give their verdicts with `co verdict T-0001 C-0001`. Then the manager or the developer asks for `co change merge C-0001`: the daemon puts the reviewed commit into the branch that the project's checkout stood on at `co init`. Refused, it names what is missing and the next command.
 
+**A change merges once every test of the project passed on it.** `co run add --task T-0001 --all "before the merge" -- cargo test --workspace` in the checkout of the change runs them. For a Foundry project the command is `forge test`, for a `package.json` its script `test`. A project with other tests names its command in a row `[[gate.merge.tested]]` of `approvals.toml`.
+
 **Without a server the gate is advice among members who trust each other:** each of them can write to the main branch by hand. On GitHub, [a part you may add](#github), its rules hold them.
 
 ## Settings

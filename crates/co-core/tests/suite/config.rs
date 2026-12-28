@@ -400,6 +400,16 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
         ),
         (
             "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"acme/app\"\nrun = \"make test\"\n\n[gate.release]",
+            "a tested row of acme/app names no globs",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.tested]]\nrepo = \"*\"\nglobs = [\"src/**\"]\nrun = \"make test\"\n\n[gate.release]",
+            "asks for every test, so it names no globs and no run",
+        ),
+        (
+            "[gate.release]",
             "[[gate.merge.marked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nline = \"\"\n\n[gate.release]",
             "an empty pattern matches every line",
         ),
