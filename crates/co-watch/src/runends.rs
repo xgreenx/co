@@ -417,12 +417,38 @@ impl RunEnds {
         !matches!(mode, Ok(LintMode::Told | LintMode::Off))
     }
 
+    /// What the owner of a push reads whose process died without a word.
+    fn lost(&self, entry: &Entry) -> String {
+        let what = match entry.cleared {
+            None => {
+                "**Nothing was pushed:** its run {id} died before the checks were over."
+            }
+            Some(_) => {
+                "**Your push may not have gone:** its run {id} died after the checks, while it pushed."
+            }
+        };
+        format!(
+            "{} `git push` again; its output: {}",
+            what.replace("{id}", &entry.id.to_string()),
+            self.runs.log(entry.id).display()
+        )
+    }
+
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.
     fn told(&self, seen: &Seen) -> Option<String> {
         let entry = &seen.entry;
         match &seen.state {
             State::Out { out, .. } if out.by == entry.what.owner => return None,
             State::Ended(End::Released) => return None,
+            _ => {}
+        }
+        if entry.tells.is_some() {
+            return entry.tells.clone();
+        }
+        match (entry.target(), &seen.state) {
+            // One that its member let go unchecked: they read that where they pushed.
+            (Some(_), State::Ended(End::Answered(_))) => return None,
+            (Some(_), State::Died { .. }) => return Some(self.lost(entry)),
             _ => {}
         }
         let Said { ran, failed } = self.said(seen);
@@ -479,6 +505,8 @@ impl Duty for RunEnds {
             .only(from, news)?
             .into_iter()
             .partition(|seen| seen.state.open());
+        // Nobody waits for a push or for its checks to hear of another run, and the push tells of its checks.
+        let is_own = |seen: &&Seen| seen.entry.what.push.is_none();
         // The first pass tells of nothing: what is over then ended before anybody asked.
         let ended = if told.last.is_some() {
             over.as_slice()
@@ -495,19 +523,22 @@ impl Duty for RunEnds {
         // A hold of the queue ends when its owner says so: nobody waits for its end.
         let awaited = open.iter().filter(|seen| {
             let what = &seen.entry.what;
-            !what.command.is_empty() && what.is_awaited()
+            !what.command.is_empty() && what.is_awaited() && is_own(seen)
         });
         let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
         let awaiting: BTreeSet<&String> =
             awaited.iter().map(|(owner, _)| *owner).collect();
         let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
+        let (pushes, ended): (Vec<&Seen>, Vec<&Seen>) =
+            ended.iter().partition(|seen| !is_own(seen));
         let stopped: BTreeSet<_> = ended
             .iter()
+            .copied()
             .filter(|seen| !passed(seen))
             .map(RunEnds::place)
             .collect();
         let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) =
-            ended.iter().partition(|seen| {
+            ended.into_iter().partition(|seen| {
                 let place = RunEnds::place(seen);
                 passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
             });
@@ -530,6 +561,9 @@ impl Duty for RunEnds {
             .partition(|seen| due.contains_key(&seen.entry.what.owner));
         later.extend(joined);
         self.due = due.into_values().min();
+        let pushes = pushes
+            .into_iter()
+            .filter(|seen| seen.entry.check_of().is_none());
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
             .filter_map(|seen| {
@@ -569,9 +603,11 @@ impl Duty for RunEnds {
             let slow = slow
                 .into_iter()
                 .map(|(owner, text)| (owner, text, Wake::Now));
-            let over = ended.iter().filter_map(|seen| {
+            let over = ended.iter().copied().chain(pushes.clone());
+            let over = over.filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
-                let wake = match passed(seen) && awaiting.contains(owner) {
+                let own = is_own(&seen);
+                let wake = match own && passed(seen) && awaiting.contains(owner) {
                     true => Wake::Ride,
                     false => Wake::Now,
                 };
