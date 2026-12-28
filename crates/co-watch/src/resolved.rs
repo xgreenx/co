@@ -484,12 +484,12 @@ impl Look {
         (!rows.is_empty()).then(|| Tell::ask(MANAGER, text, Wake::Now))
     }
 
-    /// The open tasks that have no open row, so that nobody can begin work on them. Those the owner paused, and every one
+    /// The open tasks that have no unfinished row, so that nobody can begin work on them. Those the owner paused, and every one
     /// under the owner's hold, are none until they go on, but for those `told` before.
     fn bare(&self, told: &BTreeSet<String>) -> BTreeSet<String> {
         let held = |task: &Task| self.roster.hold.is_some() || task.paused.is_some();
         self.open()
-            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::open))
+            .filter(|task| !self.waits.rows(&task.id).iter().any(Row::unfinished))
             .filter(|task| !held(task) || told.contains(&task.id))
             .map(|task| task.id.clone())
             .collect()

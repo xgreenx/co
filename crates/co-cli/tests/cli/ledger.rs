@@ -1614,7 +1614,7 @@ fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
         &plan,
         ROWS.replace(
             "dry-architect | acme/widgets | open",
-            "dry-architect | acme/widgets | done",
+            "dry-architect | acme/widgets | done (the queue is short)",
         ),
     )?;
     assert_eq!(list(false)?, "no open gripe\n");

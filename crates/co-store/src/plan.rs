@@ -491,7 +491,8 @@ impl Row {
         CLOSED.contains(&self.standing().as_str())
     }
 
-    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
+    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: nothing of the row is
+    /// left to do ([`Row::unfinished`]).
     pub fn half_closed(&self) -> bool {
         CLOSED.iter().any(|closed| self.opens_with(closed))
     }

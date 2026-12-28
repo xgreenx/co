@@ -514,7 +514,8 @@ fn the_rows_that_come_free_at_once_are_offered_by_the_board_and_the_order_in_the
     assert_eq!(texts, order);
 }
 
-/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told.
+/// Breaks: tell it at each pass; tell it of a task that has an open row; or never again once it was told; or take a row for
+/// open that is dropped with a note behind it.
 #[test]
 fn a_task_without_an_open_row_is_told_to_its_lead_once() {
     let desk = Desk::waits(&["| Old | dry-developer | | open |"]);
@@ -530,11 +531,11 @@ fn a_task_without_an_open_row_is_told_to_its_lead_once() {
         .collect::<Vec<_>>()
     };
     assert_eq!(told(), [""; 0]);
-    for name in ["Old", "New"] {
+    for (name, ended) in [("Old", "done"), ("New", "dropped (it moved)")] {
         desk.after(&[&format!("| {name} | dry-developer | | open |")]);
         assert_eq!(told(), [""; 0], "{name} is open");
-        desk.after(&[&format!("| {name} | dry-developer | | done |")]);
-        assert_eq!(told(), [LEAD], "{name} is done");
+        desk.after(&[&format!("| {name} | dry-developer | | {ended} |")]);
+        assert_eq!(told(), [LEAD], "{name} is {ended}");
         assert_eq!(told(), [""; 0], "a later pass");
     }
 }
