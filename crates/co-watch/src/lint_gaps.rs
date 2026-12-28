@@ -8,6 +8,7 @@ use std::{
 
 use co_core::{
     MANAGER,
+    NamesChange as _,
     Refusal,
     UnreadFiles,
 };
@@ -41,7 +42,7 @@ const EVERY: Duration = Duration::from_secs(6 * 60);
 
 /// The duty.
 pub struct LintGaps {
-    /// What the lints said of each open request.
+    /// What the lints said of each open request and change.
     pub looks: HeadLooks,
     /// The tasks, which name the team leads and the files that they let pass.
     pub staff: Arc<KeptStaff>,
@@ -49,7 +50,7 @@ pub struct LintGaps {
     pub settings: Settings,
 }
 
-/// The files of each open request that the tool keeps from a lint, by its link.
+/// The files of each open request and change that the tool keeps from a lint, by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintGapsTold {
     /// Those of the last look.
@@ -79,30 +80,30 @@ impl Duty for LintGaps {
         // One that waits for its look, as after a start or a push, may have the same files.
         told.told.retain(|link, _| {
             link.parse()
-                .is_ok_and(|pr| !self.looks.is_settled(&pr, &rules))
+                .is_ok_and(|name| !self.looks.is_settled(&name, &rules))
         });
         let before = std::mem::take(&mut told.seen);
         self.staff
             .read(|index, roster| {
                 let gone = roster.gone(&settings.limits);
                 let mut tells = Vec::new();
-                for (pr, head, files) in open {
-                    let link = pr.to_string();
+                for (name, head, files) in open {
+                    let (link, change) = (name.to_string(), name.change());
                     told.seen.insert(link.clone(), files.clone());
-                    let Some(task) = index.task_of(&(&pr).into()).ok().flatten() else {
+                    let Some(task) = index.task_of(&change.subject()).ok().flatten() else {
                         continue;
                     };
                     let mut quiet = told.told.get(&link).cloned().unwrap_or_default();
-                    quiet.join(task.lints_passed.get(&pr).unwrap_or(&UnreadFiles::default()));
+                    quiet.join(task.lints_passed.get(&change).unwrap_or(&UnreadFiles::default()));
                     let stood = before.get(&link).is_some_and(|before| files.is_in(before));
-                    let gap = self.looks.stops(&pr, &head, &quiet);
+                    let gap = self.looks.stops(&change, &head, &quiet);
                     let Some(gap @ Gap::Tool(_)) = gap.filter(|_| stood) else {
                         continue;
                     };
                     let lead = task.lead(&gone).unwrap_or(MANAGER).to_owned();
                     let text = format!(
                         "**{link} waits for a fault of the tool,** which its author can't mend: {}",
-                        gap.told(&pr)
+                        gap.told(&change)
                     );
                     tells.push(Tell::ask(lead, text, Wake::Now));
                     told.told.entry(link).or_default().join(&files);

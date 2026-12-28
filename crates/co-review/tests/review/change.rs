@@ -566,6 +566,7 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
         address: format!("file://{}/", github.display()),
         protocol: "file",
         login: FetchLogin::Nobody,
+        checkouts: Default::default(),
     };
     let base = commit_id(&c.base);
     let read = |repo: &str| -> Outcome<AtHand> {
@@ -780,6 +781,7 @@ fn only_the_default_branch_says_what_is_generated() -> Outcome {
         address: String::new(),
         protocol: "file",
         login: FetchLogin::Nobody,
+        checkouts: Default::default(),
     };
     let repo = "acme/tool".parse()?;
     let shown = |base: &str| -> Outcome<Vec<u8>> {
