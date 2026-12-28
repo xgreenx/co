@@ -768,15 +768,8 @@ impl Way<'_> {
             Made::Release(version) => {
                 let release = match &ours {
                     Some(ours) => {
-                        let proofs = self.proofs();
-                        ours.lay(
-                            &next.commit,
-                            self.update.github,
-                            self.update.env,
-                            proofs.versions(),
-                            &laid,
-                        )
-                        .at(Stage::Fetch)?;
+                        let origins = self.update.origins();
+                        ours.lay(&next.commit, &origins, &laid).at(Stage::Fetch)?;
                         out.print(format_args!(
                             "took {version}, which this machine built\n"
                         ))?;
@@ -834,11 +827,7 @@ impl Way<'_> {
                 } else {
                     let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
                     let pin = Pin::of(&text).at(Stage::Pin)?;
-                    pin.and_then(|pin| {
-                        let proofs = self.proofs();
-                        let versions = proofs.versions();
-                        pin.lay(self.update.github, self.update.env, versions, &laid)
-                    })
+                    pin.and_then(|pin| pin.lay(&self.update.origins(), &laid))
                         .ok_or_else(|| {
                             format!(
                                 "bin holds {} no longer and its pin names no release: open a request that puts the pin \

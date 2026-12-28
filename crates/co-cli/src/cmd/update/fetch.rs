@@ -321,6 +321,16 @@ impl Program {
     }
 }
 
+/// Where a pinned program may come from.
+pub(crate) struct Origins<'o> {
+    /// Where the signed record of a release's program is read.
+    pub(crate) github: &'o dyn GitHub,
+    /// The environment of its fetch.
+    pub(crate) env: &'o Env,
+    /// The versions that this machine keeps, those that it built among them.
+    pub(crate) versions: Versions,
+}
+
 impl Release {
     /// The file of the workflow that builds each, as GitHub's events name it.
     pub(crate) fn workflow() -> &'static str {
@@ -337,28 +347,26 @@ impl Release {
         self.built == Some(Builder::Here)
     }
 
-    /// Lays the program of `commit` for this platform at `to`, once its SHA-256 is the pin's: fetched with `env`, and only
-    /// where `github` shows the signed record of what built it, or the one that this machine built and keeps among
-    /// `versions`, where the pin says so. Without that, no file stands there. One that an update cut short left there goes
+    /// Lays the program of `commit` for this platform at `to`, once its SHA-256 is the pin's: fetched, and only
+    /// where GitHub shows the signed record of what built it, or the one that this machine built and keeps, where the pin
+    /// says so. Without that, no file stands there. One that an update cut short left there goes
     /// first.
     pub(crate) fn lay(
         &self,
         commit: &Commit,
-        github: &dyn GitHub,
-        env: &Env,
-        versions: &Versions,
+        origins: &Origins<'_>,
         to: &Path,
     ) -> Result<(), FetchError> {
         let program = match self.built {
-            Some(Builder::Here) => self.kept(&commit.rev, versions)?,
-            None => self.fetch(&commit.repo, &commit.rev, env)?,
+            Some(Builder::Here) => self.kept(&commit.rev, &origins.versions)?,
+            None => self.fetch(&commit.repo, &commit.rev, origins.env)?,
         };
         fs::remove_file(to)
             .if_there()
             .map_err(FetchError::unwritten(to))?;
         match self.built {
             Some(Builder::Here) => program.lay_once(to, || Ok(())),
-            None => program.lay(commit, github, to),
+            None => program.lay(commit, origins.github, to),
         }
     }
 

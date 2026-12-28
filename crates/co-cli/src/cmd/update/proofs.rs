@@ -33,6 +33,7 @@ use serde::{
 
 use super::{
     fetch::{
+        Origins,
         Release,
         Version,
     },
@@ -223,9 +224,14 @@ impl Proofs<'_> {
     pub(crate) fn sound(&self, commit: &Commit, head: &Sha) -> Result<(), Refusal> {
         commit.prove(self.github)?;
         let again = self.own(commit).join(AGAIN);
+        let origins = Origins {
+            github: self.github,
+            env: self.main.env,
+            versions: self.versions.clone(),
+        };
         let laid = Some(self.pin(head)?)
             .filter(|pin| pin.rev() == commit.rev.as_str())
-            .and_then(|pin| pin.lay(self.github, self.main.env, &self.versions, &again))
+            .and_then(|pin| pin.lay(&origins, &again))
             .ok_or_else(|| Refusal::new(format!("{head} pins no program of {commit}")))?;
         laid.map_err(Refusal::of)?;
         fs::remove_file(&again)

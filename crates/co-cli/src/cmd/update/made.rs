@@ -36,6 +36,7 @@ use super::{
     Tree,
     Update,
     WORKSPACE,
+    fetch::Origins,
     pin::{
         FOLDER,
         Pin,
@@ -53,11 +54,10 @@ impl Update<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Result<(), Stop> {
-        let versions = Versions::of(&self.builds);
         let laid = sources
             .pin
             .as_ref()
-            .and_then(|pin| pin.lay(self.github, self.env, &versions, staged));
+            .and_then(|pin| pin.lay(&self.origins(), staged));
         if let Some(laid) = laid {
             laid.map_err(|e| {
                 Stop::new(
@@ -177,6 +177,15 @@ impl Update<'_> {
             _ => Err(failed(format!(
                 "the build of {what} at {tree} failed; {CURRENT} still serves"
             ))),
+        }
+    }
+
+    /// Where the program of a pin may come from.
+    pub(crate) fn origins(&self) -> Origins<'_> {
+        Origins {
+            github: self.github,
+            env: self.env,
+            versions: Versions::of(&self.builds),
         }
     }
 

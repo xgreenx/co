@@ -570,8 +570,8 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// The newest version after `named` that is out, or that this machine built; none where a version that was left is newer than all others. One
-    /// whose request was closed is left from then on.
+    /// The newest version after `named` that is out, or that this machine built; none where a version that was left is newer
+    /// than all others. One whose request was closed is left from then on.
     fn newest(&self, named: &Commit, known: &mut Known) -> Result<Option<Out>, Refusal> {
         let main = self.main();
         let url = named.url();

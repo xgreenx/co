@@ -9,7 +9,6 @@ use std::{
 };
 
 use co_core::{
-    Env,
     Repo,
     company::PROGRAM_REPOSITORY,
 };
@@ -21,14 +20,12 @@ use co_github::{
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::{
-    fetch::{
-        FetchError,
-        Release,
-        Sum,
-        Version,
-    },
-    proofs::Versions,
+use super::fetch::{
+    FetchError,
+    Origins,
+    Release,
+    Sum,
+    Version,
 };
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -170,14 +167,12 @@ impl Pin {
     /// Lays its program at `to` ([`Release::lay`]); none where the manifest names no release.
     pub(crate) fn lay(
         &self,
-        github: &dyn GitHub,
-        env: &Env,
-        versions: &Versions,
+        origins: &Origins<'_>,
         to: &Path,
     ) -> Option<Result<(), FetchError>> {
         self.release
             .as_ref()
-            .map(|release| release.lay(&self.source, github, env, versions, to))
+            .map(|release| release.lay(&self.source, origins, to))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
