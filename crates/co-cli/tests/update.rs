@@ -1391,8 +1391,8 @@ fn recorded() -> FakeGitHub {
     github
 }
 
-/// Breaks: ask for the newest where a version is named, or for a pin; write over the program that `co init` laid; or name
-/// no way back.
+/// Breaks: ask for the newest where a version is named, or for a pin; write over the program that `co init` laid; name
+/// no way back; or say that it takes the version that serves.
 #[test]
 fn a_company_without_a_pin_takes_the_newest_version_and_goes_back() {
     let mut checkout = Checkout::of_its_own(WRONG);
@@ -1426,11 +1426,17 @@ fn a_company_without_a_pin_takes_the_newest_version_and_goes_back() {
         Releases::holds(WRONG),
     ]);
     let earlier = Takes::Version("0.1.0".parse().expect("a version"));
-    let ran = checkout.takes(earlier, &server, &github);
+    let ran = checkout.takes(earlier.clone(), &server, &github);
     assert_eq!(ran.result, Ok(()), "{}", ran.err);
     assert_eq!(checkout.serves(), "built of another version");
     let page = format!("GET /repos/{PROGRAM_REPOSITORY}/releases/tags/0.1.0 ");
     assert!(server.asked()[0].starts_with(&page), "{:?}", server.asked());
+
+    let server = Releases::open(vec![ReleasePage::of("0.1.0", WRONG)]);
+    let ran = checkout.takes(earlier, &server, &github);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert!(ran.out.contains("0.1.0 serves already"), "{}", ran.out);
+    assert_eq!(server.asked().len(), 1);
 }
 
 /// Breaks: ask GitHub, which gives no answer here; or name the binary by more than its program and its settings.
