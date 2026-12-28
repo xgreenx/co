@@ -61,6 +61,8 @@ use co_cli::cmd::{
         },
     },
 };
+#[cfg(target_os = "macos")]
+use co_core::company::Settings;
 use co_core::{
     Build,
     Env,
@@ -1146,6 +1148,7 @@ fn another_version_compiles_nothing_again_and_another_clippy_all() -> Outcome {
      -> Result<BTreeMap<PathBuf, SystemTime>, Box<dyn Error>> {
         let program = world.path().join(format!("co-{version}"));
         fs::copy(env!("CARGO_BIN_EXE_co"), &program)?;
+        fs::write(Settings::made_note(&program), env!("CARGO_BIN_EXE_co"))?;
         let compiler = OwnCompiler {
             program,
             clippy,
