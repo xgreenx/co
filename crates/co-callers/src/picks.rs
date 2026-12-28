@@ -312,9 +312,13 @@ impl<'c> Change<'c> {
         for (file, (was, now)) in &both {
             differs.push((file, was.against(now)));
         }
-        let names = differs.iter().flat_map(|(_, differs)| differs);
-        let names = names.filter(|one| one.was.is_empty() && one.key.kind == Kind::Item);
-        let new: BTreeSet<&str> = names.map(|one| one.key.name.as_str()).collect();
+        let mut new: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (file, differs) in &differs {
+            let items = differs.iter().filter(|one| one.key.kind == Kind::Item);
+            for one in items.filter(|one| one.was.is_empty()) {
+                new.entry(&one.key.name).or_default().insert(file);
+            }
+        }
         for (file, differs) in differs {
             for one in differs {
                 self.take_part(file, &one, &new);
@@ -422,8 +426,13 @@ impl<'c> Change<'c> {
         }
     }
 
-    /// Takes in a part of `file` that differs; `new` names the items that the change adds.
-    fn take_part(&mut self, file: &str, part: &Differs<'_>, new: &BTreeSet<&str>) {
+    /// Takes in a part of `file` that differs; `new` holds the names of the items that the change adds, each with its files.
+    fn take_part(
+        &mut self,
+        file: &str,
+        part: &Differs<'_>,
+        new: &BTreeMap<&str, BTreeSet<&str>>,
+    ) {
         let key = part.key;
         if part.now == Now::Test {
             let test = self.test(file, key);
@@ -469,7 +478,13 @@ impl<'c> Change<'c> {
             Kind::Item => {}
             Kind::Own(types) => self.take_own(file, key, types),
             Kind::Stands { of, types } => {
-                if types.iter().any(|name| new.contains(name.as_str())) {
+                // Code that stood there calls nothing by a trait that is new, and has no value of a new type.
+                let is_new = |name: &String| {
+                    let known = || self.links.pieces.iter().any(|one| one.last() == name);
+                    let files = new.get(name.as_str());
+                    files.is_some_and(|files| files.contains(file) || !known())
+                };
+                if types.iter().chain([of]).any(is_new) {
                     return;
                 }
                 let mut needs = self.types(file, types);

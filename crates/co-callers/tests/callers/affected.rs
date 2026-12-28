@@ -734,6 +734,10 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
             "pub struct New;\nimpl Store for New {\n    fn put(&self) -> u8 {\n        9\n    }\n}\n",
             vec![],
         ),
+        (
+            "pub trait Halves {\n    fn half(&self) -> u8;\n}\nimpl Halves for Fake {\n    fn half(&self) -> u8 {\n        9\n    }\n}\n",
+            vec![],
+        ),
         ("pub fn new() -> u8 {\n    9\n}\n", vec![]),
     ] {
         let found = base.picked(&Change(KIT_LIB, before, &format!("{new}\n{before}")))?;
