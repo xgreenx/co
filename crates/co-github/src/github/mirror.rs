@@ -48,6 +48,7 @@ use crate::{
             PATCHES,
         },
         error::GitHubError,
+        forks::Forks,
         gh::Gh,
         merging::Merging,
         object::GitObjects,
@@ -107,6 +108,15 @@ pub(crate) enum Commits {
     TooMany,
 }
 
+/// Where two commits of a copy part.
+enum Parted {
+    At(Sha),
+    /// They share no commit.
+    Apart,
+    /// The copy lacks one of them.
+    NotHere,
+}
+
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchLogin {
@@ -157,6 +167,7 @@ impl Source {
             repo: repo.clone(),
             path,
             git,
+            forks: None,
         }
     }
 
@@ -358,11 +369,23 @@ pub struct Mirror<'m> {
     repo: Repo,
     path: PathBuf,
     git: Tool,
+    /// Where it keeps what git tells of where two commits part.
+    forks: Option<&'m Forks>,
 }
 
 impl Ancestry for Mirror<'_> {
     fn ran(&self, args: &[&str]) -> std::result::Result<Done, RunError> {
         self.git.process.run(&self.command(args))
+    }
+}
+
+impl<'m> Mirror<'m> {
+    /// The same, which keeps in `forks` where two commits part, and asks git for no pair that is kept there.
+    pub fn keeping(self, forks: &'m Forks) -> Self {
+        Self {
+            forks: Some(forks),
+            ..self
+        }
     }
 }
 
@@ -579,14 +602,16 @@ impl Mirror<'_> {
         if !self.whole()? {
             return Ok(None);
         }
-        let failed = |source| GitHubError::Run {
-            command: format!("git merge-base {base} {head}"),
-            source,
-        };
-        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
-            Fork::At(commit) => self.sha(&commit).map(Some),
-            Fork::Apart => Err(self.odd(base, head, "they share no commit")),
-            Fork::NotHere => Ok(None),
+        let made = self.made_at()?;
+        if let (Some(forks), Some(made)) = (self.forks, &made)
+            && let Some(kept) = forks.told_by(made, &self.repo, (base, head))
+        {
+            return Ok(Some(kept));
+        }
+        match self.parted((base, head), made)? {
+            Parted::At(commit) => Ok(Some(commit)),
+            Parted::Apart => Err(self.odd(base, head, "they share no commit")),
+            Parted::NotHere => Ok(None),
         }
     }
 
@@ -929,16 +954,44 @@ impl Mirror<'_> {
         })
     }
 
-    /// Where `head` left `base`; none where the two share no commit.
-    pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
+    /// Where git tells that `head` left `base`, kept from then on as told by the copy that was made at `made`.
+    fn parted(
+        &self,
+        (base, head): (&Sha, &Sha),
+        made: Option<FileStamp>,
+    ) -> Result<Parted> {
         let failed = |source| GitHubError::Run {
             command: format!("git merge-base {base} {head}"),
             source,
         };
-        match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
-            Fork::At(commit) => self.sha(&commit).map(Some),
-            Fork::Apart => Ok(None),
-            Fork::NotHere => Err(GitHubError::Shape {
+        Ok(
+            match Ancestry::fork(self, base.as_str(), head.as_str()).map_err(failed)? {
+                Fork::At(commit) => {
+                    let commit = self.sha(&commit)?;
+                    if let Some(forks) = self.forks {
+                        forks.keep(&self.repo, (base, head), (&commit, made));
+                    }
+                    Parted::At(commit)
+                }
+                Fork::Apart => Parted::Apart,
+                Fork::NotHere => Parted::NotHere,
+            },
+        )
+    }
+
+    /// Where `head` left `base`; none where the two share no commit. What is kept of them is told also where the copy lets
+    /// go of one.
+    pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
+        let kept = self
+            .forks
+            .and_then(|forks| forks.of(&self.repo, (base, head)));
+        if kept.is_some() {
+            return Ok(kept);
+        }
+        match self.parted((base, head), self.made_at()?)? {
+            Parted::At(commit) => Ok(Some(commit)),
+            Parted::Apart => Ok(None),
+            Parted::NotHere => Err(GitHubError::Shape {
                 what: format!("the copy of {} for {base} and {head}", self.repo),
                 answer: "it lacks one of them".to_owned(),
             }),
