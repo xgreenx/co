@@ -651,7 +651,7 @@ fn a_program_that_leaves_the_lock_does_not_start_and_a_free_one_does() -> Outcom
 #[cfg(target_os = "macos")]
 fn a_program_closed_by_a_pattern_starts_from_its_copy_alone() -> Outcome {
     let home = Home::open()?;
-    let real = home.folder.join("toolchains/stable/bin/cargo");
+    let real = home.folder.join("rustup/toolchains/stable/bin/cargo");
     let copy = home.folder.join("copies/cargo");
     // The program of these tests, which `--list` ends at once.
     for at in [&real, &copy] {
@@ -662,15 +662,16 @@ fn a_program_closed_by_a_pattern_starts_from_its_copy_alone() -> Outcome {
     symlink(&real, home.folder.join("bin/cargo"))?;
     let lock: Lock = toml::from_str(&TABLE.replace(
         "outside = [\"/usr/bin/ssh\"]",
-        "outside = [\"/usr/bin/ssh\", \"~/toolchains/*/bin/cargo\"]",
+        "outside = [\"/usr/bin/ssh\", \"~/rustup/toolchains/*/bin/cargo\"]",
     ))?;
     home.lock.lay(&lock)?;
+    // The PATH of the second line holds nothing else: a shell goes on to the next cargo after a refused one.
     for line in [
-        "toolchains/stable/bin/cargo --list",
-        "PATH=$PWD/toolchains/stable/bin:$PATH; cargo --list",
+        "rustup/toolchains/stable/bin/cargo --list",
+        "PATH=$PWD/rustup/toolchains/stable/bin; cargo --list",
         "bin/cargo --list",
-        "sh -c 'exec toolchains/stable/bin/cargo --list'",
-        "/usr/bin/env toolchains/stable/bin/cargo --list",
+        "sh -c 'exec rustup/toolchains/stable/bin/cargo --list'",
+        "/usr/bin/env rustup/toolchains/stable/bin/cargo --list",
     ] {
         let (went, said) = home.runs("member", line)?;
         assert!(!went && said.contains("not permitted"), "{line}: {said}");

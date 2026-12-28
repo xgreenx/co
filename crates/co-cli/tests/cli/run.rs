@@ -135,8 +135,9 @@ impl Case {
     }
 
     /// rustup's toolchains [`STABLE`] and [`FORMAT`], whose cargo writes into the journal, the second with its name as
-    /// `+toolchain` would put it, and writes the CARGO_HOME it got into `cargo_home`; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge
-    /// that writes into the journal; and the daemon's copies of the three, laid as the daemon lays them.
+    /// `+toolchain` would put it, and writes into `got` the first folder of its PATH and each variable of rustup, cargo and
+    /// rustc that it got; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge that writes
+    /// into the journal; and the daemon's copies of the three, laid as the daemon lays them.
     fn toolchains(&self) {
         let journal = self.path("journal");
         for (name, says) in [
@@ -147,9 +148,10 @@ impl Case {
             fs::create_dir_all(cargo.parent().expect("a folder")).expect("its folder");
             cargo
                 .script(&format!(
-                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\necho \"$CARGO_HOME\" > '{}'\n",
+                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\n\
+                     {{ echo \"${{PATH%%:*}}\"; env | grep -E '^(RUSTUP_|CARGO|RUSTC)' | sort; }} > '{}'\n",
                     journal.display(),
-                    self.path("cargo_home").display()
+                    self.path("got").display()
                 ))
                 .expect("a cargo");
         }
@@ -1989,8 +1991,9 @@ fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
 }
 
 /// A light command starts the daemon's copy of the folder's toolchain with the session's own settings of rustup left
-/// out, so `RUSTUP_TOOLCHAIN` picks no other toolchain, and with the sessions' own CARGO_HOME. Breaks: pass the session's
-/// rustup settings to rustup or to the copy, or give the copy the shared CARGO_HOME.
+/// out, so `RUSTUP_TOOLCHAIN` picks no other toolchain, with the toolchain's programs first on PATH, its rustc and the
+/// sessions' own CARGO_HOME. Breaks: pass the session's settings of rustup, cargo or rustc to rustup or to the copy; leave
+/// the toolchain's programs off PATH, or RUSTC out; or give the copy the shared CARGO_HOME.
 #[test]
 fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
     let case = Case::new();
@@ -1999,6 +2002,8 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
         .args(["cargo", "tree"])
         .env("RUSTUP_TOOLCHAIN", FORMAT)
         .env("CARGO_HOME", case.path(".cargo"))
+        .env("CARGO_TARGET_DIR", case.path("elsewhere"))
+        .env("RUSTC_WRAPPER", "wrapper")
         .output()
         .expect("co runs");
     assert!(
@@ -2014,9 +2019,16 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
         "the sessions' CARGO_HOME at {}",
         own.display()
     );
-    let got =
-        fs::read_to_string(case.path("cargo_home")).expect("the CARGO_HOME cargo got");
-    assert_eq!(Path::new(got.trim_end()), own);
+    let got = fs::read_to_string(case.path("got")).expect("what cargo got");
+    let programs = case.path(&format!(".rustup/toolchains/{STABLE}/bin"));
+    assert_eq!(
+        got,
+        format!(
+            "{0}\nCARGO_HOME={1}\nRUSTC={0}/rustc\n",
+            programs.display(),
+            own.display()
+        )
+    );
 }
 
 /// A package that cargo left half unpacked in the sessions' CARGO_HOME goes aside before the copy starts, and a whole one
