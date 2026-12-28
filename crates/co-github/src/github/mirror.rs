@@ -497,7 +497,7 @@ impl Mirror<'_> {
     }
 
     /// Whether it is made, and holds all its objects itself.
-    fn whole(&self) -> Result<bool> {
+    pub(crate) fn whole(&self) -> Result<bool> {
         if self.made() && self.path.join("objects/info/alternates").exists() {
             return Err(
                 self.unmade(&io::Error::other("it borrows from another repository"))

@@ -28,6 +28,7 @@ use super::{
     Compares,
     Entered as _,
     KEPT_PATCHES,
+    told::ToldFiles,
 };
 use crate::github::{
     Result,
@@ -125,13 +126,14 @@ impl<T: Clone> Kept<T> {
     }
 }
 
-/// The copies of the repositories that commits are compared in. A copy that lacks one fetches it, once.
+/// The copies of the repositories that commits are compared in, trusted with the comparisons kept in them. A copy that
+/// lacks a commit fetches it, once.
 #[derive(Debug)]
 pub struct Copies {
     /// Nobody else fetches into them.
     mirrors: Mirrors,
-    /// One for each repository: a fetch may make its copy anew, so it waits for whoever reads it.
-    turns: Mutex<HashMap<Repo, Arc<RwLock<()>>>>,
+    /// How many fetches each repository's copy had. A fetch may make the copy anew, so it waits for whoever reads it.
+    turns: Mutex<HashMap<Repo, Arc<RwLock<u64>>>>,
     /// How long a fetch may take.
     fetch: Duration,
     /// When a fetch of each repository last ran out of its time.
@@ -140,6 +142,8 @@ pub struct Copies {
     compares: Mutex<Compares>,
     /// Whoever makes one that is not kept; begun only by who reads in the copy already, else two wait for each other.
     comparing: Turns,
+    /// The same on disk, for the next start.
+    files: ToldFiles,
     /// When the copy was made that held both commits of a compare: they stay in it until it is made anew.
     held: Mutex<LruCache<Pair, FileStamp>>,
     /// Each without them.
@@ -162,6 +166,7 @@ impl Copies {
             late: Mutex::default(),
             compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
             comparing: Turns::default(),
+            files: ToldFiles::new(),
             held: Mutex::new(LruCache::new(KEPT)),
             lists: Kept::new(),
             holds: Kept::new(),
@@ -185,6 +190,24 @@ impl Copies {
         Copies { fetch, ..self }
     }
 
+    /// The same, whose compares on disk hold up to `bytes` for each copy.
+    #[cfg(feature = "test-helpers")]
+    pub fn filing(self, bytes: u64) -> Copies {
+        Copies {
+            files: self.files.holding(bytes),
+            ..self
+        }
+    }
+
+    /// The same, whose compares on disk are told to come from `git`.
+    #[cfg(feature = "test-helpers")]
+    pub fn filed_by(self, git: &Path) -> Copies {
+        Copies {
+            files: self.files.made_with(git),
+            ..self
+        }
+    }
+
     /// The compare of the base and the head of `pair` in `repo`.
     pub fn compared(
         &self,
@@ -195,7 +218,10 @@ impl Copies {
             return Ok(kept);
         }
         self.told(repo, &[base, head], |copy| {
-            self.compared_in(copy, repo, (base, head))
+            match self.filed(copy, repo, (base, head))? {
+                Some(filed) => Ok(Some(filed)),
+                None => self.compared_in(copy, repo, (base, head)),
+            }
         })
     }
 
@@ -228,8 +254,26 @@ impl Copies {
             }
             let kept = Ok(Arc::clone(&told));
             self.compares.enter().put(pair.clone(), kept);
+            self.files.keep(copy.git_dir(), repo, (base, head), &told);
             Ok(Some(told))
         })
+    }
+
+    /// The compare of `pair` that `copy`, that of `repo`, keeps on disk. It does not show that the copy still holds the two.
+    fn filed(
+        &self,
+        copy: &Mirror<'_>,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+    ) -> Result<Option<Arc<Compare>>> {
+        if !copy.whole()? {
+            return Ok(None);
+        }
+        let filed = self.files.read(copy.git_dir(), repo, (base, head));
+        Ok(filed.map(Arc::new).inspect(|told| {
+            let pair = (repo.clone(), base.clone(), head.clone());
+            self.compares.enter().put(pair, Ok(Arc::clone(told)));
+        }))
     }
 
     /// The compare that is kept of `pair` in `repo`.
@@ -269,16 +313,22 @@ impl Copies {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
         let copy = self.mirrors.of(repo).within(self.fetch);
         let reading = turn.read().whole();
-        let held = tell(&copy)?;
+        let (held, seen) = (tell(&copy)?, *reading);
         drop(reading);
         if let Some(told) = held {
             return Ok(told);
         }
-        let fetching = turn.write().whole();
-        // Whoever fetched before may have brought them.
-        let brought = match tell(&copy)? {
+        let mut fetching = turn.write().whole();
+        // Whoever fetched meanwhile may have brought them.
+        let brought = if *fetching == seen {
+            None
+        } else {
+            tell(&copy)?
+        };
+        let brought = match brought {
             Some(told) => Some(told),
             None => {
+                *fetching += 1;
                 self.fetch_of(repo, &copy, of)?;
                 tell(&copy)?
             }
