@@ -3,9 +3,9 @@
 use crate::{
     facts::{
         Crates,
+        Role,
         Target,
     },
-    testcode::TestCode,
     tests::Test,
 };
 use co_facts::{
@@ -69,7 +69,7 @@ pub(crate) struct Piece {
     pub(crate) by_trait: BTreeSet<u32>,
     /// What it stands for, where an `impl` of a trait holds it.
     pub(crate) stands_for: Option<StandsFor>,
-    /// The files that it may read, by what its text says.
+    /// The files that it may read, by the texts in it.
     pub(crate) reads: BTreeSet<Reads>,
 }
 
@@ -110,8 +110,34 @@ struct Making {
     numbers: HashMap<String, u32>,
     /// The programs of the repository, each by its name with the number of its `main`.
     programs: BTreeMap<String, u32>,
+    /// What each piece says.
+    spoken: Vec<Spoken>,
     /// What each piece means by its names, a digest each.
     means: HashMap<u32, BTreeSet<u64>>,
+}
+
+/// What code says of the files that it reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spoken {
+    /// The texts in it.
+    pub(crate) texts: BTreeSet<String>,
+    /// The names of what it uses that is not the standard library's, those of the modules and types around it too.
+    pub(crate) names: BTreeSet<String>,
+}
+
+impl Spoken {
+    /// Takes in those of `item`, which is one of `facts`.
+    pub(crate) fn add(&mut self, facts: &Facts, item: &Item) {
+        let texts = item.says.iter().flat_map(|said| &said.texts);
+        self.texts.extend(texts.cloned());
+        let uses = item.uses.iter().chain(item.loops.iter().flatten());
+        let paths = uses.filter_map(|used| facts.path(used.path));
+        let names = paths
+            .flat_map(|path| path.paths())
+            .flat_map(|path| path.split("::"));
+        self.names
+            .extend(names.filter(|name| !name.is_empty()).map(str::to_owned));
+    }
 }
 
 /// What a name means, as a number that is the same wherever it is made.
@@ -128,12 +154,16 @@ impl Digested for [u8] {
 }
 
 impl Links {
-    pub(crate) fn of(crates: &BTreeMap<Target, Vec<Facts>>, known: &Crates<'_>) -> Links {
+    /// Those of `crates`, and what each piece says, in their order.
+    pub(crate) fn of(
+        crates: &BTreeMap<Target, Vec<Facts>>,
+        known: &Crates<'_>,
+    ) -> (Links, Vec<Spoken>) {
         let mut making = Making::default();
         let all = || {
             let targets = crates.iter().enumerate();
             // No test leads there, and what one uses its package's code does not.
-            let targets = targets.filter(|(_, (target, _))| !target.beside);
+            let targets = targets.filter(|(_, (target, _))| target.role != Role::Beside);
             targets.flat_map(|(number, (target, builds))| {
                 builds.iter().map(move |facts| (number, target, facts))
             })
@@ -152,7 +182,7 @@ impl Links {
                 piece.means = all.digested();
             }
         }
-        making.links
+        (making.links, making.spoken)
     }
 
     /// The folder and the name of the package that holds `file`.
@@ -212,10 +242,14 @@ impl Making {
                     for_tests: true,
                     ..Piece::default()
                 });
+                self.spoken.push(Spoken::default());
             }
-            let for_tests = facts.with_tests || TestCode::is_beside(&item.file);
+            let for_tests = !target.serves(facts);
             if let Some(piece) = self.links.pieces.get_mut(number as usize) {
                 piece.for_tests &= for_tests;
+            }
+            if let Some(spoken) = self.spoken.get_mut(number as usize) {
+                spoken.add(facts, item);
             }
             if !for_tests && item.place == "main()." {
                 self.programs.insert(target.name.clone(), number);
@@ -354,7 +388,7 @@ impl Target {
             (Some(name), ..) => format!("{}::{name}", self.package),
             (_, Some(name), _) => format!("{}::bin/{name}", self.package),
             (.., Some(name)) => format!("{}::example/{name}", self.package),
-            _ if self.library => self.package.clone(),
+            _ if self.role == Role::Library => self.package.clone(),
             _ if self.package.replace('-', "_") == self.name => {
                 format!("{0}::bin/{0}", self.package)
             }

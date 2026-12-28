@@ -29,6 +29,7 @@ use crate::{
         holds_code,
         is_script,
     },
+    testcode::TestFiles,
 };
 use co_core::{
     Command,
@@ -227,8 +228,10 @@ impl Reader for TypeScript<'_> {
             error => error,
         };
         let rules = Rules::at(at).map_err(|error| unquoted(error.into()))?;
+        let tests = TestFiles::of(&rules);
         let given = Given {
             paths: &paths,
+            tests: paths.iter().filter(|path| tests.hold(path)).collect(),
             modules: [&rules.module, Module::public()],
         };
         let given = serde_json::to_vec(&given)
@@ -315,6 +318,8 @@ impl Reader for TypeScript<'_> {
 struct Given<'g> {
     /// Each path of the commit.
     paths: &'g [String],
+    /// Those among them that are tests.
+    tests: Vec<&'g String>,
     /// The packages that are known: the project's own rows, which go first, and ours.
     modules: [&'g [Module]; 2],
 }

@@ -18,6 +18,19 @@ use std::{
     ops::RangeInclusive,
 };
 
+/// What cargo builds a crate for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Role {
+    /// Other crates name its items.
+    Library,
+    /// Somebody starts it.
+    Program,
+    /// A run of the tests starts it: a test program, or an example or a bench with tests of its own.
+    Tests,
+    /// An example or a bench that no run of the tests starts by itself.
+    Beside,
+}
+
 /// A program, library, test program, example or bench of a package.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Target {
@@ -27,10 +40,8 @@ pub(crate) struct Target {
     pub(crate) name: String,
     /// Its first file, by its path in the repository.
     pub(crate) root: String,
-    /// Whether other crates can name its items.
-    pub(crate) library: bool,
-    /// Whether it is an example or a bench without tests of its own: no run of the tests starts one by itself.
-    pub(crate) beside: bool,
+    /// What cargo builds it for.
+    pub(crate) role: Role,
 }
 
 /// The names of each file, in the form of an indexer's.
@@ -106,7 +117,7 @@ impl<'c> Crates<'c> {
         let libraries = crates
             .iter()
             .zip(&own)
-            .filter(|((target, _), _)| target.library);
+            .filter(|((target, _), _)| target.role == Role::Library);
         let shared = libraries
             .flat_map(|(_, items)| {
                 items.iter().map(|(path, symbol)| (*path, symbol.clone()))
@@ -134,6 +145,11 @@ impl<'c> Crates<'c> {
 }
 
 impl Target {
+    /// Whether what `built` holds of it serves more than tests.
+    pub(crate) fn serves(&self, built: &Facts) -> bool {
+        matches!(self.role, Role::Library | Role::Program) && !built.with_tests
+    }
+
     /// The symbol of `item`, in the form of [`crate::symbol::Symbol`].
     pub(crate) fn symbol(&self, item: &Item) -> String {
         format!(
