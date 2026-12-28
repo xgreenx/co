@@ -855,7 +855,7 @@ fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Ou
 struct Endless {
     world: TempDir,
     clone: PathBuf,
-    commit: co_core::Sha,
+    commit: Sha,
     station: PathBuf,
     /// A pipe with a name, where a build may write: whoever reads it waits until the script runs, or the build ended.
     begun: PathBuf,
@@ -864,8 +864,6 @@ struct Endless {
 #[cfg(target_os = "macos")]
 impl Endless {
     fn open() -> Result<Endless, Box<dyn Error>> {
-        use co_fixtures::github::Repo as _;
-
         let world = tempfile::tempdir()?;
         let clone = world.path().join("station");
         fs::create_dir_all(clone.join("src"))?;
