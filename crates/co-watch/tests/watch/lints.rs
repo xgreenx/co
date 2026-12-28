@@ -1155,9 +1155,7 @@ fn a_request_without_a_known_author_stays_ready() {
         assert_eq!(case.passes_over(github, open).0, []);
     }
     assert!(case.turned().is_empty(), "nobody would hear why");
-    let stop = case
-        .looks
-        .stops(&pr.clone().into(), &head, &UnreadFiles::default());
+    let stop = case.looks.stops(&pr.into(), &head, &UnreadFiles::default());
     assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
 }
 
@@ -1233,8 +1231,7 @@ fn the_author_hears_all_that_is_refused_at_a_head_in_one_message() {
     let pr: PullRequestRef = URL.parse().expect("a pull request");
     assert!(
         matches!(
-            case.looks
-                .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
+            case.looks.stops(&pr.into(), &head, &UnreadFiles::default()),
             Some(Gap::Author(_))
         ),
         "the text alone keeps it"
@@ -1376,7 +1373,7 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     assert!(
         not_yet(
             case.looks
-                .stops(&pr.clone().into(), &mended, &UnreadFiles::default())
+                .stops(&pr.into(), &mended, &UnreadFiles::default())
         ),
         "it goes into another branch"
     );
@@ -1502,8 +1499,7 @@ fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     fs::write(case.root().join("build/lints.toml"), told).expect("the settings");
     case.pass(&head);
     assert_eq!(
-        case.looks
-            .stops(&pr.clone().into(), &head, &UnreadFiles::default()),
+        case.looks.stops(&pr.into(), &head, &UnreadFiles::default()),
         None,
         "it only tells"
     );
@@ -1521,8 +1517,7 @@ fn a_head_that_can_not_be_read_is_read_later() {
     assert_eq!(case.pass(&head), (Vec::new(), true));
     let pr: PullRequestRef = URL.parse().expect("a pull request");
     let Some(Gap::NotYet(why)) =
-        case.looks
-            .stops(&pr.clone().into(), &head, &UnreadFiles::default())
+        case.looks.stops(&pr.into(), &head, &UnreadFiles::default())
     else {
         panic!("nobody read it")
     };
