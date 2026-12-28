@@ -95,11 +95,13 @@ impl Change<'_> {
         other.files.iter().filter(own).map(String::as_str).collect()
     }
 
-    /// Whether at least half of the files of the smaller of the two are files of the other too. One file alone says little:
-    /// many changes share a file that wires the program up.
+    /// Whether at least half of the files of the smaller of the two are files of the other too. One file alone counts only
+    /// between two small ones: many changes share a file that wires the program up.
     pub fn overlaps(&self, other: &OpenPull) -> bool {
-        let smaller = self.files.len().min(other.files.len());
-        smaller > 0 && 2 * self.shares(other).len() >= smaller
+        let (own, others) = (self.files.len(), other.files.len());
+        let shared = self.shares(other).len();
+        let counts = shared > 1 || shared == 1 && own.max(others) <= 2;
+        counts && 2 * shared >= own.min(others)
     }
 
     /// How many of its folders `other` changes files in.

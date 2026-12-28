@@ -680,6 +680,8 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         }]);
         let one_of_three = large.judge.drafted(&["a.rs", "b.rs", "c.rs"], "");
         assert_eq!(one_of_three, None, "it shares the least part");
+        let wired = ["a.rs", "b.rs", "c.rs"];
+        assert_eq!(judge.drafted(&wired, ""), None, "one file of many");
         assert_eq!(judge.drafted(&["a.rs"], LAST), None, "it says why");
     }
 }
