@@ -40,6 +40,7 @@ use co_watch::{
         NextRoute,
         Nexts,
     },
+    turns::MergeTurnServed,
 };
 
 use super::Handlers;
@@ -194,6 +195,7 @@ impl Common<'_> {
             }),
             Arc::new(self.daemon.head_looks.clone()),
             self.turns.clone(),
+            Arc::new(MergeTurnServed(self.turns.clone())),
             Arc::new(Served::<ApartRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

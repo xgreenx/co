@@ -827,6 +827,7 @@ impl Checkout {
         env.insert("HOME".into(), home.into());
         self.toolchains = Some(OwnToolchains {
             folder: toolchains,
+            compiler: Compiler::SERVES,
             archives: &[],
         });
         marks
@@ -5509,8 +5510,8 @@ fn a_commit_is_built_once_its_checks_passed_and_where_the_settings_say_so() {
     assert_eq!(versions.here.taken(), [versions.commits[1].clone()]);
 }
 
-/// Breaks: leave a version for a bound that its build passed on a busy machine, or for tools that the machine lacks; or build
-/// again at each call what does not compile.
+/// Breaks: leave a version for a build that took too long on a busy machine, or for tools that the machine lacks; or build
+/// again at each call what does not compile or takes more than it may.
 #[test]
 fn only_a_fault_of_the_code_leaves_a_version() {
     let failed = |code| RunError::Failed {
@@ -5521,6 +5522,10 @@ fn only_a_fault_of_the_code_leaves_a_version() {
     let faulty = |error: MakeError| matches!(Unbuilt::from(error), Unbuilt::Faulty(_));
     assert!(faulty(MakeError::Run(failed(Some(101)))));
     assert!(!faulty(MakeError::Run(failed(None))));
+    let past = || RunError::PastBound("it took more memory".to_owned());
+    assert!(faulty(MakeError::Run(past())));
+    assert!(faulty(MakeError::Unfetched(past())));
+    assert!(!faulty(MakeError::Unfetched(failed(Some(101)))));
     let lacks = FencedError::Run(failed(Some(69)));
     assert!(!faulty(MakeError::Fenced(lacks)));
 }
@@ -5581,6 +5586,35 @@ fn builds_put_off_in_a_row_stop_the_way_until_one_gives_a_program() {
     versions.puts_off("no network");
     assert_eq!(stop(versions.once()), told);
 
+    assert!(versions.built(), "a program");
+    assert!(matches!(versions.once(), End::Opened(_)));
+}
+
+/// Breaks: tell of a compiler that this program lacks in the log alone; say that builds go on; count one with a full disk.
+#[test]
+fn a_version_whose_compiler_this_program_lacks_is_told_once_until_a_build_begins() {
+    let versions = Versions::without_releases([true; 3]);
+    let lacks = |named: &str| {
+        let named = named.to_owned();
+        let why = Unbuilt::Elsewhere(MakeError::OtherCompiler { named });
+        versions.here.fails.lock().whole().push(why);
+        assert!(!versions.built());
+    };
+
+    assert_eq!(versions.once(), End::Newest);
+    lacks("2.0.0");
+    assert_eq!(versions.once(), End::Newest);
+    lacks("2.0.0");
+    let told = versions.once();
+    assert!(
+        matches!(&told, End::Stopped(why) if why.contains("built by Rust 2.0.0") && !why.contains("goes on")),
+        "{told:?}"
+    );
+    lacks("2.0.0");
+    assert_eq!(versions.once(), told);
+
+    versions.puts_off("the disk is full");
+    assert_eq!(versions.once(), End::Newest);
     assert!(versions.built(), "a program");
     assert!(matches!(versions.once(), End::Opened(_)));
 }
