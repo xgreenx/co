@@ -95,7 +95,7 @@ impl Company<'_> {
             return Ok(None);
         };
         let mut linted = self.linted_at(&change)?;
-        if linted.outside || pr.outside() {
+        if linted.outside || !pr.author.opened_by_us() {
             return Ok(Some(linted));
         }
         let folder = env::current_dir()

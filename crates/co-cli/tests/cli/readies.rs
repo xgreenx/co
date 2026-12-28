@@ -66,6 +66,7 @@ use co_watch::{
     },
     guests::Guests,
     lints::{
+        HeadLooks,
         Linter,
         LintsServed,
         ToDraft as _,
@@ -182,6 +183,7 @@ impl Draft {
                     build: build.clone(),
                 },
                 reviewed: Arc::new(Open(open)),
+                looks: HeadLooks::default(),
             },
             store: Arc::new(ReadStore::folder(tasks)),
             settings: Settings::of(&Build::compiled())?,

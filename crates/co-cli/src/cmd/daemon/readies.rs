@@ -91,6 +91,7 @@ impl Readies {
             lints: LintsServed {
                 linter: daemon.linter.clone(),
                 reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+                looks: daemon.head_looks.clone(),
             },
             store: Arc::clone(daemon.store.reading()),
             settings: daemon.settings.clone(),

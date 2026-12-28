@@ -212,7 +212,7 @@ impl DiffArgs {
         let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
         let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
-        if pull.outside() {
+        if !pull.author.opened_by_us() {
             told.text.push_str(&match linted(&pull) {
                 Ok(Some(says)) => says,
                 Ok(None) => {
