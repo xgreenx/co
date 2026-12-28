@@ -227,14 +227,8 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
 /// or some of their files; or take a file for unread that only such a lint missed.
 #[test]
 fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
-    let modes = "[lint.nested-deep]
-mode = \"told\"
-[lint.free-function]
-mode = \"refuse\"
-\
-                 [lint.unused-code]
-mode = \"refuse\"
-";
+    let modes = "[lint.nested-deep]\nmode = \"told\"\n[lint.free-function]\nmode = \"refuse\"\n\
+                 [lint.unused-code]\nmode = \"refuse\"\n";
     let rules = rules(modes).expect("it reads");
     let name = |lint: &str| lint.parse::<LintName>().expect("a lint's name");
     let waits = || Gap::NotYet("its build waits".to_owned());
