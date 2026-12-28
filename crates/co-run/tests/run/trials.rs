@@ -6,7 +6,10 @@ use std::{
     process::Command,
 };
 
-use co_core::Sha;
+use co_core::{
+    Home,
+    Sha,
+};
 use co_fixtures::Program as _;
 use co_run::{
     End,
@@ -343,13 +346,13 @@ fn a_patch_changes_a_tree_and_not_the_checkout() -> Outcome {
         bench.git(&["diff", "--cached", "--no-color", "--no-ext-diff"])? + "\n",
     )?;
     bench.git(&["reset", "-q", "--hard"])?;
-    let files = Files::of(bench.place())?;
+    let files = Files::of(bench.place(), &Home::at("/nowhere"))?;
     let (patched, changed) = files.patched(&patch)?;
     assert_eq!(patched.tree, without);
     assert_eq!(changed, [std::path::PathBuf::from("src/rules.rs")]);
     assert_eq!(bench.git(&["status", "--porcelain"])?, "");
     bench.commit(&[("src/rules.rs", "other\n")])?;
-    let other = Files::of(bench.place())?.patched(&patch);
+    let other = Files::of(bench.place(), &Home::at("/nowhere"))?.patched(&patch);
     assert!(other.is_err(), "{other:?}");
     Ok(())
 }

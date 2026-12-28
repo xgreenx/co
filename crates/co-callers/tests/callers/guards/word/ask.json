@@ -1,0 +1,9 @@
+{
+  "language": "Solidity",
+  "sources": {
+    "src/Dice.sol": { "urls": ["Dice.sol"] },
+    "src/Drum.sol": { "urls": ["Drum.sol"] },
+    "src/Till.sol": { "urls": ["Till.sol"] }
+  },
+  "settings": { "outputSelection": { "*": { "": ["ast"] } } }
+}

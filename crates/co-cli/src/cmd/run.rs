@@ -59,6 +59,7 @@ use co_core::{
     company::{
         PROGRAM_REPOSITORY,
         PUBLIC_REPOSITORIES,
+        places,
     },
 };
 use co_github::{
@@ -692,7 +693,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(git) = GitDir::of(folder) else {
             return Ok(None)
         };
-        let Some(repo) = git.origin().filter(|repo| lanes.sends(repo).is_some()) else {
+        let Some(repo) = git
+            .repository(places(), &self.company.records_home()?)
+            .filter(|repo| lanes.sends(repo).is_some())
+        else {
             return Ok(None);
         };
         Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
@@ -994,10 +998,15 @@ impl AddArgs {
             None => queue.look(&folder, lanes)?,
             Some(_) => None,
         };
+        let home = queue.company.records_home()?;
         Ok(Ground {
             files: match &self.commit {
-                Some(commit) => Files::at(&folder, commit),
-                None => Files::of(&folder),
+                Some(commit) => {
+                    let repo = GitDir::of(&folder)
+                        .and_then(|git| git.repository(places(), &home));
+                    Files::at(&folder, repo, commit)
+                }
+                None => Files::of(&folder, &home),
             }?,
             look,
             heads: HeadAsk::default(),

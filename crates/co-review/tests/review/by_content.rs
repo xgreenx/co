@@ -281,6 +281,8 @@ fn a_tag_that_its_author_alone_could_answer_is_told_and_not_set() -> Outcome {
     let mut case = Case::by_role()?;
     let role = "performance-engineer";
     case.desk.hire("developer", role, "claude")?;
+    // With one member on the staff the owner would answer it.
+    case.desk.hire("peer", "developer", "claude")?;
     case.desk = case
         .desk
         .reviewed_by(role, "speed")

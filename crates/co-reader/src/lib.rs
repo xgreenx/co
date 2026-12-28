@@ -21,6 +21,7 @@ mod day;
 mod keys;
 mod leaving;
 mod look;
+mod programs;
 mod reading;
 mod reply;
 mod report;
@@ -41,6 +42,7 @@ pub use config::{
     ReaderToml,
 };
 pub use day::{
+    CharacterPrice,
     Day,
     DayReader,
     DayText,
@@ -59,6 +61,7 @@ pub use look::{
     LookError,
     World,
 };
+pub use programs::Programs;
 pub use reading::{
     Answer,
     Change,

@@ -8,6 +8,7 @@ use std::{
     fmt,
     fs,
     io,
+    num::NonZeroU32,
     path::{
         Component,
         Path,
@@ -286,6 +287,44 @@ struct Press {
 struct ActsFile {
     act: Act,
     press: Press,
+    program: ProgramSetup,
+}
+
+/// A folder in which a program finds others, by its whole path.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "PathBuf")]
+pub struct SearchFolder(PathBuf);
+
+/// A folder that is found from another one, or that parts a list of folders.
+#[derive(Debug, Error)]
+#[error("{0:?} is no folder's whole path without a `:`")]
+pub struct NoSearchFolder(PathBuf);
+
+impl TryFrom<PathBuf> for SearchFolder {
+    type Error = NoSearchFolder;
+
+    fn try_from(path: PathBuf) -> Result<SearchFolder, NoSearchFolder> {
+        match path.is_absolute() && !path.to_string_lossy().contains(':') {
+            true => Ok(SearchFolder(path)),
+            false => Err(NoSearchFolder(path)),
+        }
+    }
+}
+
+impl AsRef<Path> for SearchFolder {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// `[program]` of `acts.toml`: how each program of the folder runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProgramSetup {
+    /// Where it finds other programs; none where the company leaves it to `co`.
+    pub path: Option<Vec<SearchFolder>>,
+    /// The seconds after which it is ended with all it started; none where the company leaves it to `co`.
+    pub seconds: Option<NonZeroU32>,
 }
 
 /// The accounts a company has: the owner's, and its App's where it has one.
@@ -369,6 +408,7 @@ pub struct Acts {
     approves_as_owner: Vec<Repo>,
     passed_checks: BTreeMap<Repo, Vec<String>>,
     others: Account,
+    program: ProgramSetup,
 }
 
 impl Acts {
@@ -445,7 +485,11 @@ impl Acts {
         let account = |word| accounts.account(word);
         let login = |word| accounts.account(word).map(Doer::Account);
         let doer = |word| accounts.doer(word);
-        let ActsFile { act, press } = file;
+        let ActsFile {
+            act,
+            press,
+            program,
+        } = file;
         Ok(Acts {
             members: Doers {
                 merge: act.merge.doers("[act] merge", owner.clone(), doer)?,
@@ -477,6 +521,7 @@ impl Acts {
             approves_as_owner: act.approves_as_owner,
             passed_checks: act.passed_checks,
             others: members,
+            program,
         })
     }
 
@@ -510,6 +555,11 @@ impl Acts {
     /// The account a member comments on in `repo`.
     pub fn comment(&self, repo: &Repo) -> Account {
         *self.comment.of(repo)
+    }
+
+    /// How each program of the folder runs.
+    pub fn program(&self) -> &ProgramSetup {
+        &self.program
     }
 
     /// The account of a member's call that writes and is no act the tables name.

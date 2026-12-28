@@ -8,6 +8,8 @@ use co_core::{
 };
 use serde::Deserialize;
 
+use crate::Model;
+
 /// The table in the build folder.
 pub const FILE: &str = "memory.toml";
 
@@ -18,12 +20,23 @@ pub struct MemoryToml {
     /// Whether `co hook write` refuses a write into a Claude project's memory folder. The file must say it: a slip in the
     /// key would switch the refusal off.
     only_way: bool,
+    /// The model of the search by meaning.
+    #[serde(default)]
+    model: Model,
 }
 
 impl Switches for MemoryToml {
     fn switches(&self) -> Positions {
-        let MemoryToml { only_way } = self;
+        let MemoryToml { only_way, model: _ } = self;
         vec![("only_way".to_owned(), (*only_way).into())]
+    }
+}
+
+impl Model {
+    /// The one that `build` names for the search by meaning, or the one of a company that names none.
+    pub fn of(build: &Build) -> Result<Model, ConfigError> {
+        let file = build.read_if_there::<MemoryToml>(FILE)?;
+        Ok(file.map(|file| file.model).unwrap_or_default())
     }
 }
 

@@ -29,6 +29,7 @@ use co_shown::{
     PageFile,
     Site,
 };
+use co_usage::Prices;
 use co_watch::{
     alertwatch::AlertSource,
     checks::Check,
@@ -94,6 +95,8 @@ pub struct PartsRead {
     pub weekly: BTreeMap<String, Every>,
     /// Who reads a request again after a push, by `second-look.toml`.
     pub second_look: SecondLook,
+    /// What a model's tokens cost, by `prices.toml`; the shipped prices where it does not read.
+    pub prices: Prices,
     /// Which of these files read.
     pub starts: Starts,
 }
@@ -143,10 +146,19 @@ impl PartsRead {
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
+            prices: PartsRead::prices(build, &mut starts),
             app: None,
             reviews: None,
             starts,
         }
+    }
+
+    /// What a model's tokens cost, by `build`.
+    fn prices(build: &Build, starts: &mut Starts) -> Prices {
+        starts.part(
+            "the tokens are counted at the shipped prices",
+            Prices::of(build),
+        )
     }
 
     /// Those of a rehearsal in `build`: what a company watches with nothing but `gh` and its own files. The rest reads a
@@ -157,6 +169,7 @@ impl PartsRead {
             budget,
             weekly,
             second_look,
+            prices,
             starts,
             ..
         } = PartsRead::of(build);
@@ -168,6 +181,7 @@ impl PartsRead {
             budget,
             weekly,
             second_look,
+            prices,
             starts,
             ..PartsRead::default()
         }
@@ -181,6 +195,7 @@ impl PartsRead {
                 "every reviewer reads a request again after a push",
                 SecondLook::of(build),
             ),
+            prices: PartsRead::prices(build, &mut starts),
             starts,
             ..PartsRead::default()
         }
@@ -293,6 +308,8 @@ pub struct Parts {
     pub weekly: Live<BTreeMap<String, Every>>,
     /// [`PartsRead::second_look`].
     pub second_look: Live<SecondLook>,
+    /// [`PartsRead::prices`].
+    pub prices: Live<Prices>,
     /// [`PartsRead::starts`].
     pub starts: Live<Starts>,
     of: PartsOf,
@@ -340,6 +357,7 @@ impl Parts {
             reviews,
             weekly,
             second_look,
+            prices,
             starts,
         } = of.read();
         Parts {
@@ -356,6 +374,7 @@ impl Parts {
             reviews: reviews.into(),
             weekly: weekly.into(),
             second_look: second_look.into(),
+            prices: prices.into(),
             starts: starts.into(),
             fixed: fixed.ok(),
             of,
@@ -395,6 +414,7 @@ impl Parts {
             reviews,
             weekly,
             second_look,
+            prices,
             starts,
         } = ready.read;
         let limits = docker.zip(self.docker.as_ref());
@@ -417,6 +437,7 @@ impl Parts {
             (self.reviews.take(reviews), Setting::Reviews),
             (self.weekly.take(weekly), Setting::Roles),
             (self.second_look.take(second_look), Setting::SecondLook),
+            (self.prices.take(prices), Setting::Prices),
         ];
         self.starts.take(starts);
         took.into_iter()

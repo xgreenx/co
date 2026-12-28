@@ -97,7 +97,7 @@ impl<'a> Clones<'a> {
     /// The repository that the `origin` of the clone at `top` names; none for a folder that is the top of no clone.
     pub(crate) fn origin(top: &Path) -> Option<Repo> {
         let git = GitDir::of(top)?;
-        (git.checkout() == top).then(|| git.origin())?
+        (git.checkout() == top).then(|| git.github_origin())?
     }
 
     /// What git holds of the clone whose top folder is `top`, by its path without links.

@@ -11,17 +11,20 @@ use co_core::{
     ChangeId,
     ChangeOpened,
     ChangeShown,
+    MANAGER,
     PrOutside,
     PrRow,
     PrSettled,
     PrState,
     PrTagged,
+    REVIEWER,
     Repo,
     ReposAdded,
     ScopePlaces,
     Sha,
     ShapeAsked,
     Subject,
+    TEAM_LEAD,
     TakeSaid,
     Taken,
     Verdict,
@@ -994,6 +997,28 @@ fn the_author_answers_and_one_reviewer_judges() -> Outcome {
         .err()
         .map(|e| e.to_string());
     assert!(by_lead.is_some_and(|why| why.contains("judges the author's answers")));
+    Ok(())
+}
+
+/// Breaks: leave the answers to a role that the company lacks; or take them from a developer where only a reviewer's card
+/// stands.
+#[test]
+fn a_company_without_developers_has_its_manager_judge() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.link("developer", Some(&ANSWERS))?;
+    let refused = |case: &Case, key: &str| {
+        let given = case.weigh(key, &[], &HELD);
+        given.err().map(|e| e.to_string()).unwrap_or_default()
+    };
+    for (role, judge) in [(None, "manager"), (Some(REVIEWER), "developer")] {
+        let roles = [Some(MANAGER), Some(TEAM_LEAD), role];
+        case.desk.has_roles(roles.into_iter().flatten());
+        let why = refused(&case, "team-lead");
+        let judges = format!("the {judge} judges the author's answers");
+        assert!(why.contains(&judges), "{why}");
+    }
+    case.desk.has_roles([MANAGER, TEAM_LEAD]);
+    assert_eq!(refused(&case, "manager"), "");
     Ok(())
 }
 
