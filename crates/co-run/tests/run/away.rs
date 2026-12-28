@@ -30,11 +30,13 @@ use co_core::{
     Build,
     CommandRunner,
     Done,
+    RoleKey,
     RunError,
     Sha,
     System,
 };
 use co_run::{
+    Adder,
     Away,
     Built,
     Files,
@@ -275,6 +277,7 @@ impl Bench {
             part: None,
             in_turn: None,
             picked: None,
+            adder: Adder::default(),
             github: None,
         })
     }
@@ -1198,6 +1201,52 @@ fn a_repository_whose_changes_may_not_go_sends_its_pushed_commits_alone() -> Out
     Ok(())
 }
 
+/// Breaks: let the changes of a guarded role go, or those of an adder without a known role; take a `server` that nobody typed
+/// for the adder's word; keep the changes of every role, of every repository or a commit that GitHub shows.
+#[test]
+fn changes_of_a_guarded_role_stay_until_they_are_pushed_or_sent() -> Outcome {
+    let guards = |repo: &str| {
+        let guarded = format!(
+            "guarded = {{ roles = [\"reviewer\"], repositories = [\"{repo}\"] }}\n"
+        );
+        Bench::with(&format!("{SETTINGS}{guarded}"))
+    };
+    let by = |role: Option<&str>, sends, what: &What| What {
+        adder: Adder {
+            role: role.map(RoleKey::from),
+            sends,
+        },
+        ..what.clone()
+    };
+    let bench = guards("acme/tool")?;
+    let auditor = Some("reviewer");
+    let pushed = bench.run(&TEST)?;
+    let changed = bench.of(bench.edited("kept.txt", "edited\n")?)?;
+
+    let kept = by(auditor, false, &changed);
+    bench.stays("changes of the role reviewer in acme/tool stay", &kept)?;
+    bench.stays("nobody whose role is known", &by(None, false, &changed))?;
+    let foreign = What {
+        server: Some("the code is joan's".to_owned()),
+        ..kept
+    };
+    assert!(matches!(bench.goes(&foreign)?, Goes::Not(why) if why.contains("--server")));
+    bench.job(&by(auditor, true, &changed))?;
+    bench.job(&by(Some("developer"), false, &changed))?;
+    bench.job(&by(auditor, false, &pushed))?;
+
+    bench.git(&["commit", "-q", "--no-verify", "-m", "edited"])?;
+    let committed = by(auditor, false, &bench.run(&TEST)?);
+    bench.stays("reviewer", &committed)?;
+    bench.push("work")?;
+    bench.job(&committed)?;
+
+    let other = guards("acme/other")?;
+    let changed = other.of(other.edited("kept.txt", "edited\n")?)?;
+    other.job(&by(auditor, false, &changed))?;
+    Ok(())
+}
+
 /// Break: take the first public commit on the branch's own line, and all that came with the merge counts as a change.
 #[test]
 fn after_a_merge_the_changes_are_those_of_the_branch() -> Outcome {
@@ -1301,12 +1350,22 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
             .args(words)
             .env("PATH", &path)
             .env("SECONDS", seconds);
-        Ok(turn.heard(&String::from_utf8(command.output()?.stdout)?))
+        let log = String::from_utf8(command.output()?.stdout)?;
+        assert_eq!(InTurn::left_out(&log), ["old"]);
+        Ok(turn.heard(&log))
     };
     assert_eq!(
         heard("0")?,
         Some(vec![Heard::Noticed, Heard::Missed, Heard::Unsure])
     );
+    let log = "\nin turn: 9\nleft out mine\n\nin turn: 2\nleft out old|setUp\n1 missed\n";
+    assert_eq!(InTurn::left_out(log), ["old", "setUp"]);
+    let ran = "\nRan 1 test for test/a.t.sol:A\n[SKIP: no node] old() (gas: 0)\nRan 2 tests for test/b.t.sol:B\n\
+               [SKIP] one() (gas: 0)\n[PASS] two() (gas: 1)\n\nin turn: 2\n1 missed\n";
+    let ran = ["test/a.t.sol", "test/b.t.sol", "test/c.t.sol"]
+        .map(|file| InTurn::may_have_run(ran, file));
+    assert_eq!(ran, [false, true, true]);
+    assert!(InTurn::left_out("\nleft out it\nin turn: 1\n1 missed\n").is_empty());
     assert_eq!(heard("1500")?, Some(vec![Heard::Unsure; 3]));
     assert_eq!(turn.heard("error: it does not build"), None);
 

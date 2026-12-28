@@ -726,6 +726,11 @@ impl Post<'_, '_> {
                 "the lints did not read all of {request}:\n{unread}"
             ))?;
         }
+        if let Some(by_hand) = linted.by_hand() {
+            self.out.print(format_args!(
+                "look at these by hand in {request}, which no lint tries:\n{by_hand}"
+            ))?;
+        }
         Ok(Some(linted))
     }
 
