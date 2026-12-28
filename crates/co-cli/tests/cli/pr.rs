@@ -2509,13 +2509,15 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     at.run(&["switch", "-q", "-c", BRANCH]);
     let origin = format!("https://github.com/{REPO}");
     at.run(&["remote", "add", "origin", &origin]);
-    let first = checkout.commit("b.txt", "two\n");
+    // Longer than what is added to it later, so that this is read alone.
+    let text = "two\n".repeat(40);
+    let first = checkout.commit("b.txt", &text);
     case.gh(&first, &"b".repeat(40));
-    let text = case.tools.path().join("text.md");
-    fs::write(&text, "The brakes hold on a wet road.\n").expect("the text");
-    let text = text.display().to_string();
+    let said = case.tools.path().join("text.md");
+    fs::write(&said, "The brakes hold on a wet road.\n").expect("the text");
+    let said = said.display().to_string();
     let open = || {
-        let words = ["change", "open", &case.task, "--body-file", &text];
+        let words = ["change", "open", &case.task, "--body-file", &said];
         case.co("developer", &words, &at)
     };
 
@@ -2557,7 +2559,7 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     );
     let ran = approve(&first);
     assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
-    let second = checkout.commit("b.txt", "three\n");
+    let second = checkout.commit("b.txt", &format!("{text}three\n"));
     let ran = open();
     let moved = format!(
         "C-0001, branch {BRANCH}, stands at {} now, no longer at {}: it is read again there.\n",
@@ -2570,7 +2572,10 @@ fn a_branch_is_reviewed_as_a_change_before_a_request_shows_it() {
     assert!(old.err.contains(&second[..7]), "{}", old.err);
     let since = read(&["--since"]);
     assert!(since.contains(&format!("since: {first}, ")), "{since}");
-    assert!(since.contains("-two\n+three\n"), "{since}");
+    assert!(
+        since.contains(" two\n+three\n") && !since.contains("+two"),
+        "{since}"
+    );
     let ran = approve(&second);
     assert_eq!(ran.code, Some(0), "{}\n{}", ran.out, ran.err);
     let ran = case.co("team-lead", &["pr", "diff", "C-0002"], &at);
