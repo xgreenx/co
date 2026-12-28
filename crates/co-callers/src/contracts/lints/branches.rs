@@ -77,7 +77,38 @@ impl Node {
     }
 }
 
+impl Node {
+    /// Whether it is asked where `before` fails, and not after it.
+    fn is_else_of(&self, before: &Node) -> bool {
+        before.at(Role::Else).is_some_and(|of| of.id == self.id)
+    }
+
+    /// Whether asking it changes something, so that the next answer may be another one.
+    fn does_something(&self) -> bool {
+        self.within().any(|node| {
+            let called = node
+                .at(Role::Expression)
+                .filter(|_| node.is("FunctionCall"));
+            called.is_some_and(|of| {
+                of.kind_of_type.starts_with("t_function_")
+                    && !of.kind_of_type.contains("_view$")
+                    && !of.kind_of_type.contains("_pure$")
+            })
+        })
+    }
+}
+
 impl Look<'_, '_> {
+    /// Whether what `step` runs sets `on`, which `next` asks about after it.
+    fn sets_for(&self, step: &Node, next: &Node, on: &str) -> bool {
+        let runs = step.at(Role::Then).filter(|_| !next.is_else_of(step));
+        let mut runs = runs.into_iter().flat_map(Node::within);
+        runs.any(|node| {
+            let to = node.at(Role::Left).filter(|_| node.is("Assignment"));
+            to.is_some_and(|to| self.text(to) == on)
+        })
+    }
+
     /// The value that `condition` compares with ones that the code names; none where it asks anything else.
     fn compared(&self, condition: &Node) -> Option<String> {
         let node = condition.bare();
@@ -88,10 +119,11 @@ impl Look<'_, '_> {
                 (self.compared(right)? == on).then_some(on)
             }
             "==" => match (left.bare(), right.bare()) {
-                (on, case) if case.is_case(self) && !on.is_case(self) => {
-                    Some(self.text(on))
-                }
-                (case, on) if case.is_case(self) && !on.is_case(self) => {
+                (on, case) | (case, on)
+                    if case.is_case(self)
+                        && !on.is_case(self)
+                        && !on.does_something() =>
+                {
                     Some(self.text(on))
                 }
                 _ => None,
@@ -113,12 +145,17 @@ impl Look<'_, '_> {
                 let on: Vec<Option<String>> = on.collect();
                 let mut from = 0;
                 for run in on.chunk_by(|one, next| one == next) {
-                    let first = steps.get(from);
+                    let steps = steps.get(from..from + run.len());
                     from += run.len();
-                    let (Some(Some(on)), Some(first)) = (run.first(), first) else {
+                    let (Some(Some(on)), Some(steps @ [first, ..])) =
+                        (run.first(), steps)
+                    else {
                         continue;
                     };
-                    if run.len() < CHAIN {
+                    let mut pairs = steps.iter().zip(steps.iter().skip(1));
+                    if run.len() < CHAIN
+                        || pairs.any(|(step, next)| self.sets_for(step, next, on))
+                    {
                         continue;
                     }
                     let asks = Asks {

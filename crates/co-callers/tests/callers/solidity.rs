@@ -30,6 +30,23 @@ fn brought((path, text): (&str, &str)) -> Vec<String> {
         .collect()
 }
 
+/// Breaks: name two branches; or bits, bounds, several values, a call that answers anew each time, or a value that a branch
+/// sets for the next one: no table says any of these.
+#[test]
+fn branches_on_one_value_are_named_where_a_table_could_say_them() {
+    let finds = brought((
+        "src/Branches.sol",
+        include_str!("solidity/src/Branches.sol"),
+    ));
+    assert_eq!(
+        finds,
+        [
+            "branches-on-one-value step:3 | if (step == Step.Open) {",
+            "branches-on-one-value step:3 2 | if (step == Step.Open) return 19;",
+        ]
+    );
+}
+
 /// Breaks: name the ways of a token, which move the amount the other way round; or one copy without the other.
 #[test]
 fn a_body_that_stands_twice_is_named_at_both_places() {
