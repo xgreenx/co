@@ -107,7 +107,7 @@ impl EndedRow {
         let since = own.take_while(
             |one| !matches!(&one.body, Body::Taken(taken) if taken.row == left.row),
         );
-        let named = |one: &Event| match &one.body {
+        let named = |one: &Arc<Event>| match &one.body {
             Body::PrRow(named) => {
                 named.row == left.row || named.beside.contains(&left.row)
             }

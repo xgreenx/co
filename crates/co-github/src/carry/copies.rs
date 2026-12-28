@@ -143,7 +143,7 @@ pub struct Copies {
     compares: Mutex<Compares>,
     /// Whoever makes one that is not kept; begun only by who reads in the copy already, else two wait for each other.
     comparing: Turns,
-    /// The same on disk, for the next start.
+    /// The same on disk, for the next start and for those that memory let go.
     files: ToldFiles,
     /// Each without them.
     lists: Kept<Arc<Compare>>,
@@ -173,8 +173,8 @@ impl Copies {
         }
     }
 
-    /// The same, where the compares kept hold up to `patches` bytes of patches: whoever asks for the same pairs again and
-    /// again needs room for all of them, or each look reads every pair anew.
+    /// The same, where the compares kept in memory hold up to `patches` bytes of patches.
+    #[cfg(feature = "test-helpers")]
     pub fn holding(self, patches: usize) -> Copies {
         Copies {
             compares: Mutex::new(Compares::of(KEPT, patches)),

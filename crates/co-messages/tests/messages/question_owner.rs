@@ -1141,7 +1141,8 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
     ask(Level::Company, Ends::Replaced, menus).expect("the company's");
 }
 
-/// Breaks: let the lead take it back, or the manager one that is not with the owner; tell the asker nothing.
+/// Breaks: let the lead take it back, or the manager one that is not with the owner; tell the asker nothing; or tell the
+/// managers of its place there in the asker's name, which would wake one hours later.
 #[test]
 fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
     let office = Office::new();
@@ -1159,6 +1160,8 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
         .ask(DEVELOPER, &question)
         .expect("a question")
         .id;
+    assert!(office.last(MANAGER).text.contains("'s list: "));
+    assert_eq!(office.kitchen.wakes_late(MANAGER), []);
     let refused = office
         .kitchen
         .act(LEAD, id, Reply::TakeBack)
@@ -1190,7 +1193,7 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
 }
 
 /// Breaks: let a manager answer for the owner; take the item off and leave the question; keep the item when the question
-/// is taken back, or tell the managers nothing of it.
+/// is taken back, or tell the managers nothing of it, or in the asker's name, which would wake one hours later.
 #[test]
 fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
     let office = Office::new();
@@ -1212,7 +1215,12 @@ fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
         .kitchen
         .act(DEVELOPER, id, Reply::TakeBack)
         .expect("its asker's");
-    assert!(office.last(MANAGER).text.contains("is taken back"));
+    let told = office.last(MANAGER).text;
+    assert!(
+        told.contains("needs no answer: ") && told.contains(" took it back."),
+        "{told}"
+    );
+    assert_eq!(office.kitchen.wakes_late(MANAGER), []);
     assert_eq!(office.items(), []);
     // One that a manager took from the lead at once was never with the managers, and they hear of it all the same.
     let second = office.kitchen.asked();

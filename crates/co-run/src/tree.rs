@@ -78,12 +78,7 @@ impl What {
         let (Some(commit), Some(tree)) = (&self.commit, &self.tree) else {
             return Ok(None);
         };
-        let of = Files::git(
-            &self.clone,
-            None,
-            &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
-        )?;
-        Ok((of.trim() == tree.as_str()).then_some(commit))
+        Ok(Files::are_of(&self.clone, commit, tree)?.then_some(commit))
     }
 
     /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
@@ -173,6 +168,21 @@ impl Files {
             )
         })?;
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
+    }
+
+    /// Whether the files are those of its commit.
+    pub fn is_committed(&self) -> Result<bool, TreeError> {
+        let commit = self.commit.as_ref();
+        commit.map_or(Ok(false), |commit| {
+            Files::are_of(&self.clone, commit, &self.tree)
+        })
+    }
+
+    /// Whether the files of `tree` are those of `commit`, both in `clone`.
+    fn are_of(clone: &Path, commit: &Sha, tree: &Sha) -> Result<bool, TreeError> {
+        let of = format!("{commit}^{{tree}}");
+        let of = Files::git(clone, None, &["rev-parse", "--verify", &of])?;
+        Ok(of.trim() == tree.as_str())
     }
 
     /// Whether `command` has cargo build what the folder it is asked in belongs to.

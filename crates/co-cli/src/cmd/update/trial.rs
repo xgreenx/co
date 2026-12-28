@@ -83,6 +83,8 @@ use crate::unwound::Unwound;
 const FOLDER: &str = ".cache/co-trial";
 /// Where its processes find the system's tools.
 pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// The folder of its [`Samples`], below it.
+const SAMPLES: &str = "samples";
 /// How long one call may take.
 pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
@@ -143,12 +145,43 @@ impl fmt::Display for Passed {
 /// What answers a trial's program for GitHub: a shell script after the lines that set `base`, `head` and `link`.
 pub const GITHUB: &str = include_str!("trial/gh.sh");
 
+/// What a trial gives the program it tries: the files that the tried program brings itself, for a version may ask more of
+/// them than the one before.
+pub(crate) struct Samples;
+
+impl Samples {
+    /// The words of the call by which a program lays its own, before the folder.
+    const CALL: [&str; 2] = ["update", "samples"];
+    const GITHUB: &str = "gh.sh";
+    const PLAN: &str = "plan.md";
+    const REVIEW: &str = "review.json";
+    const SPLIT: &str = "split.toml";
+    const TURN: &str = "turn.json";
+
+    /// Each file of this version.
+    const FILES: [(&str, &str); 5] = [
+        (Samples::GITHUB, GITHUB),
+        (Samples::PLAN, include_str!("trial/plan.md")),
+        (Samples::REVIEW, include_str!("trial/review.json")),
+        (Samples::SPLIT, include_str!("trial/split.toml")),
+        (Samples::TURN, include_str!("trial/turn.json")),
+    ];
+
+    /// Writes those of this version into `folder`.
+    pub(crate) fn lay(folder: &Path) -> io::Result<()> {
+        fs::create_dir_all(folder)?;
+        Samples::FILES
+            .iter()
+            .try_for_each(|(name, text)| fs::write(folder.join(name), text))
+    }
+}
+
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
 pub struct Trial {
     /// That home.
     pub home: Home,
-    /// What answers for GitHub: [`GITHUB`], or that of another version.
-    pub github: String,
+    /// What answers for GitHub in place of the tried program's own, such as that of another version.
+    pub github: Option<String>,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
 }
@@ -158,7 +191,7 @@ impl Trial {
     pub fn at(home: Home, main: &Path) -> Trial {
         Trial {
             home,
-            github: GITHUB.to_owned(),
+            github: None,
             before: main.join("bin").join(CURRENT),
         }
     }
@@ -207,7 +240,7 @@ impl Tries for Trial {
             claude: program.with_file_name("claude"),
             program: program.to_owned(),
             folder: folder.clone(),
-            github: &self.github,
+            github: self.github.as_deref(),
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
@@ -311,8 +344,8 @@ impl Who {
 /// A trial's folder, which is the home of each of its processes, and the program it tries.
 struct Place<'a> {
     folder: PathBuf,
-    /// What answers its programs for GitHub.
-    github: &'a str,
+    /// What answers its programs for GitHub in place of the program's own sample.
+    github: Option<&'a str>,
     program: PathBuf,
     /// Its copy that a member's session runs as: the daemon knows a claude by the name of its file.
     claude: PathBuf,
@@ -343,12 +376,7 @@ impl Place<'_> {
         // The git that the company runs with: the system's own may be older than co needs.
         let git = Env::current().real_tool("git", &self.folder);
         symlink(git, self.folder.join("bin/git"))?;
-        for (name, text) in [
-            ("split.toml", include_str!("trial/split.toml")),
-            ("review.json", include_str!("trial/review.json")),
-        ] {
-            fs::write(self.folder.join(name), text)?;
-        }
+        Samples::lay(&self.folder.join(SAMPLES))?;
         let mut staff =
             File::create(self.store().join(roster::FOLDER).join("events.jsonl"))?;
         for who in Who::ALL {
@@ -391,6 +419,7 @@ impl Place<'_> {
 
     fn steps(&self) -> Result<(), Refusal> {
         let in_step = |step: &str, why: Refusal| Refusal::new(format!("{step}: {why}"));
+        self.samples().map_err(|why| in_step("samples", why))?;
         let base = self.first_commit().map_err(|why| in_step("store", why))?;
         let daemon = self.daemon().map_err(|why| in_step("daemon", why))?;
         self.plan(&base).map_err(|why| in_step("plan", why))?;
@@ -401,6 +430,36 @@ impl Place<'_> {
         self.wait().map_err(|why| in_step("wait", why))?;
         drop(daemon);
         Ok(())
+    }
+
+    /// Has the program lay its own samples over those of this version. One from before that call is tried with these.
+    fn samples(&self) -> Result<(), Refusal> {
+        let asks = |words: &[&str]| {
+            let program = self.program.display().to_string();
+            let words = [program]
+                .into_iter()
+                .chain(words.iter().map(|word| (*word).to_owned()));
+            let ask = Command::new(words, CALL).cwd(&self.folder).env(self.env());
+            let told = System::default().run(&ask).and_then(Done::checked);
+            told.map(|told| String::from_utf8_lossy(&told.stdout).into_owned())
+        };
+        let call = Samples::CALL.join(" ");
+        if asks(&["commands"])?.lines().any(|line| line == call) {
+            let folder = self.file(SAMPLES);
+            asks(&[&Samples::CALL[..], &[&folder]].concat())?;
+        }
+        Ok(())
+    }
+
+    /// The path of the sample `name`.
+    fn sample(&self, name: &str) -> String {
+        self.folder.join(SAMPLES).join(name).display().to_string()
+    }
+
+    /// What the sample `name` holds.
+    fn read(&self, name: &str) -> Result<String, Refusal> {
+        let file = self.sample(name);
+        fs::read_to_string(&file).map_err(|e| Refusal::new(format!("{file}: {e}")))
     }
 
     /// Commits the store, which the daemon reads by its commits, and lays the gh, whose request stands on the company's main as
@@ -422,7 +481,10 @@ impl Place<'_> {
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
         let text = self.folder.join("gh.sh");
-        let answers = self.github;
+        let answers = match self.github {
+            Some(answers) => answers.to_owned(),
+            None => self.read(Samples::GITHUB)?,
+        };
         fs::write(
             &text,
             format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),
@@ -495,7 +557,7 @@ impl Place<'_> {
             .to_string();
         let before = self.file("plan.before");
         fs::copy(&plan, &before).map_err(|e| Refusal::new(format!("{plan}: {e}")))?;
-        let split = self.file("split.toml");
+        let split = self.sample(Samples::SPLIT);
         let written = [
             "plan",
             TASK,
@@ -506,7 +568,7 @@ impl Place<'_> {
             &split,
         ];
         let written = [&written[..], &["--body-file", "-"]].concat();
-        self.passes(Who::Manager, &written, include_str!("trial/plan.md"))?;
+        self.passes(Who::Manager, &written, &self.read(Samples::PLAN)?)?;
         self.passes(Who::Manager, &["msg", "gate", "on"], "")?;
         Ok(())
     }
@@ -539,11 +601,8 @@ impl Place<'_> {
             "pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial",
         ];
         self.passes(Who::Second, &link, "")?;
-        let held = self.passes(
-            Who::Second,
-            &["hook", "stop"],
-            include_str!("trial/turn.json"),
-        )?;
+        let held =
+            self.passes(Who::Second, &["hook", "stop"], &self.read(Samples::TURN)?)?;
         if !(held.contains("\"block\"") && held.contains(&asked)) {
             return Err(Refusal::new(format!(
                 "a turn ends with {asked} unanswered: {held}"
@@ -554,7 +613,7 @@ impl Place<'_> {
 
     /// The member's verdict stands in the request's thread.
     fn verdict(&self) -> Result<(), Refusal> {
-        let review = self.file("review.json");
+        let review = self.sample(Samples::REVIEW);
         let verdict = ["verdict", TASK, LINK, "--sha", HEAD, "--findings", &review];
         self.passes(Who::Second, &verdict, "")?;
         let thread = self.store().join(TASK).join(THREAD);

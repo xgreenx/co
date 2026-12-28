@@ -225,7 +225,11 @@ impl Git<'_> {
         for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
             stood.extend(self.kept(rebase)?.map(|name| name.trim().to_owned()));
         }
-        let log = self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?;
+        // In a clone that never stood on a commit git has no log to read, and says so by an error.
+        let log = match self.run(&["reflog", "exists", "HEAD"], "", None)?.code {
+            Some(1) => String::new(),
+            _ => self.read(&["log", "-g", "--date=unix", "--format=%gd %gs", "HEAD"])?,
+        };
         for left in log.lines().filter_map(|line| LEFT.captures(line)) {
             // A time that does not read counts as a late one.
             if left[1]

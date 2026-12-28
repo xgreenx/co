@@ -32,6 +32,7 @@ mod lines;
 mod links;
 mod lints;
 mod loaded;
+mod making;
 mod manifests;
 mod names;
 mod opened;
@@ -48,6 +49,7 @@ mod script;
 mod sent;
 mod shelf;
 mod submodules;
+mod suites;
 mod symbol;
 mod testcode;
 mod tests;
@@ -80,6 +82,10 @@ pub use index::{
     Cut,
     Index,
     MAKER,
+};
+pub use making::{
+    MakeError,
+    Making,
 };
 pub use names::NameKind;
 pub use opened::{
@@ -137,6 +143,15 @@ pub use shelf::{
     ShelfError,
     TraceShelf,
     Why,
+};
+pub use suites::{
+    Laid,
+    Outside,
+    Program,
+    Results,
+    Suite,
+    SuiteError,
+    Suites,
 };
 pub use tests::{
     Affected,

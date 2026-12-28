@@ -66,7 +66,7 @@ fn red(command: &str, times: usize, minutes: i64) -> Vec<RedRun> {
 fn told(events: &[Event], red: &[RedRun]) -> Vec<String> {
     // Eve's second conversation joined under her session.
     let task = Task {
-        events: events.to_vec(),
+        events: events.iter().cloned().map(Into::into).collect(),
         aliases: [("local_eve-again".to_owned(), "local_eve".to_owned())].into(),
         ..Task::default()
     };

@@ -14,6 +14,7 @@ use co_core::{
 };
 use co_staff::card::{
     Card,
+    Hears,
     Pinned,
 };
 use co_store::{
@@ -69,9 +70,9 @@ impl Company {
         Build::at(self.0.path().join("build"))
     }
 
-    /// `member`'s card, in a wake when `in_wake`.
-    fn card(&self, member: &Member, in_wake: bool) -> Result<String, Box<dyn Error>> {
-        self.pinned(member, None, in_wake)
+    /// `member`'s card, for a session that `hears` of its messages so.
+    fn card(&self, member: &Member, hears: Hears) -> Result<String, Box<dyn Error>> {
+        self.pinned(member, None, hears)
     }
 
     /// The same, with the role card's `file` where the checkout serves it.
@@ -79,13 +80,13 @@ impl Company {
         &self,
         member: &Member,
         file: Option<PathBuf>,
-        in_wake: bool,
+        hears: Hears,
     ) -> Result<String, Box<dyn Error>> {
         let pinned = Pinned {
             pin: PIN.to_owned(),
             file,
         };
-        Ok(Card::of(member, &self.build())?.text(&pinned, CO, in_wake))
+        Ok(Card::of(member, &self.build())?.text(&pinned, CO, hears))
     }
 }
 
@@ -112,7 +113,7 @@ fn member(
 fn a_developer_reviews_through_its_seat_and_reads_its_persona() -> Outcome {
     let dev = member("dev-1", "developer", PERSONA, "claude")?;
     assert_eq!(
-        Company::open()?.card(&dev, false)?,
+        Company::open()?.card(&dev, Hears::Wait)?,
         expected(include_str!("../card/developer.txt"))
     );
     Ok(())
@@ -123,7 +124,8 @@ fn a_developer_reviews_through_its_seat_and_reads_its_persona() -> Outcome {
 fn a_member_that_takes_no_reviews_reads_that_it_fills_no_seat() -> Outcome {
     let company = Company::open()?;
     let says = "dev-2 takes no reviews (a word), so you fill no review seat";
-    let card = |name| company.card(&member(name, "developer", "", "claude")?, false);
+    let card =
+        |name| company.card(&member(name, "developer", "", "claude")?, Hears::Wait);
     assert!(card("dev-2")?.contains(says));
     assert!(!card("dev-1")?.contains("you fill no review seat"));
     Ok(())
@@ -134,7 +136,7 @@ fn a_member_that_takes_no_reviews_reads_that_it_fills_no_seat() -> Outcome {
 fn a_wake_ends_with_its_turn() -> Outcome {
     let dev = member("dev-1", "developer", PERSONA, "claude")?;
     assert_eq!(
-        Company::open()?.card(&dev, true)?,
+        Company::open()?.card(&dev, Hears::Wake)?,
         expected(include_str!("../card/developer-wake.txt"))
     );
     Ok(())
@@ -145,8 +147,31 @@ fn a_wake_ends_with_its_turn() -> Outcome {
 fn a_reviewer_reviews_in_the_developers_seat() -> Outcome {
     let rev = member("rev-1", "reviewer", "", "claude")?;
     assert_eq!(
-        Company::open()?.card(&rev, false)?,
+        Company::open()?.card(&rev, Hears::Wait)?,
         expected(include_str!("../card/reviewer.txt"))
+    );
+    Ok(())
+}
+
+/// Where the mod brings the messages, a Claude member's card asks for no wait and says what starts its turn; any other
+/// member's keeps it. Breaks: ask for the wait there too; or leave it out for a member of another harness.
+#[test]
+fn a_member_whose_mod_listens_starts_no_wait() -> Outcome {
+    let company = Company::open()?;
+    for role in ["developer", "process-contractor"] {
+        let claude = member("dev-1", role, "", "claude")?;
+        let card = company.card(&claude, Hears::Mod)?;
+        assert!(!card.contains("msg wait`"), "{card}");
+        assert!(
+            card.contains("a message for you starts your turn"),
+            "{card}"
+        );
+        assert!(company.card(&claude, Hears::Wait)?.contains("msg wait`"));
+    }
+    let kimi = member("kimi-1", "developer", PERSONA, "kimi")?;
+    assert_eq!(
+        company.card(&kimi, Hears::Mod)?,
+        company.card(&kimi, Hears::Wait)?
     );
     Ok(())
 }
@@ -156,7 +181,7 @@ fn a_reviewer_reviews_in_the_developers_seat() -> Outcome {
 fn a_role_without_a_seat_types_its_verdict() -> Outcome {
     let on_call = member("oc-1", "on-call", "", "claude")?;
     assert_eq!(
-        Company::open()?.card(&on_call, false)?,
+        Company::open()?.card(&on_call, Hears::Wait)?,
         expected(include_str!("../card/on-call.txt"))
     );
     Ok(())
@@ -167,7 +192,7 @@ fn a_role_without_a_seat_types_its_verdict() -> Outcome {
 fn a_vendor_member_types_its_verdict_and_takes_no_row() -> Outcome {
     let kimi = member("kimi-1", "developer", PERSONA, "kimi")?;
     assert_eq!(
-        Company::open()?.card(&kimi, false)?,
+        Company::open()?.card(&kimi, Hears::Wait)?,
         expected(include_str!("../card/vendor.txt"))
     );
     Ok(())
@@ -178,7 +203,7 @@ fn a_vendor_member_types_its_verdict_and_takes_no_row() -> Outcome {
 fn a_briefed_role_runs_the_contractors_loop_with_its_angle() -> Outcome {
     let pc = member("pc-1", "process-contractor", PERSONA, "claude")?;
     assert_eq!(
-        Company::open()?.card(&pc, false)?,
+        Company::open()?.card(&pc, Hears::Wait)?,
         expected(include_str!("../card/contractor.txt"))
     );
     Ok(())
@@ -189,7 +214,7 @@ fn a_briefed_role_runs_the_contractors_loop_with_its_angle() -> Outcome {
 fn a_briefed_roles_wake_ends_with_its_turn() -> Outcome {
     let pc = member("pc-1", "process-contractor", "", "claude")?;
     assert_eq!(
-        Company::open()?.card(&pc, true)?,
+        Company::open()?.card(&pc, Hears::Wake)?,
         expected(include_str!("../card/contractor-wake.txt"))
     );
     Ok(())
@@ -201,7 +226,7 @@ fn a_card_without_templates_keeps_its_loop() -> Outcome {
     let company = Company::open()?;
     fs::remove_file(company.0.path().join("build/templates"))?;
     let dev = member("dev-1", "developer", PERSONA, "claude")?;
-    let card = company.card(&dev, false)?;
+    let card = company.card(&dev, Hears::Wait)?;
     assert!(
         card.starts_with("2. Company messages come with their text"),
         "{card}"
@@ -216,7 +241,7 @@ fn a_card_names_the_file_of_a_role_card_that_is_served() -> Outcome {
     let company = Company::open()?;
     let member = member("dev-1", "developer", "", "claude")?;
     let file = PathBuf::from("/company/personality/pin.agents/developer.md");
-    let card = company.pinned(&member, Some(file), false)?;
+    let card = company.pinned(&member, Some(file), Hears::Wait)?;
     assert!(
         card.contains("1. Read your role card, `/company/personality/pin.agents/developer.md`, in full"),
         "{card}"

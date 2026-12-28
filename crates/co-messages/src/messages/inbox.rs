@@ -241,6 +241,13 @@ impl Inbox {
             })
     }
 
+    /// Its unread notices that a member or a person sent, in the order logged: they prompt nobody and ride with its next
+    /// prompt, as the watcher's own do.
+    pub fn notices(&self) -> impl Iterator<Item = &Sent> {
+        self.unread()
+            .filter(|sent| !sent.prompts() && sent.sender != WATCHER)
+    }
+
     /// The member's queue: its asks it has not answered, handed on or parked, and each parked one
     /// whose event came, in the order logged.
     pub fn queue(&self) -> impl Iterator<Item = &Sent> {

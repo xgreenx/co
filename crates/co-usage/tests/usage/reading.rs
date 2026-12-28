@@ -8,6 +8,7 @@ use std::{
 use co_store::board::Listed;
 use co_usage::{
     Ask,
+    Tokens,
     log::{
         Cursor,
         Entry,
@@ -81,6 +82,46 @@ fn logs_whose_turns_name_one_task_hold_its_text_once() {
     let [first, second] = logs.map(|log| Arc::clone(&log.turns[0].named()[0]));
     assert_eq!(*first, *"T-0001");
     assert!(Arc::ptr_eq(&first, &second));
+}
+
+/// Breaks: keep each request of a long turn; count a record that a later one of its request replaces; or leave those
+/// that an earlier build kept.
+#[test]
+fn an_open_turn_holds_its_last_requests_alone_and_counts_them_all() {
+    let held = |turn: &Turn| {
+        let stored = serde_json::to_string(turn).unwrap_or_else(|e| panic!("{e}"));
+        stored.matches(r#""request-"#).count()
+    };
+    let mut turn = Turn::new(None, Vec::new(), false);
+    for number in 0..100 {
+        for output in [1, number] {
+            turn.request(
+                format!("request-{number}"),
+                Tokens::counted(0, 0, 0, output),
+            );
+        }
+    }
+    assert_eq!((turn.total().output, held(&turn)), (4950, 4));
+
+    let kept: Vec<_> = (0..100)
+        .map(|number| {
+            (
+                format!("request-{number}"),
+                Tokens::counted(0, 0, 0, number),
+            )
+        })
+        .collect();
+    let kept = serde_json::to_string(&kept).unwrap_or_else(|e| panic!("{e}"));
+    let kept = format!(
+        r#"{{"agent":{{"offset":1,"read":{{"turn":{{"open":{{"requests":{kept}}}}}}}}}}}"#
+    );
+    let mut log = Read::new(Kind::Agent);
+    log.cursor = serde_json::from_str(&kept).unwrap_or_else(|e| panic!("{e}"));
+    log.trim();
+    let Cursor::Agent { read, .. } = &log.cursor else {
+        panic!("{:?}", log.cursor);
+    };
+    assert_eq!((read.turn.total().output, held(&read.turn)), (4950, 4));
 }
 
 #[test]

@@ -501,6 +501,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             part: None,
             in_turn,
             picked: None,
+            trial: false,
             adder: Adder::default(),
             github: None,
         };

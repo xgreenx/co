@@ -36,11 +36,17 @@ use crate::{
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
-    picked::PickedTests,
+    picked::{
+        GOES_ON,
+        PickedTests,
+    },
 };
 
 /// The version of the file.
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
+
+/// The first version whose runs put short ones before long ones on another machine.
+const BY_LENGTH: u32 = 2;
 
 /// Who asks for the runs that `co` adds by itself. No session has this name.
 pub const OURS: &str = "co";
@@ -109,6 +115,9 @@ pub struct What {
     /// The tests that its command, one for every test, keeps to; none where it runs them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<PickedTests>,
+    /// Whether its files are a trial of its commit, which some test has to notice: it ends at the first that fails, as is wished.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub trial: bool,
 }
 
 impl What {
@@ -127,6 +136,20 @@ impl What {
         runner: &dyn CommandRunner,
     ) -> Result<What, Stays> {
         Ok(What {
+            tree: Some(Git { clone, runner }.tree_of(commit)?),
+            lane: Lane::Away,
+            server: Some(server.to_owned()),
+            ..What::by_itself((repo, clone, commit), command)
+        })
+    }
+
+    /// Work that the process which adds it does itself, on `commit` of `repo`, which the repository at `clone` holds:
+    /// `words` name it, and nothing starts them.
+    pub fn by_itself(
+        (repo, clone, commit): (&Repo, &Path, &Sha),
+        words: Vec<String>,
+    ) -> What {
+        What {
             owner: OURS.to_owned(),
             adder: Adder::default(),
             task: None,
@@ -135,34 +158,48 @@ impl What {
             clone: clone.to_owned(),
             folder: PathBuf::new(),
             commit: Some(commit.clone()),
-            tree: Some(Git { clone, runner }.tree_of(commit)?),
-            command,
-            lane: Lane::Away,
+            tree: None,
+            command: words,
+            lane: Lane::Main,
             front: None,
             alone: false,
             mac: None,
-            server: Some(server.to_owned()),
+            server: None,
             public: false,
             github: None,
             part: None,
             in_turn: None,
             picked: None,
-        })
+            trial: false,
+        }
     }
 
     /// The words that a machine starts, with the tests that it keeps to.
     pub(crate) fn words(&self) -> Vec<String> {
         let picked = self.picked.iter().flat_map(PickedTests::words);
-        self.command.iter().cloned().chain(picked).collect()
+        self.typed().into_iter().chain(picked).collect()
+    }
+
+    /// Its command, for a trial without the word by which it goes on past the first test that fails.
+    pub(crate) fn typed(&self) -> Vec<String> {
+        let words = self.command.iter();
+        let words = words.filter(|word| !self.trial || *word != GOES_ON);
+        words.cloned().collect()
     }
 
     /// Its command as a reader sees it, with how many of the tests it runs.
     pub fn said(&self) -> String {
-        let command = self.command.join(" ");
+        let command = self.typed().join(" ");
+        let ends = if self.trial { ", until one fails" } else { "" };
         match &self.picked {
-            Some(picked) => format!("{command} ({picked})"),
+            Some(picked) => format!("{command} ({picked}{ends})"),
             None => command,
         }
+    }
+
+    /// Whether it is a few named tests, or the check of one crate: on another machine such a one goes before the long ones.
+    pub fn is_short(&self) -> bool {
+        Lane::of(&self.command) == Lane::Short
     }
 
     /// Whether it needs one of the places of the other machine.
@@ -189,6 +226,10 @@ pub struct Entry {
     pub what: What,
     /// When it was added.
     pub added: At,
+    /// How many of the long runs added before it may still wait on another machine when its turn there comes. None for a long
+    /// one, before which short ones go; one that came back waits for no long one, since no short one counted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes: Option<usize>,
     /// Its process, which leads the group of all it starts.
     pub process: Option<ProcessStart>,
     /// When its turn came.
@@ -212,13 +253,26 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether its process puts short runs before long ones. A process keeps the program that it began with, so one of an
+    /// earlier version may wait beside it. While one does, no short run lets a long one go first: that one would wait for it
+    /// while it waits for that one.
+    pub(crate) fn goes_by_length(&self) -> bool {
+        self.v >= BY_LENGTH
+    }
+
+    /// Whether short runs go before it on another machine.
+    pub(crate) fn is_long(&self) -> bool {
+        self.passes.is_none() && self.what.is_awaited()
+    }
+
     /// How long it took, where it is one of `what` that went its usual way to an end of its own.
     pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
         let own = &self.what;
         let same = own.command == what.command
             && own.lane == what.lane
             && own.repo == what.repo
-            && own.picked == what.picked;
+            && own.picked == what.picked
+            && own.trial == what.trial;
         let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
         if !same || !ended || self.quiet {
             return None;
