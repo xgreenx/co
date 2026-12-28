@@ -23,6 +23,7 @@ mod lent;
 mod package;
 mod parts;
 mod picked;
+mod pinned;
 mod programs;
 mod quiet;
 mod room;
@@ -108,6 +109,10 @@ pub use lent::{
 };
 pub use parts::Parts;
 pub use picked::PickedTests;
+pub use pinned::{
+    Lacking,
+    Pinned,
+};
 pub use quiet::Quiet;
 pub use room::RoomError;
 pub use runs::{

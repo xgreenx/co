@@ -230,10 +230,15 @@ impl KeptPrograms {
     /// read: a session sets them.
     pub fn of(home: &Home, state: &Path) -> KeptPrograms {
         KeptPrograms {
-            toolchains: home.path().join(".rustup").join("toolchains"),
+            toolchains: KeptPrograms::toolchains_of(home),
             foundry: home.path().join(".foundry").join("bin"),
             copies: state.join("kept"),
         }
+    }
+
+    /// rustup's folder of toolchains under `home`.
+    pub fn toolchains_of(home: &Home) -> PathBuf {
+        home.path().join(".rustup").join("toolchains")
     }
 
     /// The toolchain that `rustup which` names in `folder`, or for `named`, such as `nightly-2026-08-10`, with the

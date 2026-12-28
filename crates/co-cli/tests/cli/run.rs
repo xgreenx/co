@@ -271,6 +271,19 @@ impl Case {
         Home::at(self.home.path()).work().join("copies").join(lane)
     }
 
+    /// Has the company's lock close rustup's toolchains to its developers, or nothing.
+    fn locks_toolchains(&self, company: &Renamed, closed: bool) {
+        let kept = if closed {
+            "\"~/.rustup/toolchains\""
+        } else {
+            ""
+        };
+        let lock = format!(
+            "[lock]\non = true\nwho = {{ all-but = [\"team-lead\"] }}\nplaces = []\nkept = [{kept}]\n"
+        );
+        fs::write(company.at("build/shell.toml"), lock).expect("the settings");
+    }
+
     /// Adds a test by its name and waits for its end.
     fn tests(&self, id: u64) {
         let said = self.passes(
@@ -1586,6 +1599,67 @@ fn a_cargo_command_in_no_package_is_refused_before_it_waits() {
         &["add", "--", "cargo", "test", "-p", "engine", "a_name"],
     );
     assert!(said.contains("is in no package"), "{said}");
+}
+
+/// Breaks: let rustup say it once the turn came; refuse where rustup may fetch the toolchain, which it may where the lock
+/// closes nothing, and for whoever the lock leaves out; or ask it of a run that is for another machine alone.
+#[test]
+fn a_run_whose_toolchain_is_missing_is_refused_with_the_way_on() {
+    let (company, case) = Case::strange();
+    case.locks_toolchains(&company, true);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\ncomponents = [\"clippy\"]\n";
+    fs::write(case.path("clone/rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["--", "cargo", "test", "a_name"];
+    let here = ["add", "--mac", "its tests ask this screen"];
+    for add in [&["add"][..], &here] {
+        let said = case.refused("ada", &[add, &test[..]].concat());
+        assert!(
+            said.contains("not queued: the Rust toolchain 1.2.3 is not on this machine")
+                && said.contains("`rustup toolchain install 1.2.3 --no-self-update --profile minimal --component clippy`"),
+            "{said}"
+        );
+    }
+    let there = ["add", "--server", "a stranger's code"];
+    case.passes("ada", &[&there, &test[..]].concat());
+    case.passes("ada", &["out", "1", "--because", "seen"]);
+    case.ended(1);
+
+    case.passes("lead", &[&here, &test[..]].concat());
+    case.ended(2);
+    case.locks_toolchains(&company, false);
+    case.passes("ada", &[&here, &test[..]].concat());
+    case.ended(3);
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+}
+
+/// Break: look only as the run is added, and one that waited, or that the other machine sent back, ends with rustup's words.
+#[test]
+fn a_run_whose_toolchain_is_missing_at_its_turn_says_so() {
+    let (company, case) =
+        Case::copied("echo up > \"$HOME/up\"\nread line < \"$HOME/go\"");
+    let [up, go] = ["up", "go"].map(|name| case.path(name));
+    for pipe in [&up, &go] {
+        mkfifo(pipe, Mode::S_IRWXU).expect("a pipe");
+    }
+    let (clone, other) = (case.path("clone"), case.path("other"));
+    clone.copy_to(&other);
+    let names = "[toolchain]\nchannel = \"1.2.3\"\n";
+    fs::write(other.join("rust-toolchain.toml"), names).expect("a toolchain file");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    fs::read(&up).expect("the first goes");
+    assert!(case.run_in(&other, "ada", &test).status.success());
+
+    case.locks_toolchains(&company, true);
+    fs::write(&go, "go\n").expect("the first ends");
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(
+        listed.contains("1 passed")
+            && listed
+                .contains("2 not run: the Rust toolchain 1.2.3 is not on this machine"),
+        "{listed}"
+    );
 }
 
 /// Break: look at the clone only while the copy is laid, and its loss costs the copy: cargo builds everything again.
