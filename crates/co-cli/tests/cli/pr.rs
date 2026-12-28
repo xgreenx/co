@@ -1262,6 +1262,34 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(!ran.out.contains("[1]"), "{}", ran.out);
 }
 
+/// Breaks: look for the commits in the folder alone; or write to it.
+#[test]
+fn a_diff_reads_in_any_folder_by_the_daemons_copy() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    let id = StoreId::of(case.folder.root())?;
+    let copies = Home::at(case.home.path())
+        .state_dir(&id)
+        .join("copies/callers");
+    let copy = copies.join(format!("{}.git", pull(NEW).repo));
+    let copy = copy.to_str().ok_or("a path")?;
+    let checkout = checkout.path();
+    let path = checkout.to_str().ok_or("a path")?;
+    git(
+        &checkout,
+        &["clone", "-q", "--bare", "--no-local", path, copy],
+    );
+    let folder = tempfile::tempdir()?;
+    let ran = case.co("developer", &["pr", "diff", NEW], folder.path());
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+    assert!(fs::read_dir(folder.path())?.next().is_none());
+    Ok(())
+}
+
 /// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
 /// or the App's has it; or leave out that the build is still to come, or why there is none.
 #[test]
