@@ -165,7 +165,7 @@ fn the_row_of_an_outside_author_s_request_is_for_any_developer() -> Outcome {
     Ok(())
 }
 
-/// Breaks: close the task over its findings; or refuse to stop one.
+/// Break: close the task over its findings.
 #[test]
 fn a_task_writes_its_small_findings_down_before_it_closes() -> Outcome {
     let desk = desk("")?;
@@ -181,6 +181,15 @@ fn a_task_writes_its_small_findings_down_before_it_closes() -> Outcome {
     );
     assert!(desk.store().load(&desk.task)?.open());
     assert_ne!(desk.row_line("Small21"), "");
+    Ok(())
+}
+
+/// Break: keep a stopped task open for its small findings.
+#[test]
+fn a_task_stops_over_its_small_findings() -> Outcome {
+    let desk = desk("")?;
+    desk.leaves(vec![finding(Severity::Low, "src/gate.rs:3")])?;
+    desk.merges()?;
     desk.co("manager")
         .step(&desk.task, Step::Done, "stopped: a trial")?;
     assert!(!desk.store().load(&desk.task)?.open());
