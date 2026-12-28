@@ -47,6 +47,7 @@ use serde::{
 use crate::{
     callersindex::UnderReview,
     openchanges::ReviewName,
+    turns::TurnServed,
 };
 
 /// What is said before they have looked at a request or a change.
@@ -265,6 +266,39 @@ impl HeadLooks {
 }
 
 impl HeadLooks {
+    /// Why `change`, whose merge is asked for at `now`, does not merge at `head` by what they said, as [`HeadLooks::stops`].
+    /// Where they have not read it, `turns` has it built before all others, and its author hears once it merges.
+    pub fn awaited(
+        &self,
+        turns: &TurnServed,
+        (change, head): (&ChangeName, &Sha),
+        passed: &UnreadFiles,
+        now: Timestamp,
+    ) -> Option<Gap> {
+        let stops = || self.stops(change, head, passed);
+        let stop = stops();
+        if !matches!(stop, Some(Gap::NotYet(_))) {
+            return stop;
+        }
+        let wait = turns.change_waits(change, head, now);
+        // They may have read it before the ask was kept, and then nobody is told.
+        match stops() {
+            Some(Gap::NotYet(why)) => Some(Gap::NotYet(match wait {
+                Ok(wait) => {
+                    let wait = wait.map(|wait| format!("; {wait}")).unwrap_or_default();
+                    format!(
+                        "{why}{wait}. `co` builds and reads it by itself, and tells its author once `co change merge \
+                         {change}` merges it"
+                    )
+                }
+                Err(error) => {
+                    format!("{why}: ask again in a few minutes, for {error}")
+                }
+            })),
+            read => read,
+        }
+    }
+
     /// The files of each open request and change that a lint which refuses by `rules` can't read for a fault of the tool, with its last
     /// commit; none before the first look at the open requests.
     pub fn unread_by_tool(

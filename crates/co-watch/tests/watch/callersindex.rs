@@ -1793,6 +1793,39 @@ fn what_a_merge_alone_waits_for_is_built_before_all_others() {
     assert_eq!(queue.pass(&open), [1, 2, 4, 3, 5]);
 }
 
+/// Breaks: build the change in its usual turn, behind each request that was pushed since; or keep the ask of a change that
+/// nobody sees open.
+#[test]
+fn a_change_whose_merge_waits_is_built_before_all_others() {
+    let mut queue = Queue::new();
+    let ready = UnderReview {
+        draft: false,
+        ..queue.draft("a/b", 1, Some(90))
+    };
+    let (place, _, main) = queue.two.desk.shop();
+    let change = Desk::change(&place, &main, &Desk::commit("c"));
+    let served = TurnServed {
+        here: Here {
+            places: vec![place],
+        },
+        ..queue.served(&[ready.clone(), change])
+    };
+    let waits = |change: &str| {
+        let change = change.parse().expect("a change");
+        served.change_waits(&change, &Desk::commit("c"), Desk::at(100))
+    };
+    let ahead = |head: &UnderReview| {
+        let wait = served.serve(Head::of(head)).expect("an answer");
+        wait.expect("it waits").to_string()
+    };
+    assert_eq!(ahead(&ready), "its build is next");
+    let wait = waits("C-0001").expect("an answer").expect("it waits");
+    assert_eq!(wait.to_string(), "its build is next");
+    assert!(ahead(&ready).starts_with("1 build stands before its own"));
+    let unseen = waits("C-0002").expect_err("nobody opened it");
+    assert_eq!(unseen.reason(), "C-0002 is not seen open yet");
+}
+
 /// The daemon ends between the build of a request's base and that of its head. Breaks: have a restart cost the request its
 /// turn; or have the head that a crash cut keep it.
 #[test]
@@ -2384,8 +2417,8 @@ fn a_change_of_this_computer_is_built_from_its_checkout() {
     let shop = place.repo.to_string();
     let built = [&main, &head].map(|commit| (shop.clone(), commit.to_string()));
     assert_eq!(desk.compiler.asked(), built);
-    let traces = TraceShelf::numbered(desk.state.path(), &place.repo, 1);
-    assert!(traces.holds(&head).expect("a look"));
+    let traces = desk.state.path().join("traces");
+    assert!(!traces.exists(), "nobody asks for those of a change");
     let newest = desk.state.path().join("copies/this.computer/shop.git");
     assert_eq!(newest.run(&["rev-parse", "trunk"]), main.as_str());
     // The name of a main branch is asked for anew each hour.

@@ -13,7 +13,6 @@ use std::{
         PathBuf,
     },
     process::Command,
-    thread,
     time::{
         Duration,
         Instant,
@@ -227,16 +226,14 @@ impl Alone {
         self.co(member, &self.own, "", &["change", "merge", "C-0001"])
     }
 
-    /// The same of the manager's, once the lints looked at its commit: no other command tells when they did.
+    /// The same of the manager's. Where the lints have not read its commit, its author hears once it merges.
     fn merge_looked(&self) -> Ran {
-        let until = Instant::now() + LOOKED;
-        loop {
-            let ran = self.merge("local_boss");
-            if !ran.err.contains("have not looked") || Instant::now() > until {
-                return ran;
-            }
-            thread::sleep(Duration::from_millis(100));
+        let ran = self.merge("local_boss");
+        if !ran.err.contains("tells its author once") {
+            return ran;
         }
+        self.hears("merges now: run `co change merge C-0001`");
+        self.merge("local_boss")
     }
 
     /// Dev-1 reads its messages until one says `what`: none of its other commands goes on before that.

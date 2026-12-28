@@ -20,6 +20,8 @@ use std::{
 use co_callers::Shelf;
 use co_core::{
     Build,
+    ChangeName,
+    Refusal,
     Repo,
     Sha,
     Whole as _,
@@ -484,6 +486,63 @@ pub struct TurnServed {
 }
 
 impl TurnServed {
+    /// Has the commit `sha` of `change`, whose merge the lints alone keep back at `now`, built before all others, and gives how
+    /// long that takes; none where it waits for no build. The ask stands until [`TurnServed::answers`] takes it out.
+    pub fn change_waits(
+        &self,
+        change: &ChangeName,
+        sha: &Sha,
+        now: Timestamp,
+    ) -> Result<Option<Wait>, Refusal> {
+        let places = self.here.places.iter();
+        let open = places.filter_map(|place| self.reviewed.under_review(&place.repo));
+        let name = open
+            .flatten()
+            .map(|one| one.name)
+            .find(|name| name.change() == *change)
+            .ok_or_else(|| Refusal::new(format!("{change} is not seen open yet")))?;
+        let head = Head {
+            name,
+            sha: sha.clone(),
+        };
+        self.waits(&head, Asker::Merge, now).map_err(Refusal::of)
+    }
+
+    /// Takes the ask of a merge for `head` out; gives whether there was one.
+    pub(crate) fn answers(&self, head: &Head) -> Result<bool, StateError> {
+        let writes = self.writes.lock().whole();
+        let mut file = Asks::file(&self.state)?;
+        let mut asks = file.state().clone();
+        let of_merge = |asked: &Asked| asked.head == head.sha && asked.by == Asker::Merge;
+        let asked = asks.0.get(&head.name).is_some_and(of_merge);
+        if asked {
+            asks.0.remove(&head.name);
+            file.save(&asks)?;
+        }
+        drop(writes);
+        Ok(asked)
+    }
+
+    /// How long the build of `head` takes, for which `by` asks at `now`; none where it waits for none.
+    fn waits(
+        &self,
+        head: &Head,
+        by: Asker,
+        now: Timestamp,
+    ) -> Result<Option<Wait>, CallersIndexError> {
+        self.keep(head, by, now)?;
+        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
+        let waiting = Waiting {
+            state: &self.state,
+            reviewed: &*self.reviewed,
+            projects: &Projects::of(&self.build)?,
+            here: &self.here,
+        };
+        let due = waiting.ours(kept.state(), now)?;
+        due.read?;
+        Ok(Wait::of(head, kept.state(), &due.requests))
+    }
+
     /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
     pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
         self.keep(head, Asker::Merge, now)
@@ -519,17 +578,6 @@ impl Serves for TurnServed {
     type Error = CallersIndexError;
 
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
-        let now = Timestamp::now();
-        self.keep(&head, Asker::Author, now)?;
-        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
-        let waiting = Waiting {
-            state: &self.state,
-            reviewed: &*self.reviewed,
-            projects: &Projects::of(&self.build)?,
-            here: &self.here,
-        };
-        let due = waiting.ours(kept.state(), now)?;
-        due.read?;
-        Ok(Wait::of(&head, kept.state(), &due.requests))
+        self.waits(&head, Asker::Author, Timestamp::now())
     }
 }

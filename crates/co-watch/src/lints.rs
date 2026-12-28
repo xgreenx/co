@@ -98,6 +98,10 @@ use crate::{
         Here,
         ReviewName,
     },
+    turns::{
+        Head,
+        TurnServed,
+    },
 };
 
 pub use self::{
@@ -537,6 +541,8 @@ pub struct Lints<G> {
     pub merges: OfferNews,
     /// Hears the same, whose judgement of the request is old by it.
     pub judged: Arc<dyn HearsLints>,
+    /// Tells whether a merge of a change was refused for want of their look.
+    pub turns: Arc<TurnServed>,
     /// Whether the last pass could not read a head.
     pub again: bool,
 }
@@ -625,6 +631,15 @@ impl<G: GitHub> Lints<G> {
             }
         };
         format!("**{mend}** At {head}, {why}")
+    }
+
+    /// What the author of a change hears once its merge, which was refused before they had read `head`, goes.
+    fn merges_now(Head { name, sha }: &Head) -> String {
+        format!(
+            "**{name} merges now: run `co change merge {}`.** The lints let {sha} go, which they had not read when its merge \
+             was asked for.",
+            name.change()
+        )
     }
 }
 
@@ -731,6 +746,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
             let is_new = !request.draft && is_whole && !is_told;
+            let goes = stop.is_none();
             // One that nobody can be told of stays ready, and its merge waits.
             if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
                 && let Some(author) = authors.get(&request.name.change())
@@ -747,12 +763,24 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 draft: request.draft,
                 linted,
             };
-            if self.looks.look(&request, said)
-                && !request.draft
-                && let Some(pr) = pr
-            {
-                self.merges.moved(pr);
-                self.judged.linted(pr);
+            let moved = self.looks.look(&request, said);
+            match pr {
+                Some(pr) if moved && !request.draft => {
+                    self.merges.moved(pr);
+                    self.judged.linted(pr);
+                }
+                Some(_) => {}
+                // The look is kept before the ask is read, and a merge asks before it reads the look: one of them sees the other.
+                None if goes => {
+                    let head = Head::of(&request);
+                    if self.turns.answers(&head).map_err(Refusal::of)?
+                        && let Some(author) = authors.get(&request.name.change())
+                    {
+                        let text = Self::merges_now(&head);
+                        tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
+                    }
+                }
+                None => {}
             }
         }
         Ok(tells)

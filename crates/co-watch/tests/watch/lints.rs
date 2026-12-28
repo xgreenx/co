@@ -37,6 +37,7 @@ use co_core::{
     RunError,
     Sha,
     UnreadFiles,
+    company::Place,
     daemon::Serves as _,
 };
 use co_fixtures::{
@@ -99,6 +100,7 @@ use co_watch::{
         Here as Computer,
         ReviewName,
     },
+    turns::TurnServed,
 };
 use jiff::Timestamp;
 
@@ -332,6 +334,24 @@ impl Case {
         self.passes_over(silent, Arc::clone(&self.open) as _)
     }
 
+    /// What keeps the ask of a refused merge.
+    fn turns(&self) -> TurnServed {
+        let place = Place {
+            repo: REPO.parse().expect("a repository"),
+            checkout: "next".to_owned(),
+            main: TRUNK.to_owned(),
+        };
+        TurnServed {
+            state: self.state(),
+            build: self.build.clone(),
+            reviewed: Arc::clone(&self.open) as _,
+            here: Computer {
+                places: vec![place],
+            },
+            writes: Mutex::default(),
+        }
+    }
+
     /// Why `C-0001` does not merge at `head`, where `passed` are the files let pass.
     pub(crate) fn stops_change(&self, head: &Sha, passed: &UnreadFiles) -> Option<Gap> {
         self.looks.stops(&ChangeId::after(0).into(), head, passed)
@@ -416,6 +436,7 @@ impl Case {
         });
         let modes: String = modes.collect();
         fs::write(build.join("lints.toml"), modes).expect("the settings");
+        fs::write(build.join("projects.toml"), "").expect("no project");
         Build::at(build)
     }
 
@@ -557,6 +578,7 @@ impl Case {
             drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
             merges: self.merges.clone(),
             judged: Arc::clone(&self.judged) as Arc<dyn HearsLints>,
+            turns: Arc::new(self.turns()),
             again: false,
         };
         let tells = duty.pass(&mut self.told, self.now).expect("a pass");
@@ -1439,6 +1461,50 @@ fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author()
     assert_eq!(case.stops_change(&mended, &none), None);
     let stop = case.stops_change(&head, &none);
     assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+}
+
+/// Breaks: say nothing once the refused merge goes; say it at each look, of a change that nobody asked for, or while it
+/// still waits; take an ask for another commit; or refuse a merge without a word of what comes.
+#[test]
+fn a_refused_merge_of_a_change_is_told_to_its_author_once_it_goes() {
+    let mut case = Case::new();
+    let merge = |case: &Case, head: &Sha| {
+        let (change, none) = (ChangeId::after(0).into(), UnreadFiles::default());
+        let asked = (&change, head);
+        case.looks.awaited(&case.turns(), asked, &none, case.now)
+    };
+    let waits = |case: &Case, head: &Sha| {
+        let Some(Gap::NotYet(why)) = merge(case, head) else {
+            panic!("the lints have not read it")
+        };
+        let told = "tells its author once `co change merge C-0001` merges it";
+        assert!(why.contains(told), "{why}");
+        why.contains("its build is next")
+    };
+    let before = case.opens("impl Row { pub fn next(&self) {} }\n");
+    assert!(waits(&case, &before));
+    assert_eq!(case.pass_here().0, [], "it waits for its build");
+
+    let head = case.opens("impl Row { pub fn next(&self) -> u8 { 1 } }\n");
+    case.built(&head, &[]);
+    assert_eq!(case.pass_here().0, [], "nobody asked for this commit");
+
+    case.looks = HeadLooks::default();
+    assert!(!waits(&case, &head), "it is built");
+    let (sent, _) = case.pass_here();
+    let [tell] = sent.as_slice() else {
+        panic!("one message: {sent:?}")
+    };
+    assert_eq!(tell.address, "local_developer");
+    assert!(
+        tell.text
+            .contains("merges now: run `co change merge C-0001`"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(merge(&case, &head), None);
+    case.looks = HeadLooks::default();
+    assert_eq!(case.pass_here().0, [], "it was answered");
 }
 
 /// Break: leave the changes of this computer unread while GitHub does not answer.

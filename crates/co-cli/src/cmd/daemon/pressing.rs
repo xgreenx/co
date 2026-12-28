@@ -171,7 +171,7 @@ pub struct LiveLooks {
     room: Arc<Room>,
     staff: Arc<dyn Staff>,
     stages: LiveStages,
-    lints: HeadLooks,
+    pub(crate) lints: HeadLooks,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
     /// The main checkout.

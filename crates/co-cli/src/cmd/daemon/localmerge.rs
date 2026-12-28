@@ -19,18 +19,21 @@ use co_core::{
     Home,
     Refusal,
     Sha,
+    UnreadFiles,
     Whole as _,
     company::{
         REPOSITORY,
         places,
     },
 };
+use co_lints::Gap;
 use co_messages::answer::{
     Answer,
     Asking,
 };
 use co_review::{
     company::Company,
+    holds::HeadLints,
     merge::{
         Files,
         local::{
@@ -50,6 +53,11 @@ use co_store::{
     roster::Session,
     store::Store,
 };
+use co_watch::{
+    lints::HeadLooks,
+    turns::TurnServed,
+};
+use jiff::Timestamp;
 
 use super::pressing::LiveLooks;
 use crate::{
@@ -67,6 +75,8 @@ pub struct LocalMerges {
     pub main: PathBuf,
     /// The home that every checkout is below.
     pub home: Home,
+    /// Has a change built whose merge waits for the lints alone.
+    pub turns: Arc<TurnServed>,
     /// Held from the first look at a change until its end is written.
     pub line: Mutex<()>,
 }
@@ -109,6 +119,25 @@ impl AsksBeforeMerge for Asks<'_> {
     }
 }
 
+/// What the lints said of a change whose merge is asked for. Where they have not read it, its build goes before all others,
+/// and its author hears once it merges.
+struct Awaited<'l> {
+    looks: &'l HeadLooks,
+    turns: &'l TurnServed,
+}
+
+impl HeadLints for Awaited<'_> {
+    fn stops(
+        &self,
+        change: &ChangeName,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let now = Timestamp::now();
+        Ok(self.looks.awaited(self.turns, (change, head), passed, now))
+    }
+}
+
 impl Answer<LocalMergeRoute> for LocalMerges {
     /// Who merges, what is reviewed and what is tested stand in the main branch's newest commit: neither an edit in the
     /// checkout nor the change itself says so.
@@ -124,6 +153,10 @@ impl Answer<LocalMergeRoute> for LocalMerges {
                 id: asking.member.to_string(),
                 claude: None,
             },
+            lints: Box::new(Awaited {
+                looks: &looks.lints,
+                turns: &self.turns,
+            }),
             ..looks.company(&set)
         };
         let local = Local {

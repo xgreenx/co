@@ -1101,8 +1101,11 @@ impl<G: GitHub> Watched<'_, G> {
         };
         let mut due = Vec::new();
         for request in &requests {
-            let number = request.name.number();
-            let traces = TraceShelf::numbered(&self.duty.state, self.repo, number);
+            // Whoever asks for those of a change names its commit, whose index gives them.
+            let Some(pr) = request.name.pull_request() else {
+                continue;
+            };
+            let traces = TraceShelf::of(&self.duty.state, pr);
             if !traces.holds(&request.head)?
                 && request.shelf(&self.duty.state).holds(&request.head)?
             {

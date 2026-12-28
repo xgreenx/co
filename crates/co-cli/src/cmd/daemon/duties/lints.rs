@@ -26,6 +26,7 @@ impl Starting<'_> {
             staff,
             merges,
             merge_looks,
+            turns,
             ..
         } = self.common;
         self.start(Lints {
@@ -43,6 +44,7 @@ impl Starting<'_> {
             }),
             merges: merges.clone(),
             judged: Arc::new(merge_looks.clone()),
+            turns: Arc::clone(turns),
             again: false,
         })
     }
