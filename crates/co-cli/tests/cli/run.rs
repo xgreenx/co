@@ -47,7 +47,10 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo,
-    renamed::Renamed,
+    renamed::{
+        Renamed,
+        TRUNK,
+    },
     tasks::{
         TaskFolder,
         pull,
@@ -207,7 +210,7 @@ impl Case {
             settings.replacen(of, &format!("{of}{setting}\n"), 1),
         )
         .expect("the settings");
-        company.at("").init("main");
+        company.at("").init(TRUNK);
         company
             .at("bin/co")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))

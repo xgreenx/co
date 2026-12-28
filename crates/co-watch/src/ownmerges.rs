@@ -12,6 +12,7 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
+    company::MAIN,
 };
 use co_github::{
     Answers,
@@ -21,10 +22,7 @@ use co_github::{
     Settlement,
 };
 
-use crate::followmain::{
-    Comes,
-    MAIN,
-};
+use crate::followmain::Comes;
 
 /// Who knows which reviews a pull request has.
 pub trait Reviewed: Send + 'static {

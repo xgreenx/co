@@ -70,18 +70,23 @@ struct Alone {
     lab: Lab,
     /// Where the main checkout stands, which the home links to: the watcher's duties run under no home that holds it.
     _elsewhere: TempDir,
+    /// What it calls its main branch.
+    trunk: &'static str,
     main: PathBuf,
     own: PathBuf,
 }
 
 impl Alone {
-    fn open() -> Result<Alone, Box<dyn Error>> {
+    /// The company whose main branch is called `trunk`, the only branch of its main checkout.
+    fn open(trunk: &'static str) -> Result<Alone, Box<dyn Error>> {
         let lab = Lab::installed_with(|build| {
             let (settings, gate) =
                 (build.join("company.toml"), build.join("approvals.toml"));
             let text = fs::read_to_string(&settings)?;
             let text = swapped(&text, "\nrepository = \"ada/company\"\n", "\n");
             let text = swapped(&text, "checkout = \"company\"", "checkout = \"main\"");
+            let named = format!("[company]\nmain = {trunk:?}\n");
+            let text = swapped(&text, "[company]\n", &named);
             fs::write(&settings, text)?;
             let text = fs::read_to_string(&gate)?;
             fs::write(&gate, swapped(&text, TAKEN, MAIN))
@@ -92,6 +97,8 @@ impl Alone {
         fs::rename(&linked, &main)?;
         symlink(&main, &linked)?;
         let own = lab.home.path().join("own");
+        git(&main, &["branch", "-q", "-M", trunk]);
+        git(&main, &["update-ref", "-d", "refs/remotes/origin/main"]);
         git(
             &main,
             &[
@@ -106,6 +113,7 @@ impl Alone {
         Ok(Alone {
             lab,
             _elsewhere: elsewhere,
+            trunk,
             main,
             own,
         })
@@ -173,6 +181,13 @@ impl Alone {
                 .append(&task.id, assigned, writer, None)?;
         }
         Ok(task.id)
+    }
+
+    /// The commit that its main branch is at.
+    fn head(&self) -> String {
+        git(&self.main, &["rev-parse", self.trunk])
+            .trim()
+            .to_owned()
     }
 
     /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input. A member whom a message keeps
@@ -266,53 +281,64 @@ impl Alone {
         }
         self.lands(task)
     }
+
+    /// A change of who merges is opened, read and merged; only the rules of the main branch say by whom, and
+    /// the lints read it first.
+    fn merges_by_its_main_branch(&self) -> Result<(), Box<dyn Error>> {
+        let task = self.task()?;
+        let gate = self.own.join("build/approvals.toml");
+        let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
+        fs::write(&gate, &wider)?;
+        fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+        fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+        let before = self.head();
+
+        // A daemon reads the settings of the checkout as it starts.
+        let edited = self.main.join("build/approvals.toml");
+        let rules = fs::read_to_string(&edited)?;
+        fs::write(&edited, &wider)?;
+        let lints = self.main.join("build/lints.toml");
+        fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+        let _serving = self.serving()?;
+
+        let head = self.opens(&task, "A developer merges")?;
+        self.hears("local_dev", "value-written-twice");
+        let refuses = |why: &str, refused: Ran| {
+            assert_ne!(refused.code, Some(0), "{}", refused.out);
+            assert!(refused.err.contains(why), "{}", refused.err);
+            assert_eq!(self.head(), before);
+        };
+        refuses("manager", self.merge("local_dev"));
+        refuses("the approve of", self.merge("local_boss"));
+        fs::write(&edited, &rules)?;
+
+        self.read(&task, &head)?;
+        refuses("manager", self.merge("local_dev"));
+        refuses("value-written-twice, b.ts:1", self.merge("local_boss"));
+
+        fs::write(
+            self.own.join("b.ts"),
+            "export { lamp as ink } from './a';\n",
+        )?;
+        let mended = self.opens(&task, "One value")?;
+        self.read(&task, &mended)?;
+        let merged = self.merge_looked();
+        assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
+        assert_eq!(self.head(), mended);
+        assert_eq!(fs::read_to_string(&edited)?, wider);
+        Ok(())
+    }
 }
 
 /// Breaks: read who merges from the checkout's files, or from the change that is to be merged; merge a place that a lint
 /// refuses; or leave a change to the lints' next pass, a minute away, as it is opened and as it is mended.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
-    let company = Alone::open()?;
-    let task = company.task()?;
-    let gate = company.own.join("build/approvals.toml");
-    let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
-    fs::write(&gate, &wider)?;
-    fs::write(company.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
-    fs::write(company.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
-    let before = git(&company.main, &["rev-parse", "main"]);
+    Alone::open("main")?.merges_by_its_main_branch()
+}
 
-    // A daemon reads the settings of the checkout as it starts.
-    let edited = company.main.join("build/approvals.toml");
-    let rules = fs::read_to_string(&edited)?;
-    fs::write(&edited, &wider)?;
-    let lints = company.main.join("build/lints.toml");
-    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
-    let _serving = company.serving()?;
-
-    let head = company.opens(&task, "A developer merges")?;
-    company.hears("local_dev", "value-written-twice");
-    let refuses = |why: &str, refused: Ran| {
-        assert_ne!(refused.code, Some(0), "{}", refused.out);
-        assert!(refused.err.contains(why), "{}", refused.err);
-        assert_eq!(git(&company.main, &["rev-parse", "main"]), before);
-    };
-    refuses("manager", company.merge("local_dev"));
-    refuses("the approve of", company.merge("local_boss"));
-    fs::write(&edited, &rules)?;
-
-    company.read(&task, &head)?;
-    refuses("manager", company.merge("local_dev"));
-    refuses("value-written-twice, b.ts:1", company.merge("local_boss"));
-
-    fs::write(
-        company.own.join("b.ts"),
-        "export { lamp as ink } from './a';\n",
-    )?;
-    let mended = company.opens(&task, "One value")?;
-    company.read(&task, &mended)?;
-    let merged = company.merge_looked();
-    assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
-    assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), mended);
-    assert_eq!(fs::read_to_string(&edited)?, wider);
-    Ok(())
+/// Break: take `main` for the main branch of the company's own repository.
+#[test]
+fn a_change_goes_into_a_main_branch_of_another_name() -> Result<(), Box<dyn Error>> {
+    Alone::open("trunk")?.merges_by_its_main_branch()
 }

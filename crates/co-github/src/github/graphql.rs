@@ -17,6 +17,7 @@ use crate::github::reader::Reader;
 mod activity;
 mod annotated;
 mod author;
+mod branch_checks;
 mod checks;
 mod ends;
 mod files;
@@ -44,6 +45,10 @@ pub(crate) use annotated::Annotated;
 pub(crate) use author::{
     Author,
     Named,
+};
+pub(crate) use branch_checks::{
+    BRANCH_CHECKS,
+    BranchChecksRaw,
 };
 pub(crate) use checks::ChecksRaw;
 pub(crate) use ends::EndsRaw;
@@ -108,6 +113,13 @@ const STATE_BATCH: usize = 100;
 #[derive(Debug, Deserialize)]
 pub(crate) struct Nodes<T> {
     pub(crate) nodes: Vec<T>,
+}
+
+/// Where a connection's part ends.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Page {
+    pub(crate) has_next_page: bool,
 }
 
 /// A connection's size.
