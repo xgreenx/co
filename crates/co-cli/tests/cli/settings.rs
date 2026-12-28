@@ -2780,6 +2780,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
     fs::write(&lints, "asked = false\n")?;
     let entries = build.join("unreleased.toml");
     fs::write(&entries, "")?;
+    fs::write(build.join("disk.toml"), "repos = []\nclones = []\n")?;
     let second_look = build.join("second-look.toml");
     fs::write(&second_look, "enforce_reviews = true\n")?;
     let missing = faults()?;
