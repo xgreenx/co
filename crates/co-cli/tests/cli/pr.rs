@@ -2696,14 +2696,14 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     let said = case.co("developer", &call, &joining.checkout.path()).err;
     assert!(
         said.contains(
-            "have not looked at its last commit yet; its build is next. It waits in line"
+            "stays a draft: the lints did not read `a/c.rs`: its build has not come; its build is next. It waits in line"
         ),
         "{said}"
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one whose build failed for a cause
-/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one for a
+/// file that a tool can't read; pass one that does not compile, whose merge the lints keep; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2730,7 +2730,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             by_hand: Vec::new(),
         },
         missed(Gap::NotYet("its build has not come".to_owned())),
-        missed(Gap::Tool("the disk is full".to_owned())),
+        missed(Gap::Tool("a crate can't be fetched".to_owned())),
         missed(Gap::Author("it does not read".to_owned())),
     ]
     .into_iter();
@@ -2764,23 +2764,26 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft until each of these is mended:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
+    let held = "stays a draft: the lints refuse:\n- free-function, a/b.rs:2: fn next belongs on Row\n\
                 Where a lint is wrong,";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the compiler's lints have not looked")
-            && said.contains("yet; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
+        said.contains("stays a draft: the lints did not read `a/c.rs`")
+            && said.contains("not come; 2 builds stand before its own and take about 8 minutes. Send the command again once"),
         "{said}"
     );
-    for passes in ["a build that failed for now", "a file that does not read"] {
-        let said = ready();
-        assert!(
-            !said.contains("stays a draft") && said.contains("no App token"),
-            "{passes}: {said}"
-        );
-    }
+    let said = ready();
+    assert!(
+        !said.contains("stays a draft") && said.contains("no App token"),
+        "{said}"
+    );
+    let said = ready();
+    assert!(
+        said.contains("stays a draft: the lints did not read `a/c.rs`: it does not read"),
+        "{said}"
+    );
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

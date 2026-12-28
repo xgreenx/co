@@ -245,9 +245,12 @@ pub enum Brought {
     },
     /// The head or its base waits for its first build.
     NotYet,
+    /// The build of the head or of its base failed for something that may pass, and is tried again: why and when, in one
+    /// sentence.
+    Again(String),
     /// The commits hold no code of theirs, or the change touches none.
     Nothing,
-    /// The head has no index or nothing to compare it with, one whose build is tried again included.
+    /// The head has no index or nothing to compare it with, and no other try gives one.
     Not {
         /// Why, in one sentence.
         why: String,
@@ -696,7 +699,10 @@ impl Shelf {
             let reading = self.note(&asked.head)?.map(|note| note.reading);
             let why = match reading {
                 Some(Reading::Index { .. }) => return Ok(Brought::NotYet),
-                Some(Reading::None(why)) => Some(why.into_why()),
+                Some(Reading::None(why @ NoIndex::NotNow { .. })) => {
+                    return Ok(Brought::Again(why.into_why().to_string()));
+                }
+                Some(Reading::None(NoIndex::Never(why))) => Some(why),
                 None => self.why(&asked.head)?,
             };
             return Ok(match why {
@@ -714,7 +720,8 @@ impl Shelf {
                 let why = bases.note(&asked.base)?.map(|note| note.reading);
                 if let Some(Reading::None(why @ NoIndex::NotNow { .. })) = why {
                     let why = why.into_why();
-                    return Ok(not(format!("the commit where the branch began: {why}")));
+                    let why = format!("the commit where the branch began: {why}");
+                    return Ok(Brought::Again(why));
                 }
                 bases.before(asked, runner)?
             }

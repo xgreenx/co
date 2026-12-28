@@ -296,6 +296,13 @@ impl Linter {
                 HeadBuild::Last => Gap::NotYet(LAST.to_owned()),
                 HeadBuild::Never => Gap::Tool(NOBODY.to_owned()),
             },
+            Ok(Brought::Again(why)) => {
+                let why = format!("the compiler's lints did not look: {why}");
+                match built {
+                    HeadBuild::Soon | HeadBuild::Last => Gap::NotYet(why),
+                    HeadBuild::Never => Gap::Tool(why),
+                }
+            }
             Ok(Brought::Not {
                 why,
                 by_change: true,

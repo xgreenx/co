@@ -188,7 +188,7 @@ impl Linted {
         self.looks.values().any(|gaps| !gaps.is_empty())
     }
 
-    /// Why the change does not merge yet by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
+    /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
     /// fault of its own, or has not looked so far. A lint that refuses nothing keeps nothing.
     pub fn stops(&self, rules: &LintRules) -> Option<Gap> {
         if let Some(refused) = self.refused(rules) {
@@ -229,17 +229,6 @@ impl Linted {
             .map(|found| format!("- {}, {found}\n", found.lint))
             .collect();
         (!lines.is_empty()).then(|| lines + Linted::WRONG)
-    }
-
-    /// Whether a lint that may keep the request a draft by `rules` has not looked, since the head is not built yet.
-    pub fn is_unlooked(&self, rules: &LintRules) -> bool {
-        let waits = |lint: &Lint| {
-            let gaps = self.looks.get(lint.name).into_iter().flatten();
-            let mut why = gaps.map(|(_, gap)| gap);
-            why.any(|gap| matches!(gap, Gap::NotYet(_)))
-        };
-        let mut compiled = rules.compiled();
-        compiled.any(|lint| rules.mode(lint.name) == LintMode::Refuse && waits(lint))
     }
 
     /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.
