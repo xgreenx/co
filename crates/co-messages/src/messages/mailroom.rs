@@ -139,10 +139,7 @@ use crate::{
         Item,
         NotListed,
     },
-    envelope::{
-        Prompting,
-        Seq,
-    },
+    envelope::Seq,
     files::Sum,
     queue::ReviewAsk,
 };
@@ -545,23 +542,15 @@ impl Mailroom {
         Seq(self.index.records)
     }
 
-    /// Each recipient with unread messages that prompt it, by its key in the log, in the keys' order; each message
-    /// with whether it also summons a harness member's launcher.
-    pub fn due(&self) -> Vec<(String, Vec<Prompting>)> {
-        let mut due: Vec<(String, Vec<Prompting>)> = self
-            .index
-            .inboxes
-            .iter()
-            .map(|(member, inbox)| {
-                (
-                    member.clone(),
-                    inbox.prompting().collect::<Vec<Prompting>>(),
-                )
-            })
-            .filter(|(_, prompting)| !prompting.is_empty())
+    /// Each recipient with unread messages, by its key in the log, in the keys' order.
+    pub fn unread(&self) -> Vec<(&str, &Inbox)> {
+        let inboxes = self.index.inboxes.iter();
+        let mut unread: Vec<(&str, &Inbox)> = inboxes
+            .map(|(member, inbox)| (member.as_str(), inbox))
+            .filter(|(_, inbox)| inbox.unread().next().is_some())
             .collect();
-        due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        due
+        unread.sort_unstable_by_key(|(member, _)| *member);
+        unread
     }
 
     /// Whether the owner's word `word` went out as a message.
