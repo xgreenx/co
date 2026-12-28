@@ -495,6 +495,7 @@ impl Shelf {
     ) -> Result<(), ShelfError> {
         let before = again.map(|_| self.read(index.commit())).transpose()?;
         let fuller = before.flatten().filter(|one| one.reads_beyond(index));
+        let fuller = fuller.map(Index::waits_on);
         let index = fuller.as_ref().unwrap_or(index);
         let reading = Reading::Index {
             unread: index.unread.clone(),
@@ -525,7 +526,7 @@ impl Shelf {
         let Some(index) = self.read(commit)? else {
             return Ok(false);
         };
-        self.keep_until(&index, base, Some(again))?;
+        self.keep_until(&index.waits_on(), base, Some(again))?;
         Ok(true)
     }
 
@@ -838,14 +839,17 @@ impl Shelf {
         let Some(head) = self.note(head)? else {
             return Ok(None);
         };
-        let base = head.base.as_ref().map(|base| self.bases().note(base));
-        let base = base.transpose()?.flatten().map(|base| base.reading);
+        let Some(base) = &head.base else {
+            return Ok(None);
+        };
+        let bases = self.bases();
+        let note = bases.note(base)?.map(|note| note.reading);
         // What the base lacks for a cause that may pass is no reason to blame the change for the same.
         let Some(Reading::Index {
             unread: before,
             again: None,
             ..
-        }) = base
+        }) = note
         else {
             return Ok(None);
         };
@@ -853,13 +857,24 @@ impl Shelf {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
             Reading::Index { unread, .. } => {
-                let was_missing = |part: &str| {
-                    let part = Missing::of(part);
-                    before.keys().any(|one| Missing::of(one).holds(part))
-                };
+                let lacked: Vec<Missing<'_>> =
+                    before.keys().filter_map(|part| Missing::of(part)).collect();
+                // The files that the base read, once a part has to be held against them.
+                let mut read = None;
                 let mut by_reason = BTreeMap::<String, Vec<String>>::new();
                 for (part, why) in unread {
-                    if !was_missing(&part) {
+                    let mut was_missing = before.contains_key(&part);
+                    let inside = Missing::of(&part)
+                        .filter(|part| lacked.iter().any(|one| one.holds(*part)));
+                    if let Some(inside) = inside.filter(|_| !was_missing) {
+                        if read.is_none() {
+                            read = Some(bases.read(base)?.and_then(|index| index.files));
+                        }
+                        // The base may have read a package inside of a folder whose own was missing.
+                        let mut read = read.iter().flatten().flatten();
+                        was_missing = !read.any(|file| inside.covers(file));
+                    }
+                    if !was_missing {
                         by_reason.entry(why).or_default().push(part);
                     }
                 }

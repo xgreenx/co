@@ -11,6 +11,10 @@ use crate::{
     build::RULES,
     contracts::Contracts,
     loaded,
+    missing::{
+        Language,
+        Missing,
+    },
     script::is_script,
     typescript::TypeScript,
     workspaces::{
@@ -216,10 +220,10 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 3] = [
-            ("Rust", &self.rust),
-            ("JavaScript and TypeScript", &self.scripts),
-            ("Solidity", &self.contracts),
+        let each: [(Language, &dyn Reader); 3] = [
+            (Language::Rust, &self.rust),
+            (Language::Scripts, &self.scripts),
+            (Language::Solidity, &self.contracts),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();
@@ -243,7 +247,7 @@ impl<'r> Readers<'r> {
             return Err(NoPart::of(missing.into_iter().map(|(_, why)| why)));
         };
         for (language, why) in missing {
-            whole.leave_out(format!("The {language} was not read"), why);
+            whole.leave_out(Missing::Language(language).to_string(), why);
         }
         Ok(match self.rust.whose.is_others() {
             true => whole.cut(),

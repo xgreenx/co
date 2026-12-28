@@ -6,6 +6,7 @@ use crate::{
 };
 use co_callers::{
     Index,
+    Reading,
     Shelf,
 };
 use co_core::Sha;
@@ -22,6 +23,7 @@ use std::{
         PermissionsExt as _,
         symlink,
     },
+    time::Duration,
 };
 
 const FEES: (&str, &str) = (
@@ -382,8 +384,8 @@ fn contracts_belong_to_the_settings_that_name_their_folder() {
     }
 }
 
-/// Breaks: keep an index for good though a compiler that it lacked is installed since; or make it again and again for a path
-/// that holds no such program.
+/// Breaks: keep an index for good though a compiler that it lacked is installed since; make it again and again for a path
+/// that holds no such program; or do so where the try that the compiler brought gave nothing, or less.
 #[test]
 fn a_compiler_that_is_installed_later_brings_another_try() {
     let clone = Clone::new();
@@ -402,12 +404,37 @@ fn a_compiler_that_is_installed_later_brings_another_try() {
     };
     keep();
     assert!(!is_due());
+    // Two more of the same, whose next try fails.
+    let folders = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
+    let [none, less] = folders.each_ref().map(|folder| {
+        let shelf =
+            Shelf::of(folder.path(), &"acme/vaults".parse().expect("a repository"));
+        let index = clone.read(&commit).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+        shelf
+    });
     let place = clone.home.path().join(".svm/0.8.15/solc-0.8.15");
     fs::create_dir_all(place.parent().expect("a folder")).expect("a folder");
     symlink("/nowhere", &place).expect("a link");
     assert!(is_due());
     keep();
     assert!(!is_due());
+
+    let next = Timestamp::UNIX_EPOCH + Duration::from_secs(3600);
+    assert!(none.put_off(&commit, None, next).expect("kept"));
+    let index = format!(r#"{{"commit":"{commit}","items":[],"later":true}}"#);
+    let index = Index::read(index.as_bytes()).expect("an index");
+    less.keep_until(&index, None, Some(next)).expect("kept");
+    for shelf in [none, less] {
+        let is_due = |now| shelf.is_due(&commit, now).expect("an answer");
+        assert!(!is_due(Timestamp::UNIX_EPOCH));
+        assert!(is_due(next));
+        // By these the traces that are made of it are known for a part.
+        let note = shelf.note(&commit).expect("an answer").expect("a note");
+        assert!(
+            matches!(note.reading, Reading::Index { lacks, .. } if !lacks.is_empty())
+        );
+    }
 }
 
 /// Break: hold every file for every file, where they all import each other.
@@ -431,18 +458,22 @@ fn contracts_that_all_import_each_other_are_not_held_for_each() {
 }
 
 /// Breaks: blame a change for what was missing before it: for some of the contracts or crates of which more were, or for the
-/// tests of a crate whose code was; or blame it for nothing.
+/// tests of a crate whose code was; blame it for nothing; or let a change off that breaks what was read inside of a folder
+/// whose own code was missing.
 #[test]
 fn a_change_is_blamed_only_for_what_it_takes_away() {
     let state = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(state.path(), &"acme/vaults".parse().expect("a repository"));
     let [base, head]: [Sha; 2] =
         ["a", "b"].map(|one| one.repeat(40).parse().expect("a commit"));
-    let keep = |commit: &Sha, unread: &[&str], base: Option<&Sha>| {
+    let keep = |commit: &Sha, unread: &[&str], files: &[&str], base: Option<&Sha>| {
         let unread: BTreeMap<&str, &str> =
             unread.iter().map(|part| (*part, "a fault")).collect();
         let unread = serde_json::to_string(&unread).expect("text");
-        let index = format!(r#"{{"commit":"{commit}","items":[],"unread":{unread}}}"#);
+        let files = serde_json::to_string(files).expect("text");
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],"files":{files},"unread":{unread}}}"#
+        );
         let index = Index::read(index.as_bytes()).expect("an index");
         shelf.keep(&index, base).expect("kept");
     };
@@ -476,15 +507,37 @@ fn a_change_is_blamed_only_for_what_it_takes_away() {
         (&[main], &["The code below `shop` was not read"], true),
         (&[], &[one], true),
     ] {
-        keep(&base, before, None);
-        keep(&head, after, Some(&base));
+        keep(&base, before, &[], None);
+        keep(&head, after, &[], Some(&base));
         let fault = shelf.fault(&head).expect("an answer");
         assert_eq!(fault.is_some(), blamed, "{before:?} {after:?}: {fault:?}");
     }
+    let top = "The code of the top folder was not read";
+    let deep = "The code below `deep` was not read";
+    let at_top = "The contracts at the top of the repository were not read";
+    let web = "The contracts in `web` were not read";
+    for (before, read, broken, blamed) in [
+        (top, &["deep/src/lib.rs"][..], deep, true),
+        (top, &["deeper/src/lib.rs"], deep, false),
+        (top, &["deep/New.sol"], deep, false),
+        (at_top, &["web/New.sol"], web, true),
+        (at_top, &["web/src/lib.rs"], web, false),
+    ] {
+        keep(&base, &[before], read, None);
+        keep(&head, &[before, broken], &[], Some(&base));
+        let fault = shelf.fault(&head).expect("an answer");
+        let told = blamed.then(|| format!("- {broken}: a fault"));
+        assert_eq!(fault, told, "{before} {read:?}");
+    }
     let many = ["One", "Two", "Three", "Four", "Five"]
         .map(|one| format!("The contracts in `src/{one}.sol` were not read"));
-    keep(&base, &[], None);
-    keep(&head, &many.each_ref().map(String::as_str), Some(&base));
+    keep(&base, &[], &[], None);
+    keep(
+        &head,
+        &many.each_ref().map(String::as_str),
+        &[],
+        Some(&base),
+    );
     let fault = shelf.fault(&head).expect("an answer").expect("a fault");
     assert_eq!(fault.lines().count(), 4, "{fault}");
     assert!(fault.ends_with("- 2 more: a fault"), "{fault}");

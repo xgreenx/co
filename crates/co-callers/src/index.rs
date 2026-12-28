@@ -6,6 +6,7 @@ use crate::{
     Place,
     Source,
     lints::Lints,
+    reader::Taken as _,
     tests::Tests,
 };
 use co_core::Sha;
@@ -271,6 +272,14 @@ impl Index {
     fn lack(&mut self, absent: impl IntoIterator<Item = PathBuf>) {
         let room = MOST_ABSENT.saturating_sub(self.absent.len());
         self.absent.extend(absent.into_iter().take(room));
+    }
+
+    /// The same where it stays, since a later try gave less: it waits for the next one, and no more for a program that stands
+    /// where it was looked for.
+    pub(crate) fn waits_on(mut self) -> Index {
+        self.later = true;
+        self.absent.retain(|place| !place.is_taken());
+        self
     }
 
     /// Whether another try may give some of what is missing from it.

@@ -13,6 +13,7 @@ use crate::{
         },
     },
     libraries::Whole,
+    missing::Missing,
     texts::Texts,
 };
 use co_core::{
@@ -322,8 +323,7 @@ impl<'p> Folders<'p> {
             let settings = texts.get(&format!("{folder}{SETTINGS}"));
             let profile = settings.and_then(|text| Profile::read(text).ok());
             *source = profile.and_then(|profile| {
-                let held = paths.iter().filter_map(|path| path.strip_prefix(folder));
-                within(&profile.source(held))
+                within(&profile.source(Folders::below(paths, folder)))
             });
         }
         Ok(self)
@@ -332,31 +332,55 @@ impl<'p> Folders<'p> {
     /// The folder of the project that holds `path`: the nearest with settings where these name a folder around it, else the
     /// nearest of all, else that of the repository.
     fn around(&self, path: &str) -> &'p str {
-        let settled = self.settled.keys().copied();
-        let settled = settled.filter(|folder| path.starts_with(folder));
-        let settled = settled.max_by_key(|folder| folder.len());
-        let is_named = settled.is_some_and(|folder| {
-            let source = self.settled.get(folder).and_then(Option::as_ref);
+        // The nearest first. Each is looked up, since a commit may hold as many projects as contracts.
+        let mut above = path
+            .rmatch_indices('/')
+            .filter_map(|(at, _)| path.get(..=at))
+            .chain([""]);
+        let settled = above
+            .clone()
+            .find_map(|folder| self.settled.get_key_value(folder));
+        let is_named = settled.is_some_and(|(folder, source)| {
             let below = path.strip_prefix(folder).unwrap_or(path);
-            source.is_some_and(|source| Path::new(below).starts_with(source))
+            source
+                .as_ref()
+                .is_some_and(|source| Path::new(below).starts_with(source))
         });
-        let marked = self.marked.iter().copied();
-        let marked = marked.filter(|folder| !is_named && path.starts_with(folder));
+        let settled = settled.map(|(folder, _)| *folder);
+        let marked = match is_named {
+            true => None,
+            false => above.find_map(|folder| self.marked.get(folder).copied()),
+        };
         let around = settled.into_iter().chain(marked);
         around.max_by_key(|folder| folder.len()).unwrap_or_default()
+    }
+
+    /// What lies in `folder` of `paths`, those of a commit in their order, each as it is written from there.
+    fn below<'a>(paths: &'a [String], folder: &str) -> impl Iterator<Item = &'a str> {
+        let begins = paths.partition_point(|path| path.as_str() < folder);
+        let paths = paths.iter().skip(begins);
+        paths.map_while(move |path| path.strip_prefix(folder))
+    }
+
+    /// The folder of the project of each of `paths` that such a project may deploy.
+    fn of_own(&self, paths: &[String]) -> impl Iterator<Item = &'p str> {
+        let own = paths.iter().filter(|path| Project::may_own(path));
+        own.filter_map(|path| {
+            let folder = self.around(path);
+            let below = Path::new(path.strip_prefix(folder)?);
+            (!below.starts_with(LIBRARIES)).then_some(folder)
+        })
+    }
+
+    /// Whether [`Folders::projects`] finds one among `paths`.
+    pub(crate) fn hold_projects(&self, paths: &[String]) -> bool {
+        !self.settled.is_empty() || self.of_own(paths).next().is_some()
     }
 
     /// The folder of each project among `paths`, those of a commit. Contracts without settings of Foundry around them are one
     /// too.
     pub(crate) fn projects(&self, paths: &[String]) -> Vec<&'p str> {
-        let own = paths.iter().filter(|path| Project::may_own(path));
-        let mut found: BTreeSet<&str> = own
-            .filter_map(|path| {
-                let folder = self.around(path);
-                let below = Path::new(path.strip_prefix(folder)?);
-                (!below.starts_with(LIBRARIES)).then_some(folder)
-            })
-            .collect();
+        let mut found: BTreeSet<&str> = self.of_own(paths).collect();
         found.extend(self.settled.keys());
         found.into_iter().collect()
     }
@@ -389,19 +413,17 @@ impl Project {
         let profile = Profile::read(&settings).map_err(|_| NoContracts::Settings)?;
         // Without settings any folder may hold them.
         let src = match has_settings {
-            true => {
-                profile.source(paths.iter().filter_map(|path| path.strip_prefix(folder)))
-            }
+            true => profile.source(Folders::below(paths, folder)),
             false => String::new(),
         };
         let src = within(&src).ok_or(NoContracts::Outside)?;
         let libs = profile.libs.unwrap_or_else(|| vec![LIBRARIES.to_owned()]);
         // One out of the project holds nothing that is read.
         let libs: Vec<String> = libs.iter().filter_map(|lib| within(lib)).collect();
-        let own = paths
-            .iter()
-            .filter(|path| Project::may_own(path) && folders.around(path) == folder);
-        let own = own.filter_map(|path| path.strip_prefix(folder));
+        let own = Folders::below(paths, folder).filter(|below| {
+            let path = format!("{folder}{below}");
+            Project::may_own(&path) && folders.around(&path) == folder
+        });
         let own = own.filter(|path| {
             let path = Path::new(path);
             !libs.iter().any(|lib| path.starts_with(lib))
@@ -663,7 +685,7 @@ impl Project {
 pub(crate) fn unread(folder: &str, files: &[String]) -> String {
     let first = files.first().map_or("", String::as_str);
     match files.len() {
-        1 => format!("The contracts in `{folder}{first}` were not read"),
+        1 => Missing::Contracts(&format!("{folder}{first}")).to_string(),
         all => {
             format!("{all} files of contracts were not read, such as `{folder}{first}`")
         }

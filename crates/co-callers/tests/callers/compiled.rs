@@ -1470,7 +1470,7 @@ fn a_crate_that_does_not_compile_leaves_the_others_of_its_workspace() -> Outcome
     Ok(())
 }
 
-/// Break: tell the same reason once for each crate that needs the broken one.
+/// Breaks: tell the same reason once for each crate that needs the broken one; or name the package at the top by nothing.
 #[test]
 fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     let program = Program::new()?;
@@ -1484,8 +1484,9 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     }
     program.write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\", \"lend\", \"whole\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\", \"shop\"]\nresolver = \"3\"\n",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlend = { path = \"lend\" }\n[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\", \"lend\", \"whole\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\", \"shop\"]\nresolver = \"3\"\n",
     )?;
+    program.write("src/lib.rs", "")?;
     program.write(
         "whole/Cargo.toml",
         "[package]\nname = \"whole\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
@@ -1494,7 +1495,7 @@ fn many_crates_missing_for_one_reason_are_told_in_one_line() -> Outcome {
     program.write("lend/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
     program.lock()?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
-    let line = r#""gaps":["No code of `a`, `b`, `c` and 2 more was read: error[E0425]"#;
+    let line = r#""gaps":["No code of the top folder, `a`, `b` and 3 more was read: error[E0425]"#;
     assert!(index.contains(line), "{index}");
     assert!(
         index.contains(r#"at lend/src/lib.rs:2:5."],"unread""#),

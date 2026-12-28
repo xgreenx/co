@@ -64,6 +64,7 @@ use crate::{
         Store,
         Whole,
     },
+    missing::Missing,
     texts::Texts,
 };
 use co_core::{
@@ -287,11 +288,8 @@ impl Reader for Contracts<'_> {
                 Ok(parts) => refused.extend(parts),
                 Err(NoContracts::Part(why @ NoPart::ForNow(_))) => return Err(why),
                 Err(why) => {
-                    let what = match folder.trim_end_matches('/') {
-                        "" => "The contracts at the top of the repository were not read"
-                            .to_owned(),
-                        folder => format!("The contracts in `{folder}` were not read"),
-                    };
+                    let what =
+                        Missing::Contracts(folder.trim_end_matches('/')).to_string();
                     refused.push(Left {
                         each: vec![what.clone()],
                         what,
@@ -333,8 +331,8 @@ impl Reader for Contracts<'_> {
 impl Contracts<'_> {
     /// Whether `paths`, those of a commit, hold a project of contracts.
     pub(crate) fn is_among(paths: &[String]) -> bool {
-        !Folders::of(paths).projects(paths).is_empty()
-            && paths.iter().any(|path| path.is_solidity())
+        paths.iter().any(|path| path.is_solidity())
+            && Folders::of(paths).hold_projects(paths)
     }
 }
 

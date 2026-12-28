@@ -32,6 +32,7 @@ use crate::{
         self,
         Loaded,
     },
+    missing::Missing,
     page::Page,
     rules::Rules,
     scip::{
@@ -268,7 +269,7 @@ impl Index {
             }
             index.gaps.extend(told);
             for (place, why) in places {
-                index.miss(part.missing(place), why.clone());
+                index.miss(part.missing(place).to_string(), why.clone());
             }
         }
         index
@@ -328,26 +329,16 @@ impl Part {
     /// How many places that are missing for one reason get a sentence each.
     const EACH: usize = 3;
 
-    /// That it is missing at `place`, a folder or the first file of a crate: a sentence without its full stop.
-    fn missing(self, place: &str) -> String {
-        match (self, place) {
-            (Part::Code, "") => "The code of the top folder was not read".to_owned(),
-            (Part::Tests, "") => "None of the tests was read".to_owned(),
-            (Part::Code, file) if file.ends_with(".rs") => {
-                format!("The code of `{file}` was not read")
-            }
-            (Part::Tests, file) if file.ends_with(".rs") => {
-                format!("The tests of `{file}` were not read")
-            }
-            (Part::Beside, file) => format!("`{file}` was not read"),
-            (Part::Code, folder) => format!("The code below `{folder}` was not read"),
-            (Part::Tests, folder) => {
-                format!("None of the tests below `{folder}` was read")
-            }
+    /// That it is missing at `place`, a folder or the first file of a crate.
+    fn missing(self, place: &str) -> Missing<'_> {
+        match self {
+            Part::Code => Missing::Code(place),
+            Part::Tests => Missing::Tests(place),
+            Part::Beside => Missing::Beside(place),
         }
     }
 
-    /// The same of all `places`, each with its reason: a sentence for each, or one for many that share a reason.
+    /// What is told of `places`, each with its reason: a sentence for each, or one for many that share a reason.
     fn told(self, places: &BTreeMap<String, NoPart>) -> Vec<String> {
         let mut by_reason = BTreeMap::<String, Vec<&str>>::new();
         for (place, why) in places {
@@ -356,8 +347,10 @@ impl Part {
         let told = by_reason.into_iter().flat_map(|(why, places)| {
             let what = match places.split_at_checked(Part::EACH) {
                 Some((first, more)) if !more.is_empty() => {
-                    let first: Vec<String> =
-                        first.iter().map(|place| format!("`{place}`")).collect();
+                    let first: Vec<String> = first
+                        .iter()
+                        .map(|place| self.missing(place).named())
+                        .collect();
                     let part = match self {
                         Part::Code => "code",
                         Part::Tests => "tests",
@@ -366,7 +359,10 @@ impl Part {
                     let (first, more) = (first.join(", "), more.len());
                     vec![format!("No {part} of {first} and {more} more was read")]
                 }
-                _ => places.iter().map(|place| self.missing(place)).collect(),
+                _ => places
+                    .iter()
+                    .map(|place| self.missing(place).to_string())
+                    .collect(),
             };
             what.into_iter()
                 .map(move |what| format!("{what}: {why}."))
