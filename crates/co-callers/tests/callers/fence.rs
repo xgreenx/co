@@ -1096,8 +1096,8 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the fetch without a network, or without its git; or let solc read, write, start a program or reach another
-/// machine.
+/// Breaks: leave the fetch without a network, or without its git; keep from solc which folder it is in; or let it read, write,
+/// start a program or reach another machine.
 #[test]
 fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     let clone = contracts::Clone::new();
@@ -1132,6 +1132,43 @@ fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     let head = at.head().parse()?;
     let whose = Whose::Others(Bounds::default());
     let index = clone.read_as(whose, &System::default(), &head)?;
+    let text = String::from_utf8(index.written()?)?;
+    assert!(text.contains("Shop::pay"), "{text}");
+    Ok(())
+}
+
+/// Break: keep the real solc from what it needs of the system.
+#[test]
+fn the_real_solc_reads_in_the_fence() -> Outcome {
+    let clone = contracts::Clone::new();
+    let program = clone.home.path().join(contracts::KEPT).join("solc-0.8.33");
+    let from = "https://binaries.soliditylang.org/macosx-amd64/solc-macosx-amd64-v0.8.33+commit.64118f21";
+    let got = Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--retry",
+            "3",
+            "--output",
+        ])
+        .arg(&program)
+        .arg(from)
+        .status()?;
+    assert!(
+        got.success(),
+        "this test needs a network: {from} gave no solc"
+    );
+    let sum = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&program)
+        .output()?;
+    let sum = String::from_utf8(sum.stdout)?;
+    let its = "8324280591ce398d7e2722846bc10ecf1779b13a328ef97b687c92cd9c70801a";
+    assert!(sum.starts_with(its), "{sum}");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    let whose = Whose::Others(Bounds::default());
+    let index = clone.read_as(whose, &System::default(), &clone.commit(&[]))?;
     let text = String::from_utf8(index.written()?)?;
     assert!(text.contains("Shop::pay"), "{text}");
     Ok(())
