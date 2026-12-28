@@ -1512,6 +1512,26 @@ fn a_refused_merge_of_a_change_is_told_to_whoever_asked_once_it_goes() {
     assert_eq!(case.pass_here().0, [], "it was answered");
 }
 
+/// The lints let the change go after its merge was refused, and it is merged before their next pass. Break: tell whoever asked
+/// that a change merges which is open no more.
+#[test]
+fn nobody_hears_that_a_closed_change_merges() {
+    let mut case = Case::new();
+    let head = case.opens("impl Row { pub fn next(&self) {} }\n");
+    case.built(&head, &[]);
+    case.pass_here();
+    let read = mem::take(&mut case.looks);
+    let stop = case.merge(&head, "local_boss");
+    assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+    case.looks = read;
+    let changes = Arc::clone(&case.open);
+    let sees = |open| changes.0.lock().expect("the changes").replace(open);
+    let change = sees(Vec::new()).expect("the change");
+    assert_eq!(case.pass_here().0, [], "it is closed");
+    sees(change);
+    assert_eq!(case.pass_here().0.len(), 1, "it is open");
+}
+
 /// The team lead lets the file pass before the commit that is asked for, or after the lints looked at that. Breaks: count such
 /// a file as a stop; or answer an ask at a new look alone.
 #[test]
