@@ -2530,7 +2530,7 @@ fn copies_the_binary_cargo_names_under_a_target_triple() {
 #[test]
 fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
-    checkout.git(&["rm", "-rq", "build/rust"]);
+    checkout.git(&["rm", "-q", "--cached", "build/company.toml"]);
     checkout.git(&["commit", "-qm", "gone"]);
     let head = checkout.root.head();
 
