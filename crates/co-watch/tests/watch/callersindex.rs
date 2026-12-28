@@ -36,7 +36,6 @@ use co_callers::{
     Asked,
     Count,
     Index,
-    MainBranch,
     NoIndex,
     Shelf,
     TraceShelf,
@@ -755,10 +754,8 @@ impl Told {
         self.duty
             .pass(&mut KeepsNothing, Desk::at(began))
             .expect("a pass");
-        match self.desk.shelf().main().expect("a look") {
-            Some(MainBranch::At(newest)) => newest,
-            other => panic!("no newest commit: {other:?}"),
-        }
+        let newest = self.desk.shelf().main().expect("a look");
+        newest.expect("a newest commit")
     }
 }
 
@@ -848,7 +845,7 @@ fn the_main_branch_of_a_repository_on_this_computer_is_fetched_at_each_look() {
     duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
     let shelf = Shelf::of(desk.state.path(), &place.repo);
     let newest = shelf.main().expect("a look");
-    assert_eq!(newest, Some(MainBranch::At(second)));
+    assert_eq!(newest, Some(second));
 }
 
 /// Breaks: end each pass at an index that was cut short or altered, so that its commit is never read again; or answer whoever
