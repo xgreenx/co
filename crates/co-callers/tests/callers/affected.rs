@@ -335,7 +335,7 @@ const FILES: [(&str, &str); 25] = [
     ("vendor/loud/.cargo-checksum.json", "{\"files\":{}}"),
     (
         "kit/build.rs",
-        "fn main() {\n    drop(std::fs::read(\"../made/three.txt\"));\n}\n",
+        "fn main() {\n    println!(\"cargo::rerun-if-changed=../made/three.txt\");\n}\n",
     ),
     ("made/three.txt", "three\n"),
     ("kit/tests/both.txt", "both\n"),

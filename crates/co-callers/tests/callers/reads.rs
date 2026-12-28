@@ -127,28 +127,29 @@ fn built(code: &str) -> Outcome<Program> {
         ("kit/src/lib.rs", "#[test]\nfn it_stands() {}\n"),
         ("kit/form.txt", "a form\n"),
         ("kit/other.txt", "a form\n"),
+        ("top.txt", "a form\n"),
     ])
 }
 
 /// Breaks: look for what a build script reads in its own text; look for a script by the name `build.rs`; let one that says
-/// nothing read nothing; or take one that names a variable alone for one that says nothing.
+/// nothing read nothing, or all code of its package; or take one that names a variable alone for one that says nothing.
 #[test]
 fn a_build_script_runs_again_for_what_cargo_was_told() -> Outcome {
     let put_together = "    let form = [\"form\", \"txt\"].join(\".\");\n    println!(\"cargo::rerun-if-changed={form}\");\n";
     let whole_path = "    let home = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n    println!(\"cargo:rerun-if-changed={home}/form.txt\");\n";
     let variable = "    println!(\"cargo::rerun-if-env-changed=FORM\");\n";
+    let silent = "    drop(std::fs::read(\"../top.txt\"));\n";
     for (code, runs_again) in [
-        (put_together, &["form.txt"][..]),
-        (whole_path, &["form.txt"]),
+        (put_together, &["kit/form.txt"][..]),
+        (whole_path, &["kit/form.txt"]),
         (variable, &[]),
-        ("", &["form.txt", "other.txt"]),
+        (silent, &["kit/form.txt", "kit/other.txt", "top.txt"]),
     ] {
         let program = built(code)?;
         let index = program.indexed()?;
         let base = Base::on(program, index)?;
-        for file in ["form.txt", "other.txt"] {
-            let found =
-                base.affected(&Change(&format!("kit/{file}"), "a form", "the form"))?;
+        for file in ["kit/form.txt", "kit/other.txt", "top.txt"] {
+            let found = base.affected(&Change(file, "a form", "the form"))?;
             let Picked::Some { tests, .. } = &found.picked else {
                 return Err(format!("{code}: {file}: {found:?}").into());
             };
@@ -164,6 +165,12 @@ fn a_build_script_runs_again_for_what_cargo_was_told() -> Outcome {
             matches!(&of_itself.picked, Picked::Some { tests, .. } if tests.len() == 1),
             "{of_itself:?}"
         );
+        let of_code = base.picked(&Change(
+            "kit/src/lib.rs",
+            "fn it_stands() {}",
+            "fn it_stands() {\n}",
+        ))?;
+        assert!(of_code.is_empty(), "{code}: {of_code:?}");
     }
     Ok(())
 }

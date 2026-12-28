@@ -114,7 +114,7 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     let place = Place::that_writes(TOLD)?;
     let after = station.scripts(place.path())?;
     let given = fs::read_to_string(place.path().join("given"))?;
-    let paths = r#"{"paths":["package.json","page.ts"],"modules":"#;
+    let paths = r#"{"paths":["package.json","page.ts"],"tests":[],"modules":"#;
     assert!(given.starts_with(paths), "{given}");
     let finds = after.brings(&index(&[])?, &BTreeSet::from(["page.ts"]));
     let finds = finds.expect("both have lints");
@@ -455,7 +455,7 @@ fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
     assert_eq!(brought()?, nothing, "the base is read again");
     shelf.keep(&index(&head, &find)?, Some(&base))?;
     assert_eq!(brought()?, nothing, "both are");
-    fs::remove_file(folder.join(format!("{base}.3-{MAKER}.gz")))?;
+    fs::remove_file(folder.join(format!("{base}.4-{MAKER}.gz")))?;
     assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }

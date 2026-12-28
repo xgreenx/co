@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use co_core::{
     Made as _,
     SolidityPath as _,
+    TestPath as _,
 };
 
 use crate::{
@@ -72,7 +73,7 @@ impl Tree<'_> {
         if added.is_empty() {
             return Vec::new();
         }
-        let tests = self.files.iter().filter(|(path, _)| Tree::is_test(path));
+        let tests = self.files.iter().filter(|(path, _)| path.is_test());
         let mut named = BTreeSet::new();
         for (path, text) in tests {
             let Some(tongue) = Tongue::of(path) else {

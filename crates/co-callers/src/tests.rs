@@ -287,7 +287,11 @@ impl<'l> Paths<'l> {
                 });
                 let folders: Vec<&str> = folders.collect();
                 read.extend(self.read(&script.spoken, home, &folders, true));
-                read.insert(whole(&home.to_owned()));
+                // A script that reads code names it: else each change of code would run every test of the package.
+                read.insert(Reads {
+                    path: home.to_owned(),
+                    code: false,
+                });
             }
         }
         read
