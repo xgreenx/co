@@ -828,7 +828,7 @@ impl Look<'_> {
                     said,
                 });
             }
-            if let Some(ci) = checks.get(pr).filter(|ci| !ci.draft)
+            if let Some(ci) = checks.get(pr)
                 && let Err(error) = turns.ballots(&pr.into(), Some(&ci.head), None)
             {
                 tracing::debug!(%error, %pr, "co_watch::standings::Look::fold: the reviews at its head are untold");

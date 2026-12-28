@@ -1733,6 +1733,14 @@ fn what_a_member_who_is_off_owes_waits_on_who_runs_the_task() {
     desk.self_review(HEAD);
     desk.verdict("team-lead", Decision::Changes);
     desk.verdict("security-auditor", Decision::Approve);
+    let staff = [
+        hired(AT, "local_developer", "dry-developer", "developer"),
+        hired(AT, "local_team-lead", "dry-team-lead", "team-lead"),
+    ];
+    let store = desk.folder.store();
+    store
+        .write(|write| write.add_lines(FOLDER, &staff, "staff"))
+        .expect("a roster");
     let owed = |desk: &Desk| {
         ["developer", "team-lead", "manager"].map(|key| desk.moves(key).len())
     };

@@ -676,7 +676,7 @@ fn a_draft_whose_branch_merged_main_is_still_finished() {
         repo.commit_all(text)
     };
     repo.init(TRUNK);
-    let start = commit("a.rs", "the start");
+    commit("a.rs", "the start");
     repo.run(&["checkout", "-q", "-b", "change-9"]);
     let approved = commit("c.rs", "the change");
     repo.run(&["checkout", "-q", TRUNK]);
@@ -689,7 +689,6 @@ fn a_draft_whose_branch_merged_main_is_still_finished() {
     let mut crowding = Crowding::new(requests.clone());
     let own = Verdict {
         sha: Some(commit_id(&approved)),
-        base_sha: Some(commit_id(&start)),
         ..verdict_of("developer", Decision::Approve)
     };
     crowding
@@ -715,7 +714,8 @@ fn a_draft_whose_branch_merged_main_is_still_finished() {
     };
     assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
     crowding.looks();
-    assert!(asks().is_some_and(|why| why.contains("in line for a place, 0 before it")));
+    let why = asks().unwrap_or_default();
+    assert!(why.contains("in line for a place, 0 before it"), "{why}");
 }
 
 impl Judge {
