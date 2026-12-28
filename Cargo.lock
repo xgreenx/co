@@ -761,6 +761,7 @@ dependencies = [
  "co-messages",
  "co-roles",
  "co-run",
+ "co-session",
  "co-shown",
  "co-store",
  "co-sys",

@@ -23,6 +23,7 @@ pub mod place;
 pub mod prompt;
 pub mod refusal;
 pub mod session;
+pub mod steps;
 pub mod stood;
 pub mod summon;
 pub mod tools;

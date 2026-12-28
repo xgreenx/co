@@ -129,9 +129,12 @@ impl Files<'_> {
         Ok(laid.fold(0, u64::saturating_add))
     }
 
-    /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
+    /// The path of each, as it stands and in their order: git ends each with a zero byte, so that it quotes none.
     pub fn paths(&self) -> Result<Vec<String>, RunError> {
-        Ok(Files::split(&self.listed("--name-only", MOST_PATHS)?))
+        let mut paths = Files::split(&self.listed("--name-only", MOST_PATHS)?);
+        // Git sorts them by their bytes, and one that is no text reads as another.
+        paths.sort_unstable();
+        Ok(paths)
     }
 
     /// The path of each that differs from the commit `from`, those that only one of the two has among them.
