@@ -1905,6 +1905,49 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     Ok(())
 }
 
+/// Breaks: call the folders of a build wrong where the lock keeps the check itself out of its places; say nothing of it; or
+/// pass over a table that is wrong itself.
+#[test]
+fn folders_that_the_lock_keeps_the_check_from_are_told() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let shut = home.path().join("shut");
+    fs::create_dir_all(shut.join("deep"))?;
+    fs::create_dir(home.path().join("programs"))?;
+    let installed = Installed::with(&settings("office"))?;
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    let lock = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut/deep\"]\nkept = [\"~/programs\"]\n";
+    fs::write(build.join("shell.toml"), lock)?;
+    fs::write(build.join("compiles.toml"), "starts = [\"~/programs\"]\n")?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let check = || -> Result<String, Box<dyn Error>> {
+        let checked = installed
+            .typed()?
+            .args(["settings", "check"])
+            .arg(installed.0.path())
+            .env("HOME", home.path())
+            .output()?;
+        Ok(String::from_utf8(checked.stdout)?)
+    };
+    let open = check()?;
+    assert!(!open.contains("compiles.toml"), "{open}");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
+    let closed = check();
+    fs::write(build.join("compiles.toml"), "start = [\"~/programs\"]\n")?;
+    let wrong = check();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
+    let closed = closed?;
+    let wrong = wrong?;
+    assert!(wrong.contains("- build/compiles.toml: "), "{wrong}");
+    assert!(
+        closed.contains(
+            "Nothing wrong: the folders of build/compiles.toml are not checked: "
+        ) && !closed.contains("- build/compiles.toml"),
+        "{closed}"
+    );
+    Ok(())
+}
+
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]
