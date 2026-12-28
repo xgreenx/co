@@ -6,6 +6,7 @@ use crate::{
         Outcome,
         Written as _,
     },
+    older::Update as _,
     readers::Station,
 };
 use co_callers::{
@@ -13,10 +14,14 @@ use co_callers::{
     Brought,
     Find,
     Index,
+    MAKER,
     NoPart,
     Shelf,
 };
-use co_core::System;
+use co_core::{
+    Sha,
+    System,
+};
 use std::{
     collections::BTreeSet,
     fs,
@@ -294,6 +299,55 @@ fn a_script_that_was_not_read_is_named() -> Outcome {
     };
     assert_eq!(finds, []);
     assert_eq!(unread, ["a.ts", "b.ts"]);
+    Ok(())
+}
+
+/// The version before had no lint for the place, which stands at both ends of a change. Breaks: compare a head that one version
+/// read with a base that another one did, so that the change brings what only the lints brought; or say for good that there is
+/// nothing to compare with.
+#[test]
+fn a_lint_that_came_with_an_update_is_no_fault_of_the_change() -> Outcome {
+    let station = Station::of(&[("package.json", "{}"), ("a.ts", "1\n")])?;
+    let base = station.commit()?;
+    fs::write(station.code().join("a.ts"), "3\n")?;
+    let head = station.commit()?;
+    let index = |commit: &Sha, finds: &str| -> Outcome<Index> {
+        let facts =
+            format!("{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[]}}");
+        Ok(station.scripts_at(commit, Place::that_writes(&facts)?.path())?)
+    };
+    let find = place("a.ts", 1, "loop-in-loop", &["lamp"], None);
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/post".parse()?);
+    let asked = Asked {
+        clone: station.code(),
+        base: base.clone(),
+        head: head.clone(),
+    };
+    let brought = || shelf.brings(&asked, &["a.ts"].into(), &System::default());
+    let nothing = Brought::Looked {
+        finds: Vec::new(),
+        unread: Vec::new(),
+    };
+    shelf.keep(&index(&head, "")?, Some(&base))?;
+    let folder = state.path().join("indexes/a/post");
+    folder.update("before");
+    assert_eq!(brought()?, Brought::NotYet(None), "its base is on its way");
+    shelf.keep(&index(&head, "")?, Some(&base))?;
+    assert!(
+        matches!(brought()?, Brought::Never(_)),
+        "this version read the head, and no commit before it"
+    );
+    shelf.keep(&index(&base, "")?, None)?;
+    folder.update("before");
+    assert_eq!(brought()?, nothing);
+
+    shelf.keep(&index(&base, &find)?, None)?;
+    assert_eq!(brought()?, nothing, "the base is read again");
+    shelf.keep(&index(&head, &find)?, Some(&base))?;
+    assert_eq!(brought()?, nothing, "both are");
+    fs::remove_file(folder.join(format!("{base}.1-{MAKER}.gz")))?;
+    assert_eq!(brought()?, nothing, "the head is");
     Ok(())
 }
 
