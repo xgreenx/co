@@ -463,7 +463,7 @@ impl Company<'_> {
         }
         for (task, own) in &mut mine {
             own.retain(|row| {
-                row.repos_in(&task.repos)
+                task.works_in(row)
                     .iter()
                     .any(|one| one.eq_ignore_ascii_case(repo.as_str()))
             });

@@ -1690,6 +1690,13 @@ impl Task {
             .collect()
     }
 
+    /// The repositories in which the work on an open plan row is: those that its take recorded, which no later edit of its
+    /// files cell moves; for a row that no take wrote, [`Row::repos_in`].
+    pub fn works_in(&self, row: &Row) -> Vec<String> {
+        self.take_of(row)
+            .map_or_else(|| row.repos_in(&self.repos), |take| take.repos.clone())
+    }
+
     /// The open rows whose owners author a push of `branch` to `repo`, of those a named member owns: the rows working
     /// in it ([`Task::row_repos`]), else the rows whose files cell names only paths, narrowed to those naming the
     /// branch when any do; and whether they are the paths-only ones, which name no push of their own and so are read

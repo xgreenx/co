@@ -80,6 +80,26 @@ fn desk() -> Outcome<Desk> {
     Ok(desk)
 }
 
+/// A row stays where its taker works, whatever its files cell says later. Break: read the files cell of a taken row.
+#[test]
+fn an_edit_of_the_files_cell_moves_no_taken_row() -> Outcome {
+    let desk = desk()?;
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let edited = desk.file("plan.md").replace(
+        "| infra: secrets.tf |",
+        concat!("| ", name!(), ": secrets.tf |"),
+    );
+    fs::write(desk.path("plan.md"), edited)?;
+    let joins = |repo: &str| -> Outcome<Vec<String>> {
+        let into = format!("https://github.com/{repo}/pull/9").parse()?;
+        let joined = desk.co("dev-9").rows_to_join(&into, &[])?;
+        Ok(joined.map_or_else(Vec::new, |joined| joined.rows))
+    };
+    assert_eq!(joins(SECOND_REPO)?, ["A"]);
+    assert_eq!(joins(REPO)?, [] as [&str; 0]);
+    Ok(())
+}
+
 /// A free row names its taker who holds its role in the repos it names. Breaks: drop the `Taken` append, and the
 /// taker holds no role; drop the cell rewrite, and the row stays free for a second taker.
 #[test]
