@@ -35,7 +35,6 @@ use co_review::change::{
     Checkout,
 };
 use co_watch::pointed::{
-    ANSWERED,
     PointAsk,
     PointRoute,
     Pointed,
@@ -169,7 +168,7 @@ impl Company<'_> {
                 pointed: pointed.clone(),
                 waits,
             };
-            match ask::<PointRoute>(self.daemon()?, &asked, ANSWERED) {
+            match ask::<PointRoute>(self.daemon()?, &asked, asked.deadline()) {
                 Ok(stands) => Ok(Some(stands)),
                 Err(Unanswered::NotRunning) => Ok(None),
                 Err(error) => Err(Refusal::of(error)),

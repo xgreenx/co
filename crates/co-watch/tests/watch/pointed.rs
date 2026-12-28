@@ -273,3 +273,16 @@ fn whoever_points_at_a_change_hears_of_the_end_of_its_build() {
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(waits.join().expect("it ends"), Pointing::Rests);
 }
+
+/// Break: give an ask that waits for no build the time of one that does, so that a harness ends a command that a silent daemon
+/// holds before it says why.
+#[test]
+fn a_silent_daemon_is_told_of_before_a_harness_ends_the_command() {
+    let clone = Clone::new();
+    let deadline = |waits| {
+        let pointed = clone.pointed.clone();
+        PointAsk { pointed, waits }.deadline()
+    };
+    let both = deadline(false) + deadline(true);
+    assert!(both < Duration::from_secs(120), "{both:?}");
+}

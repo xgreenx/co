@@ -14,10 +14,7 @@ use std::{
     },
     sync::{
         Arc,
-        atomic::{
-            AtomicUsize,
-            Ordering,
-        },
+        atomic::AtomicUsize,
     },
     time::Duration,
 };
@@ -35,6 +32,7 @@ use co_core::{
     RunError,
     Sha,
     daemon::{
+        HeldAsk,
         Route,
         Serves,
     },
@@ -68,8 +66,10 @@ const MOST: u64 = 2 * 1024 * 1024 * 1024;
 const WAITS: Duration = Duration::from_secs(100);
 /// How many commands the daemon holds an answer back from at once.
 const MOST_WAIT: usize = 16;
-/// How long a command waits for the answer.
-pub const ANSWERED: Duration = Duration::from_secs(WAITS.as_secs() + 20);
+/// How long the way of an ask to the daemon and back may take.
+const REACHES: Duration = Duration::from_secs(5);
+/// How long a command waits for an answer that waits for no build.
+const AT_ONCE: Duration = Duration::from_secs(10);
 
 /// A change of a clone. A commit alone is both its ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +303,13 @@ pub struct PointAsk {
     pub waits: bool,
 }
 
+impl PointAsk {
+    /// How long the caller waits for the answer: past the longest that the daemon holds it back.
+    pub fn deadline(&self) -> Duration {
+        if self.waits { WAITS + REACHES } else { AT_ONCE }
+    }
+}
+
 /// Answers [`PointRoute`].
 pub struct PointServed {
     /// The daemon's folder.
@@ -330,27 +337,6 @@ impl PointServed {
     }
 }
 
-/// The place of one that waits, given back when it is dropped.
-struct Waiter<'w>(&'w AtomicUsize);
-
-impl Waiter<'_> {
-    /// A place, while fewer than [`MOST_WAIT`] are taken.
-    fn of(waiting: &AtomicUsize) -> Option<Waiter<'_>> {
-        waiting
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
-                (taken < MOST_WAIT).then_some(taken + 1)
-            })
-            .ok()
-            .map(|_| Waiter(waiting))
-    }
-}
-
-impl Drop for Waiter<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 impl Serves for PointServed {
     type Route = PointRoute;
     type Error = PointedError;
@@ -365,8 +351,9 @@ impl Serves for PointServed {
         }
         self.news.point();
         // Each that waits holds a thread of the daemon: one too many is told at once that the build goes on.
-        let waiter = waits.then(|| Waiter::of(&self.waiting)).flatten();
-        let longest = if waiter.is_some() {
+        let place = || HeldAsk::of(&self.waiting, MOST_WAIT).ok();
+        let held = waits.then(place).flatten();
+        let longest = if held.is_some() {
             WAITS
         } else {
             Duration::ZERO
