@@ -764,6 +764,34 @@ fn a_file_is_run_by_the_tests_that_read_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave out a test that reads the manifests of the workspace, and by them all code; or take a text that says the
+/// name of what reads them for one.
+#[test]
+fn a_test_that_reads_the_workspace_is_run_by_any_of_its_code() -> Outcome {
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"yard\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "kit/src/lib.rs",
+            "pub struct MetadataCommand;\n\n#[test]\nfn all_is_read() {\n    drop(MetadataCommand);\n}\n\n#[test]\nfn it_is_named() {\n    assert_ne!(\"MetadataCommand\", \"\");\n}\n",
+        ),
+        (
+            "yard/Cargo.toml",
+            "[package]\nname = \"yard\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("yard/src/lib.rs", "pub fn stands() {}\n"),
+    ])?;
+    let found = base.picked(&Change("yard/src/lib.rs", "{}", "{\n    drop(1);\n}"))?;
+    assert_eq!(found, ["all_is_read"]);
+    Ok(())
+}
+
 /// Breaks: leave out a text that looks like a comment, or its depth; a comment that a macro or a derive reads; or count one
 /// that nothing reads, or how the code is laid out.
 #[test]
