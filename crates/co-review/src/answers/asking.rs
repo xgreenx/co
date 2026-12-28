@@ -737,12 +737,11 @@ impl Company<'_, Store> {
         let mut weighed = match questions {
             Some(questions) => {
                 let mut weighed = self.weigh_by(github, asked, linted, &questions)?;
-                if weighed.refused.is_none() {
-                    let owned = self.weigh_reviewer(github, asked, &questions);
-                    weighed.said.push_str(&owned.said);
-                    weighed.judged.extend(owned.rows);
-                    weighed.refused = owned.refused;
-                }
+                let owned = self.weigh_reviewer(github, asked, &questions);
+                weighed.said.push_str(&owned.said);
+                weighed.judged.extend(owned.rows);
+                let refused = [weighed.refused.take(), owned.refused];
+                weighed.refused = refused.into_iter().flatten().reduce(Refusal::and);
                 weighed
             }
             None => Weighed::default(),

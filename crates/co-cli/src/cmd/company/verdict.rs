@@ -633,30 +633,48 @@ impl VerdictArgs {
             let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
             Post::landed(rung, format!("telling {member}"));
         }
-        if let Some(refused) = weighed.refused {
-            return Err(refused);
+        let refused = weighed.refused;
+        if refused.is_none() {
+            co.judge_reviews(&self.id, &self.met)?;
         }
-        co.judge_reviews(&self.id, &self.met)?;
         let judgment = Judgment {
             judged: &weighed.judged,
             ..judgment
         };
-        let task = match co.verdict(&judgment) {
-            Err(CompanyError::ReadFirst(first)) => {
-                let shown = pr.zip(clone).map(|at| self.unread(&first, &co, github, at));
-                let Some(unread) = shown.transpose().unwrap_or_else(|error| {
-                    tracing::warn!(%error, "what the reviewer has to read first is not printed");
-                    None
-                }) else {
-                    return Err(first.into());
+        // A refused verdict is judged all the same, so that its reviewer reads every reason at once.
+        let judged = match refused {
+            Some(refused) => match co.unrecordable(&judgment) {
+                Some(why) => Err((Some(refused), why)),
+                None => return Err(refused),
+            },
+            None => co.verdict(&judgment).map_err(|why| (None, why)),
+        };
+        let task = match judged {
+            Ok(task) => task,
+            Err((refused, why)) => {
+                let why = match why {
+                    CompanyError::ReadFirst(first) => {
+                        let shown =
+                            pr.zip(clone).map(|at| self.unread(&first, &co, github, at));
+                        let unread = shown.transpose().unwrap_or_else(|error| {
+                            tracing::warn!(%error, "what the reviewer has to read first is not printed");
+                            None
+                        });
+                        // Where the output takes nothing, that nothing is recorded is said all the same.
+                        match unread.map(|unread| out.print(unread)) {
+                            Some(Ok(())) => {
+                                Refusal::new(format!("{first}. It stands above."))
+                            }
+                            Some(Err(_)) | None => first.into(),
+                        }
+                    }
+                    why => why.into(),
                 };
-                // Where the output takes nothing, that nothing is recorded is said all the same.
-                return Err(match out.print(unread) {
-                    Ok(()) => Refusal::new(format!("{first}. It stands above.")),
-                    Err(_) => first.into(),
+                return Err(match refused {
+                    Some(refused) => refused.and(why),
+                    None => why,
                 });
             }
-            recorded => recorded?,
         };
         let recorded = task
             .verdicts()

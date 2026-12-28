@@ -376,6 +376,14 @@ card = "cards/developer.md:5"
         ),
         "{refused}"
     );
+    let twice = [URL, "approve", "--sha", HEAD, "--checks", "covers:all"];
+    let twice = desk.verdict("peer", &twice).expect_err("two reasons");
+    assert_eq!(
+        twice.to_string(),
+        format!(
+            "{refused}\n--checks covers:all: covers: names one decision id, as covers:P-0001."
+        )
+    );
     assert!(!desk.thread().exists(), "no verdict is recorded");
 }
 
