@@ -574,7 +574,7 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
         assert_eq!(take(name, row)?, row);
     }
     for (row, says) in [
-        ("Coin", "Cart in work"),
+        ("Coin", "Till in work"),
         ("Later", "waits for `Cart`, `Theirs`"),
         ("Change", "waits for `Cart`"),
     ] {
