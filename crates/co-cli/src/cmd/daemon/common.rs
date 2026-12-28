@@ -111,6 +111,7 @@ use super::{
     hearing::StoreHearing,
     now::Now,
     pressing::LiveLines,
+    readies::Readies,
 };
 use crate::{
     cmd::update::fetch::Release,
@@ -315,6 +316,7 @@ impl<'d> Common<'d> {
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
             runs: queue.clone(),
+            marks: Arc::new(Readies::of(daemon, &github, &standings)),
         };
         let (hosted, hosted_heard) = queue.clone().map(HostedNews::of).unzip();
         let built = Provenance::here().commit().map(

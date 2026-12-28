@@ -30,6 +30,7 @@ pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod readies;
 pub mod reads;
 mod removable;
 pub mod rests;
@@ -39,6 +40,7 @@ pub mod sessions;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod submodules;
 pub mod taking;
 pub mod together;
 pub mod tokens;
@@ -1189,7 +1191,7 @@ impl Daemon {
     }
 
     /// The folders of the copies in the daemon's state.
-    fn copies(&self) -> StateCopies {
+    pub(crate) fn copies(&self) -> StateCopies {
         StateCopies::of(self.home.state_dir(&self.id))
     }
 

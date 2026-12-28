@@ -1,10 +1,15 @@
-//! What our lints find in the Rust code of a commit, and which of that a change brings.
+//! What our lints find in the code of a commit, and which of that a change brings.
 
 mod asks;
 mod copies;
+mod scripts;
 mod stored;
 mod uncalled;
 
+pub(crate) use self::scripts::{
+    Place,
+    Scripts,
+};
 use self::{
     asks::Asks,
     copies::Copied,
@@ -53,11 +58,14 @@ pub(crate) struct Lints {
     copies: Vec<Copied>,
     /// What nothing outside tests names.
     uncalled: Vec<Uncalled>,
+    /// What they find in JavaScript and TypeScript; none where no compiler read it.
+    #[serde(default)]
+    scripts: Option<Scripts>,
 }
 
 impl Index {
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
-    /// the two was not made by our clippy. What loses its last caller may stand in a file that the change leaves alone.
+    /// the two was made without the lints. What loses its last caller may stand in a file that the change leaves alone.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
         let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
         let mut finds = after.since(lints, touched);
@@ -111,7 +119,31 @@ impl Lints {
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among(items, served, &handed),
+            scripts: None,
         }
+    }
+
+    /// Those of a repository's `scripts`.
+    pub(crate) fn of_scripts(scripts: Scripts) -> Lints {
+        Lints {
+            scripts: Some(scripts),
+            ..Lints::default()
+        }
+    }
+
+    /// Whether a compiler read the script `file` for them.
+    pub(crate) fn has_read_script(&self, file: &str) -> bool {
+        let scripts = self.scripts.as_ref();
+        scripts.is_some_and(|scripts| scripts.has_read(file))
+    }
+
+    /// Takes in what the lints of another language found in the same commit.
+    pub(crate) fn join(&mut self, more: Lints) {
+        self.finds.extend(more.finds);
+        self.stored.extend(more.stored);
+        self.copies.extend(more.copies);
+        self.uncalled.extend(more.uncalled);
+        self.scripts = self.scripts.take().or(more.scripts);
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it.
@@ -120,6 +152,9 @@ impl Lints {
         new.extend(Stored::changed(&before.stored, &self.stored));
         new.extend(Copied::added(&before.copies, &self.copies));
         new.retain(|find| touched.contains(find.file.as_str()));
+        if let (Some(after), Some(before)) = (&self.scripts, &before.scripts) {
+            new.extend(after.since(before, touched));
+        }
         new.sort_unstable();
         new
     }

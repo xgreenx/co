@@ -218,16 +218,10 @@ impl RoleNames {
 
     /// Whether `name`, in any case, is the owner's, the panel's or co's own: no role and no member has it.
     pub fn is_kept(name: &str) -> bool {
-        [
-            OWNER_WORD,
-            &OWNER,
-            &OWNER_NAME_WORD,
-            &OWNER_LOGIN,
-            &PANEL,
-            WATCHER,
-        ]
-        .iter()
-        .any(|kept| kept.eq_ignore_ascii_case(name))
+        [OWNER_WORD, &OWNER, &OWNER_NAME_WORD, &PANEL, WATCHER]
+            .into_iter()
+            .chain(OWNER_LOGIN.get())
+            .any(|kept| kept.eq_ignore_ascii_case(name))
     }
 
     /// The key of the role that `name` names, by its key or by what it is called; none where no role has it.

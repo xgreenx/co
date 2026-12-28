@@ -47,6 +47,7 @@ use co_lints::{
     Edited,
     Find,
     Lint,
+    LintMode,
     LintRules,
     Linted,
     LintsError,
@@ -87,10 +88,10 @@ pub use self::contracts::{
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
-/// What is said of the lints of Rust while a head waits for its build.
-const NOT_YET: &str = "the lints of Rust have not looked yet: the head waits for its build, which takes a minute or two";
+/// What is said of the compiler's lints while a head waits for its build.
+const NOT_YET: &str = "the compiler's lints have not looked yet: the head waits for its build, which takes a minute or two";
 /// What is said of them while the head of a stranger's request waits for its build.
-const LAST: &str = "the lints of Rust have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
+const LAST: &str = "the compiler's lints have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
 /// What is said of them where a head waits for a build that no pass makes.
 const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
@@ -111,7 +112,7 @@ fn not_read(files: &[String]) -> String {
         more => format!(" and {more} more"),
     };
     format!(
-        "the lints of Rust say nothing of {}{more}: the compiler does not read it before the change or after it",
+        "the compiler's lints say nothing of {}{more}: the compiler does not read it before the change or after it",
         named.join(", ")
     )
 }
@@ -161,12 +162,8 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                let mut linted = Linter::read(
-                    (&rules, &self.reader),
-                    (repo, clone),
-                    (start, head),
-                    sides,
-                )?;
+                let mut linted =
+                    Linter::read((&rules, &self.reader), clone, (start, head), sides)?;
                 let touched: BTreeSet<&str> = compare
                     .files
                     .iter()
@@ -178,23 +175,27 @@ impl Linter {
                     head: head.clone(),
                 };
                 let shelf = Shelf::of(&self.state, repo);
-                Linter::in_rust((&shelf, &rules, built), &asked, &touched, &mut linted);
+                Linter::by_compiler(
+                    (&shelf, &rules, built),
+                    &asked,
+                    &touched,
+                    &mut linted,
+                );
                 Ok(linted)
             })?
     }
 
-    /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of Rust that run by `rules`: the
+    /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of `rules` that a compiler reads files for: the
     /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index, or
-    /// has none and is not built, holds nothing up. A change without Rust brings nothing.
-    pub fn in_rust(
+    /// has none and is not built, holds nothing up. A change of files that no compiler reads brings nothing.
+    pub fn by_compiler(
         (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
     ) {
-        if !touched.iter().any(|path| Lint::is_rust(path))
-            || rules.in_rust().next().is_none()
-        {
+        let reads = |lint: &Lint| touched.iter().any(|path| lint.reads_compiled(path));
+        if !rules.compiled().any(reads) {
             return;
         }
         let brought = match shelf.brings(asked, touched, &System::default()) {
@@ -212,11 +213,14 @@ impl Linter {
             }
             Ok(Brought::NotYet(why)) => {
                 // One of them may have looked at the files of another language.
-                for lint in rules.in_rust() {
+                for lint in rules.compiled() {
                     linted.read.remove(lint.name);
                 }
                 linted.waits = true;
-                linted.unbuilt = why.is_none();
+                let refuses = |lint: &Lint| {
+                    rules.mode(lint.name) == LintMode::Refuse && reads(lint)
+                };
+                linted.unbuilt = why.is_none() && rules.compiled().any(refuses);
                 linted.unread.push(why.map_or_else(
                     || {
                         (if built == HeadBuild::Last {
@@ -226,25 +230,25 @@ impl Linter {
                         })
                         .to_owned()
                     },
-                    |why| format!("the lints of Rust have not looked yet: {why}"),
+                    |why| format!("the compiler's lints have not looked yet: {why}"),
                 ));
                 return;
             }
             Ok(Brought::Never(why)) => {
-                for lint in rules.in_rust() {
+                for lint in rules.compiled() {
                     linted.over_change(lint, iter::empty());
                 }
                 linted
                     .unread
-                    .push(format!("the lints of Rust did not look: {why}"));
+                    .push(format!("the compiler's lints did not look: {why}"));
                 return;
             }
             Err(error) => {
-                linted.unread.push(format!("the lints of Rust: {error}"));
+                linted.unread.push(format!("the compiler's lints: {error}"));
                 return;
             }
         };
-        for lint in rules.in_rust() {
+        for lint in rules.compiled() {
             let own = finds.iter().filter(|find| find.lint == lint.name);
             let own = own.map(|one| {
                 let find = Find {
@@ -260,12 +264,11 @@ impl Linter {
 
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
     /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
-    /// repository are read where a lint runs that compares the change with them. A lint that the settings give nothing to
-    /// look with counts as one that looked, and so does one whose repository is too large or whose comparison runs past its
-    /// time: no approve waits for it, and nobody hears it again at the next ask of the same head.
+    /// repository are read where a lint runs that compares the change with them. A lint whose repository is too large, or whose
+    /// comparison runs past its time, counts as one that looked: no approve waits for it, and nobody hears it again at the next ask of the same head.
     pub fn read<'p>(
         (rules, reader): (&LintRules, &Reader),
-        (repo, clone): (&Repo, &Path),
+        clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
@@ -308,11 +311,7 @@ impl Linter {
             format!("{path} was not read: it has over {} bytes", Tree::LONGEST)
         }));
         let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
-        let over_tree = rules.over_tree(repo, &paths);
-        for (lint, why) in &over_tree.lacks {
-            linted.read.insert(lint.clone());
-            linted.unread.push(why.clone());
-        }
+        let over_tree = rules.over_tree(&paths);
         if over_tree.lints.is_empty() {
             return Ok(linted);
         }

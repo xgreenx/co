@@ -6,6 +6,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fmt,
     fs::{
         self,
@@ -31,18 +35,13 @@ use co_core::{
     System,
     company::LAUNCHD_PREFIX,
 };
+use co_sys::Process;
 
 use super::{
     Found,
     Noted,
     Source,
 };
-use co_watch::ends::{
-    Builds,
-    Halted,
-    Waited,
-};
-use jiff::SignedDuration;
 use rustix::process::getuid;
 use serde::{
     Deserialize,
@@ -397,51 +396,6 @@ impl Update<'_> {
         all
     }
 
-    /// Lets the builds that the daemon has going end, for they end with it, and no other begin until what this gives is
-    /// dropped. It says on `out` which it waits for. Where that cannot be told, the restart goes on.
-    pub(crate) fn builds_end(
-        &self,
-        out: &mut dyn Write,
-        err: &mut dyn Write,
-    ) -> Option<Halted> {
-        let indexing = self.indexing.as_ref()?;
-        self.waited(indexing, out)
-            .inspect_err(|e| {
-                writeln!(
-                    err,
-                    "co update: the restart of {} waits for no build: {e}",
-                    Job::Daemon
-                )
-                .ok();
-            })
-            .ok()
-    }
-
-    fn waited(&self, indexing: &Builds, out: &mut dyn Write) -> io::Result<Halted> {
-        let halted = indexing.halt()?;
-        let builds = halted.under_way()?.join(" and ");
-        if builds.is_empty() {
-            return Ok(halted);
-        }
-        let (daemon, longest) =
-            (Job::Daemon, SignedDuration::try_from(self.longest_wait));
-        let longest = longest.map_err(io::Error::other)?;
-        writeln!(
-            out,
-            "co update: the restart of {daemon} waits for the build of {builds}, {longest:#} at most"
-        )?;
-        let why = match halted.ended_within(self.longest_wait)? {
-            Waited::Ended => return Ok(halted),
-            Waited::TooLong => "it took too long",
-            Waited::AtOnce => "the version before comes back at once",
-        };
-        writeln!(
-            out,
-            "co update: the restart of {daemon} cuts off the build of {builds}: {why}"
-        )?;
-        Ok(halted)
-    }
-
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
     /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
@@ -487,8 +441,19 @@ impl Update<'_> {
         Ok(true)
     }
 
+    /// The names of the programs in `bin` that run now.
+    fn running(bin: &Path) -> io::Result<BTreeSet<OsString>> {
+        let bin = bin.canonicalize()?;
+        let files = Process::of_user()?.into_iter().filter_map(Process::file);
+        Ok(files
+            .filter(|file| file.parent() == Some(&bin))
+            .filter_map(|file| file.file_name().map(OsStr::to_owned))
+            .collect())
+    }
+
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
+    /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to. One that still
+    /// runs stays until the next time: a build of an index starts its program again for each crate.
     pub(crate) fn prune(
         bin: &Path,
         tree: &Tree,
@@ -503,6 +468,14 @@ impl Update<'_> {
             }
         };
         let current = tree.binary();
+        let (moved, running) = match moved.map(|_| Update::running(bin)) {
+            None => (None, BTreeSet::new()),
+            Some(Ok(running)) => (moved, running),
+            Some(Err(e)) => {
+                writeln!(err, "co update: each old program stays: {e}").ok();
+                (None, BTreeSet::new())
+            }
+        };
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
@@ -512,7 +485,9 @@ impl Update<'_> {
                 (Some(Built::Staged), _) => true,
                 (Some(Built::Binary), Some(previous)) => {
                     let binary = Built::binary(name);
-                    binary != current && previous != Some(Path::new(binary))
+                    binary != current
+                        && previous != Some(Path::new(binary))
+                        && !running.contains(OsStr::new(binary))
                 }
                 (Some(Built::Binary), None) | (None, _) => false,
             };

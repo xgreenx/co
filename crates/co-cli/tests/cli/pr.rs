@@ -153,6 +153,7 @@ use co_watch::{
     },
 };
 use serde::{
+    Deserialize,
     Serialize,
     de::IgnoredAny,
 };
@@ -1166,7 +1167,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         .keep_none(&commit, None, NoIndex::Never(why))
         .expect("kept");
     let unbuilt = read(stranger);
-    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
+    let why = "to post with your review:\n- the compiler's lints did not look: error: the code does not compile here";
     assert!(unbuilt.contains(why), "{unbuilt}");
     for (commit, finds) in [
         (&base, ""),
@@ -2414,6 +2415,52 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
+/// What the shim asks the daemon at `gh pr ready`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadyAsk {
+    Lint(LintAsk),
+    Crowd(Box<CrowdAsk>),
+}
+
+/// Breaks: refuse a draft that is not built before the daemon hears of it, so that its author asks again; or leave out
+/// that its build is what it waits for.
+#[test]
+fn a_draft_that_is_not_built_is_put_in_line() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
+        ReadyAsk::Lint(ask) => {
+            assert!(URL.contains(ask.repo.as_str()), "{}", ask.repo);
+            Answer::of(&Linted {
+                waits: true,
+                unbuilt: true,
+                ..Linted::default()
+            })
+        }
+        ReadyAsk::Crowd(ask) => {
+            assert!(ask.unbuilt);
+            assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
+            Answer::of(&Some("It waits in line"))
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let call = ["gh-app", "gh", "pr", "ready", URL];
+    let said = case.co("developer", &call, &joining.checkout.path()).err;
+    assert!(
+        said.contains("have not looked at its last commit yet")
+            && said.contains("It waits in line"),
+        "{said}"
+    );
+}
+
 /// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
 /// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
@@ -2479,7 +2526,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        said.contains("stays a draft: the lints of Rust have not looked"),
+        said.contains("stays a draft: the compiler's lints have not looked"),
         "{said}"
     );
     for passes in ["a build that failed for now", "a file that does not read"] {

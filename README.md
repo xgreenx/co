@@ -146,11 +146,15 @@ The page then shows both tasks. Its address and its owner stand under `[site]` i
 
 ## Set up a company
 
-A company is a git repository of its own, with a folder `build` for its settings. Where `repository` in `company.toml` names one on GitHub, its remote `origin` is that one; without the line, its main branch and its tasks stand on this machine alone. Start from a copy of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
+A company is a git repository of its own, with a folder `build` for its settings. Where `repository` in `company.toml` names one on GitHub, its remote `origin` is that one; without the line, its main branch and its tasks stand on this machine alone. `co init`, in an empty folder below your home, makes one of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
 
 ```sh
-cp -R sample/. /path/to/company/
+cargo build --release --locked -p co-cli
+co="$PWD/target/release/co"
+mkdir ~/company && cd ~/company && "$co" init
 ```
+
+It fills in your name and address as git knows them, puts the program into `bin`, commits, and prints the command for the first task. The steps 1 and 2 below are done then, but for what you change or add. Without it, start from a copy, `cp -R sample/. /path/to/company/`, and take each step.
 
 Each file of the settings, those it leaves out too, is explained in its example, which the table links to:
 
@@ -194,7 +198,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
 
-1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build .claude/settings.json` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
+1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. A company whose owner has no account at GitHub leaves out `login` under `[owner]`: nothing on GitHub is the owner's word then. `grep -rnE 'your-|"Owner"' build .claude/settings.json` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
    - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
    - **The home:** `co` takes the account's home from the user database, not from `$HOME`. `~/` in the settings means that folder, and two companies of one account can't be kept apart by setting `$HOME`.
    - **Without an App,** leave `[app]` out of `company.toml`: no comment is then an App's, and every unsigned note of your login is yours. With one, `login` is its name and `since` the moment from which an unsigned note of your login counts as yours, not as a member's.
@@ -356,6 +360,9 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
+- **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source.
+- **The lints of JavaScript and TypeScript** ask the compiler of TypeScript itself: branches on one value with the cases left out, flags that stand for one state, a loop in a loop over the same data, a request in a loop, and a name that nobody uses. The daemon's machine needs the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `node_modules/typescript` 7.1.2, installed there by `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2`. The commits of outside authors are read in the sandbox of macOS.
+- **Solidity** gets the traces too, for each `foundry.toml` outside folders of libraries and tests. The daemon's machine needs the version of solc that the project names, installed by forge, such as with `forge build` in any project of that version. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
 
 ## Test

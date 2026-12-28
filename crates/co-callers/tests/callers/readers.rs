@@ -1,0 +1,322 @@
+//! An index of several languages: each reader's part, and what is told of one that is missing.
+
+use crate::{
+    CLIPPY,
+    compiled::{
+        Outcome,
+        Written as _,
+    },
+    scriptlints::Place,
+};
+use co_callers::{
+    Asked,
+    Build,
+    Compiler,
+    Index,
+    NoPart,
+    Opened,
+    Readers,
+    STOP,
+    Whose,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    Sha,
+    System,
+};
+use co_fixtures::github::Repo as _;
+use std::{
+    fs,
+    io::ErrorKind,
+    path::Path,
+};
+use tempfile::TempDir;
+
+/// A program in which one function calls another.
+const RUST: &str = "fn main() {\n    depart();\n}\n\nfn depart() {\n    drop(1);\n}\n";
+/// A script beside it that does the same.
+const PAGE: &str = "export function low() {\n  return 1\n}\n\nexport function top() {\n  return low()\n}\n";
+
+/// What the script tells of the page.
+const TOLD: &str = r#"{
+  "symbols": ["scip-typescript npm . . page/`page.js`/", "scip-typescript npm . . page/`page.js`/low().",
+    "scip-typescript npm . . page/`page.js`/top()."],
+  "files": [{"file": "page/page.js", "names": [[1, 0, 0, 1, 8], [1, 16, 1, 1, 3], [5, 16, 2, 5, 7], [6, 9, 1]]}],
+  "finds": [],
+  "unread": []
+}"#;
+
+/// This machine without cargo.
+struct NoCargo;
+
+impl CommandRunner for NoCargo {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let words = command.argv();
+        if words[0] == "cargo" {
+            return Err(RunError::Spawn {
+                program: words[0].clone(),
+                source: ErrorKind::NotFound.into(),
+            });
+        }
+        System::default().run(command)
+    }
+}
+
+/// A repository and the folder of its build.
+pub(crate) struct Station {
+    code: TempDir,
+    kept: TempDir,
+}
+
+impl Station {
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Station> {
+        let station = Station {
+            code: tempfile::tempdir()?,
+            kept: tempfile::tempdir()?,
+        };
+        let code = station.code.path();
+        code.init("main");
+        for (file, text) in files {
+            code.put(file, text)?;
+        }
+        if code.join("Cargo.toml").exists() {
+            code.lock()?;
+        }
+        Ok(station)
+    }
+
+    /// One of two languages.
+    fn of_two() -> Outcome<Station> {
+        Station::of(&[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"station\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            ("src/main.rs", RUST),
+            ("page/page.js", PAGE),
+            ("page/tool.mts", "export {}\n"),
+            ("tsconfig.json", "{}\n"),
+        ])
+    }
+
+    /// The folder of the code.
+    pub(crate) fn code(&self) -> &Path {
+        self.code.path()
+    }
+
+    pub(crate) fn commit(&self) -> Outcome<Sha> {
+        Ok(self.code.path().commit_all("a train").parse()?)
+    }
+
+    /// What all readers find in `commit`, with the programs in `typescript`.
+    fn read(&self, commit: &Sha, typescript: &Path) -> Result<Index, NoPart> {
+        self.build(&CLIPPY, typescript, |readers| {
+            readers.index(commit, &System::default())
+        })
+    }
+
+    /// What is read of scripts alone as they are now, which needs no clippy.
+    pub(crate) fn scripts(&self, typescript: &Path) -> Result<Index, NoPart> {
+        self.scripts_at(&self.commit().expect("a commit"), typescript)
+    }
+
+    pub(crate) fn scripts_at(
+        &self,
+        commit: &Sha,
+        typescript: &Path,
+    ) -> Result<Index, NoPart> {
+        self.build(crate::NOWHERE.as_ref(), typescript, |readers| {
+            readers.index(commit, &System::default())
+        })
+    }
+
+    fn build<T>(
+        &self,
+        clippy: &Path,
+        typescript: &Path,
+        with: impl FnOnce(Readers<'_>) -> T,
+    ) -> T {
+        let kept = self.kept.path().canonicalize().expect("a folder");
+        let build = Build {
+            clone: self.code.path(),
+            folder: &kept,
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy,
+            compiler: Compiler::SERVES,
+            typescript,
+            whose: Whose::Ours,
+            submodules: &[],
+            opened: Opened::default(),
+        };
+        with(Readers::of(build, self.kept.path()))
+    }
+
+    fn written(&self, typescript: &Path) -> Outcome<String> {
+        let index = self.read(&self.commit()?, typescript)?;
+        Ok(String::from_utf8(index.written()?)?)
+    }
+
+    /// Who calls what the change of `edits` changes, from the index that `reads` makes before it: the callers of each function.
+    fn callers(
+        &self,
+        edits: &[(&str, &str)],
+        reads: impl FnOnce(&Sha) -> Result<Index, NoPart>,
+    ) -> Outcome<Vec<String>> {
+        let base = self.commit()?;
+        let index = reads(&base)?;
+        for (file, text) in edits {
+            self.code.path().put(file, text)?;
+        }
+        let asked = Asked {
+            clone: self.code.path(),
+            base,
+            head: self.commit()?,
+        };
+        let changed = index.reaches(&asked, None, &System::default())?.changed;
+        let callers = changed.iter().flat_map(|one| {
+            let callers = one.callers.iter();
+            callers.map(|caller| format!("{} <- {}", one.name, caller.step.name))
+        });
+        Ok(callers.collect())
+    }
+}
+
+/// Breaks: keep the part of one language alone; or have the calls of the second part name the items of the first.
+#[test]
+fn a_repository_of_two_languages_has_the_parts_of_both() -> Outcome {
+    let station = Station::of_two()?;
+    let place = Place::that_writes(TOLD)?;
+    let edits = [
+        ("page/page.js", PAGE.replace("return 1", "return 2")),
+        ("src/main.rs", RUST.replace("drop(1)", "drop(2)")),
+    ];
+    let edits = edits.each_ref().map(|(file, text)| (*file, text.as_str()));
+    let callers = station.callers(&edits, |base| station.read(base, place.path()))?;
+    assert_eq!(
+        callers,
+        ["depart <- main", "page::page.js::low <- page::page.js::top"]
+    );
+    Ok(())
+}
+
+/// Breaks: read the lines or the numbers of the names that the script tells one too far; or take a name for its declaration.
+#[test]
+fn a_call_that_the_script_tells_is_in_the_index() -> Outcome {
+    let of_page = || Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)]);
+    let station = of_page()?;
+    let place = Place::that_writes(TOLD)?;
+    let edit = PAGE.replace("return 1", "return 2");
+    let callers = station.callers(&[("page/page.js", &edit)], |base| {
+        station.scripts_at(base, place.path())
+    })?;
+    assert_eq!(callers, ["page::page.js::low <- page::page.js::top"]);
+    let few = TOLD.replace("[6, 9, 1]", "[6, 9, 3]");
+    let refused = of_page()?.scripts(Place::that_writes(&few)?.path());
+    assert!(matches!(refused, Err(NoPart::InCommit(_))), "{refused:?}");
+    Ok(())
+}
+
+/// Breaks: give no index where one language gives none; say nothing of it; or tell a missing program as the commit's fault,
+/// which no later try would mend.
+#[test]
+fn without_the_compiler_of_scripts_the_rest_is_read_and_a_line_says_so() -> Outcome {
+    let index = Station::of_two()?.written(crate::NOWHERE.as_ref())?;
+    assert!(index.contains("depart"), "{index}");
+    let said = "The JavaScript and TypeScript was not read: /nowhere/node is not there.";
+    assert!(index.contains(said), "{index}");
+    let scripts = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
+    let refused = scripts.scripts(crate::NOWHERE.as_ref());
+    assert!(
+        matches!(refused, Err(NoPart::NotInstalled(_))),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// Break: keep an index without the Rust code because cargo did not start this once.
+#[test]
+fn a_part_that_another_try_may_give_leaves_no_index() -> Outcome {
+    let station = Station::of_two()?;
+    let commit = station.commit()?;
+    let place = Place::that_writes(TOLD)?;
+    let refused = station.build(&CLIPPY, place.path(), |readers| {
+        readers.index(&commit, &NoCargo)
+    });
+    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    Ok(())
+}
+
+/// Break: tell of Rust that does not compile nothing beside the scripts.
+#[test]
+fn rust_that_does_not_compile_leaves_the_scripts() -> Outcome {
+    let station = Station::of_two()?;
+    station
+        .code
+        .path()
+        .put("src/main.rs", "fn main() {\n    arrive();\n}\n")?;
+    let index = station.written(Place::that_writes(TOLD)?.path())?;
+    assert!(index.contains("page::page.js::low"), "{index}");
+    assert!(
+        index.contains("The Rust was not read: error[E0425]"),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Break: keep the scripts alone for a commit whose Rust a stop cut off.
+#[test]
+fn a_part_that_a_stop_cut_off_leaves_no_index() -> Outcome {
+    let station = Station::of_two()?;
+    let place = Place::that_writes(TOLD)?;
+    station
+        .code
+        .path()
+        .put("src/main.rs", "fn main() {\n    arrive();\n}\n")?;
+    let commit = station.commit()?;
+    let stop = station.kept.path().canonicalize()?.with_extension(STOP);
+    fs::write(&stop, "")?;
+    let refused = station.read(&commit, place.path());
+    fs::remove_file(&stop)?;
+    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    Ok(())
+}
+
+/// Break: write an index of nothing for a repository in another language.
+#[test]
+fn code_that_nobody_reads_is_told_so() -> Outcome {
+    let station = Station::of(&[("main.go", "package main\n")])?;
+    let refused = station.scripts(crate::NOWHERE.as_ref());
+    let Err(NoPart::InCommit(why)) = refused else {
+        return Err(format!("{refused:?}").into());
+    };
+    assert_eq!(why, "this repository holds no code that can be read here");
+    Ok(())
+}
+
+/// Breaks: fail for ever at the locks that a killed git left in the checkout; or make it anew, whose times have cargo compile
+/// all of it again.
+#[test]
+fn a_checkout_that_was_cut_off_goes_on() -> Outcome {
+    let station = Station::of_two()?;
+    let place = Place::that_writes(TOLD)?;
+    station.written(place.path())?;
+    let code = station.kept.path().join("code");
+    for left in [
+        ".git/config.lock",
+        ".git/index.lock",
+        ".git/HEAD.lock",
+        "kept",
+    ] {
+        fs::write(code.join(left), "")?;
+    }
+    station
+        .code
+        .path()
+        .put("src/main.rs", &RUST.replace("drop(1)", "drop(2)"))?;
+    station.written(place.path())?;
+    assert!(code.join("kept").exists());
+    Ok(())
+}

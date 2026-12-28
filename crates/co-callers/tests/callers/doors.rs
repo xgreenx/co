@@ -525,7 +525,7 @@ fn a_program_with_a_build_script_starts_at_its_own_main() {
         ),
         ("build.rs", script, "    1;", &[]),
     ] {
-        let post = Post::page(&files, "");
+        let post = Post::page(&files, "", &[]);
         post.write(file, &text.replace(old, "    3;"));
         let head = post.commit();
         let changed = post.reaches(&post.base, head).changed;
