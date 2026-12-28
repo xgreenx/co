@@ -99,6 +99,7 @@ impl Starting<'_> {
                 settings: daemon.settings.clone(),
                 asks: daemon.serves == Serves::Company,
             }),
+            yes: daemon.yes(),
             drafts: Arc::clone(drafts),
             sizes: Arc::new(daemon.machine(staff)),
             // The standard library seeds its hashers by chance.

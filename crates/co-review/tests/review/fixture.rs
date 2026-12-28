@@ -895,6 +895,8 @@ struct Asked {
     globs: Vec<&'static str>,
     role: &'static str,
     check: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<&'static str>,
 }
 
 /// A row of `[[gate.merge.tested]]`.
@@ -958,12 +960,22 @@ impl<'t> Table<'t> {
             method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
             retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
             routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
-            asked: vec![Asked {
-                repos: vec![SECOND_REPO],
-                globs: vec!["live/**"],
-                role: "team-lead",
-                check: "on-staging",
-            }],
+            asked: vec![
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["live/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: None,
+                },
+                Asked {
+                    repos: vec![SECOND_REPO],
+                    globs: vec!["images/**"],
+                    role: "team-lead",
+                    check: "on-staging",
+                    lines: Some("tag: .*"),
+                },
+            ],
             tested,
             own_checks,
             by_itself: None,

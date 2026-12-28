@@ -272,14 +272,8 @@ impl Company<'_> {
             .turns(&mut NoCarry)
             .said(name, Some(&opened.head), listing.iter())
             .map_err(Refusal::of)?;
-        let changed: Vec<Changed<'_>> = paths
-            .iter()
-            .map(|path| Changed {
-                path,
-                previous: None,
-                lines: None,
-            })
-            .collect();
+        let changed: Vec<Changed<'_>> =
+            paths.iter().map(|path| Changed::at(path)).collect();
         let table = &approvals.merge;
         let ruling =
             table.ruling(&place.repo, &changed, |role, check| said.holds(role, check));

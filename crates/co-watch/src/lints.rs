@@ -664,8 +664,14 @@ impl<G: GitHub> Lints<G> {
         due
     }
 
-    /// What its author hears of `name`, which has a place that a lint refuses at `head`, and why.
-    fn refused(name: &ReviewName, head: &Sha, why: &str) -> String {
+    /// What its author hears of `name`, which has a place that a lint refuses at `head`, why, and what the lints `asked` there
+    /// beside it.
+    fn refused(
+        name: &ReviewName,
+        head: &Sha,
+        why: &str,
+        asked: Option<String>,
+    ) -> String {
         let mend = match name {
             ReviewName::Request(pr) => {
                 format!(
@@ -678,7 +684,11 @@ impl<G: GitHub> Lints<G> {
                 )
             }
         };
-        format!("**{mend}** At {head}, {why}")
+        let refused = format!("**{mend}** At {head}, {why}");
+        match asked {
+            Some(asked) => format!("{}\n\nThey also ask:\n{asked}", refused.trim_end()),
+            None => refused,
+        }
     }
 
     /// What `author` hears of `linted` at `head` of a change that no request shows, where the lints keep nothing of it; none
@@ -883,11 +893,8 @@ impl<G: GitHub> Lints<G> {
                 let (tell, key) = match stop {
                     Some(Gap::Author(why)) => {
                         let beside = linted.asked(&rules).filter(|_| pr.is_none());
-                        let mut text = Self::refused(&request.name, &request.head, &why);
-                        if let Some(asked) = beside {
-                            text =
-                                format!("{}\n\nThey also ask:\n{asked}", text.trim_end());
-                        }
+                        let text =
+                            Self::refused(&request.name, &request.head, &why, beside);
                         (Some(Tell::ask(author.clone(), text, Wake::Now)), link)
                     }
                     _ if is_told(&found) => (None, found),
