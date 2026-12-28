@@ -234,9 +234,9 @@ impl Switch {
 
     /// Whether the settings in `build` keep it off now.
     fn is_off(&self, build: &Build) -> Result<bool, ConfigError> {
-        let table = build
-            .read_if_there::<Table>(&self.file)?
-            .unwrap_or_default();
+        let said = build.read_if_there::<Table>(&self.file)?;
+        let serves = said.is_some() && self.serves_unsaid();
+        let table = said.unwrap_or_default();
         let mut parts = self.key.split('.');
         let first = parts.next().and_then(|part| table.get(part));
         let stands = first.and_then(|first| {
@@ -249,7 +249,7 @@ impl Switch {
         if is_mode && stands.map_or(self.key == MODE, off) {
             return Ok(true);
         }
-        if stands.is_none() && !table.is_empty() && self.serves_unsaid() {
+        if stands.is_none() && serves {
             return Ok(false);
         }
         // A guard that is `false` and one that the file leaves out are the same.
