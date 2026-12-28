@@ -610,7 +610,8 @@ fn one_that_stands_alone_waits_for_a_place_and_joins_no_other() {
     assert_eq!(asks(&crowding, "Alone: main is red"), None);
 }
 
-/// Breaks: put a finished change in line that says no reason; take an empty one; or ask for it again once it waits.
+/// Breaks: put a finished change in line that says no reason, in place of its way to a draft; take an empty one; or ask for it
+/// again once it waits.
 #[test]
 fn a_change_waits_in_line_only_with_a_reason() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -622,7 +623,7 @@ fn a_change_waits_in_line_only_with_a_reason() {
     for text in ["", "Waits: "] {
         let why = asks(text);
         assert!(
-            why.contains("`Waits: <why>`, and ask again") && !why.contains("before it"),
+            why.contains("`gh pr create --draft`") && !why.contains("before it"),
             "{why}"
         );
         assert_eq!(crowding.in_line(), Vec::<String>::new());
