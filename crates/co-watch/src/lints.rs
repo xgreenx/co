@@ -532,7 +532,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         };
         let open: Vec<UnderReview> = open.into_iter().flatten().collect();
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
-        self.looks.keep_only(&open, &rules);
+        self.looks.keep_only(repos, &open, &rules);
         let mut due = open;
         due.retain(|request| request.ours && !request.draft);
         let links: Vec<String> =

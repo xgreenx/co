@@ -1,7 +1,10 @@
 //! What the lints said of the last commit of each open request, which a merge asks for.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     sync::{
         Arc,
         Mutex,
@@ -12,6 +15,7 @@ use std::{
 use co_core::{
     PullRequestRef,
     Refusal,
+    Repo,
     Sha,
     UnreadFiles,
     Whole as _,
@@ -49,21 +53,33 @@ struct Look {
     fault: Option<String>,
 }
 
+/// The looks at the open requests of the repositories that are watched.
+#[derive(Clone, Debug, Default)]
+struct Looks {
+    repos: BTreeSet<Repo>,
+    of: BTreeMap<PullRequestRef, Look>,
+}
+
 /// What the lints said of each open request. Its duty alone writes it, and every daemon begins with none: what a later
 /// version finds is another answer.
 #[derive(Clone, Debug, Default)]
-pub struct HeadLooks(Arc<Mutex<Option<BTreeMap<PullRequestRef, Look>>>>);
+pub struct HeadLooks(Arc<Mutex<Option<Looks>>>);
 
 impl HeadLooks {
-    fn looks(&self) -> MutexGuard<'_, Option<BTreeMap<PullRequestRef, Look>>> {
+    fn looks(&self) -> MutexGuard<'_, Option<Looks>> {
         self.0.lock().whole()
     }
 
-    /// Keeps the looks at the requests that are `open` alone, but for one at another commit, into another branch or by
-    /// other settings than `rules`.
-    pub(crate) fn keep_only(&self, open: &[UnderReview], rules: &LintRules) {
+    /// Keeps the looks at the requests that are `open` in `repos` alone, but for one at another commit, into another
+    /// branch or by other settings than `rules`.
+    pub(crate) fn keep_only(
+        &self,
+        repos: BTreeSet<Repo>,
+        open: &[UnderReview],
+        rules: &LintRules,
+    ) {
         let mut looks = self.looks();
-        let mut before = looks.take().unwrap_or_default();
+        let mut before = looks.take().unwrap_or_default().of;
         let kept = open.iter().map(|request| {
             let stood = before.remove(&request.pr);
             let same = |look: &Look| {
@@ -79,13 +95,16 @@ impl HeadLooks {
             };
             (request.pr.clone(), look)
         });
-        *looks = Some(kept.collect());
+        *looks = Some(Looks {
+            repos,
+            of: kept.collect(),
+        });
     }
 
     /// Whether they read all of `request` that they were due at.
     pub(crate) fn is_whole(&self, request: &UnderReview) -> bool {
         let looks = self.looks();
-        let look = looks.as_ref().and_then(|looks| looks.get(&request.pr));
+        let look = looks.as_ref().and_then(|looks| looks.of.get(&request.pr));
         let said = look.and_then(|look| look.said.as_ref());
         said.is_some_and(|(_, linted)| !linted.has_gaps())
     }
@@ -105,20 +124,21 @@ impl HeadLooks {
                 said: Some((rules.clone(), said)),
                 fault: None,
             };
-            looks.insert(request.pr.clone(), look);
+            looks.of.insert(request.pr.clone(), look);
         }
         before != self.stops(&request.pr, &request.head, &none)
     }
 
     /// Keeps why the lints could not look at `pr`, which waits for the next try.
     pub(crate) fn failed(&self, pr: &PullRequestRef, why: &LintError) {
-        if let Some(look) = self.looks().as_mut().and_then(|looks| looks.get_mut(pr)) {
+        if let Some(look) = self.looks().as_mut().and_then(|looks| looks.of.get_mut(pr)) {
             look.fault = Some(why.to_string());
         }
     }
 
-    /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep nothing, which is all that is said of a
-    /// stranger's request and of one that is not open.
+    /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep
+    /// nothing, which is all that is said of a stranger's request and of a repository that nobody watches. One that opened
+    /// since their last pass waits.
     pub fn stops(
         &self,
         pr: &PullRequestRef,
@@ -130,11 +150,14 @@ impl HeadLooks {
         let Some(looks) = looks.as_ref() else {
             return not_yet();
         };
+        let Some(look) = looks.of.get(pr) else {
+            return not_yet().filter(|_| looks.repos.contains(&pr.repo));
+        };
         let Look {
             request,
             said,
             fault,
-        } = looks.get(pr)?;
+        } = look;
         if !request.ours {
             return None;
         }
@@ -159,7 +182,7 @@ impl HeadLooks {
         rules: &LintRules,
     ) -> Option<Vec<(PullRequestRef, Sha, UnreadFiles)>> {
         let looks = self.looks();
-        let unread = looks.as_ref()?.values().filter_map(|look| {
+        let unread = looks.as_ref()?.of.values().filter_map(|look| {
             let (_, linted) = look.said.as_ref()?;
             let files = linted.unread_by_tool(rules);
             let UnderReview { pr, head, .. } = &look.request;

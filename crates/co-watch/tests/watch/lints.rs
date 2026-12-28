@@ -756,13 +756,13 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
     );
 }
 
-/// Breaks, each a way for unread code or a refused place to merge: let a head through before the first pass, before its
-/// build, at a later push, by settings that changed since, or with a place that a lint refuses; or keep one whose
-/// lints found nothing.
+/// Breaks, each a way for unread code or a refused place to merge: let a head through before the first pass, one that
+/// opened since the last one, before its build, at a later push, by settings that changed since, or with a place that a
+/// lint refuses; or keep one whose lints found nothing.
 #[test]
 fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let mut case = Case::new();
-    let pr = URL.parse().expect("a pull request");
+    let pr: PullRequestRef = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let not_yet = |stop: Option<Gap>| matches!(stop, Some(Gap::NotYet(_)));
     assert!(
@@ -797,6 +797,22 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     assert!(
         not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
         "it is another commit"
+    );
+
+    let elsewhere = "https://github.com/a/other/pull/7".parse();
+    let elsewhere = elsewhere.expect("a pull request");
+    assert_eq!(
+        case.looks.stops(&elsewhere, &head, &UnreadFiles::default()),
+        None,
+        "nobody watches it"
+    );
+    let new = PullRequestRef {
+        number: 7,
+        ..pr.clone()
+    };
+    assert!(
+        not_yet(case.looks.stops(&new, &head, &UnreadFiles::default())),
+        "it opened since the last pass"
     );
 
     let mut open = case.open.0.lock().expect("the requests");
