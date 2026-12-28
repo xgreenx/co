@@ -45,6 +45,7 @@ use co_core::{
     },
     pattern,
 };
+use co_disk::DiskRules;
 use co_github::Mirror;
 use co_ledger::Guide;
 use co_roles::roles::Templates;
@@ -173,6 +174,7 @@ impl Found {
         found.page(&root, env);
         found.lock(&build, home);
         found.compiles(&build, home);
+        found.keeps(&build, home);
         found.commands(&root, expected.as_ref(), &home.claude_skills());
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
@@ -574,6 +576,17 @@ impl Found {
                 }
                 _ => self.wrong.push(said),
             }
+        }
+    }
+
+    /// What the disk's settings keep is there. What is not is told: another machine may hold it.
+    fn keeps(&mut self, build: &Build, home: &Home) {
+        // Whether the table reads is told with the others.
+        let Ok(rules) = DiskRules::of(build) else {
+            return;
+        };
+        if let Err(why) = rules.keep_holds(home.path()) {
+            self.told.push(format!("build/{}: {why}", DiskRules::FILE));
         }
     }
 

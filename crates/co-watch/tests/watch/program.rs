@@ -127,6 +127,7 @@ impl Shelf {
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
+            forks: Arc::default(),
         };
         let short = &commit.as_str()[..8];
         Built::at(

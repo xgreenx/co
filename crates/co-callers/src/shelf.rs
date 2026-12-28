@@ -14,10 +14,7 @@ use crate::{
     Switched,
     Traces,
     Uses,
-    contracts::{
-        self,
-        Guard,
-    },
+    contracts::Guard,
     index::MAKER,
     ran::Record,
     script::holds_code,
@@ -34,6 +31,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    SolidityPath as _,
 };
 use co_sys::OwnFolder as _;
 use flate2::{
@@ -997,7 +995,7 @@ impl Unread for Asked<'_> {
             .copied()
             .filter(|file| {
                 file.ends_with(".rs") && !is_read(file)
-                    || (holds_code(file) || contracts::is_asked(file)) && !is_linted(file)
+                    || (holds_code(file) || file.is_deployed()) && !is_linted(file)
             })
             .collect();
         if missed.is_empty() {

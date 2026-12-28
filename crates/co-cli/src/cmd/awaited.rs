@@ -396,9 +396,7 @@ impl WaitAdd {
                 tracing::warn!(error = %e, "co wait add: whether GitHub reports this repository was not read");
             });
             app.is_ok_and(|app| {
-                app.installations
-                    .keys()
-                    .any(|account| account.eq_ignore_ascii_case(repo.owner()))
+                app.installations.keys().any(|account| repo.is_of(account))
             })
         };
         let ends = match (&item.link, item.question) {

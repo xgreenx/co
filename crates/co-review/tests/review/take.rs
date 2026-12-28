@@ -18,7 +18,10 @@ use co_fixtures::{
     account,
     assert_alike,
     name,
-    tasks::REPO,
+    tasks::{
+        REPO,
+        repositories,
+    },
 };
 use co_review::{
     company::Took,
@@ -118,7 +121,7 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
         task.names.get("local_dev-9").map(String::as_str),
         Some("dev-9")
     );
-    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[SECOND_REPO]));
     let taken = Body::from(Taken {
         role: "developer".into(),
         member: "local_dev-9".into(),
@@ -149,7 +152,10 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
 fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), "F")?;
-    assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
+    assert_eq!(
+        task.repos_of(&member("dev-9")),
+        repositories(&[REPO, SECOND_REPO])
+    );
     assert!(desk.file("plan.md").contains(
         "| F. the notes | dev-9 (took; was free (developer)) | notes.md | open |"
     ));
@@ -166,7 +172,7 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
         format!("{PLAN}| L. the log | free (developer) | log.md | open |\n"),
     )?;
     let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "F")?;
-    assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
+    assert_eq!(task.repos_of(&member("dev-9")), repositories(&[REPO]));
     let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, also("L"))?;
     let rows = task.events.iter().filter_map(|e| match &e.body {
         Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
@@ -220,7 +226,7 @@ fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Ou
     let Took { task, .. } = desk.co("rev-9").take(desk.id(), "G")?;
     assert_eq!(
         (task.role_of(&reviewer), task.repos_of(&reviewer)),
-        (Some("developer"), vec![REPO])
+        (Some("developer"), repositories(&[REPO]))
     );
     let refused = desk.co("dev-9").take(desk.id(), "G").refused();
     assert!(
@@ -260,7 +266,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     let Took { task, .. } = desk.co("own-9").take(desk.id(), "I")?;
     assert_eq!(
         (task.role_of(&owner), task.repos_of(&owner)),
-        (Some("code-owner"), vec![SECOND_REPO])
+        (Some("code-owner"), repositories(&[SECOND_REPO]))
     );
     let taken = desk.file("plan.md");
     assert_eq!(
@@ -274,7 +280,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     assert_eq!(desk.file("plan.md"), taken);
     assert_eq!(
         desk.store().load(&desk.task)?.repos_of(&owner),
-        [SECOND_REPO]
+        repositories(&[SECOND_REPO])
     );
     Ok(())
 }
@@ -330,13 +336,16 @@ fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Out
     let desk = desk()?;
     let taker = member("dev-9");
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), "A")?;
-    assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[SECOND_REPO]));
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), also("B"))?;
-    assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
+    assert_eq!(task.repos_of(&taker), repositories(&[REPO, SECOND_REPO]));
     let desk = self::desk()?;
     desk.hire("developer", "developer", "claude")?;
     let Took { task, .. } = desk.co("developer").take(desk.id(), "A")?;
-    assert_eq!(task.repos_of(&member("developer")), [REPO, SECOND_REPO]);
+    assert_eq!(
+        task.repos_of(&member("developer")),
+        repositories(&[REPO, SECOND_REPO])
+    );
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | dry-developer (took; was free (developer))")

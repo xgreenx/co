@@ -112,6 +112,7 @@ fn the_staff_answers_while_the_conflicts_wait_for_the_log() {
             protocol: "file",
             login: FetchLogin::Nobody,
         },
+        forks: Arc::default(),
     };
     let (staff, room) = (Arc::clone(&start.staff), Arc::clone(&start.room));
     start.answers_beside(Conflicts::of(

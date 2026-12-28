@@ -70,6 +70,8 @@ pub struct LauncherRecord {
     pub limits: Vec<PlanLimit>,
     /// When the CLI reported `limits`.
     pub limits_at: Option<Timestamp>,
+    /// When the launcher asks for a turn again after the plan's usage limit refused one; none once a turn was done.
+    pub refused_until: Option<Timestamp>,
     /// What the whole conversation had used after its last turn, for a CLI that counts no turn alone; none where that
     /// is not known.
     pub counted: Option<CliTokens>,

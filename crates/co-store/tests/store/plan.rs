@@ -11,7 +11,11 @@ use std::{
     thread,
 };
 
-use co_fixtures::tasks::TaskFolder;
+use co_core::Repo;
+use co_fixtures::tasks::{
+    TaskFolder,
+    repositories,
+};
 use co_store::{
     Label,
     Outside,
@@ -176,7 +180,9 @@ fn the_first_owner_is_the_one_the_cell_names_first() {
 /// Break: match the name inside a path or a longer name, or in one case alone; read the text of a link.
 #[test]
 fn a_files_cell_names_a_repository_whole_in_any_case() {
-    let named = |files: &str| owned("dev-1", files).names_repo("acme/ai-site");
+    let named = |files: &str| {
+        owned("dev-1", files).names_repo(&repositories(&["acme/ai-site"])[0])
+    };
     assert_eq!(
         [
             "acme/ai-site",
@@ -195,8 +201,8 @@ fn a_files_cell_names_a_repository_whole_in_any_case() {
 /// whose cell leaves it open.
 #[test]
 fn each_path_stands_in_the_repository_named_before_it() {
-    let two = ["acme/ai-site".to_owned(), "acme/bakery".to_owned()];
-    let paths = |repos: &[String], files: &str| {
+    let two = repositories(&["acme/ai-site", "acme/bakery"]);
+    let paths = |repos: &[Repo], files: &str| {
         let paths = owned("dev-1", files).paths_in(repos);
         let paths = paths
             .into_iter()

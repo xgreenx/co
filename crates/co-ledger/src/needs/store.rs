@@ -62,14 +62,11 @@ pub enum Project {
 impl Project {
     /// `task`'s project.
     pub fn of(task: &Task) -> Project {
-        let owner = task
-            .repos
-            .first()
-            .map(|repo| repo.split('/').next().unwrap_or_default().to_lowercase());
+        let first = task.repos.first();
         BOARD_ACCOUNTS
             .iter()
             .copied()
-            .find(|account| owner.as_deref() == Some(*account))
+            .find(|account| first.is_some_and(|repo| repo.is_of(account)))
             .map_or(Project::Company, Project::Account)
     }
 }

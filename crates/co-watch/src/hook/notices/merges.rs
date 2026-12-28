@@ -238,9 +238,9 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Records in `task` that `pr`, which it links or joined, is `state` when that differs from its record: a merge or
-    /// close it lacks, or a reopening of a PR it holds settled.
+    /// close it lacks, one it records otherwise, or a reopening of a PR it holds settled.
     fn record(&self, task: &Task, pr: &PullRequestRef, state: PrState) {
-        if task.settled.contains_key(pr) == (state != PrState::Open) {
+        if task.recorded_state(pr) == state {
             return;
         }
         if let Err(e) = self.records.settled(task, &[(pr, state)]) {

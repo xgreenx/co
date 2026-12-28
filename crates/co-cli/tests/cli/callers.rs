@@ -345,6 +345,31 @@ fn a_change_is_answered_once_its_head_has_an_index() -> Outcome {
     Ok(())
 }
 
+/// Breaks: tell nothing of a name that the change does not touch, as if nobody called it; leave out the full name of one that
+/// is given short; or trace the others where one of them is asked about.
+#[test]
+fn a_name_that_the_change_does_not_touch_is_refused() -> Outcome {
+    let world = World::new()?;
+    let head = world.freshened()?;
+    world.co(&["keep", "../head.scip", &head])?;
+    let short = &head[..7];
+    let since = &world.base;
+    for asks in [["of", "--name"], ["of", "--stricter"], ["traces", "--name"]] {
+        let full = world.co(&[&asks[..], &["fresh"]].concat())?;
+        assert_eq!(full.code, Some(0), "{full}");
+        let more = ["other", asks[1], "fresh", asks[1], "resh", "--since", since];
+        let refused = world.co(&[&asks[..], &more].concat())?;
+        assert_eq!(refused.code, Some(1), "{refused}");
+        assert_eq!(refused.stdout, "", "{refused}");
+        let why = format!(
+            "the change to {short} touches no `other`; the change to {short} touches no `resh`, but `fresh`: give the name in \
+             full. `co callers of HEAD --since {since} --names` prints each name that it touches"
+        );
+        assert!(refused.stderr.contains(&why), "{refused}");
+    }
+    Ok(())
+}
+
 /// Breaks: look for the head in the reader's clone alone; start from the main that the clone last fetched, and what
 /// others merged since counts as the change's; or follow it by an index that a member made.
 #[test]
@@ -521,12 +546,6 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
         "fresh, src/main.rs:3: no entry point known\nBy the index of {short}{OWN}.\n{GAP}"
     );
     assert_eq!(answered.stdout, expected, "{answered}");
-    let other = world.co(&["traces", "--name", "other"])?;
-    assert!(
-        other.stdout.starts_with("It changes no such function"),
-        "{other}"
-    );
-
     // Twelve ways up from `fresh`, each by a caller of its own to the command `go`.
     let step = |n| {
         format!(

@@ -18,7 +18,7 @@ use std::{
 /// What lies in a clippy's folder and is no code of ours: its build, and the source of clippy, which the file `commit` pins.
 const LEFT_OUT: [&str; 2] = ["target", "source"];
 
-/// The code of a program, from the folder of the package that its build script stands in on.
+/// The code of a program: folders and files, from the folder of the package that its build script stands in on.
 pub struct Code<'c>(pub &'c [&'c str]);
 
 impl Code<'_> {
@@ -32,7 +32,11 @@ impl Code<'_> {
     pub fn digest_from(&self, own: &Path) -> Result<String, Box<dyn Error>> {
         let mut files = Vec::new();
         for part in self.0 {
-            files.extend(own.join(part).files_below()?);
+            let part = own.join(part);
+            match part.is_dir() {
+                true => files.extend(part.files_below()?),
+                false => files.push(part),
+            }
         }
         files.sort_unstable();
         let mut digest = DefaultHasher::new();

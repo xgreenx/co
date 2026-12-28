@@ -443,7 +443,8 @@ impl CliCommand for VersionArgs {
 }
 
 impl Way<'_> {
-    /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
+    /// Goes as far as it can, saying each step on `out`. Refused while another one is under way, but for an answer that the
+    /// daemon goes on after.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
         if let Some(end) = self.goes(args, out)? {
             // The daemon goes on from here: it offers a request that nobody linked, and looks for the next version.
@@ -451,6 +452,9 @@ impl Way<'_> {
                 self.ended(end)?;
             }
             return Ok(());
+        }
+        if args.to == To::Next && self.leaves_to_daemon(args)? {
+            return Ok(self.answers_beside(args, out)?);
         }
         let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
         Err(Refusal::new(format!(

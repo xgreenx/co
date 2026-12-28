@@ -156,14 +156,14 @@ impl<'r> Clones<'r> {
     }
 
     /// Those of `repos`, or every one where `repos` names none.
-    pub(crate) fn worked(&self, repos: &[String]) -> Result<Vec<Worked>, Refusal> {
+    pub(crate) fn worked(&self, repos: &[Repo]) -> Result<Vec<Worked>, Refusal> {
         let mut found = Vec::new();
         for path in self.paths()?.clones {
             let origin = self.git(&path, &["remote", "get-url", "origin"])?;
             let Some(repo) = origin.and_then(|url| Repo::of_remote(&url)) else {
                 continue;
             };
-            if repos.is_empty() || repos.iter().any(|named| named == repo.as_str()) {
+            if repos.is_empty() || repos.contains(&repo) {
                 found.push(self.read(path, repo)?);
             }
         }

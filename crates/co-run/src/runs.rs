@@ -208,6 +208,16 @@ pub struct Seen {
     alive: bool,
 }
 
+impl Seen {
+    /// Since when it is over; none while it takes a place or anything of it lives. One that died has no end, so it is over
+    /// since its start, or since it was added.
+    pub(crate) fn over_since(&self) -> Option<Timestamp> {
+        let entry = &self.entry;
+        let since = entry.ended.or(entry.started).unwrap_or(entry.added);
+        (!self.state.open() && !self.alive).then(|| since.into())
+    }
+}
+
 /// A run's place in the queue: its file, and the lock that keeps it.
 #[derive(Debug)]
 #[must_use = "the place goes when this is dropped"]
@@ -600,20 +610,12 @@ impl Runs {
     /// Removes the files of run `id` where it is over for long enough. False where it was added too lately for that, as
     /// each after it was.
     fn forget(&self, id: u64, now: At) -> Result<bool, RunsError> {
-        let Seen {
-            entry,
-            state,
-            alive,
-        } = self.one(id)?;
-        let young =
-            |at: At| Timestamp::from(now).duration_since(Timestamp::from(at)) < KEPT;
-        if young(entry.added) {
+        let seen = self.one(id)?;
+        let young = |at: Timestamp| Timestamp::from(now).duration_since(at) < KEPT;
+        if young(seen.entry.added.into()) {
             return Ok(false);
         }
-        if state.open()
-            || alive
-            || young(entry.ended.or(entry.started).unwrap_or(entry.added))
-        {
+        if seen.over_since().is_none_or(young) {
             return Ok(true);
         }
         self.drop_programs(id)?;

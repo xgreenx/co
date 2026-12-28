@@ -669,6 +669,29 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
     Ok(())
 }
 
+/// Closed, opened again unseen, then merged. Break: ask only whether an end is recorded, and the task keeps the close.
+#[test]
+fn a_verdict_on_a_merged_pr_records_the_merge_over_a_close() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    let verdicts = [
+        (PrState::Closed, "developer", Decision::Approve, "self"),
+        (PrState::Merged, "team-lead", Decision::Changes, "read"),
+    ];
+    for (state, who, decision, note) in verdicts {
+        bench.github.prs.get_mut(URL).ok_or("the PR")?.state = state;
+        let judged = Judgment {
+            decision: Some(decision),
+            note,
+            ..bench.ask()
+        };
+        let task = bench.verdict(who, judged)?;
+        let settled: Vec<PrState> =
+            task.settled.values().map(|end| end.body.state).collect();
+        assert_eq!(settled, [state]);
+    }
+    Ok(())
+}
+
 #[test]
 fn findings_take_no_typed_decision_or_body_beside_them() -> Outcome {
     let bench = Bench::seated(&["developer"])?;

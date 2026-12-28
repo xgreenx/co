@@ -27,6 +27,7 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    Repo,
     StaffLimits,
     System,
     TaskId,
@@ -415,11 +416,7 @@ pub enum ReposAction {
 impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
-    fn write(
-        &self,
-        company: &Company<'_>,
-        store: &Store,
-    ) -> Result<Vec<String>, Refusal> {
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<Repo>, Refusal> {
         let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),

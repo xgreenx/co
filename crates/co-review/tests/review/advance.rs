@@ -640,6 +640,22 @@ fn a_settled_pr_open_again_counts_again() -> Outcome {
     Ok(())
 }
 
+/// Closed, opened again unseen, then merged. Break: ask only whether an end is recorded, and the task keeps the close.
+#[test]
+fn a_merge_is_recorded_over_a_close() -> Outcome {
+    let desk = Desk::open()?;
+    desk.link(&desk.task, OTHER)?;
+    for state in [PrState::Closed, PrState::Merged] {
+        let task = desk
+            .co("manager")
+            .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;
+        let settled: Vec<PrState> =
+            task.settled.values().map(|end| end.body.state).collect();
+        assert_eq!(settled, [state]);
+    }
+    Ok(())
+}
+
 /// Break: close the task at learning by its events alone, and the question's answer finds it closed.
 #[test]
 fn a_task_at_learning_stays_there_until_its_question_ended() -> Outcome {

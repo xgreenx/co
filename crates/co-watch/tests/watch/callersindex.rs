@@ -46,7 +46,6 @@ use co_fixtures::github::{
 };
 use co_github::{
     FetchLogin,
-    Forks,
     Mirror,
     Mirrors,
     Source,
@@ -59,6 +58,7 @@ use co_run::{
 use co_watch::{
     callersindex::{
         CallersIndex,
+        CallersIndexError,
         Compiles,
         IndexNews,
         KeepsNothing,
@@ -337,11 +337,12 @@ impl Desk {
             mirrors: Mirrors {
                 folder: self.state.path().join("copies"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
-            forks: Forks::default(),
             beside: Mirrors {
                 folder: self.state.path().join("beside"),
                 source: self.origin(),
+                forks: Arc::default(),
             },
             newest: BTreeMap::new(),
             build: Build::at(build),
@@ -983,6 +984,40 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
     let why = desk.shelf().why(&head).expect("a look");
     assert_eq!(why, Some(Why::Hindered("error: no".to_owned())));
     assert_eq!(desk.missing(), None);
+}
+
+/// The ref of a request moves a moment after its head can be read, and another copy told already where the two part. Break:
+/// take that for a sign that this copy holds the head, and the build finds no commit.
+#[test]
+fn a_head_that_the_copy_lacks_is_built_once_it_came() {
+    let desk = Desk::new();
+    let (origin, main) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::head(&origin, 2);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let others = Mirrors {
+        folder: desk.state.path().join("others"),
+        ..duty.mirrors.clone()
+    };
+    let other = others.of(&desk.repo);
+    other
+        .fetch(&["trunk".to_owned()].into(), &[7].into())
+        .expect("it is fetched");
+    let began = other.fork(&main, &head).expect("git tells");
+    assert_eq!(began.as_ref(), Some(&main));
+    let refers = |commit: &Sha| {
+        origin.run(&["update-ref", "refs/pull/7/head", commit.as_str()]);
+    };
+
+    refers(&main);
+    let lacks = duty.pass(&mut KeepsNothing, Desk::at(0));
+    assert!(matches!(lacks, Err(CallersIndexError::NoHead(_, lacked)) if lacked == head));
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&main)]);
+
+    refers(&head);
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(desk.compiler.asked(), [made(&main), made(&head)]);
 }
 
 /// Breaks: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words; keep what

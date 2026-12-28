@@ -50,7 +50,6 @@ use co_core::{
     Whole as _,
 };
 use co_github::{
-    Forks,
     GitHub,
     GitHubError,
     Mirror,
@@ -264,8 +263,6 @@ pub struct CallersIndex<G> {
     pub state: PathBuf,
     /// The copies that tell what a request changes. Nobody else fetches into them.
     pub mirrors: Mirrors,
-    /// Where two commits part, as those copies told it.
-    pub forks: Forks,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
     /// The repositories whose newest commit came into `beside`, but for those pushed to since.
@@ -447,6 +444,9 @@ pub enum CallersIndexError {
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
+    /// The next pass fetches again.
+    #[error("the copy holds no {1} yet, the head of {0}")]
+    NoHead(PullRequestRef, Sha),
     /// The queue did not tell where members work.
     #[error(transparent)]
     Runs(#[from] RunsError),
@@ -810,7 +810,7 @@ impl<G: GitHub> Watched<'_, G> {
 
     /// The copy that tells what a request of the repository changes.
     fn copy(&self) -> Mirror<'_> {
-        self.duty.mirrors.of(self.repo).keeping(&self.duty.forks)
+        self.duty.mirrors.of(self.repo)
     }
 
     /// The newest commit of the branch `main` where it is to be read. Where nothing can be read there, that is
@@ -929,6 +929,13 @@ impl<G: GitHub> Watched<'_, G> {
             true => main.clone(),
             false => copy.base(&request.base)?,
         };
+        // GitHub moves the ref of a request a moment after its head can be read.
+        if !copy.has(&[&request.head])? {
+            return Err(CallersIndexError::NoHead(
+                request.pr.clone(),
+                request.head.clone(),
+            ));
+        }
         Ok(Some(Ends { main, base }))
     }
 

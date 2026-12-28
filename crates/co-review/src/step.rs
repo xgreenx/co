@@ -290,9 +290,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let carrying: Vec<&ChangeName> =
             prs.iter().copied().chain(task.joined()).collect();
         for &url in &carrying {
-            let held = task.settled.contains_key(url);
             if let Some(state) = seen.state(url)
-                && held == (state == PrState::Open)
+                && state != task.recorded_state(url)
             {
                 let settled = PrSettled {
                     url: url.clone().into(),

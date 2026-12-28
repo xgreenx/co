@@ -1,7 +1,10 @@
 //! `co needs`: what waits on the owner, from GitHub and the company's store. Python's `test_needs`, but its
 //! `Unanswered` and `ActivityQuery` cases, which are G's, and its `Cli` cases, which are the command's.
 
-use co_fixtures::github::APP_LOGIN;
+use co_fixtures::{
+    github::APP_LOGIN,
+    tasks::repositories,
+};
 use std::{
     error::Error,
     fs,
@@ -1424,13 +1427,12 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
 fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     let case = Case::new();
     let mut task = case.load()?;
-    task.repos = vec![
-        format!("{}/core", BOARD_ACCOUNTS[1]),
-        format!("{}/site", BOARD_ACCOUNTS[0]),
-    ];
+    let [core, site] = [(1, "core"), (0, "site")]
+        .map(|(account, name)| format!("{}/{name}", BOARD_ACCOUNTS[account]));
+    task.repos = repositories(&[&core, &site]);
     assert_eq!(Project::of(&task), Project::Account(BOARD_ACCOUNTS[1]));
     assert_eq!(Project::of(&task).to_string(), BOARD_ACCOUNTS[1]);
-    task.repos = vec!["ada/company".into()];
+    task.repos = repositories(&["ada/company"]);
     assert_eq!(Project::of(&task).to_string(), "company");
     task.repos = Vec::new();
     assert_eq!(Project::of(&task), Project::Company);
