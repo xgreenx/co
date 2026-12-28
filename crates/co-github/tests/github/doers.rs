@@ -1020,6 +1020,7 @@ fn the_named_approvals_of_the_app_are_retracted_whatever_their_commit() {
         format!("api -X PUT repos/acme/site/pulls/12/reviews/{id}/dismissals --input -")
     };
     assert_eq!(calls, [call(41), call(42)]);
+    assert_eq!(script.tokens()[2..], ["made-up", "made-up"]);
     assert_eq!(
         script.body(3),
         r#"{"message":"This pull request is under review again.","event":"DISMISS"}"#
@@ -1081,7 +1082,7 @@ fn the_app_approves_once_the_page_is_free_and_at_the_newest_commit() {
     let held = company.doers().approve(&pr, &sha(HEAD));
     assert!(!held.expect_err("another act runs").refused());
     assert_eq!(script.writes(), 0);
-    drop(lock);
+    lock.unlock().expect("it is free");
 
     company
         .doers()
@@ -1089,6 +1090,7 @@ fn the_app_approves_once_the_page_is_free_and_at_the_newest_commit() {
         .expect("it is approved");
     let call = "api -X POST repos/acme/site/pulls/12/reviews --input -";
     assert_eq!(script.calls()[2].join(" "), call);
+    assert_eq!(script.tokens()[2], "made-up");
     assert_eq!(
         script.body(3),
         format!(r#"{{"commit_id":"{HEAD}","event":"APPROVE"}}"#)

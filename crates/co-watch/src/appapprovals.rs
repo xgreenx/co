@@ -85,8 +85,8 @@ use crate::{
     },
 };
 
-/// How often every request is looked at anew: a question ends without an event of its request.
-const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How often every request is looked at anew: the owner's answer to a question comes without an event of its request.
+const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How soon a request that was not read, or whose approval did not go through, is looked at again.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 
@@ -285,7 +285,7 @@ pub struct Looked {
     events: HashMap<PullRequestRef, usize>,
     /// The requests that the App opened: GitHub takes no approval of theirs from it.
     ours: HashSet<PullRequestRef>,
-    /// What was held at the last look: a request may join any of these.
+    /// What was held at the last look.
     held: BTreeSet<PullRequestRef>,
     /// When every request is looked at anew.
     all: Option<Timestamp>,
@@ -392,10 +392,10 @@ where
             self.looked.events.remove(&pr);
         }
         let held = self.news.room.read(ApprovalNews::held);
-        if self.looked.held != held {
-            self.looked.events.clear();
-            self.looked.held = held;
+        for pr in self.looked.held.symmetric_difference(&held) {
+            self.looked.events.remove(pr);
         }
+        self.looked.held = held;
         if self.looked.all.is_none_or(|all| all <= now) {
             self.looked.events.clear();
             self.looked.all = Some(now + EVERY);

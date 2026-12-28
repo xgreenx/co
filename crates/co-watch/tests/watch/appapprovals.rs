@@ -10,7 +10,9 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        mpsc,
     },
+    thread,
     time::Duration,
 };
 
@@ -376,15 +378,29 @@ fn every_standing_approval_of_the_application_is_taken_back() {
     assert_eq!(approving.asks(), [both]);
 }
 
-/// Break: wait for the look at every request, and what a member holds stays approved until then.
+/// Breaks: let the duty sleep through a hold, or look at no held request before the time of the look at all of them, and its
+/// author merges meanwhile.
 #[test]
 fn a_hold_and_its_end_bring_a_look_at_once() {
     let mut approving = Approving::new();
     approving.reviewed(vec![review(BOT_LOGIN, ReviewState::Approved)]);
     assert_eq!(approving.asks(), [""; 0]);
+    let mut news = approving
+        .duty
+        .news()
+        .expect("the news")
+        .expect("it has some");
+    let (wakes, woken) = mpsc::channel();
+    thread::spawn(move || while news.wait().is_ok() && wakes.send(()).is_ok() {});
+    let wakes = || {
+        let woke = woken.recv_timeout(Duration::from_secs(20));
+        woke.expect("the duty wakes");
+    };
+    wakes();
     let mut held = |approval: Approval, line: Record| {
         *approving.round.0.lock().whole() = approval;
         approving.desk.room.add(vec![line]).expect("a line");
+        wakes();
         approving.asks()
     };
     let hold = Record::PrHeld(PrHold {
