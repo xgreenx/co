@@ -602,6 +602,7 @@ mod times {
     use co_core::PullRequestRef;
     use co_github::{
         Login,
+        MergedAs,
         Note,
         Settlement,
         Title,
@@ -640,6 +641,38 @@ mod times {
                 commit: Some(commit_id(MERGE)),
             })
         );
+    }
+
+    /// Break: read `mergedAt` in co's own form; the merged one then spoils the answer for the open one too.
+    #[test]
+    fn a_merged_pr_beside_an_open_one_tells_when_it_merged() {
+        let one = |state: &str, merged: &str| {
+            format!(
+                r#"{{"pullRequest": {{"mergeStateStatus": "UNKNOWN", "reviewDecision": null, "canBeRebased": false, "state": "{state}", "baseRefName": "main", "baseRef": null, "autoMergeRequest": null, {merged}, "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}}}}}"#
+            )
+        };
+        let merged = format!(
+            r#""mergedAt": "2026-12-03T08:00:00Z", "mergeCommit": {{"oid": "{MERGE}"}}"#
+        );
+        let answer = format!(
+            r#"{{"data": {{"p0": {}, "p1": {}}}}}"#,
+            one("MERGED", &merged),
+            one("OPEN", r#""mergedAt": null, "mergeCommit": null"#),
+        );
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let prs: [PullRequestRef; 2] =
+            [URL, &format!("{URL}0")].map(|url| url.parse().expect("a PR link"));
+        let states = script
+            .gh()
+            .merge_states(&prs)
+            .and_then(Answers::whole)
+            .expect("the merge states");
+        let landed = prs.map(|pr| states[&pr].landed.clone());
+        let merge = MergedAs {
+            at: at("2026-12-03T08:00:00+00:00"),
+            commit: commit_id(MERGE),
+        };
+        assert_eq!(landed, [Some(merge), None]);
     }
 
     /// The owner's unsigned notes are the company's only before the App took every write. Break: `APP_SINCE` a day

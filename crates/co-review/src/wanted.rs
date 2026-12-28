@@ -230,17 +230,7 @@ impl fmt::Display for TakeAsks<'_> {
                      why not.",
                     rows.join(", ")
                 )?,
-                TakeAsk::Points => {
-                    let PointsTaken { text, open, .. } = &self.filled.points;
-                    write!(f, "\n{text}")?;
-                    for point in open {
-                        write!(f, "\n- {point}")?;
-                    }
-                    f.write_str(
-                        "\nThe answer to each: `as asked`, `changed: <what>; why: <why>`, or `in <row>: <why>` where \
-                         another open row builds it.",
-                    )?;
-                }
+                TakeAsk::Points => write!(f, "\n{}", self.filled.points)?,
             }
         }
         write!(f, "\nRun: `{}`", self.command(None))
