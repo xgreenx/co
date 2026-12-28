@@ -2916,7 +2916,7 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
     Ok(())
 }
 
-/// A clone of `acme/shop` whose main branch is `trunk`, in the office of an installed program with the sample's settings.
+/// A clone of `acme/shop` in the office of an installed program with the sample's settings.
 struct Shop(Installed);
 
 impl Shop {
@@ -2944,9 +2944,6 @@ impl Shop {
                 "https://github.com/acme/shop.git",
             ],
         )?;
-        let [head, trunk] =
-            ["HEAD", "trunk"].map(|name| format!("refs/remotes/origin/{name}"));
-        shop.git(&clone, &["symbolic-ref", &head, &trunk])?;
         for file in files {
             let file = clone.join(file);
             fs::create_dir_all(file.parent().ok_or("a file in a folder")?)?;
@@ -2984,10 +2981,6 @@ impl Shop {
         let said = [ran.stdout, ran.stderr].concat();
         Ok((ran.status.code(), String::from_utf8(said)?))
     }
-
-    fn workflow(&self) -> PathBuf {
-        self.clone().join(".github/workflows/callers.yml")
-    }
 }
 
 const ASKS_WAYS: &str = r#"author = "Answer."
@@ -2998,32 +2991,27 @@ most = 3
 question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
 "#;
 
-/// One command sets up a repository that holds Rust below its top, and a second run changes nothing. Break: lay the
-/// workflow for the branch `main`.
+/// A project that names the repository of a [`Shop`].
+const PROJECTS: &str = "shop = [\"acme/shop\"]\n";
+
+/// The command names what a repository with Rust below its top gets, and changes nothing in it.
 #[test]
 fn a_rust_project_is_set_up_by_one_command() -> Outcome {
     let shop = Shop::with(&["rust/Cargo.toml"])?;
     shop.setting("questions.toml", ASKS_WAYS)?;
+    shop.setting("projects.toml", PROJECTS)?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
     assert!(
-        said.contains("callers.yml is laid; once it is on `trunk`"),
+        said.contains("traces: the daemon compiles its main branch"),
         "{said}"
     );
-    let laid = fs::read_to_string(shop.workflow())?;
-    assert!(laid.contains("branches: [\"trunk\"]"), "{laid}");
-    assert!(
-        laid.contains("uses: ada/co/.github/workflows/callers.yml@main"),
-        "{laid}"
-    );
-    let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("callers.yml stands"), "{said}");
+    assert!(!shop.clone().join(".github").exists());
     Ok(())
 }
 
-/// What is missing is told and ends the command with 3: questions about the ways, the App on that account. Break: leave
-/// `asks_ways` or `reached` out of `SetUp::whole`.
+/// What is missing is told and ends the command with 3: questions about the ways, a project that names the repository, the
+/// App on that account. Break: leave `asks_ways`, `compiled` or `reached` out of `SetUp::whole`.
 #[test]
 fn a_project_hears_what_it_lacks() -> Outcome {
     let shop = Shop::with(&["Cargo.toml"])?;
@@ -3031,6 +3019,10 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     assert_eq!(code, Some(3), "{said}");
     assert!(said.contains("questions, missing"), "{said}");
     shop.setting("questions.toml", ASKS_WAYS)?;
+    let (code, said) = shop.set_up()?;
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("names `acme/shop` in no project"), "{said}");
+    shop.setting("projects.toml", PROJECTS)?;
     shop.setting(
         "app.toml",
         "id = 1\nkey = \"~/app.pem\"\n\n[installations]\nada = 101\n",
@@ -3044,25 +3036,12 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     Ok(())
 }
 
-/// A workflow of the project's own stays. Break: write over what stands.
-#[test]
-fn a_project_s_own_workflow_stays() -> Outcome {
-    let shop = Shop::with(&["Cargo.toml", ".github/workflows/callers.yml"])?;
-    shop.setting("questions.toml", ASKS_WAYS)?;
-    let (code, said) = shop.set_up()?;
-    assert_eq!(code, Some(3), "{said}");
-    assert!(said.contains("traces, missing"), "{said}");
-    assert_eq!(fs::read_to_string(shop.workflow())?, "");
-    Ok(())
-}
-
-/// Break: lay the workflow before git named a `Cargo.toml`.
+/// Break: take any repository for one of Rust.
 #[test]
 fn a_repository_without_rust_gets_nothing() -> Outcome {
     let shop = Shop::with(&["index.ts"])?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("git knows no Cargo.toml"), "{said}");
-    assert!(!shop.workflow().exists());
     Ok(())
 }

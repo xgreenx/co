@@ -351,7 +351,7 @@ One command in a clone of the project, wherever in it the Rust code lies:
 co settings project
 ```
 
-It lays `.github/workflows/callers.yml` where none stands, and says what is still missing; it then ends with 3. Commit the file and merge it into the main branch.
+It says what the project gets and what is still missing; it then ends with 3. It changes no file.
 
 | What the project gets | Where it comes from |
 |---|---|
