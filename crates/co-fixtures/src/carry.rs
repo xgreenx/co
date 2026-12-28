@@ -13,11 +13,12 @@ use co_core::{
 use co_github::{
     Carried,
     Carries,
+    NoCarry,
     Recorder,
     Tips,
 };
 
-/// The head `merged` of `pr` carries the head `reviewed`, and no other head carries any.
+/// The head `merged` of `pr` carries the head `reviewed`; all else is as [`NoCarry`] has it.
 pub struct MainMerge {
     /// The request whose branch merged main.
     pub pr: PullRequestRef,
@@ -50,28 +51,28 @@ impl Carries for MainMerge {
 
     fn kept(
         &mut self,
-        _pr: &PullRequestRef,
-        _sha: &Sha,
-        _verdict: &Verdict,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
     ) -> Result<bool, Infallible> {
-        Ok(false)
+        NoCarry.kept(pr, sha, verdict)
     }
 
     fn on_base(
         &mut self,
-        _pr: &PullRequestRef,
-        _verdict: &Verdict,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
     ) -> Result<bool, Infallible> {
-        Ok(true)
+        NoCarry.on_base(pr, verdict)
     }
 
     fn reads_on(
         &mut self,
-        _pr: &PullRequestRef,
-        _before: &Verdict,
-        _after: &Verdict,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
     ) -> Result<bool, Infallible> {
-        Ok(true)
+        NoCarry.reads_on(pr, before, after)
     }
 
     fn hold(&mut self, _held: bool) {}
