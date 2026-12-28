@@ -319,6 +319,17 @@ impl Epic {
 
     /// A look of the daemon's at the GitHub of `reads`.
     fn look(&self, reads: &StageReads<FakeGitHub>) {
+        let (looks, kept) = self.look_at_heads(reads);
+        reads
+            .standings
+            .list(&looks, &kept, reads.standings.changes());
+    }
+
+    /// The same before any request's files are listed, with what lists them.
+    fn look_at_heads(
+        &self,
+        reads: &StageReads<FakeGitHub>,
+    ) -> (RequestSources, KeptFiles) {
         let github = Arc::clone(&reads.github);
         let looks = RequestSources {
             store: Arc::clone(&reads.store),
@@ -333,9 +344,7 @@ impl Epic {
         };
         let kept = KeptFiles::default();
         reads.standings.look(&looks, &kept).expect("a look");
-        reads
-            .standings
-            .list(&looks, &kept, reads.standings.changes());
+        (looks, kept)
     }
 }
 
@@ -1049,10 +1058,10 @@ fn the_approves_its_files_ask_for_come_first() {
 }
 
 /// Breaks, each in turn: call a request ready to merge while others have yet to say whether the decision it names covers it;
-/// or leave a no to the reviewers.
+/// leave a no to the reviewers; or show the wait before it is known which files it changes.
 #[test]
 fn a_request_waits_for_the_word_on_the_decision_it_names() {
-    let next = |words: &[(&str, &str)]| {
+    let next = |words: &[(&str, &str)], listed: bool| {
         let epic = Epic::open();
         let named = PrDecided {
             url: pull(URL).into(),
@@ -1077,23 +1086,30 @@ fn a_request_waits_for_the_word_on_the_decision_it_names() {
         }
         let mut github = github();
         github.add(URL, HEAD, &["CODEOWNERS"]);
-        let stages = epic
-            .reads(github)
-            .serve(Ask::default())
-            .expect("the store reads");
+        let reads = epic.unread(github);
+        match listed {
+            true => epic.look(&reads),
+            false => drop(epic.look_at_heads(&reads)),
+        }
+        let stages = reads.serve(Ask::default()).expect("the store reads");
         let mut rows = stages.rows.into_values();
         let oven = rows.find(|row| row.requests == [pull(URL)]);
         oven.expect("the row").next
     };
     let covers = "covers:P-0001";
-    let word = next(&[("architect", covers)]);
+    let word = next(&[("architect", covers)], true);
     assert_eq!(word, "waits for the approval of a security-auditor");
-    let no = next(&[
-        ("architect", covers),
-        ("security-auditor", "not-covered:P-0001"),
-    ]);
+    let unlisted = next(&[("architect", covers)], false);
+    assert!(!unlisted.contains("security-auditor"), "{unlisted}");
+    let no = next(
+        &[
+            ("architect", covers),
+            ("security-auditor", "not-covered:P-0001"),
+        ],
+        true,
+    );
     assert!(!no.contains("security-auditor"), "{no}");
-    let both = next(&[("architect", covers), ("security-auditor", covers)]);
+    let both = next(&[("architect", covers), ("security-auditor", covers)], true);
     assert_ne!(both, no);
     assert!(!both.contains("approval"), "{both}");
 }

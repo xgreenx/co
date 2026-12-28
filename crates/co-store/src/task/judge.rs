@@ -74,10 +74,19 @@ impl Said {
         repo: &Repo,
         files: &[Changed<'_>],
     ) -> bool {
-        let ruling = table.ruling(repo, files, |role, check| {
+        self.at_best(table, repo, files) != Ruling::Company
+    }
+
+    /// Whose merge a change of `files` in `repo` is by `table`, where each role that did not approve yet says every check.
+    pub fn at_best(
+        &self,
+        table: &MergeTable,
+        repo: &Repo,
+        files: &[Changed<'_>],
+    ) -> Ruling {
+        self.over(table.ruling(repo, files, |role, check| {
             !self.approves.contains_key(role) || self.holds(role, check)
-        });
-        self.over(ruling) != Ruling::Company
+        }))
     }
 
     /// Whose merge a change of `files` in `repo` is by `table` and by what the approves say; the owner's where the list may be

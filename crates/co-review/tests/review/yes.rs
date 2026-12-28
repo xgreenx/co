@@ -916,6 +916,26 @@ fn the_author_of_a_merge_that_is_the_owners_is_asked_for_the_decision() -> Outco
     Ok(())
 }
 
+/// Breaks, each in turn: tell the writer of an approve that names no decision nothing where the merge is the owner's; or
+/// tell it where that hangs on the lines, which the paths do not show.
+#[test]
+fn an_approver_hears_of_the_word_only_where_the_paths_make_the_merge_the_owners()
+-> Outcome {
+    let (desk, _, pr) = Desk::path_of_the_owners()?;
+    desk.co("developer")
+        .decides(desk.id(), &pr, desk.say_yes()?)?;
+    let task = desk.store().load(desk.id().as_str())?;
+    let approve = naming(&pr.to_string(), "architect", &[]);
+    for (file, hears) in [("alerts/a.yaml", true), ("images/a.yaml", false)] {
+        let files = [file.to_owned()];
+        let word = desk
+            .co("architect")
+            .word_unsaid(&task, (&pr, &files), &approve)?;
+        assert_eq!(word.is_some(), hears, "{file}");
+    }
+    Ok(())
+}
+
 /// Breaks, each in turn: let the yes of one auditor stand where another of the role says no after it at the same commit; or
 /// let a no stand after a later yes; or read a no that stands beside another decision's as none.
 #[test]

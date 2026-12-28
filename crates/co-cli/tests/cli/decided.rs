@@ -18,13 +18,22 @@ use co_store::log::LogRow as _;
 /// The folder of a store.
 pub(crate) trait Decides {
     /// Has it hold a decision for the whole company under each of `ids`, which names no request.
-    fn decided(&self, ids: &[&str]) -> Result<(), Box<dyn Error>>;
+    fn decided(&self, ids: &[&str]) -> Result<(), Box<dyn Error>> {
+        let mut decisions = Vec::new();
+        for id in ids {
+            decisions.push((*id, Reach::of(Level::Company, Ends::Replaced)?));
+        }
+        self.decided_for(decisions)
+    }
+
+    /// The same, each decision for what its reach names.
+    fn decided_for(&self, decisions: Vec<(&str, Reach)>) -> Result<(), Box<dyn Error>>;
 }
 
 impl Decides for Path {
-    fn decided(&self, ids: &[&str]) -> Result<(), Box<dyn Error>> {
+    fn decided_for(&self, decisions: Vec<(&str, Reach)>) -> Result<(), Box<dyn Error>> {
         let mut lines = String::new();
-        for id in ids {
+        for (id, reach) in decisions {
             let decision = Decision {
                 id: id.parse()?,
                 at: "2026-12-01T10:00:00+00:00".parse()?,
@@ -34,7 +43,7 @@ impl Decides for Path {
                 task: None,
                 source: "chat:1".parse()?,
                 supersedes: None,
-                reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
+                reach: Some(reach),
                 keeps: None,
                 wanted: None,
                 parts: BTreeMap::new(),

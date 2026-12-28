@@ -366,10 +366,6 @@ impl<G> StageReads<G> {
             };
             known.iter().map(of).collect()
         })?;
-        let words = Words {
-            yes: &Unasked(&*self.yes),
-            config: &set.config,
-        };
         for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
                 let in_line = |one: &Finished| {
@@ -383,7 +379,15 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let diffs = || Ok(standing.whole_files().flatten());
+            let listed = standing.whole_files();
+            let words = Words {
+                yes: &Unasked {
+                    yes: &*self.yes,
+                    listed: listed.is_some(),
+                },
+                config: &set.config,
+            };
+            let diffs = || Ok(listed.flatten());
             let at = (&ci.head, &words);
             let left = reviewed.left(at, standing, diffs, &mut kept.carried());
             let lacks = match left {

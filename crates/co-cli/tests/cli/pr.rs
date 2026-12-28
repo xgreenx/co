@@ -90,6 +90,9 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Decision,
+    Ends,
+    Level,
+    Reach,
     Wanted,
 };
 use co_lints::{
@@ -963,13 +966,27 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 }
 
 /// Breaks, each in turn: leave the decision out of a first link; go on with the whole link where the request is linked
-/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; or link the
-/// request before its decision is refused.
+/// already, which a lead does from a folder without its branch; drop the decision that comes with a look; link the
+/// request before its decision is refused; refuse a first link one that is for its task alone; or take one for another.
 #[test]
 fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<dyn Error>>
 {
     let case = Case::new();
-    case.folder.root().decided(&["P-0001", "P-0002"])?;
+    let of = |task: &str| -> Result<Reach, Box<dyn Error>> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
+    let company = Reach::of(Level::Company, Ends::Replaced)?;
+    let manager = session("local_manager");
+    let another = case.folder.create("The shop", &manager).id;
+    case.folder.root().decided_for(vec![
+        ("P-0001", of(&case.task)?),
+        ("P-0002", company),
+        ("P-0003", of(&another)?),
+    ])?;
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
@@ -984,10 +1001,16 @@ fn a_link_names_the_decision_that_a_request_is_to_merge_by() -> Result<(), Box<d
             .and_then(LinkedRequest::decision)
     };
 
-    let unknown = link("developer", "P-0009", &checkout);
-    assert_eq!(unknown.code, Some(1), "{}", unknown.out);
-    assert!(unknown.err.contains("P-0009"), "{}", unknown.err);
-    assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
+    for (id, why) in [
+        ("P-0009", "nobody recorded it"),
+        ("P-0003", "it holds for something else"),
+    ] {
+        let refused = link("developer", id, &checkout);
+        assert_eq!(refused.code, Some(1), "{}", refused.out);
+        let why = format!("by {id}: {why}");
+        assert!(refused.err.contains(&why), "{}", refused.err);
+        assert!(!case.task().prs.contains_key(&pull(NEW)), "no link");
+    }
     let first = link("developer", "P-0001", &checkout);
     assert_eq!(first.code, Some(0), "{}", first.err);
     assert_eq!(named(), Some("P-0001".parse()?));

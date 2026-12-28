@@ -19,6 +19,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     Subject,
+    TaskId,
     Verdict,
     company::OWNER,
 };
@@ -106,8 +107,11 @@ pub(crate) struct PushYes {
 
 /// What a decision of the owner is asked to let through.
 enum Act<'a> {
-    /// The merge of a request.
-    Merge(&'a PullRequestRef),
+    /// The merge of a request, with the task that is about to link it.
+    Merge {
+        pr: &'a PullRequestRef,
+        linking: Option<&'a str>,
+    },
     /// A push of a task.
     Push { push: &'a PushRef, task: &'a str },
 }
@@ -116,7 +120,7 @@ impl Act<'_> {
     /// The repository it is done in.
     fn repo(&self) -> &Repo {
         match self {
-            Act::Merge(pr) => &pr.repo,
+            Act::Merge { pr, .. } => &pr.repo,
             Act::Push { push, .. } => &push.repo,
         }
     }
@@ -124,7 +128,7 @@ impl Act<'_> {
     /// That `id` does not let it through, and `why`.
     fn refused(&self, id: DecisionId, why: impl fmt::Display) -> Refusal {
         Refusal::new(match self {
-            Act::Merge(pr) => format!("{pr} is not merged by {id}: {why}."),
+            Act::Merge { pr, .. } => format!("{pr} is not merged by {id}: {why}."),
             Act::Push { push, .. } => format!("{push} is not pushed by {id}: {why}."),
         })
     }
@@ -340,7 +344,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         undone: Option<&PullRequestRef>,
     ) -> Result<Yes, CompanyError> {
-        let act = Act::Merge(pr);
+        self.yes_linking(id, (pr, None), undone)
+    }
+
+    /// The same, where the task `linking` counts as one that links `pr`.
+    fn yes_linking(
+        &self,
+        id: DecisionId,
+        (pr, linking): (&PullRequestRef, Option<&str>),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Yes, CompanyError> {
+        let act = Act::Merge { pr, linking };
         let ledger = Ledger::of(self.store.as_ref())?;
         let decision = act.recorded(&ledger, id)?;
         let texts = [&decision.words, &decision.settles];
@@ -430,7 +444,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What `verdict`, given on `pr` of `task`, leaves out of what its role is asked of the decision that `pr` names; none
     /// where it says that the decision covers the change, or that it does not, and where nobody waits for the word: whoever
     /// opened a request from outside merges it, and a change of `files` may be the company's to merge by what the approves at
-    /// the verdict's commit say. Without a list of files it counts as the owner's.
+    /// the verdict's commit say, or by its lines.
     pub fn word_unsaid(
         &mut self,
         task: &Task,
@@ -452,17 +466,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .said(pr, verdict.sha.as_ref(), [task])?;
         let changed: Vec<Changed<'_>> =
             files.iter().map(|path| Changed::at(path)).collect();
-        let owners = said.is_owners(&self.config.approvals.merge, &pr.repo, &changed);
-        Ok(owners.then_some(WordAsked(id)))
+        // The paths alone do not tell it where it hangs on the lines: the calls read those, and whoever is asked hears it
+        // from them.
+        Ok(
+            match said.at_best(&self.config.approvals.merge, &pr.repo, &changed) {
+                Ruling::Company
+                | Ruling::Owner(Critical::Path {
+                    why: HeldBy::Lines | HeldBy::Marked,
+                    ..
+                }) => None,
+                Ruling::Owner(_) => Some(WordAsked(id)),
+            },
+        )
     }
 
-    /// Refused where `pr` cannot merge by the owner's decision `id`, whoever names it.
+    /// Refused where `pr` cannot merge by the owner's decision `id` once `task` links it, whoever names it.
     pub fn may_decide(
         &self,
+        task: &TaskId,
         pr: &PullRequestRef,
         id: DecisionId,
     ) -> Result<(), CompanyError> {
-        self.yes_to(id, pr, None).map(drop)
+        self.yes_linking(id, (pr, Some(task.as_str())), None)
+            .map(drop)
     }
 
     /// Whether the merge of `pr` by the owner's decision `id` waits for those who say that its words cover the change:
@@ -498,8 +524,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         .map_err(|why| act.refused(decision.id, why))?;
         let reached = match (decision.reach.as_ref().map(Reach::level), act) {
-            (Some(Level::Task { task, .. }), Act::Merge(pr)) => {
-                store.load(task.as_str())?.prs.contains_key(*pr)
+            (Some(Level::Task { task, .. }), Act::Merge { pr, linking }) => {
+                *linking == Some(task.as_str())
+                    || store.load(task.as_str())?.prs.contains_key(*pr)
             }
             (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => {
                 of.as_str() == *task
