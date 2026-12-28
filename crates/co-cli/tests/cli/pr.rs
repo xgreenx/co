@@ -134,7 +134,7 @@ use co_watch::{
         LintRoute,
     },
     turns::{
-        Head,
+        self,
         TurnRoute,
         Wait,
     },
@@ -2244,7 +2244,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     stand_in.serve(move |asked: Request<Box<RawValue>>| {
         let ask = asked.ask.get();
         if asked.route == TurnRoute::NAME {
-            let of: Head = serde_json::from_str(ask).expect("a head");
+            let of: turns::Head = serde_json::from_str(ask).expect("a head");
             assert_eq!((of.pr.to_string().as_str(), of.sha.as_str()), (URL, &*head));
             return Answer::of(&Some(&wait));
         }
