@@ -220,16 +220,13 @@ impl Side {
         let Some(says) = self.of_workspace(name) else {
             return false;
         };
-        if ["path", "git"].iter().any(|from| says.get(from).is_some()) {
-            return false;
-        }
         let real = self.package_of(name, says);
         let packages = self.lock.as_ref().and_then(|lock| lock.get("package"));
         let packages = packages.and_then(Value::as_array).into_iter().flatten();
         let mut own =
             packages.filter(|one| one.get("name").and_then(Value::as_str) == Some(real));
-        let source = own.next().and_then(|one| one.get("source"));
-        source.is_some() && own.next().is_none()
+        let source = own.next().and_then(|one| one.get("source")?.as_str());
+        source.is_some_and(|source| !source.starts_with("git+")) && own.next().is_none()
     }
 
     /// The packages beside that of `file` that ask for `name` always, with no feature of their own, and as `kind` or for more

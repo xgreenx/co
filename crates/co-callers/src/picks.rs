@@ -372,7 +372,8 @@ impl<'c> Change<'c> {
 
     /// Takes in a file for those who read it, whatever it is.
     fn take_file(&mut self, file: &str) {
-        let mut is_known = file.ends_with(".rs") && !self.is_example(file);
+        let mut is_known = file.ends_with(".rs") && !self.is_example(file)
+            || Manifests::files(self.links).contains(file);
         for (number, piece) in self.links.numbered() {
             if piece.reads.iter().any(|reads| reads.covers(file)) {
                 self.found.changed.insert(number);

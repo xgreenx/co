@@ -1176,6 +1176,7 @@ struct Workspace<'t> {
     yard: &'t str,
     shop: &'t str,
     makes: &'t str,
+    edition: &'t str,
 }
 
 /// `yard` asks for `loud` as the workspace says it, and `kit` for nothing.
@@ -1185,6 +1186,7 @@ const PLAIN: Workspace<'_> = Workspace {
     yard: "[dependencies]\nloud.workspace = true\n",
     shop: "",
     makes: "[lib]\nproc-macro = true\n",
+    edition: "\"2024\"\n",
 };
 
 const LOUD: &str = "[dependencies]\nloud.workspace = true\n";
@@ -1215,7 +1217,8 @@ impl Workspace<'_> {
             files.push((
                 format!("{name}/Cargo.toml"),
                 format!(
-                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{says}"
+                    "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = {}{says}",
+                    self.edition
                 ),
             ));
             let text = match name {
@@ -1265,8 +1268,12 @@ fn a_plain_dependency_that_another_package_has_too_picks_by_the_code_alone() -> 
         ("shop/Cargo.toml", "dev-dependencies"),
     ] {
         let text = format!("{edition}[{table}]\nloud.workspace = true\n");
-        let found = base.picked(&Change(file, edition, &text))?;
-        assert!(found.is_empty(), "{file}: {found:?}");
+        let found = base.affected(&Change(file, edition, &text))?;
+        assert!(found.unread.is_empty(), "{file}: {found:?}");
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
+            "{file}: {found:?}"
+        );
     }
     let unused =
         "loud = \"1.0.0\"\ndeep = { version = \"1.0.0\", features = [\"tall\"] }\n";
@@ -1290,6 +1297,10 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
     let for_tests = "[dev-dependencies]\nloud.workspace = true\n";
     let for_a_build = "[build-dependencies]\nloud.workspace = true\n";
     let with = |yard| Workspace { yard, ..PLAIN };
+    let older = Workspace {
+        edition: "\"2021\"\n",
+        ..PLAIN
+    };
     let of_a_macro =
         "[lib]\nproc-macro = true\n[dependencies]\nkit = { path = \"../kit\" }\n";
     let yard_s =
@@ -1331,6 +1342,46 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
             LOUD,
         ),
         (
+            "a macro marked by its kind uses its package",
+            Workspace {
+                makes: "[lib]\ncrate-type = [\"proc-macro\"]\n[dependencies]\nkit = { path = \"../kit\" }\n",
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
+            "a macro marked by the older word uses its package",
+            Workspace {
+                makes: "[lib]\nproc_macro = true\n[dependencies]\nkit = { path = \"../kit\" }\n",
+                ..older
+            },
+            LOUD,
+        ),
+        (
+            "a macro marked by its kind in the older word uses its package",
+            Workspace {
+                makes: "[lib]\ncrate_type = [\"proc-macro\"]\n[dependencies]\nkit = { path = \"../kit\" }\n",
+                ..older
+            },
+            LOUD,
+        ),
+        (
+            "a build uses its package by the older word",
+            Workspace {
+                shop: "[build_dependencies]\nkit = { path = \"../kit\" }\n",
+                ..older
+            },
+            LOUD,
+        ),
+        (
+            "a build for one system uses its package",
+            Workspace {
+                shop: "[target.'cfg(unix)'.build-dependencies]\nkit = { path = \"../kit\" }\n",
+                ..PLAIN
+            },
+            LOUD,
+        ),
+        (
             "there are two versions",
             Workspace {
                 top: two,
@@ -1349,7 +1400,7 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
         ),
     ] {
         let base = workspace.base()?;
-        let edition = "\"2024\"\n";
+        let edition = workspace.edition;
         let text = format!("{edition}{says}");
         let change = Change("kit/Cargo.toml", edition, &text);
         let found = base.affected(&change)?;
@@ -1361,6 +1412,49 @@ fn a_dependency_that_may_change_what_is_built_picks_whole_packages() -> Outcome 
         };
         assert!(whole, "{why}: {found:?}");
     }
+    let deep = "deep = \"1.0.0\"\n";
+    let top = format!("loud = \"1.0.0\"\n{deep}");
+    let named = Workspace {
+        top: &top,
+        shop: "[dev_dependencies]\ndeep.workspace = true\n",
+        ..older
+    };
+    let tall = "deep = { version = \"1.0.0\", features = [\"tall\"] }\n";
+    let found = named.base()?.affected(&Change("Cargo.toml", deep, tall))?;
+    assert!(matches!(found.picked, Picked::All(_)), "{found:?}");
+    Ok(())
+}
+
+/// Breaks: take a package from git for one of a registry.
+#[test]
+fn a_dependency_from_git_picks_whole_packages() -> Outcome {
+    let (own, taken) = (
+        "[dependencies]\nwide = { git",
+        "[dependencies]\nwide.workspace = true\n",
+    );
+    let files = FROM_GIT.map(|(file, text)| {
+        let text = match (file, text.split_once(own)) {
+            ("Cargo.toml", _) => format!(
+                "{text}[workspace.dependencies]\nwide = {{ git = \"https://example.invalid/wide\", rev = \"1111111111111111111111111111111111111111\" }}\n"
+            ),
+            ("kit/Cargo.toml", Some((above, _))) => above.to_owned(),
+            (_, Some((above, _))) => format!("{above}{taken}"),
+            ("Cargo.lock", _) => {
+                text.replacen("version = \"0.1.0\"\ndependencies = [\"wide\"]\n", "version = \"0.1.0\"\n", 1)
+            }
+            _ => text.to_owned(),
+        };
+        (file, text)
+    });
+    let base = Base::of(&files.each_ref().map(|(file, text)| (*file, &**text)))?;
+    let edition = "\"2024\"\n";
+    let text = format!("{edition}{taken}");
+    let found = base.affected(&Change("kit/Cargo.toml", edition, &text))?;
+    assert!(
+        matches!(&found.picked, Picked::Some { tests, whole } if whole.len() == 1
+            && tests.iter().any(|test| test.program == "kit")),
+        "{found:?}"
+    );
     Ok(())
 }
 
@@ -1476,6 +1570,44 @@ fn an_example_picks_the_tests_that_start_one() -> Outcome {
         matches!(&found.picked, Picked::Some { tests, whole } if whole.is_empty()
             && tests.contains(&of_example("part::it_is_new"))),
         "{found:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: keep to a test's own package though its path leads up from what the code puts in.
+#[test]
+fn a_path_that_leads_up_from_what_is_put_in_may_end_at_any_file() -> Outcome {
+    let mut files = PLAIN.files();
+    let own = [
+        (
+            "kit/tests/kit.rs",
+            "#[test]
+fn a_neighbour_is_read() {
+    let name = \"yard\";
+    let path = format!(\"{}/../{}/last.txt\", env!(\"CARGO_MANIFEST_DIR\"), name);
+    assert!(std::fs::read(path).is_ok());
+}
+
+#[test]
+fn another_s_neighbour_is_read() {
+    let name = \"yard\";
+    let path = format!(\"{}/../../{}/last.txt\", env!(\"CARGO_MANIFEST_DIR\"), name);
+    assert!(std::fs::read(path).is_err());
+}
+",
+        ),
+        ("yard/last.txt", "last\n"),
+    ];
+    files.extend(own.map(|(file, text)| (file.to_owned(), text.to_owned())));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(file, text)| (&**file, &**text))
+        .collect();
+    let base = Base::of(&files)?;
+    let found = base.picked(&Change("yard/last.txt", "", "other\n"))?;
+    assert_eq!(
+        found,
+        ["a_neighbour_is_read", "another_s_neighbour_is_read"]
     );
     Ok(())
 }

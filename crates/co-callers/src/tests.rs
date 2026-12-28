@@ -180,6 +180,9 @@ trait Leads {
 
     /// Whether it names anything, but for the folders that it leads through.
     fn is_named(&self) -> bool;
+
+    /// What stands behind a folder that the code puts in at its start, as in `{}/../texts`, where it leads up from there.
+    fn behind_home(&self) -> Option<&str>;
 }
 
 impl Leads for str {
@@ -189,6 +192,11 @@ impl Leads for str {
 
     fn is_named(&self) -> bool {
         self.split('/').any(|part| !["", ".", ".."].contains(&part))
+    }
+
+    fn behind_home(&self) -> Option<&str> {
+        let (_, behind) = self.strip_prefix('{')?.split_once("}/")?;
+        behind.starts_with("..").then_some(behind)
     }
 }
 
@@ -288,6 +296,10 @@ impl<'l> Paths<'l> {
             .flat_map(|line| line.split('"').skip(1).step_by(2))
             .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text))
             .map(|text| text.split_once(BUILT_FOR).map_or(text, |(_, path)| path));
+        let behind_home = |text| Leads::behind_home(text).filter(|_| finds_home);
+        let texts = texts
+            .flat_map(|text| [Some(text), behind_home(text)])
+            .flatten();
         let mut stays = true;
         for text in texts {
             if for_tests && text == METADATA && names_cargo() {
@@ -301,6 +313,8 @@ impl<'l> Paths<'l> {
             }
             let is_path = text.contains(['/', '.']);
             let text = match text.split_once('{') {
+                // It leads up from what the code puts in, so nobody knows where to.
+                Some((_, rest)) if rest.contains("..") => text,
                 Some((before, _)) if before.contains('/') => {
                     // The code puts the rest in as it runs: any file below the folder may be meant.
                     before.rsplit_once('/').map_or(before, |(folder, _)| folder)
