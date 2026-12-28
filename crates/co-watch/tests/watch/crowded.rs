@@ -689,6 +689,23 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
     }
 }
 
+/// Breaks: join two changes that share less than half of the files of the smaller one, or only those that share one file.
+#[test]
+fn a_change_that_shares_half_of_its_files_fits() {
+    let crowding = Crowding::new(vec![OpenPull {
+        files: ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..drafts(12, "")
+    }]);
+    let judge = &crowding.judge;
+    let two_of_four = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs"], "");
+    let why = two_of_four.expect("half of it");
+    assert!(why.contains(&format!("`co pr join {LEADS}`")), "{why}");
+    let two_of_five = judge.drafted(&["a.rs", "b.rs", "x.rs", "y.rs", "z.rs"], "");
+    assert_eq!(two_of_five, None, "less than half");
+}
+
 /// Breaks: go by the files alone, and two changes of one feature stand beside each other; or go by the task, and each one
 /// fits all others.
 #[test]
