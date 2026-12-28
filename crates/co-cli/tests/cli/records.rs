@@ -150,7 +150,7 @@ fn every_duty_reads_what_the_version_before_remembered()
     before.read::<Checks<System>>();
     before.read::<ClosedPlaces>();
     before.read::<Conflicts<Gh>>();
-    before.read::<Costs>();
+    before.read::<Costs<Gh>>();
     before.read::<Crowded<Gh>>();
     before.read::<DailyLine<Kubectl>>();
     before.read::<Deploys<Gh, StoreStaffed>>();
