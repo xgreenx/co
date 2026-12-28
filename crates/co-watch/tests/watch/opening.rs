@@ -111,6 +111,7 @@ fn the_staff_answers_while_the_conflicts_wait_for_the_log() {
             address: format!("file://{}/", start.tasks.root().display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     };

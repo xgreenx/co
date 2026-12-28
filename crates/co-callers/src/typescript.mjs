@@ -353,7 +353,8 @@ const setTo = (tree, node) => {
   const to = truth(does.arguments[0])
   const pair = to !== undefined && symbols.get(does.expression)?.declarations?.[0]?.resolve()
   const first = pair && pair.kind === SyntaxKind.BindingElement && pair.parent.elements[0]
-  return first && first !== pair && startsAsFlag(first) ? { flag: first.name.text, in: keeper(first), to } : undefined
+  // `const [, setOpen] = …` leaves the flag without a name.
+  return first?.name && first !== pair && startsAsFlag(first) ? { flag: first.name.text, in: keeper(first), to } : undefined
 }
 
 /** The flags that stand together for one state, by the place where the code shows it. */

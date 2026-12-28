@@ -120,6 +120,7 @@ impl Shelf {
             address: format!("file://{}/", self.root.path().join("origin").display()),
             protocol: "file",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         }
     }
 
@@ -1494,6 +1495,7 @@ fn a_source_that_does_not_answer_in_time_is_asked_once_for_two_questions() {
             address: format!("git://{}/", silent.local_addr().expect("its address")),
             protocol: "git",
             login: FetchLogin::Nobody,
+            checkouts: Default::default(),
         },
         forks: Arc::default(),
     })
