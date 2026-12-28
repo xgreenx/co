@@ -362,6 +362,26 @@ fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
     Ok(())
 }
 
+/// An older co, or an ask that got lost, leaves a changed point without its question. Break: let the approve through there.
+#[test]
+fn a_changed_point_that_nobody_asked_about_holds_the_approve_back() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.answers_as_designed()?;
+    let record = case.desk.store().root().join(case.record_path());
+    let kept = fs::read_to_string(&record)?;
+    let unasked = kept.replace(r#", "asked": "Q-0101""#, "");
+    assert_ne!(unasked, kept, "{kept}");
+    fs::write(&record, unasked)?;
+
+    let lead = case.approve("team-lead", &HELD)?;
+    assert!(
+        lead.contains("nobody asked the owner about P-0001.1"),
+        "{lead}"
+    );
+    Ok(())
+}
+
 /// Breaks: let the lead's approve through before the owner said yes; ask him again of the same
 /// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
 /// from the lead what he adds to it.
