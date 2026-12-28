@@ -825,7 +825,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         request: &MergeRequest,
     ) -> Result<Option<Yes>, CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
-        if let Some(stop) = self.stop_of_lints(pr, sha) {
+        if let Some(stop) = self.stop_of_lints(pr, sha)? {
             return Err(Refusal::new(stop.why).into());
         }
         let look = request.look(At::from(self.store.as_ref().now()));
@@ -1023,14 +1023,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What the lints keep of `pr` at `sha`. That nobody tells is one more reason to wait.
-    fn stop_of_lints(&self, pr: &PullRequestRef, sha: &Sha) -> Option<Stop> {
-        let (kind, why) = match self.lints.stops(pr, sha) {
-            Ok(None) => return None,
-            Ok(Some(Gap::NotYet(why) | Gap::Tool(why))) => (StopKind::Unread, why),
+    fn stop_of_lints(
+        &self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Option<Stop>, CompanyError> {
+        let passed = self.lints_passed(pr)?;
+        let (kind, why) = match self.lints.stops(pr, sha, &passed) {
+            Ok(None) => return Ok(None),
+            Ok(Some(Gap::NotYet(why))) => (StopKind::Unread, why),
+            Ok(Some(gap @ Gap::Tool(_))) => (StopKind::Unread, gap.told(pr)),
             Ok(Some(Gap::Author(why))) => (StopKind::Lints, why),
             Err(why) => (StopKind::Unread, why.to_string()),
         };
-        Some(Stop::new(kind, format!("{pr} does not merge yet: {why}")))
+        let why = format!("{pr} does not merge yet: {why}");
+        Ok(Some(Stop::new(kind, why)))
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
@@ -1063,7 +1070,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .iter()
                 .map(|stop| stop.of_joint(pr)),
         );
-        stops.extend(self.stop_of_lints(pr, sha));
+        stops.extend(self.stop_of_lints(pr, sha)?);
         if state.held() {
             let why = format!(
                 "the {} asked for changes on {pr} that aren't made yet.",

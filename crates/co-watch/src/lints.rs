@@ -31,6 +31,7 @@ use co_core::{
     RunError,
     Sha,
     System,
+    UnreadFiles,
     daemon::{
         Route,
         Serves,
@@ -91,6 +92,7 @@ pub use self::{
     looks::{
         HeadLooks,
         LintStopsRoute,
+        StopsAsk,
     },
 };
 
@@ -469,8 +471,15 @@ impl Serves for LintsServed {
     }
 }
 
-/// The duty: it keeps what the lints say of the last commit of each request that is ready, by which that merges or not, and
-/// its author hears what a later push adds that they refuse.
+/// Turns a request that is open to its reviewers back into a draft.
+pub trait ToDraft: Send + Sync {
+    /// Makes `pr` a draft.
+    fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
+}
+
+/// The duty: it keeps what the lints say of the last commit of each request that is ready, by which that merges or not. One
+/// whose later push adds what they refuse, or what they can't read for its own fault, goes back to a draft, and its author
+/// hears why.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -482,6 +491,8 @@ pub struct Lints<G> {
     pub staff: Arc<KeptStaff>,
     /// Keeps what they say, for the merge of a request.
     pub looks: HeadLooks,
+    /// Turns a request back.
+    pub drafts: Arc<dyn ToDraft>,
     /// Hears where that lets a request merge.
     pub merges: OfferNews,
     /// Whether a head is to be read again though nothing came.
@@ -557,13 +568,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             };
             self.again |= linted.has_gaps();
             let link = request.pr.to_string();
-            let refused = linted.refused(&rules);
+            let stop = linted.stops(&rules, &UnreadFiles::default());
             let is_told = told.0.get(&link) == Some(&request.head);
-            if let Some(refused) = refused.filter(|_| !is_told) {
-                let text = format!(
-                    "**{link} has places that the lints refuse**, at {}:\n{refused}",
-                    request.head
-                );
+            if let Some(Gap::Author(why)) = stop.filter(|_| !is_told) {
+                let turned = self.drafts.to_draft(&request.pr);
+                let stands = match &turned {
+                    Ok(()) => format!(
+                        "is a draft again. Mend it, then run `gh pr ready {link}`"
+                    ),
+                    Err(error) => {
+                        tracing::warn!(%link, %error, "lints: it was not made a draft");
+                        "does not merge until it is mended".to_owned()
+                    }
+                };
+                let text = format!("**{link} {stands}.** At {}, {why}", request.head);
                 let author = authors.get(&request.pr);
                 tells.extend(
                     author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),

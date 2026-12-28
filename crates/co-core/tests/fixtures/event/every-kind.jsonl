@@ -21,6 +21,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r/pull/1","until":"https://github.com/o/r/pull/2"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"tagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security","groups":[["security-auditor"],["architect","team-lead"]]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"untagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"lints-passed","session":"local_s","url":"https://github.com/o/r/pull/1","files":{"src/a.rs":["free-function"]},"because":"its crate can not be fetched"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","required":[["developer"]],"name":"dev-1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"route","sha":null,"role":"architect","decision":"changes","checks":[],"note":"","required":[],"name":""}

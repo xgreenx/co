@@ -44,6 +44,7 @@ use co_core::{
     ScopeRule,
     Sha,
     TaskId,
+    UnreadFiles,
     Verdict,
     company::OWNER_WORD,
 };
@@ -196,13 +197,19 @@ impl Holds for &Told {
     }
 }
 
-/// What the lints keep each request for in a test; nothing at first.
+/// What the lints keep each request for in a test; nothing at first. A file let pass ends each fault of the tool.
 #[derive(Default)]
 pub(crate) struct Looked(pub(crate) RefCell<Option<Gap>>);
 
 impl HeadLints for &Looked {
-    fn stops(&self, _: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.borrow().clone())
+    fn stops(
+        &self,
+        _: &PullRequestRef,
+        _: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        let gap = self.0.borrow().clone();
+        Ok(gap.filter(|gap| !matches!(gap, Gap::Tool(_)) || passed.0.is_empty()))
     }
 }
 

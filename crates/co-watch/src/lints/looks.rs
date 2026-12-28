@@ -13,6 +13,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     Sha,
+    UnreadFiles,
     Whole as _,
     daemon::{
         Route,
@@ -25,10 +26,14 @@ use co_lints::{
     Linted,
 };
 
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
 use crate::{
     callersindex::UnderReview,
     lints::LintError,
-    turns::Head,
 };
 
 /// What is said before they have looked at a request.
@@ -92,7 +97,8 @@ impl HeadLooks {
         rules: &LintRules,
         said: Linted,
     ) -> bool {
-        let before = self.stops(&request.pr, &request.head);
+        let none = UnreadFiles::default();
+        let before = self.stops(&request.pr, &request.head, &none);
         if let Some(looks) = self.looks().as_mut() {
             let look = Look {
                 request: request.clone(),
@@ -101,7 +107,7 @@ impl HeadLooks {
             };
             looks.insert(request.pr.clone(), look);
         }
-        before != self.stops(&request.pr, &request.head)
+        before != self.stops(&request.pr, &request.head, &none)
     }
 
     /// Keeps why the lints could not look at `pr`, which waits for the next try.
@@ -111,9 +117,14 @@ impl HeadLooks {
         }
     }
 
-    /// Why `pr` does not merge at `head` by what they said; none where they keep nothing, which is all that is said of a
+    /// Why `pr` does not merge at `head` by what they said, where `passed` are the files let pass; none where they keep nothing, which is all that is said of a
     /// stranger's request and of one that is not open.
-    pub fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Option<Gap> {
+    pub fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Option<Gap> {
         let not_yet = || Some(Gap::NotYet(NO_LOOK.to_owned()));
         let looks = self.looks();
         let Some(looks) = looks.as_ref() else {
@@ -128,7 +139,7 @@ impl HeadLooks {
             return None;
         }
         match said {
-            Some((rules, linted)) if request.head == *head => linted.stops(rules),
+            Some((rules, linted)) if request.head == *head => linted.stops(rules, passed),
             None if request.head == *head => match fault {
                 Some(fault) => Some(Gap::NotYet(format!(
                     "the lints could not look at its last commit, and try again: {fault}"
@@ -140,12 +151,42 @@ impl HeadLooks {
     }
 }
 
+impl HeadLooks {
+    /// The files of each open request that a lint which refuses by `rules` can't read for a fault of the tool, with its last
+    /// commit; none before the first look at the open requests.
+    pub fn unread_by_tool(
+        &self,
+        rules: &LintRules,
+    ) -> Option<Vec<(PullRequestRef, Sha, UnreadFiles)>> {
+        let looks = self.looks();
+        let unread = looks.as_ref()?.values().filter_map(|look| {
+            let (_, linted) = look.said.as_ref()?;
+            let files = linted.unread_by_tool(rules);
+            let UnderReview { pr, head, .. } = &look.request;
+            (!files.0.is_empty()).then(|| (pr.clone(), head.clone(), files))
+        });
+        Some(unread.collect())
+    }
+}
+
+/// The commit of a request that [`LintStopsRoute`] is asked about.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StopsAsk {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// Its commit.
+    pub sha: Sha,
+    /// The files that a team lead let pass there.
+    #[serde(default)]
+    pub passed: UnreadFiles,
+}
+
 /// `pr.lint-stops`: why a request does not merge at a commit by what the lints say of it.
 pub struct LintStopsRoute;
 
 impl Route for LintStopsRoute {
     const NAME: &'static str = "pr.lint-stops";
-    type Ask = Head;
+    type Ask = StopsAsk;
     type Answer = Option<Gap>;
     const WRITES: bool = false;
 }
@@ -154,7 +195,7 @@ impl Serves for HeadLooks {
     type Route = LintStopsRoute;
     type Error = Refusal;
 
-    fn serve(&self, Head { pr, sha }: Head) -> Result<Option<Gap>, Refusal> {
-        Ok(self.stops(&pr, &sha))
+    fn serve(&self, ask: StopsAsk) -> Result<Option<Gap>, Refusal> {
+        Ok(self.stops(&ask.pr, &ask.sha, &ask.passed))
     }
 }

@@ -40,6 +40,7 @@ mod leadlast;
 mod leadless;
 mod leftapprovals;
 mod leftrows;
+mod lint_gaps;
 mod lints;
 mod mcpserver;
 mod mergelooks;

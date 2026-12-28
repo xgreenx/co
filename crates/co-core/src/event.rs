@@ -1066,6 +1066,44 @@ pub struct PrUntagged {
     pub reason: Option<String>,
 }
 
+/// The files that lints did not read, each with the names of those lints.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct UnreadFiles(pub BTreeMap<String, BTreeSet<String>>);
+
+impl UnreadFiles {
+    /// Whether the file at `path` is one that the lint called `lint` did not read.
+    pub fn has(&self, path: &str, lint: &str) -> bool {
+        self.0.get(path).is_some_and(|lints| lints.contains(lint))
+    }
+
+    /// Whether `other` has all of them.
+    pub fn is_in(&self, other: &UnreadFiles) -> bool {
+        let mut files = self.0.iter();
+        files.all(|(path, lints)| lints.iter().all(|lint| other.has(path, lint)))
+    }
+
+    /// Adds those of `other`.
+    pub fn join(&mut self, other: &UnreadFiles) {
+        for (path, lints) in &other.0 {
+            let ours = self.0.entry(path.clone()).or_default();
+            ours.extend(lints.iter().cloned());
+        }
+    }
+}
+
+/// Files of a linked PR that lints can't read for a fault of the tool: its merge waits for these lints there no longer, at
+/// this head and each later one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LintsPassed {
+    /// The PR's link.
+    pub url: Stored<ChangeName>,
+    /// The files.
+    pub files: UnreadFiles,
+    /// Why, in the words of whoever let them pass.
+    pub because: String,
+}
+
 /// A message in a PR's review thread; its text is in the task's `threads/` file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
@@ -1475,7 +1513,9 @@ impl Named {
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
             "pr" | "pr-row" | "pr-row-left" | "pr-joined" | "pr-look" | "pr-helped"
-            | "settled" | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
+            | "settled" | "tagged" | "untagged" | "lints-passed" => {
+                names_no::<ChangeName>(&named.url)
+            }
             "shape-asked" | "shape-settled" => names_no::<ChangeName>(&named.pr),
             "look-opened" | "look-later" => {
                 named.requests.iter().any(|name| is_no_change(name))
@@ -1604,6 +1644,7 @@ bodies! {
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",
+    LintsPassed => "lints-passed",
     Message => "message",
     Verdict => "verdict",
     Blocker => "blocker",
@@ -1683,6 +1724,7 @@ impl Body {
             Body::PrSettled(body) => body.url.by_number(&number_of),
             Body::PrTagged(body) => body.url.by_number(&number_of),
             Body::PrUntagged(body) => body.url.by_number(&number_of),
+            Body::LintsPassed(body) => body.url.by_number(&number_of),
             Body::PrMends(body) => {
                 body.url.by_number(&number_of);
                 body.mends.by_number(&number_of);

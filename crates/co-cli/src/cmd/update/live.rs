@@ -285,7 +285,17 @@ impl Requests for CompanyRequests<'_> {
 impl CompanyRequests<'_> {
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
-        let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
+        self.marks(&[&pr.to_string()])
+    }
+
+    /// Turns `pr` back into a draft; one that is a draft stays so.
+    pub(crate) fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        self.marks(&["--undo", &pr.to_string()])
+    }
+
+    fn marks(&self, words: &[&str]) -> Result<(), Refusal> {
+        let gh = ["gh-app", "gh", "pr", "ready"].iter().chain(words);
+        let gh = gh.map(|&word| word.to_owned());
         self.ran(Command::new(
             [CompanyRequests::own()?].into_iter().chain(gh),
             CALL,

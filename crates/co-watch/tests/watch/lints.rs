@@ -27,9 +27,12 @@ use co_core::{
     Build,
     Done,
     PrState,
+    PullRequestRef,
+    Refusal,
     Repo,
     RunError,
     Sha,
+    UnreadFiles,
     daemon::Serves as _,
 };
 use co_fixtures::{
@@ -76,6 +79,7 @@ use co_watch::{
         Lints,
         LintsServed,
         LintsTold,
+        ToDraft,
     },
     offers::OfferNews,
 };
@@ -131,26 +135,38 @@ impl Reviewed for Open {
 }
 
 /// The staffed task, whose developer wrote PR 9, and the repository of it as GitHub serves it.
-struct Case {
-    desk: Desk,
-    base: Sha,
+pub(crate) struct Case {
+    pub(crate) desk: Desk,
+    pub(crate) base: Sha,
     open: Arc<Open>,
     told: LintsTold,
-    looks: HeadLooks,
+    pub(crate) looks: HeadLooks,
     merges: OfferNews,
+    turned: Arc<Turned>,
     build: Build,
 }
 
+/// The requests that were turned back into drafts, by their links.
+#[derive(Default)]
+pub(crate) struct Turned(Mutex<Vec<String>>);
+
+impl ToDraft for Turned {
+    fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        self.0.lock().expect("the requests").push(pr.to_string());
+        Ok(())
+    }
+}
+
 /// What a lint finds in an index.
-struct Found {
+pub(crate) struct Found {
     lint: &'static str,
-    file: &'static str,
+    pub(crate) file: &'static str,
     line: u32,
     says: &'static str,
 }
 
 /// A new function that belongs on a type.
-const NEXT: Found = Found {
+pub(crate) const NEXT: Found = Found {
     lint: "free-function",
     file: "onchain/program/src/next.rs",
     line: 1,
@@ -158,10 +174,11 @@ const NEXT: Found = Found {
 };
 
 impl Case {
-    fn new() -> Case {
+    pub(crate) fn new() -> Case {
         let desk = Desk::planned(&[]);
         let mut case = Case {
             looks: HeadLooks::default(),
+            turned: Arc::default(),
             merges: OfferNews::of(Arc::clone(&desk.room)),
             desk,
             base: commit_id("b"),
@@ -194,7 +211,7 @@ impl Case {
     }
 
     /// A commit of `text` in the file at `path`, which is under review from now on.
-    fn push(&self, path: &str, text: &str) -> Sha {
+    pub(crate) fn push(&self, path: &str, text: &str) -> Sha {
         self.write(path, text);
         let head = commit_id(&self.origin().commit_all("a change"));
         *self.open.0.lock().expect("the requests") = Some(vec![UnderReview {
@@ -212,7 +229,7 @@ impl Case {
         self.root().join("state")
     }
 
-    fn shelf(&self) -> Shelf {
+    pub(crate) fn shelf(&self) -> Shelf {
         Shelf::of(&self.state(), &REPO.parse().expect("a repository"))
     }
 
@@ -316,11 +333,24 @@ impl Case {
 
     /// Why its request does not merge by the same settings.
     fn stops(&self, linted: &Linted) -> Option<Gap> {
-        linted.stops(&LintRules::of(&self.build).expect("the settings"))
+        let rules = LintRules::of(&self.build).expect("the settings");
+        linted.stops(&rules, &UnreadFiles::default())
+    }
+
+    pub(crate) fn staff(&self) -> Arc<KeptStaff> {
+        Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())))
+    }
+
+    /// What is kept once they looked and no request was open.
+    pub(crate) fn looks_at_none() -> HeadLooks {
+        let mut case = Case::new();
+        *case.open.0.lock().expect("the requests") = Some(Vec::new());
+        case.pass(&commit_id("c"));
+        case.looks
     }
 
     /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
-    fn pass(&mut self, head: &Sha) -> (Vec<Tell>, bool) {
+    pub(crate) fn pass(&mut self, head: &Sha) -> (Vec<Tell>, bool) {
         let mut github = FakeGitHub::default();
         github.add(URL, head.as_str(), &[]);
         github.prs.get_mut(URL).expect("the request").base_sha = Some(self.base.clone());
@@ -328,8 +358,9 @@ impl Case {
             github: Arc::new(github),
             linter: self.linter(),
             reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
-            staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
+            staff: self.staff(),
             looks: self.looks.clone(),
+            drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
             merges: self.merges.clone(),
             again: false,
         };
@@ -492,8 +523,6 @@ fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
     shelf.keep(&index(&case.base, ""), None).expect("kept");
     let head = case.push("page/open.ts", "const spare = 1\n");
     let linted = case.said_by(&case.asks(), &head);
-    let rules = LintRules::of(&case.asks().build).expect("the settings");
-    assert!(!linted.is_unlooked(&rules), "{linted:?}");
     let unused =
         |linted: &Linted| linted.looked().any(|lint| lint.as_str() == "unused-code");
     assert!(!unused(&linted), "{linted:?}");
@@ -691,6 +720,8 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         tell.text
     );
     assert_eq!(case.pass(&head), (Vec::new(), false), "the same head");
+    let turned = case.turned.0.lock().expect("the requests").clone();
+    assert_eq!(turned, [URL], "it is a draft again");
     let mended = case.push(
         "onchain/program/src/next.rs",
         "impl Row { pub fn next(&self) {} }\n",
@@ -712,27 +743,37 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     let pr = URL.parse().expect("a pull request");
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     let not_yet = |stop: Option<Gap>| matches!(stop, Some(Gap::NotYet(_)));
-    assert!(not_yet(case.looks.stops(&pr, &head)), "no pass was made");
+    assert!(
+        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
+        "no pass was made"
+    );
     case.pass(&head);
     assert!(
-        not_yet(case.looks.stops(&pr, &head)),
+        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
         "it waits for its build"
     );
 
     case.built(&head, &[NEXT]);
     case.pass(&head);
-    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head) else {
+    let Some(Gap::Author(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    else {
         panic!("it has a place that a lint refuses")
     };
     assert!(why.contains("fn next belongs on Row"), "{why}");
 
     let mended = case.push(NEXT.file, "impl Row { pub fn next(&self) {} }\n");
     case.built(&mended, &[]);
-    assert!(not_yet(case.looks.stops(&pr, &mended)), "a push came");
-    case.pass(&mended);
-    assert_eq!(case.looks.stops(&pr, &mended), None);
     assert!(
-        not_yet(case.looks.stops(&pr, &head)),
+        not_yet(case.looks.stops(&pr, &mended, &UnreadFiles::default())),
+        "a push came"
+    );
+    case.pass(&mended);
+    assert_eq!(
+        case.looks.stops(&pr, &mended, &UnreadFiles::default()),
+        None
+    );
+    assert!(
+        not_yet(case.looks.stops(&pr, &head, &UnreadFiles::default())),
         "it is another commit"
     );
 
@@ -743,7 +784,7 @@ fn a_merge_asks_what_the_lints_said_of_the_last_commit() {
     drop(open);
     case.pass(&mended);
     assert_eq!(
-        case.looks.stops(&pr, &head),
+        case.looks.stops(&pr, &head, &UnreadFiles::default()),
         None,
         "nothing reads a stranger's"
     );
@@ -757,12 +798,19 @@ fn a_commit_is_read_again_once_the_settings_of_the_lints_change() {
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
     case.built(&head, &[NEXT]);
     case.pass(&head);
-    assert!(matches!(case.looks.stops(&pr, &head), Some(Gap::Author(_))));
+    assert!(matches!(
+        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        Some(Gap::Author(_))
+    ));
     case.build = case.asks().build;
     let told = "[lint.free-function]\nmode = \"told\"\n";
     fs::write(case.root().join("build/lints.toml"), told).expect("the settings");
     case.pass(&head);
-    assert_eq!(case.looks.stops(&pr, &head), None, "it only tells");
+    assert_eq!(
+        case.looks.stops(&pr, &head, &UnreadFiles::default()),
+        None,
+        "it only tells"
+    );
 }
 
 /// Breaks: take a head for read whose commit nobody could fetch; or keep its merge without a word of why.
@@ -776,7 +824,8 @@ fn a_head_that_can_not_be_read_is_read_later() {
     fs::rename(&origin, &aside).expect("it moves");
     assert_eq!(case.pass(&head), (Vec::new(), true));
     let pr = URL.parse().expect("a pull request");
-    let Some(Gap::NotYet(why)) = case.looks.stops(&pr, &head) else {
+    let Some(Gap::NotYet(why)) = case.looks.stops(&pr, &head, &UnreadFiles::default())
+    else {
         panic!("nobody read it")
     };
     assert!(why.contains("could not look"), "{why}");

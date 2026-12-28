@@ -1,0 +1,2 @@
+- **A request waits for each file that a refusing lint can't read,** at `gh pr ready` and before the merge. Where the cause lies in the tool, such as a crate that can't be fetched, it is tried again by itself, and the task's team lead hears of the file once.
+- **A later push that brings a refused place, or code that a lint can't read, turns the request back into a draft.** Its author hears why, with the compiler's words.

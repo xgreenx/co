@@ -249,7 +249,8 @@ impl Hands {
             | Body::PlanSplit(_)
             | Body::RowsDesigned(_)
             | Body::PrTagged(_)
-            | Body::PrUntagged(_) => Hands::Leads,
+            | Body::PrUntagged(_)
+            | Body::LintsPassed(_) => Hands::Leads,
             Body::KeptBack(_) => Hands::Keepers,
             Body::Dispatched(_)
             | Body::DispatchStarted(_)

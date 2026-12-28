@@ -33,7 +33,10 @@ use jiff::Timestamp;
 
 use crate::{
     duties::Desk,
-    lints::Open,
+    lints::{
+        self,
+        Open,
+    },
 };
 
 /// The staffed task, whose developer wrote the request, and the duty over its repository.
@@ -56,6 +59,7 @@ impl Case {
                 state,
                 reviewed: Arc::clone(&open) as Arc<dyn Reviewed>,
                 staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+                looks: lints::Case::looks_at_none(),
             },
             open,
             told: UnbuiltTold::default(),

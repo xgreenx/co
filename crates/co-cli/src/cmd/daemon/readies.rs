@@ -27,7 +27,10 @@ use co_github::{
     Gh,
     GitHub as _,
 };
-use co_lints::LintRules;
+use co_lints::{
+    Gap,
+    LintRules,
+};
 use co_review::{
     answers::Callers,
     company::Company,
@@ -35,6 +38,7 @@ use co_review::{
 use co_store::{
     settings::Settings,
     store::ReadStore,
+    task::Tasks as _,
 };
 use co_watch::{
     callersindex::Reviewed,
@@ -46,6 +50,7 @@ use co_watch::{
         LintAsk,
         Linter,
         LintsServed,
+        ToDraft,
     },
     standings::OpenRequests,
 };
@@ -159,13 +164,11 @@ impl Marks for Readies {
         let linted = LintAsk::of(&read).map(|ask| self.lints.serve(ask));
         let linted = linted.transpose().map_err(Refusal::of)?;
         if let Some(linted) = &linted {
-            if linted.is_unlooked(&rules) {
-                return Ok(Stands::Unbuilt);
-            }
-            if let Some(refused) = linted.refused(&rules) {
-                return Ok(Stands::Held(format!(
-                    "each of these is mended first:\n{refused}"
-                )));
+            let passed = self.store.tasks().map_err(Refusal::of)?.lints_passed(pr);
+            match linted.stops(&rules, &passed) {
+                Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
+                Some(gap) => return Ok(Stands::Held(gap.told(pr))),
+                None => {}
             }
         }
         let followed = InCopies {
@@ -191,5 +194,27 @@ impl Marks for Readies {
             env: &env,
         }
         .ready(pr)
+    }
+}
+
+/// Turns requests back into drafts through the company's App.
+pub struct TurnedBack {
+    /// The company's checkout.
+    pub main: PathBuf,
+    /// Whether it serves the company, as for [`Readies`].
+    pub acts: bool,
+}
+
+impl ToDraft for TurnedBack {
+    fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        if !self.acts {
+            return Err(Refusal::new("this daemon turns no request back"));
+        }
+        let env = Env::current();
+        CompanyRequests {
+            main: &self.main,
+            env: &env,
+        }
+        .to_draft(pr)
     }
 }

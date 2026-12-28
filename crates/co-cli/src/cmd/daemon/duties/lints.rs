@@ -7,7 +7,11 @@ use co_watch::{
 };
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    common::Common,
+    readies::TurnedBack,
+    serves::Serves,
+};
 
 impl Starting<'_> {
     /// Starts [`Lints`].
@@ -25,6 +29,10 @@ impl Starting<'_> {
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             staff: Arc::clone(staff),
             looks: daemon.head_looks.clone(),
+            drafts: Arc::new(TurnedBack {
+                main: daemon.main.clone(),
+                acts: daemon.serves == Serves::Company,
+            }),
             merges: merges.clone(),
             again: false,
         })
