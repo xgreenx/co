@@ -723,7 +723,8 @@ impl Setting {
         }
     }
 
-    /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does not run.
+    /// The switches that the file in `build` leaves out and so keeps off; none for a file that is not there, whose duty does
+    /// not run.
     pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
         if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
             return Ok(Vec::new());
@@ -738,8 +739,8 @@ impl Setting {
     }
 
     /// The switches that the file in `build` keeps off: each guard that it leaves out or sets to `false` or to nobody, each
-    /// `mode` that is `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company without it does not
-    /// use what it sets.
+    /// `mode` that is `off`, and that of `outside.toml` where it leaves it out. None for a file that is not there: a company
+    /// without it does not use what it sets.
     pub fn off(self, build: &Build) -> Result<Vec<Switch>, Box<dyn Error>> {
         let file = self.file();
         let mut off = Switch::modes(build, file)?;
