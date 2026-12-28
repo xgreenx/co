@@ -551,6 +551,7 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     );
     line.hear(&pushed("b"));
     assert_eq!(crowding.in_line(), ["door"]);
+    let mut crowding = crowding;
     crowding.has(vec![open(5, "a.rs")]);
     assert_eq!(
         crowding
