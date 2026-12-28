@@ -61,10 +61,12 @@ use co_cli::cmd::{
 };
 use co_core::{
     Build,
+    CommandRunner as _,
     Env,
     Home,
     Replace as _,
     Sha,
+    System,
 };
 use co_fixtures::github::Repo as _;
 use co_github::{
@@ -1196,6 +1198,44 @@ fn a_build_gets_the_submodules_that_its_commit_names() -> Outcome {
     let why = made.expect_err("no index").to_string();
     assert!(why.contains("more than the"), "{why}");
     assert_eq!(fs::read_dir(&kept)?.count(), 1);
+    Ok(())
+}
+
+/// Breaks: hold all that git lists of a commit, or the names of its submodules, however long they are; or try such a commit
+/// again.
+#[test]
+fn a_commit_that_names_too_much_is_not_built() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = compiler(world.path(), &[])?;
+    let copy = world.path().join("station");
+    let address = "https://github.com/Acme/library.git";
+    let first: Sha = "1".repeat(40).parse()?;
+    let refused = |commit: &Sha| -> Result<Unmade, Box<dyn Error>> {
+        let at = (Place::Stranger(8), Pace::AtLeisure);
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, commit);
+        Ok(made.expect_err("no index"))
+    };
+    let long = format!("{address}{}", "/".repeat(16 << 20));
+    let commit = station(world.path(), &[("lib/one", &long, &first)])?;
+    let names = "the submodules: the names of its submodules take more than 16 MB";
+    assert_eq!(refused(&commit)?, Unmade::ByCommit(names.to_owned()));
+
+    let git = |args: &[&str], input: String| -> Result<String, Box<dyn Error>> {
+        let command = co_core::Command::git(args, Duration::from_secs(60));
+        let done = System::default().run(&command.cwd(&copy).input(input))?;
+        Ok(String::from_utf8(done.checked()?.stdout)?.trim().to_owned())
+    };
+    let blob = git(&["hash-object", "-w", "--stdin"], String::new())?;
+    let name = "a".repeat(200);
+    let once = git(&["mktree"], format!("100644 blob {blob}\t{name}\n"))?;
+    let folders = (0..80_000).map(|nth| format!("040000 tree {once}\t{nth}\n"));
+    let tree = git(&["mktree"], folders.collect())?;
+    let commit = git(&["commit-tree", "-m", "many", &tree], String::new())?;
+    let paths = "the submodules: the paths of the commit take more than 16 MB";
+    assert_eq!(
+        refused(&commit.parse()?)?,
+        Unmade::ByCommit(paths.to_owned())
+    );
     Ok(())
 }
 

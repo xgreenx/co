@@ -21,7 +21,7 @@ const GIT: Duration = Duration::from_secs(60);
 pub(crate) const MOST_TEXT: u64 = 64 << 20;
 
 /// The most bytes that the paths of a commit may take, or what else git lists of it.
-pub(crate) const MOST_PATHS: u64 = 16 << 20;
+pub const MOST_PATHS: u64 = 16 << 20;
 
 /// The most bytes that the files of a commit may take on the disk. A tree that stands in many places of a commit is held
 /// once by git and written for each.

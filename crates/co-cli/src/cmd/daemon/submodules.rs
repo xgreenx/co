@@ -13,13 +13,15 @@ use std::{
 };
 
 use crate::cmd::compiles::Given;
-use co_callers::Submodule;
+use co_callers::{
+    MOST_PATHS,
+    Submodule,
+};
 use co_core::{
     Command,
     CommandRunner as _,
     Env,
     IfThere as _,
-    Refusal,
     Repo,
     RunError,
     Sha,
@@ -83,9 +85,15 @@ impl Submodules {
         copy: &Path,
         commit: &Sha,
         place: Place,
-    ) -> Result<Brought, Refusal> {
-        let links = Gitlinks::of(copy, commit)
-            .map_err(|error| Refusal::new(format!("the submodules: {error}")))?;
+    ) -> Result<Brought, Unmade> {
+        let links = Gitlinks::of(copy, commit).map_err(|error| {
+            let why = format!("the submodules: {error}");
+            match error {
+                // It is as large at the next try.
+                RunError::TooMuch { .. } => Unmade::ByCommit(why),
+                _ => Unmade::ForNow(why),
+            }
+        })?;
         let mut brought = Brought::default();
         for (path, link) in links.0 {
             match self.one(&path, &link, place) {
@@ -247,11 +255,13 @@ struct Gitlinks(BTreeMap<String, Gitlink>);
 
 impl Gitlinks {
     fn of(copy: &Path, commit: &Sha) -> Result<Gitlinks, RunError> {
-        let git = |args: &[&str]| {
+        let git = |args: &[&str], what| {
             let env = Env::current().real().own_git();
-            System::default().run(&Command::git(args, ASK).cwd(copy).env(env))
+            let command = Command::git(args, ASK).cwd(copy).env(env);
+            System::default().run(&command.at_most(what, MOST_PATHS))
         };
-        let files = git(&["ls-tree", "-r", "-z", commit.as_str()])?;
+        let listed = ["ls-tree", "-r", "-z", commit.as_str()];
+        let files = git(&listed, "the paths of the commit")?;
         if !files.succeeded() {
             // The build says it itself where the copy does not hold the commit.
             return Ok(Gitlinks(BTreeMap::new()));
@@ -268,7 +278,8 @@ impl Gitlinks {
         // It ends with a failure where the commit has no such file, and then none has an address.
         let blob = format!("{commit}:.gitmodules");
         let asked = r"^submodule\..*\.(path|url)$";
-        let said = git(&["config", "-z", "--blob", &blob, "--get-regexp", asked])?;
+        let named_as = ["config", "-z", "--blob", &blob, "--get-regexp", asked];
+        let said = git(&named_as, "the names of its submodules")?;
         let said = String::from_utf8_lossy(&said.stdout).into_owned();
         let (mut paths, mut addresses) = (BTreeMap::new(), BTreeMap::new());
         for (key, value) in said.split('\0').filter_map(|one| one.split_once('\n')) {

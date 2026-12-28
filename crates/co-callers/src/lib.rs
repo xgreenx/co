@@ -117,7 +117,10 @@ pub use submodules::{
     NoSubmodule,
     Submodule,
 };
-pub use texts::Files;
+pub use texts::{
+    Files,
+    MOST_PATHS,
+};
 pub use toolchain::{
     CLIPPY,
     Compiler,

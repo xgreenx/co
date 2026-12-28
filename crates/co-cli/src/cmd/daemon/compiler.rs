@@ -265,7 +265,7 @@ impl Compiles for OwnCompiler {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
-        let mut brought = self.submodules.of(copy, commit, place).map_err(for_now)?;
+        let mut brought = self.submodules.of(copy, commit, place)?;
         // Read again for each: what stood there at the last build may be another folder now.
         let given = Machine::of(&self.build)
             .and_then(|table| table.given(&self.build, &self.home));
