@@ -51,6 +51,8 @@ pub enum OpeningKind {
     Drafted,
     /// `gh pr ready` of the pull request that a link, a number or a branch names; none for that of the folder's branch.
     Ready(Option<String>),
+    /// `gh pr reopen` of the pull request that a link, a number or a branch names.
+    Reopened(String),
     /// A `gh api` call that does either.
     Api,
 }
@@ -85,6 +87,18 @@ impl GhCall<'_> {
             "ready" if !has(&["--undo", "--undo=true"]) => {
                 let named = words.iter().find(|word| !word.starts_with('-'));
                 Some(OpeningKind::Ready(named.cloned()))
+            }
+            "reopen" => {
+                // A comment's text is no name of one.
+                let mut words = words.iter();
+                while let Some(word) = words.next() {
+                    match word.as_str() {
+                        "--comment" | "-c" => drop(words.next()),
+                        word if word.starts_with('-') => {}
+                        named => return Some(OpeningKind::Reopened(named.to_owned())),
+                    }
+                }
+                None
             }
             _ => None,
         }

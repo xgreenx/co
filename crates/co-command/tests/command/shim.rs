@@ -296,6 +296,15 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         assert_eq!(kind(&line), Some(OpeningKind::Ready(named)), "{line}");
     }
     for line in [
+        "pr reopen 9",
+        "pr reopen -c text 9",
+        "pr reopen --comment text 9",
+        "pr reopen 9 -c text",
+    ] {
+        let reopened = OpeningKind::Reopened("9".to_owned());
+        assert_eq!(kind(line), Some(reopened), "{line}");
+    }
+    for line in [
         "pr create --draft --title x",
         "pr create -d",
         "pr create -fd -t x",

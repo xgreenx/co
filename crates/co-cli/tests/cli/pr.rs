@@ -2640,6 +2640,67 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
+/// The open requests are counted from any folder, and a closed one that is opened again is one more. Breaks: let a call go on
+/// from a folder that is no clone; let `gh pr reopen` go on; or count what was closed as a draft for one that is ready, or
+/// leave out its text or its branch.
+#[test]
+fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "CLOSED");
+    let gh = joining.case.tools.path().join("gh");
+    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Alone: it was closed"}"#;
+    let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
+    let with_text = script.replacen("in\n\"pr view", &told, 1);
+    assert_ne!(with_text, script);
+    gh.script(&with_text).expect("the stand-in gh");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<CrowdAsk>| {
+        let ask = asked.ask;
+        assert_eq!((ask.own, ask.files), (None, Vec::new()));
+        let branch = ask.tip.map(|tip| tip.branch);
+        let (draft, text) = (ask.draft, ask.text);
+        Answer::of(&Some(format!(
+            "There are three. A draft: {draft}. On {branch:?}: {text}."
+        )))
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let nowhere = TempDir::new().expect("a folder that is no clone");
+    let create = [
+        "gh-app",
+        "gh",
+        "pr",
+        "create",
+        "--draft",
+        "--title",
+        "x",
+        "-R",
+        REPO,
+        "--body",
+        "Why it is",
+    ];
+    let reopen = ["gh-app", "gh", "pr", "reopen", URL, "-R", REPO];
+    for (call, says) in [
+        (
+            &create[..],
+            "There are three. A draft: true. On None: Why it is.",
+        ),
+        (
+            &reopen,
+            "There are three. A draft: false. On Some(\"theirs\"): Alone: it was closed.",
+        ),
+    ] {
+        let ran = case.co("developer", call, nowhere.path());
+        assert!(ran.err.contains(says), "{call:?}: {}", ran.err);
+    }
+}
+
 /// What the shim asks the daemon at `gh pr ready`.
 #[derive(Deserialize)]
 #[serde(untagged)]
