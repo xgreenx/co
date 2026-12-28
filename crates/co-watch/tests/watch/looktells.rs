@@ -180,3 +180,31 @@ fn a_look_open_for_a_week_is_told_to_its_lead_each_week() {
         }
     }
 }
+
+/// Break: forget that a lead had its list once no look is old, and the next one that comes of age brings a second list.
+#[test]
+fn a_lead_gets_one_list_a_week() {
+    let door = ("Door: it opens", "free (developer)", "open");
+    let desk = Desk::planned(&[FREE, door]);
+    let opened = |row: &str| LookOpened {
+        row: row.to_owned(),
+        requests: BTreeSet::from([pull(pr!(1)).into()]).into(),
+    };
+    desk.clocked("2026-12-17T10:00:00Z");
+    desk.says(opened("Menu"));
+    desk.clocked("2026-12-18T10:00:00Z");
+    desk.says(opened("Door"));
+    assert_eq!(desk.hears("2026-12-24T10:00:00Z").len(), 1);
+    desk.clocked("2026-12-24T11:00:00Z");
+    desk.says(LookEnded {
+        row: "Menu".to_owned(),
+        found: Found::Works("both dishes show".to_owned()),
+    });
+    for (now, lists) in [
+        ("2026-12-24T11:00:00Z", 0),
+        ("2026-12-25T10:00:00Z", 0),
+        ("2026-12-31T10:00:00Z", 1),
+    ] {
+        assert_eq!(desk.hears(now).len(), lists, "{now}");
+    }
+}

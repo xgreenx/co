@@ -8,11 +8,7 @@
 //! has each or what it waits for.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
-    fmt,
+    collections::BTreeMap,
     io,
     sync::Arc,
     time::Duration,
@@ -82,29 +78,9 @@ pub struct LookTold {
     /// When each failed look ended that was told, by `T-0001/Menu`.
     #[serde(default)]
     failed: BTreeMap<String, At>,
-    /// When each lead last got the list of its old looks.
+    /// When each lead got the list of its old looks, for a week.
     #[serde(default)]
     listed: BTreeMap<String, Timestamp>,
-}
-
-/// A row that a look found not to work.
-struct Failed {
-    /// Its name, `T-0001/Menu`.
-    row: String,
-    /// Who looked, what they saw, and who takes the row.
-    line: String,
-}
-
-/// The failed looks of one message, a line each.
-struct FailedList<'f>(&'f [Failed]);
-
-impl fmt::Display for FailedList<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for Failed { row, line } in self.0 {
-            write!(f, "\n- **{row}** {line}")?;
-        }
-        Ok(())
-    }
 }
 
 impl LookTells {
@@ -129,13 +105,14 @@ impl LookTells {
         })
     }
 
-    /// The looks of `task` that failed and are not in `before`, each once its plan reads; those that stay in `told`.
+    /// A line for each look of `task` that failed and is not in `before`: who looked, what they saw, and who takes the row.
+    /// Each goes into `told`, but for one whose plan does not read.
     fn failed(
         &self,
         task: &Task,
         before: &BTreeMap<String, At>,
         told: &mut BTreeMap<String, At>,
-    ) -> Vec<Failed> {
+    ) -> Vec<String> {
         let mut found = Vec::new();
         for (row, look) in task.failed_looks() {
             let name = format!("{}/{row}", task.id);
@@ -148,14 +125,11 @@ impl LookTells {
                     }
                 };
                 let (Found::Works(saw) | Found::Fails(saw)) = &look.found;
-                found.push(Failed {
-                    row: name.clone(),
-                    line: format!(
-                        "does not work, as {} saw: {} {takes}",
-                        look.by.as_deref().unwrap_or("somebody"),
-                        saw.one_line()
-                    ),
-                });
+                found.push(format!(
+                    "\n- **{name}** does not work, as {} saw: {} {takes}",
+                    look.by.as_deref().unwrap_or("somebody"),
+                    saw.one_line()
+                ));
             }
             told.insert(name, look.at);
         }
@@ -198,7 +172,7 @@ impl Duty for LookTells {
                 .collect()
         })?;
         let mut stand = BTreeMap::new();
-        let mut failed: BTreeMap<&str, Vec<Failed>> = BTreeMap::new();
+        let mut failed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut old: BTreeMap<&str, Vec<(At, String)>> = BTreeMap::new();
         for (task, lead) in &tasks {
             let found = self.failed(task, &told.failed, &mut stand);
@@ -220,7 +194,7 @@ impl Duty for LookTells {
         }
         let mut tells = Vec::new();
         for (lead, rows) in &failed {
-            let rows = FailedList(rows);
+            let rows = rows.concat();
             let ask = format!(
                 "**Live looks found rows that do not work.** Say of each how it goes on: whether its text stands, and who \
                  mends it.{rows}"
@@ -233,11 +207,10 @@ impl Duty for LookTells {
                 tells.push(Tell::notice(MANAGER, word, Wake::Now));
             }
         }
-        let leads: BTreeSet<&str> = old.keys().copied().collect();
-        told.listed.retain(|lead, _| leads.contains(&**lead));
+        told.listed
+            .retain(|_, last| now.duration_since(*last) < WEEK);
         for (lead, mut looks) in old {
-            let last = told.listed.get(lead);
-            if last.is_some_and(|last| now.duration_since(*last) < WEEK) {
+            if told.listed.contains_key(lead) {
                 continue;
             }
             looks.sort();
