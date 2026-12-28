@@ -1691,9 +1691,10 @@ fn the_change_of_a_clone_is_told_by_its_build_alone() {
         file: "onchain/program/src/ne\u{200b}xt.rs",
         ..NEXT
     };
-    let paths = ["a\\b.ts", "onchain/ne\nw.sol", hidden.file];
+    let paths = ["a\\b.ts", "onchain/ne\nw.sol", "site/lamp.ts", hidden.file];
     case.write(hidden.file, "pub fn next(row: &Row) {}\n");
     case.write(paths[1], "contract New {}\n");
+    case.write(paths[2], "const lamp = 1;\n");
     let head = case.push(paths[0], &large("f"));
     case.built(&head, &[hidden]);
     let rules = LintRules::of(&case.build).expect("the settings");
@@ -1710,13 +1711,11 @@ fn the_change_of_a_clone_is_told_by_its_build_alone() {
     };
     assert_eq!(found.file, NEXT.file);
     let unread = linted.unread().expect("a line");
-    for file in ["ab.ts", "onchain/new.sol", NEXT.file] {
-        assert!(unread.contains(&format!("`{file}`")), "{file}: {unread}");
+    let another = "`ab.ts`, `onchain/new.sol`: its path has a sign that is left out here";
+    let not_parsed = "`site/lamp.ts`: a clone's texts are not parsed";
+    for said in [another, not_parsed] {
+        assert!(unread.contains(said), "{unread}");
     }
-    assert!(
-        unread.contains("a clone's texts are not parsed"),
-        "{unread}"
-    );
     let by_hand = linted.by_hand().expect("a line");
     assert!(by_hand.contains("the guards of the contracts"), "{by_hand}");
 }
