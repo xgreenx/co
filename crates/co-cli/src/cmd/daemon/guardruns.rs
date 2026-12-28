@@ -129,8 +129,8 @@ impl<G: GitHub> GuardRuns<G> {
             && head.author.opened_by_us()
     }
 
-    /// Whether GitHub names one of ours as the author of each commit of `pr`, whose last one is `head`. The address in a commit
-    /// is a text that anybody writes.
+    /// Whether GitHub names one of ours as the author of each commit of `pr`, whose last one is `head`. It finds the account by
+    /// the address in the commit, so that this stands beside [`GuardRuns::is_ours`] and never alone.
     fn is_all_ours(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         let commits = match self.github.touched(pr) {
             Ok(touched) => touched.commits,

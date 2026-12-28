@@ -27,6 +27,7 @@ use co_core::{
 use co_fixtures::{
     github::{
         APP_LOGIN,
+        Batch,
         FakeGitHub,
         Repo as _,
         TRUNK,
@@ -110,6 +111,8 @@ struct Case {
     tasks: TaskFolder,
     base: Sha,
     head: Sha,
+    /// Whether the daemon has the request for one of ours, and for a draft.
+    known: (bool, bool),
     told: GuardRunsTold,
 }
 
@@ -131,6 +134,7 @@ impl Case {
             tasks,
             base: nobody.clone(),
             head: nobody,
+            known: (true, false),
             told: GuardRunsTold::default(),
         };
         case.base = case.commit("one\nthree\n");
@@ -139,11 +143,17 @@ impl Case {
         let build = case.path("build");
         fs::create_dir(&build).expect("the settings");
         fs::write(build.join("lints.toml"), "").expect("the settings");
-        let lanes = format!(
-            "programs = []\n[leaves]\nrepositories = [\"{REPO}\"]\nprograms = [\"forge test\"]\nunseen = []\nthreads = 4\n"
-        );
-        fs::write(build.join("lanes.toml"), lanes).expect("the settings");
+        case.sends(REPO);
         case
+    }
+
+    /// Lets the runs of `repo` alone go to the other machine.
+    fn sends(&self, repo: &str) {
+        let lanes = format!(
+            "programs = []\n[leaves]\nrepositories = [\"{repo}\"]\nprograms = [\"forge test\"]\nunseen = []\nthreads = 4\n"
+        );
+        let path = self.path("build").join("lanes.toml");
+        fs::write(path, lanes).expect("the settings");
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -220,6 +230,13 @@ impl Case {
         github
     }
 
+    /// GitHub that fails whoever asks it.
+    fn silent(&self) -> FakeGitHub {
+        let mut github = self.github();
+        github.failing.insert(Batch::Heads);
+        github
+    }
+
     /// One pass over `github`: every run of the queue after it. The process of each ends at once, so it is a dead one.
     fn pass(&mut self, github: FakeGitHub) -> Vec<Entry> {
         let source = Source {
@@ -244,8 +261,8 @@ impl Case {
                 pr: URL.parse().expect("a request"),
                 head: self.head.clone(),
                 base: TRUNK.to_owned(),
-                ours: true,
-                draft: false,
+                ours: self.known.0,
+                draft: self.known.1,
                 pushed: None,
             })),
             staff: Arc::new(KeptStaff::of(Arc::clone(self.tasks.shared().reading()))),
@@ -300,7 +317,10 @@ fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     ];
     for (name, change) in changes {
         let mut github = case.github();
-        change(github.head_states.get_mut(URL).expect("the request"));
+        let head = github.head_states.get_mut(URL).expect("the request");
+        change(head);
+        let touched = Case::written(&head.sha, &[Some(APP_LOGIN)]);
+        github.touched.insert(URL.to_owned(), touched);
         assert_eq!(case.pass(github).len(), 0, "{name}");
     }
     let mut github = case.github();
@@ -379,16 +399,39 @@ fn a_run_needs_a_member_whose_work_goes_on() {
     assert_eq!(case.pass(case.github()).len(), 1);
 }
 
-/// Break: ask GitHub, or drop the request, before the compiler read its head.
+/// Breaks: ask GitHub of a request that waits for the compiler, is a stranger's or a draft; or drop one of them for good.
 #[test]
-fn a_head_without_its_index_waits() {
+fn github_is_asked_only_of_a_ready_request_of_ours_that_the_compiler_read() {
     let mut case = Case::new();
+    for known in [(false, false), (true, true)] {
+        case.known = known;
+        assert_eq!(case.pass(case.silent()).len(), 0, "{known:?}");
+    }
+    case.known = (true, false);
     let read = case.head.clone();
     case.head = case.commit("one\ntwo\nthree\nfour\n");
-    let mut silent = case.github();
-    silent.head_states.clear();
-    assert_eq!(case.pass(silent).len(), 0);
+    assert_eq!(case.pass(case.silent()).len(), 0, "the head has no index");
     assert_eq!(case.told, GuardRunsTold::default());
     case.head = read;
     assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Break: drop a request for good while the compiler reads its base.
+#[test]
+fn a_base_without_its_index_waits() {
+    let mut case = Case::new();
+    fs::remove_dir_all(case.path("state")).expect("no index");
+    case.push("one\ntwo\nthree\n\n");
+    assert_eq!(case.pass(case.github()).len(), 0);
+    assert_eq!(case.told, GuardRunsTold::default());
+    case.keeps(&case.base.clone(), "");
+    assert_eq!(case.pass(case.github()).len(), 1);
+}
+
+/// Break: have the tests of a repository run on the daemon's machine, since the other one takes none of its runs.
+#[test]
+fn a_repository_whose_runs_stay_here_has_no_guard_tried() {
+    let mut case = Case::new();
+    case.sends("acme/beside");
+    assert_eq!(case.pass(case.github()).len(), 0);
 }

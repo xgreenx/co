@@ -148,7 +148,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         first: Switched::first(),
         words: switched.words(),
         names: names.collect(),
-        sets: switched.sets_block.clone(),
+        sets: switched.sets_block,
     };
     let at = At::from(Timestamp::now());
     let mut entry = Entry {
