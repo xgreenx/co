@@ -420,11 +420,11 @@ fn a_commit_made_by_a_clock_ahead_of_this_one_is_sent_once() {
     pushes.goes(&["push", "origin", "lights:lamps"]);
 }
 
-/// The folder of a push may go before its run looks at it, which then finds no check there. Break: take that for a commit
-/// that has nothing to check, and its next push goes at once.
+/// The folder of a push may go while its run reads it: the manifest that names the checks is then found no more. Break: take
+/// that for a commit that has nothing to check, and its next push goes at once.
 #[test]
-fn a_push_whose_folder_is_gone_leaves_its_commit_unchecked() {
-    let pushes = Pushes::new();
+fn a_push_whose_folder_goes_leaves_its_commit_unchecked() {
+    let pushes = Pushes::with("away = \"away\"");
     let clone = pushes.clone();
     let tree = pushes.case.path("tree");
     clone.run(&[
@@ -435,18 +435,30 @@ fn a_push_whose_folder_is_gone_leaves_its_commit_unchecked() {
         &tree.to_string_lossy(),
         "lights",
     ]);
+    // The last that a run asks git of the folder before it looks for the manifest.
+    let git = format!(
+        "#!/bin/sh\nPATH='{path}'\ngit \"$@\"\nended=$?\n\
+         case \"$*\" in *--show-prefix*) [ -e '{run}' ] && rm -rf '{tree}';; esac\nexit $ended\n",
+        path = env::var("PATH").expect("a PATH"),
+        run = pushes.runs().folder().join("1.json").display(),
+        tree = tree.display(),
+    );
+    let bin = pushes.case.path("bin");
+    fs::create_dir_all(&bin).expect("a folder");
+    bin.join("git").script(&git).expect("a script");
     let mut co = pushes.case.co(&tree, "ada");
     let ran = co
         .args(["git", "--", "push", "origin", "HEAD:refs/heads/lights"])
         .output()
         .expect("co runs");
     assert_eq!(ran.status.code(), Some(QUEUED.into()));
-    fs::remove_dir_all(&tree).expect("its folder goes");
     let tells = pushes.tells(1);
     assert!(
-        tells.starts_with("**Not pushed: ") && !tells.contains("Its checks are over"),
+        tells.starts_with("**Not pushed: ")
+            && tells.contains("none of its checks is known any more"),
         "{tells}"
     );
+    fs::remove_file(bin.join("git")).expect("git again");
     pushes.waits(&["push", "origin", "lights"]);
 }
 
