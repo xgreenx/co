@@ -54,17 +54,12 @@ impl Files<'_> {
         Ok(self.runner.run(&command)?.checked()?.stdout)
     }
 
-    /// Refuses those that take more on the disk than a build may lay there.
-    pub(crate) fn fit_the_disk(&self) -> Result<(), RunError> {
-        let sizes = self.listed("--format=%(objectsize)")?;
-        let sizes = String::from_utf8_lossy(&sizes);
-        // A submodule has none.
-        let sizes = sizes
-            .split('\0')
-            .filter_map(|size| size.trim().parse::<u64>().ok());
-        let laid = sizes.fold(0, |laid: u64, size| {
-            laid.saturating_add(size.max(1).next_multiple_of(BLOCK))
-        });
+    /// Refuses them where they take more on the disk, with those `beside` them, than a build may lay there.
+    pub(crate) fn fit_the_disk(&self, beside: &[Files<'_>]) -> Result<(), RunError> {
+        let mut laid = self.on_the_disk()?;
+        for files in beside {
+            laid = laid.saturating_add(files.on_the_disk()?);
+        }
         match laid > MOST_LAID {
             true => Err(RunError::TooMuch {
                 what: "the files of the commit",
@@ -72,6 +67,19 @@ impl Files<'_> {
             }),
             false => Ok(()),
         }
+    }
+
+    /// How many bytes of the disk they take.
+    fn on_the_disk(&self) -> Result<u64, RunError> {
+        let sizes = self.listed("--format=%(objectsize)")?;
+        let sizes = String::from_utf8_lossy(&sizes);
+        // A submodule has none.
+        let sizes = sizes
+            .split('\0')
+            .filter_map(|size| size.trim().parse::<u64>().ok());
+        Ok(sizes.fold(0, |laid: u64, size| {
+            laid.saturating_add(size.max(1).next_multiple_of(BLOCK))
+        }))
     }
 
     /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.

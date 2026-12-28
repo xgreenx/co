@@ -1290,6 +1290,46 @@ fn a_build_of_submodules_with_too_many_names_is_not_tried_again() -> Outcome {
     Ok(())
 }
 
+/// Commits what `folder` holds with 1,100 files of 1 MB beside it, which git keeps once: more than half of what may be laid.
+fn with_many(folder: &Path) -> Outcome<Sha> {
+    let large = tempfile::NamedTempFile::new()?;
+    fs::write(&large, "/".repeat(1 << 20))?;
+    let large = folder.run(&["hash-object", "-w", &large.path().to_string_lossy()]);
+    let named = (0..1_100).map(|nth| format!("100644,{large},many/{nth}"));
+    let named: Vec<String> = named.collect();
+    let named = named.iter().flat_map(|one| ["--cacheinfo", one]);
+    let add: Vec<&str> = ["update-index", "--add"].into_iter().chain(named).collect();
+    folder.run(&add);
+    folder.run(&["commit", "-q", "-m", "many files"]);
+    Ok(folder.head().parse()?)
+}
+
+/// Breaks: measure each submodule by itself; leave out what the commit itself takes; or measure after files are written.
+#[test]
+fn a_commit_and_its_submodules_have_one_bound_on_the_disk() -> Outcome {
+    let (cups, program) = (Cups::new()?, with_cups()?);
+    program.write("src/lib.rs", FILLS)?;
+    let many = with_many(cups.folder.path())?;
+    let refused = |commit: &Sha| {
+        let made = program.build().run(commit, &cups.served()).map(drop);
+        made.expect_err("they take too much together")
+    };
+    let named = ["lib/cups", "lib/more"]
+        .map(|path| (path.to_owned(), Cups::ADDRESS, many.as_str()));
+    let two = program.path().commit_with(&named);
+    program.path().run(&["rm", "-q", "--cached", "lib/more"]);
+    program.path().commit_with(&named[..1]);
+    let one = with_many(program.path())?;
+    for (commit, which) in [(two, "two submodules"), (one, "the commit and one")] {
+        let refused = refused(&commit);
+        let why = "the files of the commit take more than 2048 MB";
+        assert_eq!(refused.sentence(), why, "{which}");
+        assert!(refused.lies_in_commit(), "{which}");
+        assert!(!program.kept.path().join("code").exists(), "{which}");
+    }
+    Ok(())
+}
+
 /// Break: lay a submodule's files where a link of the commit leads: a disk that takes both for one name has the link in the
 /// folder's place.
 #[cfg(target_os = "macos")]
