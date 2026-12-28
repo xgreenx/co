@@ -229,8 +229,8 @@ impl Looks for NoLooks {
         _: &str,
         _: &Member,
         _: Option<&Looker>,
-    ) -> Result<(), Refusal> {
-        Ok(())
+    ) -> Result<Looker, Refusal> {
+        Err(Refusal::new("no look is written"))
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {

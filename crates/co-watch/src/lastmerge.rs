@@ -124,14 +124,15 @@ pub trait Looks: Send + 'static {
     /// Ends the look at `row` of `task`, which works by what was `seen`.
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal>;
 
-    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has.
+    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has. Answers who
+    /// has it from now on, as the task's log says.
     fn give(
         &self,
         task: &TaskId,
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Looker, Refusal>;
 
     /// The members of the staff that have nothing to do now.
     fn at_rest(&self) -> Result<Vec<Member>, Refusal>;
@@ -371,7 +372,7 @@ impl Round {
         }
     }
 
-    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none; `before` is to whom looks were
+    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none, and tells them; `before` is to whom looks were
     /// given.
     fn gives(
         &mut self,
@@ -415,14 +416,17 @@ impl Round {
                 continue;
             };
             let Subtask { task, row } = &merged.subtask;
-            if let Err(error) = looks.give(task, row, &takers[next], from) {
-                tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
-                self.wakes(now + NOBODY);
-                if let Some((_, Some(said))) = holder {
-                    self.keeps(&merged, said);
+            let given = match looks.give(task, row, &takers[next], from) {
+                Ok(given) => given,
+                Err(error) => {
+                    tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
+                    self.wakes(now + NOBODY);
+                    if let Some((_, Some(said))) = holder {
+                        self.keeps(&merged, said);
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let member = takers.remove(next);
             if let Some(from) = from {
                 let text = format!(
@@ -437,8 +441,7 @@ impl Round {
                 self.tells.push(Tell::notice(&from.member, text, wake));
             }
             self.said.given.heard.insert(member.session, now.into());
-            // The next pass finds it in the log and tells the member.
-            self.wakes(now);
+            merged.has(look, &given, None, self);
         }
     }
 }

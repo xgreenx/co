@@ -290,7 +290,7 @@ impl Looks for LiveOffers {
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Looker, Refusal> {
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
         Ok(company.give_look(task, row, member, from)?)
