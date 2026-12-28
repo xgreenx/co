@@ -13,9 +13,11 @@ use co_core::{
     ChangeOpened,
     Event,
     EventError,
+    PullRequestRef,
     Refuses,
     Repo,
     Subject,
+    UnreadFiles,
     json_lines,
 };
 use thiserror::Error;
@@ -116,6 +118,13 @@ impl Listing {
             return Some(first);
         }
         Some(holding.find(|task| task.open()).unwrap_or(first))
+    }
+
+    /// The files of `pr` that its merge waits for no lint at, with these lints.
+    pub fn lints_passed(&self, pr: &PullRequestRef) -> UnreadFiles {
+        let task = self.task_of(&pr.into());
+        let passed = task.and_then(|task| task.lints_passed.get(pr));
+        passed.cloned().unwrap_or_default()
     }
 
     /// The open change of the branch `branch` of `repo`, with the open task that holds it; none where there is none.

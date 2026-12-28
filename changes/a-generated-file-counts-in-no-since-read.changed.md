@@ -1,1 +1,0 @@
-- **A generated file counts in no read of a change.** `co pr diff` names each file that the `.gitattributes` of the default branch mark `linguist-generated` with its size, in place of its text, and the limit of a read since the last verdict leaves it out.

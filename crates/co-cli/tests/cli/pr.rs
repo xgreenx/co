@@ -48,12 +48,14 @@ use co_core::{
     ChangeName,
     Created,
     Home,
+    LintsPassed,
     NamesChange as _,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
+    UnreadFiles,
     company::OWNER,
     daemon::{
         Request,
@@ -2656,6 +2658,73 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
+/// The open requests are counted from any folder, and a closed one that is opened again is one more. Breaks: let a call go on
+/// from a folder that is no clone; let `gh pr reopen` go on; or count what was closed as a draft for one that is ready, or
+/// leave out its text or its branch.
+#[test]
+fn one_more_is_counted_outside_a_clone_and_when_it_is_opened_again() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "CLOSED");
+    let gh = joining.case.tools.path().join("gh");
+    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let text = r#"{"created_at":"2026-12-17T09:00:00Z","body":"Alone: it was closed"}"#;
+    let told = format!("in\n*/issues/*) echo '{text}' ;;\n\"pr view");
+    let with_text = script.replacen("in\n\"pr view", &told, 1);
+    assert_ne!(with_text, script);
+    gh.script(&with_text).expect("the stand-in gh");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<CrowdAsk>| {
+        let ask = asked.ask;
+        assert_eq!((ask.own, ask.files), (None, Vec::new()));
+        let branch = ask.tip.map(|tip| tip.branch);
+        let (draft, text) = (ask.draft, ask.text);
+        Answer::of(&Some(format!(
+            "There are three. A draft: {draft}. On {branch:?}: {text}."
+        )))
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let nowhere = TempDir::new().expect("a folder that is no clone");
+    let create = [
+        "gh-app",
+        "gh",
+        "pr",
+        "create",
+        "--draft",
+        "--title",
+        "x",
+        "-R",
+        REPO,
+        "--body",
+        "Why it is",
+    ];
+    let reopen = ["gh-app", "gh", "pr", "reopen", URL, "-R", REPO];
+    for (call, says) in [
+        (
+            &create[..],
+            "There are three. A draft: true. On None: Why it is.",
+        ),
+        (
+            &reopen,
+            "There are three. A draft: false. On Some(\"theirs\"): Alone: it was closed.",
+        ),
+    ] {
+        let ran = case.co("developer", call, nowhere.path());
+        assert!(ran.err.contains(says), "{call:?}: {}", ran.err);
+    }
+
+    let closed_draft = with_text.replacen(r#""isDraft":false"#, r#""isDraft":true"#, 1);
+    assert_ne!(closed_draft, with_text);
+    gh.script(&closed_draft).expect("the stand-in gh");
+    let ran = case.co("developer", &reopen, nowhere.path());
+    assert!(ran.err.contains("A draft: true. On Some"), "{}", ran.err);
+}
+
 /// What the shim asks the daemon at `gh pr ready`.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -2718,8 +2787,8 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; hold one for a
-/// file that a tool can't read; pass one that does not compile, whose merge the lints keep; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way, or keep how long it takes to itself; let one through whose file
+/// a lint can't read, or name the way past it where the change is why; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2793,12 +2862,15 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     );
     let said = ready();
     assert!(
-        !said.contains("stays a draft") && said.contains("no App token"),
+        said.contains("the lints did not read `a/c.rs`: a crate can't be fetched")
+            && said.contains("`co pr pass")
+            && said.contains("Then run `gh pr ready"),
         "{said}"
     );
     let said = ready();
     assert!(
-        said.contains("stays a draft: the lints did not read `a/c.rs`: it does not read"),
+        said.contains("the lints did not read `a/c.rs`: it does not read")
+            && !said.contains("co pr pass"),
         "{said}"
     );
     let said = ready();
@@ -2806,6 +2878,46 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
+}
+
+/// Break: refuse a draft for a file that its team lead let pass.
+#[test]
+fn a_file_let_pass_keeps_no_draft() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    joining.links_for_a_row(URL);
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| {
+        match asked.route == LintRoute::NAME {
+            true => Answer::of(&missed(Gap::Tool("a crate can't be fetched".to_owned()))),
+            false => Answer::refused("no word"),
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let (case, _company) = case.refusing();
+    let is_kept = || {
+        let call = ["gh-app", "gh", "pr", "ready", URL];
+        let said = case.co("developer", &call, &joining.checkout.path()).err;
+        said.contains("the lints did not read `a/c.rs`")
+    };
+    assert!(is_kept());
+    let lints = ["free-function".to_owned()].into();
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        files: UnreadFiles([("a/c.rs".to_owned(), lints)].into()),
+        because: "the crate comes tomorrow".to_owned(),
+    };
+    let lead = session("local_team-lead");
+    case.folder
+        .append(&case.task, &lead, passed.into(), None)
+        .expect("a pass");
+    assert!(!is_kept());
 }
 
 /// Break: tell the author at each approve, complete or not.

@@ -17,6 +17,7 @@ use co_core::{
     RepoError,
     company::PUBLIC_REPOSITORIES,
 };
+use serde::Deserialize;
 
 use super::{
     GhCall,
@@ -61,6 +62,13 @@ const FILES: [&str; 3] = ["--body-file", "--notes-file", "--recover"];
 /// The short flags of gh's PR, issue and release commands that take a text, a name or a branch: what follows one in
 /// its word is its value.
 const VALUED: &str = "abtncBHlpAqRT";
+
+/// What an edit of a pull request sends as its body.
+#[derive(Deserialize)]
+struct PullEdit {
+    /// The state it gets.
+    state: Option<String>,
+}
 
 /// The words of a gh call that gh may send, and the files and standard input it reads them from.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -261,6 +269,25 @@ impl Shim<'_> {
             sent.extend(body);
         }
         Ok((sent, input))
+    }
+
+    /// Whether `call`, an edit of a pull request over `gh api`, opens it again, and the standard input that gh then reads, as
+    /// [`Shim::sent`] gives it.
+    pub(crate) fn opens_again(
+        &self,
+        call: GhCall<'_>,
+        mut input: Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<(bool, Option<File>), ShimError> {
+        let Sent { words, bodies, .. } = Sent::of(call);
+        let mut opens = words.iter().any(|word| word == "state=open");
+        for body in bodies {
+            let body = self.read(body, &mut input, stdin)?;
+            // GitHub refuses a body that is no JSON object.
+            let edit = serde_json::from_slice::<PullEdit>(&body).ok();
+            opens |= edit.is_some_and(|edit| edit.state.as_deref() == Some("open"));
+        }
+        Ok((opens, input))
     }
 
     /// The bytes of `source`; the standard input stays in `input` for gh.

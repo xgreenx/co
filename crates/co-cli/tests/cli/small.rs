@@ -36,6 +36,7 @@ use co_core::{
     Refusal,
     Sha,
     TaskId,
+    UnreadFiles,
     daemon::Request,
 };
 use co_fixtures::{
@@ -152,7 +153,12 @@ impl Holds for Quiet {
 }
 
 impl HeadLints for Quiet {
-    fn stops(&self, _: &PullRequestRef, _: &Sha) -> Result<Option<Gap>, Refusal> {
+    fn stops(
+        &self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
         Ok(None)
     }
 }

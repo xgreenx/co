@@ -286,16 +286,23 @@ impl Requests for CompanyRequests<'_> {
 impl CompanyRequests<'_> {
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
-        let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
-        self.ran(Command::new(
-            [CompanyRequests::own()?].into_iter().chain(gh),
-            CALL,
-        ))
-        .map(drop)
+        self.marks(CompanyRequests::own()?, &[&pr.to_string()])
+    }
+
+    /// Turns `pr` back into a draft by the program `co`; one that is a draft stays so.
+    pub(crate) fn to_draft(&self, co: &str, pr: &PullRequestRef) -> Result<(), Refusal> {
+        self.marks(co.to_owned(), &["--undo", &pr.to_string()])
+    }
+
+    fn marks(&self, co: String, words: &[&str]) -> Result<(), Refusal> {
+        let gh = ["gh-app", "gh", "pr", "ready"].iter().chain(words);
+        let gh = gh.map(|&word| word.to_owned());
+        self.ran(Command::new([co].into_iter().chain(gh), CALL))
+            .map(drop)
     }
 
     /// This program.
-    fn own() -> Result<String, Refusal> {
+    pub(crate) fn own() -> Result<String, Refusal> {
         let own = env::current_exe()
             .map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
         Ok(own.to_string_lossy().into_owned())

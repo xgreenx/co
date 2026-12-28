@@ -296,6 +296,15 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
         assert_eq!(kind(&line), Some(OpeningKind::Ready(named)), "{line}");
     }
     for line in [
+        "pr reopen 9",
+        "pr reopen -c text 9",
+        "pr reopen --comment text 9",
+        "pr reopen 9 -c text",
+    ] {
+        let reopened = OpeningKind::Reopened("9".to_owned());
+        assert_eq!(kind(line), Some(reopened), "{line}");
+    }
+    for line in [
         "pr create --draft --title x",
         "pr create -d",
         "pr create -fd -t x",
@@ -317,7 +326,8 @@ fn a_call_opens_a_pull_request_to_its_reviewers() {
 }
 
 /// `gh api` opens one too, whichever way its words come, and gh still gets what stood on standard input. Breaks: read the
-/// arguments of a GraphQL call alone; take a read of the pull requests for an opening; or keep the input.
+/// arguments of a GraphQL call alone; take a read of the pull requests for an opening, or an edit that leaves one closed; let
+/// one go that opens a closed one again; or keep the input.
 #[test]
 fn an_api_call_opens_a_pull_request_too() {
     let judge = Judge::new();
@@ -356,8 +366,27 @@ fn an_api_call_opens_a_pull_request_too() {
         "title=x",
     ];
     assert_eq!(opens(&post, ""), api(Some("acme/shop")));
+    let again = "query=mutation { reopenPullRequest(input: {pullRequestId: 1}) { clientMutationId } }";
+    assert_eq!(opens(&["api", "graphql", "-f", again], ""), api(None));
+    let edit = ["api", "-X", "PATCH", "repos/Acme/shop/pulls/9"];
+    let field = [&edit[..], &["-f", "state=open"]].concat();
+    assert_eq!(opens(&field, ""), api(Some("acme/shop")));
+    let body = [&edit[..], &["--input", "-"]].concat();
+    let state = r#"{"title": "x", "st\u0061te": "open"}"#;
+    assert_eq!(opens(&body, state), api(Some("acme/shop")));
+    for edited in [r#"{"title": "state=open"}"#, r#"{"state": "closed"}"#] {
+        assert_eq!(opens(&body, edited), None, "{edited}");
+    }
     for other in [
         &["api", "graphql", "-f", "query={ viewer { login } }"][..],
+        &[
+            "api",
+            "-X",
+            "PATCH",
+            "repos/acme/shop/pulls/9",
+            "-f",
+            "title=x",
+        ],
         &["api", "repos/acme/shop/pulls"],
         &["api", "repos/acme/shop/pulls/9/comments", "-f", "body=x"],
     ] {

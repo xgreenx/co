@@ -9,7 +9,11 @@ use std::{
     fmt,
 };
 
-use co_core::checked_text;
+use co_core::{
+    PullRequestRef,
+    UnreadFiles,
+    checked_text,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -113,10 +117,10 @@ impl fmt::Display for Found {
 pub enum Gap {
     /// Nothing hindered it so far: it waits for a build or a look.
     NotYet(String),
-    /// The change itself keeps it from being read, as what does not compile.
-    Author(String),
-    /// Something else does.
+    /// Something beside the change keeps it from being read.
     Tool(String),
+    /// The change itself does, as what does not compile.
+    Author(String),
 }
 
 impl Gap {
@@ -124,6 +128,17 @@ impl Gap {
     pub fn why(&self) -> &str {
         match self {
             Gap::NotYet(why) | Gap::Author(why) | Gap::Tool(why) => why,
+        }
+    }
+
+    /// The same for `pr`, with how it goes on where neither time nor its author helps.
+    pub fn told(&self, pr: &PullRequestRef) -> String {
+        match self {
+            Gap::NotYet(why) | Gap::Author(why) => why.clone(),
+            Gap::Tool(why) => format!(
+                "{why}\nIt is tried again by itself. A team lead of its task lets a file pass that can't wait for the mend: \
+                 `co pr pass {pr} --file <file> --because \"<why>\"`."
+            ),
         }
     }
 }
@@ -173,14 +188,39 @@ impl Linted {
             .map(|(lint, _)| lint)
     }
 
-    /// What the lints that `count` did not read, by why, each with its files.
-    fn gaps(&self, count: impl Fn(&LintName) -> bool) -> BTreeMap<&Gap, BTreeSet<&str>> {
+    /// Each file that a lint did not read, with that lint and why.
+    fn unread_files(&self) -> impl Iterator<Item = (&LintName, &str, &Gap)> {
+        let looks = self.looks.iter();
+        looks.flat_map(|(lint, gaps)| {
+            let gaps = gaps.iter();
+            gaps.map(move |(file, gap)| (lint, file.as_str(), gap))
+        })
+    }
+
+    /// What the lints did not read of what `counts`, by why, each with its files.
+    fn gaps(
+        &self,
+        counts: impl Fn(&LintName, &str, &Gap) -> bool,
+    ) -> BTreeMap<&Gap, BTreeSet<&str>> {
         let mut gaps: BTreeMap<&Gap, BTreeSet<&str>> = BTreeMap::new();
-        let looks = self.looks.iter().filter(|(lint, _)| count(lint));
-        for (file, gap) in looks.flat_map(|(_, looks)| looks) {
-            gaps.entry(gap).or_default().insert(file);
+        for (lint, file, gap) in self.unread_files() {
+            if counts(lint, file, gap) {
+                gaps.entry(gap).or_default().insert(file);
+            }
         }
         gaps
+    }
+
+    /// The files that a lint which refuses by `rules` can't read for a fault of the tool.
+    pub fn unread_by_tool(&self, rules: &LintRules) -> UnreadFiles {
+        let mut files = UnreadFiles::default();
+        for (lint, file, gap) in self.unread_files() {
+            if matches!(gap, Gap::Tool(_)) && rules.refuses(lint) {
+                let lints = files.0.entry(file.to_owned()).or_default();
+                lints.insert(lint.to_string());
+            }
+        }
+        files
     }
 
     /// Whether a lint did not read all that it was due at.
@@ -197,29 +237,40 @@ impl Linted {
     }
 
     /// Why the change stays a draft, or does not merge yet, by `rules`: it has a place that a lint refuses, or such a lint can't read it for a
-    /// fault of its own, or has not looked so far. A lint that refuses nothing keeps nothing.
-    pub fn stops(&self, rules: &LintRules) -> Option<Gap> {
+    /// fault of its own, or of the tool, or has not looked so far. A lint that refuses nothing keeps nothing. The tool's
+    /// fault keeps nothing where `passed` has the file, and is told with all its causes and files.
+    pub fn stops(&self, rules: &LintRules, passed: &UnreadFiles) -> Option<Gap> {
         if let Some(refused) = self.refused(rules) {
             return Some(Gap::Author(format!("the lints refuse:\n{refused}")));
         }
         // What the author mends is told first.
-        let refuses = |lint: &LintName| rules.mode(lint.as_str()) == LintMode::Refuse;
-        let mut last = self.gaps(refuses).into_iter().rev();
-        last.find_map(|(gap, files)| {
-            let told = || format!("the lints did not read {}", Linted::told(gap, &files));
-            match gap {
-                Gap::Author(_) => Some(Gap::Author(told())),
-                Gap::NotYet(_) => Some(Gap::NotYet(told())),
-                Gap::Tool(_) => None,
+        let counts = |lint: &LintName, file: &str, gap: &Gap| {
+            let passes = matches!(gap, Gap::Tool(_)) && passed.has(file, lint.as_str());
+            rules.refuses(lint) && !passes
+        };
+        let gaps = self.gaps(counts);
+        let (last, files) = gaps.last_key_value()?;
+        let told = |why: &str| format!("the lints did not read {why}");
+        let one = || told(&Linted::told(last, files, Linted::NAMED));
+        Some(match last {
+            Gap::Author(_) => Gap::Author(one()),
+            Gap::NotYet(_) => Gap::NotYet(one()),
+            // A team lead lets each file pass by its name.
+            Gap::Tool(_) => {
+                let of_tool = gaps.iter().filter(|(gap, _)| matches!(gap, Gap::Tool(_)));
+                let all: Vec<String> = of_tool
+                    .map(|(gap, files)| Linted::told(gap, files, usize::MAX))
+                    .collect();
+                Gap::Tool(told(&all.join("\nnor ")))
             }
         })
     }
 
-    /// `files` with why none of them was read.
-    fn told(gap: &Gap, files: &BTreeSet<&str>) -> String {
-        let named = files.iter().take(Linted::NAMED);
+    /// `files`, of which `most` are named, with why none of them was read.
+    fn told(gap: &Gap, files: &BTreeSet<&str>, most: usize) -> String {
+        let named = files.iter().take(most);
         let named: Vec<String> = named.map(|file| format!("`{file}`")).collect();
-        let more = match files.len().saturating_sub(Linted::NAMED) {
+        let more = match files.len().saturating_sub(most) {
             0 => String::new(),
             more => format!(" and {more} more"),
         };
@@ -268,8 +319,10 @@ impl Linted {
 
     /// What did not read, a line each; none where all did.
     pub fn unread(&self) -> Option<String> {
-        let gaps = self.gaps(|_| true);
-        let gaps = gaps.iter().map(|(gap, files)| Linted::told(gap, files));
+        let gaps = self.gaps(|_, _, _| true);
+        let gaps = gaps
+            .iter()
+            .map(|(gap, files)| Linted::told(gap, files, Linted::NAMED));
         Linted::lines(gaps)
     }
 

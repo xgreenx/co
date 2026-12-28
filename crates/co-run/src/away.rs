@@ -292,15 +292,25 @@ impl Job {
     }
 }
 
+/// Who can read the files of a run once they left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Readers {
+    /// Anybody: GitHub shows them.
+    Anybody,
+    /// The company's own machine alone.
+    Machine,
+}
+
 /// The search before a push, for what strangers may not read.
 pub trait Search {
-    /// What it finds in the changes of `commit` on `base`, in `clone`; none where it finds nothing. An error where it did
-    /// not search.
+    /// What it finds in the changes of `commit` on `base`, in `clone`, that `readers` may not read; none where it finds
+    /// nothing. An error where it did not search.
     fn finds(
         &self,
         clone: &Path,
         base: &Sha,
         commit: &Sha,
+        readers: Readers,
     ) -> Result<Option<String>, String>;
 }
 
@@ -385,7 +395,7 @@ impl Away<'_> {
             })
         };
         let public = |files: Files<'_>| {
-            let (goes, shows) = self.leaving(what, repo, &files)?;
+            let (goes, shows) = self.leaving(what, repo, &files, Readers::Anybody)?;
             if !shows && !what.public {
                 return Err(Stays::here(
                     "GitHub does not show these files yet; `--public` lets everybody read them there while it runs",
@@ -415,7 +425,11 @@ impl Away<'_> {
             return Ok(at_github((Host::Mac, commit)));
         }
         let files = files()?;
-        let (goes, _) = self.leaving(what, repo, &files)?;
+        let readers = match what.public {
+            true => Readers::Anybody,
+            false => Readers::Machine,
+        };
+        let (goes, _) = self.leaving(what, repo, &files, readers)?;
         let builds_rust = what.command.first().is_some_and(|word| word == "cargo");
         let pinned = |commit| self.pinned(&git, commit, builds_rust);
         if pinned(&goes)? != pinned(&files.shown.main)? {
@@ -459,12 +473,13 @@ impl Away<'_> {
         })
     }
 
-    /// The commit of `files` that may leave, and whether GitHub shows it.
+    /// The commit of `files` that may leave for `readers`, and whether GitHub shows it.
     fn leaving(
         &self,
         what: &What,
         repo: &Repo,
         files: &Files<'_>,
+        readers: Readers,
     ) -> Result<(Sha, bool), Stays> {
         self.unseen(files)?;
         let public = files.public()?;
@@ -485,7 +500,7 @@ impl Away<'_> {
                 "changes {whose} in {repo} stay on this machine until they are pushed; `--server \"<why>\"` lets this run go"
             )));
         }
-        Ok((self.changes(files, &public)?, false))
+        Ok((self.changes(files, &public, readers)?, false))
     }
 
     /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
@@ -682,7 +697,12 @@ impl Away<'_> {
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
     /// over it. What browser tests left behind stays out, but for the files of it that git knows: by its index, or by the
     /// run's commit where the clone stands on another one by now.
-    fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
+    fn changes(
+        &self,
+        files: &Files<'_>,
+        base: &Sha,
+        readers: Readers,
+    ) -> Result<Sha, Stays> {
         let Files {
             git, commit, tree, ..
         } = files;
@@ -727,7 +747,7 @@ impl Away<'_> {
             return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
-        match self.search.finds(git.clone, base, &made) {
+        match self.search.finds(git.clone, base, &made, readers) {
             Ok(None) => Ok(made),
             Ok(Some(found)) => {
                 let found: Vec<&str> = found

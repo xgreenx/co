@@ -133,6 +133,7 @@ pub use event::{
     LearnedError,
     LearnedOwed,
     Left,
+    LintsPassed,
     LookEnded,
     LookGiven,
     LookLater,
@@ -199,6 +200,7 @@ pub use event::{
     Trigger,
     Unassigned,
     Unplaced,
+    UnreadFiles,
     Verdict,
     WindowGranted,
     json_lines,
@@ -379,7 +381,10 @@ pub use text::{
     TooLong,
     one_line,
 };
-pub use there::IfThere;
+pub use there::{
+    IfThere,
+    OfPath,
+};
 pub use tool_use::ToolUseId;
 pub use url_path::{
     UrlPath,

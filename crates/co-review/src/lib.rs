@@ -49,6 +49,7 @@ pub mod leave;
 mod lifts;
 mod lines;
 pub mod link;
+pub mod lints_pass;
 pub mod live;
 pub mod look;
 pub mod member_now;

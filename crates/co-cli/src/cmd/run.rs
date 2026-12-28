@@ -88,6 +88,7 @@ use co_run::{
     Place,
     Places,
     Quiet,
+    Readers,
     Runs,
     RunsError,
     Search,
@@ -141,11 +142,13 @@ use crate::{
 
 mod affected;
 pub mod hand;
+pub mod names;
 pub mod order;
 pub mod start;
 pub(crate) mod stopped;
 
 use hand::HandArgs;
+use names::NameSearch;
 use order::OrderArgs;
 use stopped::Stopped;
 
@@ -639,17 +642,13 @@ impl Search for Queue<'_, '_> {
         clone: &Path,
         base: &Sha,
         commit: &Sha,
+        readers: Readers,
     ) -> Result<Option<String>, String> {
         let company = self.company;
         let home = company.home().map_err(|error| error.to_string())?;
         let names = Names::of(company.build(), home, company.env().clone())
             .map_err(|error| error.to_string())?;
-        // A remote of no clone, so that only `base` counts as sent.
-        let push = format!("refs/heads/changes {commit} refs/heads/changes {base}\n");
-        let finds = names
-            .push(clone, "away", &push)
-            .map_err(|error| error.to_string())?;
-        Ok((!finds.is_empty()).then(|| finds.to_string()))
+        NameSearch(names).finds(clone, base, commit, readers)
     }
 }
 

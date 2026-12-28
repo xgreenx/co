@@ -677,7 +677,7 @@ impl Company<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The open task an open PR belongs to, for its team lead.
-    fn taggable(
+    pub(crate) fn taggable(
         &self,
         write: &Write<'_>,
         pr: &PullRequestRef,

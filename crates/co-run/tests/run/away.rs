@@ -49,6 +49,7 @@ use co_run::{
     Machine,
     PickedTests,
     Reach,
+    Readers,
     Runs,
     Search,
     Sends,
@@ -78,7 +79,7 @@ const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
 const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
 const LATER: &str = "2100-01-01T00:00:00+00:00";
 
-/// A search that finds one word.
+/// A search that finds one word, and for a run that GitHub shows another one too.
 pub(crate) struct Finds;
 
 impl Search for Finds {
@@ -87,6 +88,7 @@ impl Search for Finds {
         clone: &Path,
         base: &Sha,
         commit: &Sha,
+        readers: Readers,
     ) -> Result<Option<String>, String> {
         let changes = Command::new("git")
             .arg("-C")
@@ -100,8 +102,11 @@ impl Search for Finds {
             ])
             .output()
             .map_err(|error| error.to_string())?;
-        let found = String::from_utf8_lossy(&changes.stdout).contains("our-secret-name");
-        Ok(found.then(|| "kept.txt:1: our-secret-name\n".to_owned()))
+        let changes = String::from_utf8_lossy(&changes.stdout);
+        let mut stops = vec!["our-secret-name"];
+        stops.extend((readers == Readers::Anybody).then_some("our-known-name"));
+        let found = stops.into_iter().find(|name| changes.contains(name));
+        Ok(found.map(|name| format!("kept.txt:1: {name}\n")))
     }
 }
 
@@ -109,7 +114,13 @@ impl Search for Finds {
 struct Broken;
 
 impl Search for Broken {
-    fn finds(&self, _: &Path, _: &Sha, _: &Sha) -> Result<Option<String>, String> {
+    fn finds(
+        &self,
+        _: &Path,
+        _: &Sha,
+        _: &Sha,
+        _: Readers,
+    ) -> Result<Option<String>, String> {
         Err("no words".to_owned())
     }
 }
@@ -1092,6 +1103,35 @@ fn changes_that_the_search_stops_or_cannot_read_stay() -> Outcome {
     bench.git(&["add", "link"])?;
     let linked = bench.git(&["write-tree"])?.parse()?;
     bench.stays("does not read", &bench.of(linked)?)?;
+    Ok(())
+}
+
+/// Break: tell the search of our own machine for every run.
+#[test]
+fn the_search_hears_who_can_read_the_files() -> Outcome {
+    let bench = sandboxes()?;
+    let what = bench.of(bench.edited("kept.txt", "our-known-name\n")?)?;
+    bench.job(&what)?;
+    let boxed = What {
+        command: bench
+            .run(&["cargo", "test", "--test", "cli", "boxed"])?
+            .command,
+        ..what.clone()
+    };
+    for shown in [
+        boxed,
+        What {
+            github: Some(Host::Linux),
+            ..what.clone()
+        },
+        what,
+    ] {
+        let shown = What {
+            public: true,
+            ..shown
+        };
+        bench.stays("stops its changes: kept.txt:1: our-known-name", &shown)?;
+    }
     Ok(())
 }
 

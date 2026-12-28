@@ -101,6 +101,10 @@ static REPO_ROUTE: LazyLock<Regex> =
 static PULLS_ROUTE: LazyLock<Regex> =
     pattern!(r"(?i)^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls$");
 
+/// The route a pull request is edited at, whatever names the repository.
+static PULL_ROUTE: LazyLock<Regex> =
+    pattern!(r"(?i)^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls/[^/]+$");
+
 /// The routes that merge a pull request, or a branch without one, whatever names the repository.
 static MERGE_ROUTE: LazyLock<Regex> = pattern!(
     r"(?i)^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)$"
@@ -582,6 +586,13 @@ impl<'a> GhCall<'a> {
     pub(crate) fn posts_pull(self) -> bool {
         let route = self.api_route();
         route.is_some_and(|route| PULLS_ROUTE.is_match(&route))
+            && ApiArgs(self.after_command()).writes()
+    }
+
+    /// Whether the call edits a pull request over `gh api repos/<owner>/<repo>/pulls/<number>`.
+    pub(crate) fn edits_pull(self) -> bool {
+        let route = self.api_route();
+        route.is_some_and(|route| PULL_ROUTE.is_match(&route))
             && ApiArgs(self.after_command()).writes()
     }
 
