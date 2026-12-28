@@ -119,7 +119,7 @@ impl Told {
         }
     }
 
-    /// All of it. Where a test may hold a guard all the same and no run missed one, the lint has not looked: what it found
+    /// All of it. Where each guard was tried and a test may hold one all the same, the lint has not looked: what it found
     /// before stands.
     fn linted(mut self) -> Linted {
         self.linted.by_index(&Lint::UNTESTED_GUARD, self.finds);
