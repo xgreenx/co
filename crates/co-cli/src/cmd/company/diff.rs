@@ -12,12 +12,14 @@ use std::{
 use clap::Args;
 use co_core::{
     ChangeName,
+    Clock as _,
     NamesChange as _,
     PullRequestRef,
     Refusal,
     Sha,
     Subject,
     SubjectError,
+    SystemClock,
 };
 use co_github::{
     GitHub,
@@ -40,6 +42,10 @@ use co_review::{
         DiffAsk,
         Whole,
     },
+};
+use co_run::{
+    Files,
+    Runs,
 };
 use co_store::{
     store::ReadStore,
@@ -96,10 +102,12 @@ impl Command for DiffArgs {
         let cwd = env::current_dir()
             .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let co = place.showing()?;
+        let runs = Runs::home(place.home()?)?;
         let pr = match self.found(&co)? {
             Found::Branch(change) => {
                 let clone = Checkout::at(cwd.join(&self.clone));
-                ctx.out.print(self.read(&co, &change, &clone)?.said())?;
+                ctx.out
+                    .print(self.read(&co, &change, &clone, &runs)?.said())?;
                 return Ok(ExitCode::SUCCESS);
             }
             Found::Request(pr) => pr,
@@ -112,10 +120,14 @@ impl Command for DiffArgs {
             (&co, &pr),
             acting,
             (&github, &source, followed),
-            (&cwd, |pull: &PullRequest| {
-                let rules = place.lint_rules()?;
-                Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
-            }),
+            (
+                &cwd,
+                |pull: &PullRequest| {
+                    let rules = place.lint_rules()?;
+                    Ok(place.linted(pull)?.map(|linted| linted.to_post(&rules)))
+                },
+                &runs,
+            ),
         )?)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -164,6 +176,7 @@ impl DiffArgs {
         co: &Company<'_, ReadStore>,
         change: &Change,
         clone: &Checkout,
+        runs: &Runs,
     ) -> Result<Told, Refusal> {
         let whole = Whole::of(change, clone)?;
         let asked = DiffAsk {
@@ -178,6 +191,17 @@ impl DiffArgs {
         let handed = co.handed(&asked).unwrap_or_else(|why| {
             Some(format!("what this change is for did not read: {why}\n"))
         });
+        let checked = Files::at(clone.path(), change.head.clone())
+            .and_then(|files| files.committed_at(SystemClock.now()))
+            .map_err(Refusal::of)
+            .and_then(|since| Ok(runs.checks_told(&change.repo, &change.head, since)?));
+        let handed = match (handed, checked) {
+            (Some(handed), Ok(Some(checks))) => Some(handed + &checks),
+            (Some(handed), Err(why)) => Some(format!(
+                "{handed}the checks of its push did not read: {why}\n"
+            )),
+            (handed, _) => handed,
+        };
         Ok(Told { text, handed })
     }
 
@@ -201,9 +225,10 @@ impl DiffArgs {
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        (cwd, linted): (
+        (cwd, linted, runs): (
             &Path,
             impl FnOnce(&PullRequest) -> Result<Option<String>, Refusal>,
+            &Runs,
         ),
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
@@ -211,7 +236,8 @@ impl DiffArgs {
             [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
         let clone = AtHand::of(Checkout::at(&self.clone), source, &pr.repo, &commits)
             .marked_for(github, &pr.repo, (&pull.base, pull.base_sha.as_ref()));
-        let mut told = self.read(co, &Change::try_from(&pull)?, clone.checkout())?;
+        let mut told =
+            self.read(co, &Change::try_from(&pull)?, clone.checkout(), runs)?;
         if !pull.author.opened_by_us() {
             told.text.push_str(&match linted(&pull) {
                 Ok(Some(says)) => says,

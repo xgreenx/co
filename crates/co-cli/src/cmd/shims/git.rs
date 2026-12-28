@@ -1,5 +1,5 @@
 //! `co git`: the real git, run in place of this process with the words of a call that the shim did not judge itself. The
-//! files that a commit takes are formatted first.
+//! files that a commit takes are formatted first, and the commit that a push sends is checked first.
 
 use std::{
     env,
@@ -25,7 +25,13 @@ use super::{
 };
 use crate::{
     Company,
-    cmd::roles::CHECKOUT,
+    cmd::{
+        roles::CHECKOUT,
+        run::push::{
+            Next,
+            Pushing,
+        },
+    },
 };
 
 /// What a shell ends with where it finds no program.
@@ -62,6 +68,15 @@ impl GitArgs {
         if let Some(refusal) = Held::by_the_stop(company, &call)? {
             return Err(refusal);
         }
+        let pushing = Pushing {
+            company,
+            git,
+            cwd: &cwd,
+        };
+        let call = match pushing.checked(call)? {
+            Next::Goes(call) => call,
+            Next::Ends(code) => return Ok(code),
+        };
         if let Some(advice) = git.advice(&call)? {
             // Standard error may be closed; git still runs.
             writeln!(io::stderr(), "co: {advice}").ok();
