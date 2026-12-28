@@ -1768,6 +1768,18 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
     Ok(())
 }
 
+/// Break: refuse the author, and it asks once more with the link command.
+#[test]
+fn an_author_reads_its_own_questions_before_a_verdict() -> Outcome {
+    let case = Case::by_role()?;
+    let (_, sets) = SETS.split_once("[[set]]").ok_or("no set")?;
+    case.set("questions.toml", &format!("{ROLES}[[set]]{sets}"))?;
+    let linked = case.link("developer", None)?;
+    assert!(linked.contains("simpler"), "{linked}");
+    assert_eq!(case.before("developer")?, Some(linked));
+    Ok(())
+}
+
 /// Breaks: put a role's questions to the author, or another role's to a reviewer; print more than the limit; record a
 /// second time what one reviewer was asked at one head.
 #[test]
@@ -1789,11 +1801,11 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
         "{auditor}"
     );
     assert!(!auditor.contains("reads"), "{auditor}");
-    let own = case
-        .before("developer")
-        .expect_err("the author")
-        .to_string();
-    assert!(own.starts_with("you wrote "), "{own}");
+    let own = case.before("developer")?.ok_or("asked nothing")?;
+    assert_eq!(
+        own,
+        format!("You wrote {URL}, and nothing is asked of you.\n")
+    );
 
     assert_eq!(case.before("peer")?, Some(asked));
     assert_eq!(
