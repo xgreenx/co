@@ -45,6 +45,7 @@ pub use act::{
     },
 };
 pub use carry::{
+    AlwaysReadBy,
     Carried,
     Carries,
     Carry,

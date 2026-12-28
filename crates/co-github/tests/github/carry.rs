@@ -22,6 +22,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Decision,
     Globs,
     Sha,
@@ -54,6 +55,7 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    AlwaysReadBy,
     Base,
     COMPARE_FILES,
     Carries,
@@ -1227,7 +1229,11 @@ mod solved {
                 by("*.toml", &["architect"]),
                 by("build/**", &[]),
             ],
-            always_read_by: vec![by("*.sol", &["security-auditor"])],
+            always_read_by: vec![AlwaysReadBy {
+                files: globs("*.sol"),
+                paths: Vec::new(),
+                roles: vec!["security-auditor".to_owned()],
+            }],
         };
         let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic())
             .looking(second_look);
@@ -1273,6 +1279,61 @@ mod solved {
                 }),
                 "{role}"
             );
+        }
+    }
+
+    /// The PR touched `bin/co` and `src/till/a`, which the path rules of its repository and of another one name, and
+    /// `notes` before the verdict, and changes each again. Breaks: call the auditor by its files alone, for a file that no rule
+    /// names, or by a rule of another repository or importance; or call another position.
+    #[test]
+    fn who_is_called_first_for_a_kind_of_file_is_called_again() {
+        let build = TempDir::new().expect("a folder");
+        let second_look = "enforce_reviews = false\n[[always_read_by]]\nimportance = [\"gate\"]\n\
+                           roles = [\"security-auditor\"]\n";
+        let routing = "[triage]\nquestion = []\n[review]\nalways = []\n\
+                       importance = { gate = [], design = [] }\n\
+                       [[review.path]]\nrepo = \"ada/company\"\nglobs = [\"bin/**\"]\nimportance = \"gate\"\n\
+                       [[review.path]]\nrepo = \"ada/company\"\nglobs = [\"docs/**\"]\nimportance = \"design\"\n\
+                       [[review.path]]\nrepo = \"acme/site\"\nglobs = [\"src/**\"]\nimportance = \"gate\"\n\
+                       [escalation]\nrounds = 3\nnext = {}\ntopic = {}\n";
+        let roles = Build::compiled().text(Build::ROLES).expect("the roles");
+        for (name, text) in [
+            (Build::ROLES, roles.as_str()),
+            ("routing.toml", routing),
+            (SecondLook::FILE, second_look),
+        ] {
+            fs::write(build.path().join(name), text).expect("written");
+        }
+        let second_look = SecondLook::of(&Build::at(build.path())).expect("read");
+
+        let mut case =
+            Case::new("who_is_called_first_for_a_kind_of_file_is_called_again");
+        let files = ["bin/co", "docs/a", "src/till/a", "notes"];
+        for file in files {
+            case.write(file, &ten());
+        }
+        let a = case.path().commit_all("four files");
+        let fork = case.fork.clone();
+        for (file, called) in files.into_iter().zip([true, false, false, false]) {
+            case.on("feature");
+            case.git(&["checkout", "-q", "--detach", &a]);
+            let b = case.change(file, 4, "x = 1", file);
+            case.based(&b, &fork);
+            for role in ["security-auditor", "developer"] {
+                let given = Verdict {
+                    role: role.into(),
+                    ..verdict(&a, Some(&fork))
+                };
+                let mut carry =
+                    Carry::new(&case.github, case.known(), Carry::monotonic())
+                        .looking(second_look.clone());
+                let step = Carries::step(&mut carry, &pull(URL), &commit_id(&b), &given)
+                    .expect("told")
+                    .expect("shown");
+                assert_eq!(Vec::from_iter(step.files()), [file]);
+                let called = called && role == "security-auditor";
+                assert_eq!(step.all_read.is_some(), called, "{role} for {file}");
+            }
         }
     }
 
