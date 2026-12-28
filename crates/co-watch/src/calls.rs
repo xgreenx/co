@@ -1106,7 +1106,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     }),
                 }
             }
-            for role in Self::awaited(task, pr, &live.sha) {
+            for role in Self::awaited(task, pr) {
                 let group = vec![role.as_str().to_owned()];
                 let called = vacant.iter().any(|seat| role.is_in(&seat.group));
                 if !called && !answered(&group) {
@@ -1151,9 +1151,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         })
     }
 
-    /// The roles of `task` whose `changes` on `pr` stand since a commit before `head`, whether a path of it needs their
-    /// review or not: they read what answers it. A request's merge takes no manager's verdict.
-    fn awaited<'t>(task: &'t Task, pr: &ChangeName, head: &Sha) -> BTreeSet<&'t RoleKey> {
+    /// The roles of `task` whose `changes` on `pr` stand, whether a path of it needs their review or not: they read what
+    /// answers it. A request's merge takes no manager's verdict.
+    fn awaited<'t>(task: &'t Task, pr: &ChangeName) -> BTreeSet<&'t RoleKey> {
         let thread = task.thread(&pr.subject());
         let roles: BTreeSet<&RoleKey> = thread
             .iter()
@@ -1162,12 +1162,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         roles
             .into_iter()
             .filter(|role| *role.as_str() != *MANAGER)
-            .filter(|role| {
-                let asking = task.asking(pr, role);
-                asking
-                    .iter()
-                    .any(|one| one.verdict.sha.as_ref() != Some(head))
-            })
+            .filter(|role| !task.asking(pr, role).is_empty())
             .collect()
     }
 
