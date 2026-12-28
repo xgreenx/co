@@ -784,6 +784,7 @@ dependencies = [
  "co-ledger",
  "co-store",
  "co-usage",
+ "indexmap",
  "jiff 0.2.46",
  "regex",
  "serde",
@@ -981,6 +982,7 @@ dependencies = [
  "co-store",
  "co-sys",
  "co-usage",
+ "indexmap",
  "jiff 0.2.46",
  "nix",
  "rustix",
@@ -988,6 +990,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
 ]
 

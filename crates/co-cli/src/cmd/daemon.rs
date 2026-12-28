@@ -541,7 +541,10 @@ impl Started {
             })
             .map_err(|e| Refusal::new(format!("co daemon: the log's thread: {e}")))?;
         let (reprice, repriced) = mpsc::channel();
-        prices.on_change(move || drop(reprice.send(())));
+        prices.on_change(move || {
+            // Once the usage thread ended, nobody counts.
+            let _ = reprice.send(());
+        });
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
