@@ -48,6 +48,8 @@ fn branches_that_two_functions_repeat_are_named_in_both() {
         [
             "repeated-branches Harbour::crew:3 | if (ship == FERRY) return 12;",
             "repeated-branches Harbour::berth:3 | if (kind == BARGE) {",
+            "repeated-branches Moorings::add:3 | if (kind == BUOY) {",
+            "repeated-branches Moorings::has:3 | if (kind == BUOY) return buoys[at];",
         ]
     );
 }

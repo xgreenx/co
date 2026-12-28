@@ -69,3 +69,31 @@ contract Lock {
         return level > 3;
     }
 }
+
+/// The kinds are fixed from outside, and each is kept in a way of its own: the branches repeat all the same.
+contract Moorings {
+    uint256 internal constant BUOY = 1;
+    uint256 internal constant QUAY = 2;
+    uint256 internal constant CRANE = 3;
+
+    mapping(address => bool) internal buoys;
+    mapping(address => uint256) internal quays;
+    mapping(bytes4 => address) internal cranes;
+
+    function add(uint256 kind, address at) external {
+        if (kind == BUOY) {
+            buoys[at] = true;
+        } else if (kind == QUAY) {
+            quays[at] = block.number;
+        } else if (kind == CRANE) {
+            cranes[bytes4(msg.data)] = at;
+        }
+    }
+
+    function has(uint256 kind, address at) external view returns (bool) {
+        if (kind == BUOY) return buoys[at];
+        if (kind == QUAY) return quays[at] > 0;
+        if (kind == CRANE) return cranes[bytes4(msg.data)] == at;
+        return false;
+    }
+}
