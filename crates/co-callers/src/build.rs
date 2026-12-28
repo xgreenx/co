@@ -237,7 +237,13 @@ impl Index {
                 callers: Vec::new(),
             }));
         let named = Elsewhere::of(compiled, &files)?;
-        let lints = Lints::of(compiled, &crates, (&index.items, &served), &named);
+        let lints = Lints::of(
+            compiled,
+            &crates,
+            (&index.items, &served),
+            &named,
+            &rules.package,
+        );
         index.lints = Some(lints);
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());

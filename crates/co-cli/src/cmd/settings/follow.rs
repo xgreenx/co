@@ -14,11 +14,15 @@ use co_core::{
     Build,
     Env,
     Home,
-    ORIGIN_MAIN,
     Refusal,
     Sha,
     StartsAlone as _,
-    company::remote,
+    company::{
+        MAIN,
+        ORIGIN_MAIN,
+        main_fetched,
+        remote,
+    },
 };
 use co_github::FetchesMain as _;
 use co_watch::followmain::{
@@ -78,24 +82,24 @@ impl<C: Comes> Follows for MainCheckout<C> {
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        let main = main_fetched();
         self.folder.fetches_main(|| {
             git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop)
         })?;
         let (here, main) = (
             git(&["rev-parse", "HEAD"])?,
-            git(&["rev-parse", ORIGIN_MAIN])?,
+            git(&["rev-parse", &ORIGIN_MAIN])?,
         );
         if here == main {
             return Ok(Followed::AtMain);
         }
         let branch = git(&["branch", "--show-current"])?;
-        if branch != "main" {
-            return held(format!("It is on {branch:?}, not on main."));
+        if branch != MAIN {
+            return held(format!("It is on {branch:?}, not on {MAIN}."));
         }
         let own = git(&["log", "--format=%h %s", &format!("{main}..{here}")])?;
         if !own.is_empty() {
-            return held(format!("It has commits that main has not:\n{own}"));
+            return held(format!("It has commits that {MAIN} has not:\n{own}"));
         }
         // Files that git does not know are none of its concern: git itself refuses to write over one.
         let by_hand = git(&["diff", "--name-only", "HEAD"])?;

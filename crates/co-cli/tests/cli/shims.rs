@@ -43,7 +43,10 @@ use co_core::{
 use co_fixtures::{
     Program,
     github::Repo as _,
-    tasks::TaskFolder,
+    tasks::{
+        TaskFolder,
+        URL,
+    },
 };
 use rustix::process::{
     Pid,
@@ -940,6 +943,62 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
         said.starts_with("gh-app: nothing is sent: a pull request"),
         "{said}"
     );
+    Ok(())
+}
+
+/// A member that neither leads the task nor reviewed the pull request approves none by gh, whichever form the call has, and
+/// gh does not start; a comment goes on. Breaks: leave the look out of the command, or run it for each review.
+#[test]
+fn a_member_who_reviewed_nothing_approves_no_pull_request() -> Result<(), Box<dyn Error>>
+{
+    let folder = TaskFolder::open();
+    folder.staffed();
+    let company = Copied::new()?;
+    company.asks()?;
+    company.checkout.init("main");
+    let bin = tempfile::tempdir()?;
+    let ran = bin.path().join("ran");
+    bin.path().join("gh").script(&format!(
+        "#!/bin/sh\n[ \"$1\" = alias ] || echo \"$@\" >> '{}'\n",
+        ran.display()
+    ))?;
+    let said = |args: &[&str]| -> Result<String, Box<dyn Error>> {
+        let done = Command::new(company.checkout.join("bin/co-test"))
+            .args(["gh-app", "gh"])
+            .args(args)
+            .current_dir(bin.path())
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .env("HOME", bin.path())
+            .env("CO_STORE", folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_architect")
+            .env("CLAUDE_CODE_SESSION_ID", "claude-architect")
+            .output()?;
+        assert!(!done.status.success(), "{args:?}");
+        Ok(String::from_utf8(done.stderr)?)
+    };
+    let route = format!(
+        "{}/reviews",
+        URL.replace("https://github.com/", "repos/")
+            .replace("/pull/", "/pulls/")
+    );
+    for args in [
+        &["pr", "review", URL, "--approve"][..],
+        &["api", &route, "-f", "event=APPROVE"],
+    ] {
+        let said = said(args)?;
+        let held = format!("gh-app: {URL} is not approved: on GitHub a team lead");
+        assert!(said.starts_with(&held), "{args:?}: {said}");
+    }
+    let untold = said(&["pr", "review", "--approve"])?;
+    assert!(
+        untold.starts_with("gh-app: nothing is approved: this call does not tell"),
+        "{untold}"
+    );
+    assert!(!ran.exists(), "{}", fs::read_to_string(&ran)?);
+    // No App stands behind the test, so a comment ends at its token.
+    let comment = said(&["pr", "review", URL, "--comment", "-b", "x"])?;
+    assert!(!comment.contains("approved"), "{comment}");
     Ok(())
 }
 

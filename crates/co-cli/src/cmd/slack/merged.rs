@@ -14,6 +14,7 @@ use co_core::{
     Env,
     Refusal,
     Whole as _,
+    company::main_ref,
     daemon::Serves,
 };
 use co_slack::{
@@ -71,7 +72,11 @@ impl<T: FromStr<Err: Display> + Clone> Merged<T> {
             (Ok(Some(read)), _) => Ok(last.insert(read).clone()),
             (Ok(None), _) => {
                 *last = None;
-                Err(Refusal::new(format!("origin/main holds no {}", self.path)))
+                Err(Refusal::new(format!(
+                    "{} holds no {}",
+                    main_ref(),
+                    self.path
+                )))
             }
             (Err(why), Some(read)) => {
                 tracing::warn!(

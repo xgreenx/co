@@ -1,10 +1,10 @@
 #!/bin/sh
 # Laid by co.
-# The main checkout's post-merge and post-rewrite hook: after a merge, a pull or a rebase on main there,
+# The main checkout's post-merge and post-rewrite hook: after a merge, a pull or a rebase on @MAIN@ there,
 # `bin/co update` turns to the pinned co in the background. Every worktree shares .git/hooks, so a merge in a worktree or
 # on another branch updates nothing.
 [ "$(git rev-parse --absolute-git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] || exit 0
-[ "$(git symbolic-ref -q --short HEAD)" = main ] || exit 0
+[ "$(git symbolic-ref -q --short HEAD)" = @MAIN@ ] || exit 0
 # A GUI client or a launchd job runs git without the login PATH; rustup's cargo goes first, so the toolchain
 # build/co pins builds rather than another cargo on that PATH.
 PATH="$HOME/.cargo/bin:$PATH"

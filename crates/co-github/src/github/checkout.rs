@@ -12,10 +12,12 @@ use co_core::{
     Done,
     GitDir,
     Holds,
-    ORIGIN_MAIN,
     RunError,
     Sha,
     company::{
+        LOCAL_MAIN,
+        MAIN,
+        ORIGIN_MAIN,
         main_ref,
         remote,
     },
@@ -53,7 +55,7 @@ pub trait FetchesMain {
 
 impl FetchesMain for Path {
     fn fetches_main<E>(&self, fetch: impl Fn() -> Result<(), E>) -> Result<(), E> {
-        let stands = || GitDir::of(self).and_then(|git| git.commit(ORIGIN_MAIN));
+        let stands = || GitDir::of(self).and_then(|git| git.commit(&ORIGIN_MAIN));
         for _ in 0..AGAIN {
             let before = stands();
             let ended = fetch();
@@ -176,14 +178,12 @@ impl GitReads for Git {
         // git moves origin/main at this fetch too, by the clone's own settings.
         cwd.fetches_main(|| {
             let fetched = self
-                .command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
+                .command(cwd, &["fetch", "--quiet", "origin", &LOCAL_MAIN])
                 .within(&self.git.process)?;
             match fetched.ok() {
                 true => Ok(()),
-                false => {
-                    Err(fetched
-                        .failed(format!("git fetch origin main in {}", cwd.display())))
-                }
+                false => Err(fetched
+                    .failed(format!("git fetch origin {MAIN} in {}", cwd.display()))),
             }
         })?;
         self.pin_once(cwd, commit)

@@ -81,6 +81,10 @@ pub use index::{
     Index,
     MAKER,
 };
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
+};
 pub use making::{
     MakeError,
     Making,

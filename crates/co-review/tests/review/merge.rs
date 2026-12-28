@@ -510,7 +510,8 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
             return Err(format!("{stops:?}").into());
         };
         assert!(
-            stop.kind == StopKind::Rule && stop.why.contains(says),
+            says.starts_with("does") == (stop.kind == StopKind::Rule)
+                && stop.why.contains(says),
             "{stop:?}"
         );
         github.posted.insert(
@@ -632,7 +633,7 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
     let all = [
         (StopKind::Draft, "is a draft"),
         (StopKind::Approval, "needs an approval"),
-        (StopKind::Company, "bo asked for changes"),
+        (StopKind::Veto { by_rule: false }, "bo asked for changes"),
         (StopKind::Review, "has no approval of its newest version"),
         (StopKind::Run, "holds the words `cargo test -p company`"),
         (StopKind::Checks, "these checks failed: lint"),
