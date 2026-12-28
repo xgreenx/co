@@ -2,6 +2,7 @@
 
 use co_callers::{
     Affected,
+    Asked,
     Index,
     NoList,
     Picked,
@@ -393,7 +394,10 @@ pub(crate) struct Base {
 
 impl Base {
     pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Base> {
-        let program = Program::of(files)?;
+        Base::of_program(Program::of(files)?)
+    }
+
+    fn of_program(program: Program) -> Outcome<Base> {
         let index = program.indexed()?;
         Base::on(program, index)
     }
@@ -801,6 +805,186 @@ fn a_list_that_would_take_too_much_picks_every_test() -> Outcome {
             found.picked
         );
     }
+    Ok(())
+}
+
+/// A package at the top, a workspace in `rust/` one of whose packages it uses, and a third by itself in `alone/`.
+const APART: [(&str, &str); 20] = [
+    (
+        "Cargo.toml",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlent = { path = \"rust/lent\" }\nloud = \"1.0.0\"\n[workspace]\nexclude = [\"rust\", \"alone\", \"vendor\"]\n",
+    ),
+    ("src/lib.rs", "pub fn lends() -> u8 {\n    lent::one()\n}\n"),
+    (
+        "tests/top.rs",
+        "#[test]\nfn a_top_lends() {\n    top::lends();\n}\n",
+    ),
+    (
+        "rust/Cargo.toml",
+        "[workspace]\nmembers = [\"lent\", \"made\", \"examples/shown\"]\nresolver = \"3\"\n",
+    ),
+    (
+        "rust/lent/Cargo.toml",
+        "[package]\nname = \"lent\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    ("rust/lent/src/lib.rs", "pub fn one() -> u8 {\n    1\n}\n"),
+    ("rust/lent/tests/lent.rs", "#[test]\nfn it_is_lent() {}\n"),
+    (
+        "rust/made/Cargo.toml",
+        "[package]\nname = \"made\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[[bin]]\nname = \"maker\"\npath = \"code/start.rs\"\n[[test]]\nname = \"checks\"\npath = \"checks/all.rs\"\n",
+    ),
+    ("rust/made/code/start.rs", "fn main() {}\n"),
+    (
+        "rust/made/checks/all.rs",
+        "mod all {\n    mod more;\n}\n\n#[test]\nfn it_is_made() {}\n",
+    ),
+    (
+        "rust/made/checks/all/more.rs",
+        "#[test]\nfn more_is_made() {}\n",
+    ),
+    (
+        "rust/examples/shown/Cargo.toml",
+        "[package]\nname = \"shown\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    (
+        "rust/examples/shown/src/main.rs",
+        "fn main() {}\n\n#[test]\nfn it_is_shown() {}\n",
+    ),
+    (
+        "alone/Cargo.toml",
+        "[package]\nname = \"alone\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nloud = { version = \"1.0.0\", features = [\"tall\"] }\n[workspace]\n",
+    ),
+    ("alone/src/lib.rs", "#[test]\nfn it_is_alone() {}\n"),
+    (
+        ".cargo/config.toml",
+        "[source.crates-io]\nreplace-with = \"near\"\n[source.near]\ndirectory = \"vendor\"\n",
+    ),
+    (
+        "vendor/loud/Cargo.toml",
+        "[package]\nname = \"loud\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\ntall = []\n",
+    ),
+    ("vendor/loud/src/lib.rs", ""),
+    ("vendor/loud/.cargo-checksum.json", "{\"files\":{}}"),
+    ("README.md", "Three workspaces.\n"),
+];
+
+impl Base {
+    /// That of `files`, which hold workspaces in `rust/` and `alone/` beside the one at the top.
+    fn apart(files: &[(&str, &str)]) -> Outcome<Base> {
+        let program = Program::of(files)?;
+        for folder in ["rust", "alone"] {
+            program.lock_in(folder)?;
+        }
+        Base::of_program(program)
+    }
+}
+
+/// Breaks: run every test, or none, for what one workspace alone is built or run by; leave out those of another workspace
+/// whose code uses it; or take what one workspace asks of a package for what another one does.
+#[test]
+fn a_workspace_is_built_by_its_own_files() -> Outcome {
+    let base = Base::apart(&APART)?;
+    let of_rust = [
+        "it_is_lent",
+        "all::more::more_is_made",
+        "it_is_made",
+        "it_is_shown",
+        "a_top_lends",
+    ];
+    let other = "version = 4\n\n[[package]]\nname = \"far\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let of_rust = BTreeSet::from(of_rust);
+    let [alone, top] = ["it_is_alone", "a_top_lends"].map(|name| BTreeSet::from([name]));
+    for (change, expected) in [
+        (Change("rust/Cargo.lock", "version = 4\n", other), &of_rust),
+        (
+            Change(
+                "rust/Cargo.toml",
+                "resolver",
+                "exclude = [\"far\"]\nresolver",
+            ),
+            &of_rust,
+        ),
+        (
+            Change("rust/rust-toolchain.toml", "", "[toolchain]\n"),
+            &of_rust,
+        ),
+        (Change("rust/.cargo/config.toml", "", "[build]\n"), &of_rust),
+        (Change("alone/Cargo.lock", "version = 4\n", other), &alone),
+        (Change("Cargo.lock", "version = 4\n", other), &top),
+        // The one in `alone/` asks for it already.
+        (
+            Change(
+                "Cargo.toml",
+                "loud = \"1.0.0\"",
+                "loud = { version = \"1.0.0\", features = [\"tall\"] }",
+            ),
+            &top,
+        ),
+    ] {
+        let (names, whole) = base.affected(&change)?.picked.with_whole()?;
+        let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(names, *expected, "{}: {whole:?}", change.0);
+        assert!(!whole.is_empty(), "{}", change.0);
+    }
+    let everywhere =
+        base.affected(&Change("rust-toolchain.toml", "", "[toolchain]\n"))?;
+    let why = "`rust-toolchain.toml` differs, by which everything is built or run";
+    assert_eq!(everywhere.picked, Picked::All(why.to_owned()));
+    Ok(())
+}
+
+/// Breaks: guess the program of a new test by its folder, where the manifest gives it another place, or where the package itself
+/// lies in a folder that has such a name; or name one by a workspace's folder.
+#[test]
+fn a_new_test_is_named_by_the_target_that_cargo_makes_of_its_file() -> Outcome {
+    let base = Base::apart(&APART)?;
+    let new = "#[test]\nfn it_is_new() {}\n";
+    for (file, before, test) in [
+        (
+            "rust/made/checks/all.rs",
+            "#[test]",
+            "made::checks it_is_new",
+        ),
+        (
+            "rust/made/checks/all/more.rs",
+            "#[test]",
+            "made::checks all::more::it_is_new",
+        ),
+        (
+            "rust/made/code/start.rs",
+            "fn main",
+            "made::bin/maker it_is_new",
+        ),
+        (
+            "rust/examples/shown/src/main.rs",
+            "#[test]",
+            "shown::bin/shown it_is_new",
+        ),
+        ("alone/src/lib.rs", "#[test]", "alone it_is_new"),
+    ] {
+        let change = Change(file, before, &format!("{new}\n{before}"));
+        let Picked::Some { tests, .. } = base.affected(&change)?.picked else {
+            return Err(file.into());
+        };
+        let tests: Vec<String> = tests.into_iter().map(String::from).collect();
+        assert!(tests.iter().any(|one| one == test), "{file}: {tests:?}");
+    }
+    Ok(())
+}
+
+/// Break: take two packages of one name for one, and leave out the tests of either.
+#[test]
+fn packages_of_one_name_pick_every_test() -> Outcome {
+    let files = APART.map(|(file, text)| match file {
+        "alone/Cargo.toml" => (file, text.replace("\"alone\"", "\"made\"")),
+        _ => (file, text.to_owned()),
+    });
+    let base = Base::apart(&files.each_ref().map(|(file, text)| (*file, text.as_str())))?;
+    let found = base.affected(&Change("README.md", "Three", "Some"))?;
+    assert!(
+        matches!(&found.picked, Picked::All(why) if why.contains("Several packages are named `made`")),
+        "{found:?}"
+    );
     Ok(())
 }
 
@@ -1336,7 +1520,7 @@ fn a_shelf_holds_a_change_against_the_nearest_commit_that_has_a_list() -> Outcom
         let without = picked(&shelf)?.ok_or("no list")?;
         assert_eq!(without.since, base, "a damaged record is none");
     }
-    let list = folder.join(format!("{base}.tests-4.gz"));
+    let list = folder.join(format!("{base}.tests-5.gz"));
     assert!(list.is_file(), "{}", list.display());
     fs::write(&list, [])?;
     let farther = picked(&shelf)?.ok_or("no list")?;

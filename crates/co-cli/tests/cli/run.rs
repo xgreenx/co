@@ -3041,7 +3041,8 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
 
 /// The index of a commit whose `one` and `two` each have a test.
 pub(crate) const TWO_TESTS: &str = r#"{"commit":"COMMIT","items":[],"tests":{"commit":"COMMIT","files":[],"left_out":[["src/mac.rs","it_wakes"]],"lacks":[],
-  "scripts":{},"links":{"packages":{"":"engine"},"pieces":[
+  "scripts":{},"links":{"packages":{"":{"name":"engine","workspace":"",
+  "targets":{"src/lib.rs":"Library","tests/engine.rs":{"Test":"engine"}}}},"pieces":[
     {"package":"engine","name":"engine one().","file":"src/lib.rs","first":1,"last":3,"test":null,"for_tests":false,
      "uses":[],"by_trait":[],"means":0,"stands_for":null,"reads":[]},
     {"package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7,"test":null,"for_tests":false,
@@ -3183,6 +3184,101 @@ fn the_names_in_a_commit_are_read_by_no_program_of_the_clone() {
     fs::remove_file(clone.join(".git/objects").join(folder).join(rest)).expect("it goes");
     let _ = case.run("ada", &of_commit.concat());
     assert!(!started.exists(), "a program of the clone's settings ran");
+    case.ended(1);
+}
+
+/// Breaks: start a test that cargo does not run in the folder; say nothing of it; or say of a trial that no test notices it.
+#[test]
+fn a_run_keeps_to_the_tests_of_the_workspace_that_its_folder_lies_in() {
+    let (_company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let own = "pub fn one() -> u8 {\n    1\n}\n";
+    for folder in ["src", "tests", "rust/src", "rust/tests"] {
+        fs::create_dir_all(clone.join(folder)).expect("a folder");
+    }
+    let test = |name: &str| format!("#[test]\nfn {name}() {{\n    one();\n}}\n");
+    for (file, text) in [
+        ("src/lib.rs", own.to_owned()),
+        ("tests/engine.rs", test("reads_one")),
+        ("rust/src/lib.rs", own.to_owned()),
+        ("rust/tests/wheel.rs", test("it_turns")),
+    ] {
+        fs::write(clone.join(file), text).expect("a file");
+    }
+    let main = clone.commit_all("two workspaces");
+    clone.holds_origins("main", &main);
+    let index = [
+        ("COMMIT", main.as_str()),
+        (r#"[["src/mac.rs","it_wakes"]]"#, "[]"),
+        (
+            r#""packages":{"#,
+            r#""packages":{"rust":{"name":"wheel","workspace":"rust",
+              "targets":{"rust/src/lib.rs":"Library","rust/tests/wheel.rs":{"Test":"wheel"}}},"#,
+        ),
+        (
+            r#""package":"engine","name":"engine two().","file":"src/lib.rs","first":5,"last":7"#,
+            r#""package":"wheel","name":"wheel one().","file":"rust/src/lib.rs","first":1,"last":3"#,
+        ),
+        (
+            r#""package":"engine","name":"engine reads_two().","file":"tests/engine.rs","first":6,"last":9,
+     "test":"engine::engine""#,
+            r#""package":"wheel","name":"wheel it_turns().","file":"rust/tests/wheel.rs","first":1,"last":4,
+     "test":"wheel::wheel""#,
+        ),
+    ];
+    let index = index.iter().fold(TWO_TESTS.to_owned(), |text, (old, new)| {
+        assert!(text.contains(old), "{old}");
+        text.replace(old, new)
+    });
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let state = Home::at(case.home.path()).state_dir(&store);
+    let repo = "ada/engine".parse().expect("a repository");
+    let index = Index::read(index.as_bytes()).expect("an index");
+    Shelf::of(&state, &repo).keep(&index, None).expect("kept");
+
+    let other = own.replace("    1", "    3");
+    fs::write(clone.join("rust/src/lib.rs"), &other).expect("a file");
+    let said = |folder: &str, words: &[&str]| {
+        let ran = case
+            .co(&clone.join(folder), "ada")
+            .args(
+                [
+                    &["run", "add"],
+                    words,
+                    &["--", "cargo", "test", "--workspace"],
+                ]
+                .concat(),
+            )
+            .output()
+            .expect("co runs");
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8(ran.stdout).expect("text")
+    };
+    let there =
+        "1 that it can affect lies in the workspace in `rust/`: run it from there";
+    for words in [&[][..], &["--trial"]] {
+        let top = said("", words);
+        assert!(top.contains("none of the 1 tests"), "{top}");
+        assert!(top.contains(there), "{top}");
+        assert!(!top.contains("No test notices it"), "{top}");
+    }
+    let below = said("rust/src", &[]);
+    assert!(below.contains("1 of 1 tests run"), "{below}");
+    assert!(!below.contains("workspace in"), "{below}");
+    case.ended(1);
+    fs::write(clone.join("src/lib.rs"), &other).expect("a file");
+    let both = said("", &[]);
+    assert!(
+        both.contains("1 of 1 tests run") && both.contains(there),
+        "{both}"
+    );
+    let below = said("rust", &[]);
+    let there = "1 that it can affect lies in the workspace at the top of the clone";
+    assert!(below.contains(there), "{below}");
 }
 
 /// Breaks: run all of a test file, or start one that the change does not reach; say that no test notices a trial where one of another file can; hold a trial against main, let it go on past the first
