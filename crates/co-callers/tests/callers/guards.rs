@@ -1,12 +1,16 @@
 //! The switches at the guards of a contract, from the tree that solc printed of `guards/`.
 
-use crate::contracts::Clone;
+use crate::{
+    compiled::Written as _,
+    contracts::Clone,
+};
 use co_callers::{
     Asked,
     Shelf,
     Switched,
 };
 use co_core::System;
+use co_fixtures::github::Repo as _;
 use std::fs;
 
 const VAULT: &str = include_str!("guards/Vault.sol");
@@ -288,4 +292,29 @@ fn a_guard_that_may_have_stood_unread_gets_no_switch() {
     // One that is read: without any there is no index.
     let read = ("src/Read.sol", "contract Read {}");
     assert!(looked(&[("src/Vault.sol", &unread), read]).is_none());
+}
+
+/// Breaks: say of a commit without a project that its contracts were not read, though its contract is a text of a test; or
+/// say of one whose project has no index yet that it adds no guard.
+#[test]
+fn only_a_project_of_contracts_can_have_guards_unread() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/vaults".parse().expect("a repository"));
+    let added = |file: &str| {
+        let base = folder.commit_all("before").parse().expect("a commit");
+        folder.put(file, VAULT).expect("written");
+        let asked = Asked {
+            clone: folder,
+            base,
+            head: folder.commit_all("after").parse().expect("a commit"),
+        };
+        let switched = shelf.switched(&asked, &System::default());
+        switched.expect("an answer").map(|all| all.len())
+    };
+    folder.put("README.md", "Vaults.\n").expect("written");
+    assert_eq!(added("tests/texts/Vault.sol"), Some(0));
+    folder.put("chain/foundry.toml", "").expect("written");
+    assert_eq!(added("chain/src/Vault.sol"), None);
 }

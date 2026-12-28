@@ -9,6 +9,7 @@ use co_core::{
     Command,
     Env,
     IfThere as _,
+    Refusal,
     Refuses,
     RunError,
 };
@@ -63,6 +64,14 @@ impl Files<'_> {
     pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
         self.fit_the_disk(&[])?;
         self.lay_own(folder, whose)
+    }
+
+    /// Writes them into the empty `folder` for a reader that runs nothing. A link of the commit becomes a file that holds
+    /// where it leads, so that none of them shows what stands outside the folder.
+    pub fn lay_to_read(&self, folder: &Path) -> Result<(), Refusal> {
+        self.fit_the_disk(&[]).map_err(Refusal::of)?;
+        let env = Env::current().real().own_git();
+        self.lay_by(folder, &env, false).map_err(Refusal::of)
     }
 
     /// Lays them without a look at how much they take.
