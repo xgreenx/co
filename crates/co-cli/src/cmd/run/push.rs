@@ -129,7 +129,7 @@ impl Pushing<'_, '_> {
         if steps.is_empty() || words.is_dry() || words.deletes() {
             return Ok(Next::Goes(call));
         }
-        let (remote, sent) = match self.git.would(&call, self.cwd)? {
+        let (remote, sent) = match self.git.would(&call, &words, self.cwd)? {
             Would::Send(remote, sent) => (remote, sent),
             // git's own words say why.
             Would::Fail(done) => {
@@ -149,7 +149,7 @@ impl Pushing<'_, '_> {
             .filter(is_checked)
             .filter_map(|sent| Some((sent, sent.commit.as_ref()?)))
             .collect();
-        let Some(&(first, commit)) = branches.first() else {
+        let Some(&(_, commit)) = branches.first() else {
             if !sent.is_empty() {
                 self.unchecked("it sends no branch but the main one");
             }
@@ -219,7 +219,7 @@ impl Pushing<'_, '_> {
         let refs = self.pinned(&call, &remote, &sent)?;
         let push = words.of_refs(&call, &remote, &refs);
         if words.sets_upstream() {
-            self.git.follow(&call, &remote, &first.to)?;
+            self.git.follow(&call, &remote, &sent)?;
         }
         let id = queue.start(queue.sends(&checking, &push)?)?;
         self.says(&format!(
@@ -278,9 +278,14 @@ impl Queue<'_, '_> {
             return Ok(None);
         }
         let cleared = self.runs.cleared(repo, commit, files.committed_at()?)?;
-        Ok(cleared
-            .filter(|(_, cleared)| *cleared == Cleared::Passed)
-            .map(|(entry, _)| entry.id))
+        let Some((push, Cleared::Passed)) = cleared else {
+            return Ok(None);
+        };
+        // The settings may name another command since that push.
+        let mut checks = self.runs.checks_of(push.id)?.into_iter();
+        Ok(checks
+            .any(|check| check.what.command == command)
+            .then_some(push.id))
     }
 
     /// Why the checks of a push of `files` cannot run on the other machine; none where they can.

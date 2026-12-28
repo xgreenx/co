@@ -178,6 +178,14 @@ impl PushWords {
         call.elsewhere("push", words.collect())
     }
 
+    /// The words that ask git what it would send, which `--no-quiet` has it print whatever the push says.
+    fn asked(&self) -> impl Iterator<Item = OsString> {
+        let asks = ["--dry-run", "--porcelain", "--no-quiet", "--"];
+        let options = self.options.iter().cloned();
+        let named = self.remote.iter().chain(&self.refspecs).cloned();
+        options.chain(asks.map(OsString::from)).chain(named)
+    }
+
     /// The same push without what is not for git.
     pub fn for_git(&self, call: GitCall) -> GitCall {
         if self.unchecked.is_none() {
@@ -251,12 +259,17 @@ pub enum Would {
 }
 
 impl GitShim<'_> {
-    /// What the push `call` would do, asked of git, the remote and the clone's hook. Nothing is sent.
-    pub fn would(&self, call: &GitCall, cwd: &Path) -> Result<Would, GitShimError> {
-        let mut words = vec!["push", "--dry-run", "--porcelain"];
-        let rest: Vec<String> = call
-            .rest()
-            .iter()
+    /// What the push `call`, whose words are `push`, would do, asked of git, the remote and the clone's hook. Nothing is
+    /// sent.
+    pub fn would(
+        &self,
+        call: &GitCall,
+        push: &PushWords,
+        cwd: &Path,
+    ) -> Result<Would, GitShimError> {
+        let mut words = vec!["push"];
+        let rest: Vec<String> = push
+            .asked()
             .map(|word| {
                 let text = word.to_str().map(str::to_owned);
                 text.ok_or_else(|| {
@@ -368,20 +381,28 @@ impl GitShim<'_> {
         Ok("origin".to_owned())
     }
 
-    /// Has the branch that `call` stands on follow the branch `to` of `remote`; nothing where it stands on none.
+    /// Has each branch of the clone that `sent` sends follow the one it sets at `remote`; nothing where no branch is sent
+    /// by its name.
     pub fn follow(
         &self,
         call: &GitCall,
         remote: &str,
-        to: &str,
+        sent: &[Sent],
     ) -> Result<(), GitShimError> {
-        let branch = self.ask(call, &["symbolic-ref", "--short", "--quiet", "HEAD"])?;
-        let branch = String::from_utf8_lossy(&branch.stdout).trim().to_owned();
-        if branch.is_empty() {
-            return Ok(());
-        }
-        for (key, value) in [("remote", remote), ("merge", to)] {
-            self.ask(call, &["config", &format!("branch.{branch}.{key}"), value])?;
+        for sent in sent.iter().filter(|sent| sent.branch().is_some()) {
+            let whole = match sent.from.as_str() {
+                "HEAD" => {
+                    let stands = self.ask(call, &["symbolic-ref", "--quiet", "HEAD"])?;
+                    String::from_utf8_lossy(&stands.stdout).trim().to_owned()
+                }
+                from => from.to_owned(),
+            };
+            let Some(branch) = whole.strip_prefix("refs/heads/") else {
+                continue;
+            };
+            for (key, value) in [("remote", remote), ("merge", &sent.to)] {
+                self.ask(call, &["config", &format!("branch.{branch}.{key}"), value])?;
+            }
         }
         Ok(())
     }

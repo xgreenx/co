@@ -119,6 +119,13 @@ impl Runs {
         }))
     }
 
+    /// The checks that the push of run `push` waited for.
+    pub fn checks_of(&self, push: u64) -> Result<Vec<Entry>, RunsError> {
+        let later = self.only(push, |_| true)?.into_iter();
+        let checks = later.filter(|seen| seen.entry.check_of() == Some(push));
+        Ok(checks.map(|seen| seen.entry).collect())
+    }
+
     /// What a reader of `commit` of `repo` is told of the checks before its push; none where it had none since `since`.
     pub fn checks_told(
         &self,
@@ -132,10 +139,10 @@ impl Runs {
         Ok(Some(match cleared {
             Cleared::Unchecked(why) => format!("it was pushed unchecked: {why}\n"),
             Cleared::Passed => {
-                let checks = self.only(push.id, |_| true)?.into_iter();
-                let checks = checks.filter(|seen| seen.entry.check_of() == Some(push.id));
+                let checks = self.checks_of(push.id)?;
                 let checks: Vec<String> = checks
-                    .map(|seen| format!("`{}`", seen.entry.what.said()))
+                    .iter()
+                    .map(|check| format!("`{}`", check.what.said()))
                     .collect();
                 format!(
                     "these passed on this commit before its push, in run {}, so nobody runs them again: {}\n",

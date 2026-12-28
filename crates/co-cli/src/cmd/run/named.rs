@@ -15,8 +15,8 @@ use super::{
 
 impl Queue<'_, '_> {
     /// Refuses `asked` over `files` where it is a whole run that a push of them makes by itself, and the settings leave a
-    /// member the tests that they name. The manager starts any, and so does whoever measures or has tests that this
-    /// machine alone answers.
+    /// member the tests that they name. The manager starts any, and so does whoever measures, takes a line out for a trial
+    /// or has tests that this machine alone answers.
     pub(crate) fn leaves_to_push(
         &self,
         asked: &AddArgs,
@@ -31,6 +31,7 @@ impl Queue<'_, '_> {
             .as_ref()
             .is_some_and(|repo| lanes.names_by_hand(repo));
         if !is_named_only
+            || asked.trial
             || asked.mac.is_some() && whole != WholeRun::Clippy
             || files.is_apart(&asked.command)
         {

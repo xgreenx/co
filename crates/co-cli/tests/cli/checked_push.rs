@@ -327,6 +327,33 @@ fn branches_at_one_commit_go_together_and_at_two_they_do_not() {
     assert_eq!(pushes.tip(LIGHTS), older);
 }
 
+/// Break: ask git with the words of the push alone, and `-q` has it name no branch.
+#[test]
+fn a_push_that_is_to_be_quiet_is_checked_too() {
+    let pushes = Pushes::new();
+    for (id, quiet) in [(1, "-q"), (5, "--quiet")] {
+        let commit = pushes.commits(quiet.trim_start_matches('-'));
+        pushes.waits(&["push", quiet, "origin", "lights"]);
+        pushes.over(id);
+        assert_eq!(pushes.tip(LIGHTS), commit, "{quiet}");
+    }
+}
+
+/// Break: have the branch that the clone stands on follow what another one is pushed to.
+#[test]
+fn the_branch_that_is_pushed_follows_and_no_other() {
+    let pushes = Pushes::new();
+    pushes.clone().run(&["branch", "lamps"]);
+    pushes.waits(&["push", "-u", "origin", "lamps"]);
+    let all = pushes.git(&["config", "--get-regexp", "^branch\\."]);
+    let all = String::from_utf8(all.stdout).expect("text");
+    assert_eq!(
+        all,
+        "branch.lamps.remote origin\nbranch.lamps.merge refs/heads/lamps\n"
+    );
+    pushes.over(1);
+}
+
 /// Break: push by a way of its own, which asks no stop.
 #[test]
 fn a_stop_that_comes_during_the_checks_holds_the_push() {
@@ -517,8 +544,8 @@ fn what_a_push_runs_is_not_started_by_hand_but_for_named_tests() {
     }
 }
 
-/// Breaks: hold the manager, a measurement or a test for this machine alone to the names; let Clippy go for this machine; or
-/// refuse what no push runs, in another workspace of the clone or where the settings say nothing.
+/// Breaks: hold the manager, a measurement, a trial or a test for this machine alone to the names; let Clippy go for this
+/// machine; or refuse what no push runs, in another workspace of the clone or where the settings say nothing.
 #[test]
 fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let pushes = Pushes::with(&format!("{CHECKS}\n{NAMED}"));
@@ -527,6 +554,9 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     let said = pushes.case.refused("ada", &clippy);
     assert!(said.contains("`git push` runs Clippy by itself"), "{said}");
     let measures = ["add", "--front", "measurement"];
+    let trial = ["add", "--trial", "--", "cargo", "test", "--workspace"];
+    let said = pushes.case.refused("ada", &trial);
+    assert!(said.contains("then take the line out"), "{said}");
     for (id, name, add) in [
         (1, "manager", &["add"][..]),
         (2, "ada", &mac[..]),
@@ -558,7 +588,7 @@ fn a_whole_run_starts_by_hand_where_the_settings_or_its_reason_let_it() {
     }
 }
 
-/// Break: run again what passed on the commit.
+/// Breaks: run again what passed on the commit; or say so of a command that the settings name since.
 #[test]
 fn what_passed_on_a_commit_before_its_push_runs_no_second_time() {
     let pushes = Pushes::new();
@@ -571,4 +601,21 @@ fn what_passed_on_a_commit_before_its_push_runs_no_second_time() {
     let said = pushes.case.passes("ada", &layers);
     assert!(said.contains(" waits in the "), "{said}");
     pushes.over(5);
+
+    pushes.waits(&["push", "origin", "lights"]);
+    pushes.over(6);
+    let lanes = pushes.company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let newer = settings.replacen(
+        "\"cargo test layers\"",
+        "\"cargo test layers\", \"cargo test lamps\"",
+        1,
+    );
+    assert_ne!(newer, settings);
+    fs::write(&lanes, newer).expect("the settings");
+    let said = pushes
+        .case
+        .passes("ada", &["add", "--", "cargo", "test", "lamps"]);
+    assert!(said.contains(" waits in the "), "{said}");
+    pushes.over(10);
 }
