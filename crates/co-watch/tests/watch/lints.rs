@@ -28,8 +28,10 @@ use co_callers::{
 use co_core::{
     Build,
     ChangeId,
+    ChangeName,
     ChangeOpened,
     Done,
+    LintsPassed,
     PrState,
     PullRequestRef,
     Refusal,
@@ -332,6 +334,16 @@ impl Case {
             ..FakeGitHub::default()
         };
         self.passes_over(silent, Arc::clone(&self.open) as _)
+    }
+
+    /// Why the merge of `C-0001` at `head` does not go, which `member` asks for.
+    fn merge(&self, head: &Sha, member: &str) -> Option<Gap> {
+        let change = ChangeId::after(0).into();
+        let member = member.parse().expect("a member");
+        let by = (&member, self.now);
+        let none = UnreadFiles::default();
+        self.looks
+            .awaited(&self.turns(), (&change, head), &none, by)
     }
 
     /// What keeps the ask of a refused merge.
@@ -1463,26 +1475,21 @@ fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author()
     assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
 }
 
-/// Breaks: say nothing once the refused merge goes; say it at each look, of a change that nobody asked for, or while it
-/// still waits; take an ask for another commit; or refuse a merge without a word of what comes.
+/// Breaks: say nothing once the refused merge goes, or to its author; say it twice, of a change that nobody asked for, or while
+/// it still waits; take an ask for another commit; keep the first who asked alone; or refuse without a word of what comes.
 #[test]
-fn a_refused_merge_of_a_change_is_told_to_its_author_once_it_goes() {
+fn a_refused_merge_of_a_change_is_told_to_whoever_asked_once_it_goes() {
     let mut case = Case::new();
-    let merge = |case: &Case, head: &Sha| {
-        let (change, none) = (ChangeId::after(0).into(), UnreadFiles::default());
-        let asked = (&change, head);
-        case.looks.awaited(&case.turns(), asked, &none, case.now)
-    };
-    let waits = |case: &Case, head: &Sha| {
-        let Some(Gap::NotYet(why)) = merge(case, head) else {
+    let waits = |case: &Case, head: &Sha, member: &str| {
+        let Some(Gap::NotYet(why)) = case.merge(head, member) else {
             panic!("the lints have not read it")
         };
-        let told = "tells its author once `co change merge C-0001` merges it";
+        let told = "tells you once `co change merge C-0001` merges it";
         assert!(why.contains(told), "{why}");
         why.contains("its build is next")
     };
     let before = case.opens("impl Row { pub fn next(&self) {} }\n");
-    assert!(waits(&case, &before));
+    assert!(waits(&case, &before, "local_boss"));
     assert_eq!(case.pass_here().0, [], "it waits for its build");
 
     let head = case.opens("impl Row { pub fn next(&self) -> u8 { 1 } }\n");
@@ -1490,21 +1497,60 @@ fn a_refused_merge_of_a_change_is_told_to_its_author_once_it_goes() {
     assert_eq!(case.pass_here().0, [], "nobody asked for this commit");
 
     case.looks = HeadLooks::default();
-    assert!(!waits(&case, &head), "it is built");
+    for member in ["local_boss", "local_lead", "local_boss"] {
+        assert!(!waits(&case, &head, member), "it is built");
+    }
     let (sent, _) = case.pass_here();
-    let [tell] = sent.as_slice() else {
-        panic!("one message: {sent:?}")
-    };
-    assert_eq!(tell.address, "local_developer");
-    assert!(
-        tell.text
-            .contains("merges now: run `co change merge C-0001`"),
-        "{}",
-        tell.text
-    );
-    assert_eq!(merge(&case, &head), None);
+    let heard: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+    assert_eq!(heard, ["local_boss", "local_lead"]);
+    for tell in &sent {
+        let goes = "merges now: run `co change merge C-0001`";
+        assert!(tell.text.contains(goes), "{}", tell.text);
+    }
+    assert_eq!(case.merge(&head, "local_boss"), None);
     case.looks = HeadLooks::default();
     assert_eq!(case.pass_here().0, [], "it was answered");
+}
+
+/// The team lead lets the file pass before the commit that is asked for, or after the lints looked at that. Breaks: count such
+/// a file as a stop; or answer an ask at a new look alone.
+#[test]
+fn a_refused_merge_goes_past_a_file_let_pass() {
+    for before in [true, false] {
+        let mut case = Case::new();
+        let first = case.opens("pub fn next(row: &Row) {}\n");
+        case.never_builds(&first);
+        case.pass_here();
+        let files = case.unread();
+        let passes = |case: &Case| {
+            let passed = LintsPassed {
+                url: ChangeName::from(ChangeId::after(0)).into(),
+                files: files.clone(),
+                because: "the crate comes tomorrow".to_owned(),
+            };
+            let lead = session("local_team-lead");
+            let tasks = &case.desk.tasks;
+            tasks
+                .append("T-0001", &lead, passed.into(), None)
+                .expect("a pass");
+        };
+        if before {
+            passes(&case);
+        }
+        let head = case.opens("pub fn next(row: &Row) -> u8 { 1 }\n");
+        let stop = case.merge(&head, "local_boss");
+        assert!(matches!(stop, Some(Gap::NotYet(_))), "{stop:?}");
+        case.never_builds(&head);
+        let (mut sent, _) = case.pass_here();
+        if !before {
+            assert_eq!(sent, [], "the file still stops it");
+            passes(&case);
+            (sent, _) = case.pass_here();
+        }
+        assert_eq!(case.stops_change(&head, &files), None);
+        let heard: Vec<&str> = sent.iter().map(|tell| tell.address.as_str()).collect();
+        assert_eq!(heard, ["local_boss"], "let pass before: {before}");
+    }
 }
 
 /// Break: leave the changes of this computer unread while GitHub does not answer.

@@ -3,7 +3,10 @@
 
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     io,
@@ -21,6 +24,7 @@ use co_callers::Shelf;
 use co_core::{
     Build,
     ChangeName,
+    CompanySession,
     Refusal,
     Repo,
     Sha,
@@ -253,6 +257,9 @@ struct Asked {
     at: Timestamp,
     #[serde(default)]
     by: Asker,
+    /// Who hears once the merge of a change goes: the sessions that asked for it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    sessions: BTreeSet<CompanySession>,
 }
 
 /// That of each request.
@@ -486,12 +493,13 @@ pub struct TurnServed {
 }
 
 impl TurnServed {
-    /// Has the commit `sha` of `change`, whose merge the lints alone keep back at `now`, built before all others, and gives how
-    /// long that takes; none where it waits for no build. The ask stands until [`TurnServed::answers`] takes it out.
+    /// Has the commit `sha` of `change`, whose merge `session` asked for at `now` and the lints alone keep back, built before all
+    /// others, and gives how long that takes; none where it waits for no build. The ask stands until [`TurnServed::answers`]
+    /// takes it out.
     pub fn change_waits(
         &self,
-        change: &ChangeName,
-        sha: &Sha,
+        (change, sha): (&ChangeName, &Sha),
+        session: &CompanySession,
         now: Timestamp,
     ) -> Result<Option<Wait>, Refusal> {
         let places = self.here.places.iter();
@@ -505,29 +513,51 @@ impl TurnServed {
             name,
             sha: sha.clone(),
         };
-        self.waits(&head, Asker::Merge, now).map_err(Refusal::of)
+        let by = (Asker::Merge, Some(session));
+        self.waits(&head, by, now).map_err(Refusal::of)
     }
 
-    /// Takes the ask of a merge for `head` out; gives whether there was one.
-    pub(crate) fn answers(&self, head: &Head) -> Result<bool, StateError> {
+    /// The heads of the open changes whose merge somebody waits for.
+    pub(crate) fn changes_asked(&self) -> Result<Vec<Head>, StateError> {
+        let file = Asks::file(&self.state)?;
+        let asks = file.state().0.iter();
+        let of_change = asks.filter(|(name, asked)| {
+            name.pull_request().is_none()
+                && asked.by == Asker::Merge
+                && self.is_open(name)
+        });
+        let heads = of_change.map(|(name, asked)| Head {
+            name: name.clone(),
+            sha: asked.head.clone(),
+        });
+        Ok(heads.collect())
+    }
+
+    /// Takes the ask of a merge for `head` out; gives who asked.
+    pub(crate) fn answers(
+        &self,
+        head: &Head,
+    ) -> Result<BTreeSet<CompanySession>, StateError> {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
         let of_merge = |asked: &Asked| asked.head == head.sha && asked.by == Asker::Merge;
-        let asked = asks.0.get(&head.name).is_some_and(of_merge);
-        if asked {
-            asks.0.remove(&head.name);
+        let mut sessions = BTreeSet::new();
+        if asks.0.get(&head.name).is_some_and(of_merge)
+            && let Some(asked) = asks.0.remove(&head.name)
+        {
             file.save(&asks)?;
+            sessions = asked.sessions;
         }
         drop(writes);
-        Ok(asked)
+        Ok(sessions)
     }
 
     /// How long the build of `head` takes, for which `by` asks at `now`; none where it waits for none.
     fn waits(
         &self,
         head: &Head,
-        by: Asker,
+        by: (Asker, Option<&CompanySession>),
         now: Timestamp,
     ) -> Result<Option<Wait>, CallersIndexError> {
         self.keep(head, by, now)?;
@@ -545,27 +575,39 @@ impl TurnServed {
 
     /// Has `head`, whose merge waits for its index alone at `now`, built before all others.
     pub fn merge_waits(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
-        self.keep(head, Asker::Merge, now)
+        self.keep(head, (Asker::Merge, None), now)
     }
 
-    /// Keeps that `by` asked for `head` at `now`, and lets go the asks of requests that are open no more. One at another head
-    /// than the open request has stays: the daemon may not have read the last push yet.
-    fn keep(&self, head: &Head, by: Asker, now: Timestamp) -> Result<(), StateError> {
+    /// Whether `name` is under review, as far as the daemon knows.
+    fn is_open(&self, name: &ReviewName) -> bool {
+        let open = self.reviewed.under_review(name.repo());
+        open.is_none_or(|open| open.iter().any(|one| one.name == *name))
+    }
+
+    /// Keeps that `by` asked for `head` at `now`, and in which `session`, and lets go the asks of requests that are open no
+    /// more. One at another head than the open request has stays: the daemon may not have read the last push yet.
+    fn keep(
+        &self,
+        head: &Head,
+        (by, session): (Asker, Option<&CompanySession>),
+        now: Timestamp,
+    ) -> Result<(), StateError> {
         let writes = self.writes.lock().whole();
         let mut file = Asks::file(&self.state)?;
         let mut asks = file.state().clone();
-        asks.0.retain(|name, _| {
-            let open = self.reviewed.under_review(name.repo());
-            open.is_none_or(|open| open.iter().any(|one| one.name == *name))
-        });
-        let asked = Asked {
-            head: head.sha.clone(),
-            at: now,
-            by,
-        };
-        let known = asks.0.get(&head.name);
-        if known.is_none_or(|known| known.head != head.sha || known.by != by) {
-            asks.0.insert(head.name.clone(), asked);
+        asks.0.retain(|name, _| self.is_open(name));
+        let known = asks.0.get_mut(&head.name);
+        match known.filter(|known| known.head == head.sha && known.by == by) {
+            Some(known) => known.sessions.extend(session.cloned()),
+            None => {
+                let asked = Asked {
+                    head: head.sha.clone(),
+                    at: now,
+                    by,
+                    sessions: session.cloned().into_iter().collect(),
+                };
+                asks.0.insert(head.name.clone(), asked);
+            }
         }
         let saved = file.save(&asks).map(drop);
         drop(writes);
@@ -578,6 +620,6 @@ impl Serves for TurnServed {
     type Error = CallersIndexError;
 
     fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
-        self.waits(&head, Asker::Author, Timestamp::now())
+        self.waits(&head, (Asker::Author, None), Timestamp::now())
     }
 }

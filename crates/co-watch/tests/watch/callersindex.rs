@@ -1812,7 +1812,9 @@ fn a_change_whose_merge_waits_is_built_before_all_others() {
     };
     let waits = |change: &str| {
         let change = change.parse().expect("a change");
-        served.change_waits(&change, &Desk::commit("c"), Desk::at(100))
+        let boss = "local_boss".parse().expect("a member");
+        let asked = (&change, &Desk::commit("c"));
+        served.change_waits(asked, &boss, Desk::at(100))
     };
     let ahead = |head: &UnderReview| {
         let wait = served.serve(Head::of(head)).expect("an answer");

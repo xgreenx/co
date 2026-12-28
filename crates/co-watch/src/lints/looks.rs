@@ -20,6 +20,7 @@ use co_callers::{
 };
 use co_core::{
     ChangeName,
+    CompanySession,
     Refusal,
     Repo,
     Sha,
@@ -266,28 +267,29 @@ impl HeadLooks {
 }
 
 impl HeadLooks {
-    /// Why `change`, whose merge is asked for at `now`, does not merge at `head` by what they said, as [`HeadLooks::stops`].
-    /// Where they have not read it, `turns` has it built before all others, and its author hears once it merges.
+    /// Why `change`, whose merge `session` asks for at `now`, does not merge at `head` by what they said, as
+    /// [`HeadLooks::stops`]. Where they have not read it, `turns` has it built before all others, and `session` hears once it
+    /// merges.
     pub fn awaited(
         &self,
         turns: &TurnServed,
         (change, head): (&ChangeName, &Sha),
         passed: &UnreadFiles,
-        now: Timestamp,
+        (session, now): (&CompanySession, Timestamp),
     ) -> Option<Gap> {
         let stops = || self.stops(change, head, passed);
         let stop = stops();
         if !matches!(stop, Some(Gap::NotYet(_))) {
             return stop;
         }
-        let wait = turns.change_waits(change, head, now);
+        let wait = turns.change_waits((change, head), session, now);
         // They may have read it before the ask was kept, and then nobody is told.
         match stops() {
             Some(Gap::NotYet(why)) => Some(Gap::NotYet(match wait {
                 Ok(wait) => {
                     let wait = wait.map(|wait| format!("; {wait}")).unwrap_or_default();
                     format!(
-                        "{why}{wait}. `co` builds and reads it by itself, and tells its author once `co change merge \
+                        "{why}{wait}. `co` builds and reads it by itself, and tells you once `co change merge \
                          {change}` merges it"
                     )
                 }

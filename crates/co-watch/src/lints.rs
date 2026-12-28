@@ -28,6 +28,7 @@ use co_callers::{
 use co_core::{
     Build,
     ChangeOpened,
+    NamesChange as _,
     PullRequestRef,
     Refusal,
     Repo,
@@ -541,7 +542,7 @@ pub struct Lints<G> {
     pub merges: OfferNews,
     /// Hears the same, whose judgement of the request is old by it.
     pub judged: Arc<dyn HearsLints>,
-    /// Tells whether a merge of a change was refused for want of their look.
+    /// Keeps who asked for the merge of a change that waits for their look.
     pub turns: Arc<TurnServed>,
     /// Whether the last pass could not read a head.
     pub again: bool,
@@ -633,7 +634,7 @@ impl<G: GitHub> Lints<G> {
         format!("**{mend}** At {head}, {why}")
     }
 
-    /// What the author of a change hears once its merge, which was refused before they had read `head`, goes.
+    /// What whoever asked for the merge of a change hears once that, which was refused before they had read `head`, goes.
     fn merges_now(Head { name, sha }: &Head) -> String {
         format!(
             "**{name} merges now: run `co change merge {}`.** The lints let {sha} go, which they had not read when its merge \
@@ -664,10 +665,60 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         ))))
     }
 
+    fn pass(
+        &mut self,
+        told: &mut LintsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        let mut tells = self.read_heads(told, now)?;
+        // The looks are kept before the asks are read, and a merge asks before it reads the look: one of them sees the other.
+        match self.answered() {
+            Ok(answers) => tells.extend(answers),
+            // The asks stand for the next pass.
+            Err(error) => {
+                tracing::warn!(%error, "lints: the asks of merges can't be read")
+            }
+        }
+        Ok(tells)
+    }
+}
+
+impl<G: GitHub> Lints<G> {
+    /// What whoever asked for the merge of a change hears once nothing that they said keeps it back, a file that the team lead
+    /// let pass left out.
+    fn answered(&self) -> Result<Vec<Tell>, PassError> {
+        let mut asked = self.turns.changes_asked().map_err(Refusal::of)?;
+        if asked.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.staff.read(|index, _| {
+            asked.retain(|head| {
+                let change = head.name.change();
+                let task = index.task_of(&change.subject()).ok().flatten();
+                let passed = task.and_then(|task| task.lints_passed.get(&change));
+                let passed = passed.cloned().unwrap_or_default();
+                self.looks.stops(&change, &head.sha, &passed).is_none()
+            });
+        })?;
+        let mut tells = Vec::new();
+        for head in asked {
+            match self.turns.answers(&head) {
+                Ok(sessions) => tells.extend(sessions.into_iter().map(|session| {
+                    Tell::ask(session.to_string(), Self::merges_now(&head), Wake::Now)
+                })),
+                // The ask stands for the next pass.
+                Err(error) => {
+                    tracing::warn!(name = %head.name, %error, "lints: nobody is told that it merges");
+                }
+            }
+        }
+        Ok(tells)
+    }
+
     /// A head that can't be read keeps none of the others back, and is read at a later pass, as is one of which they did not
     /// read all, once that may have changed. A repository whose requests are not known yet keeps none of the others back
     /// either: its own wait. A stranger's is not read, as for [`LintAsk::of`].
-    fn pass(
+    fn read_heads(
         &mut self,
         told: &mut LintsTold,
         now: Timestamp,
@@ -746,7 +797,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             let is_whole = !linted.waits(&rules);
             // The author of a draft hears it from `gh pr ready`.
             let is_new = !request.draft && is_whole && !is_told;
-            let goes = stop.is_none();
             // One that nobody can be told of stays ready, and its merge waits.
             if let Some(Gap::Author(why)) = stop.filter(|_| is_new)
                 && let Some(author) = authors.get(&request.name.change())
@@ -763,24 +813,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 draft: request.draft,
                 linted,
             };
-            let moved = self.looks.look(&request, said);
-            match pr {
-                Some(pr) if moved && !request.draft => {
-                    self.merges.moved(pr);
-                    self.judged.linted(pr);
-                }
-                Some(_) => {}
-                // The look is kept before the ask is read, and a merge asks before it reads the look: one of them sees the other.
-                None if goes => {
-                    let head = Head::of(&request);
-                    if self.turns.answers(&head).map_err(Refusal::of)?
-                        && let Some(author) = authors.get(&request.name.change())
-                    {
-                        let text = Self::merges_now(&head);
-                        tells.push(Tell::ask(author.session.clone(), text, Wake::Now));
-                    }
-                }
-                None => {}
+            if self.looks.look(&request, said)
+                && !request.draft
+                && let Some(pr) = pr
+            {
+                self.merges.moved(pr);
+                self.judged.linted(pr);
             }
         }
         Ok(tells)

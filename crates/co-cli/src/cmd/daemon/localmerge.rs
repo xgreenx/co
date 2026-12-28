@@ -15,6 +15,7 @@ use co_core::{
     At,
     ChangeId,
     ChangeName,
+    CompanySession,
     Env,
     Home,
     Refusal,
@@ -120,8 +121,9 @@ impl AsksBeforeMerge for Asks<'_> {
 }
 
 /// What the lints said of a change whose merge is asked for. Where they have not read it, its build goes before all others,
-/// and its author hears once it merges.
+/// and whoever asks hears once it merges.
 struct Awaited<'l> {
+    session: &'l CompanySession,
     looks: &'l HeadLooks,
     turns: &'l TurnServed,
 }
@@ -133,8 +135,8 @@ impl HeadLints for Awaited<'_> {
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
-        let now = Timestamp::now();
-        Ok(self.looks.awaited(self.turns, (change, head), passed, now))
+        let by = (self.session, Timestamp::now());
+        Ok(self.looks.awaited(self.turns, (change, head), passed, by))
     }
 }
 
@@ -154,6 +156,7 @@ impl Answer<LocalMergeRoute> for LocalMerges {
                 claude: None,
             },
             lints: Box::new(Awaited {
+                session: &asking.member,
                 looks: &looks.lints,
                 turns: &self.turns,
             }),

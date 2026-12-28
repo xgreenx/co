@@ -226,23 +226,23 @@ impl Alone {
         self.co(member, &self.own, "", &["change", "merge", "C-0001"])
     }
 
-    /// The same of the manager's. Where the lints have not read its commit, its author hears once it merges.
+    /// The same of the manager's. Where the lints have not read its commit, the manager hears once it merges.
     fn merge_looked(&self) -> Ran {
         let ran = self.merge("local_boss");
-        if !ran.err.contains("tells its author once") {
+        if !ran.err.contains("tells you once") {
             return ran;
         }
-        self.hears("merges now: run `co change merge C-0001`");
+        self.hears("local_boss", "merges now: run `co change merge C-0001`");
         self.merge("local_boss")
     }
 
-    /// Dev-1 reads its messages until one says `what`: none of its other commands goes on before that.
-    fn hears(&self, what: &str) {
+    /// `member` reads their messages until one says `what`: none of their other commands goes on before that.
+    fn hears(&self, member: &str, what: &str) {
         let until = Instant::now() + LOOKED;
         let mut told = String::new();
         while !told.contains(what) {
             assert!(Instant::now() < until, "{told}");
-            told += &self.mail("local_dev");
+            told += &self.mail(member);
         }
     }
 
@@ -290,7 +290,7 @@ fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn
     let _serving = company.serving()?;
 
     let head = company.opens(&task, "A developer merges")?;
-    company.hears("value-written-twice");
+    company.hears("local_dev", "value-written-twice");
     let refuses = |why: &str, refused: Ran| {
         assert_ne!(refused.code, Some(0), "{}", refused.out);
         assert!(refused.err.contains(why), "{}", refused.err);
