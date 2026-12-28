@@ -43,6 +43,7 @@ use co_fixtures::{
         TaskFolder,
         URL,
         commit_id,
+        numbered,
         pull,
         session,
         step,
@@ -1032,7 +1033,13 @@ fn the_status_links_the_thread_and_says_whose_turn() {
 fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
-    folder.numbers(&task.id, "local_developer");
+    let link = "https://github.com/acme/site/pull/77";
+    let author = session("local_developer");
+    for body in numbered(link) {
+        folder
+            .append(&task.id, &author, body, None)
+            .expect("a write");
+    }
     let title = "### C-0001 (author dry-developer)";
     let status = || folder.file(&task.id, TaskFile::Status.name());
     let unread = status();
@@ -1042,14 +1049,17 @@ fn the_status_shows_a_numbered_change_with_its_turn_and_verdicts() {
         "{unread}"
     );
 
-    let approve = verdict("developer", Decision::Approve);
+    let approve = Verdict {
+        subject: subject(link),
+        ..verdict_of("developer", Decision::Approve)
+    };
     folder
-        .append(&task.id, &session("local_developer"), approve, None)
+        .append(&task.id, &author, approve.into(), None)
         .expect("a write");
     let status = status();
     let (_, read) = status.split_once(title).expect("the change");
     assert!(read.contains("| developer | approve |"), "{status}");
-    assert!(!status.contains(&format!("### {URL}")), "{status}");
+    assert!(!status.contains(&format!("### {link}")), "{status}");
 }
 
 #[test]
