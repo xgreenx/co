@@ -1,10 +1,7 @@
 //! What GitHub's events tell of what a carry reads: the base of a PR, and the branches that moved.
 
 use std::{
-    collections::{
-        BTreeSet,
-        HashMap,
-    },
+    collections::HashMap,
     mem,
     time::Duration,
 };
@@ -23,7 +20,7 @@ pub const STANDS: Duration = Duration::from_secs(60 * 60);
 /// The accounts whose every repository one App tells of, by one webhook: an event of any of them shows that those of all
 /// come here.
 #[derive(Clone, Debug, Default)]
-pub struct Hooks(BTreeSet<String>);
+pub struct Hooks(Vec<String>);
 
 /// The webhook that tells of a repository.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,12 +34,12 @@ pub enum Hook {
 impl Hooks {
     /// Those of an App that is installed on each repository of `accounts`.
     pub fn of<'a>(accounts: impl IntoIterator<Item = &'a String>) -> Hooks {
-        Hooks(accounts.into_iter().map(|one| one.to_lowercase()).collect())
+        Hooks(accounts.into_iter().cloned().collect())
     }
 
     /// The one that tells of `repo`.
     pub fn telling_of(&self, repo: &Repo) -> Hook {
-        match self.0.contains(&repo.owner().to_lowercase()) {
+        match self.0.iter().any(|account| repo.is_of(account)) {
             true => Hook::App,
             false => Hook::Of(repo.clone()),
         }
