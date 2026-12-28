@@ -76,7 +76,7 @@ impl RowTimes {
             let plan = store.plan(&task.id)?.rows();
             for row in ended {
                 let written = plan.iter().find(|one| one.id() == row.row);
-                let own = ran.iter().filter(|one| one.is_of(task, row.row));
+                let own = ran.iter().filter(|one| one.waited_for(task, row.row));
                 let beside = Beside {
                     turns: own.filter_map(|one| one.turn(row.merged)).collect(),
                     held: written
