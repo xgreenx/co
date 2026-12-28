@@ -394,6 +394,20 @@ fn what_came_lately_stays_whatever_time_it_bears() {
     assert!(page.has_package());
 }
 
+/// Break: tell of an earlier run without a press.
+#[test]
+fn a_run_that_found_nothing_is_not_told_as_the_one_before_it() {
+    let page = Page::itself(BY_ITSELF, SignedDuration::from_hours(1));
+    let earlier = r#"{"began":{"at":"2026-12-01T00:00:00+00:00","free":1,"by_itself":true}}
+{"takes":{"kind":"caches","name":"cache","aside":"/gone","dev":1,"ino":1,"paths":[]}}
+{"went":{"aside":"/gone","bytes":5000}}
+{"ended":{"at":"2026-12-01T00:01:00+00:00","free":5001}}
+"#;
+    fs::write(page.home.path().join("runs"), earlier).expect("the log");
+    let run = page.ask().facts.run.expect("the earlier run");
+    assert_eq!((run.went.len(), page.freed()), (1, CameTo::Nothing));
+}
+
 /// Break: tell of the last run, whoever asked for it.
 #[test]
 fn a_press_after_a_run_without_one_is_not_told_as_that_run() {
