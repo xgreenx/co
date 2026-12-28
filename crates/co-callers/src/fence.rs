@@ -381,18 +381,28 @@ impl CommandRunner for Runs<'_> {
         };
         let step = command.argv().get(1);
         tracing::info!(%program, step, took = ?began.elapsed(), memory = %most, "a fenced step ended");
-        if let Some(bound) = passed {
-            return Err(ended(bound));
+        match passed {
+            Some(Passed::Always(why)) => Err(RunError::PastBound(why)),
+            Some(Passed::Now(why)) => Err(ended(why)),
+            None => Ok(Done { program, ..done? }),
         }
-        Ok(Done { program, ..done? })
     }
+}
+
+/// Why the watch ended the programs of a command.
+#[derive(Clone, Debug)]
+enum Passed {
+    /// They took more than they may, and would the next time.
+    Always(String),
+    /// The next time may go otherwise: a busy machine is enough for a time that is over.
+    Now(String),
 }
 
 /// What the watch over one command saw.
 #[derive(Clone, Debug)]
 struct Watched {
-    /// The bound that its programs passed.
-    passed: Option<String>,
+    /// Why it ended the programs.
+    passed: Option<Passed>,
     /// The most memory that they held at one look.
     most: Bytes,
 }
@@ -469,8 +479,8 @@ impl Inside {
         Watched { passed: None, most }
     }
 
-    /// The bound that they pass; one that cannot be read is passed. `most` grows to the memory that they hold.
-    fn passed(&self, look: u32, most: &mut Bytes) -> Option<String> {
+    /// Why they are to end: they pass a bound, or one cannot be read. `most` grows to the memory that they hold.
+    fn passed(&self, look: u32, most: &mut Bytes) -> Option<Passed> {
         let Bounds {
             time,
             memory,
@@ -478,29 +488,32 @@ impl Inside {
             folder,
         } = self.bounds;
         if self.stop.exists() {
-            return Some("it was stopped".to_owned());
+            return Some(Passed::Now("it was stopped".to_owned()));
         }
         if Instant::now() >= self.until {
-            return Some(format!("it took longer than {time:?}"));
+            return Some(Passed::Now(format!("it took longer than {time:?}")));
         }
         let Ok(running) = self.running() else {
-            return Some("its processes could not be counted".to_owned());
+            let why = "its processes could not be counted";
+            return Some(Passed::Now(why.to_owned()));
         };
         if running.len() > processes as usize {
-            return Some(format!("it ran more than {processes} processes at once"));
+            let why = format!("it ran more than {processes} processes at once");
+            return Some(Passed::Always(why));
         }
         let held: u64 = running.iter().filter_map(|process| process.memory()).sum();
         *most = (*most).max(Bytes(held));
         if held > memory.0 {
-            return Some(format!("it took more than {memory} of memory"));
+            let why = format!("it took more than {memory} of memory");
+            return Some(Passed::Always(why));
         }
         if !look.is_multiple_of(LOOKS_A_COUNT) {
             return None;
         }
         match Size::of(slice::from_ref(&self.folder)) {
             Ok(bytes) if bytes <= folder.0 => None,
-            Ok(_) => Some(format!("it wrote more than {folder}")),
-            Err(_) => Some("what it wrote could not be counted".to_owned()),
+            Ok(_) => Some(Passed::Always(format!("it wrote more than {folder}"))),
+            Err(_) => Some(Passed::Now("what it wrote could not be counted".to_owned())),
         }
     }
 

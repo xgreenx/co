@@ -6,7 +6,10 @@ use std::{
     fs,
 };
 
-use co_callers::MakeError;
+use co_callers::{
+    Compiler,
+    MakeError,
+};
 use co_cli::cmd::{
     daemon::compiler::Carried,
     update::here::Here,
@@ -19,6 +22,8 @@ use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const SERVES: Compiler = Compiler::SERVES;
 
 /// The commits of a main branch, whose compiler is another than ours, so that each build ends once its files lie there.
 struct Main {
@@ -46,10 +51,12 @@ impl Main {
         Ok(at.commit_all(file).parse()?)
     }
 
-    /// The build that `commit` and its tests begin with, by its folder, where the program that serves is of `serves` and carries `packed`.
+    /// The build by `compiler` that `commit` and its tests begin with, by its folder, where the program that serves is of `serves` and
+    /// carries `packed`.
     fn begins_with(
         &self,
         commit: &Sha,
+        compiler: Compiler,
         serves: Option<&str>,
         packed: &'static [u8],
     ) -> Outcome<&'static str> {
@@ -58,6 +65,7 @@ impl Main {
         let here = Here {
             history: self.history.path(),
             folder,
+            compiler,
             toolchain: folder,
             carried: Carried {
                 packed,
@@ -93,16 +101,22 @@ fn a_version_takes_the_clippy_that_serves_only_where_its_code_is_the_same() -> O
     let short = &first.as_str()[..8];
     let serves = Some(short);
     let other = main.commit("crates/co-cli/src/main.rs", "fn main() {}\n")?;
-    assert_eq!(main.begins_with(&other, serves, b"packed")?, "program");
+    assert_eq!(
+        main.begins_with(&other, SERVES, serves, b"packed")?,
+        "program"
+    );
+    // The clippy that serves links the compiler that serves.
+    let next = Compiler::V1_101_0;
+    assert_eq!(main.begins_with(&other, next, serves, b"packed")?, "clippy");
     // A program that carries none, and one of a commit that nobody knows.
-    assert_eq!(main.begins_with(&other, serves, b"")?, "clippy");
-    assert_eq!(main.begins_with(&other, None, b"packed")?, "clippy");
+    assert_eq!(main.begins_with(&other, SERVES, serves, b"")?, "clippy");
+    assert_eq!(main.begins_with(&other, SERVES, None, b"packed")?, "clippy");
     let gone = Some("00000000");
-    assert_eq!(main.begins_with(&other, gone, b"packed")?, "clippy");
+    assert_eq!(main.begins_with(&other, SERVES, gone, b"packed")?, "clippy");
     for file in ["clippy/src/lints.rs", "crates/co-facts/src/lib.rs"] {
         let changed = main.commit(file, "// other\n")?;
         assert_eq!(
-            main.begins_with(&changed, serves, b"packed")?,
+            main.begins_with(&changed, SERVES, serves, b"packed")?,
             "clippy",
             "{file}"
         );

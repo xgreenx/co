@@ -325,6 +325,9 @@ pub enum RunError {
         /// What it wrote to standard error.
         stderr: String,
     },
+    /// It was ended because it took more than it may, and would the next time.
+    #[error("error: {0}")]
+    PastBound(String),
     /// What it tells takes more than its reader holds, and would the next time.
     #[error("{what} take more than {} MB", .most >> 20)]
     TooMuch {
