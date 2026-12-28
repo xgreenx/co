@@ -147,6 +147,7 @@ use co_watch::{
     },
     leftapprovals::LeftApprovalsDuty,
     leftrows::LeftRows,
+    looktells::LookTells,
     offers::{
         Judges,
         OfferNews,
@@ -196,6 +197,7 @@ use crate::{
         Seats,
         Sizes,
     },
+    covers::Asks,
     crowded::{
         self,
         Judge,
@@ -532,6 +534,7 @@ impl Company {
             room: Arc::clone(&self.desk.room),
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
+            yes: Arc::new(Asks::of(false)),
             known: Known::new(self.desk.tasks.root().join("known")),
             unread: false,
         }
@@ -597,6 +600,14 @@ impl Company {
             settings: settings(StaffLimits::default()),
             store: Arc::clone(self.desk.store.reading()),
             tried: Vec::new(),
+        }
+    }
+
+    fn look_tells(&self) -> LookTells {
+        LookTells {
+            staff: self.staff(),
+            sends: self.desk.duties.sends.clone(),
+            store: Arc::clone(self.desk.store.reading()),
         }
     }
 
@@ -747,6 +758,7 @@ impl Company {
             ),
             sides: Arc::new(Other(Vec::new())),
             designs: Arc::new(NoDesigns),
+            yes: Arc::new(Asks::of(false)),
             drafts,
             sizes: Arc::new(Sizes::default()),
             seed: 0,
@@ -987,6 +999,7 @@ fn a_duty_over_open_requests_reads_an_unchanged_store_once() {
     Pair::open()
         .hold(|company| company.desk.leadless())
         .hold(Company::left_rows)
+        .hold(Company::look_tells)
         .hold(Company::reminders);
 }
 

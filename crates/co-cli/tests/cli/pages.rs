@@ -29,10 +29,14 @@ use co_cli::cmd::{
 use co_core::{
     Body,
     Build,
+    DecisionId,
     Found,
     Home,
     LookEnded,
     LookOpened,
+    PullRequestRef,
+    Refusal,
+    Repo,
     StaffLimits,
     SystemClock,
     daemon::Serves as _,
@@ -45,6 +49,10 @@ use co_fixtures::{
         session,
     },
 };
+use co_github::{
+    FileDiff,
+    GitHubError,
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -55,7 +63,10 @@ use co_messages::{
         room::Room,
     },
 };
-use co_store::task::TaskFile;
+use co_store::task::{
+    Pin,
+    TaskFile,
+};
 use co_sys::Used;
 use co_watch::{
     placeline::PlaceLine,
@@ -65,7 +76,21 @@ use co_watch::{
         StageReads,
     },
     standings::OpenRequests,
+    unsaid::KnowsYes,
 };
+
+/// An owner who decided nothing of any request.
+struct NothingDecided;
+
+impl KnowsYes for NothingDecided {
+    fn asks_covers(&self, _: &PullRequestRef, _: DecisionId) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+
+    fn pin(&self, _: &Repo, _: &[FileDiff]) -> Result<Pin, GitHubError> {
+        Ok(Pin::Not)
+    }
+}
 
 /// The tasks that a daemon answers about.
 trait KeptAnswers {
@@ -91,6 +116,7 @@ impl KeptAnswers for TaskFolder {
             store: Arc::clone(&store),
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(FakeGitHub::new()),
+            yes: Arc::new(NothingDecided),
             settings: settings(StaffLimits::default()),
             build: build.clone(),
             room: Arc::clone(&room),
@@ -287,6 +313,8 @@ fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
         let ended = LookEnded {
             row: row.to_owned(),
             found,
+            shown: Vec::new(),
+            unsaid: Vec::new(),
         };
         for body in [Body::from(opened), Body::from(ended)] {
             let written = folder.append(&task, &session("local_other"), body, None);

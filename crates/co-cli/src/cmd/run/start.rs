@@ -414,20 +414,10 @@ impl CliCommand for StartCommand {
             )));
         }
         let command = asked.command;
-        let add = AddArgs {
-            task,
-            row,
-            front: None,
-            mac: None,
-            server: None,
-            public: false,
-            all: None,
-            trial: false,
-            command,
-        };
+        let add = AddArgs::of((task, row), command);
         let added = add.run(&Queue::of(&ctx.company)?)?;
         let (said, code) = match &added {
-            Added::Queued(_) if stand_in => (
+            Added::Queued(..) if stand_in => (
                 format!(
                     "{added}{name}: no result yet: the run is in the queue, and a message tells its end\n"
                 ),
@@ -437,7 +427,7 @@ impl CliCommand for StartCommand {
             Added::Answered(answer) if stand_in && !answer.passed() => {
                 (added.to_string(), ExitCode::FAILURE)
             }
-            Added::Queued(_) | Added::Answered(_) | Added::Nothing(_) => {
+            Added::Queued(..) | Added::Answered(_) | Added::Nothing(_) => {
                 (added.to_string(), ExitCode::SUCCESS)
             }
         };

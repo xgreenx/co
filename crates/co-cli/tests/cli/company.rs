@@ -1133,6 +1133,11 @@ impl Desk {
         &self.case.task
     }
 
+    /// `key` hired as a developer.
+    pub(crate) fn hired(&self, key: &str) {
+        self.case.hire(key, "developer");
+    }
+
     /// The path of a file `name` that holds `text`.
     pub(crate) fn saved(&self, name: &str, text: &str) -> String {
         self.case.saved(name, text)

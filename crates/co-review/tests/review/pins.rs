@@ -66,11 +66,14 @@ use crate::{
         Desk,
         LATER,
         Outcome,
+        SECOND_REPO,
+        approve,
     },
     merge::{
         Merge,
         github as merging,
     },
+    state::Answers,
 };
 
 /// A path that the sample tables take a security auditor's and an architect's review for.
@@ -502,6 +505,37 @@ fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_fa
         lacks,
         format!("{URL} has no approval of its newest version.")
     );
+    Ok(())
+}
+
+/// Break: go by the table alone, and an architect and a security auditor are missing from a merge that is the company's.
+#[test]
+fn the_state_of_a_proven_move_misses_nobody_on_the_decision_it_names() -> Outcome {
+    let path = "live/site.toml";
+    let url = format!("https://github.com/{SECOND_REPO}/pull/2");
+    let desk = Desk::open()?.with_a_line_pinned(SECOND_REPO, path, OF, &[])?;
+    let linked = PrLinked {
+        url: pull(&url).into(),
+        author: "developer".to_owned(),
+    };
+    desk.write_as("developer", linked)?;
+    let yes = desk.say_yes()?;
+    assert!(desk.co("developer").decides(desk.id(), &pull(&url), yes)?);
+    let untested = approve(&url, "team-lead", &["team-lead"]);
+    desk.write_as("team-lead", untested)?;
+    let asks = |mut case: Case| -> Outcome<bool> {
+        path.clone_into(&mut case.files[0].filename);
+        let mut github = Answers::passing().github(&url)?;
+        case.tell(&mut github, &url);
+        let state = desk.co("manager").stands(&github, &pull(&url))?;
+        Ok(state.to_string().contains(&format!("covers:{yes}")))
+    };
+    assert!(!asks(Case::good())?, "the line alone moves");
+    let unproven = Case {
+        main: Vec::new(),
+        ..Case::good()
+    };
+    assert!(asks(unproven)?, "to a commit that is not on main");
     Ok(())
 }
 
