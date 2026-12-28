@@ -682,7 +682,7 @@ fn a_repository_whose_requests_are_not_known_keeps_no_other_s_builds() {
     let _ = duty.pass(&mut KeepsNothing, Desk::at(0));
     let kept = desk.compiler.0.lock().expect("it").kept.clone();
     let unread = "o/unread".parse().expect("a repository");
-    let known = (desk.repo.clone(), Some([7].into()));
+    let known = (desk.repo, Some([7].into()));
     assert_eq!(kept, Some([known, (unread, None)].into()));
 }
 
