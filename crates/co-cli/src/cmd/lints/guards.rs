@@ -11,6 +11,7 @@ use co_core::{
     Sha,
     SystemClock,
 };
+use co_facts::Find;
 use co_lints::{
     Lint,
     Linted,
@@ -67,6 +68,53 @@ impl Tried {
     }
 }
 
+/// What the runs over the guards of a change told.
+struct Told {
+    linted: Linted,
+    finds: Vec<Find>,
+    /// Whether each guard that a run could try is settled.
+    ended: bool,
+}
+
+impl Told {
+    /// Adds what the tests of `project` noticed of each guard, where those that `unheard` tells of may hold one too.
+    fn hear(&mut self, project: &Switched, heard: &[Heard], unheard: &[String]) {
+        let missed = project.finds(Lint::UNTESTED_GUARD.name, |index| {
+            heard.get(index) == Some(&Heard::Missed)
+        });
+        if unheard.is_empty() {
+            self.finds.extend(missed);
+        } else if !missed.is_empty() {
+            self.ended = false;
+            let places = missed
+                .iter()
+                .map(|find| format!("{}:{} {}", find.file, find.line, find.key));
+            self.linted.by_hand.push(format!(
+                "{}: no test misses them, but {}",
+                places.collect::<Vec<_>>().join(", "),
+                unheard.join(", and ")
+            ));
+        }
+        let tried = heard.iter().filter(|one| **one != Heard::Unsure).count();
+        let untried = project.words().len() - tried;
+        if untried > 0 {
+            self.linted.unread.push(format!(
+                "{untried} of the guards below ./{}: the tests came to no end without them, or there was no time left",
+                project.folder
+            ));
+        }
+    }
+
+    /// All of it. The lint has looked only once each guard is settled.
+    fn linted(mut self) -> Linted {
+        self.linted.by_index(&Lint::UNTESTED_GUARD, self.finds);
+        if !self.ended {
+            self.linted.read.remove(Lint::UNTESTED_GUARD.name);
+        }
+        self.linted
+    }
+}
+
 impl Guards<'_, '_> {
     /// The guards of `switched` that no test misses. The lint has looked once the runs for all of them have ended, where
     /// `whole` says that each project was read.
@@ -89,10 +137,14 @@ impl Guards<'_, '_> {
         let queue = Queue::of(self.company)?;
         let since = SystemClock.now() - BACK;
         let runs = queue.runs.added_since(since.into())?;
-        let (mut ended, mut finds) = (whole, Vec::new());
+        let mut told = Told {
+            linted,
+            finds: Vec::new(),
+            ended: whole,
+        };
         for project in switched {
             if !project.reads_word.is_empty() {
-                linted.by_hand.push(format!(
+                told.linted.by_hand.push(format!(
                     "each new guard below ./{}: the switches read `block.prevrandao`, and so do {}",
                     project.folder,
                     project.reads_word.join(", ")
@@ -100,47 +152,15 @@ impl Guards<'_, '_> {
                 continue;
             }
             match self.tried(&queue, &runs, change, project)? {
-                Tried::Heard(heard, unheard) => {
-                    let of = |index: usize| heard.get(index).copied();
-                    let missed = project.finds(Lint::UNTESTED_GUARD.name, |index| {
-                        of(index) == Some(Heard::Missed)
-                    });
-                    if unheard.is_empty() {
-                        finds.extend(missed);
-                    } else if !missed.is_empty() {
-                        // Nothing is known of them yet.
-                        ended = false;
-                        let places = missed.iter().map(|find| {
-                            format!("{}:{} {}", find.file, find.line, find.key)
-                        });
-                        linted.by_hand.push(format!(
-                            "{}: no test misses them, but {}",
-                            places.collect::<Vec<_>>().join(", "),
-                            unheard.join(", and ")
-                        ));
-                    }
-                    let untried = project.words().len()
-                        - heard.iter().filter(|one| **one != Heard::Unsure).count();
-                    if untried > 0 {
-                        linted.unread.push(format!(
-                            "{untried} of the guards below ./{}: the tests came to no end without them, or there was no \
-                             time left",
-                            project.folder
-                        ));
-                    }
-                }
+                Tried::Heard(heard, unheard) => told.hear(project, &heard, &unheard),
                 Tried::Not(why) => {
-                    ended = false;
+                    told.ended = false;
                     let line = format!("the guards below ./{}: {why}", project.folder);
-                    linted.unread.push(line);
+                    told.linted.unread.push(line);
                 }
             }
         }
-        linted.by_index(&Lint::UNTESTED_GUARD, finds);
-        if !ended {
-            linted.read.remove(Lint::UNTESTED_GUARD.name);
-        }
-        Ok(linted)
+        Ok(told.linted())
     }
 
     /// What the run over the guards of `project` told, if it is among `runs`; else it is added. One that ended without

@@ -210,17 +210,21 @@ impl Guard {
         for (path, unit) in units {
             files.insert(unit.src.source, path.as_str());
             refusing.add(&unit.nodes);
-            for node in &unit.nodes {
-                let Declared::ContractDefinition(contract) = node else {
-                    continue;
-                };
-                refusing.add(&contract.nodes);
-                for node in &contract.nodes {
-                    if let Declared::ModifierDefinition(modifier) = node {
-                        modifiers.insert(modifier.id, modifier);
-                        overridden.extend(&modifier.base_modifiers);
-                    }
-                }
+        }
+        let declared = units.values().flat_map(|unit| &unit.nodes);
+        let contracts = declared.filter_map(|node| match node {
+            Declared::ContractDefinition(contract) => Some(contract),
+            _ => None,
+        });
+        for contract in contracts {
+            refusing.add(&contract.nodes);
+            let own = contract.nodes.iter().filter_map(|node| match node {
+                Declared::ModifierDefinition(modifier) => Some(modifier),
+                _ => None,
+            });
+            for modifier in own {
+                modifiers.insert(modifier.id, modifier);
+                overridden.extend(&modifier.base_modifiers);
             }
         }
         let mut guards = Vec::new();
