@@ -31,6 +31,7 @@ use co_messages::question::Change;
 use co_store::{
     Plan,
     Row,
+    SaysFeature,
     raised::{
         Answer,
         TaskQuestions,
@@ -98,7 +99,7 @@ impl Built {
             built
                 .features
                 .extend(features.map(|feature| feature.qualified(&task.id)));
-            if row.names_no_feature {
+            if row.says_feature == SaysFeature::Silent {
                 built.silent.insert(row.id().to_owned());
             }
             if let Some(design) = task.designed.get(row.id()) {

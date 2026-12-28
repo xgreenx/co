@@ -43,6 +43,7 @@ use co_store::{
     Points,
     Row,
     RowState,
+    SaysFeature,
     Stands,
     Wait,
     Waits,
@@ -398,7 +399,7 @@ impl Look {
             RowState::Ready(Some(_))
                 if row.free_for().is_some()
                     && self.asks_feature
-                    && row.names_no_feature =>
+                    && row.says_feature == SaysFeature::Silent =>
             {
                 Mark::Featureless
             }

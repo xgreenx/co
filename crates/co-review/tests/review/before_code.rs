@@ -801,8 +801,8 @@ fn a_part_of_a_design_is_not_asked_again_and_shows_what_the_owner_said() -> Outc
     Ok(())
 }
 
-/// Breaks: give a row whose cell says nothing, or whose table has no such column; ask it of a company that asks nothing
-/// about points; or offer one whose take is refused.
+/// Breaks: give a row whose cell says nothing; refuse one whose table has no such column, as a plan written before there was
+/// one has none; ask it of a company that asks nothing about points; or offer one whose take is refused.
 #[test]
 fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     let case = Case::of_free_rows()?;
@@ -826,14 +826,10 @@ fn a_row_that_leaves_its_feature_open_is_given_to_nobody() -> Outcome {
     fs::write(&path, said)?;
     assert_eq!(case.takes("Silent", &[])?, "");
 
-    let bare =
-        "| task | owner | state |\n|---|---|---|\n| Bare | free (developer) | open |\n";
+    let bare = "| task | owner | files it owns | points | state |\n|---|---|---|---|---|\n\
+                | Bare | free (developer) | none | 1 | open |\n";
     fs::write(&path, bare)?;
-    assert!(
-        case.takes("Bare", &[])?
-            .starts_with("Bare of T-0001 names no feature")
-    );
-    case.set("questions.toml", "")?;
+    assert_eq!(case.offered()?, ["Bare"]);
     assert_eq!(case.takes("Bare", &[])?, "");
     Ok(())
 }

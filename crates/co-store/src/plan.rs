@@ -172,6 +172,28 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
 /// How many characters of a row's label a list of rows shows.
 const LISTED: usize = 100;
 
+/// What a row says of the features it serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaysFeature {
+    /// Which they are, or that it serves none.
+    Said,
+    /// Nothing, in a table that has the column.
+    Silent,
+    /// Nothing, for its table has no such column: whoever wrote it was asked for none.
+    NoColumn,
+}
+
+impl SaysFeature {
+    /// What `cell` says, none where the table has no such column.
+    fn of(cell: Option<&str>) -> SaysFeature {
+        match cell {
+            None => SaysFeature::NoColumn,
+            Some(cell) if FeatureName::is_silent(cell) => SaysFeature::Silent,
+            Some(_) => SaysFeature::Said,
+        }
+    }
+}
+
 /// A row of a plan table with an `owner` column, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -194,8 +216,8 @@ pub struct Row {
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
     pub features: Vec<FeatureName>,
-    /// Whether it leaves open which features it serves: its cell says nothing, or its table has no such column.
-    pub names_no_feature: bool,
+    /// Whether it says which features it serves.
+    pub says_feature: SaysFeature,
     /// What it is in plain words; none in a table without those columns.
     pub plain: Option<Plain>,
 }
@@ -794,8 +816,7 @@ impl Plan {
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))
                         .unwrap_or_default(),
-                    names_no_feature: get(FEATURE)
-                        .is_none_or(|cell| FeatureName::is_silent(&cell)),
+                    says_feature: SaysFeature::of(get(FEATURE).as_deref()),
                     plain: Plain::of(get),
                 });
             }

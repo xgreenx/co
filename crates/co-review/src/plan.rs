@@ -24,6 +24,7 @@ use co_store::{
     Plan,
     Row,
     RowChange,
+    SaysFeature,
     called::called,
     roster::{
         Member,
@@ -504,9 +505,11 @@ impl Planned {
         }
         let (added, after) = (self.added(), Plan::from(self.after.as_str()));
         let rows = after.open_rows().into_iter();
-        rows.filter(|row| added.contains(&row.line) && row.names_no_feature)
-            .map(|row| row.id().to_owned())
-            .collect()
+        rows.filter(|row| {
+            added.contains(&row.line) && row.says_feature != SaysFeature::Said
+        })
+        .map(|row| row.id().to_owned())
+        .collect()
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more

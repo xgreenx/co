@@ -26,6 +26,7 @@ use co_store::{
     Plan,
     Row,
     RowState,
+    SaysFeature,
     Stage,
     Wait,
     Waits,
@@ -400,7 +401,7 @@ impl<'r> Board<'r> {
     pub(crate) fn meets_needs(&self, task: &Task, row: &Row) -> bool {
         let steps = self.needs.steps.as_ref();
         steps.is_none_or(|steps| steps.has(&task.id, row.id()))
-            && !(self.needs.feature && row.names_no_feature)
+            && !(self.needs.feature && row.says_feature == SaysFeature::Silent)
     }
 
     /// Whether `row` of `task` may be offered at all: it has points and what else an offer needs, and the owner's hold lets

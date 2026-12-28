@@ -61,6 +61,7 @@ pub use plan::{
     RowError,
     RowRequest,
     RowState,
+    SaysFeature,
     Served,
     Share,
     ShareError,
