@@ -145,7 +145,6 @@ impl Queue {
                 clone: "/work/site".into(),
                 folder: "".into(),
                 commit: None,
-                branch: None,
                 tree: None,
                 command: command.split(' ').map(Into::into).collect(),
                 lane: Lane::Main,

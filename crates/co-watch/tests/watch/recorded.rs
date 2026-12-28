@@ -223,7 +223,6 @@ impl World {
             clone: PathBuf::from("/work/r"),
             folder: PathBuf::new(),
             commit: None,
-            branch: None,
             tree: None,
             command: command.iter().map(|word| (*word).to_owned()).collect(),
             lane: Lane::Away,
@@ -458,7 +457,7 @@ fn a_record_counts_with_its_list_and_is_looked_at_once() -> Outcome {
     assert_eq!(world.pass(1)?, None, "git is not asked");
     fs::rename(&aside, world.copy())?;
 
-    let list = format!("state/indexes/o/r/{first}.tests-2.gz");
+    let list = format!("state/indexes/o/r/{first}.tests-3.gz");
     fs::remove_file(world.folder.path().join(list))?;
     let going = world.pass(0)?;
     assert_eq!(going.map(|(_, commit)| commit), Some(second));
