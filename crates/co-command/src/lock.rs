@@ -27,6 +27,7 @@ use std::{
 use co_core::{
     Home,
     IfThere as _,
+    OfPath as _,
     Replace as _,
 };
 use co_store::hooks::ReplaceAs as _;
@@ -171,18 +172,6 @@ impl LockedMembers {
     pub fn listed(&self) -> &BTreeSet<String> {
         let (LockedMembers::Only(names) | LockedMembers::AllBut(names)) = self;
         names
-    }
-}
-
-/// An error that names the path it is about.
-trait Of<T> {
-    /// It, with `path` before its reason.
-    fn of(self, path: &Path) -> io::Result<T>;
-}
-
-impl<T> Of<T> for io::Result<T> {
-    fn of(self, path: &Path) -> io::Result<T> {
-        self.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
     }
 }
 

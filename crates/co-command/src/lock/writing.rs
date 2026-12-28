@@ -28,6 +28,7 @@ use co_core::{
     Command,
     CommandRunner,
     IfThere as _,
+    OfPath as _,
 };
 use co_shlex::Lexer;
 use nix::unistd::{
@@ -40,7 +41,6 @@ use serde::Deserialize;
 
 use super::{
     Lock,
-    Of as _,
     OnePath,
     each_below,
 };

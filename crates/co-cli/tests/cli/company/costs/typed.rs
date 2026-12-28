@@ -184,6 +184,7 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[LOGS, STAMPS, VERDICTS, GH_AND_GIT]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
+    typed("team-lead", "pr pass $PR --file a/b.rs --because no").may(&[LOGS, STAMPS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     // It ends with 1: the row builds no point of the owner.

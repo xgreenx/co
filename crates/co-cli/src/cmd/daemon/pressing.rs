@@ -32,6 +32,7 @@ use co_core::{
     Sha,
     SystemClock,
     TEAM_LEAD,
+    UnreadFiles,
     WATCHER,
     company::REPOSITORY,
     daemon::Handler,
@@ -209,8 +210,13 @@ impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
 struct Looked<'l>(&'l HeadLooks);
 
 impl HeadLints for Looked<'_> {
-    fn stops(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<Gap>, Refusal> {
-        Ok(self.0.stops(pr, head))
+    fn stops(
+        &self,
+        pr: &PullRequestRef,
+        head: &Sha,
+        passed: &UnreadFiles,
+    ) -> Result<Option<Gap>, Refusal> {
+        Ok(self.0.stops(pr, head, passed))
     }
 }
 

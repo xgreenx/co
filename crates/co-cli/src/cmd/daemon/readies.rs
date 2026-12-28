@@ -38,6 +38,7 @@ use co_review::{
 use co_store::{
     settings::Settings,
     store::ReadStore,
+    task::Tasks as _,
 };
 use co_watch::{
     callersindex::Reviewed,
@@ -49,6 +50,7 @@ use co_watch::{
         LintAsk,
         Linter,
         LintsServed,
+        ToDraft,
     },
     standings::OpenRequests,
 };
@@ -162,11 +164,10 @@ impl Marks for Readies {
         let linted = LintAsk::of(&read).map(|ask| self.lints.serve(ask));
         let linted = linted.transpose().map_err(Refusal::of)?;
         if let Some(linted) = &linted {
-            match linted.stops(&rules) {
+            let passed = self.store.tasks().map_err(Refusal::of)?.lints_passed(pr);
+            match linted.stops(&rules, &passed) {
                 Some(Gap::NotYet(_)) => return Ok(Stands::Unbuilt),
-                Some(Gap::Author(why) | Gap::Tool(why)) => {
-                    return Ok(Stands::Held(why));
-                }
+                Some(gap) => return Ok(Stands::Held(gap.told(pr))),
                 None => {}
             }
         }
@@ -193,5 +194,29 @@ impl Marks for Readies {
             env: &env,
         }
         .ready(pr)
+    }
+}
+
+/// Turns requests back into drafts through the company's App.
+pub struct TurnedBack {
+    /// The program that calls GitHub: `co`.
+    pub co: String,
+    /// The company's checkout.
+    pub main: PathBuf,
+    /// Whether it serves the company, as for [`Readies`].
+    pub acts: bool,
+}
+
+impl ToDraft for TurnedBack {
+    fn to_draft(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        if !self.acts {
+            return Err(Refusal::new("this daemon turns no request back"));
+        }
+        let env = Env::current();
+        CompanyRequests {
+            main: &self.main,
+            env: &env,
+        }
+        .to_draft(&self.co, pr)
     }
 }

@@ -505,6 +505,11 @@ impl LintRules {
         Lint::called(name).map_or(LintMode::Off, |lint| self.of_lint(lint))
     }
 
+    /// Whether a find of the lint called `name` keeps a request a draft.
+    pub fn refuses(&self, name: &LintName) -> bool {
+        self.mode(name.as_str()) == LintMode::Refuse
+    }
+
     fn of_lint(&self, lint: &Lint) -> LintMode {
         match &self.0 {
             Some(settings) => settings
