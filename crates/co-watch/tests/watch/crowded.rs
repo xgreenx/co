@@ -79,7 +79,10 @@ use co_run::{
     Runs,
     What,
 };
-use co_store::task::KeptFiles;
+use co_store::{
+    order::Subtask,
+    task::KeptFiles,
+};
 use co_watch::{
     calls::{
         CallBoard,
@@ -1170,7 +1173,7 @@ fn a_branch_that_another_request_holds_leaves_the_line() {
 
 /// The row `name` alone, without points.
 fn rows(name: &str) -> Vec<Counted> {
-    let row = format!("{TASK}/{name}").parse().expect("a row");
+    let row: Subtask = format!("{TASK}/{name}").parse().expect("a row");
     vec![Counted::from(row)]
 }
 

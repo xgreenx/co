@@ -417,7 +417,7 @@ fn each_open_row_has_its_stage() {
 
 /// `row`, without points.
 fn counted(row: &str) -> Counted {
-    let row = row.parse().expect("a row");
+    let row: Subtask = row.parse().expect("a row");
     Counted::from(row)
 }
 
