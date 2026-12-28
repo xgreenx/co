@@ -9,6 +9,7 @@ use super::{
     Git,
     Stays,
 };
+use crate::picked::PickedTests;
 
 /// What the machine runs in the place of the command.
 const SCRIPT: &str = include_str!("nextest.sh");
@@ -105,25 +106,35 @@ impl Nextest {
     }
 
     /// What the machine runs for `command`, which stands in `folder` of `commit`: `command` itself, unless nextest can take
-    /// its place there.
+    /// its place there or it keeps to the tests `picked`.
     pub(crate) fn instead(
         git: &Git<'_>,
         commit: &Sha,
         folder: &Path,
         command: Vec<String>,
+        picked: Option<&PickedTests>,
     ) -> Result<Vec<String>, Stays> {
-        let Some(nextest) = Nextest::of(&command) else {
+        let nextest = Nextest::of(&command);
+        if nextest.is_none() && picked.is_none() {
             return Ok(command);
-        };
+        }
         let settings = folder.join(SETTINGS);
         let settings = settings.to_string_lossy();
         let listed = git.read(&["ls-tree", "--name-only", commit.as_str(), &settings])?;
-        if listed.is_empty() {
+        let nextest = nextest.filter(|_| !listed.is_empty());
+        if nextest.is_none() && picked.is_none() {
             return Ok(command);
         }
-        let texts = if nextest.texts { "texts" } else { "none" };
+        let packed = picked
+            .map(PickedTests::packed)
+            .transpose()
+            .map_err(|error| Stays::Here(format!("its tests are not packed: {error}")))?;
+        let texts = nextest.as_ref().is_some_and(|nextest| nextest.texts);
+        let texts = if texts { "texts" } else { "none" };
         let script = ["bash", "-c", SCRIPT, "nextest", texts].map(str::to_owned);
-        let own = [command.len().to_string()].into_iter().chain(command);
-        Ok(script.into_iter().chain(own).chain(nextest.words).collect())
+        let own = [packed.unwrap_or_default(), command.len().to_string()];
+        let words = script.into_iter().chain(own).chain(command);
+        let nextest = nextest.into_iter().flat_map(|nextest| nextest.words);
+        Ok(words.chain(nextest).collect())
     }
 }

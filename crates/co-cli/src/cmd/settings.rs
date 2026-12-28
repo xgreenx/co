@@ -175,8 +175,8 @@ enum Alone {
         #[arg(long, conflicts_with = "hooks")]
         lock: bool,
     },
-    /// Set up a Rust repository for co: lay the workflow that makes its index of who calls whom, and say what it has of the
-    /// checks, the traces and the questions; it ends with 3 where something is missing.
+    /// Say what a Rust repository has of the checks, the traces and the questions; it changes no file, and ends with 3 where
+    /// something is missing.
     Project {
         /// A clone of the repository; without it the one it is run in.
         #[arg(default_value = ".")]

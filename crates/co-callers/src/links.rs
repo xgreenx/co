@@ -13,6 +13,10 @@ use co_facts::{
     Item,
     Kind,
 };
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::collections::{
     BTreeMap,
     BTreeSet,
@@ -25,7 +29,7 @@ const PROGRAM: &str = "CARGO_BIN_EXE_";
 const STARTS: &str = "std::process::Command::";
 
 /// The code of a commit by its pieces, each known by its number.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Links {
     /// They.
     pub(crate) pieces: Vec<Piece>,
@@ -34,7 +38,7 @@ pub(crate) struct Links {
 }
 
 /// A function, a constant, a type, a trait or a macro.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Piece {
     /// Its package.
     pub(crate) package: String,
@@ -56,10 +60,31 @@ pub(crate) struct Piece {
     pub(crate) by_trait: BTreeSet<u32>,
     /// What it stands for, where an `impl` of a trait holds it.
     pub(crate) stands_for: Option<StandsFor>,
+    /// The files that it may read, by what its text says.
+    pub(crate) reads: BTreeSet<Reads>,
+}
+
+/// A file that code reads, or all below a folder.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Reads {
+    /// Its path from the top of the repository; empty for all of that.
+    pub(crate) path: String,
+    /// Whether the code of the repository counts too.
+    pub(crate) code: bool,
+}
+
+impl Reads {
+    pub(crate) fn covers(&self, file: &str) -> bool {
+        let below = file.strip_prefix(self.path.as_str());
+        let below = below.is_some_and(|below| {
+            self.path.is_empty() || below.is_empty() || below.starts_with('/')
+        });
+        below && (self.code || !file.ends_with(".rs"))
+    }
 }
 
 /// A trait's item in an `impl`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StandsFor {
     /// The trait's own one; none where another repository holds the trait.
     pub(crate) of: Option<u32>,
@@ -301,9 +326,15 @@ impl Target {
 }
 
 impl Piece {
-    /// Whether it is a function or a method.
-    pub(crate) fn is_function(&self) -> bool {
-        self.name.ends_with("().")
+    /// Its last name, without what tells its kind.
+    pub(crate) fn last(&self) -> &str {
+        let name = self.name.trim_end_matches(['(', ')', '.', '#', '!']);
+        name.rsplit(['/', ' ', '#', ']']).next().unwrap_or(name)
+    }
+
+    /// Whether it is a type or a trait.
+    pub(crate) fn is_type(&self) -> bool {
+        self.name.ends_with('#')
     }
 
     /// The name of a test, as its program calls it: `shims::a_link_stands`.

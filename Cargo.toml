@@ -76,6 +76,9 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkc
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
+# The three read Rust without a compiler; the first tells the lines too.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+quote = "1.0.47"
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
 regex-syntax = "0.8.12"
@@ -90,6 +93,7 @@ sha2 = "0.11.1"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
+syn = { version = "2.0.119", features = ["full"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

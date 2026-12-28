@@ -535,22 +535,30 @@ impl Shelf {
         Ok(change.found(read, runner)?)
     }
 
-    /// The tests that `asked` can affect; where nothing is kept of its base, it is held against the nearest commit before
-    /// that. None where the tests of its head are not kept.
-    pub fn affected(
+    /// The tests that a change can affect which left main at `base` and whose files are those of `tree`, a commit or a tree
+    /// of git: by the list of the nearest commit at or before `base` that has one. None where no such commit has.
+    pub fn picked(
         &self,
-        asked: &Asked<'_>,
+        clone: &Path,
+        base: &Sha,
+        tree: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Affected>, ShelfError> {
-        let Some(tests) = self.tests(&asked.head)? else {
-            return Ok(None);
-        };
         let bases = self.bases();
-        let mut commits = asked.before(runner)?.into_iter();
-        let before = commits.find_map(|commit| bases.tests(&commit).transpose());
-        Ok(Some(
-            tests.affected(before.transpose()?.as_ref(), &asked.base),
-        ))
+        let asked = Asked {
+            clone,
+            base: base.clone(),
+            head: tree.clone(),
+        };
+        for commit in asked.before(runner)? {
+            let Some(tests) = bases.tests(&commit)? else {
+                continue;
+            };
+            if let Some(affected) = tests.picked(clone, tree, runner)? {
+                return Ok(Some(affected));
+            }
+        }
+        Ok(None)
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.

@@ -103,6 +103,7 @@ impl Desk {
             public: false,
             part: None,
             in_turn: None,
+            picked: None,
             github: None,
         };
         let now: Timestamp = NOW.parse().expect("a moment");

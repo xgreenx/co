@@ -552,7 +552,7 @@ impl Reader {
             ..
         } = entry;
         let repos = what.repo.as_slice();
-        let command = what.command.join(" ");
+        let command = what.said();
         let texts = [
             what.task.as_ref().map(TaskId::as_str),
             title,
