@@ -395,7 +395,7 @@ impl Shelf {
     }
 
     /// What was `read` of a file; none where it is damaged, or an older maker's that does not read. One of this maker is let go
-    /// then, so that its commit is read again.
+    /// then: a commit without its index is read again, one without its record or its tests stands behind an earlier one.
     fn or_none<T>(
         &self,
         read: Result<Option<T>, ShelfError>,
@@ -411,7 +411,7 @@ impl Shelf {
             return Err(error);
         };
         fs::remove_file(path).if_there().map_err(failed(path))?;
-        tracing::warn!(%error, "a damaged index is let go, and made anew");
+        tracing::warn!(%error, "a damaged file of a commit is let go");
         Ok(None)
     }
 

@@ -242,16 +242,22 @@ impl World {
     }
 }
 
-/// What the program prints for `commit`.
-fn output(commit: &Sha) -> String {
-    let record = Record {
-        version: RECORD,
-        commit: commit.clone(),
-        functions: Vec::new(),
-        tests: [].into(),
-        skipped: BTreeSet::new(),
-    };
-    format!("building\n{}", Sent(&record))
+trait Recorded {
+    /// What the program prints for this commit.
+    fn output(&self) -> String;
+}
+
+impl Recorded for Sha {
+    fn output(&self) -> String {
+        let record = Record {
+            version: RECORD,
+            commit: self.clone(),
+            functions: Vec::new(),
+            tests: [].into(),
+            skipped: BTreeSet::new(),
+        };
+        format!("building\n{}", Sent(&record))
+    }
 }
 
 /// Breaks: read the output of whichever run has the command; record a commit again whose record is there.
@@ -260,7 +266,7 @@ fn the_record_that_its_own_run_printed_is_kept() -> Outcome {
     let mut world = World::new()?;
     let main = world.merges("one")?;
     let theirs = world.member_s(&["co-recorder", main.as_str()])?;
-    world.queue.ends(theirs, &output(&main), End::Passed)?;
+    world.queue.ends(theirs, &main.output(), End::Passed)?;
     let (run, commit) = world.pass(0)?.ok_or("no recording")?;
     assert_eq!((&commit, world.recorded(&main)?), (&main, None));
     let what = world.queue.runs.one(run)?.entry.what;
@@ -268,7 +274,7 @@ fn the_record_that_its_own_run_printed_is_kept() -> Outcome {
         (what.owner.as_str(), what.lane, what.said()),
         ("co", Lane::Away, format!("co-recorder {main}"))
     );
-    world.queue.ends(run, &output(&main), End::Passed)?;
+    world.queue.ends(run, &main.output(), End::Passed)?;
     assert_eq!(world.pass(0)?, None);
     assert_eq!(world.recorded(&main)?, Some(main));
     assert_eq!(world.pass(48)?, None);
@@ -298,7 +304,7 @@ fn a_recording_goes_while_nobody_waits() -> Outcome {
     let mut world = World::new()?;
     let first = world.merges("one")?;
     let (run, _) = world.pass(0)?.ok_or("no recording")?;
-    world.queue.ends(run, &output(&first), End::Passed)?;
+    world.queue.ends(run, &first.output(), End::Passed)?;
     world.merges("two")?;
     assert_eq!(world.pass(1)?, None, "one commit may come after the record");
     let main = world.merges("three")?;
@@ -359,7 +365,7 @@ fn a_commit_that_gave_no_record_is_not_tried_again() -> Outcome {
     world.member_s(&["cargo", "test"])?;
     let (run, commit) = world.pass(1)?.ok_or("no recording")?;
     assert_eq!(commit, first);
-    let cut = output(&first).replace("co-recorder: ends", "");
+    let cut = first.output().replace("co-recorder: ends", "");
     world.queue.ends(run, &cut, End::Passed)?;
     assert_eq!(world.pass(48)?, None);
     assert_eq!(world.recorded(&first)?, None);

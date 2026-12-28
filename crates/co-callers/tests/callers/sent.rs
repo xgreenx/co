@@ -35,13 +35,19 @@ fn record(many: u32) -> Outcome<Record> {
     })
 }
 
-/// What each test ran, whatever number a function has.
-fn told(record: &Record) -> Vec<(&Test, BTreeSet<Option<&RanFunction>>)> {
-    let ran = record.tests.iter().map(|(test, ran)| {
-        let ran = ran.iter().map(|one| record.functions.get(*one as usize));
-        (test, ran.collect())
-    });
-    ran.collect()
+trait Told {
+    /// What each test ran, whatever number a function has.
+    fn told(&self) -> Vec<(&Test, BTreeSet<Option<&RanFunction>>)>;
+}
+
+impl Told for Record {
+    fn told(&self) -> Vec<(&Test, BTreeSet<Option<&RanFunction>>)> {
+        let ran = self.tests.iter().map(|(test, ran)| {
+            let ran = ran.iter().map(|one| self.functions.get(*one as usize));
+            (test, ran.collect())
+        });
+        ran.collect()
+    }
 }
 
 /// Breaks: number the functions anew without the tests; take a later record's lines for an earlier one's.
@@ -56,7 +62,7 @@ fn a_record_comes_back_from_an_output_as_it_was() -> Outcome {
         Sent(&older)
     );
     let came = Record::in_output(&output, &sent.commit)?.ok_or("no record")?;
-    assert_eq!(told(&came), told(&sent));
+    assert_eq!(came.told(), sent.told());
     assert_eq!((came.commit, came.skipped), (sent.commit, sent.skipped));
     assert_eq!(Record::in_output("test a ... ok\n", &older.commit)?, None);
     Ok(())
