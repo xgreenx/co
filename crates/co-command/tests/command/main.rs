@@ -1,4 +1,5 @@
-//! co-command's suite: what co's shims for `gh` and `git` pass on, refuse and rewrite, and the sign-in a call runs with.
+//! co-command's suite: what co's shims for `gh` and `git` pass on, refuse and rewrite, the sign-in a call runs with, and
+//! cargo's packages as a locked command meets them.
 //! `timeout` is a program of its own, beside this folder: its code takes over its process's signals.
 
 mod aws;
@@ -11,6 +12,7 @@ mod handed;
 mod laid;
 mod lock;
 mod names;
+mod packages;
 mod public;
 mod push;
 mod reads;

@@ -124,6 +124,28 @@ fn a_red_job_is_a_failed_run_whatever_its_code() -> Outcome {
     Ok(())
 }
 
+/// Break: say nothing of the tests that the other machine left out.
+#[test]
+fn a_run_says_which_tests_for_macos_it_left_out() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let cfg = "#[cfg(target_os = \"macos\")]\n";
+    let tests = format!(
+        "#[test]\nfn a_lid_opens() {{}}\n\n{cfg}#[test]\nfn a_lid_closes() {{}}\n"
+    );
+    bench.commit(&[("tests/power.rs", &tests)])?;
+    bench.push("main")?;
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, bench.run(&["cargo", "test", "lid"])?, &call)?;
+    let ended = queue.ended(id);
+    let log = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{log}");
+    assert!(
+        log.contains("tests for macOS alone, which this run left out: a_lid_closes"),
+        "{log}"
+    );
+    Ok(())
+}
+
 /// Break: end a run that ran nowhere.
 #[test]
 fn a_run_that_a_closed_machine_did_not_take_goes_here() -> Outcome {

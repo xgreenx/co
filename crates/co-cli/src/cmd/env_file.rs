@@ -31,7 +31,10 @@ use std::{
     time::Duration,
 };
 
-use crate::cmd::shims::Checkout;
+use crate::cmd::shims::{
+    Checkout,
+    Tools,
+};
 
 /// How long a session's start waits for a restarting daemon, and then for its answer: together less than Claude Code
 /// gives the hook.
@@ -107,6 +110,14 @@ pub enum NoLine {
     /// The main checkout has no programs of its own.
     #[error("no folder {}", .0.display())]
     NoShims(PathBuf),
+    /// The folder of links was not laid.
+    #[error("the links of {}: {source}", folder.display())]
+    Unlaid {
+        /// The folder.
+        folder: PathBuf,
+        /// What the system said.
+        source: io::Error,
+    },
     /// The file does not open or takes no line.
     #[error("{}: {source}", file.display())]
     Unwritten {
@@ -123,6 +134,8 @@ pub struct StartLines {
     pub home: Home,
     /// The main checkout, whose programs come first on PATH.
     pub checkout: Checkout,
+    /// The folder of links that comes after them, laid at each start.
+    pub tools: Tools,
 }
 
 impl StartLines {
@@ -175,7 +188,13 @@ impl Serves for StartLines {
             StartLine::Path if !self.checkout.shims().is_dir() => {
                 return Err(NoLine::NoShims(self.checkout.shims()));
             }
-            StartLine::Path => self.checkout.export(),
+            StartLine::Path => {
+                self.tools.lay().map_err(|source| NoLine::Unlaid {
+                    folder: self.tools.folder.clone(),
+                    source,
+                })?;
+                self.checkout.export(&self.tools)
+            }
             StartLine::Nonomatch => b"setopt nonomatch\n".to_vec(),
         };
         PlainFolder::below(&sessions, conversation)

@@ -32,6 +32,7 @@ use co_core::{
     PrOutside,
     RunRef,
     company::OWNER,
+    daemon::StoreId,
 };
 use co_fixtures::{
     Program as _,
@@ -51,6 +52,10 @@ use co_messages::{
         RunOrder,
         RunOrderRoute,
     },
+};
+use co_run::{
+    Kept,
+    KeptPrograms,
 };
 use co_store::{
     log::LogRow as _,
@@ -87,6 +92,12 @@ struct Case {
     task: String,
 }
 
+/// The toolchain rustup names for each folder in these cases.
+const STABLE: &str = "stable";
+
+/// The toolchain that a repository's settings name for its format.
+const FORMAT: &str = "nightly-2026-08-10";
+
 impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
@@ -119,7 +130,53 @@ impl Case {
             case.path("journal").display()
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
+        case.toolchains();
         case
+    }
+
+    /// rustup's toolchains [`STABLE`] and [`FORMAT`], whose cargo writes into the journal, the second with its name as
+    /// `+toolchain` would put it, and writes the CARGO_HOME it got into `cargo_home`; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge
+    /// that writes into the journal; and the daemon's copies of the three, laid as the daemon lays them.
+    fn toolchains(&self) {
+        let journal = self.path("journal");
+        for (name, says) in [
+            (STABLE, "cargo".to_owned()),
+            (FORMAT, format!("cargo +{FORMAT}")),
+        ] {
+            let cargo = self.path(&format!(".rustup/toolchains/{name}/bin/cargo"));
+            fs::create_dir_all(cargo.parent().expect("a folder")).expect("its folder");
+            cargo
+                .script(&format!(
+                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\necho \"$CARGO_HOME\" > '{}'\n",
+                    journal.display(),
+                    self.path("cargo_home").display()
+                ))
+                .expect("a cargo");
+        }
+        let rustup = self.path(".cargo/bin/rustup");
+        fs::create_dir_all(rustup.parent().expect("a folder")).expect("its folder");
+        rustup
+            .script(&format!(
+                "#!/bin/sh\n[ \"$2\" = --toolchain ] && t=$3 || t=${{RUSTUP_TOOLCHAIN:-{STABLE}}}\n\
+                 echo \"$HOME/.rustup/toolchains/$t/bin/cargo\"\n"
+            ))
+            .expect("a rustup");
+        let home = Home::at(self.home.path());
+        let store = StoreId::of(self.folder.root()).expect("a store");
+        let kept = KeptPrograms::of(&home, &home.state_dir(&store));
+        let forge = self.path(".foundry/bin/forge");
+        fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
+        forge
+            .script(&format!(
+                "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+                journal.display()
+            ))
+            .expect("a forge");
+        for name in [STABLE, FORMAT] {
+            kept.lay(&Kept::Cargo(name.parse().expect("a toolchain")))
+                .expect("a copy");
+        }
+        kept.lay(&Kept::Forge).expect("a copy of forge");
     }
 
     /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.
@@ -1598,9 +1655,9 @@ fn a_run_brings_the_one_that_the_settings_put_beside_it() {
     );
 }
 
-/// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that
-/// names a toolchain keeps it, and so does each other command. Breaks: leave the setting out; put it before a named
-/// toolchain; or put it before a command that does not format.
+/// `co cargo fmt` starts the copy of the toolchain that the repository's settings name for the format, a stand-in's call
+/// too; each other command the folder's toolchain, and one that names a toolchain is refused. Breaks: leave the setting
+/// out; start a named toolchain; or format with the folder's toolchain.
 #[test]
 fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
     let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
@@ -1619,11 +1676,17 @@ fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
     };
     cargo(&["fmt", "--all"]);
     cargo(&["--stand-in", "fmt", "--check"]);
-    cargo(&["+stable", "fmt"]);
     cargo(&["tree"]);
+    let named = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "+stable", "fmt"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&named.stderr);
+    assert!(said.contains("never `+stable`"), "{said}");
     assert_eq!(
         case.journal(),
-        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo +stable fmt\ncargo tree\n"
+        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo tree\n"
     );
 }
 
@@ -1862,42 +1925,131 @@ fn a_stand_in_s_call_that_github_answered_red_ends_without_success() {
     assert_eq!(case.journal(), "");
 }
 
-/// A stand-in's call that the queue does not take starts the real program at once, as it started before the stand-in,
-/// while `co cargo` typed by hand refuses it. Breaks: refuse a stand-in's `cargo update`, or start one typed by hand.
+/// A light command starts at once for a stand-in and for `co cargo` typed by hand alike. Breaks: refuse a stand-in's
+/// `cargo clean`, refuse either one's `cargo update`, or keep a light list for each.
 #[test]
-fn a_stand_in_starts_what_the_queue_does_not_take() {
+fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
     let case = Case::new();
+    let cleaned = case.stand_in("cargo", &["clean", "-p", "engine"]);
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
     let updated = case.stand_in("cargo", &["update", "--dry-run"]);
     assert!(
         updated.status.success(),
         "{}",
         String::from_utf8_lossy(&updated.stderr)
     );
-    assert_eq!(case.journal(), "cargo update --dry-run\n");
     let by_hand = case
         .co(&case.path("clone"), "ada")
-        .args(["cargo", "update"])
+        .args(["cargo", "update", "--dry-run"])
         .output()
         .expect("co runs");
-    let said = String::from_utf8_lossy(&by_hand.stderr);
     assert!(
-        said.contains("is neither started by the queue nor light"),
-        "{said}"
+        by_hand.status.success(),
+        "{}",
+        String::from_utf8_lossy(&by_hand.stderr)
+    );
+    assert_eq!(
+        case.journal(),
+        "cargo clean -p engine\ncargo update --dry-run\ncargo update --dry-run\n"
     );
 }
 
-/// A stand-in's `cargo install` builds here as the real cargo did, under the session's own lock. Break: refuse it, or
-/// queue it.
+/// A light command starts the daemon's copy of the folder's toolchain with the session's own settings of rustup left
+/// out, so `RUSTUP_TOOLCHAIN` picks no other toolchain, and with the sessions' own CARGO_HOME. Breaks: pass the session's
+/// rustup settings to rustup or to the copy, or give the copy the shared CARGO_HOME.
 #[test]
-fn a_stand_in_s_install_starts_at_once() {
+fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
     let case = Case::new();
-    let installed = case.stand_in("cargo", &["install", "cargo-deny", "--locked"]);
+    let ran = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "tree"])
+        .env("RUSTUP_TOOLCHAIN", FORMAT)
+        .env("CARGO_HOME", case.path(".cargo"))
+        .output()
+        .expect("co runs");
     assert!(
-        installed.status.success(),
+        ran.status.success(),
         "{}",
-        String::from_utf8_lossy(&installed.stderr)
+        String::from_utf8_lossy(&ran.stderr)
     );
-    assert_eq!(case.journal(), "cargo install cargo-deny --locked\n");
+    assert_eq!(case.journal(), "cargo tree\n");
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+    assert!(
+        own.is_dir(),
+        "the sessions' CARGO_HOME at {}",
+        own.display()
+    );
+    let got =
+        fs::read_to_string(case.path("cargo_home")).expect("the CARGO_HOME cargo got");
+    assert_eq!(Path::new(got.trim_end()), own);
+}
+
+/// A stand-in's command that is neither light nor the queue's is refused, as `co cargo` refuses it, and the refusal
+/// names the way on. Breaks: start a stand-in's `cargo install` or `cargo package` at once, or refuse them without a way.
+#[test]
+fn a_stand_in_refuses_what_is_neither_light_nor_queued() {
+    let case = Case::new();
+    let ways: [(&[&str], &str); 3] = [
+        (
+            &["install", "cargo-deny", "--locked"],
+            "`co run add`, or ask the lead",
+        ),
+        (&["package"], "a help, a version or a list"),
+        (&["fix"], "a help, a version or a list"),
+    ];
+    for (words, way) in ways {
+        let refused = case.stand_in("cargo", words);
+        assert!(!refused.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            said.contains("is neither started by the queue nor light")
+                && said.contains(way),
+            "{words:?}: {said}"
+        );
+    }
+    assert_eq!(case.journal(), "");
+}
+
+/// A stand-in's `forge fmt` starts at once in its clone, and one pointed past it, or `forge install`, is refused with the
+/// way on. Breaks: refuse `forge fmt`, start it with `--root` or `--config-path`, or start `forge install`.
+#[test]
+fn a_stand_in_formats_solidity_in_its_clone_alone() {
+    let case = Case::new();
+    let forge = format!(
+        "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+        case.path("journal").display()
+    );
+    case.path("bin/forge").script(&forge).expect("a program");
+    let formatted = case.stand_in("forge", &["fmt", "--check"]);
+    assert!(
+        formatted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&formatted.stderr)
+    );
+    let refused: [(&[&str], &str); 4] = [
+        (&["fmt", "--root", "/elsewhere"], "leave out `--root`"),
+        (
+            &["fmt", "--root=/elsewhere"],
+            "leave out `--root=/elsewhere`",
+        ),
+        (
+            &["--config-path", "/x.toml", "fmt"],
+            "leave out `--config-path`",
+        ),
+        (&["install", "a/b"], "ask the lead"),
+    ];
+    for (words, way) in refused {
+        let said = case.stand_in("forge", words);
+        assert!(!said.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&said.stderr);
+        assert!(said.contains(way), "{words:?}: {said}");
+    }
+    assert_eq!(case.journal(), "forge fmt --check\n");
 }
 
 /// A stand-in's command that acts in the owner's name stays refused. Break: start a stand-in's `cargo publish`.
