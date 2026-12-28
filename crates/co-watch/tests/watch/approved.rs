@@ -440,6 +440,14 @@ fn a_pr_from_outside_waits_for_its_author() {
     assert_eq!(merges.waits(), "bo, its author, to merge it");
 }
 
+/// Break: take whoever is neither the App nor the owner for a person outside.
+#[test]
+fn a_bot_s_pr_is_ours_to_merge() {
+    let mut merges = Merges::approved();
+    merges.head().author = "dependabot[bot]".into();
+    assert_eq!(merges.waits(), "its merge line");
+}
+
 /// Break: look at the last verdict alone.
 #[test]
 fn a_pr_with_a_standing_changes_is_not_told() {

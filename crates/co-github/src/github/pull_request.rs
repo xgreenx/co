@@ -944,6 +944,11 @@ impl Head {
         self.member || self.author.is_app()
     }
 
+    /// Whether a person outside the company opened it, who merges it.
+    pub fn outside(&self) -> bool {
+        self.author.opened_outside(self.author.is_bot())
+    }
+
     /// The request of the owner's review a colleague's PR waits on: one on a PR that is open and no draft, opened by
     /// one of the repo's own people, neither the App nor the owner.
     pub fn asks_owner(&self) -> Option<&Asked> {

@@ -298,10 +298,10 @@ impl<'p> Unmerged<'p> {
         }
         waits.extend(self.holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
-            waits.push(match self.head.author.opened_by_us() {
+            waits.push(match self.head.outside() {
                 _ if self.owned => Waits::Owner,
-                true => Waits::Line,
-                false => Waits::Author(&self.head.author),
+                false => Waits::Line,
+                true => Waits::Author(&self.head.author),
             });
         }
         waits
@@ -403,11 +403,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some(standing)) if kept.due(standing.at, now) => {
                             // Whoever opened one from outside merges it, whatever the table says of the repository.
-                            let owned = match head.author.opened_by_us() {
-                                true => judge
+                            let owned = match head.outside() {
+                                false => judge
                                     .ruling(&one.pr, &standing.said, &NoReviews)
                                     .map(|ruling| ruling != Ruling::Company),
-                                false => Ok(false),
+                                true => Ok(false),
                             };
                             match owned {
                                 Ok(owned) => {
