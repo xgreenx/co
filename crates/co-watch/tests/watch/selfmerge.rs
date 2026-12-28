@@ -15,12 +15,14 @@ use co_core::{
     Acts,
     Decision,
     Doer,
+    LintsPassed,
     PrLinked,
     PrState,
     PullRequestRef,
     Refusal,
     StaffLimits,
     TEAM_LEAD,
+    UnreadFiles,
     WATCHER,
 };
 use co_fixtures::{
@@ -1132,6 +1134,19 @@ fn a_line_is_judged_again_when_something_moved() {
             .expect("a verdict");
     };
     assert_eq!(judged(cleared(false), verdict, 0), 1);
+    let pass: fn(&Desk) = |desk| {
+        let lints = ["free-function".to_owned()].into();
+        let passed = LintsPassed {
+            url: pull(URL).into(),
+            files: UnreadFiles([("a.rs".to_owned(), lints)].into()),
+            because: "no such crate".to_owned(),
+        };
+        let lead = session("local_team-lead");
+        desk.tasks
+            .append("T-0001", &lead, passed.into(), None)
+            .expect("a pass");
+    };
+    assert_eq!(judged(Standing::Untold, pass, 0), 1, "the lints let it go");
     assert_eq!(judged(Standing::Waits, nothing, 300), 0);
     assert_eq!(
         judged(Standing::Waits, nothing, 360),

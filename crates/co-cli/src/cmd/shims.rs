@@ -604,9 +604,18 @@ impl RealGh<'_> {
                 )?;
                 let rules = self.company.lint_rules()?;
                 let linted = self.linted(&own);
-                let stop = linted.and_then(|linted| linted.stops(&rules));
-                if let Some(Gap::Author(why) | Gap::Tool(why)) = &stop {
-                    return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
+                let passed = co.lints_passed(&own.reference)?;
+                let stop = linted.and_then(|linted| linted.stops(&rules, &passed));
+                if let Some(gap @ (Gap::Author(_) | Gap::Tool(_))) = &stop {
+                    let pr = &own.reference;
+                    let again = match gap {
+                        Gap::Tool(_) => format!("\nThen run `gh pr ready {pr}` again."),
+                        _ => String::new(),
+                    };
+                    return Ok(Some(format!(
+                        "{pr} stays a draft: {}{again}",
+                        gap.told(pr)
+                    )));
                 }
                 if let Some(Gap::NotYet(why)) = &stop {
                     // From this ask on, its build goes before those that nobody asked for.
