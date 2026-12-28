@@ -46,7 +46,10 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_core::{
@@ -1716,6 +1719,28 @@ fn the_build_of_one_package_with_no_code_but_the_registry_s_is_short() {
         ..files
     };
     assert_eq!(ours.lane(&build), Lane::Main);
+}
+
+/// Break: give the copy of the index a time of its own.
+#[test]
+fn an_edit_as_long_as_the_old_text_counts_in_the_second_of_the_commit() {
+    let machine = Machine::new();
+    let clone = machine.clone();
+    let engine = clone.join("engine.txt");
+    // The commit and the edit fall into one second, and the look into a later one.
+    let second = SystemTime::now() - Duration::from_secs(60);
+    let at_that = |path: &Path| {
+        let file = File::options().write(true).open(path).expect("a file");
+        file.set_modified(second).expect("its time");
+    };
+    fs::write(&engine, "one\n").expect("a file");
+    at_that(&engine);
+    clone.commit_all("an engine");
+    let was = Files::of(&clone).expect("its files").tree;
+    fs::write(&engine, "two\n").expect("the file");
+    at_that(&engine);
+    at_that(&clone.join(".git/index"));
+    assert_ne!(Files::of(&clone).expect("its files").tree, was);
 }
 
 /// Break: keep an example where a program of its name stands.

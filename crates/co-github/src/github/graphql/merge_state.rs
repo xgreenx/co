@@ -1,7 +1,6 @@
 //! Whether a PR merges now, and how.
 
 use co_core::{
-    At,
     PrState,
     PullRequestRef,
     Sha,
@@ -21,6 +20,7 @@ use crate::github::{
         MergeState,
         MergedAs,
     },
+    stamp::Stamp,
     state::{
         MergeStatus,
         ReviewDecision,
@@ -45,7 +45,7 @@ pub(crate) struct MergeStateRaw {
     /// None while nobody set it to merge by itself.
     pub(crate) auto_merge_request: Option<IgnoredAny>,
     /// None while it is not merged.
-    merged_at: Option<At>,
+    merged_at: Option<Stamp>,
     merge_commit: Option<MergeCommit>,
     pub(crate) base_repository: BaseRepository,
 }
@@ -129,7 +129,7 @@ impl From<MergeStateRaw> for MergeState {
             landed: raw
                 .merged_at
                 .zip(raw.merge_commit)
-                .map(|(at, commit)| MergedAs {
+                .map(|(Stamp(at), commit)| MergedAs {
                     at,
                     commit: commit.oid,
                 }),

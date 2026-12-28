@@ -41,6 +41,7 @@ use crate::{
         ONE,
         Place,
     },
+    bonded::SET,
     fixture::Outcome,
     merge,
 };
@@ -237,6 +238,24 @@ fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     let done = format!("each question on {URL} is answered.\n");
     assert_eq!(case.link("developer", Some(&AS_ASKED[1..]))?, done);
     assert_eq!(case.held_back()?, "");
+    Ok(())
+}
+
+/// Break: count the points among the questions that a change is asked at one time, and neither the request nor its approve
+/// waits for them.
+#[test]
+fn no_limit_puts_a_point_off() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    let why = case.held_back()?;
+    let refused = case.approve("team-lead", &[])?;
+    for asked in ["Who calls it?", "P-0001.1", "P-0002.1"] {
+        assert!(why.contains(asked), "{asked}: {why}");
+    }
+    assert!(refused.starts_with("approve refused"), "{refused}");
+    assert!(refused.contains("P-0001.1"), "{refused}");
     Ok(())
 }
 
@@ -491,6 +510,33 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
             .said
             .contains("The owner answered: “Yes, but name the largest”"),
         "{agreed:?}"
+    );
+    Ok(())
+}
+
+/// Break: count the points among the questions that a change is asked at one time, and its merge passes over them.
+#[test]
+fn a_merge_waits_for_a_point_whatever_the_limit() -> Outcome {
+    let mut case = Case::of_points()?;
+    let one = POINTS.replace("small = 5, large = 5", "small = 1, large = 1");
+    case.set("questions.toml", &format!("{one}{SET}"))?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let caller = Entry {
+        set: "public",
+        question: "caller",
+        shown: Some("src/net.rs:1"),
+        ..FIRST
+    };
+    let left = case.link("developer", Some(&[caller]))?;
+    assert!(!left.contains("Who calls it?"), "{left}");
+    let stops = case.stops()?;
+    assert!(
+        stops
+            .iter()
+            .any(|stop| stop.why.contains("wait for the author's answers")),
+        "{stops:?}"
     );
     Ok(())
 }

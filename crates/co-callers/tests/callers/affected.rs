@@ -599,8 +599,59 @@ fn what_no_piece_holds_picks_by_who_is_built_with_it() -> Outcome {
         let found = base.picked(&Change(file, "", "fn main() {}\n"))?;
         assert!(found.is_empty(), "{file}: {found:?}");
     }
+    let told = "\"2024\"\n# A kit.\nmetadata.kit = 1\n";
+    let of_no_build = base.picked(&Change("kit/Cargo.toml", one, told))?;
+    assert!(of_no_build.is_empty(), "{of_no_build:?}");
     let of_a_text = base.picked(&Change("README.md", "A kit", "One kit"))?;
     assert!(of_a_text.is_empty(), "{of_a_text:?}");
+    Ok(())
+}
+
+/// Breaks: take a script that finds the folders above for a reader of its whole package, though it says what it is built
+/// again for; or leave out what it reads in a folder above, or names in what it says.
+#[test]
+fn a_build_script_reads_what_it_says_that_it_is_built_again_for() -> Outcome {
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"in/kit\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "in/kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "in/kit/build.rs",
+            "fn main() {
+    println!(\"cargo::rerun-if-changed=build.rs\");
+    println!(\"cargo::rerun-if-changed=forms/one.txt\");
+    let home = std::env::var_os(\"CARGO_MANIFEST_DIR\").unwrap_or_default();
+    let top = std::path::Path::new(&home).ancestors().nth(2);
+    let sample = top.map(|top| top.join(\"sample\")).unwrap_or_default();
+    println!(\"cargo::rerun-if-changed={}\", sample.display());
+}
+",
+        ),
+        (
+            "in/kit/src/lib.rs",
+            "#[test]\nfn a_note_is_read() {\n    assert!(!include_str!(\"../note.txt\").is_empty());\n}\n\n#[test]\nfn it_stands() {}\n",
+        ),
+        ("in/kit/note.txt", "a note\n"),
+        ("in/kit/other.txt", "other\n"),
+        ("in/kit/forms/one.txt", "a form\n"),
+        ("sample/two.txt", "a sample\n"),
+    ])?;
+    let of_the_note = base.picked(&Change("in/kit/note.txt", "a ", "the "))?;
+    assert_eq!(of_the_note, ["a_note_is_read"]);
+    let of_none = base.picked(&Change("in/kit/other.txt", "other", "else"))?;
+    assert!(of_none.is_empty(), "{of_none:?}");
+    for file in ["in/kit/forms/one.txt", "sample/two.txt"] {
+        let found = base.affected(&Change(file, "a ", "the "))?;
+        assert!(
+            matches!(&found.picked, Picked::Some { tests, whole } if tests.len() == 2 && whole.len() == 1),
+            "{file}: {found:?}"
+        );
+    }
     Ok(())
 }
 
@@ -734,6 +785,10 @@ fn new_code_is_run_by_the_tests_that_reach_what_it_is_for() -> Outcome {
             "pub struct New;\nimpl Store for New {\n    fn put(&self) -> u8 {\n        9\n    }\n}\n",
             vec![],
         ),
+        (
+            "pub trait Halves {\n    fn half(&self) -> u8;\n}\nimpl Halves for Fake {\n    fn half(&self) -> u8 {\n        9\n    }\n}\n",
+            vec![],
+        ),
         ("pub fn new() -> u8 {\n    9\n}\n", vec![]),
     ] {
         let found = base.picked(&Change(KIT_LIB, before, &format!("{new}\n{before}")))?;
@@ -801,6 +856,34 @@ fn a_file_is_run_by_the_tests_that_read_it() -> Outcome {
         let found = base.picked(&Change(file, "", "another\n"))?;
         assert_eq!(found, tests, "{file}");
     }
+    Ok(())
+}
+
+/// Breaks: leave out a test that reads the manifests of the workspace, and by them all code; or take a text that says the
+/// name of what reads them for one.
+#[test]
+fn a_test_that_reads_the_workspace_is_run_by_any_of_its_code() -> Outcome {
+    let base = Base::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"kit\", \"yard\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "kit/Cargo.toml",
+            "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "kit/src/lib.rs",
+            "pub struct MetadataCommand;\n\n#[test]\nfn all_is_read() {\n    drop(MetadataCommand);\n}\n\n#[test]\nfn it_is_named() {\n    assert_ne!(\"MetadataCommand\", \"\");\n}\n",
+        ),
+        (
+            "yard/Cargo.toml",
+            "[package]\nname = \"yard\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("yard/src/lib.rs", "pub fn stands() {}\n"),
+    ])?;
+    let found = base.picked(&Change("yard/src/lib.rs", "{}", "{\n    drop(1);\n}"))?;
+    assert_eq!(found, ["all_is_read"]);
     Ok(())
 }
 

@@ -30,6 +30,8 @@ use std::{
         HashMap,
         HashSet,
     },
+    iter,
+    mem,
 };
 
 /// The variable by which code finds the files of its package.
@@ -38,6 +40,8 @@ const HOME: &str = "CARGO_MANIFEST_DIR";
 const HOME_IN_A_PATH: &str = "$CARGO_MANIFEST_DIR/";
 /// The type by which code reads the manifests of the whole workspace, and by them each package.
 const WORKSPACE: &str = "MetadataCommand";
+/// What a build script prints before a path to be built again for: it is built again for nothing else then.
+const BUILT_FOR: &str = "rerun-if-changed=";
 /// The file of a package's build script.
 pub(crate) const SCRIPT: &str = "build.rs";
 
@@ -134,7 +138,7 @@ impl Tests {
         let scripts = links.packages.iter().filter_map(|(folder, package)| {
             let text = scripts.get(&script(folder))?;
             let lines: Vec<&str> = text.lines().collect();
-            Some((package.clone(), paths.read(&lines, folder, folder, true)))
+            Some((package.clone(), paths.read_by_script(&lines, folder)))
         });
         let scripts = scripts.collect();
         for (piece, reads) in links.pieces.iter_mut().zip(read) {
@@ -217,26 +221,50 @@ impl<'l> Paths<'l> {
             for (number, lines) in text.own_lines(&pieces) {
                 let for_tests = self.links.piece(number).is_some_and(|one| one.for_tests);
                 if let Some(read) = read.get_mut(number as usize) {
-                    *read = self.read(&lines, home, beside, for_tests);
+                    *read = self.read(&lines, home, &[home, beside], for_tests);
                 }
             }
         }
         read
     }
 
-    /// What `lines` may read, code of a file in the folder `beside` of the package at `home`. A word alone is a path in code
-    /// that serves the tests or a build: elsewhere it is mostly none.
+    /// What `lines` may read, the build script of the package at `home`. It finds the folders above by code, so what it names
+    /// may stand in each of them. Where it names a file and says what it is built again for, it reads no other of its package.
+    fn read_by_script(&self, lines: &[&str], home: &str) -> BTreeSet<Reads> {
+        let folders =
+            iter::successors(Some(home), |folder| match folder.rsplit_once('/') {
+                Some((above, _)) => Some(above),
+                None => (!folder.is_empty()).then_some(""),
+            });
+        let folders: Vec<&str> = folders.collect();
+        let mut read = self.read(lines, home, &folders, true);
+        let of_home = Reads {
+            path: home.to_owned(),
+            code: false,
+        };
+        let is_told = lines.iter().any(|line| line.contains(BUILT_FOR));
+        let own = Ids::led(home, SCRIPT);
+        let names = |one: &Reads| *one != of_home && Some(&one.path) != own.as_ref();
+        if is_told && read.iter().any(names) {
+            read.remove(&of_home);
+        }
+        read
+    }
+
+    /// What `lines` may read, code of the package at `home` that finds files from each of the `folders`. A word alone is a
+    /// path in code that serves the tests or a build: elsewhere it is mostly none.
     fn read(
         &self,
         lines: &[&str],
         home: &str,
-        beside: &str,
+        folders: &[&str],
         for_tests: bool,
     ) -> BTreeSet<Reads> {
         let has = |word: &str| lines.iter().any(|line| line.contains(word));
         let finds_home = has(HOME);
         let mut read = BTreeSet::new();
-        if has(WORKSPACE) {
+        let mut outside_texts = lines.iter().flat_map(|line| line.split('"').step_by(2));
+        if outside_texts.any(|code| code.contains(WORKSPACE)) {
             read.extend(self.links.packages.keys().map(|folder| Reads {
                 path: folder.clone(),
                 code: true,
@@ -246,7 +274,8 @@ impl<'l> Paths<'l> {
         let texts = lines
             .iter()
             .flat_map(|line| line.split('"').skip(1).step_by(2))
-            .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text));
+            .map(|text| text.strip_prefix(HOME_IN_A_PATH).unwrap_or(text))
+            .map(|text| text.split_once(BUILT_FOR).map_or(text, |(_, path)| path));
         let mut stays = true;
         for text in texts {
             let out = text.leads() || finds_home && text.contains("..");
@@ -254,12 +283,8 @@ impl<'l> Paths<'l> {
             if !out && !(text.is_named() && (for_tests || text.contains(['/', '.']))) {
                 continue;
             }
-            let led = [home, beside].map(|from| Ids::led(from, text));
-            let found: BTreeSet<String> = led
-                .into_iter()
-                .flatten()
-                .filter(|to| self.stands(to))
-                .collect();
+            let led = folders.iter().filter_map(|from| Ids::led(from, text));
+            let found: BTreeSet<String> = led.filter(|to| self.stands(to)).collect();
             match found.is_empty() {
                 false => {
                     read.extend(found.into_iter().map(|path| Reads { path, code: out }));
@@ -352,12 +377,16 @@ pub(crate) struct Ways<'l> {
     stand: HashMap<u32, Vec<u32>>,
     /// What stands for the items of other repositories' traits, by a type that each needs: they call it, as a `drop`.
     outside: HashMap<u32, Vec<u32>>,
+    /// Whether each piece may lead to one that is looked for: a way takes no other.
+    leads: Vec<bool>,
 }
 
 /// The way of one test.
 struct Way<'s> {
     /// The functions that it ran, and what the record knows of the others; none where nothing recorded it.
     ran: Option<(&'s HashSet<u32>, &'s Ran<'s>)>,
+    /// Whether each piece may lead to one that is looked for.
+    leads: &'s [bool],
     /// The mark of the test.
     mark: u32,
     /// The last test that met each piece.
@@ -369,8 +398,11 @@ struct Way<'s> {
 }
 
 impl Way<'_> {
-    /// Meets `number`, unless it did, or its record says that the test does not run it.
+    /// Meets `number`, unless it did, it leads nowhere, or its record says that the test does not run it.
     fn meet(&mut self, number: u32) {
+        if self.leads.get(number as usize) != Some(&true) {
+            return;
+        }
         if let Some((own, ran)) = self.ran
             && ran.knows(number)
             && !own.contains(&number)
@@ -399,7 +431,8 @@ impl Way<'_> {
 }
 
 impl<'l> Ways<'l> {
-    pub(crate) fn of(links: &'l Links) -> Ways<'l> {
+    /// Those that lead to one of the pieces `to`.
+    pub(crate) fn of(links: &'l Links, to: impl Iterator<Item = u32>) -> Ways<'l> {
         let uses = links.pieces.iter().map(|piece| {
             let all = piece.uses.iter().chain(&piece.by_trait);
             all.copied().collect()
@@ -409,6 +442,7 @@ impl<'l> Ways<'l> {
             uses: uses.collect(),
             stand: HashMap::new(),
             outside: HashMap::new(),
+            leads: vec![false; links.pieces.len()],
         };
         for (number, piece) in links.numbered() {
             match &piece.stands_for {
@@ -423,13 +457,48 @@ impl<'l> Ways<'l> {
                 None => {}
             }
         }
+        ways.lead(to);
         ways
     }
 
-    /// Marks in `seen` with the mark that it gives all that `test` may run. What stands for a trait's item counts where the
-    /// test calls the item by the trait and also reaches the types that it needs. `seen` holds the mark of the last test that
-    /// met each piece. By what a record says that the test ran, that is all it runs of the functions which any test ran:
-    /// from them on it follows what no record tells of, a constant, a type or a trait.
+    /// Marks what may lead to one of `to`: what uses it, and for what stands for a trait's item also who calls that item and
+    /// each type that it needs.
+    fn lead(&mut self, to: impl Iterator<Item = u32>) {
+        let mut users: Vec<Vec<u32>> = vec![Vec::new(); self.links.pieces.len()];
+        let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+        for ((number, piece), uses) in self.links.numbered().zip(&self.uses) {
+            for used in uses {
+                if let Some(users) = users.get_mut(*used as usize) {
+                    users.push(number);
+                }
+            }
+            for item in &piece.by_trait {
+                callers.entry(*item).or_default().push(number);
+            }
+        }
+        let mut open: Vec<u32> = to.collect();
+        while let Some(number) = open.pop() {
+            let Some(leads) = self.leads.get_mut(number as usize) else {
+                continue;
+            };
+            if mem::replace(leads, true) {
+                continue;
+            }
+            open.extend(users.get(number as usize).into_iter().flatten());
+            let piece = self.links.piece(number);
+            if let Some(stands_for) = piece.and_then(|piece| piece.stands_for.as_ref()) {
+                open.extend(&stands_for.needs);
+                let item = stands_for.of.as_ref();
+                let calls = item.and_then(|item| callers.get(item));
+                open.extend(calls.into_iter().flatten());
+            }
+        }
+    }
+
+    /// Marks in `seen` with the mark that it gives all that `test` may run and that leads to what is looked for. What stands
+    /// for a trait's item counts where the test calls the item by the trait and also reaches the types that it needs. `seen`
+    /// holds the mark of the last test that met each piece. By what a record says that the test ran, that is all it runs of
+    /// the functions which any test ran: from them on it follows what no record tells of, a constant, a type or a trait.
     pub(crate) fn walk(
         &self,
         test: u32,
@@ -438,6 +507,7 @@ impl<'l> Ways<'l> {
     ) -> u32 {
         let mut way = Way {
             ran,
+            leads: &self.leads,
             // No piece is met yet by a test of the number 0.
             mark: test + 1,
             seen,

@@ -256,6 +256,9 @@ trait Cargos {
 
     /// What a manifest asks of the features of its dependencies, each by its path.
     fn features(&self) -> BTreeMap<String, Value>;
+
+    /// A manifest without what cargo leaves to other programs.
+    fn built(&self) -> Value;
 }
 
 impl Cargos for Value {
@@ -281,6 +284,15 @@ impl Cargos for Value {
             }
         }
         found
+    }
+
+    fn built(&self) -> Value {
+        let mut built = self.clone();
+        let package = built.get_mut("package").and_then(Value::as_table_mut);
+        if let Some(package) = package {
+            package.remove("metadata");
+        }
+        built
     }
 }
 
@@ -312,9 +324,13 @@ impl<'c> Change<'c> {
         for (file, (was, now)) in &both {
             differs.push((file, was.against(now)));
         }
-        let names = differs.iter().flat_map(|(_, differs)| differs);
-        let names = names.filter(|one| one.was.is_empty() && one.key.kind == Kind::Item);
-        let new: BTreeSet<&str> = names.map(|one| one.key.name.as_str()).collect();
+        let mut new: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (file, differs) in &differs {
+            let items = differs.iter().filter(|one| one.key.kind == Kind::Item);
+            for one in items.filter(|one| one.was.is_empty()) {
+                new.entry(&one.key.name).or_default().insert(file);
+            }
+        }
         for (file, differs) in differs {
             for one in differs {
                 self.take_part(file, &one, &new);
@@ -361,7 +377,12 @@ impl<'c> Change<'c> {
             return;
         };
         let below = file.strip_prefix(folder).unwrap_or(file);
-        if [SCRIPT, MANIFEST].contains(&below.trim_start_matches('/')) {
+        let builds = match below.trim_start_matches('/') {
+            SCRIPT => true,
+            MANIFEST => self.sides.reads_as(file, Value::built),
+            _ => false,
+        };
+        if builds {
             self.whole(file, &format!("`{file}` differs"));
         }
     }
@@ -422,8 +443,13 @@ impl<'c> Change<'c> {
         }
     }
 
-    /// Takes in a part of `file` that differs; `new` names the items that the change adds.
-    fn take_part(&mut self, file: &str, part: &Differs<'_>, new: &BTreeSet<&str>) {
+    /// Takes in a part of `file` that differs; `new` holds the names of the items that the change adds, each with its files.
+    fn take_part(
+        &mut self,
+        file: &str,
+        part: &Differs<'_>,
+        new: &BTreeMap<&str, BTreeSet<&str>>,
+    ) {
         let key = part.key;
         if part.now == Now::Test {
             let test = self.test(file, key);
@@ -469,7 +495,13 @@ impl<'c> Change<'c> {
             Kind::Item => {}
             Kind::Own(types) => self.take_own(file, key, types),
             Kind::Stands { of, types } => {
-                if types.iter().any(|name| new.contains(name.as_str())) {
+                // Code that stood there calls nothing by a trait that is new, and has no value of a new type.
+                let is_new = |name: &String| {
+                    let known = || self.links.pieces.iter().any(|one| one.last() == name);
+                    let files = new.get(name.as_str());
+                    files.is_some_and(|files| files.contains(file) || !known())
+                };
+                if types.iter().chain([of]).any(is_new) {
                     return;
                 }
                 let mut needs = self.types(file, types);
@@ -619,7 +651,8 @@ impl Found {
             .flat_map(|package| using(&used_by_tests, package))
             .collect();
         above.extend(by_tests);
-        let ways = Ways::of(links);
+        let added = self.added.iter().flatten().flatten();
+        let ways = Ways::of(links, self.changed.iter().chain(added).copied());
         let ran = record.map(|record| record.among(links));
         let mut seen = vec![0; links.pieces.len()];
         let mut tests = self.new;
