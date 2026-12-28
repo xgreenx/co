@@ -31,6 +31,8 @@ pub(crate) struct Asks<'a> {
     pub(crate) all: Option<&'a str>,
     /// Whether the folder is a trial of the commit that it stands on, which some test has to notice.
     pub(crate) trial: bool,
+    /// Whether it is over a commit of a clone that somebody else may have written.
+    pub(crate) of_commit: bool,
     /// What tells the tests of a trial, where it was read for others too.
     pub(crate) since: Option<&'a Since>,
 }
@@ -70,6 +72,13 @@ impl Choice {
         };
         if let Some(why) = asks.all {
             return Ok(Choice::All(format!("all tests run: {why}\n")));
+        }
+        // Without what the clone lacks a list would leave out tests, and git would fetch it by the clone's settings.
+        if asks.of_commit {
+            return Ok(Choice::All(
+                "all tests run: which of them a commit that you read can affect is not looked up\n"
+                    .to_owned(),
+            ));
         }
         if asks.trial && files.is_committed()? {
             return Err(Refusal::new(

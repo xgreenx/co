@@ -149,12 +149,15 @@ impl Tests {
         let before = manifests
             .iter()
             .filter(|file| changes_code && *file != LOCK);
-        let before = files.texts(before.map(String::as_str))?;
+        let before = files.listed_texts(&was_ids, before.map(String::as_str))?;
         let builds = manifests.iter().any(|file| read.contains(file.as_str()));
         if builds {
             read.extend(manifests.iter().map(String::as_str));
         }
-        let (was, now_texts) = (files.texts(read.iter().copied())?, now.texts(read)?);
+        let (was, now_texts) = (
+            files.listed_texts(&was_ids, read.iter().copied())?,
+            now.listed_texts(&now_ids, read)?,
+        );
         let manifests = builds.then(|| Manifests::of(links, &was, &now_texts));
         let sides = Sides {
             of_packages: Sides::of_packages(links, &before),
@@ -194,7 +197,7 @@ impl Tests {
         change.compare();
         let files: BTreeSet<&str> =
             left_out.iter().map(|(file, _)| file.as_str()).collect();
-        let left_out = change.left_out(left_out, &now.texts(files)?);
+        let left_out = change.left_out(left_out, &now.listed_texts(&now_ids, files)?);
         for (place, test) in &left_out {
             let home = links.home_of(&place.0);
             let of = home.map(|(_, package)| package.to_owned());

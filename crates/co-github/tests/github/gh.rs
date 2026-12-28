@@ -568,6 +568,21 @@ fn a_failing_call_is_an_error_with_its_stderr() {
     );
 }
 
+/// Breaks: read `gh`'s own exit code for a missing login as any other failure, or any other one, or no `gh`, for it.
+#[test]
+fn a_machine_that_nobody_signed_in_is_told_from_a_call_that_fails() {
+    let script = ScriptedGh::new(&[
+        Answer {
+            code: 4,
+            ..Answer::failed("To get started with GitHub CLI, please run:  gh auth login")
+        },
+        Answer::failed("HTTP 502"),
+    ]);
+    let found = [(); 2].map(|()| script.gh().parents(&repo("o/r"), &sha(HEAD)));
+    let nobody = found.map(|found| found.is_err_and(|error| error.nobody_signed_in()));
+    assert_eq!(nobody, [true, false]);
+}
+
 /// GitHub's own words of a head, each list over all its pages. Breaks: read the first page alone; take a rule without
 /// checks for a refusal; or keep a branch's `/` in the query.
 #[test]

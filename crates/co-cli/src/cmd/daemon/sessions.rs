@@ -1,6 +1,9 @@
 //! Sessions of the company's AWS accounts, handed out to the members' calls of `aws`.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::Mutex,
+};
 
 use co_command::aws::{
     AwsAccounts,
@@ -16,6 +19,7 @@ use co_core::{
     CommandRunner,
     Env,
     Refusal,
+    Whole as _,
     daemon::{
         Caller,
         Handler,
@@ -38,7 +42,13 @@ pub struct AwsSessions<R, C> {
     pub env: Env,
     /// Which callers may have one.
     pub installed: Installed,
+    /// The accounts that were read last.
+    pub read: LastRead,
 }
+
+/// The accounts that a commit of the company's main holds, by its id: they never change, so a second ask starts no git.
+#[derive(Default)]
+pub struct LastRead(Mutex<Option<(String, AwsAccounts)>>);
 
 impl<R: CommandRunner, C: Clock> AwsSessions<R, C> {
     /// The session `wanted`, for the member that the kernel's record of the caller leads to.
@@ -52,14 +62,14 @@ impl<R: CommandRunner, C: Clock> AwsSessions<R, C> {
         };
         let main = MainHead::of(&self.env, &self.main);
         // One that was handed out by reviewed accounts goes out again while main still says the same: nothing is fetched.
-        let known = main.pin().and_then(|head| Self::accounts(&main, &head));
+        let known = main.pin().and_then(|head| self.accounts(&main, &head));
         if let Some(session) = known
             .ok()
             .and_then(|known| sessions.handed(&known, &member, &wanted.profile))
         {
             return Ok(session);
         }
-        let accounts = main.newest().and_then(|head| Self::accounts(&main, &head));
+        let accounts = main.newest().and_then(|head| self.accounts(&main, &head));
         let session = accounts.and_then(|accounts| {
             Ok(sessions.session(&accounts, &member, &wanted.profile)?)
         });
@@ -77,12 +87,18 @@ impl<R: CommandRunner, C: Clock> AwsSessions<R, C> {
 
     /// The accounts that `head`, a commit of the company's main, holds. The file names a program that the daemon starts, so an
     /// edit in the checkout's folder does not count.
-    fn accounts(main: &MainHead<'_>, head: &str) -> Result<AwsAccounts, Refusal> {
+    fn accounts(&self, main: &MainHead<'_>, head: &str) -> Result<AwsAccounts, Refusal> {
+        let mut read = self.read.0.lock().whole();
+        if let Some((_, accounts)) = read.as_ref().filter(|(at, _)| at == head) {
+            return Ok(accounts.clone());
+        }
         let file = format!("build/{FILE}");
         if main.files(head, &file)?.is_empty() {
             return Err(AwsError::NoAccounts.into());
         }
-        Ok(AwsAccounts::read(&main.file(head, &file)?)?)
+        let accounts = AwsAccounts::read(&main.file(head, &file)?)?;
+        *read = Some((head.to_owned(), accounts.clone()));
+        Ok(accounts)
     }
 }
 
