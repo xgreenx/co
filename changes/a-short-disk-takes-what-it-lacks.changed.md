@@ -1,1 +1,0 @@
-- **A short disk takes only what it lacks of the builds for the index of callers:** those of requests before those of main branches, the longest unused first. The daemon's log names each.

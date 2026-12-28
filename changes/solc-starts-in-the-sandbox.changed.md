@@ -1,1 +1,0 @@
-- **Contracts are read in the sandbox by the real solc:** it asks which folder it is in, which the sandbox refused, so no repository of contracts got an index.

@@ -1,2 +1,0 @@
-- **`co callers of`, `traces` and `uses` take the link of a pull request as well as a commit,** in any folder: they read it from the daemon's copy, from the base that GitHub names, and fetch beside it what the copy lacks. `traces` prints the traces that the daemon kept of the request, as before, and follows it where none are kept or `--since` is given.
-- **`co callers` says what is missing and what to type next** where a commit, origin's main or a clone is not there.

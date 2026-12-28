@@ -1,1 +1,0 @@
-- **The first start of a version keeps every comparison that git makes:** two made at once in one repository no longer take each other's folder away.
