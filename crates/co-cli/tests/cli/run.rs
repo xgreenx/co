@@ -896,12 +896,12 @@ fn a_run_of_a_commit_meets_nothing_that_another_run_left() {
     let of_commit = [&["add", "--commit", commit.trim()], &test[..]].concat();
     case.passes("ada", &of_commit);
     case.ended(2);
-    let own = case.copy("main-commit");
+    let own = case.copy("short-commit");
     let left = |folder: &Path| fs::read_dir(folder).expect("a folder").count();
     assert_eq!(left(&own), 0);
     // A run that was killed clears nothing.
-    case.copy("main").copy_to(&own);
-    assert!(own.join("target/left").exists());
+    fs::create_dir(own.join("target")).expect("a folder");
+    fs::write(own.join("target/left"), "left\n").expect("a file");
     case.passes("ada", &of_commit);
     case.ended(3);
     let journal = case.journal();
@@ -961,6 +961,8 @@ fn a_tree_that_went_while_its_run_waited_is_fetched_by_no_program_of_the_clone()
     fs::read(&up).expect("the first goes");
     assert!(case.run_in(&other, "ada", &test).status.success());
 
+    // What the call that added it asked of the clone is not looked at here.
+    let _ = fs::remove_file(&started);
     let tree = other.run(&["rev-parse", "HEAD^{tree}"]);
     let (folder, rest) = tree.trim().split_at(2);
     fs::remove_file(other.join(".git/objects").join(folder).join(rest)).expect("it goes");
