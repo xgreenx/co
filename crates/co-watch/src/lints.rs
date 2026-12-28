@@ -86,7 +86,7 @@ pub use self::{
         Contracts,
         Given,
         NoClone,
-        Trunk,
+        Whose,
     },
     tried::TriedGuards,
 };

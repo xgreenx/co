@@ -44,7 +44,7 @@ use co_watch::{
         LintAsk,
         LintRoute,
         Linter,
-        Trunk,
+        Whose,
     },
     turns::{
         Head,
@@ -79,7 +79,7 @@ impl Company<'_> {
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
         let contracts = Contracts {
             folder: &folder,
-            trunk: Trunk::Fetched,
+            whose: Whose::ByClone,
             shelf: &shelf,
             runner: &System::default(),
         };

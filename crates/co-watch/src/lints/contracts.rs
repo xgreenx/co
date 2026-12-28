@@ -95,21 +95,21 @@ impl NoClone {
     }
 }
 
-/// What holds each commit of somebody outside the company that the owner let in.
+/// What tells that nobody outside the company wrote a part of a change.
 #[derive(Clone, Copy, Debug)]
-pub enum Trunk<'c> {
-    /// The default branch as the member's clone last fetched it. The clone's own address is ours.
-    Fetched,
-    /// This commit of it, in a copy of the daemon's, which has no files beside it and no address of its own.
-    At(&'c Sha),
+pub enum Whose {
+    /// The addresses of the commits in a member's clone.
+    ByClone,
+    /// GitHub told so of each commit before; the folder is a copy of the daemon's, with no files beside it.
+    ByGitHub,
 }
 
 /// A folder in which the tests of contracts can run.
 pub struct Contracts<'c> {
     /// It.
     pub folder: &'c Path,
-    /// What its changes are held against.
-    pub trunk: Trunk<'c>,
+    /// What tells whose its changes are.
+    pub whose: Whose,
     /// The indexes of its repository.
     pub shelf: &'c Shelf,
     /// What starts git.
@@ -126,12 +126,12 @@ impl Contracts<'_> {
         if rules.mode(Lint::UNTESTED_GUARD.name) == LintMode::Off {
             return Ok(None);
         }
-        let clone = match self.trunk {
-            Trunk::Fetched => {
+        let clone = match self.whose {
+            Whose::ByClone => {
                 let top = self.git(&["rev-parse", "--show-toplevel"]);
                 PathBuf::from(top.map_err(|_| NoClone)?.trim_end())
             }
-            Trunk::At(_) => self.folder.to_owned(),
+            Whose::ByGitHub => self.folder.to_owned(),
         };
         let start = self.start(change).ok_or(NoClone)?;
         let given = self.read(&clone, &start, change);
@@ -201,8 +201,8 @@ impl Contracts<'_> {
     /// default branch of its repository holds each commit that is not ours. Ours carry the address of this clone, or the one
     /// that GitHub gave the owner or the App.
     fn others(&self, change: &LintAsk) -> Result<Option<&'static str>, RunError> {
-        if let Trunk::At(trunk) = self.trunk {
-            return self.beyond(trunk.as_str(), None, &change.head);
+        if matches!(self.whose, Whose::ByGitHub) {
+            return Ok(None);
         }
         let origin = self.git(&["config", "remote.origin.url"]).ok();
         if origin.and_then(|url| Repo::of_remote(url.trim())).as_ref()
@@ -216,21 +216,11 @@ impl Contracts<'_> {
             ));
         }
         let own = self.git(&["config", "user.email"]).unwrap_or_default();
-        self.beyond(ORIGIN_HEAD, Some(own.trim()), &change.head)
-    }
-
-    /// The same of the commits that `head` holds and `trunk` lacks, where `own` is an address of ours too.
-    fn beyond(
-        &self,
-        trunk: &str,
-        own: Option<&str>,
-        head: &Sha,
-    ) -> Result<Option<&'static str>, RunError> {
         let is_ours = |mail: &str| {
-            own == Some(mail)
+            mail == own.trim()
                 || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
         };
-        let missing = format!("{trunk}..{head}");
+        let missing = format!("{ORIGIN_HEAD}..{}", change.head);
         let commits = self.git(&["log", "--format=%ae %ce", &missing])?;
         let has_others = commits.lines().any(|line| {
             let (author, committer) = line.split_once(' ').unwrap_or((line, ""));

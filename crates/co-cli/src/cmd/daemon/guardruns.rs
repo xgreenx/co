@@ -32,7 +32,10 @@ use co_core::{
 use co_github::{
     Answers,
     GitHub,
-    github::pull_request::Head,
+    github::{
+        login::Login,
+        pull_request::Head,
+    },
 };
 use co_lints::LintRules;
 use co_messages::members::KeptStaff;
@@ -55,7 +58,7 @@ use co_watch::{
         Contracts,
         LintAsk,
         Linter,
-        Trunk,
+        Whose,
     },
 };
 use jiff::Timestamp;
@@ -126,6 +129,23 @@ impl<G: GitHub> GuardRuns<G> {
             && head.author.opened_by_us()
     }
 
+    /// Whether GitHub names one of ours as the author of each commit of `pr`, whose last one is `head`. The address in a commit
+    /// is a text that anybody writes.
+    fn is_all_ours(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        let commits = match self.github.touched(pr) {
+            Ok(touched) => touched.commits,
+            Err(error) => {
+                tracing::warn!(%pr, %error, "guard-runs: its commits were not read");
+                return false;
+            }
+        };
+        let is_ours = |by: &Login| by.opened_by_us();
+        commits.iter().any(|commit| commit.sha == *head)
+            && commits
+                .iter()
+                .all(|commit| commit.by.as_ref().is_some_and(is_ours))
+    }
+
     /// Those of `due` that go into the default branch, by a member of the staff.
     fn ready(&self, due: &[PullRequestRef]) -> Result<Vec<Ready>, PassError> {
         let (heads, _) = Answers::past_limit(self.github.heads(due), due)?.apart();
@@ -154,7 +174,9 @@ impl<G: GitHub> GuardRuns<G> {
                 let trunk = self.github.repo_default_branch(&pr.repo)?;
                 trunks.insert(pr.repo.clone(), trunk);
             }
-            if trunks.get(&pr.repo) != Some(&tips.base.branch) {
+            if trunks.get(&pr.repo) != Some(&tips.base.branch)
+                || !self.is_all_ours(&pr, &head.sha)
+            {
                 continue;
             }
             ready.push(Ready {
@@ -180,7 +202,7 @@ impl<G: GitHub> GuardRuns<G> {
             |clone, _, _| {
                 let contracts = Contracts {
                     folder: clone,
-                    trunk: Trunk::At(&change.base),
+                    whose: Whose::ByGitHub,
                     shelf: &self.shelf(&change.repo),
                     runner: &System::default(),
                 };

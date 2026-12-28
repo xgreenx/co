@@ -3,9 +3,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    os::unix::process::ExitStatusExt as _,
     path::PathBuf,
-    process::ExitStatus,
     sync::Arc,
 };
 
@@ -47,6 +45,10 @@ use co_github::{
     github::{
         login::Login,
         pull_request::Head,
+        touched::{
+            Committed,
+            Touched,
+        },
     },
 };
 use co_lints::{
@@ -76,6 +78,9 @@ use co_watch::{
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
+
+/// Makes GitHub tell something else of a request.
+type Changes = fn(&mut Head);
 
 /// Reads no file: the index alone tells of a guard.
 struct Unasked;
@@ -109,11 +114,6 @@ struct Case {
 }
 
 impl Case {
-    /// The address that GitHub gives `login` for its commits.
-    fn mail(login: &str) -> String {
-        format!("1+{login}@users.noreply.github.com")
-    }
-
     fn new() -> Case {
         let tasks = TaskFolder::open();
         tasks.staffed();
@@ -133,10 +133,9 @@ impl Case {
             head: nobody,
             told: GuardRunsTold::default(),
         };
-        // Whoever wrote what the default branch holds, the owner let it in.
-        case.base = case.commit("grace", "one\nthree\n");
+        case.base = case.commit("one\nthree\n");
         case.keeps(&case.base.clone(), "");
-        case.push(APP_LOGIN, "one\ntwo\nthree\n");
+        case.push("one\ntwo\nthree\n");
         let build = case.path("build");
         fs::create_dir(&build).expect("the settings");
         fs::write(build.join("lints.toml"), "").expect("the settings");
@@ -151,32 +150,19 @@ impl Case {
         self.folder.path().join(name)
     }
 
-    /// A commit of the contract's `text` in the repository, by `login`.
-    fn commit(&self, login: &str, text: &str) -> Sha {
+    /// A commit of the contract's `text` in the repository.
+    fn commit(&self, text: &str) -> Sha {
         let origin = self.path("origin").join(format!("{REPO}.git"));
         fs::write(origin.join("End.sol"), text).expect("a contract");
-        origin.run(&["add", "End.sol"]);
-        let mail = Case::mail(login);
-        let ran = std::process::Command::new("git")
-            .args(["commit", "-q", "-m", "a contract"])
-            .current_dir(&origin)
-            .envs([
-                ("GIT_AUTHOR_NAME", login),
-                ("GIT_AUTHOR_EMAIL", &mail),
-                ("GIT_COMMITTER_NAME", login),
-                ("GIT_COMMITTER_EMAIL", &mail),
-            ])
-            .status();
-        assert_eq!(ran.expect("git runs"), ExitStatus::from_raw(0));
-        origin.head().parse().expect("a commit")
+        origin.commit_all("a contract").parse().expect("a commit")
     }
 
     /// The same as the request's head, whose index is there, with the guard on its second line.
-    fn push(&mut self, login: &str, text: &str) {
-        self.head = self.commit(login, text);
+    fn push(&mut self, text: &str) {
+        self.head = self.commit(text);
         self.keeps(
             &self.head,
-            r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","off":{"Statement":4}}"#,
+            r#"{"folder":"","file":"End.sol","line":2,"within":"End.end","words":"revert()","decides":"","off":{"Statement":4}}"#,
         );
     }
 
@@ -193,9 +179,24 @@ impl Case {
         self.shelf().keep(&index, None).expect("kept");
     }
 
+    /// Commits by the accounts `by`, the last one of which is `head`.
+    fn written(head: &Sha, by: &[Option<&str>]) -> Touched {
+        let commit = |by: &Option<&str>| Committed {
+            sha: head.clone(),
+            at: At::from(Timestamp::UNIX_EPOCH),
+            by: by.map(Login::from),
+        };
+        Touched {
+            commits: by.iter().map(commit).collect(),
+            notes: Vec::new(),
+        }
+    }
+
     /// GitHub, where the request is ours and ready.
     fn github(&self) -> FakeGitHub {
         let mut github = FakeGitHub::default();
+        let touched = Case::written(&self.head, &[Some(APP_LOGIN)]);
+        github.touched.insert(URL.to_owned(), touched);
         github.add(URL, self.head.as_str(), &[]);
         let request = github.prs.get_mut(URL).expect("the request");
         request.base_sha = Some(self.base.clone());
@@ -278,7 +279,7 @@ fn the_guards_of_a_ready_request_are_tried_once() {
     assert_eq!(case.pass(case.github()).len(), 1, "the daemon ended first");
     assert_eq!(case.told, told);
 
-    case.push(APP_LOGIN, "one\ntwo\nthree\nfour\n");
+    case.push("one\ntwo\nthree\nfour\n");
     assert_eq!(case.pass(case.github()).len(), 1, "a push starts nothing");
 }
 
@@ -287,7 +288,7 @@ fn the_guards_of_a_ready_request_are_tried_once() {
 #[test]
 fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     let mut case = Case::new();
-    let changes: [(&str, fn(&mut Head)); 6] = [
+    let changes: [(&str, Changes); 6] = [
         ("a fork", |head| head.fork = true),
         ("a bot", |head| head.author = Login::from("dependabot[bot]")),
         ("a person", |head| head.author = Login::from("grace")),
@@ -312,13 +313,30 @@ fn what_github_does_not_name_ours_and_ready_is_not_tried() {
     assert_eq!(case.pass(case.github()).len(), 1);
 }
 
-/// Break: take a commit of somebody else in a request of ours for ours.
+/// Breaks: go by the address in a commit, which anybody writes; take a commit that GitHub ties to no account for ours; or start
+/// where GitHub told of the commits of another head, or of none.
 #[test]
-fn a_commit_of_others_in_a_request_of_ours_is_not_run() {
+fn a_commit_that_github_does_not_name_ours_keeps_the_guards_untried() {
     let mut case = Case::new();
-    case.push("grace", "one\ntwo\nthree\nfour\n");
-    case.push(APP_LOGIN, "one\ntwo\nthree\nfour\nfive\n");
-    assert_eq!(case.pass(case.github()).len(), 0);
+    let ours = Some(APP_LOGIN);
+    let head = case.head.clone();
+    let before = Case::written(&case.base, &[ours]);
+    for touched in [
+        Some(Case::written(&head, &[Some("grace"), ours])),
+        Some(Case::written(&head, &[ours, None])),
+        Some(before),
+        None,
+    ] {
+        let mut github = case.github();
+        github.touched.clear();
+        let said = format!("{touched:?}");
+        github
+            .touched
+            .extend(touched.map(|touched| (URL.to_owned(), touched)));
+        assert_eq!(case.pass(github).len(), 0, "{said}");
+    }
+    assert_eq!(case.told, GuardRunsTold::default());
+    assert_eq!(case.pass(case.github()).len(), 1);
 }
 
 /// Breaks: start a run in the name of nobody on the staff; start one while the owner's stop holds its author's work; or
@@ -366,7 +384,7 @@ fn a_run_needs_a_member_whose_work_goes_on() {
 fn a_head_without_its_index_waits() {
     let mut case = Case::new();
     let read = case.head.clone();
-    case.head = case.commit(APP_LOGIN, "one\ntwo\nthree\nfour\n");
+    case.head = case.commit("one\ntwo\nthree\nfour\n");
     let mut silent = case.github();
     silent.head_states.clear();
     assert_eq!(case.pass(silent).len(), 0);
