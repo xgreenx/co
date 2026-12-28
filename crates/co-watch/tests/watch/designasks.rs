@@ -247,12 +247,15 @@ fn an_answer_that_does_not_write_opens_the_seat_without_it() {
     assert!(!ask.contains(LINE), "{ask}");
 }
 
-/// Break: count the waiting seat as one that nobody takes, and its team lead is asked to find somebody.
+/// Breaks: leave the waiting seat out of what a request lacks, and its team lead is asked about the other one alone; or
+/// count it as one that nobody takes.
 #[test]
 fn a_request_that_waits_for_the_answer_alone_is_no_ask_of_the_lead() {
     let mut bench = Bench::of(PASSED, Questions::default());
     bench.seats.verdict(LEAD, "team-lead", Decision::Approve);
     assert_eq!(bench.seats.called(), [FIRST]);
+    bench.seats.desk.at("2026-12-17T10:35:00Z");
+    assert_eq!(bench.seats.called(), [""; 0], "two seats are left");
     bench.seats.verdict(FIRST, "developer", Decision::Approve);
     for at in ["2026-12-17T10:40:00Z", "2026-12-17T11:40:00Z"] {
         bench.seats.desk.at(at);

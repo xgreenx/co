@@ -73,7 +73,7 @@ impl ToldDesigns {
         pr: &PullRequestRef,
         head: &Sha,
     ) -> Result<Design, CompanyError> {
-        let task = self.store.load(task)?;
+        let task = self.store.shared(task)?;
         if let Some(told) = ToldInCall::of(&task, pr, head) {
             return Ok(Design::Told(told.to_string()));
         }
@@ -130,7 +130,7 @@ impl FreshAsks {
         let settings = ShapeToml::of(&set.build)
             .map_err(Refusal::of)?
             .ok_or_else(|| Refusal::new("no settings say what is asked"))?;
-        let loaded = self.store.load(task).map_err(Refusal::of)?;
+        let loaded = self.store.shared(task).map_err(Refusal::of)?;
         let row = company
             .row_to_ask(&loaded, pr)?
             .ok_or_else(|| Refusal::new("no row says in plain words what it gives"))?;
@@ -197,7 +197,7 @@ impl FreshAsks {
     fn row(&self, of: &WaitsForDesign) -> Result<String, CompanyError> {
         let set = self.settings.now();
         let company = Company::watcher(&set.config, &set.build, &*self.store);
-        let task = self.store.load(&of.task)?;
+        let task = self.store.shared(&of.task)?;
         Ok(company.row_to_ask(&task, &of.pr)?.unwrap_or_default())
     }
 }

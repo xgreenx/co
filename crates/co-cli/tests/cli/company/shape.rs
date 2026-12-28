@@ -231,9 +231,10 @@ fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
 /// The request 7 of `acme/station` for the row Oven, whose code an architect with an empty memory reads.
 struct Station {
     desk: Desk,
-    base: Sha,
     head: Sha,
     of: WaitsForDesign,
+    /// Tells where it stands, once for each question.
+    github: ScriptedGh,
 }
 
 impl Station {
@@ -243,9 +244,9 @@ impl Station {
         fs::create_dir_all(origin.join("src")).expect("a folder");
         origin.init("main");
         fs::write(origin.join("src/grate.rs"), "still").expect("written");
-        let base = origin.commit_all("start").parse().expect("a commit");
+        let base = origin.commit_all("start");
         fs::write(origin.join("src/grate.rs"), "turns").expect("written");
-        let head = origin
+        let head: Sha = origin
             .commit_all("the grate turns")
             .parse()
             .expect("a commit");
@@ -269,11 +270,16 @@ impl Station {
             task: desk.task().to_owned(),
             author: "local_developer".to_owned(),
         };
+        let told = format!(
+            r#"{{"url":"{}","headRefOid":"{head}","baseRefName":"main","baseRefOid":"{base}","author":{{"login":"ada"}},"changedFiles":1,"state":"OPEN","headRefName":"next","isDraft":false}}"#,
+            of.pr
+        );
+        let github = ScriptedGh::new(&[(); 3].map(|()| Answer::ok(told.clone())));
         Station {
             desk,
-            base,
             head,
             of,
+            github,
         }
     }
 
@@ -288,17 +294,13 @@ impl Station {
 
     fn asks(&self) -> FreshAsks {
         let home = self.desk.case.home.path();
-        let github = ScriptedGh::new(&[Answer::ok(format!(
-            r#"{{"url":"{}","headRefOid":"{}","baseRefName":"main","baseRefOid":"{}","author":{{"login":"ada"}},"changedFiles":1,"state":"OPEN","headRefName":"next","isDraft":false}}"#,
-            self.of.pr, self.head, self.base
-        ))]);
         let mut env = self.desk.env("developer");
         let path = format!("{}:/bin:/usr/bin", self.desk.bin().display());
         env.0.insert("PATH".into(), path.into());
         FreshAsks {
             store: Arc::clone(self.desk.case.folder.shared()),
             settings: self.settings(),
-            github: Arc::new(github.gh()),
+            github: Arc::new(self.github.gh()),
             copies: Arc::new(Copies::of(Mirrors {
                 folder: home.join("copies"),
                 source: Source {
