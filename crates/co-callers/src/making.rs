@@ -68,6 +68,8 @@ const ASK: Duration = Duration::from_secs(60);
 const OLDEST: &str = "11.0";
 /// The most bytes that a built program has.
 const LARGEST: u64 = 500_000_000;
+/// What cargo does for a version.
+const RELEASE: [&str; 2] = ["build", "--release"];
 /// Names the packed clippy to the build script of the program.
 const PACKED: &str = "CO_CLIPPY_PACKED";
 
@@ -98,6 +100,9 @@ pub enum MakeError {
     /// A folder that the fence is given has no path of the form it takes.
     #[error(transparent)]
     Folder(#[from] NoFolder),
+    /// None of its test programs has a module whose tests start a fence.
+    #[error("no test program of it has a module `sandbox`")]
+    NoSuite,
     /// The build left no plain file of a size that a program has.
     #[error("the build left no program at {}", .0.display())]
     NoProgram(PathBuf),
@@ -190,8 +195,8 @@ impl Making<'_> {
             .map_err(MakeError::Unfetched)?;
         // Its symbols take two thirds of it.
         let strip = [("CARGO_PROFILE_RELEASE_STRIP", "symbols")];
-        self.cargo(&fenced, &at, &[], &strip)?;
-        let built = self.taken(&folder, "co-clippy")?;
+        self.cargo(&fenced, &at, &RELEASE, &strip)?;
+        let built = Making::taken(&folder, &folder.join("target/release/co-clippy"))?;
         let mut packed = GzEncoder::new(Vec::new(), Compression::best());
         packed
             .write_all(&built)
@@ -206,9 +211,10 @@ impl Making<'_> {
         let fenced = self.fenced(&folder, "", began, Some(packed))?;
         let of_main = [("CO_OF_MAIN", "1")];
         let code = folder.join("code");
-        self.cargo(&fenced, &code, &["-p", "co-cli"], &of_main)?;
+        let build = [&RELEASE[..], &["-p", "co-cli"]].concat();
+        self.cargo(&fenced, &code, &build, &of_main)?;
         self.shows(&fenced, &folder)?;
-        let built = self.taken(&folder, "co")?;
+        let built = Making::taken(&folder, &folder.join("target/release/co"))?;
         if !built.windows(packed.len()).any(|bytes| bytes == packed) {
             let lacks = "it does not carry the clippy it was given";
             return Err(MakeError::Refused(lacks.to_owned()));
@@ -217,7 +223,7 @@ impl Making<'_> {
     }
 
     /// The build's folder, by its path without links, with nothing in it and nothing running in its fence.
-    fn emptied(&self) -> Result<PathBuf, MakeError> {
+    pub(crate) fn emptied(&self) -> Result<PathBuf, MakeError> {
         fs::create_dir_all(self.folder).map_err(io_at(self.folder))?;
         let folder = self.folder.canonicalize().map_err(io_at(self.folder))?;
         LeftIn(&folder).end()?;
@@ -228,7 +234,7 @@ impl Making<'_> {
 
     /// The fence of the build that `began` then, around the commit's files, laid by a git without anybody's settings. It
     /// reads the clippy `packed` and starts it.
-    fn fenced(
+    pub(crate) fn fenced(
         &self,
         folder: &Path,
         workspace: &str,
@@ -264,16 +270,18 @@ impl Making<'_> {
                 variable: PACKED.to_owned(),
                 folder: file,
             });
+            let clippy = Making::carried(folder);
             let carried = folder.join("carried");
             fs::create_dir(&carried).map_err(io_at(&carried))?;
-            let clippy = carried.join("co-clippy");
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o755)
                 .open(&clippy)
                 .map_err(io_at(&clippy))?;
-            io::copy(&mut GzDecoder::new(packed), &mut file).map_err(io_at(&clippy))?;
+            Making::unpacked(packed)
+                .and_then(|clippy| file.write_all(&clippy))
+                .map_err(io_at(&clippy))?;
             starts.push(Started::at(carried, None)?);
         }
         let fencing = Fencing {
@@ -296,34 +304,42 @@ impl Making<'_> {
         Ok(fencing.stand(Variables::default(), self.runner)?)
     }
 
-    /// Fetches the packages of the workspace `at`, then builds `what` of it without a network, with `set` in its environment.
-    fn cargo(
+    /// The clippy in the build's folder `folder`.
+    pub(crate) fn carried(folder: &Path) -> PathBuf {
+        folder.join("carried/co-clippy")
+    }
+
+    /// The clippy `packed`, as it starts.
+    pub(crate) fn unpacked(packed: &[u8]) -> io::Result<Vec<u8>> {
+        let mut clippy = Vec::new();
+        GzDecoder::new(packed).read_to_end(&mut clippy)?;
+        Ok(clippy)
+    }
+
+    /// Fetches the packages of the workspace `at`, then has cargo do `build` there without a network, with `set` in its
+    /// environment, and gives what it told.
+    pub(crate) fn cargo(
         &self,
         fenced: &Fenced,
         at: &Path,
-        what: &[&str],
+        build: &[&str],
         set: &[(&str, &str)],
-    ) -> Result<(), MakeError> {
+    ) -> Result<Done, MakeError> {
         let mut env = fenced.env().own_git();
         let built = fenced.built().as_os_str();
         env.0.insert("CARGO_TARGET_DIR".into(), built.to_owned());
         let set = set.iter().chain(&[("MACOSX_DEPLOYMENT_TARGET", OLDEST)]);
         env.0
             .extend(set.map(|(name, value)| (name.into(), value.into())));
-        let cargo = |step: Step, words: &[&str]| -> Result<(), RunError> {
-            let words = words.iter().map(|word| (*word).to_owned());
+        let cargo = |step: Step, words: &[&str]| -> Result<Done, RunError> {
+            let words = ["cargo"].iter().chain(words);
+            let words = words.map(|word| (*word).to_owned());
             let command = Command::new(words, BUILD).cwd(at).env(env.clone());
-            fenced
-                .step(step, self.runner)
-                .run(&command)?
-                .checked()
-                .map(drop)
+            fenced.step(step, self.runner).run(&command)?.checked()
         };
-        cargo(Step::Fetch, &["cargo", "fetch", "--locked"])
-            .map_err(MakeError::Unfetched)?;
-        let build = ["cargo", "build", "--release", "--locked", "--offline"];
-        cargo(Step::Compile, &[&build, what].concat())?;
-        Ok(())
+        cargo(Step::Fetch, &["fetch", "--locked"]).map_err(MakeError::Unfetched)?;
+        let build = [build, &["--locked", "--offline"]].concat();
+        Ok(cargo(Step::Compile, &build)?)
     }
 
     /// Starts the built program in the fence, as somebody who downloaded it would, and the clippy through it, as cargo does.
@@ -368,14 +384,13 @@ impl Making<'_> {
         }
     }
 
-    /// The bytes of the built program `name`, read once and only from a plain file that no link leads to.
-    fn taken(&self, folder: &Path, name: &str) -> Result<Vec<u8>, MakeError> {
-        let built = folder.join("target/release").join(name);
-        let none = || MakeError::NoProgram(built.clone());
+    /// The bytes of the program `built` below `folder`, read once and only from a plain file that no link leads to.
+    pub(crate) fn taken(folder: &Path, built: &Path) -> Result<Vec<u8>, MakeError> {
+        let none = || MakeError::NoProgram(built.to_owned());
         let file = built.open_below(folder).ok_or_else(none)?;
         let mut bytes = Vec::new();
         let read = file.take(LARGEST + 1).read_to_end(&mut bytes);
-        read.map_err(io_at(&built))?;
+        read.map_err(io_at(built))?;
         match bytes.is_empty() || bytes.len() as u64 > LARGEST {
             true => Err(none()),
             false => Ok(bytes),
@@ -384,7 +399,7 @@ impl Making<'_> {
 }
 
 /// Of a path, the error that names it.
-fn io_at(path: &Path) -> impl FnOnce(io::Error) -> MakeError + use<> {
+pub(crate) fn io_at(path: &Path) -> impl FnOnce(io::Error) -> MakeError + use<> {
     let path = path.to_owned();
     move |source| MakeError::Io { path, source }
 }

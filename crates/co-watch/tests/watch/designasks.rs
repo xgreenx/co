@@ -17,6 +17,7 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
+use co_ledger::reviews::ReviewStands;
 use co_store::roster::Change;
 use co_watch::{
     calls::{
@@ -388,12 +389,16 @@ fn a_waiting_seat_can_be_taken_and_is_asked_about_no_more() {
     assert_eq!(bench.seats.open(ARCHITECT), 1);
 }
 
-/// Breaks: ask while the work is stopped, also by a stop that lets other work go on; or count the question that a stop
-/// kept back as one that was cut.
+/// Breaks: ask while the work is stopped, also by a stop that lets other work go on; count the question that a stop
+/// kept back as one that was cut; or show the page that the seat waits for its answer meanwhile.
 #[test]
 fn a_stop_of_the_work_starts_no_question() {
     let mut bench = Bench::of(READY, Questions::default());
     bench.seats.called();
+    assert_eq!(
+        bench.seats.stands("architect"),
+        ReviewStands::WaitsForDesign
+    );
     bench.asks();
     let at = "2026-12-17T10:05:00Z"
         .parse::<jiff::Timestamp>()
@@ -421,6 +426,7 @@ fn a_stop_of_the_work_starts_no_question() {
         bench.asks();
     }
     assert_eq!((bench.asked(), bench.written()), (0, Vec::new()));
+    assert_eq!(bench.seats.stands("architect"), ReviewStands::Stopped);
     bench.seats.desk.roster(lifted("u-4"), "staff lift");
     bench.seats.called();
     bench.asks();

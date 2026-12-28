@@ -53,7 +53,7 @@ impl fmt::Display for Told<'_> {
                 writeln!(
                     f,
                     "All {} tests, {head} against {since}: {why}.",
-                    affected.all
+                    affected.known.len()
                 )?;
             }
             Picked::Some { tests, whole } => {
@@ -61,7 +61,7 @@ impl fmt::Display for Told<'_> {
                     f,
                     "{} of {} tests, {head} against {since}.",
                     tests.len(),
-                    affected.all
+                    affected.known.len()
                 )?;
                 if !affected.recorded {
                     writeln!(
@@ -82,7 +82,7 @@ impl fmt::Display for Told<'_> {
                 affected.unread.join(", ")
             )?;
         }
-        for (file, name) in &affected.left_out {
+        for (file, name) in affected.left_out.keys() {
             writeln!(
                 f,
                 "Not known, since it is not compiled where the index was made: {name}, {file}."

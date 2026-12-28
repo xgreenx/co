@@ -125,6 +125,7 @@ impl Case {
             part: None,
             in_turn: None,
             picked: None,
+            trial: false,
             adder: Adder::default(),
             github: None,
         }

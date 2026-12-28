@@ -36,7 +36,10 @@ use crate::{
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
-    picked::PickedTests,
+    picked::{
+        GOES_ON,
+        PickedTests,
+    },
 };
 
 /// The version of the file.
@@ -112,6 +115,9 @@ pub struct What {
     /// The tests that its command, one for every test, keeps to; none where it runs them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<PickedTests>,
+    /// Whether its files are a trial of its commit, which some test has to notice: it ends at the first that fails, as is wished.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub trial: bool,
 }
 
 impl What {
@@ -164,20 +170,29 @@ impl What {
             part: None,
             in_turn: None,
             picked: None,
+            trial: false,
         }
     }
 
     /// The words that a machine starts, with the tests that it keeps to.
     pub(crate) fn words(&self) -> Vec<String> {
         let picked = self.picked.iter().flat_map(PickedTests::words);
-        self.command.iter().cloned().chain(picked).collect()
+        self.typed().into_iter().chain(picked).collect()
+    }
+
+    /// Its command, for a trial without the word by which it goes on past the first test that fails.
+    pub(crate) fn typed(&self) -> Vec<String> {
+        let words = self.command.iter();
+        let words = words.filter(|word| !self.trial || *word != GOES_ON);
+        words.cloned().collect()
     }
 
     /// Its command as a reader sees it, with how many of the tests it runs.
     pub fn said(&self) -> String {
-        let command = self.command.join(" ");
+        let command = self.typed().join(" ");
+        let ends = if self.trial { ", until one fails" } else { "" };
         match &self.picked {
-            Some(picked) => format!("{command} ({picked})"),
+            Some(picked) => format!("{command} ({picked}{ends})"),
             None => command,
         }
     }
@@ -256,7 +271,8 @@ impl Entry {
         let same = own.command == what.command
             && own.lane == what.lane
             && own.repo == what.repo
-            && own.picked == what.picked;
+            && own.picked == what.picked
+            && own.trial == what.trial;
         let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
         if !same || !ended || self.quiet {
             return None;

@@ -77,6 +77,7 @@ use co_session::prompt::Prompted;
 use co_staff::{
     card::{
         Card,
+        Hears,
         Pinned,
     },
     doorbell::Doorbell,
@@ -352,6 +353,7 @@ impl CliCommand for StaffArgs {
                     build: company.build(),
                     home: &home,
                     in_wake: company.env().0.contains_key(OsStr::new(WAKE)),
+                    doorbell: &Doorbell::of(&home),
                     stands: company,
                     start,
                 };
@@ -1211,11 +1213,11 @@ impl RunArgs {
         let main = company.main_checkout()?;
         let pinned = company.role_card(&main, &member.role)?;
         let co = home.co().display().to_string();
-        let text = row.card(
-            Card::of(member, &build)
-                .map_err(|e| refused(&e))?
-                .text(&pinned, &co, true),
-        );
+        let text = row.card(Card::of(member, &build).map_err(|e| refused(&e))?.text(
+            &pinned,
+            &co,
+            Hears::Wake,
+        ));
         let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
         let doorbell = Doorbell::of(home);
@@ -1460,6 +1462,8 @@ pub struct Desk<'d> {
     pub home: &'d Home,
     /// Whether this session is a watcher's wake, which ends with its turn and so never waits.
     pub in_wake: bool,
+    /// Where the session's mod listens.
+    pub doorbell: &'d Doorbell,
     /// What the daemon tells of the session.
     pub stands: &'d dyn Stands,
     /// What this start of the session changed.
@@ -1552,7 +1556,11 @@ impl CardArgs {
                     ));
                 }
                 let card = Card::of(member, desk.build)?;
-                text.push_str(&card.text(&pinned, co, desk.in_wake));
+                let hears = match desk.in_wake {
+                    true => Hears::Wake,
+                    false => Hears::of(member, desk.doorbell),
+                };
+                text.push_str(&card.text(&pinned, co, hears));
                 if desk.start == Start::Compacted {
                     text.push_str(&card.compacted());
                 }

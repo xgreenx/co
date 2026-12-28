@@ -2,6 +2,7 @@
 //! transcripts and processes, and the one ringer a home runs.
 
 use std::{
+    error::Error,
     fs,
     io::{
         BufRead as _,
@@ -140,6 +141,24 @@ fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
     let (_git, company) = company(&[&HIRED]);
     assert!(company.read().is_member(&company_session("local_peer")));
     assert!(!company.read().is_member(&company_session("local_other")));
+}
+
+/// A standing member takes work until it is put to rest; a session that is on no staff takes none. Break: ask the rest of
+/// nobody, and a notice wakes who was put to rest.
+#[test]
+fn a_member_takes_work_until_it_is_put_to_rest() -> Result<(), Box<dyn Error>> {
+    let (_git, works) = company(&[&HIRED]);
+    assert!(works.read().takes_work(&company_session("local_peer")));
+    assert!(!works.read().takes_work(&company_session("local_other")));
+    let rest = Roster::of(&*works.store)?.put_to_rest(
+        "dev-2",
+        "local_lead",
+        "a test",
+        "2026-12-17T10:40:00Z".parse()?,
+    )?;
+    let (_git, rests) = company(&[&HIRED, &rest.line()?]);
+    assert!(!rests.read().takes_work(&company_session("local_peer")));
+    Ok(())
 }
 
 /// A member is off by its name in the limits, whatever session it has.
