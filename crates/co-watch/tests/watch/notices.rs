@@ -9,6 +9,7 @@ use std::{
         HashSet,
     },
     fs,
+    iter,
     path::PathBuf,
     sync::{
         Arc,
@@ -164,6 +165,7 @@ use co_store::{
     log::LogRow as _,
     roster::{
         Change,
+        Except,
         FOLDER,
     },
     store::{
@@ -395,6 +397,7 @@ impl Settles for NoParks {
         pr: &PullRequestRef,
         _: Option<At>,
         _: Settling,
+        _: &BTreeSet<String>,
     ) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
@@ -4906,45 +4909,98 @@ fn a_merge_that_answered_its_linkers_merge_line_is_not_told_again() {
     assert_eq!(watched.next(), watched.merged());
 }
 
-/// Break: leave the merge out for the member whose row it is, and nobody else tells them of it.
-#[test]
-fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
-    let row = |state: &'static str| {
-        move |folder: &TaskFolder, task: &Task| {
-            folder.link(&task.id, &pr(12));
-            let line = format!(
-                "| Menu: the page | dry-developer (took; was free (developer)) | | {state} |"
-            );
-            let plan =
-                format!("| task | owner | after | state |\n|---|---|---|---|\n{line}\n");
-            fs::write(folder.root().join(&task.id).join("plan.md"), plan)
-                .expect("the plan");
-            let taken = Taken {
-                role: "developer".to_owned(),
-                member: "local_developer".to_owned(),
-                name: "dry-developer".to_owned(),
-                row: "Menu".to_owned(),
-                repos: vec![REPO.to_owned()],
-                word: None,
-                said: TakeSaid::default(),
-            };
-            let linked = PrRow {
-                url: pull(&pr(12)).into(),
+/// The row `Menu` of a merge of PR 12, and what its builder hears of that merge beside the word on the row.
+struct Built {
+    /// Its state in the plan; none for a table without that column.
+    state: Option<&'static str>,
+    /// The requests linked for it.
+    prs: &'static [u64],
+    /// The head that the builder's merge line names; none where somebody else wrote it.
+    line: Option<&'static str>,
+    /// Whether the owner stopped all work.
+    stopped: bool,
+    /// The builder's notices of the merge.
+    notices: usize,
+}
+
+impl Built {
+    /// The row with all its requests merged, by a merge line of its builder.
+    fn whole() -> Built {
+        Built {
+            state: Some("open"),
+            prs: &[12],
+            line: Some(HEAD),
+            stopped: false,
+            notices: 0,
+        }
+    }
+
+    fn write(&self, folder: &TaskFolder, task: &Task) {
+        let owner = "dry-developer (took; was free (developer))";
+        let plan = match self.state {
+            Some(state) => format!(
+                "| task | owner | after | state |\n|---|---|---|---|\n| Menu: the page | {owner} | | {state} |\n"
+            ),
+            None => format!(
+                "| task | owner | after |\n|---|---|---|\n| Menu: the page | {owner} | |\n"
+            ),
+        };
+        fs::write(folder.root().join(&task.id).join("plan.md"), plan).expect("the plan");
+        let at: At = AT.parse().expect("co's form of a time");
+        let mut staff = vec![Change::Hired {
+            at,
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        }];
+        staff.extend(self.stopped.then(|| Change::Held {
+            at,
+            entry: "stop".to_owned(),
+            words: "stop".to_owned(),
+            except: Except::default(),
+        }));
+        folder.log_staff(&staff);
+        let says = |body: Body| {
+            let developer = session("local_developer");
+            folder
+                .append(&task.id, &developer, body, None)
+                .expect("the row");
+        };
+        says(Body::from(Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: "Menu".to_owned(),
+            repos: vec![REPO.to_owned()],
+            word: None,
+            said: TakeSaid::default(),
+        }));
+        folder.link(&task.id, &pr(12));
+        for number in self.prs {
+            if *number != 12 {
+                folder.link(&task.id, &pr(*number));
+            }
+            says(Body::from(PrRow {
+                url: pull(&pr(*number)).into(),
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
-            };
-            for body in [Body::from(taken), Body::from(linked)] {
-                let developer = session("local_developer");
-                folder
-                    .append(&task.id, &developer, body, None)
-                    .expect("the row");
-            }
+            }));
         }
-    };
-    let lines = merge_line(&pr(12), HEAD);
-    for state in ["open", "held"] {
+        // PR 15 merged before.
+        if self.prs.contains(&15) {
+            says(Body::from(PrSettled {
+                url: pull(&pr(15)).into(),
+                state: PrState::Merged,
+            }));
+        }
+    }
+
+    /// How often the builder hears of the merge of PR 12.
+    fn hears(&self) -> usize {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = folder.room(&lines);
+        let lines = self.line.map(|head| merge_line(&pr(12), head).to_vec());
+        let room = folder.room(&lines.unwrap_or_default());
         let settles = Arc::new(RoomNotices {
             room: Arc::clone(&room),
             clock: Arc::new(Stopped),
@@ -4952,29 +5008,92 @@ fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
         let watched = Watched::settling(
             twelve_settled(PrState::Merged),
             false,
-            row(state),
+            |folder, task| self.write(folder, task),
             settles,
         );
-
         watched.event(Kind::PullRequest, Some(12));
         watched.event(Kind::PullRequest, Some(9));
-
-        assert_eq!(
-            watched.next(),
-            watched.merged(),
-            "PR 12 brought the linker no notice of its own"
-        );
+        // One worker takes news in order: what comes before PR 9's merge is of PR 12.
+        let nine = watched.merged();
+        let linker =
+            iter::repeat_with(|| watched.next()).take_while(|told| *told != nine);
+        let linker = linker.count();
         let log = room.read(|mailroom| {
             mailroom
                 .written()
                 .messages("local_developer")
                 .expect("the log")
         });
-        let notices = log
-            .into_iter()
-            .filter(|sent| sent.sender == WATCHER)
-            .count();
-        assert_eq!(notices, 1, "{state}");
+        let line = log.iter().filter(|sent| sent.sender == WATCHER).count();
+        linker + line
+    }
+}
+
+/// The last merge of a row brings its builder the word on the row, which names it, and no notice beside that one. Breaks,
+/// each in turn: tell the merge whatever that word says, by the merge line or to who linked it; or leave it out where the
+/// row gets no such word, or where another head merged than the builder's line named.
+#[test]
+fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
+    let whole = Built::whole;
+    for (case, built) in [
+        ("merged whole", whole()),
+        (
+            "somebody else wrote the merge line",
+            Built {
+                line: None,
+                ..whole()
+            },
+        ),
+        (
+            "held by a person",
+            Built {
+                state: Some("held"),
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "the owner's stop",
+            Built {
+                stopped: true,
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "a table without states",
+            Built {
+                state: None,
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "another request is open",
+            Built {
+                prs: &[12, 14],
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "the request is for no row",
+            Built {
+                prs: &[15],
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "another head merged",
+            Built {
+                line: Some("1111111111111111111111111111111111111111"),
+                notices: 1,
+                ..whole()
+            },
+        ),
+    ] {
+        assert_eq!(built.hears(), built.notices, "{case}");
     }
 }
 

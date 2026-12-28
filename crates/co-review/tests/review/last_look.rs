@@ -620,8 +620,8 @@ fn a_row_is_done_at_its_last_merge_and_its_look_goes_on() -> Outcome {
     Ok(())
 }
 
-/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; or say it again at
-/// the next pass.
+/// Breaks: end the row without a word to its builder, or to the lead that the builder has no row left; leave out what merged,
+/// which nothing else tells the builder; or say it again at the next pass.
 #[test]
 fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
     let desk = desk("free (developer)")?;
@@ -634,7 +634,9 @@ fn the_builder_and_the_lead_hear_once_that_a_merged_row_is_done() -> Outcome {
     let builder = to("local_dev-9");
     assert_eq!(builder.len(), 1, "{words:?}");
     assert!(
-        builder[0].contains("row A done.") && builder[0].contains("Clean up"),
+        builder[0].starts_with(&format!("{ONE} merged. "))
+            && builder[0].contains("row A done.")
+            && builder[0].contains("Clean up"),
         "{words:?}"
     );
     assert_eq!(to("local_team-lead").len(), 1, "{words:?}");
