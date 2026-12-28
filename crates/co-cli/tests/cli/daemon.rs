@@ -2678,7 +2678,6 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
         &build,
     );
     let socket = Socket::at(lab.socket)?;
-    // Nothing tells that the tally read its logs, so it is asked until then.
     let counts = |dollars: f64| -> Result<(), Box<dyn Error>> {
         let began = Instant::now();
         loop {
@@ -2694,6 +2693,10 @@ fn a_running_daemon_counts_every_token_at_the_price_that_the_company_writes()
             if began.elapsed() > DEADLINE {
                 return Err(format!("{days:?}, not {dollars}").into());
             }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing tells that the tally read its logs"
+            )]
             thread::sleep(Duration::from_millis(20));
         }
     };
