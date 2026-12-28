@@ -27,15 +27,20 @@ use co_callers::{
     Shelf,
 };
 use co_cli::cmd::run::{
+    names::NameSearch,
     order::OrderArgs,
     start::QUEUED,
 };
+use co_command::names::Names;
 use co_core::{
     At,
+    Build,
+    Env,
     Home,
     PrOutside,
     RoleKey,
     RunRef,
+    Sha,
     company::OWNER,
     daemon::StoreId,
 };
@@ -62,7 +67,9 @@ use co_run::{
     Adder,
     Kept,
     KeptPrograms,
+    Readers,
     Runs,
+    Search as _,
 };
 use co_store::{
     log::LogRow as _,
@@ -903,6 +910,42 @@ fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
     case.passes("ada", &["out", "3", "--because", "seen"]);
     case.ended(3);
     assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+}
+
+/// Break: let the names of the base pass for files that GitHub shows, or stop them on the way to our own machine.
+#[test]
+fn a_name_of_the_base_stops_only_what_github_shows() {
+    let (company, case) = Case::scripted("");
+    let clone = case.path("clone");
+    let commit = |text: &str| {
+        fs::write(clone.join("notes.md"), text).expect("a file");
+        let made: Sha = clone.commit_all("notes").parse().expect("a commit");
+        made
+    };
+    let base = commit("Lovelace\n");
+    let same = commit("Lovelace, once more\n");
+    let new = commit("Lovelace and LovelaceNew\n");
+    // Whoever made these commits is the owner.
+    let owner = clone.run(&["log", "-1", "--format=[user]%nname = %an%nemail = %ae"]);
+    fs::write(case.home.path().join(".gitconfig"), owner).expect("their settings");
+    let mut env = Env::current();
+    env.0.insert("HOME".into(), case.home.path().into());
+    let names = Names::of(
+        &Build::at(company.at("build")),
+        &Home::at(case.home.path()),
+        env,
+    );
+    let search = NameSearch(names.expect("the names"));
+    let finds = |commit, readers| {
+        search
+            .finds(&clone, &base, commit, readers)
+            .expect("it searches")
+    };
+    assert_eq!(finds(&same, Readers::Machine), None);
+    let shown = finds(&same, Readers::Anybody).expect("a find");
+    assert!(shown.contains("notes.md:1: Lovelace"), "{shown}");
+    let stays = finds(&new, Readers::Machine).expect("a find");
+    assert!(stays.ends_with("notes.md:1: LovelaceNew\n"), "{stays}");
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
