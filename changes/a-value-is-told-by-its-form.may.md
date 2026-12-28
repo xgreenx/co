@@ -9,3 +9,4 @@
   value = false
   why = "It signs."
   ```
+- **A `callers.toml` that does not read is refused with its cause**, beside the line.
