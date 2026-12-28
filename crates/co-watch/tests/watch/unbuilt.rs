@@ -59,7 +59,7 @@ impl Case {
                 state,
                 reviewed: Arc::clone(&open) as Arc<dyn Reviewed>,
                 staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
-                looks: lints::Case::looks_at_none(),
+                looks: lints::Case::looks_elsewhere(),
             },
             open,
             told: UnbuiltTold::default(),

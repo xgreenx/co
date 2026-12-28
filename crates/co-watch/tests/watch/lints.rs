@@ -134,6 +134,19 @@ impl Reviewed for Open {
     }
 }
 
+/// Another repository, without an open request.
+struct Elsewhere;
+
+impl Reviewed for Elsewhere {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        ["a/elsewhere".parse().expect("a repository")].into()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        Some(Vec::new())
+    }
+}
+
 /// The staffed task, whose developer wrote PR 9, and the repository of it as GitHub serves it.
 pub(crate) struct Case {
     pub(crate) desk: Desk,
@@ -341,23 +354,27 @@ impl Case {
         Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())))
     }
 
-    /// What is kept once they looked and no request was open.
-    pub(crate) fn looks_at_none() -> HeadLooks {
+    /// What is kept of the requests of [`REPO`] where another repository alone is watched: nothing keeps them.
+    pub(crate) fn looks_elsewhere() -> HeadLooks {
         let mut case = Case::new();
-        *case.open.0.lock().expect("the requests") = Some(Vec::new());
-        case.pass(&commit_id("c"));
+        case.passes(&commit_id("c"), Arc::new(Elsewhere));
         case.looks
     }
 
     /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
     pub(crate) fn pass(&mut self, head: &Sha) -> (Vec<Tell>, bool) {
+        let open = Arc::clone(&self.open);
+        self.passes(head, open)
+    }
+
+    fn passes(&mut self, head: &Sha, reviewed: Arc<dyn Reviewed>) -> (Vec<Tell>, bool) {
         let mut github = FakeGitHub::default();
         github.add(URL, head.as_str(), &[]);
         github.prs.get_mut(URL).expect("the request").base_sha = Some(self.base.clone());
         let mut duty = Lints {
             github: Arc::new(github),
             linter: self.linter(),
-            reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
+            reviewed,
             staff: self.staff(),
             looks: self.looks.clone(),
             drafts: Arc::clone(&self.turned) as Arc<dyn ToDraft>,
