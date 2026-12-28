@@ -343,31 +343,32 @@ fn only_a_project_of_contracts_can_have_guards_unread() {
     assert_eq!(added("chain/src/Vault.sol"), None);
 }
 
+/// The project with switches after a change from `base` to `head`, where the compilers 0.8.33 and `other` print the trees of
+/// [`WORD`].
+fn of_the_word(other: &str, base: &[(&str, &str)], head: &[(&str, &str)]) -> Switched {
+    let clone = Clone::printing(WORD_TREES);
+    clone.answers(other, WORD_TREES, &[]);
+    let kept = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(kept.path(), &"acme/tills".parse().expect("a repository"));
+    let [base, head] = [base, head].map(|files| {
+        let commit = clone.alone(files);
+        let index = clone.read(&commit).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+        commit
+    });
+    let clone = clone.folder.path();
+    let asked = Asked { clone, base, head };
+    let switched = shelf.switched(&asked, &System::default());
+    let switched = switched.expect("an answer").expect("both sides were read");
+    let [project] = <[Switched; 1]>::try_from(switched).expect("one project");
+    project
+}
+
 /// Breaks, each in turn: write the new name of the word for a compiler that knows the old one alone, or the old one for a
-/// newer compiler; set the word of a chain before the merge as that of a later one; or take a comment or a field of that name for the word, or miss it in assembly.
+/// newer compiler; set the word of a chain before the merge as that of a later one; or take a comment or a field of that
+/// name for the word, or miss it in assembly.
 #[test]
 fn the_word_of_the_block_is_what_the_compiler_calls_it() {
-    let project = |version: &str, chain: &str| {
-        let clone = Clone::printing(WORD_TREES);
-        clone.answers(version, WORD_TREES, &[]);
-        let settings = format!(
-            "[profile.default]\nsolc = \"{version}\"\nevm_version = \"{chain}\"\n"
-        );
-        let settings = [("foundry.toml", settings.as_str())];
-        let kept = tempfile::tempdir().expect("a folder");
-        let shelf = Shelf::of(kept.path(), &"acme/tills".parse().expect("a repository"));
-        let [base, head] = [&WORD[..2], &WORD[..]].map(|files| {
-            let commit = clone.alone(&[&settings, files].concat());
-            let index = clone.read(&commit).expect("an index");
-            shelf.keep(&index, None).expect("kept");
-            commit
-        });
-        let clone = clone.folder.path();
-        let asked = Asked { clone, base, head };
-        let switched = shelf.switched(&asked, &System::default());
-        let switched = switched.expect("an answer").expect("both sides were read");
-        <[Switched; 1]>::try_from(switched).expect("one project")
-    };
     let random = (
         "--block-prevrandao",
         "0x0000000000000000000000000000000000000000000000006775617264000001",
@@ -379,7 +380,13 @@ fn the_word_of_the_block_is_what_the_compiler_calls_it() {
         ("0.8.18", "london", "difficulty", difficulty),
         ("0.8.18", "paris", "prevrandao", random),
     ] {
-        let [project] = project(version, chain);
+        let settings = format!(
+            "[profile.default]\nsolc = \"{version}\"\nevm_version = \"{chain}\"\n"
+        );
+        let settings = [("foundry.toml", settings.as_str())];
+        let [base, head] =
+            [&WORD[..2], &WORD[..]].map(|files| [&settings, files].concat());
+        let project = of_the_word(version, &base, &head);
         let text = project.files.values().next().expect("a file");
         let reads = format!("return block.{name} != 0x");
         assert!(text.contains(&reads), "{version} {chain}: {text}");
@@ -387,5 +394,25 @@ fn the_word_of_the_block_is_what_the_compiler_calls_it() {
         let read = project.reads_word.iter();
         let read: Vec<_> = read.filter_map(|path| path.rsplit('/').next()).collect();
         assert_eq!(read, ["Dice.sol", "Drum.sol"], "{version} {chain}");
+    }
+}
+
+/// Breaks, each in turn: count a guard once for each compiler that read it; or call the word by the name that the newer one
+/// knows alone.
+#[test]
+fn a_guard_that_two_compilers_read_goes_by_the_older() {
+    let [(dice, _), (drum, _), till] = WORD;
+    let of = |version: &str| {
+        format!("pragma solidity ={version};\nimport {{Till}} from \"./Till.sol\";\n")
+    };
+    let (old, new) = (of("0.8.15"), of("0.8.33"));
+    let settings = ("foundry.toml", "");
+    let base = [settings, (dice, WORD[0].1), (drum, WORD[1].1)];
+    for (one, other) in [(&old, &new), (&new, &old)] {
+        let head = [settings, (dice, one), (drum, other), till];
+        let project = of_the_word("0.8.15", &base, &head);
+        assert_eq!(project.words().len(), 1);
+        let text = project.files.values().next().expect("a file");
+        assert!(text.contains("return block.difficulty != 0x"), "{text}");
     }
 }
