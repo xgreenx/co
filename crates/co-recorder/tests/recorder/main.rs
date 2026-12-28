@@ -19,6 +19,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
+    path::Path,
     process::Command,
 };
 use tempfile::TempDir;
@@ -174,6 +175,36 @@ fn a_test_that_fails_ends_as_its_program_does() {
     assert_eq!(ended.code(), Some(1));
 }
 
+/// The program, which records `commit` by the files in `folder`.
+fn recorder(commit: &str, folder: &Path) -> Command {
+    let mut recorder = Command::new(env!("CARGO_BIN_EXE_co-recorder"));
+    recorder.arg(commit).current_dir(folder);
+    // The test itself may be one that nextest started.
+    let of_cargo = env::vars_os().map(|(name, _)| name).filter(|name| {
+        let name = name.to_string_lossy();
+        name.starts_with("NEXTEST") || name.starts_with("CARGO_TARGET")
+    });
+    for name in of_cargo {
+        recorder.env_remove(name);
+    }
+    recorder
+}
+
+/// Prints the record of this repository's own commit, as a run of the program does.
+#[test]
+#[ignore = "it builds this repository with counters and runs every test of it"]
+fn this_repository_is_recorded() {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&top)
+        .output()
+        .unwrap();
+    let commit = String::from_utf8(head.stdout).unwrap();
+    let ended = recorder(commit.trim(), &top).status().unwrap();
+    assert!(ended.success(), "{ended}");
+}
+
 /// Breaks: hand cargo settings that it does not read, or print no record below the tests' output.
 #[test]
 fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
@@ -196,17 +227,7 @@ fn a_workspace_s_tests_are_recorded_by_the_program_alone() {
          std::process::Command::new(\"sh\").args([\"-c\", \"while echo late; do sleep 0.1; done\"]).spawn().unwrap();\n}\n",
     );
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    let mut recorder = Command::new(env!("CARGO_BIN_EXE_co-recorder"));
-    recorder.arg(commit).current_dir(root.path());
-    // The test itself may be one that nextest started.
-    let of_cargo = env::vars_os().map(|(name, _)| name).filter(|name| {
-        let name = name.to_string_lossy();
-        name.starts_with("NEXTEST") || name.starts_with("CARGO_TARGET")
-    });
-    for name in of_cargo {
-        recorder.env_remove(name);
-    }
-    let ended = recorder.output().unwrap();
+    let ended = recorder(commit, root.path()).output().unwrap();
     let said = String::from_utf8_lossy(&ended.stderr);
     assert!(ended.status.success(), "{said}");
     let output = String::from_utf8(ended.stdout).unwrap();
