@@ -198,8 +198,9 @@ impl DiffArgs {
     }
 
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where that
-    /// lacks one, from `source`, beside the daemon's copy in `state` where the folder is no clone of its repository. Behind it stand the questions its reader answers with a verdict, recorded in what
-    /// `acting` gives, or why they were not put: the change is read all the same.
+    /// lacks one, from `source`, beside the daemon's copy in `state` where the folder is no clone of its repository. Behind
+    /// it stand the questions its reader answers with a verdict, recorded in what `acting` gives, or why they were not put:
+    /// the change is read all the same.
     pub fn diff<'c>(
         self,
         (co, pr): (&Company<'_, ReadStore>, &PullRequestRef),
