@@ -145,6 +145,28 @@ impl Clone {
         clone
     }
 
+    /// One whose compiler prints `trees` of whatever it is asked.
+    pub(crate) fn printing(trees: &str) -> Clone {
+        let clone = Clone::new();
+        write(clone.home.path(), &format!("{KEPT}/trees.json"), trees);
+        clone
+    }
+
+    /// A commit of a project that holds `files`, by their paths in it, and no other.
+    pub(crate) fn holding(&self, files: &[(&str, &str)]) -> Sha {
+        let chain = self.folder.path().join("chain");
+        if chain.exists() {
+            fs::remove_dir_all(&chain).expect("it goes");
+        }
+        for (path, text) in files.iter().chain(&[("foundry.toml", "")]) {
+            write(&chain, path, text);
+        }
+        let folder = self.folder.path();
+        folder.run(&["add", "-A"]);
+        folder.run(&["commit", "-q", "--allow-empty", "-m", "the contracts"]);
+        folder.head().parse().expect("a commit")
+    }
+
     /// Puts what stands in for solc where forge would.
     fn install(&self, version: &str) {
         let kept = self.home.path().join(".svm").join(version);
@@ -159,7 +181,7 @@ impl Clone {
     }
 
     /// The index of `commit`, or why there is none.
-    fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
+    pub(crate) fn read(&self, commit: &Sha) -> Result<Index, NoPart> {
         self.read_on(&Machine::default(), commit)
     }
 

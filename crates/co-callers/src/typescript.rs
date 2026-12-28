@@ -17,7 +17,7 @@ use crate::{
     lints::{
         Lints,
         Place,
-        Scripts,
+        Places,
     },
     scip::{
         Document,
@@ -291,7 +291,7 @@ impl Reader for TypeScript<'_> {
             error => unquoted(error.into()),
         })?;
         let linted = read.iter().filter(|path| holds_code(path)).cloned();
-        index.lints = Some(Lints::of_scripts(Scripts::of(told.finds, linted.collect())));
+        index.lints = Some(Lints::of_scripts(Places::of(told.finds, linted.collect())));
         index.files = Some(read);
         Ok(index)
     }

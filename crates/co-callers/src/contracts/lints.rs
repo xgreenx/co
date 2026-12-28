@@ -1,0 +1,289 @@
+//! What the lints find in the contracts of a project, by the trees that one run of solc printed.
+
+mod branches;
+mod calls;
+mod code;
+mod doubles;
+mod flags;
+mod guards;
+mod holes;
+mod loops;
+mod stored;
+mod tree;
+mod twins;
+mod unused;
+mod walk;
+
+pub use self::guards::Switched;
+use self::{
+    code::Code,
+    holes::Hole,
+    loops::Open,
+    stored::Loosened,
+    walk::Walk,
+};
+pub(crate) use self::{
+    guards::Guard,
+    tree::Unit,
+};
+use crate::{
+    NoPart,
+    contracts::{
+        Laid,
+        tree::{
+            Id,
+            Node,
+            Span,
+        },
+    },
+    lints::{
+        Lints,
+        Place,
+        Places,
+    },
+};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+};
+
+/// What the lints say of the contracts of a commit, one project after the other.
+#[derive(Default)]
+pub(crate) struct Said {
+    /// The files that they read.
+    pub(crate) read: BTreeSet<String>,
+    pub(crate) places: Vec<Place>,
+    pub(crate) guards: Vec<Guard>,
+}
+
+impl Said {
+    /// Takes in what they say of another project.
+    pub(crate) fn join(&mut self, more: Said) {
+        self.read.extend(more.read);
+        self.places.extend(more.places);
+        self.guards.extend(more.guards);
+    }
+}
+
+impl From<Said> for Lints {
+    fn from(said: Said) -> Lints {
+        Lints::of_contracts(Places::of(said.places, said.read), said.guards)
+    }
+}
+
+/// A project as the lints look at it.
+pub(crate) struct Look<'l, 't> {
+    laid: &'l Laid<'l, 't>,
+    /// The tree of each file, by its path.
+    nodes: &'t BTreeMap<String, Node>,
+    /// The path of each file, by the number that a place gives.
+    files: HashMap<i64, &'t str>,
+}
+
+/// What a lint says of a place, before its line is known.
+struct Asks {
+    lint: &'static str,
+    /// What the find is known by.
+    of: Vec<String>,
+    /// How large it is; none where its names say it all.
+    size: Option<usize>,
+    says: String,
+}
+
+impl From<tree::Place> for Span {
+    fn from(place: tree::Place) -> Span {
+        Span {
+            start: place.start,
+            length: place.length,
+            source: place.source,
+        }
+    }
+}
+
+impl<'l, 't> Look<'l, 't> {
+    pub(crate) fn at(
+        laid: &'l Laid<'l, 't>,
+        nodes: &'t BTreeMap<String, Node>,
+    ) -> Look<'l, 't> {
+        let files = nodes.iter();
+        Look {
+            laid,
+            nodes,
+            files: files
+                .map(|(path, node)| (node.src.source, path.as_str()))
+                .collect(),
+        }
+    }
+
+    /// What the lints find; the calls are followed through `units`.
+    pub(crate) fn tell(&self, units: &BTreeMap<String, Unit>) -> Result<Said, NoPart> {
+        let places = [
+            self.followed(units)?,
+            self.unused()?,
+            self.twins()?,
+            self.doubles()?,
+            self.branches()?,
+            self.flags()?,
+            self.nested()?,
+        ];
+        let project = self.laid.project;
+        let read = project.own.iter();
+        Ok(Said {
+            read: read
+                .map(|path| format!("{}{path}", project.folder))
+                .collect(),
+            places: places.into_iter().flatten().collect(),
+            guards: Guard::all(project, units),
+        })
+    }
+
+    /// Refuses once the time is up.
+    fn has_time(&self) -> Result<(), NoPart> {
+        self.laid.code.limits.hold(0)
+    }
+
+    /// The trees of the project's own files.
+    fn own(&self) -> impl Iterator<Item = (&'t str, &'t Node)> {
+        let nodes = self.nodes.iter();
+        nodes
+            .filter(|(path, _)| self.laid.project.own.contains(*path))
+            .map(|(path, node)| (path.as_str(), node))
+    }
+
+    /// The functions and modifiers of the project's own files, by where they stand.
+    fn functions(&self) -> Vec<(Id, &'t Node)> {
+        let code = self.laid.code;
+        let declared = code.declared.iter().filter(|(id, one)| {
+            let function = one.node.is("FunctionDefinition");
+            code.is_own(**id) && (function || one.node.is("ModifierDefinition"))
+        });
+        let mut all: Vec<_> = declared.map(|(id, one)| (*id, one.node)).collect();
+        all.sort_unstable_by_key(|(_, node)| (node.src.source, node.src.start));
+        all
+    }
+
+    /// The text of `node`, with one blank for each run of them.
+    fn text(&self, node: &Node) -> String {
+        let Span {
+            start,
+            length,
+            source,
+        } = node.src;
+        let file = self.files.get(&source).copied().unwrap_or_default();
+        let text = self.laid.project.texts.get(file);
+        let text = text.and_then(|text| text.get(start..start + length));
+        let words = text.unwrap_or_default().split_whitespace();
+        words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The place at `at`, where it stands in a file of the project.
+    fn place(&self, at: Span, asks: Asks) -> Option<Place> {
+        let (file, line) = self.line(at)?;
+        Some(Place {
+            file,
+            line,
+            lint: asks.lint.to_owned(),
+            of: asks.of,
+            size: asks
+                .size
+                .map(|size| u32::try_from(size).unwrap_or(u32::MAX)),
+            says: asks.says,
+        })
+    }
+
+    /// The file in the repository and the line of `at`, where that is a file of the project.
+    fn line(&self, at: Span) -> Option<(String, u32)> {
+        let project = self.laid.project;
+        let file = self.files.get(&at.source).copied()?;
+        let file = Some(file).filter(|file| project.own.contains(*file))?;
+        let line = self.laid.line(file, at.start);
+        Some((format!("{}{file}", project.folder), line))
+    }
+
+    /// What is found by following each call from outside: holes, loosened checks, and what a loop does.
+    fn followed(&self, units: &BTreeMap<String, Unit>) -> Result<Vec<Place>, NoPart> {
+        let code = Code::of(units, &self.laid.project.own);
+        let (mut calls, mut loosened) = (Vec::new(), BTreeSet::new());
+        let (mut open, mut asks) = (BTreeSet::new(), BTreeSet::new());
+        let limits = &self.laid.code.limits;
+        for contract in code.deployed() {
+            let entries = contract.entries.iter();
+            let seen = entries
+                .map(|entry| Walk::of(&code, &contract, entry, limits))
+                .collect::<Result<Vec<_>, _>>()?;
+            loosened.extend(Loosened::among(&code, &contract, &seen, limits)?);
+            open.extend(Open::among(&code, &contract, &seen, limits)?);
+            asks.extend(seen.iter().flat_map(|seen| seen.asks.iter().cloned()));
+            calls.extend(seen);
+        }
+        let mut places = Vec::new();
+        let mut asked = BTreeSet::new();
+        for one in loosened {
+            self.has_time()?;
+            let Loosened {
+                setter,
+                changes,
+                checker,
+                stores,
+                ..
+            } = &one;
+            // A setter that a library or a base gives stands there; its check is the project's.
+            let at = match code.file(one.setter_at) {
+                Some(_) => one.setter_at,
+                None => one.check_at,
+            };
+            let key = format!("{}: {setter} {changes} {checker}", code.around(at));
+            if !asked.insert(key.clone()) {
+                continue;
+            }
+            let Some((file, line)) = self.line(one.check_at.into()) else {
+                continue;
+            };
+            let asks = Asks {
+                lint: "loosened-check",
+                of: vec![key],
+                size: None,
+                says: format!(
+                    "`{setter}` changes {changes}, which `{checker}` checks at {file}:{line} before it stores {stores}"
+                ),
+            };
+            places.extend(self.place(at.into(), asks));
+        }
+        for (at, hole, function) in Hole::among(&code, &calls, limits)? {
+            let asks = Asks {
+                lint: "contract-hole",
+                of: vec![format!("{function}: {hole:?}")],
+                size: None,
+                says: hole.to_string(),
+            };
+            places.extend(self.place(at.into(), asks));
+        }
+        for (at, called) in asks {
+            self.has_time()?;
+            let asks = Asks {
+                lint: "ask-in-loop",
+                of: vec![format!("{}: {called}", code.around(at))],
+                size: None,
+                says: format!(
+                    "`{called}` of another contract is called once in each round"
+                ),
+            };
+            places.extend(self.place(at.into(), asks));
+        }
+        for Open { at, list, grows } in open {
+            self.has_time()?;
+            let function = code.around(at);
+            let asks = Asks {
+                lint: "open-list-loop",
+                of: vec![format!("{function}: {list}")],
+                size: None,
+                says: format!(
+                    "`{function}` goes over all of {list}, which anybody makes longer by `{grows}`"
+                ),
+            };
+            places.extend(self.place(at.into(), asks));
+        }
+        Ok(places)
+    }
+}

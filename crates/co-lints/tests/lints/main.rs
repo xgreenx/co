@@ -2,9 +2,7 @@
 
 mod apart;
 mod growth;
-mod guards;
 mod layers;
 mod rules;
 mod scripts;
-mod solidity;
 mod tree;

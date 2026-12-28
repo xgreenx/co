@@ -2,6 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use crate::{
+    NoPart,
+    contracts::code::Limits,
+};
+
 use super::{
     code::{
         Code,
@@ -11,7 +16,6 @@ use super::{
         Function,
         FunctionKind,
         Id,
-        Mutability,
         Place,
     },
     walk::{
@@ -51,11 +55,7 @@ impl Function {
             code.function(id)
                 .is_some_and(|modifier| ONCE.contains(&modifier.name.as_str()))
         });
-        let changes = !matches!(
-            self.state_mutability,
-            Some(Mutability::Pure | Mutability::View)
-        );
-        changes && !once && self.kind != Some(FunctionKind::Constructor)
+        self.changes() && !once && self.kind != Some(FunctionKind::Constructor)
     }
 }
 
@@ -97,7 +97,8 @@ impl<'t> Loosened<'t> {
         code: &Code<'t>,
         contract: &Deployed<'t>,
         calls: &[Seen],
-    ) -> BTreeSet<Loosened<'t>> {
+        limits: &Limits<'_>,
+    ) -> Result<BTreeSet<Loosened<'t>>, NoPart> {
         let entries = contract.entries.iter().copied().zip(calls);
         let setters: Vec<(&Function, &Seen)> =
             entries.filter(|(entry, _)| entry.sets(code)).collect();
@@ -110,6 +111,7 @@ impl<'t> Loosened<'t> {
                     continue;
                 };
                 for field in check.on.fields().filter(|field| !call.writes(field)) {
+                    limits.hold(0)?;
                     let others = setters.iter().filter(|(setter, other)| {
                         setter.id != checker.id
                             && other.writes(field)
@@ -127,13 +129,16 @@ impl<'t> Loosened<'t> {
                 }
             }
         }
-        loosened
+        Ok(loosened)
     }
 }
 
 impl Code<'_> {
     /// The names of `fields`, each once: "`fee` and `share.rate`".
-    fn named<'f>(&self, fields: impl IntoIterator<Item = &'f Field>) -> String {
+    pub(crate) fn named<'f>(
+        &self,
+        fields: impl IntoIterator<Item = &'f Field>,
+    ) -> String {
         let names: BTreeSet<String> = fields
             .into_iter()
             .map(|field| {

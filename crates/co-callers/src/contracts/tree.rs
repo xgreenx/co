@@ -13,6 +13,7 @@ use serde::{
 };
 use std::{
     fmt,
+    iter,
     str::FromStr,
 };
 
@@ -31,6 +32,8 @@ pub(crate) struct Node {
     pub(crate) member: String,
     /// Which kind of a function, a contract or a call it is.
     pub(crate) sort: String,
+    /// The sign of an operation, such as `==`.
+    pub(crate) operator: String,
     /// The text of a literal.
     pub(crate) text: Option<String>,
     pub(crate) visibility: String,
@@ -46,6 +49,10 @@ pub(crate) struct Node {
     pub(crate) is_virtual: bool,
     pub(crate) is_implemented: bool,
     pub(crate) is_state: bool,
+    /// Whether it is a variable that has its value in the code, and takes no place in storage.
+    pub(crate) is_fixed: bool,
+    /// What an error or an event is known by in the code, in hex.
+    pub(crate) mark: Option<String>,
     /// Its type, as solc names it for itself.
     pub(crate) kind_of_type: String,
     /// The same as a person writes it.
@@ -67,6 +74,18 @@ pub(crate) enum Role {
     FunctionName,
     /// Its comment.
     Documentation,
+    /// What a branch or a loop asks.
+    Condition,
+    /// What runs where the condition holds.
+    Then,
+    /// What runs where it does not.
+    Else,
+    /// What a function or a loop runs.
+    Body,
+    Left,
+    Right,
+    /// The first value of a variable.
+    Value,
     Other,
 }
 
@@ -78,6 +97,13 @@ impl From<&str> for Role {
             "parameters" => Role::Parameters,
             "functionName" => Role::FunctionName,
             "documentation" => Role::Documentation,
+            "condition" => Role::Condition,
+            "trueBody" => Role::Then,
+            "falseBody" => Role::Else,
+            "body" => Role::Body,
+            "leftExpression" | "leftHandSide" => Role::Left,
+            "rightExpression" | "rightHandSide" => Role::Right,
+            "value" => Role::Value,
             _ => Role::Other,
         }
     }
@@ -136,6 +162,18 @@ impl Node {
     pub(crate) fn all(&self, role: Role) -> impl Iterator<Item = &Node> {
         let below = self.below.iter().filter(move |(of, _)| *of == role);
         below.map(|(_, node)| node)
+    }
+
+    /// It and all that stands below it, but for comments, in the order of the text.
+    pub(crate) fn within(&self) -> impl Iterator<Item = &Node> {
+        let mut left = vec![self];
+        iter::from_fn(move || {
+            let node = left.pop()?;
+            let below = node.below.iter().rev();
+            let below = below.filter(|(role, _)| *role != Role::Documentation);
+            left.extend(below.map(|(_, node)| node));
+            Some(node)
+        })
     }
 
     /// Whether somebody outside may call it.
@@ -219,6 +257,10 @@ impl<'de> Visitor<'de> for AnyValue {
                 ("memberName", Value::Text(member)) => node.member = member,
                 ("kind" | "contractKind", Value::Text(sort)) => node.sort = sort,
                 ("value", Value::Text(text)) => node.text = Some(text),
+                ("operator", Value::Text(operator)) => node.operator = operator,
+                ("constant", Value::Yes(yes)) => node.is_fixed |= yes,
+                ("mutability", Value::Text(how)) => node.is_fixed |= how == "immutable",
+                ("errorSelector" | "eventSelector", value) => node.mark = value.text(),
                 ("visibility", Value::Text(visibility)) => node.visibility = visibility,
                 ("functionSelector", value) => node.selector = value.text(),
                 // An operator that a library defines names its function.

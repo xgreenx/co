@@ -10,7 +10,10 @@ use co_core::{
     ConfigError,
     Refuses,
 };
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
 use crate::{
@@ -29,12 +32,8 @@ use crate::{
 const LINTS: &str = "lints.toml";
 /// How the names of Rust's files end.
 const RUST: &[&str] = &[".rs"];
-/// The lint for a setter that changes what a check read before something was stored under it.
-pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
-/// The lint for the classic holes of a contract.
-pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
-/// The lint for a check of a contract that no test misses.
-pub(crate) const UNTESTED_GUARD: &str = "untested-guard";
+/// How the names of contracts end.
+const CONTRACTS: &[&str] = &[".sol"];
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -80,9 +79,13 @@ pub enum LintMode {
 }
 
 impl Lint {
-    /// Rust, and what [`Script::READS`].
-    const BOTH: &'static [&'static str] = &[
-        ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+    /// Rust, what [`Script::READS`], and contracts.
+    const ALL_CODE: &'static [&'static str] = &[
+        ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".sol",
+    ];
+    /// What [`Script::READS`], and contracts.
+    const SCRIPTS_AND_CONTRACTS: &'static [&'static str] = &[
+        ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".sol",
     ];
     /// What a change adds or leaves behind without a caller outside tests. Whoever holds an index of who calls whom finds it.
     pub const NO_CALLER: Lint = Lint {
@@ -91,6 +94,15 @@ impl Lint {
         starts: LintMode::Told,
         reads: &[],
         compiled: RUST,
+        finds: Finds::InChange,
+    };
+    /// A check of a contract that no test misses. Whoever runs the tests without it finds it.
+    pub const UNTESTED_GUARD: Lint = Lint {
+        name: "untested-guard",
+        question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+        starts: LintMode::Told,
+        reads: CONTRACTS,
+        compiled: &[],
         finds: Finds::InChange,
     };
     /// Every lint.
@@ -108,7 +120,7 @@ impl Lint {
             question: "Would a table or a `switch` say it once, with all its cases at one look?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Script::READS,
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
@@ -116,7 +128,7 @@ impl Lint {
             question: "Can one value with a name for each state say it, so that no two hold at once?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Script::READS,
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
@@ -124,7 +136,7 @@ impl Lint {
             question: "Can a map or a set, made once, take the inner loop's place?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Script::READS,
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
@@ -132,7 +144,7 @@ impl Lint {
             question: "Which one goes, or why may they differ?",
             starts: LintMode::Told,
             reads: Script::READS,
-            compiled: &[],
+            compiled: CONTRACTS,
             finds: Finds::InTree(|tree| {
                 let [project, before] = tree.projects();
                 project.new_doubles(before)
@@ -144,7 +156,7 @@ impl Lint {
                        `import()` or by its file's name, is not looked through.",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Script::READS,
+            compiled: Lint::SCRIPTS_AND_CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
@@ -152,7 +164,7 @@ impl Lint {
             question: "Which one goes?",
             starts: LintMode::Told,
             reads: Tongue::ENDINGS,
-            compiled: RUST,
+            compiled: &[".rs", ".sol"],
             finds: Finds::InTree(|tree| tree.copied()),
         },
         Lint {
@@ -167,7 +179,7 @@ impl Lint {
             name: "untested-solidity",
             question: "Which test sees it?",
             starts: LintMode::Told,
-            reads: &[".sol"],
+            reads: CONTRACTS,
             compiled: &[],
             finds: Finds::InTree(|tree| tree.untested()),
         },
@@ -200,33 +212,34 @@ impl Lint {
             question: "Can one ask give all, or can they run side by side?",
             starts: LintMode::Told,
             reads: &[],
-            compiled: Lint::BOTH,
+            compiled: Lint::ALL_CODE,
             finds: Finds::InChange,
         },
         Lint {
-            name: LOOSENED_CHECK,
+            name: "loosened-check",
             question: "This setter changes what that check read. Does the check still hold, and where?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            compiled: &[],
+            reads: &[],
+            compiled: CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
-            name: CONTRACT_HOLE,
+            name: "contract-hole",
             question: "What keeps somebody from using this against the contract or its users?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            compiled: &[],
+            reads: &[],
+            compiled: CONTRACTS,
             finds: Finds::InChange,
         },
         Lint {
-            name: UNTESTED_GUARD,
-            question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+            name: "open-list-loop",
+            question: "What keeps somebody from making the list so long that this call runs out of gas?",
             starts: LintMode::Told,
-            reads: &[".sol"],
-            compiled: &[],
+            reads: &[],
+            compiled: CONTRACTS,
             finds: Finds::InChange,
         },
+        Lint::UNTESTED_GUARD,
         Lint::NO_CALLER,
     ];
 
@@ -314,9 +327,9 @@ struct Settings {
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
-    /// By the version of solc, the sha256 of each file that may be it, in hex: one for each kind of machine.
-    #[serde(default)]
-    solc: BTreeMap<String, Vec<String>>,
+    /// The sums of compilers, which versions up to 0.9 ask for: nothing reads them.
+    #[serde(default, rename = "solc")]
+    _solc: IgnoredAny,
 }
 
 impl Settings {
@@ -369,15 +382,6 @@ impl LintRules {
             Some(name) => Err(LintsError::NoLint(name.clone())),
             None => Ok(LintRules(settings.filter(|settings| settings.asked))),
         }
-    }
-
-    /// The sha256 of each file that may be solc `version`; empty where the settings name none.
-    pub(crate) fn solc(&self, version: &str) -> &[String] {
-        let sums = self
-            .0
-            .as_ref()
-            .and_then(|settings| settings.solc.get(version));
-        sums.map_or(&[], Vec::as_slice)
     }
 
     /// Whether the author of a change is asked about what they find.

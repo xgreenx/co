@@ -115,9 +115,25 @@ impl<'t> Walk<'_, 't> {
         }
         if kind.calls("arraypush") || kind.calls("arraypop") {
             if let Some(of) = of {
+                if kind.calls("arraypush") {
+                    self.grows(of, &all);
+                }
                 self.write(of, &all, &[]);
             }
             return all;
+        }
+        let away = [
+            "external",
+            "barecall",
+            "baredelegatecall",
+            "barestaticcall",
+            "send",
+            "transfer",
+        ];
+        if away.iter().any(|away| kind.calls(away))
+            && let Expression::MemberAccess { member_name, .. } = called
+        {
+            self.asks(member_name, call.src);
         }
         let target = self.value(&call.expression);
         if kind.calls("baredelegatecall") {

@@ -1,6 +1,9 @@
 //! The Solidity compilers that this machine has, and the syntax trees that one gives of contracts.
 
-use crate::contracts::tree::Node;
+use crate::contracts::{
+    lints::Unit,
+    tree::Node,
+};
 use co_core::{
     Command,
     CommandRunner,
@@ -181,11 +184,12 @@ struct Settings<'a> {
 
 /// What it answers.
 #[derive(Deserialize)]
-struct Answered {
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+struct Answered<T> {
     #[serde(default)]
     errors: Vec<Fault>,
     #[serde(default)]
-    sources: BTreeMap<String, Compiled>,
+    sources: BTreeMap<String, Compiled<T>>,
 }
 
 #[derive(Deserialize)]
@@ -203,8 +207,17 @@ enum Severity {
 }
 
 #[derive(Deserialize)]
-struct Compiled {
-    ast: Node,
+struct Compiled<T> {
+    ast: T,
+}
+
+/// The syntax tree of each file, by its path.
+pub(crate) struct Trees {
+    /// Every node in one form, by which the calls are read.
+    pub(crate) nodes: BTreeMap<String, Node>,
+    /// Each kind of node with its own parts, by which the lints follow a call; or why the tree has another form, as that of
+    /// an old compiler has.
+    pub(crate) units: Result<BTreeMap<String, Unit>, SolcError>,
 }
 
 /// Why it gave no trees.
@@ -226,15 +239,22 @@ pub(crate) enum SolcError {
 
 impl Refuses for SolcError {}
 
+impl<T> Answered<T> {
+    fn trees(self) -> BTreeMap<String, T> {
+        let sources = self.sources.into_iter();
+        sources.map(|(path, one)| (path, one.ast)).collect()
+    }
+}
+
 impl Solc {
-    /// The tree of each file of `sources`, by its path. The compiler gets every text by its input, and starts in the empty
+    /// The trees of `sources`. The compiler gets every text by its input, and starts in the empty
     /// folder `at`, below which alone it reads.
     pub(crate) fn trees(
         &self,
         sources: &Sources<'_>,
         at: &Path,
         runner: &dyn CommandRunner,
-    ) -> Result<BTreeMap<String, Node>, SolcError> {
+    ) -> Result<Trees, SolcError> {
         let texts = sources.texts.iter();
         let asked = Asked {
             language: "Solidity",
@@ -259,14 +279,17 @@ impl Solc {
             .env(Env::default())
             .input(asked);
         let done = runner.run(&command)?.checked()?;
-        let answered: Answered =
+        let answered: Answered<Node> =
             serde_json::from_slice(&done.stdout).map_err(SolcError::Answered)?;
-        let mut faults = answered.errors.into_iter();
+        let mut faults = answered.errors.iter();
         match faults.find(|fault| fault.severity == Severity::Error) {
             Some(fault) => Err(SolcError::Refused(fault.message.replace('\n', " "))),
             None => {
-                let trees = answered.sources.into_iter();
-                Ok(trees.map(|(path, one)| (path, one.ast)).collect())
+                let units = serde_json::from_slice::<Answered<Unit>>(&done.stdout);
+                Ok(Trees {
+                    nodes: answered.trees(),
+                    units: units.map(Answered::trees).map_err(SolcError::Answered),
+                })
             }
         }
     }

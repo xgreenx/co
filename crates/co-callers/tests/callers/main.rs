@@ -7,6 +7,8 @@ mod contracts;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
+mod guards;
+mod holes;
 mod lints;
 mod loaded;
 mod opens;

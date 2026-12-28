@@ -147,6 +147,34 @@ pub enum LintError {
     Rules(#[from] LintsError),
 }
 
+/// What an index tells of a change, as the lints' own finds.
+pub trait ByIndex {
+    /// Adds that `lint` looked at the whole change, and what it `finds`.
+    fn by_index(
+        &mut self,
+        lint: &Lint,
+        finds: impl IntoIterator<Item = co_callers::Find>,
+    );
+}
+
+impl ByIndex for Linted {
+    fn by_index(
+        &mut self,
+        lint: &Lint,
+        finds: impl IntoIterator<Item = co_callers::Find>,
+    ) {
+        let finds = finds.into_iter().map(|one| {
+            let find = Find {
+                line: one.line as usize,
+                key: one.key,
+                says: one.says,
+            };
+            (one.file, find)
+        });
+        self.over_change(lint, finds);
+    }
+}
+
 impl Linter {
     /// What the lints say of the change of `repo` from where `head` left `base`, which has its build by `built`.
     pub fn linted(
@@ -250,15 +278,7 @@ impl Linter {
         };
         for lint in rules.compiled() {
             let own = finds.iter().filter(|find| find.lint == lint.name);
-            let own = own.map(|one| {
-                let find = Find {
-                    line: one.line as usize,
-                    key: one.key.clone(),
-                    says: one.says.clone(),
-                };
-                (one.file.clone(), find)
-            });
-            linted.over_change(lint, own);
+            linted.by_index(lint, own.cloned());
         }
     }
 

@@ -2,13 +2,13 @@
 
 mod asks;
 mod copies;
-mod scripts;
+mod places;
 mod stored;
 mod uncalled;
 
-pub(crate) use self::scripts::{
+pub(crate) use self::places::{
     Place,
-    Scripts,
+    Places,
 };
 use self::{
     asks::Asks,
@@ -17,6 +17,7 @@ use self::{
     uncalled::Uncalled,
 };
 use crate::{
+    contracts::Guard,
     facts::{
         Crates,
         Target,
@@ -60,7 +61,13 @@ pub(crate) struct Lints {
     uncalled: Vec<Uncalled>,
     /// What they find in JavaScript and TypeScript; none where no compiler read it.
     #[serde(default)]
-    scripts: Option<Scripts>,
+    scripts: Option<Places>,
+    /// The same of contracts; none too in an index that an older version made.
+    #[serde(default)]
+    contracts: Option<Places>,
+    /// The checks of the contracts that refuse a call.
+    #[serde(default)]
+    guards: Vec<Guard>,
 }
 
 impl Index {
@@ -119,22 +126,36 @@ impl Lints {
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
             uncalled: Uncalled::among(items, served, &handed),
-            scripts: None,
+            ..Lints::default()
         }
     }
 
     /// Those of a repository's `scripts`.
-    pub(crate) fn of_scripts(scripts: Scripts) -> Lints {
+    pub(crate) fn of_scripts(scripts: Places) -> Lints {
         Lints {
             scripts: Some(scripts),
             ..Lints::default()
         }
     }
 
-    /// Whether a compiler read the script `file` for them.
-    pub(crate) fn has_read_script(&self, file: &str) -> bool {
-        let scripts = self.scripts.as_ref();
-        scripts.is_some_and(|scripts| scripts.has_read(file))
+    /// Those of a repository's contracts: the places they found, and the `guards`.
+    pub(crate) fn of_contracts(contracts: Places, guards: Vec<Guard>) -> Lints {
+        Lints {
+            contracts: Some(contracts),
+            guards,
+            ..Lints::default()
+        }
+    }
+
+    /// Whether a compiler read the script or the contracts in `file` for them.
+    pub(crate) fn has_read(&self, file: &str) -> bool {
+        let mut all = self.scripts.iter().chain(&self.contracts);
+        all.any(|places| places.has_read(file))
+    }
+
+    /// The checks of the contracts that refuse a call; none where no compiler read the contracts.
+    pub(crate) fn guards(&self) -> Option<&[Guard]> {
+        self.contracts.as_ref().map(|_| self.guards.as_slice())
     }
 
     /// Takes in what the lints of another language found in the same commit.
@@ -144,6 +165,8 @@ impl Lints {
         self.copies.extend(more.copies);
         self.uncalled.extend(more.uncalled);
         self.scripts = self.scripts.take().or(more.scripts);
+        self.contracts = self.contracts.take().or(more.contracts);
+        self.guards.extend(more.guards);
     }
 
     /// What a change to the files `touched` brings, where the lints found `before` without it.
@@ -152,8 +175,20 @@ impl Lints {
         new.extend(Stored::changed(&before.stored, &self.stored));
         new.extend(Copied::added(&before.copies, &self.copies));
         new.retain(|find| touched.contains(find.file.as_str()));
-        if let (Some(after), Some(before)) = (&self.scripts, &before.scripts) {
-            new.extend(after.since(before, touched));
+        for (after, before) in [
+            (&self.scripts, &before.scripts),
+            (&self.contracts, &before.contracts),
+        ] {
+            let Some(after) = after else { continue };
+            match before {
+                Some(before) => new.extend(after.since(before, touched)),
+                // It has the first files of its language, or was not read: then nobody knows what stood in the other files.
+                None => {
+                    let mut finds = after.since(&Places::default(), touched);
+                    finds.retain(|find| touched.contains(find.file.as_str()));
+                    new.extend(finds);
+                }
+            }
         }
         new.sort_unstable();
         new
