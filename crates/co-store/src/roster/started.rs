@@ -135,6 +135,7 @@ impl StartedPrograms {
         let program = read.map(|read| serde_json::from_slice(&read)).transpose();
         program.map_err(|error| StartedPrograms::unread(path, &error.into()))
     }
+
     /// `error` with the path that it came at.
     fn unread(path: &Path, error: &io::Error) -> io::Error {
         io::Error::new(error.kind(), format!("{}: {error}", path.display()))
