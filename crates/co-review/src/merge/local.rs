@@ -139,8 +139,8 @@ pub struct Cleared {
     main: String,
     /// Whether that holds the change.
     held: bool,
-    /// Every path that the change changes, one a line.
-    files: String,
+    /// Every path that the change changes.
+    files: Vec<String>,
     merge: LocalMerge,
 }
 
@@ -150,8 +150,8 @@ struct Stand {
     main: String,
     /// Whether that holds the change.
     held: bool,
-    /// Every path that it changes, one a line.
-    files: String,
+    /// Every path that it changes.
+    files: Vec<String>,
 }
 
 impl Stand {
@@ -255,8 +255,8 @@ impl Company<'_> {
                 .into());
             }
         }
-        let paths: Vec<&str> = stand.files.lines().collect();
-        if let Some(why) = self.unreviewed(task, opened, &paths, role)? {
+        let paths: Vec<&str> = stand.files.iter().map(String::as_str).collect();
+        if let Some(why) = self.unreviewed(task, opened, &stand.files, role)? {
             let unread = match stand.held {
                 true => format!(" {} holds it already, unread.", place.main),
                 false => String::new(),
@@ -350,7 +350,7 @@ impl Company<'_> {
         &self,
         task: &Task,
         opened: &ChangeOpened,
-        paths: &[&str],
+        paths: &[String],
         role: &str,
     ) -> Result<Option<String>, CompanyError> {
         let (name, head) = (&ChangeName::from(opened.change), &opened.head);
@@ -375,11 +375,10 @@ impl Company<'_> {
             None => return Ok(Some(format!("nobody has read it at {at}."))),
             Some(_) => {}
         }
-        let files: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
         let tags: Vec<Group> = task.tagged_groups(name).into_iter().cloned().collect();
-        let mut asked =
-            self.config
-                .required(&opened.repo, &files, GateName::Merge, &tags);
+        let mut asked = self
+            .config
+            .required(&opened.repo, paths, GateName::Merge, &tags);
         asked.retain(|group| role != MANAGER || *group != [MANAGER]);
         let reviews = turns.reviews(name, Some(head)).map_err(Refusal::of)?;
         let missing = Cast(reviews.into_values().collect()).unmet(&asked, &[]);
@@ -544,7 +543,7 @@ impl Cleared {
     /// A file of the change that a filter makes, and the filter's name, as the attributes of the reviewed commit have it.
     fn filtered(&self, folder: &Path) -> Result<Option<(String, String)>, String> {
         let source = format!("--source={}", self.merge.head);
-        let files: String = self.files.lines().map(|path| format!("{path}\0")).collect();
+        let files: String = self.files.iter().map(|path| format!("{path}\0")).collect();
         let asks = Command::steady_git(
             &["check-attr", &source, "-z", "--stdin", "filter"],
             MOVE,
@@ -563,8 +562,11 @@ impl Cleared {
         Cleared::said(Command::steady_git(args, MOVE), folder, Cleared::env())
     }
 
+    /// The environment of each git here: a commit is laid as it is, whatever `git replace` names in its place.
     fn env() -> Env {
-        Env::current().real().for_repo()
+        let mut env = Env::current().real().for_repo();
+        env.0.insert("GIT_NO_REPLACE_OBJECTS".into(), "1".into());
+        env
     }
 
     /// What `command` prints in `folder` with `env`, or why it failed.

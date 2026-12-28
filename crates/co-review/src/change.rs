@@ -145,6 +145,15 @@ pub enum SinceError {
         /// The commit of the base branch GitHub last compared the PR with.
         base_sha: Sha,
     },
+    /// The PR's base took in commits that the head of the reviewer's last verdict holds: beside it now, that head changes
+    /// other lines.
+    #[error("the PR's base {base_sha} took in commits of the head of your last {} verdict: read the whole change", called(.role.as_str()))]
+    MovedBase {
+        /// The reviewer's role.
+        role: RoleKey,
+        /// The commit of the base branch GitHub last compared the PR with.
+        base_sha: Sha,
+    },
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Change(ChangeError),
@@ -217,7 +226,7 @@ pub struct Step {
     /// The base's commit the step leaves out; none where it starts at the reviewer's last head.
     pub merged: Option<String>,
     /// The paths it changes, as [`Checkout::files`] lists them.
-    pub files: String,
+    pub files: Vec<String>,
     /// Those of them whose text [`Step::diff`] leaves out.
     pub generated: Vec<Generated>,
     /// Its tree diff.
@@ -337,14 +346,16 @@ impl Checkout {
         &self.path
     }
 
-    /// The paths `start..head` changes, one a line, unquoted, renames as a deletion and an addition.
-    pub fn files(&self, start: &str, head: &str) -> Result<String, ChangeError> {
+    /// Every path that `start..head` changes, renames as a deletion and an addition, whatever the clone's settings or a
+    /// `.gitmodules` leave out of a diff.
+    pub fn files(&self, start: &str, head: &str) -> Result<Vec<String>, ChangeError> {
         let args = [
-            "-c",
-            "core.quotePath=false",
-            "diff",
+            "diff-tree",
+            "-r",
+            "-z",
             "--name-only",
             "--no-renames",
+            "--ignore-submodules=none",
             start,
             head,
         ];
@@ -355,7 +366,19 @@ impl Checkout {
                 stderr: done.said(),
             });
         }
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        let listed = String::from_utf8_lossy(&done.stdout);
+        Ok(listed.split_terminator('\0').map(str::to_owned).collect())
+    }
+
+    /// `files` as a reader sees them, one a line; a name that would break its line stands in quotes.
+    pub(crate) fn listed(files: &[String]) -> String {
+        let lines = files
+            .iter()
+            .map(|path| match path.contains(char::is_control) {
+                true => format!("{path:?}\n"),
+                false => format!("{path}\n"),
+            });
+        lines.collect()
     }
 
     /// The fetch that brings `commits` here.
@@ -444,7 +467,7 @@ impl Checkout {
         let diff = String::from_utf8_lossy(&step.diff);
         Ok(format!(
             "since: {since}\nhead: {head}\n{merged}files:\n{}{generated}\n{diff}\n",
-            step.files
+            Checkout::listed(&step.files)
         ))
     }
 
@@ -672,17 +695,24 @@ impl Checkout {
                 head: read.head.clone(),
             });
         }
-        let held = match read.read_on {
-            Some(read_on) => {
-                let read_on = self
-                    .resolve(read_on.as_str())
-                    .map_err(|why| read.refusal(self, why))?;
-                self.ancestor(&read_on, &tip).map_err(SinceError::Change)?
-            }
-            None => false,
+        let other = || SinceError::OtherBase {
+            role: read.role.clone(),
+            base_sha: read.base_sha.clone(),
         };
-        if !held {
-            return Err(SinceError::OtherBase {
+        let read_on = read.read_on.ok_or_else(other)?;
+        let read_on = self
+            .resolve(read_on.as_str())
+            .map_err(|why| read.refusal(self, why))?;
+        if !self.ancestor(&read_on, &tip).map_err(SinceError::Change)? {
+            return Err(other());
+        }
+        // Where the base took in what the head read then holds, the step shows none of what the change does to that.
+        let left = |base: &str| self.merge_base(base, read.since.as_str());
+        let (then, now) = (left(&read_on), left(&tip));
+        if then.map_err(|why| read.refusal(self, why))?
+            != now.map_err(|why| read.refusal(self, why))?
+        {
+            return Err(SinceError::MovedBase {
                 role: read.role.clone(),
                 base_sha: read.base_sha.clone(),
             });
@@ -802,9 +832,12 @@ impl Checkout {
         Ok(System::default().run(&command)?.checked()?.stdout)
     }
 
+    /// git here, each commit read as it is, whatever `git replace` names in its place.
     fn git(&self, args: &[&str], env: Env) -> Result<Done, RunError> {
         let path = self.path.to_string_lossy();
-        let args = ["-C", &path].into_iter().chain(args.iter().copied());
+        let args = ["--no-replace-objects", "-C", &path]
+            .into_iter()
+            .chain(args.iter().copied());
         System::default().run(&Command::git(args, DEADLINE).env(env))
     }
 }

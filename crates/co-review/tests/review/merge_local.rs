@@ -18,6 +18,7 @@ use co_core::{
     PrState,
     Refusal,
     ReposAdded,
+    Scope,
     Sha,
     Subject,
     Verdict,
@@ -34,9 +35,15 @@ use co_fixtures::{
     tasks::verdict_of,
 };
 use co_review::{
+    change::Checkout,
     company::{
         Company,
         CompanyError,
+    },
+    diff::{
+        self,
+        DiffAsk,
+        Whole,
     },
     merge::{
         Files,
@@ -581,6 +588,51 @@ fn a_file_changed_back_after_the_main_branch_changed_it_is_read_first() -> Outco
     Ok(())
 }
 
+/// Whoever read the change whole is asked again once `master` took in a part of it. Breaks: show what changed since that
+/// read: the head is the same, so it is nothing.
+#[test]
+fn a_reviewer_who_is_asked_again_is_shown_what_the_new_base_adds() -> Outcome {
+    let shop = Shop::open()?;
+    let older = shop.main();
+    shop.commits("shop.txt", "closed\n")?;
+    shop.brakes_follow();
+    shop.pushes("shop.txt", "open\n")?;
+    let change = shop.opens_from(&older)?;
+    let read = Verdict {
+        subject: Subject::Change(change).into(),
+        sha: Some(shop.head().parse()?),
+        base_sha: Some(older.parse()?),
+        read: Some(Scope::Whole),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    shop.desk.write_as("peer", read)?;
+    assert_eq!(shop.opens()?, change);
+    let task = shop.desk.store().load(&shop.desk.task)?;
+    let opened = task.unshown(&Subject::Change(change)).ok_or("no change")?;
+    let (shown, clone) = (diff::Change::from(opened), Checkout::at(shop.folder()));
+    let since = shop.desk.co("peer").diff(&DiffAsk {
+        change: &shown,
+        clone: &clone,
+        whole: &Whole::of(&shown, &clone)?,
+        since: true,
+        on_behalf: None,
+    })?;
+    assert!(since.contains("+++ b/shop.txt"), "{since}");
+    Ok(())
+}
+
+/// Breaks: read git's list of files with its quotes, and no glob holds the name.
+#[test]
+fn a_file_whose_name_git_quotes_needs_its_reviewer_too() -> Outcome {
+    let mut shop = Shop::open()?;
+    shop.desk = shop.desk.audited("guard/**")?;
+    shop.pushes("guard/a\"b.txt", "wide\n")?;
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("the approve of security-auditor"), "{why}");
+    Ok(())
+}
+
 /// Breaks: count an approve given on the difference from another commit, since the head is the same.
 #[test]
 fn a_change_opened_from_another_commit_waits_for_its_reviews_again() -> Outcome {
@@ -674,6 +726,18 @@ fn a_file_that_a_filter_makes_is_merged_by_hand_and_then_recorded() -> Outcome {
     shop.git(&["merge", "-q", "--ff-only", &shop.head()]);
     shop.merges("team-lead", change)?;
     assert_eq!(shop.end_of(change)?, Some(PrState::Merged));
+    Ok(())
+}
+
+/// Git LFS names its files in the `.gitattributes` that the project commits. Break: ask for the attributes of no commit.
+#[test]
+fn a_filter_that_the_project_commits_is_found() -> Outcome {
+    let shop = Shop::open()?;
+    shop.commits(".gitattributes", "brakes.txt filter=scale\n")?;
+    shop.brakes_follow();
+    let change = shop.reviewed()?;
+    let why = shop.refuses(change)?;
+    assert!(why.contains("goes through the filter `scale`"), "{why}");
     Ok(())
 }
 

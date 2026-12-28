@@ -211,7 +211,7 @@ impl Live {
                         Some(&opened.head),
                     ),
                     base_sha: Some(opened.base.clone()),
-                    files: files.lines().map(str::to_owned).collect(),
+                    files,
                 }),
                 Err(error) => Read::Unlisted(error.to_string()),
             },

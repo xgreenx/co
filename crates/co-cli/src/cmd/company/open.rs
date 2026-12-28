@@ -165,7 +165,7 @@ impl crate::Company<'_> {
         let files = clone.files(&base, &head)?;
         let sha = |commit: String| commit.parse::<Sha>().map_err(Refusal::of);
         Ok(Branch {
-            files: files.lines().map(str::to_owned).collect(),
+            files,
             repo,
             name,
             base: sha(base)?,

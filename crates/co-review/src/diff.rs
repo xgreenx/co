@@ -104,8 +104,8 @@ pub struct Whole {
     pub(crate) head: String,
     /// Where the head left the base's branch.
     pub(crate) start: String,
-    /// The paths it changes, one a line.
-    pub(crate) files: String,
+    /// The paths it changes.
+    pub(crate) files: Vec<String>,
     /// Those of them whose text the diff leaves out.
     pub(crate) generated: Vec<Generated>,
     /// Its tree diff.
@@ -120,7 +120,7 @@ impl Whole {
 
     /// The paths it changes; a renamed file counts as a deletion and an addition.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.files.lines()
+        self.files.iter().map(String::as_str)
     }
 
     /// That of `change`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
@@ -225,7 +225,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(step) => (&step.files, &step.generated, &step.diff),
             None => (files, generated, diff),
         };
-        lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
+        lines.extend([
+            "files:".to_owned(),
+            Checkout::listed(files).trim_end_matches('\n').to_owned(),
+        ]);
         lines.extend(Generated::told(generated));
         if let Some(Reviewer {
             task, member, role, ..
