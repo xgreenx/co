@@ -243,7 +243,7 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     let desk = Desk::open()?;
     let url = format!("https://github.com/{SECOND_REPO}/pull/2");
     let linked = PrLinked {
-        url: url.parse()?,
+        url: url.parse::<PullRequestRef>()?.into(),
         author: "developer".to_owned(),
     };
     desk.write_as("developer", linked)?;
@@ -378,7 +378,7 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     let desk = Desk::open()?;
     let url = format!("https://github.com/{SECOND_REPO}/pull/2");
     let linked = PrLinked {
-        url: url.parse()?,
+        url: url.parse::<PullRequestRef>()?.into(),
         author: "developer".to_owned(),
     };
     desk.write_as("developer", linked)?;
@@ -802,7 +802,7 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
 fn a_request_s_state_names_who_helped_with_it() -> Outcome {
     let desk = Desk::open()?;
     let linked = PrLinked {
-        url: URL.parse()?,
+        url: URL.parse::<PullRequestRef>()?.into(),
         author: String::new(),
     };
     desk.write_as("developer", linked)?;

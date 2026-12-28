@@ -66,6 +66,7 @@ use co_store::{
     },
     task::{
         LoadError,
+        Of,
         Task,
         TaskFile,
         Tasks as _,
@@ -115,7 +116,7 @@ pub struct Changes<'c> {
 }
 
 /// What a word changed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Applied {
     /// Nothing in the store: the word is for a member.
     Nothing,
@@ -694,7 +695,7 @@ impl Changes<'_> {
         let state = match cancelled.state {
             Some(_) => {
                 let open: Vec<String> = task
-                    .open_requests_of(row.id())
+                    .open_requests_of(row.id(), Of::Work)
                     .map(ToString::to_string)
                     .collect();
                 if !open.is_empty() {

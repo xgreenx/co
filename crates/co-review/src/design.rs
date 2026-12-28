@@ -24,7 +24,10 @@ use co_store::{
     Row,
     order::Subtask,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Of,
+        Tasks as _,
+    },
 };
 
 use crate::{
@@ -231,7 +234,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        if let Some(pr) = task.open_design(&row.row) {
+        if let Some(pr) = task.open_requests_of(&row.row, Of::Design).next() {
             return Err(Refusal::new(format!("{row} has its design: {pr}")).into());
         }
         let mut roles = vec![ARCHITECT.to_owned(), DEVELOPER.to_owned()];

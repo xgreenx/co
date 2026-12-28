@@ -1,6 +1,9 @@
 //! Which member may hand in which line, whatever the command that made it says.
 
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
     At,
@@ -600,7 +603,7 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     }
     let look = LookOpened {
         row: "One".to_owned(),
-        requests: ["https://github.com/o/r/pull/7".parse()?].into(),
+        requests: BTreeSet::from(["https://github.com/o/r/pull/7".parse()?]).into(),
     };
     case.desk.write_as("manager", look)?;
     let look = LookTaken {

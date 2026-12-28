@@ -21,7 +21,9 @@ use co_store::{
     Waits,
     roster::Roster,
     task::{
+        LinkedRequest,
         Named as _,
+        Of,
         Recorded,
         Task,
         TaskFile,
@@ -43,7 +45,7 @@ use crate::{
 };
 
 /// The rows a pull request is for, as far as the plan tells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum RowOfPr {
     /// These rows, which the task's log holds.
     Named(Vec<String>),
@@ -136,7 +138,7 @@ impl fmt::Display for RowLine<'_> {
                 let (after, row) = (&taken.task, taken.row.id());
                 writeln!(f, "{pr} is for row {row}, which is yours now.")?;
                 let mut before = after
-                    .rows_of(*pr)
+                    .rows_of(*pr, Of::Any)
                     .iter()
                     .map(String::as_str)
                     .filter(|one| *one != row)
@@ -240,7 +242,7 @@ impl Company<'_> {
                     Refusal::new(format!("{task_id} links no {pr} of yours.")).into()
                 );
             }
-            let held = task.rows_of(pr);
+            let held = task.rows_of(pr, Of::Any);
             let mut rows = mended
                 .rows
                 .iter()
@@ -255,8 +257,8 @@ impl Company<'_> {
                 self.append(write, task_id.as_str(), named.into(), None)?;
             }
             let new = !task
-                .mends
-                .get(pr)
+                .request(pr)
+                .and_then(LinkedRequest::mends)
                 .is_some_and(|mends| task.is_one(&mended.pr, mends));
             if new {
                 let mend = PrMends {
@@ -320,7 +322,7 @@ impl Company<'_> {
             let state = settled.map_or(state, |settled| settled.body.state);
             for JoinedRows { task: id, rows } in joined {
                 let task = write.load(id)?;
-                let mut all = task.rows_of(into).to_vec();
+                let mut all = task.rows_of(into, Of::Any).to_vec();
                 let mut new: Vec<String> = rows
                     .iter()
                     .filter(|row| !all.contains(row))
@@ -525,8 +527,8 @@ impl Company<'_> {
                 );
             }
             // A design stays that of its row, whoever writes it.
-            let held = task.rows_of(pr);
-            if task.designs.contains_key(pr) {
+            let held = task.rows_of(pr, Of::Any);
+            if task.is_design(pr) {
                 return Ok(RowOfPr::Named(held.to_vec()));
             }
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
@@ -568,8 +570,10 @@ impl Company<'_> {
             let joined: Vec<String> =
                 joined.filter(|id| !beside.contains(id)).cloned().collect();
             beside.extend(joined);
-            let last = task.last_rows.get(pr).into_iter().flatten();
-            let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
+            let last = task.request(pr).map_or(&[][..], LinkedRequest::last_rows);
+            let dropped = last
+                .iter()
+                .filter(|one| **one != row.id() && !beside.contains(one));
             roster.keeps_rows(&task, &pr.name(), dropped)?;
             let begins = match row.cell() {
                 Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
@@ -599,10 +603,10 @@ impl Company<'_> {
             let named = |one: &String| *one == row || beside.contains(one);
             if !rows.contains(&row) || !rows.iter().all(named) {
                 // Of a request that another member linked before, the rows named beside this one stay in the same write.
-                rows = task.last_rows.get(pr).cloned().unwrap_or_default();
+                rows = last.to_vec();
                 rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
-                    url: pr.name(),
+                    url: pr.name().into(),
                     row: row.clone(),
                     beside: rows.clone(),
                 };
@@ -635,7 +639,7 @@ impl Mendable for Task {
                 "{pr} is not merged: its author mends it on its own branch."
             )));
         }
-        let rows = self.rows_of(pr).to_vec();
+        let rows = self.rows_of(pr, Of::Any).to_vec();
         if rows.is_empty() {
             return Err(Refusal::new(format!(
                 "{pr} is for no row of {id}, so its repair is for none."

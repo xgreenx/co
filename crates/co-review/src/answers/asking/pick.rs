@@ -14,7 +14,10 @@ use co_core::{
     Sha,
     Verdict,
 };
-use co_store::task::Task;
+use co_store::task::{
+    Of,
+    Task,
+};
 
 use super::AskedAt;
 use crate::{
@@ -175,8 +178,8 @@ impl<'r> Past<'r> {
 
     /// Whether the pull request `url` is this one or of a row of the plan that this one is of.
     fn counts(&self, url: &PullRequestRef) -> bool {
-        let of_row = |row: &String| self.task.rows_of(url).contains(row);
-        url == self.at.pr || self.task.rows_of(self.at.pr).iter().any(of_row)
+        let of_row = |row: &String| self.task.rows_of(url, Of::Any).contains(row);
+        url == self.at.pr || self.task.rows_of(self.at.pr, Of::Any).iter().any(of_row)
     }
 
     /// The lines that ask a reviewer in the role about a pull request that counts: at the newest head of a pull request each, at any other where the
@@ -210,7 +213,7 @@ impl<'r> Past<'r> {
             given.session == row.session
                 && given.body.role == *self.role
                 && given.body.sha.as_ref() == Some(&row.sha)
-                && self.task.request_of(&given.body.subject) == Some(&row.url)
+                && given.body.subject.of(self.task).link() == Some(&row.url)
         })?;
         Some((self.task.reviewer(given.session, given.body), given.body))
     }

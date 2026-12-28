@@ -1,5 +1,6 @@
 //! The rows that a pull request is for, over many tasks.
 
+use crate::task::Of;
 use co_core::NamesChange;
 
 use super::Task;
@@ -17,7 +18,7 @@ pub trait Named<'t>: IntoIterator<Item = &'t Task> + Sized {
                 task.prs.contains_key(pr)
                     || task.joined().any(|joined| task.is_one(pr, joined))
             })
-            .map(move |task| (task, task.rows_of(pr)))
+            .map(move |task| (task, task.rows_of(pr, Of::Any)))
     }
 }
 

@@ -750,7 +750,7 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         changes: "nothing".to_owned(),
         because: Some("dev-3 left the staff".to_owned()),
         back: None,
-        handed_on: BTreeMap::new(),
+        handed_on: BTreeMap::new().into(),
     };
     let id: TaskId = task.parse().expect("an id");
     let taken = case
@@ -854,7 +854,7 @@ fn who_comes_to_rest_is_given_a_look_before_a_row_is_named() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let opened = LookOpened {
         row: "Seen".to_owned(),
-        requests: BTreeSet::from([pull(REQUEST).into()]),
+        requests: BTreeSet::from([pull(REQUEST).into()]).into(),
     };
     case.writes("dev-2", opened);
     case.commits();

@@ -217,14 +217,12 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: send the tar where the clone holds the machine's commit; leave out `--binary`; send changes before a push as a
-/// difference; start one from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
+/// Breaks: send the tar where the clone holds the machine's commit, of a pushed commit or of changes; start a difference
+/// from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
 #[test]
-fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outcome {
+fn files_go_as_their_difference_from_what_the_machine_holds() -> Outcome {
     let bench = Bench::open()?;
     let base = bench.head()?;
-    bench.put("picture.bin", (0..=255).collect::<Vec<u8>>())?;
-    bench.git(&["add", "picture.bin"])?;
     bench.commit(&[("kept.txt", "changed\n")])?;
     bench.push("work")?;
     let ran = |what: What, base: &str| -> Outcome<Vec<u8>> {
@@ -244,26 +242,27 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
             .ok_or("no order")?;
         Ok(sent[order + 1..].to_vec())
     };
+    let [from, patch] = [bench.shown(), bench.folder().join("patch")]
+        .map(|path| path.display().to_string());
+    // A checkout that holds the machine's commit alone takes a difference, and has the files that were judged then.
+    let taken = |name: &str, sent: &[u8]| -> Outcome<String> {
+        let diff = sent.strip_prefix(b"diff\n").ok_or("no difference went")?;
+        let there = bench.folder().join(name);
+        fs::create_dir(&there)?;
+        fs::write(&patch, diff)?;
+        for words in [
+            &["init", "-q"][..],
+            &["fetch", "-q", &from, "main"],
+            &["read-tree", base.as_str()],
+            &["apply", "--cached", &patch],
+        ] {
+            Bench::git_in(&there, words)?;
+        }
+        Bench::git_in(&there, &["write-tree"])
+    };
     let sent = ran(bench.run(&TEST)?, base.as_str())?;
-    let diff = sent.strip_prefix(b"diff\n").ok_or("no difference went")?;
-    // A checkout that holds the machine's commit alone takes it, and has the commit's files then.
-    let there = bench.folder().join("there");
-    fs::create_dir(&there)?;
-    let patch = bench.folder().join("patch");
-    fs::write(&patch, diff)?;
-    let [from, patch] = [bench.shown(), patch].map(|path| path.display().to_string());
-    for words in [
-        &["init", "-q"][..],
-        &["fetch", "-q", &from, "main"],
-        &["read-tree", base.as_str()],
-        &["apply", "--cached", &patch],
-    ] {
-        Bench::git_in(&there, words)?;
-    }
-    assert_eq!(
-        Bench::git_in(&there, &["write-tree"])?,
-        bench.git(&["rev-parse", "HEAD^{tree}"])?
-    );
+    let tree = bench.git(&["rev-parse", "HEAD^{tree}"])?;
+    assert_eq!(taken("pushed", &sent)?, tree);
     let tree = format!("{base}^{{tree}}");
     let beside = bench.git(&["commit-tree", &tree, "-m", "beside it"])?;
     let same = bench.head()?;
@@ -289,12 +288,20 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
         ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"),
         "main holds it"
     );
-    let changes = ran(
-        bench.of(bench.edited("kept.txt", "not pushed\n")?)?,
-        base.as_str(),
-    )?;
-    // Their order asks for no commit of the machine's, so the tar stands right behind it: git begins one with this name.
-    assert!(changes.starts_with(b"pax_global_header"));
+    // A file's own line that reads like git's word for packed bytes is text.
+    let tree = bench.edited("kept.txt", "not pushed\nGIT binary patch\n")?;
+    let sent = ran(bench.of(tree.clone())?, base.as_str())?;
+    assert_eq!(taken("changes", &sent)?, tree.as_str());
+    // Bytes that are no text go as git packs them, whichever side of the difference has them.
+    bench.put("picture.bin", (0..=255).collect::<Vec<u8>>())?;
+    bench.git(&["add", "picture.bin"])?;
+    let picture = bench.commit(&[("kept.txt", "with a picture\n")])?;
+    bench.push("work")?;
+    let sent = ran(bench.run(&TEST)?, base.as_str())?;
+    assert!(sent.starts_with(b"tar\n"), "a picture that came");
+    let text = bench.of(bench.edited("picture.bin", "text\n")?)?;
+    let sent = ran(text, picture.as_str())?;
+    assert!(sent.starts_with(b"tar\n"), "a picture that went");
     Ok(())
 }
 
@@ -347,20 +354,53 @@ fn a_run_with_a_build_folder_tells_which_files_differ() -> Outcome {
     let edited = bench.of(tree.clone())?;
     let (line, files) = ran(edited.clone(), &format!("base {base} built {first}"))?;
     let list = listed(tree.as_str())?;
-    assert_eq!(line, format!("tar {}", list.len()));
-    assert!(
-        files.starts_with(&list) && files[list.len()..].starts_with(b"pax_global_header")
-    );
+    assert_eq!(line, format!("diff {}", list.len()));
+    assert!(files.starts_with(&list) && files[list.len()..].starts_with(b"diff --git"));
 
     let beside = format!("{base}^{{tree}}");
     let beside = bench.git(&["commit-tree", &beside, "-m", "beside it"])?;
     let (line, _) = ran(edited.clone(), &format!("base {base} built {beside}"))?;
-    assert_eq!(line, format!("tar {} anew", list.len()));
+    assert_eq!(line, format!("diff {} anew", list.len()));
     let unknown = "c".repeat(40);
     for lacks in ["none", &unknown] {
         let (line, _) = ran(edited.clone(), &format!("base {lacks} built none"))?;
         assert_eq!(line, "tar", "{lacks}");
     }
+
+    bench.put("picture.bin", vec![0])?;
+    bench.git(&["add", "picture.bin"])?;
+    let picture = bench.commit(&[("kept.txt", "with a picture\n")])?;
+    bench.push("work")?;
+    let (line, files) = ran(bench.run(&TEST)?, &format!("base {base} built {first}"))?;
+    let list = listed(picture.as_str())?;
+    assert_eq!(line, format!("tar {}", list.len()));
+    // Git begins a tar with this name.
+    assert!(
+        files.starts_with(&list) && files[list.len()..].starts_with(b"pax_global_header")
+    );
+    Ok(())
+}
+
+/// Break: send the difference and search it afterwards, or not at all.
+#[test]
+fn changes_that_the_search_stops_do_not_go_as_a_difference() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let call = format!(
+        "{}\n{STARTED}\n{PASSED}\n{}",
+        bench.hears(bench.head()?.as_str()),
+        ends(0)
+    );
+    let what = What {
+        server: Some("an outsider's code".to_owned()),
+        ..bench.of(bench.edited("kept.txt", "our-secret-name\n")?)?
+    };
+    let id = queue.sent_by(&bench, what, &call)?;
+    let State::Ended(End::Unstarted(_)) = queue.ended(id) else {
+        return Err(queue.output(id).into());
+    };
+    let log = queue.output(id);
+    assert!(log.contains("stops its changes: kept.txt:1"), "{log}");
+    assert!(!bench.folder().join("sent").exists(), "a call began");
     Ok(())
 }
 

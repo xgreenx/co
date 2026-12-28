@@ -7,6 +7,8 @@ use co_core::{
     PrLinked,
     PrSettled,
     PrState,
+    PrTagged,
+    ScopePlaces,
 };
 use co_fixtures::{
     pr,
@@ -183,6 +185,27 @@ fn a_pull_request_of_a_member_with_no_row_there_is_not_heard() -> Outcome {
     desk.plan(&[("A", "dev-two", "any", "open")])?;
     desk.linked(ONE)?;
     assert_eq!(desk.heard(&[])?, None);
+    Ok(())
+}
+
+/// Break: take a design that names no row for the work of one.
+#[test]
+fn a_design_takes_no_row_off() -> Outcome {
+    for design in [false, true] {
+        let desk = desk()?;
+        desk.plan(&[("A", "dev-row", "any", "open")])?;
+        desk.linked(ONE)?;
+        let seat = PrTagged {
+            url: pull(ONE).into(),
+            importance: "design:architect".to_owned(),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        if design {
+            desk.write_as("manager", seat)?;
+        }
+        assert_eq!(desk.heard(&[])?.is_none(), design);
+    }
     Ok(())
 }
 

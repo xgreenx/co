@@ -270,7 +270,7 @@ impl Case {
         let task = self.store.load(&self.task).expect("the task");
         let role = task.members.get(&id(who)).expect("a member of the task");
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             sha: Some(commit_id(sha)),
             role: role.as_str().into(),
             decision,
