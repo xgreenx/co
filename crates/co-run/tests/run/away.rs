@@ -545,7 +545,7 @@ fn a_run_of_a_commit_that_github_shows_goes_as_it_is() -> Outcome {
     );
     assert_eq!(bench.goes(&what)?, Goes::There);
 
-    fs::remove_file(bench.folder().join(".git/logs/HEAD"))?;
+    fs::remove_file(bench.clone.join(".git/logs/HEAD"))?;
     bench.git(&["symbolic-ref", "HEAD", "refs/heads/none"])?;
     assert_eq!(bench.goes(&what)?, Goes::There);
     Ok(())
