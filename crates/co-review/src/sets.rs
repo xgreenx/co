@@ -432,11 +432,6 @@ impl Questions {
         Some(&self.sets.as_ref()?.points.as_ref()?.question)
     }
 
-    /// What whoever takes a row is asked about each point of the owner that it builds.
-    pub(crate) fn before_code(&self) -> Option<&str> {
-        self.sets.as_ref()?.points.as_ref()?.before.as_deref()
-    }
-
     /// What is told of the names of a change that are used outside the code.
     pub(crate) fn uses(&self) -> Option<&UsesTold> {
         self.sets.as_ref()?.uses.as_ref()
@@ -618,6 +613,12 @@ impl QuestionSets {
     /// The file in `build` as it stands, not yet held against the others; none where the company has none.
     pub fn written(build: &Build) -> Result<Option<QuestionSets>, ConfigError> {
         build.read_if_there(QUESTIONS)
+    }
+
+    /// What whoever takes a row is asked about each point of the owner that it builds; none where the file does not read
+    /// either. Each offer of a row asks for it, so it reads this file alone: the scopes hold expressions, slow to compile.
+    pub(crate) fn before_code(build: &Build) -> Option<String> {
+        QuestionSets::written(build).ok()??.points?.before
     }
 
     /// The sets of the build folder and the scopes they name, checked against each other and `calls`.

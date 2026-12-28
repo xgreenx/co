@@ -61,7 +61,7 @@ use crate::{
         CompanyError,
         NotOne as _,
     },
-    sets::Questions,
+    sets::QuestionSets,
 };
 
 /// How a draft of a design answers the points of the owner.
@@ -351,12 +351,8 @@ impl OpenPoint {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether whoever takes a row is asked about the points of the owner that it builds.
-    pub fn asks_before_code(&self) -> Result<bool, CompanyError> {
-        let (questions, _) = Questions::of_approve(self.build)?;
-        Ok(questions
-            .as_ref()
-            .and_then(Questions::before_code)
-            .is_some())
+    pub fn asks_before_code(&self) -> bool {
+        QuestionSets::before_code(self.build).is_some()
     }
 }
 
@@ -367,8 +363,7 @@ impl Company<'_> {
         &self,
         built: &Built,
     ) -> Result<Option<BeforeCode>, CompanyError> {
-        let (questions, _) = Questions::of_approve(self.build)?;
-        let Some(text) = questions.as_ref().and_then(Questions::before_code) else {
+        let Some(text) = QuestionSets::before_code(self.build) else {
             return Ok(None);
         };
         if !built.silent.is_empty() {
@@ -394,7 +389,7 @@ impl Company<'_> {
             }
         };
         Ok(Some(BeforeCode {
-            text: text.to_owned(),
+            text,
             points,
             designed,
             refused,

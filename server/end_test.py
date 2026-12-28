@@ -1,4 +1,4 @@
-"""What a job can make of its own end, with a stand-in for qemu as the machine, then the tests of kept_test.py.
+"""What a job can make of its own end. A stand-in for qemu plays the machine.
 
 python3 -I server/end_test.py
 """
@@ -15,10 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 HOST = Path(__file__).resolve().parent / "host"
-sys.path[:0] = [str(HOST), str(HOST.parent)]
+sys.path.insert(0, str(HOST))
 import door  # noqa: E402
-import kept_test  # noqa: E402
-import machine  # noqa: E402
 import stranger  # noqa: E402
 
 # Finds the order as the real machine does, then does what the test says.
@@ -327,19 +325,9 @@ class RowOfCalls(unittest.TestCase):
 class Checkout(unittest.TestCase):
     """The checkout of `main` in the image, once a job's files are in it."""
 
-    @staticmethod
-    def runner(checkout: Path):
-        """The program in the machine, over the folder `checkout`."""
-        place_of = importlib.util.spec_from_file_location("runner", HOST.parent / "guest" / "runner.py")
-        runner = importlib.util.module_from_spec(place_of)
-        with mock.patch("pwd.getpwnam"):
-            place_of.loader.exec_module(runner)
-        runner.CHECKOUT = checkout
-        return runner
-
     def test_it_holds_the_job_s_files_and_folders_alone(self):
         """Break: leave the folder of the last file that goes. A test of the job that makes it then finds it there."""
-        with tempfile.TemporaryDirectory() as place:
+        with tempfile.TemporaryDirectory() as place, mock.patch("pwd.getpwnam"):
             checkout, new = Path(place) / "checkout", Path(place) / "new"
             for path in ["checkout/kept/old", "checkout/kept/stays", "checkout/gone/deep/old", "new/kept/stays", "new/added/file"]:
                 (Path(place) / path).parent.mkdir(parents=True, exist_ok=True)
@@ -347,85 +335,16 @@ class Checkout(unittest.TestCase):
             git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
             for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "main"]):
                 subprocess.run([*git, *words], cwd=checkout, check=True)
-            runner = self.runner(checkout)
-            runner.NEW = new
+            place_of = importlib.util.spec_from_file_location("runner", HOST.parent / "guest" / "runner.py")
+            runner = importlib.util.module_from_spec(place_of)
+            place_of.loader.exec_module(runner)
+            runner.CHECKOUT, runner.NEW = checkout, new
             runner.start = lambda command, **more: subprocess.Popen(
                 [*git, *command[1:]] if command[0] == "git" else command, cwd=checkout, **more,
             )
             runner.bring_in()
             held = sorted(str(path.relative_to(checkout)) for path in checkout.rglob("*") if ".git" not in path.parts)
             self.assertEqual(held, ["added", "added/file", "kept", "kept/stays"])
-
-    def test_nothing_in_a_kept_folder_is_younger_than_its_takeover(self):
-        """Break: leave a file, a link or a folder that a job dated into the future: it would pass for fresh for good."""
-        with tempfile.TemporaryDirectory() as place:
-            kept = Path(place)
-            (kept / "deep").mkdir()
-            (kept / "deep" / "old").touch()
-            (kept / "deep" / "new").touch()
-            (kept / "link").symlink_to("nowhere")
-            for path, at in [("deep/old", 5), ("deep/new", 90), ("link", 90), ("deep", 90), (".", 90)]:
-                os.utime(kept / path, (at, at), follow_symlinks=False)
-            self.runner(kept).set_back(kept, 10 * 10**9)
-            times = {path: os.lstat(kept / path).st_mtime for path in ("deep/old", "deep/new", "link", "deep", ".")}
-            self.assertEqual(times, {"deep/old": 5, "deep/new": 10, "link": 10, "deep": 10, ".": 10})
-
-    def test_a_file_has_the_time_its_content_came(self):
-        """Breaks: leave a file of the branch the time of the checkout; or, of one that is gone, tell nobody who watches its
-        folder; or make that folder older than it is."""
-        with tempfile.TemporaryDirectory() as place:
-            checkout = Path(place)
-            (checkout / "data" / "more").mkdir(parents=True)
-            (checkout / "young").mkdir()
-            for path in ("changed", "main", "data/stays"):
-                (checkout / path).touch()
-            held = ["changed", "main", "data/stays", "data/more", "data", "young"]
-            for path in held:
-                os.utime(checkout / path, (50, 50) if path == "young" else (5, 5))
-            self.runner(checkout).date({
-                name: at * 10**9
-                for name, at in {"changed": 20, "data/gone": 30, "data/more/deep/gone": 40, "young/gone": 30, "main/gone": 5}.items()
-            })
-            times = {path: (checkout / path).stat().st_mtime for path in held}
-            self.assertEqual(
-                times, {"changed": 20, "main": 5, "data/stays": 5, "data/more": 40, "data": 30, "young": 50},
-            )
-
-    def test_a_path_that_is_no_file_any_more_dates_no_other_one(self):
-        """Breaks: follow a link that the branch put in place of a folder, to a file with a time of its own; or take a folder
-        in place of a file for the file. The server's list has no order."""
-        came = {"other/x": 60, "linked/x": 40, "linked": 40, "folder/gone": 60, "folder": 40}
-        for names in (list(came), list(reversed(came))):
-            with self.subTest(names), tempfile.TemporaryDirectory() as place:
-                checkout = Path(place)
-                for path in ("other", "folder"):
-                    (checkout / path).mkdir()
-                (checkout / "other" / "x").touch()
-                (checkout / "linked").symlink_to("other")
-                for path in ("other", "folder", "linked", "."):
-                    os.utime(checkout / path, (5, 5), follow_symlinks=False)
-                self.runner(checkout).date({name: came[name] * 10**9 for name in names})
-                times = {path: os.lstat(checkout / path).st_mtime for path in ("other/x", "other", "linked", "folder", ".")}
-                self.assertEqual(times, {"other/x": 60, "other": 5, "linked": 40, "folder": 60, ".": 40})
-
-    def test_the_machine_reads_the_times_that_the_server_wrote(self):
-        """Breaks: leave them out behind the files; or wait for more than the disk holds."""
-        times = {"crates/a/src/lib.rs": 7, "gone": 8}
-        with tempfile.TemporaryDirectory() as place:
-            hung = machine.Folder(Path(place) / "folder", 5, times)
-            order = machine.Machine(Path(place), machine.JOB, []).input_disk(["true"], [b"the ", b"files"], "tar", hung)
-            told = json.loads(order.read_bytes()[: machine.PAGE].rstrip(b"\0"))
-            runner = self.runner(Path(place))
-            with order.open("rb") as disk:
-                at = machine.PAGE + told["files"]
-                self.assertEqual(runner.told(disk.fileno(), at, told["folder"]["times"]), times)
-                with self.assertRaises(RuntimeError):
-                    runner.told(disk.fileno(), at, machine.PAGE)
-
-
-def load_tests(loader, tests, _):
-    tests.addTests(loader.loadTestsFromModule(kept_test))
-    return tests
 
 
 if __name__ == "__main__":

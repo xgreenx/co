@@ -172,7 +172,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(&snapshot)?;
         let told = self.questions_of(open.tasks())?;
         let roster = store.roster()?;
-        let needs = self.offer_needs(store, &open)?;
+        let needs = self.offer_needs(store, &open);
         let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
         let board = Board::of(self.crew(&roster), open, plan, &told)?
             .offering(needs)

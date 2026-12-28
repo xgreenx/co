@@ -894,6 +894,40 @@ fn a_request_goes_back_to_a_draft_once_its_author_was_told() {
     assert_eq!(case.turned(), [URL]);
 }
 
+/// Break: turn a request back whose author nobody can name, so that it is a draft and nobody hears why.
+#[test]
+fn a_request_without_a_known_author_stays_ready() {
+    let mut case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let pr: PullRequestRef = URL
+        .replace("/pull/9", "/pull/77")
+        .parse()
+        .expect("a pull request");
+    for request in case
+        .open
+        .0
+        .lock()
+        .expect("the requests")
+        .iter_mut()
+        .flatten()
+    {
+        request.pr = pr.clone();
+    }
+    case.built(&head, &[NEXT]);
+    let link = pr.to_string();
+    for _ in 0..3 {
+        let mut github = FakeGitHub::default();
+        github.add(&link, head.as_str(), &[]);
+        github.prs.get_mut(&link).expect("the request").base_sha =
+            Some(case.base.clone());
+        let open = Arc::clone(&case.open);
+        assert_eq!(case.passes_over(github, open).0, []);
+    }
+    assert!(case.turned().is_empty(), "nobody would hear why");
+    let stop = case.looks.stops(&pr, &head, &UnreadFiles::default());
+    assert!(matches!(stop, Some(Gap::Author(_))), "{stop:?}");
+}
+
 /// Breaks: forget what an author heard while nobody read which requests are open, as after a start.
 #[test]
 fn the_author_hears_nothing_twice_across_a_start() {

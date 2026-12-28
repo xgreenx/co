@@ -1096,8 +1096,8 @@ fn a_second_reading_compares_nothing_and_finds_its_commits_in_a_copy_made_anew()
 }
 
 /// A head compared with two bases that it left at one commit is compared once, whether its first compare was made or read
-/// from disk. Breaks: keep a compare by the base asked for, in memory or on disk; don't keep it on disk by that base too; or
-/// don't keep where the two part of one that disk tells.
+/// from disk, and git tells once where it left each of them, whichever start asks. Breaks: keep a compare by the base asked
+/// for, in memory or on disk; don't keep on disk where the two part; or don't keep it of one that disk tells.
 #[test]
 fn two_bases_that_a_head_left_at_one_commit_share_its_compare() {
     let shelf = Shelf::open();
@@ -1128,13 +1128,47 @@ fn two_bases_that_a_head_left_at_one_commit_share_its_compare() {
 
     let copies = shelf.copies();
     let ask = || copies.compared(&name, (&bases[0], &head));
-    let (programs, third) = started(ask);
-    assert_eq!(
-        (programs, third.expect("disk tells it")),
-        (1, first.clone())
-    );
+    for base in &bases {
+        let copies = shelf.copies();
+        let (programs, third) = started(|| copies.compared(&name, (base, &head)));
+        assert_eq!(
+            (programs, third.expect("disk tells it")),
+            (1, first.clone())
+        );
+    }
+    ask().expect("disk tells it");
     shelf.gone();
     assert_eq!(ask().expect("it is kept"), first);
+}
+
+/// Where a head left a base is told by disk only of the pair asked for, and only where it reads. Breaks: take a file that is
+/// cut, or one of another pair, for an answer; or leave it there.
+#[test]
+fn where_another_pair_parts_is_no_answer() {
+    let shelf = Shelf::open();
+    let [start, early, late] = shelf.two_changes();
+    let origin = shelf.origin();
+    origin.run(&["checkout", "-q", "-B", "main-goes-on", early.as_str()]);
+    shelf.write("b.txt", "one\n");
+    let base = shelf.commit("b.txt");
+    let first = shelf.compared(&base, &late).expect("git tells it");
+    assert_eq!(first.merge_base, early.as_str());
+    shelf.compared(&start, &late).expect("git tells it");
+
+    let own = shelf.filed().into_iter();
+    let own = own.filter(|file| file.to_string_lossy().ends_with(".start.json"));
+    let [own] = own.collect::<Vec<_>>().try_into().expect("one start");
+    let text = fs::read_to_string(&own).expect("it stands");
+    let other = text
+        .replace(base.as_str(), late.as_str())
+        .replace(early.as_str(), start.as_str());
+    for wrong in [&text[..text.len() / 2], &other] {
+        fs::write(&own, wrong).expect("it is written");
+        let told = shelf.compared(&base, &late);
+        assert_eq!(told.expect("git tells it"), first, "{wrong}");
+        let (programs, _) = started(|| shelf.compared(&base, &late));
+        assert_eq!(programs, 1, "it is written anew: {wrong}");
+    }
 }
 
 impl Shelf {
@@ -1263,6 +1297,13 @@ fn a_kept_compare_of_something_else_is_made_again() {
     fs::copy(other.expect("the other pair"), &own).expect("it is written");
     assert!(made_again(shelf.copies()));
 
+    let shaped = shelf.copies().filed_as(|| Ok("another shape".to_owned()));
+    assert!(made_again(shaped));
+    assert!(
+        made_again(shelf.copies()),
+        "the other shape's folder is gone"
+    );
+
     let newer = shelf.root.path().join("newer-git");
     fs::write(&newer, "#!/bin/sh\necho git version 99\n").expect("a program");
     fs::set_permissions(&newer, Permissions::from_mode(0o755)).expect("it runs");
@@ -1270,18 +1311,21 @@ fn a_kept_compare_of_something_else_is_made_again() {
     assert_eq!(shelf.filed().len(), 1);
 }
 
-/// The kept compares of a copy hold so many bytes at most, and the one asked for longest ago goes. Breaks: count nothing;
+/// The kept compares of a copy take so many bytes of the disk at most, whole blocks, and the one asked for longest ago goes.
+/// Breaks: count nothing, or the bytes of their text alone;
 /// or let the one written first go, though it was asked for again.
 #[test]
 fn the_compares_on_disk_hold_so_many_bytes_at_most() {
     let shelf = Shelf::open();
     let [before, between, after] = shelf.two_changes();
     let name = repo(REPO);
-    let copies = || shelf.copies().filing(5000);
     for pair in [(&before, &between), (&between, &after)] {
-        copies().compared(&name, pair).expect("git tells it");
+        shelf.compared(pair.0, pair.1).expect("git tells it");
     }
-    let bytes = |file: &PathBuf| fs::metadata(file).expect("it stands").len();
+    let bytes = |file: &PathBuf| {
+        let bytes = fs::metadata(file).expect("it stands").len();
+        bytes.next_multiple_of(4096)
+    };
     let held = shelf.filed();
     let (one, both) = (bytes(&held[0]), held.iter().map(bytes).sum::<u64>());
     let copies = || shelf.copies().filing(both + one / 2);
