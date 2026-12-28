@@ -386,9 +386,8 @@ impl<'t> Requests<'t> {
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
             let pr = match &event.body {
-                Body::PrLinked(linked) => self.task.shown_by(&linked.url),
                 Body::PrJoined(joined) => self.task.shown_by(&joined.url),
-                _ => None,
+                body => self.task.links(body),
             };
             let Some(pr) = pr else {
                 continue;

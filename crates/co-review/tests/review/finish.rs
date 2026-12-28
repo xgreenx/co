@@ -16,6 +16,7 @@ use co_core::{
     Decision,
     Finished,
     MetSaid,
+    NamesChange as _,
     PartEnd,
     PrLinked,
     PrRow,
@@ -31,7 +32,10 @@ use co_fixtures::{
         FakeGitHub,
     },
     pr,
-    tasks::pull,
+    tasks::{
+        numbered,
+        pull,
+    },
 };
 use co_ledger::{
     Signature,
@@ -222,6 +226,24 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
         .iter()
         .filter(|event| event.body == Body::from(finished.clone()));
     assert_eq!(said.count(), 1);
+    Ok(())
+}
+
+/// A change that was opened before a request showed it leaves that request, as one that was linked alone does. Break: look
+/// for the requests of a row among its links.
+#[test]
+fn a_merged_request_that_shows_a_change_ends_the_row() -> Outcome {
+    let desk = desk(&["| A. one | free (developer) | | open |"])?;
+    desk.co("dev-row").take(desk.id(), "A")?;
+    for body in numbered(ONE) {
+        desk.write_as("dev-row", body)?;
+    }
+    let row = desk.co("dev-row").open_row(desk.id(), "A")?;
+    desk.co("dev-row")
+        .row_of(desk.id(), &pull(ONE).name(), Some(row))?;
+    desk.reported(ONE, PrState::Merged)?;
+    let closed = desk.ended("dev-row", "A", done(&[]))?;
+    assert_eq!(closed.results, [ONE]);
     Ok(())
 }
 

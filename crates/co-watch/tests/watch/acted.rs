@@ -14,6 +14,7 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     URL,
+    numbered,
     pull,
     session,
     subject,
@@ -344,6 +345,18 @@ fn the_verdict_the_author_asked_for_is_left_to_the_command() {
     asks.at(LATER);
     asks.judges(READER, URL);
     assert_eq!(asks.open(), [ask]);
+}
+
+/// Break: count a link alone, and not one that shows a change opened before it.
+#[test]
+fn a_request_that_shows_a_change_takes_the_ask_to_open_it() {
+    let mut asks = Asks::new();
+    let [opened, shown] = numbered(SECOND);
+    asks.writes(READER, opened);
+    asks.asked("Open a request for C-0001.");
+    asks.at(LATER);
+    asks.writes(READER, shown);
+    assert_eq!(asks.open(), []);
 }
 
 /// A link counts, and a message that names nothing waits for an answer.

@@ -10,6 +10,8 @@ use co_core::{
 use co_fixtures::tasks::{
     HEAD,
     commit_id,
+    linked,
+    numbered,
 };
 use co_review::{
     live::Live,
@@ -278,6 +280,28 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
     let refused = bench.refused("dev-9", &lifting)?;
     assert!(
         refused.contains("it is given beside the seats"),
+        "{refused}"
+    );
+    assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
+    Ok(())
+}
+
+/// Break: ask who linked the request alone, and whoever opened its change before it lifts what stands on it.
+#[test]
+fn who_opened_the_change_lifts_nothing_after_another_linked_it() -> Outcome {
+    let bench = Bench::asked()?;
+    let writes = |who: &str, body| {
+        let by = member(who);
+        bench.folder.append(&bench.task, &by, body, None)
+    };
+    for body in numbered(URL) {
+        writes("dev-8", body)?;
+    }
+    writes("developer", linked(URL))?;
+    let lifting = Doc::of("approve", &[]).lifting("dry-peer", &[FIXED, SECOND_FIXED]);
+    let refused = bench.refused("dev-8", &lifting)?;
+    assert!(
+        refused.contains("you have a part in the change"),
         "{refused}"
     );
     assert_eq!(bench.stands("peer")?, Some(Decision::Changes));

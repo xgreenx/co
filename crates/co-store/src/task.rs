@@ -1226,6 +1226,25 @@ impl Task {
         }
     }
 
+    /// The PR that `body` links, on its own or as the one that shows a change opened before it.
+    pub fn links<'s>(&'s self, body: &'s Body) -> Option<&'s PullRequestRef> {
+        match body {
+            Body::PrLinked(linked) => self.shown_by(&linked.url),
+            Body::ChangeShown(shown) => Some(&shown.url),
+            _ => None,
+        }
+    }
+
+    /// Whether `body` opens the change `pr` or links a PR of it.
+    pub fn brings(&self, body: &Body, pr: &impl NamesChange) -> bool {
+        match body {
+            Body::ChangeOpened(opened) => self.is_one(pr, &opened.change.into()),
+            Body::ChangeShown(shown) => self.is_one(pr, &shown.change.into()),
+            Body::PrLinked(linked) => self.is_one(pr, &linked.url),
+            _ => false,
+        }
+    }
+
     /// Those of [`Task::unsettled`] that GitHub shows.
     pub fn unsettled_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.unsettled().filter_map(|name| self.shown_by(name))
@@ -1486,19 +1505,17 @@ impl Task {
             .max_by_key(|pr| self.settled.get(*pr).map(|settled| settled.at))
     }
 
-    /// The PRs linked after its last step.
+    /// The PRs linked and the changes opened after its last step.
     pub fn linked_since_step(&self) -> Vec<&ChangeName> {
         let last = self
             .events
             .iter()
             .rposition(|e| matches!(e.body, Body::StepTaken(_)))
             .map_or(0, |at| at + 1);
-        self.events[last..]
-            .iter()
-            .filter_map(|e| match &e.body {
-                Body::PrLinked(linked) => Some(&linked.url),
-                _ => None,
-            })
+        let since = &self.events[last..];
+        self.prs
+            .keys()
+            .filter(|pr| since.iter().any(|e| self.brings(&e.body, *pr)))
             .collect()
     }
 
