@@ -197,8 +197,8 @@ pub struct Entry {
     pub what: What,
     /// When it was added.
     pub added: At,
-    /// How many of the long runs added before it may still wait on another machine when its turn there comes; none for one that
-    /// is long itself, before which short ones go.
+    /// How many of the long runs added before it may still wait on another machine when its turn there comes. None for a long
+    /// one, before which short ones go; one that came back waits for no long one, since no short one counted it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes: Option<usize>,
     /// Its process, which leads the group of all it starts.

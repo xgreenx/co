@@ -668,12 +668,13 @@ fn a_run_says_whether_an_edit_of_its_folder_keeps_it_from_starting() {
         }
         let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
         assert!(said.contains(says), "{setting}: {said}");
-        assert!(!said.contains("before the long runs"), "{setting}: {said}");
+        assert!(!said.contains("short runs go first"), "{setting}: {said}");
         case.ended(1);
         let named = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
         let said = case.passes("ada", &named);
-        let goes_first =
-            said.contains("waits in the away lane, before the long runs, for");
+        let goes_first = said.contains(
+            "waits in the away lane, where short runs go first, three for each",
+        );
         assert_eq!(goes_first, setting.starts_with("away"), "{setting}: {said}");
         case.ended(2);
     }
