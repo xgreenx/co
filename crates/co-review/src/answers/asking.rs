@@ -26,6 +26,7 @@ use co_core::{
     Refusal,
     SECURITY_AUDITOR,
     Sha,
+    Subject,
 };
 use co_github::{
     Answers,
@@ -777,13 +778,25 @@ impl Company<'_, Store> {
     /// calls and lints the security auditor where a review group is the auditor's alone, else a developer; about points
     /// the role [`PointJudge::point_judge`] names, else that same one. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
-    /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
+    /// live head, or for a change that no pull request shows; `linted` gives what the lints say of it, asked for the one
+    /// that judges alone.
     pub fn weigh(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
         linted: impl FnOnce() -> Option<Linted>,
     ) -> Result<Weighed, CompanyError> {
+        let shown = match asked.subject {
+            Subject::Change(_) => {
+                let task = self.store.as_ref().load(asked.task_id)?;
+                task.link_of(asked.subject).map(Subject::PullRequest)
+            }
+            _ => None,
+        };
+        let asked = &Judgment {
+            subject: shown.as_ref().unwrap_or(asked.subject),
+            ..*asked
+        };
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
             Some(questions) => {

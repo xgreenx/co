@@ -8,6 +8,9 @@ use std::{
 };
 
 use co_core::{
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     PrOutside,
     PrRow,
     PrSettled,
@@ -2206,5 +2209,30 @@ fn the_changed_files_are_read_in_one_call() -> Outcome {
         texts,
         [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]
     );
+    Ok(())
+}
+
+/// A request that shows a change is asked the same under both names. Break: look for the questions of a link alone.
+#[test]
+fn a_verdict_by_the_change_s_number_waits_for_the_same_answers() -> Outcome {
+    let mut case = Case::by_role()?;
+    let change = ChangeId::after(0);
+    let opened = ChangeOpened {
+        change,
+        repo: pull(URL).repo,
+        branch: "brakes".to_owned(),
+        base: case.head.clone(),
+        head: case.head.clone(),
+    };
+    case.desk.write_as("developer", opened)?;
+    let shown = ChangeShown {
+        change,
+        url: pull(URL),
+    };
+    case.desk.write_as("developer", shown)?;
+    let by_link = case.own_refused("peer", &[], &[])?;
+    assert!(by_link.contains("2 question(s)"), "{by_link}");
+    case.nine = Subject::Change(change);
+    assert_eq!(case.own_refused("peer", &[], &[])?, by_link);
     Ok(())
 }
