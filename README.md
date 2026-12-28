@@ -148,7 +148,7 @@ The page then shows both tasks. Its address and its owner stand under `[site]` i
 
 A company is a folder below your home: a git repository of its own, with its settings in `build`. It needs no server and no account.
 
-1. **Get the program:** [download it](#download) or [build it](#build).
+1. **Get the program:** [download it](#download) or [build it](#build). It needs git 2.42 or newer, which `git --version` shows; a newer one comes with Apple's current command line tools or [from git](https://git-scm.com/download/mac).
 2. **Make the company** in an empty folder. `--project` names a git repository of yours that it works on, once for each; the project gets no file:
    ```sh
    mkdir ~/company && cd ~/company
