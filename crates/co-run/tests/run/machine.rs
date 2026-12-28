@@ -74,7 +74,7 @@ impl Bench {
         let folder = self.folder.path().display();
         let said: String = lines
             .iter()
-            .map(|line| format!("printf '%b\\n' '{line}'\n"))
+            .map(|line| format!("printf '%b\\n' '{}'\n", line.replace('\'', r"'\''")))
             .collect();
         let machine = self.machine(&format!(
             "cat > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
