@@ -45,6 +45,10 @@ use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
 use co_usage::tokens::PriceList;
+use co_watch::unreleased::{
+    Switch,
+    Unreleased,
+};
 use co_web::{
     WebPage,
     sample,
@@ -152,6 +156,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.unreleased(&build);
         found.members(&build, expected.as_ref(), staff);
         found.company(&root, &build, env);
         found.texts(&root, &build);
@@ -309,6 +314,24 @@ impl Found {
         });
         self.wrong.extend(nobody);
         Ok(())
+    }
+
+    /// Each switch that is off has its entry in `unreleased.toml`, and each entry a switch that is off, where the company has
+    /// that file.
+    fn unreleased(&mut self, build: &Build) {
+        let file = format!("build/{}", Unreleased::FILE);
+        // A file that does not read is told among the tables.
+        let Ok(Some(unreleased)) = Unreleased::of(build) else {
+            return;
+        };
+        let off: Vec<Switch> = Setting::ALL
+            .into_iter()
+            .flat_map(|setting| setting.off(build).unwrap_or_default())
+            .collect();
+        let faults = self.hold(&file, unreleased.faults(build, &off));
+        let faults = faults.into_iter().flatten();
+        self.wrong
+            .extend(faults.map(|fault| format!("{file}: {fault}")));
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`

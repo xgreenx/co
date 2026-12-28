@@ -53,6 +53,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# toml: the value of any key of the settings.
+toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -73,7 +75,6 @@ co-watch = { path = ".", features = ["test-helpers"] }
 # percent-encoding: the query strings a test reads back.
 percent-encoding.workspace = true
 tempfile.workspace = true
-toml.workspace = true
 
 [lints]
 workspace = true
