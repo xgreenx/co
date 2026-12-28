@@ -429,7 +429,7 @@ impl TellsCompares for Copies {
         self.lists.or(repo, (base, head), || {
             self.told(repo, &[base, head], |copy| {
                 match self.filed(copy, repo, (base, head))? {
-                    Some(filed) => Ok(Some(filed)),
+                    Some(filed) => Ok(Some(Arc::new(filed.without_patches()))),
                     None => Ok(copy.listed(base, head)?.map(Arc::new)),
                 }
             })

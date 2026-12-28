@@ -1366,16 +1366,23 @@ fn a_list_that_is_kept_is_no_compare() {
     assert!(copies.compare(&name, (&between, &after)).is_err());
 }
 
-/// Break: look on disk for a compare with its lines alone.
+/// Breaks: look on disk for a compare with its lines alone; or keep those with the list, where no bound counts them.
 #[test]
 fn a_list_of_the_files_is_told_by_a_compare_on_disk() {
     let shelf = Shelf::open();
     let [before, _, after] = shelf.two_changes();
     let first = shelf.compared(&before, &after).expect("git tells it");
-    let copies = shelf.copies();
+    let copies = shelf.copies().holding(1);
     let list = || copies.listed(&repo(REPO), (&before, &after));
     let (programs, listed) = started(list);
-    assert_eq!((programs, listed.expect("it is kept")), (1, first));
+    let mut without = Compare::clone(&first);
+    for file in &mut without.files {
+        assert!(file.patch.take().is_some(), "{file:?}");
+    }
+    assert_eq!(
+        (programs, listed.expect("it is kept")),
+        (1, Arc::new(without))
+    );
     let holds = |newer, older| copies.holds(&repo(REPO), newer, older);
     let (programs, held) =
         started(|| (holds(&after, &before).ok(), holds(&before, &after).ok()));
