@@ -999,10 +999,19 @@ fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the watch pass over the time; tell that the next build would end so too.
+/// The build script is compiled by a build before, in which it returns at once: the time that ends the other is its run's
+/// alone, however long the compiler takes. Breaks: let the watch pass over the time; tell that the next build would end
+/// so too.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
-    let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
+    let main = "fn main() {\n";
+    let returns =
+        "    if !std::path::Path::new(\"endless\").exists() {\n        return;\n    }\n";
+    let script = leaves_one("loop {}").replacen(main, &format!("{main}{returns}"), 1);
+    let project = Project::of(&[("build.rs", &script)])?;
+    project.compiled(Bounds::default())??;
+    // A script that names no file runs again once any file of its package is new.
+    project.write("endless", "")?;
     let began = Instant::now();
     let ended = project.ended(Bounds {
         time: Duration::from_secs(20),
