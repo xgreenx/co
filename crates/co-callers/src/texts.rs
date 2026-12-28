@@ -29,6 +29,45 @@ pub struct Files<'c> {
     pub runner: &'c dyn CommandRunner,
 }
 
+/// The id of what each file of a commit holds, by its path.
+#[derive(Debug)]
+pub(crate) struct Ids(pub(crate) BTreeMap<String, String>);
+
+impl Ids {
+    /// Those of the file or the folder `path`, all for an empty one; none where nothing stands there.
+    pub(crate) fn below<'i>(
+        &'i self,
+        path: &str,
+    ) -> impl Iterator<Item = (&'i String, &'i String)> {
+        let from = self.0.range(path.to_owned()..);
+        let all = from.take_while({
+            let path = path.to_owned();
+            move |(file, _)| file.starts_with(&path)
+        });
+        let path = path.to_owned();
+        all.filter(move |(file, _)| {
+            let below = file.strip_prefix(&path).unwrap_or_default();
+            path.is_empty() || below.is_empty() || below.starts_with('/')
+        })
+    }
+
+    /// Where `path` leads from the folder `from`; none outside of the repository.
+    pub(crate) fn led(from: &str, path: &str) -> Option<String> {
+        let mut led: Vec<&str> =
+            from.split('/').filter(|part| !part.is_empty()).collect();
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    led.pop()?;
+                }
+                part => led.push(part),
+            }
+        }
+        Some(led.join("/"))
+    }
+}
+
 impl Files<'_> {
     /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
     pub fn paths(&self) -> Result<Vec<String>, RunError> {
@@ -51,6 +90,22 @@ impl Files<'_> {
         Ok(paths
             .map(|path| String::from_utf8_lossy(path).into_owned())
             .collect())
+    }
+
+    /// The id of what each file holds, by its path.
+    pub(crate) fn ids(&self) -> Result<Ids, RunError> {
+        let command =
+            Command::git(["ls-tree", "-r", "-z", self.commit.as_str(), "--"], GIT)
+                .cwd(self.clone)
+                .env(Env::current().real().for_repo());
+        let listed = self.runner.run(&command)?.checked()?.stdout;
+        let listed = String::from_utf8_lossy(&listed);
+        // `<mode> <kind> <id>`, a tab and the path.
+        let files = listed.split_terminator('\0').filter_map(|line| {
+            let (about, path) = line.split_once('\t')?;
+            Some((path.to_owned(), about.to_owned()))
+        });
+        Ok(Ids(files.collect()))
     }
 
     /// What `git cat-file` with `batch` says of each of `files`, in their order.
