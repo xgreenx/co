@@ -1157,16 +1157,14 @@ impl Mailroom {
         inbox.is_some_and(|inbox| inbox.open().any(|ask| ask.sent.sender == asker))
     }
 
-    /// The asks of `asker`'s that somebody owes it an answer to, but for those that carry a question: it tells itself what
-    /// it is about.
+    /// The asks of `asker`'s that somebody owes it an answer to, one that its reader handed on among them as it was sent;
+    /// but for those that carry a question: it tells itself what it is about.
     pub fn awaits(&self, asker: &str) -> BTreeSet<OpenAsk> {
         let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.filter(|ask| ask.sent.sender == asker)
-            .filter(|ask| self.question_of(ask.sent.id).is_none())
-            .map(|ask| OpenAsk {
-                id: ask.sent.id,
-                at: ask.sent.at,
-                about: ask.sent.about.clone(),
+        open.filter(|ask| self.question_of(ask.sent.id).is_none())
+            .filter_map(|ask| match self.index.firsts.get(&ask.sent.id) {
+                Some(first) => (first.asker == asker).then(|| first.ask.clone()),
+                None => (ask.sent.sender == asker).then(|| OpenAsk::of(&ask.sent)),
             })
             .collect()
     }
@@ -1434,6 +1432,24 @@ pub struct OpenAsk {
     pub about: Option<Subtask>,
 }
 
+impl OpenAsk {
+    fn of(sent: &Sent) -> OpenAsk {
+        OpenAsk {
+            id: sent.id,
+            at: sent.at,
+            about: sent.about.clone(),
+        }
+    }
+}
+
+/// An ask as it was sent, before its reader handed it on.
+#[derive(Clone, Debug)]
+struct FirstAsk {
+    /// Who sent it.
+    asker: String,
+    ask: OpenAsk,
+}
+
 /// A message's line in the log, read alone: one read of its bytes, checked against the digest the fold took of them.
 #[derive(Debug)]
 pub struct Line {
@@ -1566,6 +1582,8 @@ struct Index {
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
     handed: HashMap<MessageId, MessageId>,
+    /// The ask that a chain of hands began with, by the last ask it was passed on as, until that one is resolved.
+    firsts: HashMap<MessageId, FirstAsk>,
     /// The members with asks parked until an event that has not come, by the event: an answer or a pull request's
     /// end. A park until a time waits for no line.
     waiting: HashMap<Until, Vec<String>>,
@@ -1653,6 +1671,7 @@ impl Index {
                 self.files
                     .extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {
+                    self.keeps_first(sent, reply);
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
                     self.inbox(holder).resolved(reply);
                 }

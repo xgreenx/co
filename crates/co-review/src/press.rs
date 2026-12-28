@@ -36,7 +36,6 @@ use co_store::{
         Carries,
         CarryError,
         ChangedPaths,
-        Judge,
         NoReviews,
         Task,
         Tasks as _,
@@ -330,7 +329,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 | StopKind::Review
                 | StopKind::Run
                 | StopKind::ToRead
-                | StopKind::Checks => notes.push(why),
+                | StopKind::Checks
+                | StopKind::Beside => notes.push(why),
             }
         }
         if state.standing.merge.status == MergeStatus::Unknown {
@@ -409,9 +409,9 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        let judge = Judge { table, github };
         let pin = |_: &[FileDiff]| state.pin(github, table, &NoReviews).cloned();
-        let mut needs = match judge.ruled(pr, &state.approved.said, Some(files), pin)? {
+        let said = &state.approved.said;
+        let mut needs = match said.ruled(table, &pr.repo, Some(files), pin)? {
             Ruling::Owner(why) => vec![why.plain()],
             Ruling::Company => Vec::new(),
         };

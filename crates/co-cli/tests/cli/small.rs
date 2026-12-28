@@ -459,6 +459,7 @@ impl Office {
             lints: Box::new(Quiet),
             questions: Box::new(Quiet),
             stages: Box::new(Untold),
+            moves: Box::new(Untold),
         }
     }
 

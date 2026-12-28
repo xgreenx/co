@@ -68,7 +68,7 @@
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-taken","session":"local_s","row":"A","name":"dev-2"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-given","session":"local_s","row":"A","member":"local_dev","name":"dev-2"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-waits","session":"local_s","row":"A","on":"the next refused push"}
-{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"}}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"},"shown":[{"says":"The page opens.","saw":"it opened"}],"unsaid":["It prints."]}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"fails":"the second row is missing"}}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-later","session":"local_s","row":"A","requests":["https://github.com/acme/site/pull/7"],"comes":"the page"}
 {"v":1,"at":"2026-12-26T17:00:00+00:00","kind":"shape-asked","session":"local_s","row":"A","answer":"Another main object: none","seconds":90}
