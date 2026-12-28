@@ -831,6 +831,9 @@ fn a_command_says_which_request_and_row_it_is_about() {
         Some(one.clone())
     );
     assert_eq!(about("verdict T-0001 route approve"), None);
+    let pass = |change: &str| about(&format!("pr pass {change} --file a.rs --because b"));
+    assert_eq!(pass(URL), Some(one.clone()));
+    assert_eq!(pass("C-0001"), None);
     let leads = [MANAGER, TEAM_LEAD, SECURITY_AUDITOR];
     let merge = one.clone().heeding(leads);
     assert_eq!(about(&format!("pr merge {URL} --at {sha}")), Some(merge));

@@ -13,6 +13,7 @@ use co_command::ghapp::{
 };
 use co_core::{
     Build,
+    ChangeName,
     Config,
     PullRequestRef,
     QuestionId,
@@ -103,12 +104,12 @@ impl Holds for Told<'_, '_> {
 impl HeadLints for Told<'_, '_> {
     fn stops(
         &self,
-        pr: &PullRequestRef,
+        change: &ChangeName,
         head: &Sha,
         passed: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {
         let head = StopsAsk {
-            pr: pr.clone(),
+            name: change.clone(),
             sha: head.clone(),
             passed: passed.clone(),
         };

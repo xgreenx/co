@@ -29,6 +29,7 @@ use co_core::{
     Acts,
     At,
     Build,
+    ChangeName,
     Config,
     Decision,
     PrState,
@@ -155,7 +156,7 @@ impl Holds for Quiet {
 impl HeadLints for Quiet {
     fn stops(
         &self,
-        _: &PullRequestRef,
+        _: &ChangeName,
         _: &Sha,
         _: &UnreadFiles,
     ) -> Result<Option<Gap>, Refusal> {

@@ -16,6 +16,7 @@ use co_callers::{
     Switched,
 };
 use co_core::{
+    ChangeName,
     Clock as _,
     PrState,
     PullRequestRef,
@@ -178,7 +179,7 @@ impl<G: GitHub> GuardRuns<G> {
         let authors = self.staff.authors()?;
         let names = self.staff.members()?.directory;
         let named = |pr: &PullRequestRef| {
-            let author = authors.get(pr)?;
+            let author = authors.get(&ChangeName::from(pr.clone()))?;
             Some((names.names.get(&author.session)?, &author.task))
         };
         let due: Vec<PullRequestRef> = due
@@ -346,8 +347,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
                 }
             }
         }
-        let links: BTreeSet<String> =
-            open.iter().map(|request| request.pr.to_string()).collect();
+        let links: BTreeSet<String> = open
+            .iter()
+            .map(|request| request.name.to_string())
+            .collect();
         told.0.retain(|link, _| {
             let of_unknown = |pr: PullRequestRef| unknown.contains(&pr.repo);
             links.contains(link) || link.parse().is_ok_and(of_unknown)
@@ -355,20 +358,20 @@ impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
         let due = open
             .into_iter()
             .filter(|request| request.ours && !request.draft)
-            .filter(|request| match told.0.get(&request.pr.to_string()) {
+            .filter(|request| match told.0.get(&request.name.to_string()) {
                 None => true,
                 Some(Looked::Over) => false,
                 Some(Looked::Nothing { head, base }) => {
-                    *head != request.head || *base != request.base
+                    *head != request.head || request.base.branch() != Some(base)
                 }
             });
         let mut read = Vec::new();
         for request in due {
-            match self.shelf(&request.pr.repo).change_waits(&request.head) {
+            match self.shelf(request.name.repo()).change_waits(&request.head) {
                 Ok(true) => {}
-                Ok(false) => read.push(request.pr),
+                Ok(false) => read.extend(request.name.pull_request().cloned()),
                 Err(error) => {
-                    tracing::warn!(pr = %request.pr, %error, "guard-runs: its index was not read");
+                    tracing::warn!(name = %request.name, %error, "guard-runs: its index was not read");
                 }
             }
         }

@@ -41,7 +41,6 @@ impl Starting<'_> {
         let Common {
             carry,
             daemon,
-            standings,
             indexes_heard,
             ..
         } = self.common;
@@ -68,7 +67,8 @@ impl Starting<'_> {
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
             build: daemon.build.clone(),
-            reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
+            reviewed: Arc::clone(&self.common.open_changes) as Arc<dyn Reviewed>,
+            here: daemon.here(),
             runs,
             heard: indexes_heard.clone(),
             mains: MainNames::default(),

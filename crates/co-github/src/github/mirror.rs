@@ -28,6 +28,7 @@ use co_core::{
     FileStamp,
     Fork,
     Holds,
+    Home,
     IfThere as _,
     PrState,
     PullRequestRef,
@@ -35,6 +36,7 @@ use co_core::{
     Repo,
     RunError,
     Sha,
+    company::Place,
 };
 use co_sys::OwnFolder as _;
 
@@ -92,6 +94,14 @@ const FETCH: [&str; 5] = [
     "--no-write-fetch-head",
 ];
 
+/// How git reads a checkout on this computer: from its folder alone, where nobody signs in.
+static CHECKOUTS: Source = Source {
+    address: String::new(),
+    protocol: "file",
+    login: FetchLogin::Nobody,
+    checkouts: BTreeMap::new(),
+};
+
 /// The commits that one commit holds and another lacks.
 #[derive(Clone, Debug)]
 pub(crate) enum Commits {
@@ -128,6 +138,17 @@ pub struct Source {
     pub protocol: &'static str,
     /// Who signs in.
     pub login: FetchLogin,
+    /// The repositories that stand on this computer: each is fetched from its checkout, and from nowhere else.
+    pub checkouts: BTreeMap<Repo, Checkout>,
+}
+
+/// The checkout of a repository that no server holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkout {
+    /// Its folder.
+    pub folder: PathBuf,
+    /// The full name of its main branch, whichever one is checked out.
+    pub main: String,
 }
 
 impl Source {
@@ -137,21 +158,48 @@ impl Source {
             address: "https://github.com/".to_owned(),
             protocol: "https",
             login,
+            checkouts: BTreeMap::new(),
+        }
+    }
+
+    /// The same, with the checkouts of `places` below `home`.
+    pub fn with_places(self, places: &[Place], home: &Home) -> Source {
+        let checkouts = places.iter().map(|place| {
+            let checkout = Checkout {
+                folder: place.folder(home),
+                main: place.main_ref(),
+            };
+            (place.repo.clone(), checkout)
+        });
+        Source {
+            checkouts: checkouts.collect(),
+            ..self
         }
     }
 
     /// The copy of `repo` in the bare repository at `path`.
     fn at(&self, repo: &Repo, path: PathBuf) -> Mirror<'_> {
+        let (source, address, tip) = match self.checkouts.get(repo) {
+            Some(Checkout { folder, main }) => {
+                (&CHECKOUTS, folder.display().to_string(), main.clone())
+            }
+            None => {
+                let address = format!("{}{repo}.git", self.address);
+                (self, address, "HEAD".to_owned())
+            }
+        };
         let mut git = Tool::own_git().with_deadline(DEADLINE);
         let settings = AS_THEY_STAND.map(|(name, value)| (name.into(), value.into()));
         git.env.0.extend(settings);
-        if self.login == FetchLogin::Nobody {
+        if source.login == FetchLogin::Nobody {
             // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());
         }
         Mirror {
-            source: self,
+            source,
             repo: repo.clone(),
+            address,
+            tip,
             path,
             git,
             forks: None,
@@ -360,6 +408,10 @@ impl Refs {
 pub struct Mirror<'m> {
     source: &'m Source,
     repo: Repo,
+    /// Where git finds the repository.
+    address: String,
+    /// The ref of its newest commit there.
+    tip: String,
     path: PathBuf,
     git: Tool,
     /// Where it keeps what git tells of where two commits part.
@@ -420,7 +472,7 @@ impl Mirror<'_> {
         self.git.env.0.remove(OsStr::new(SHALLOW));
         self.open()?;
         let call = [&FETCH[..], &["--depth", "1"]].concat();
-        self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
+        self.asks(&call, &[format!("+{}:{}", self.tip, Mirror::NEWEST)])?;
         self.weighed()
     }
 
@@ -708,8 +760,7 @@ impl Mirror<'_> {
             .flat_map(|one| ["-c", one.as_str()])
             .collect();
         args.extend(call);
-        let address = format!("{}{}.git", self.source.address, self.repo);
-        args.push(&address);
+        args.push(&self.address);
         args.extend(refs.iter().map(String::as_str));
         self.git(&args)
     }
