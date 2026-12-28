@@ -261,7 +261,7 @@ The sample's `.gitignore` keeps the program, its link, the prompts' exports and 
 
 ### Role prompts
 
-Where `company.toml` names a `repository`, it has to stand on GitHub first, and `origin` is its https address, `https://github.com/<login>/<repository>`: `co` refuses to push anywhere else. Without one, leave out each push below. Each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`.
+Where `company.toml` names a `repository`, it has to stand on GitHub first, and `origin` is its https address, `https://github.com/<login>/<repository>`: `co` refuses to push anywhere else. Where its default branch is not called `main`, `settings lay` writes `main = "trunk"` below it once origin has its branches; where origin has a `main` too, write the line yourself, and `co settings check` tells you when the two differ. Without a repository there, leave out each push below. Each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s main branch.
 
 Several companies can share the texts: put them into a repository of their own and name it as `repo` in `roles.toml`, with the full id of a commit there as `commit`, and a new one whenever a text changes. The files that `read` and `[[personality.start]]` name stand there too; `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt. A role with a `text`, such as `text = "build/roles/developer.md"`, takes that file of the company in place of the two in `agents`.
 
@@ -269,7 +269,7 @@ Several companies can share the texts: put them into a repository of their own a
 
 ### Task store
 
-Commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
+Commit `build` and `.claude`, and push them to the main branch. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
 ```sh
 bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
 git -C .tasks push -u origin tasks
@@ -437,10 +437,12 @@ It says what the project gets and what is still missing; it then ends with 3. It
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
+- **A package that asks a network or a database** goes there too, as `[[package]]` with the `name` of the crate that defines the call and the `calls` that ask: `ask-in-loop` then names a loop that calls one for each item. The usual ones are known, in [this file](crates/co-callers/src/lints/packages.toml).
 - **A new version of `co`** whose clippy or `co-facts` changed reads each main branch and each open pull request anew, and compiles every crate of the project once more for it. What the version before read serves until then.
+- **A part that cannot be read**, such as a crate that does not compile, leaves the rest: one line names it with the reason. Where the cause may pass, such as no network, it is tried again after an hour.
 - **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands above them. The compiler of TypeScript reads them, installed as the next line says, and the project's packages are needed nowhere: a name of one of its own leads to the source.
 - **The lints of JavaScript and TypeScript** ask the compiler of TypeScript itself: branches on one value with the cases left out, flags that stand for one state, a loop in a loop over the same data, a request in a loop, and a name that nobody uses. The daemon's machine needs the folder `~/.local/share/co-typescript` with `node`, a link to Node 22 or newer, and `node_modules/typescript` 7.1.2, installed there by `npm install --prefix ~/.local/share/co-typescript --ignore-scripts typescript@7.1.2`. The commits of outside authors are read in the sandbox of macOS.
-- **Solidity** gets the traces too, for each `foundry.toml` outside folders of libraries and tests. The daemon's machine needs the version of solc that the project names, installed by forge, such as with `forge build` in any project of that version. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
+- **Solidity** gets the traces too, with or without a `foundry.toml`. The daemon's machine needs a version of solc that the project names or that its `pragma` lines allow, installed by forge or by `svm install`. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
 
 ## Test

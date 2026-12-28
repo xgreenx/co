@@ -25,7 +25,7 @@ use co_github::{
 };
 
 /// The branch that a program is built from.
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Tells whether a program that serves holds a commit of its repository.
 pub trait Program: Send + Sync {

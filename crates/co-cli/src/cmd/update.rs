@@ -38,21 +38,25 @@ use co_core::{
     Ancestry,
     Command,
     CommandRunner,
+    DefaultBranch,
     Done,
     Env,
+    GitDir,
     Hex as _,
     Holds,
-    LOCAL_MAIN,
-    ORIGIN_MAIN,
+    NamedBy,
+    ORIGIN_UNTOLD,
     Refusal,
     Replace,
     RunError,
     Sha,
     System,
     company::{
+        MAIN,
         PROGRAM_REPOSITORY,
         Settings,
         SettingsError,
+        USUAL_MAIN,
         main_ref,
     },
 };
@@ -245,31 +249,53 @@ impl UpdateArgs {
                 .and_then(Done::checked)
                 .map(|shown| shown.stdout)
         };
-        let remote = |text: &[u8]| {
-            let read = Settings::read(&missing, &String::from_utf8_lossy(text));
-            read.ok().map(|settings| settings.remote)
-        };
+        let read =
+            |text: &[u8]| Settings::read(&missing, &String::from_utf8_lossy(text)).ok();
         let address = ["config", "--get", "remote.origin.url"];
         let address = System::default().run(&Command::git(address, START).cwd(checkout));
         // git exits with 1 where nothing sets it; where git did not say, there may be one.
         let has_origin = !address.is_ok_and(|asked| asked.code == Some(1));
-        let origins = held(ORIGIN_MAIN);
-        let own = held(LOCAL_MAIN).ok();
-        let own = own.filter(|text| remote(text) == Some(false));
+        // The settings that name the branch are what is looked for: the clone was told origin's, and settings without a
+        // repository count on the branch that they themselves name.
+        let origins_main = GitDir::of(checkout).and_then(|clone| clone.origin_main());
+        let is_told = origins_main.is_some();
+        let origins_main = origins_main.map_or_else(
+            || {
+                let (name, by) = (USUAL_MAIN.to_owned(), NamedBy::Clone);
+                DefaultBranch { name, by }.in_clone()
+            },
+            |main| main.in_clone(),
+        );
+        let origins = held(&origins_main);
+        let on = ["symbolic-ref", "-q", "--short", "HEAD"];
+        let on = System::default().run(&Command::git(on, START).cwd(checkout));
+        let on = on.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned());
+        let own = [Some(USUAL_MAIN.to_owned()), on.ok()];
+        let own = own.into_iter().flatten().find_map(|name| {
+            let by = NamedBy::Settings;
+            let main = DefaultBranch { name, by };
+            let text = held(&main.in_clone()).ok()?;
+            let settings = read(&text)?;
+            (!settings.remote && settings.main == main.name).then_some((main.name, text))
+        });
         // An `origin` left over from before and a commit that nobody reviewed look the same here.
         let origin_names_one = match &origins {
-            Ok(text) => remote(text) != Some(false),
+            Ok(text) => read(text).is_none_or(|settings| settings.remote),
             Err(_) => has_origin,
         };
-        if own.is_some() && origin_names_one {
+        if let Some((main, _)) = &own
+            && origin_names_one
+        {
             return refused(&format!(
-                "{LOCAL_MAIN} names no repository, and {ORIGIN_MAIN} does, or does not read. If the company left GitHub, \
-                 run `git remote remove origin`; else run `git fetch origin`, or take the change out of main"
+                "{main} names no repository, and {origins_main} does, or does not read. If the company left GitHub, run \
+                 `git remote remove origin`; else run `git fetch origin`, or take the change out of {main}"
             ));
         }
-        let written = match own.filter(|_| !has_origin).map_or(origins, Ok) {
+        let own = own.filter(|_| !has_origin).map(|(_, text)| text);
+        let written = match own.map_or(origins, Ok) {
             Ok(text) => missing.replace_with(&text),
-            Err(e) => return refused(&e),
+            Err(e) if is_told => return refused(&e),
+            Err(e) => return refused(&format!("{e}; {ORIGIN_UNTOLD}")),
         };
         if let Err(e) = written {
             return refused(&e);
@@ -796,19 +822,19 @@ impl Update<'_> {
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);
         match branch.trim() {
-            "main" => {}
+            on if on == MAIN => {}
             "" => {
                 return Err(Stop::new(
                     Some(&tree),
                     Step::OffMain,
-                    "the main checkout is on a detached HEAD, not main",
+                    format!("the main checkout is on a detached HEAD, not {MAIN}"),
                 ));
             }
             other => {
                 return Err(Stop::new(
                     Some(&tree),
                     Step::OffMain,
-                    format!("the main checkout is on {other}, not main"),
+                    format!("the main checkout is on {other}, not {MAIN}"),
                 ));
             }
         }

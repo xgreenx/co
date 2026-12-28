@@ -58,7 +58,11 @@ use co_core::{
     TEAM_LEAD,
     UNSTARTED,
     WATCHER,
-    company::Settings,
+    company::{
+        MAIN,
+        ORIGIN_MAIN,
+        Settings,
+    },
     daemon::StoreId,
 };
 use co_messages::messages::record::{
@@ -555,11 +559,8 @@ impl Copy {
         let checkout = self.checkout();
         self.lay_files(program, tables)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
-        self.commits(&checkout, "main", BUILT)?;
-        self.git(
-            &checkout,
-            &["update-ref", "refs/remotes/origin/main", "HEAD"],
-        )
+        self.commits(&checkout, &MAIN, BUILT)?;
+        self.git(&checkout, &["update-ref", &ORIGIN_MAIN, "HEAD"])
     }
 
     fn lay_files(&self, program: &Path, tables: &Path) -> io::Result<()> {

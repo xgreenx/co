@@ -148,7 +148,7 @@ impl Linked for Path {
 pub(crate) struct Clone {
     pub(crate) folder: TempDir,
     pub(crate) home: TempDir,
-    kept: TempDir,
+    pub(crate) kept: TempDir,
 }
 
 impl Clone {
@@ -257,7 +257,7 @@ impl Clone {
     }
 
     /// What solc was asked last; nothing where it was not started.
-    fn asked(&self) -> String {
+    pub(crate) fn asked(&self) -> String {
         fs::read_to_string(self.kept.path().join("empty/asked.json")).unwrap_or_default()
     }
 
@@ -299,7 +299,11 @@ impl Clone {
     /// What a change reaches that found each `old` where the project now has `new`: `(file, new, old)`.
     fn reaches(&self, change: &[(&str, &str, &str)]) -> Reaches {
         let base = self.commit(change);
-        let head = self.commit(&[]);
+        self.reaches_from(base, self.commit(&[]))
+    }
+
+    /// What the change from `base` to `head` reaches.
+    pub(crate) fn reaches_from(&self, base: Sha, head: Sha) -> Reaches {
         let index = self.read(&head).expect("an index");
         let asked = Asked {
             clone: self.folder.path(),
@@ -626,16 +630,19 @@ fn a_compiler_is_a_file_that_forge_installed() {
     fs::remove_file(&program).expect("removed");
     symlink(Path::new(FIXTURES).join("solc"), &program).expect("a link");
     let refused = clone.read(&clone.commit(&[])).expect_err("no index");
-    assert!(matches!(refused, NoPart::NotInstalled(_)), "{refused:?}");
+    assert!(
+        matches!(refused, NoPart::NotInstalled { .. }),
+        "{refused:?}"
+    );
     assert_eq!(
         refused.to_string(),
-        "solc 0.8.33 is not installed, by which the contracts are read"
+        "solc 0.8.33 is not installed, by which the contracts are read; `svm install 0.8.33` installs it"
     );
     assert_eq!(clone.asked(), "");
 }
 
-/// Breaks: take the newest compiler, whatever the contracts allow; or say of files that no compiler fits together that one is
-/// not installed.
+/// Breaks: take the newest compiler, whatever the contracts allow; or let a contract that asks for another version than what it
+/// imports take the others along.
 #[test]
 fn without_a_version_in_the_settings_the_contracts_name_it() {
     let clone = Clone::new();
@@ -649,19 +656,10 @@ fn without_a_version_in_the_settings_the_contracts_name_it() {
         .read(&clone.commit(&[unpinned, old]))
         .expect("0.8.33 is the newest that fits");
     let new = ("src/Roots.sol", pragma, "pragma solidity ^0.9.1;");
-    let newest = clone.commit(&[unpinned, new]);
-    let refused = clone.read(&newest).expect_err("no index");
-    assert!(matches!(refused, NoPart::NotInstalled(_)), "{refused:?}");
-    assert_eq!(
-        refused.to_string(),
-        "solc ^0.9.1 is not installed, by which the contracts are read"
-    );
-    write(&newer.with_file_name("0.9.1"), "solc-0.9.1", "no program");
-    let refused = clone.read(&newest).expect_err("no index");
-    assert!(
-        matches!(&refused, NoPart::InCommit(why) if why.contains("different versions of solc")),
-        "{refused:?}"
-    );
+    fs::remove_dir_all(&newer).expect("it goes");
+    let text = clone.text(&Machine::default(), &clone.commit(&[unpinned, new]));
+    let said = "The contracts in `chain/src/Roots.sol` were not read: no version of solc is known that fits ^0.8.20 and ^0.9.1, which the contracts ask for together.";
+    assert!(text.contains("Shop::pay") && text.contains(said), "{text}");
 }
 
 /// Breaks: fetch a library that is there; or fetch by another way than https.
@@ -815,7 +813,7 @@ fn the_longest_remapping_counts() {
 /// Breaks: take a refusal for now, or a machine without a network, for a library that is gone for good; or try again for
 /// good what never comes.
 #[test]
-fn where_github_gives_no_answer_now_the_index_waits() {
+fn a_library_that_github_does_not_give_now_leaves_the_rest_and_is_asked_for_again() {
     let clone = Clone::new();
     let (head, _kit) = clone.commit_apart(KIT);
     let on = |says| Machine {
@@ -827,13 +825,23 @@ fn where_github_gives_no_answer_now_the_index_waits() {
         "fatal: unable to access 'https://github.com/ada/kit/': The requested URL returned error: 429",
         "fatal: unable to access 'https://github.com/ada/kit/': The requested URL returned error: 503",
     ] {
-        let refused = clone.read_on(&on(says), &head).expect_err("no index");
-        assert!(matches!(refused, NoPart::NoNetwork(_)), "{refused:?}");
+        let text = clone.text(&on(says), &head);
+        let said = "The library `chain/lib/kit` was not read: https://github.com/ada/kit, which the commit names, gave no answer now.";
+        for part in ["Base::count", said, r#""later":true"#] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
     }
     let gone = "fatal: remote error: upload-pack: not our ref 1111111111111111111111111111111111111111";
-    clone
-        .read_on(&on(gone), &head)
-        .expect("an index without it");
+    let text = clone.text(&on(gone), &head);
+    assert!(!text.contains(r#""later""#), "{text}");
+    // The only contract that is read without it.
+    let folder = clone.folder.path();
+    folder.run(&["rm", "-q", "chain/src/Diamond.sol"]);
+    folder.run(&["commit", "-q", "-m", "without it"]);
+    let head = folder.head().parse().expect("a commit");
+    let silent = on("fatal: Could not resolve host: github.com");
+    let refused = clone.read_on(&silent, &head).expect_err("no index");
+    assert!(matches!(refused, NoPart::NoNetwork(_)), "{refused:?}");
 }
 
 /// Break: follow imports without an end, with a git started for each.
@@ -872,6 +880,35 @@ fn a_project_that_does_not_read_leaves_the_others() {
     assert!(text.contains("Shop::pay"), "{text}");
     let said = "The contracts in `zoo` were not read: the contracts lead out of their repository, so they are not read.";
     assert!(text.contains(said) && !text.contains("tests/zoo"), "{text}");
+}
+
+/// Break: pass over a project that holds no contract but in its tests without a word.
+#[test]
+fn a_project_without_contracts_is_named() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    write(folder, "zoo/foundry.toml", "");
+    write(folder, "zoo/test/Zoo.t.sol", "contract ZooTest {}\n");
+    let text = clone.text(&Machine::default(), &clone.commit(&[]));
+    let said =
+        "The project in `./zoo/` holds no contracts but tests, scripts and libraries.";
+    assert!(text.contains("Shop::pay") && text.contains(said), "{text}");
+    assert_eq!(text.matches("holds no contracts").count(), 1, "{text}");
+}
+
+/// Breaks: pass over a contract beside the folder of the contracts without a word; or name a script, or what another project
+/// below holds.
+#[test]
+fn a_contract_outside_of_the_folder_of_the_contracts_is_named() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    write(folder, "chain/old/Till.sol", "contract Till {}\n");
+    write(folder, "chain/script/Lay.s.sol", "contract Lay {}\n");
+    write(folder, "chain/zoo/hardhat.config.ts", "");
+    write(folder, "chain/zoo/contracts/Zoo.sol", "contract Zoo {}\n");
+    let text = clone.text(&Machine::default(), &clone.commit(&[]));
+    let said = "The contracts in `chain/old/Till.sol` were not read: they lie outside of `chain/src`.";
+    assert!(text.contains("Shop::pay") && text.contains(said), "{text}");
 }
 
 /// What solc answers with.

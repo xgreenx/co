@@ -109,6 +109,8 @@ impl Links {
         let mut making = Making::default();
         let all = || {
             let targets = crates.iter().enumerate();
+            // No test leads there, and what one uses its package's code does not.
+            let targets = targets.filter(|(_, (target, _))| !target.beside);
             targets.flat_map(|(number, (target, builds))| {
                 builds.iter().map(move |facts| (number, target, facts))
             })

@@ -26,6 +26,7 @@ use co_core::{
     Sha,
     ShortSha as _,
     System,
+    company::MAIN,
 };
 use co_github::{
     Commit,
@@ -144,7 +145,7 @@ impl Offer<'_> {
             "--repo",
             repo.as_str(),
             "--base",
-            "main",
+            &MAIN,
         ];
         let named = ["--head", branch, "--title", title, "--body-file", "-"];
         args.into_iter().chain(named).map(str::to_owned).collect()
@@ -529,9 +530,9 @@ impl Live<'_> {
         let here = self.here().commit("HEAD")?;
         if self.page_at(&here)?.rev != page.rev {
             let branch = self.here().git(&["branch", "--show-current"])?;
-            if branch.trim() != "main" {
+            if branch.trim() != MAIN {
                 return Err(Refusal::new(format!(
-                    "the main checkout is on {:?}, not main",
+                    "the main checkout is on {:?}, not {MAIN}",
                     branch.trim()
                 )));
             }

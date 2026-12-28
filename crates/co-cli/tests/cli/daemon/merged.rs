@@ -55,24 +55,31 @@ fn swapped(text: &str, old: &str, new: &str) -> String {
 /// A company on this computer alone, its daemon, and a checkout of dev-1's beside its main one.
 struct Alone {
     lab: Lab,
+    /// What it calls its main branch.
+    trunk: &'static str,
     main: PathBuf,
     own: PathBuf,
 }
 
 impl Alone {
-    fn open() -> Result<Alone, Box<dyn Error>> {
+    /// The company whose main branch is called `trunk`, the only branch of its main checkout.
+    fn open(trunk: &'static str) -> Result<Alone, Box<dyn Error>> {
         let lab = Lab::installed_with(|build| {
             let (settings, gate) =
                 (build.join("company.toml"), build.join("approvals.toml"));
             let text = fs::read_to_string(&settings)?;
             let text = swapped(&text, "\nrepository = \"ada/company\"\n", "\n");
             let text = swapped(&text, "checkout = \"company\"", "checkout = \"main\"");
+            let named = format!("[company]\nmain = {trunk:?}\n");
+            let text = swapped(&text, "[company]\n", &named);
             fs::write(&settings, text)?;
             let text = fs::read_to_string(&gate)?;
             fs::write(&gate, swapped(&text, TAKEN, MAIN))
         })?;
         let main = lab.home.path().join("main");
         let own = lab.home.path().join("own");
+        git(&main, &["branch", "-q", "-M", trunk]);
+        git(&main, &["update-ref", "-d", "refs/remotes/origin/main"]);
         git(
             &main,
             &[
@@ -84,7 +91,12 @@ impl Alone {
                 &own.to_string_lossy(),
             ],
         );
-        Ok(Alone { lab, main, own })
+        Ok(Alone {
+            lab,
+            trunk,
+            main,
+            own,
+        })
     }
 
     /// The installed program as the daemon of the store. It says on its errors that it serves.
@@ -151,9 +163,86 @@ impl Alone {
         Ok(task.id)
     }
 
+    /// The commit that its main branch is at.
+    fn head(&self) -> String {
+        git(&self.main, &["rev-parse", self.trunk])
+            .trim()
+            .to_owned()
+    }
+
     /// co with `args` in the checkout at `folder`, as `member`'s session; `text` is its input.
     fn co(&self, member: &str, folder: &Path, text: &str, args: &[&str]) -> Ran {
         Ran::of(self.lab.co(member, text, args).current_dir(folder))
+    }
+
+    /// A change of who merges is opened, read and merged; only the rules of the main branch say by whom.
+    fn merges_by_its_main_branch(&self) -> Result<(), Box<dyn Error>> {
+        let task = self.task()?;
+        let gate = self.own.join("build/approvals.toml");
+        let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
+        fs::write(&gate, &wider)?;
+        fs::write(self.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
+        fs::write(self.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
+        git(&self.own, &["add", "a.ts", "b.ts"]);
+        git(&self.own, &["commit", "-qam", "A developer merges"]);
+        let head = git(&self.own, &["rev-parse", "HEAD"]).trim().to_owned();
+        let before = self.head();
+
+        // A daemon reads the settings of the checkout as it starts.
+        let edited = self.main.join("build/approvals.toml");
+        let rules = fs::read_to_string(&edited)?;
+        fs::write(&edited, &wider)?;
+        let _serving = self.serving()?;
+
+        let opened = self.co(
+            "local_dev",
+            &self.own,
+            "A developer merges.",
+            &["change", "open", &task, "--body-file", "-"],
+        );
+        assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
+        let merge =
+            |member: &str| self.co(member, &self.own, "", &["change", "merge", "C-0001"]);
+        let refuses = |why: &str, member: &str| {
+            let refused = merge(member);
+            assert_ne!(refused.code, Some(0), "{}", refused.out);
+            assert!(refused.err.contains(why), "{}", refused.err);
+            assert_eq!(self.head(), before);
+        };
+        refuses("manager", "local_dev");
+        refuses("the approve of", "local_boss");
+        fs::write(&edited, &rules)?;
+
+        let review = self.lab.home.path().join("review.json");
+        fs::write(&review, REVIEW)?;
+        let review = review.to_string_lossy();
+        let read = [
+            "verdict",
+            &task,
+            "C-0001",
+            "--sha",
+            &head,
+            "--findings",
+            &review,
+        ];
+        for reviewer in ["local_peer", "local_lead"] {
+            let read = self.co(reviewer, &self.own, "", &read);
+            assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
+        }
+        refuses("manager", "local_dev");
+        let lints = self.main.join("build/lints.toml");
+        let stood = fs::read_to_string(&lints)?;
+        fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
+        refuses("value-written-twice, b.ts:1", "local_boss");
+        fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
+        let merged = merge("local_boss");
+        assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
+        let unread = "the compiler's lints look at the commits of pull requests alone";
+        assert!(merged.out.contains(unread), "{}", merged.out);
+        fs::write(&lints, stood)?;
+        assert_eq!(self.head(), head);
+        assert_eq!(fs::read_to_string(&edited)?, wider);
+        Ok(())
     }
 }
 
@@ -161,72 +250,11 @@ impl Alone {
 /// refuses; or keep to itself which files no lint read.
 #[test]
 fn neither_an_edit_nor_the_change_itself_says_who_merges() -> Result<(), Box<dyn Error>> {
-    let company = Alone::open()?;
-    let task = company.task()?;
-    let gate = company.own.join("build/approvals.toml");
-    let wider = swapped(&fs::read_to_string(&gate)?, MAIN, WIDER);
-    fs::write(&gate, &wider)?;
-    fs::write(company.own.join("a.ts"), "export const lamp = '#123ABC';\n")?;
-    fs::write(company.own.join("b.ts"), "export const ink = '#123ABC';\n")?;
-    git(&company.own, &["add", "a.ts", "b.ts"]);
-    git(&company.own, &["commit", "-qam", "A developer merges"]);
-    let head = git(&company.own, &["rev-parse", "HEAD"]).trim().to_owned();
-    let before = git(&company.main, &["rev-parse", "main"]);
+    Alone::open("main")?.merges_by_its_main_branch()
+}
 
-    // A daemon reads the settings of the checkout as it starts.
-    let edited = company.main.join("build/approvals.toml");
-    let rules = fs::read_to_string(&edited)?;
-    fs::write(&edited, &wider)?;
-    let _serving = company.serving()?;
-
-    let opened = company.co(
-        "local_dev",
-        &company.own,
-        "A developer merges.",
-        &["change", "open", &task, "--body-file", "-"],
-    );
-    assert_eq!(opened.code, Some(0), "{}{}", opened.out, opened.err);
-    let merge = |member: &str| {
-        company.co(member, &company.own, "", &["change", "merge", "C-0001"])
-    };
-    let refuses = |why: &str, member: &str| {
-        let refused = merge(member);
-        assert_ne!(refused.code, Some(0), "{}", refused.out);
-        assert!(refused.err.contains(why), "{}", refused.err);
-        assert_eq!(git(&company.main, &["rev-parse", "main"]), before);
-    };
-    refuses("manager", "local_dev");
-    refuses("the approve of", "local_boss");
-    fs::write(&edited, &rules)?;
-
-    let review = company.lab.home.path().join("review.json");
-    fs::write(&review, REVIEW)?;
-    let review = review.to_string_lossy();
-    let read = [
-        "verdict",
-        &task,
-        "C-0001",
-        "--sha",
-        &head,
-        "--findings",
-        &review,
-    ];
-    for reviewer in ["local_peer", "local_lead"] {
-        let read = company.co(reviewer, &company.own, "", &read);
-        assert_eq!(read.code, Some(0), "{}{}", read.out, read.err);
-    }
-    refuses("manager", "local_dev");
-    let lints = company.main.join("build/lints.toml");
-    let stood = fs::read_to_string(&lints)?;
-    fs::write(&lints, "[lint.value-written-twice]\nmode = \"refuse\"\n")?;
-    refuses("value-written-twice, b.ts:1", "local_boss");
-    fs::write(&lints, "[lint.loop-in-loop]\nmode = \"refuse\"\n")?;
-    let merged = merge("local_boss");
-    assert_eq!(merged.code, Some(0), "{}{}", merged.out, merged.err);
-    let unread = "the compiler's lints look at the commits of pull requests alone";
-    assert!(merged.out.contains(unread), "{}", merged.out);
-    fs::write(&lints, stood)?;
-    assert_eq!(git(&company.main, &["rev-parse", "main"]).trim(), head);
-    assert_eq!(fs::read_to_string(&edited)?, wider);
-    Ok(())
+/// Break: take `main` for the main branch of the company's own repository.
+#[test]
+fn a_change_goes_into_a_main_branch_of_another_name() -> Result<(), Box<dyn Error>> {
+    Alone::open("trunk")?.merges_by_its_main_branch()
 }

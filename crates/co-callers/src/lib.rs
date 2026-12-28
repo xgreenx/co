@@ -33,6 +33,7 @@ mod lints;
 mod loaded;
 mod making;
 mod manifests;
+mod missing;
 mod names;
 mod opened;
 mod own_tests;
@@ -79,6 +80,10 @@ pub use fenced::FencedError;
 pub use index::{
     Index,
     MAKER,
+};
+pub use lints::{
+    IN_LOOP,
+    NOT_KNOWN,
 };
 pub use making::{
     MakeError,

@@ -1577,7 +1577,7 @@ fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome 
 }
 
 /// The settings by which GitHub's macOS machines run the tests of a file that shows a word.
-const HOSTED: &str = r#"
+pub(crate) const HOSTED: &str = r#"
 [leaves.hosted."acme/tool"]
 starts = ["sandbox-exec", "BOX"]
 branch = "macos/"
@@ -1586,7 +1586,12 @@ jobs = ["Tests on macOS"]
 
 /// A bench with tests that start a sandbox: a module for macOS alone, and one test beside others.
 pub(crate) fn sandboxes() -> Outcome<Bench> {
-    let bench = Bench::with(&format!("{SETTINGS}{HOSTED}"))?;
+    boxed(HOSTED)
+}
+
+/// The same with the settings `hosted` of GitHub's macOS machines.
+pub(crate) fn boxed(hosted: &str) -> Outcome<Bench> {
+    let bench = Bench::with(&format!("{SETTINGS}{hosted}"))?;
     let starts = "mod node;\n\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
     bench.commit(&[
         ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),

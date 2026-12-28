@@ -75,10 +75,13 @@ use crate::{
         error::GitHubError,
         graphql::{
             ActivityRaw,
+            BRANCH_CHECKS,
+            BranchChecksRaw,
             ChecksRaw,
             FilesAt,
             HeadRaw,
             HistoryAt,
+            InRepository,
             LookRaw,
             MERGED,
             MergeStateRaw,
@@ -108,6 +111,7 @@ use crate::{
         },
         pull_request::{
             Activity,
+            BranchChecks,
             Ci,
             Compare,
             FileDiff,
@@ -925,6 +929,25 @@ impl GitHub for Gh {
     fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
         let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
         Ok(found.of(repo))
+    }
+
+    // The App's token may not read a commit's statuses, which stand among its checks.
+    fn branch_checks(&self, repo: &Repo, branch: &str) -> Result<BranchChecks> {
+        let named = format!("refs/heads/{branch}");
+        let texts = [
+            ("owner", repo.owner()),
+            ("name", repo.name()),
+            ("branch", &named),
+        ];
+        let found: InRepository<BranchChecksRaw> =
+            self.api.holder().graphql(BRANCH_CHECKS, &texts)?;
+        let found = found.repository.ok_or_else(|| GitHubError::Unreadable {
+            repo: repo.to_owned(),
+        })?;
+        found.last().ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: branch.to_owned(),
+        })
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
