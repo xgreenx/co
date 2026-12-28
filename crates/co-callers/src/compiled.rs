@@ -779,10 +779,11 @@ impl Said for str {
 }
 
 /// The name and the version of the package that cargo's `<where from>#<name>@<version>` names; without a name it is the
-/// folder's.
+/// folder's or the git repository's, which stands before the `?rev=…`.
 fn package(id: &str) -> (&str, &str) {
     let (from, after) = id.rsplit_once('#').unwrap_or((id, ""));
-    after
-        .split_once('@')
-        .unwrap_or_else(|| (from.rsplit('/').next().unwrap_or(from), after))
+    after.split_once('@').unwrap_or_else(|| {
+        let from = from.split('?').next().unwrap_or(from);
+        (from.rsplit('/').next().unwrap_or(from), after)
+    })
 }

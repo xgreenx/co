@@ -331,14 +331,51 @@ const FILES: [(&str, &str); 25] = [
     ("README.md", "A kit and a shop.\n"),
 ];
 
+/// Two packages that use a third, which comes from git.
+const FROM_GIT: [(&str, &str); 10] = [
+    (
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"kit\", \"yard\"]\nresolver = \"3\"\n",
+    ),
+    (
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = \"kit\"\nversion = \"0.1.0\"\ndependencies = [\"wide\"]\n\n[[package]]\nname = \"wide\"\nversion = \"1.0.0\"\nsource = \"git+https://example.invalid/wide?rev=1111111111111111111111111111111111111111#1111111111111111111111111111111111111111\"\n\n[[package]]\nname = \"yard\"\nversion = \"0.1.0\"\ndependencies = [\"wide\"]\n",
+    ),
+    (
+        "kit/Cargo.toml",
+        "[package]\nname = \"kit\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nwide = { git = \"https://example.invalid/wide\", rev = \"1111111111111111111111111111111111111111\" }\n",
+    ),
+    ("kit/src/lib.rs", "#[test]\nfn it_stands() {}\n"),
+    (
+        "yard/Cargo.toml",
+        "[package]\nname = \"yard\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nwide = { git = \"https://example.invalid/wide\", rev = \"1111111111111111111111111111111111111111\" }\n",
+    ),
+    ("yard/src/lib.rs", ""),
+    (
+        ".cargo/config.toml",
+        "[source.\"git+https://example.invalid/wide\"]\ngit = \"https://example.invalid/wide\"\nrev = \"1111111111111111111111111111111111111111\"\nreplace-with = \"near\"\n[source.near]\ndirectory = \"vendor\"\n",
+    ),
+    (
+        "vendor/wide/Cargo.toml",
+        "[package]\nname = \"wide\"\nversion = \"1.0.0\"\nedition = \"2024\"\n[features]\nlow = []\n",
+    ),
+    ("vendor/wide/src/lib.rs", ""),
+    ("vendor/wide/.cargo-checksum.json", "{\"files\":{}}"),
+];
+
 /// In a file, the text that becomes another one; a file that is not there begins with that.
 struct Change<'t>(&'t str, &'t str, &'t str);
 
 impl Change<'_> {
     /// What it picks.
     fn affected(&self) -> Outcome<Affected> {
+        self.affected_in(&FILES)
+    }
+
+    /// What it picks in the workspace of `files`.
+    fn affected_in(&self, files: &[(&str, &str)]) -> Outcome<Affected> {
         let Change(file, old, new) = *self;
-        let program = Program::of(&FILES)?;
+        let program = Program::of(files)?;
         let before = program.indexed()?;
         let text = match old {
             "" => new.to_owned(),
@@ -581,6 +618,24 @@ fn a_feature_of_a_shared_dependency_picks_each_package_that_is_built_with_it() -
     // `tall` of the one turns on a feature of another, which `kit` uses.
     assert!(whole.iter().any(|why| why.contains("of kit")), "{whole:?}");
     assert_eq!((tests.len(), whole.len()), (22, 3), "{whole:?}");
+    Ok(())
+}
+
+/// Break: take what cargo writes behind the address of a git repository for a part of its name.
+#[test]
+fn a_feature_of_a_dependency_from_git_picks_each_package_that_is_built_with_it() -> Outcome
+{
+    let found = Change(
+        "yard/Cargo.toml",
+        "wide = { git",
+        "wide = { features = [\"low\"], git",
+    )
+    .affected_in(&FROM_GIT)?;
+    let Picked::Some { tests, whole } = &found.picked else {
+        return Err(format!("{found:?}").into());
+    };
+    assert!(whole.iter().any(|why| why.contains("of kit")), "{whole:?}");
+    assert_eq!(tests.len(), 1);
     Ok(())
 }
 
