@@ -627,13 +627,13 @@ fn a_button_starts_a_workflow_with_its_inputs() {
     let typed = |more: &[&str]| asked_act(&[], &[&start, &workflow, more].concat());
     let act = typed(&[
         "--input",
-        "network=testnet",
+        "network=staging",
         "--input",
         "note=a=b",
         "--branch",
         "next",
     ]);
-    let inputs = [("network", "testnet"), ("note", "a=b")];
+    let inputs = [("network", "staging"), ("note", "a=b")];
     let started = Act::StartWorkflow {
         repo: "ada/company".parse().expect("a repository"),
         workflow: "roll.yml".parse().expect("a workflow's file"),
