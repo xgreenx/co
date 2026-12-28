@@ -1,5 +1,6 @@
 //! The program that GitHub built of a version of co, fetched from that version's release and taken only where its
-//! SHA-256 is the one the pin holds and GitHub's signed record says what built it of the pinned commit.
+//! SHA-256 is the one the pin holds and GitHub's signed record says what built it of the pinned commit. Or the program that
+//! this machine built of it, where the pin says so: the one file that it kept, by the same SHA-256.
 
 use std::{
     collections::BTreeMap,
@@ -16,6 +17,7 @@ use std::{
     },
     io::{
         self,
+        Read as _,
         Write as _,
     },
     os::unix::fs::{
@@ -45,6 +47,7 @@ use co_github::{
     GitHub,
     GitHubError,
 };
+use co_sys::PlainFile as _;
 use serde::{
     Deserialize,
     Serialize,
@@ -55,7 +58,10 @@ use sha2::{
 };
 use thiserror::Error;
 
-use super::Step;
+use super::{
+    Step,
+    proofs::Versions,
+};
 
 /// How long GitHub has to take the connection.
 const CONNECT: Duration = Duration::from_secs(30);
@@ -69,14 +75,26 @@ const WORKFLOW: &str = ".github/workflows/release.yml";
 /// The pin's table that names a release.
 const TABLE: &str = "[package.metadata.co]";
 
-/// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// The machine that built a program in GitHub's place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Builder {
+    /// The company's own: GitHub has no signed record of what it built.
+    Here,
+}
+
+/// The release that holds the program of a pinned commit, as the pin's `[package.metadata.co]` names it, and as this machine
+/// keeps it once it has the program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Release {
     /// Its tag.
     version: Version,
     /// The commit it was built of.
     commit: Sha,
+    /// Who built it; none where GitHub did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    built: Option<Builder>,
     /// The SHA-256 of its program for each platform the pin knows one of, by the name Rust gives the platform.
     #[serde(default)]
     sha256: BTreeMap<String, Sum>,
@@ -121,6 +139,12 @@ impl Version {
         }
     }
 
+    /// The name of the state of `main` at `commit`.
+    pub(crate) fn of_main(commit: &Sha) -> Version {
+        let short: String = commit.as_str().chars().take(8).collect();
+        Version(format!("{}{short}", Version::STATE))
+    }
+
     /// The address of its program for this platform among the releases of `repo`.
     fn program(&self, repo: &Repo) -> String {
         let platform = Release::platform();
@@ -129,8 +153,8 @@ impl Version {
 }
 
 /// A SHA-256, as `shasum` prints it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Sum(String);
 
 checked_text!(
@@ -141,7 +165,7 @@ checked_text!(
 );
 
 impl Sum {
-    fn of(bytes: &[u8]) -> Sum {
+    pub(crate) fn of(bytes: &[u8]) -> Sum {
         Sum(hex::encode(Sha256::digest(bytes)))
     }
 }
@@ -203,6 +227,14 @@ pub enum FetchError {
         #[source]
         why: Box<GitHubError>,
     },
+    /// The pin says that this machine built the program, and it keeps none such.
+    #[error("this machine keeps no program that it built of {commit}: {why}")]
+    Unkept {
+        /// The pinned commit.
+        commit: Sha,
+        /// What is missing.
+        why: String,
+    },
     /// The file was not written.
     #[error("{}: {why}", path.display())]
     Unwritten {
@@ -229,7 +261,8 @@ impl FetchError {
             FetchError::Stale { .. }
             | FetchError::Misnamed { .. }
             | FetchError::NoSum { .. }
-            | FetchError::Absent { .. } => Step::Fetch,
+            | FetchError::Absent { .. }
+            | FetchError::Unkept { .. } => Step::Fetch,
             FetchError::Other { .. } => Step::Checksum,
             FetchError::Unsigned { .. } => Step::Record,
             FetchError::Unwritten { .. } => Step::Other,
@@ -237,7 +270,7 @@ impl FetchError {
     }
 }
 
-/// A program that came from a release.
+/// A program that came from a release, or from what this machine built.
 struct Program(Vec<u8>);
 
 impl Program {
@@ -249,6 +282,22 @@ impl Program {
         github: &dyn GitHub,
         to: &Path,
     ) -> Result<(), FetchError> {
+        self.lay_once(to, || {
+            github
+                .built(to, commit, WORKFLOW)
+                .map_err(|why| FetchError::Unsigned {
+                    commit: commit.clone(),
+                    why: Box::new(why),
+                })
+        })
+    }
+
+    /// Lays it at `to`, where nothing may stand, once `proven` passes. Without that, no file stands there.
+    fn lay_once(
+        &self,
+        to: &Path,
+        proven: impl FnOnce() -> Result<(), FetchError>,
+    ) -> Result<(), FetchError> {
         let unwritten = FetchError::unwritten(to);
         let file = OpenOptions::new()
             .write(true)
@@ -256,14 +305,7 @@ impl Program {
             .mode(0o600)
             .open(to)
             .map_err(&unwritten)?;
-        let laid = self.write(file, to, || {
-            github
-                .built(to, commit, WORKFLOW)
-                .map_err(|why| FetchError::Unsigned {
-                    commit: commit.clone(),
-                    why: Box::new(why),
-                })
-        });
+        let laid = self.write(file, to, proven);
         if laid.is_err() {
             fs::remove_file(to).if_there().map_err(unwritten)?;
         }
@@ -285,10 +327,30 @@ impl Program {
     }
 }
 
+/// Where a pinned program may come from.
+pub(crate) struct Origins<'o> {
+    /// Where the signed record of a release's program is read.
+    pub(crate) github: &'o dyn GitHub,
+    /// The environment of its fetch.
+    pub(crate) env: &'o Env,
+    /// The versions that this machine keeps, those that it built among them.
+    pub(crate) versions: Versions,
+}
+
 impl Release {
     /// The file of the workflow that builds each, as GitHub's events name it.
     pub(crate) fn workflow() -> &'static str {
         WORKFLOW.rsplit_once('/').map_or(WORKFLOW, |(_, file)| file)
+    }
+
+    /// That of `commit`, whose program with the SHA-256 `sum` this machine built.
+    pub(crate) fn built_here(commit: &Sha, sum: Sum) -> Release {
+        Release {
+            version: Version::of_main(commit),
+            commit: commit.clone(),
+            built: Some(Builder::Here),
+            sha256: BTreeMap::from([(Release::platform(), sum)]),
+        }
     }
 
     /// Its version.
@@ -296,21 +358,67 @@ impl Release {
         &self.version
     }
 
-    /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
-    /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
-    /// short left there goes first.
+    /// Whether this machine built it, so that GitHub has no signed record of it.
+    pub(crate) fn is_ours(&self) -> bool {
+        self.built == Some(Builder::Here)
+    }
+
+    /// Lays the program of `commit` for this platform at `to`, once its SHA-256 is the pin's: fetched, and only
+    /// where GitHub shows the signed record of what built it, or the one that this machine built and keeps, where the pin
+    /// says so. Without that, no file stands there. One that an update cut short left there goes
+    /// first.
     pub(crate) fn lay(
         &self,
         commit: &Commit,
-        github: &dyn GitHub,
-        env: &Env,
+        origins: &Origins<'_>,
         to: &Path,
     ) -> Result<(), FetchError> {
-        let program = self.fetch(&commit.repo, &commit.rev, env)?;
+        let program = match self.built {
+            Some(Builder::Here) => self.kept(&commit.rev, &origins.versions)?,
+            None => self.fetch(&commit.repo, &commit.rev, origins.env)?,
+        };
         fs::remove_file(to)
             .if_there()
             .map_err(FetchError::unwritten(to))?;
-        program.lay(commit, github, to)
+        match self.built {
+            Some(Builder::Here) => program.lay_once(to, || Ok(())),
+            None => program.lay(commit, origins.github, to),
+        }
+    }
+
+    /// The program that this machine built of `rev` and keeps among `versions`, read once, where its record and its bytes
+    /// have the SHA-256 of this release.
+    fn kept(&self, rev: &Sha, versions: &Versions) -> Result<Program, FetchError> {
+        let pinned = self.sum(rev)?;
+        let unkept = |why: String| FetchError::Unkept {
+            commit: rev.clone(),
+            why,
+        };
+        let record = versions.release(rev).map_err(|e| unkept(e.to_string()))?;
+        let record = record
+            .filter(Release::is_ours)
+            .ok_or_else(|| unkept("it has no record of one".to_owned()))?;
+        let file = versions.program(rev);
+        let other = |got: &Sum| FetchError::Other {
+            url: file.display().to_string(),
+            got: got.to_string(),
+            pinned: pinned.to_string(),
+        };
+        let recorded = record.sum(rev)?;
+        if recorded != pinned {
+            return Err(other(recorded));
+        }
+        let unread = |e: io::Error| unkept(format!("{}: {e}", file.display()));
+        let mut bytes = Vec::new();
+        file.open_plain()
+            .map_err(unread)?
+            .ok_or_else(|| unkept(format!("{} is no plain file", file.display())))?
+            .read_to_end(&mut bytes)
+            .map_err(unread)?;
+        match Sum::of(&bytes) {
+            got if got == *pinned => Ok(Program(bytes)),
+            got => Err(other(&got)),
+        }
     }
 
     /// The release `version` of `commit`, which no pin names yet, its program for this platform laid at `to` on
@@ -340,6 +448,7 @@ impl Release {
         Ok(Release {
             version,
             commit: commit.rev.clone(),
+            built: None,
             sha256: BTreeMap::from([(Release::platform(), Sum::of(&program.0))]),
         })
     }
@@ -481,6 +590,10 @@ impl fmt::Display for Release {
         writeln!(f, "{TABLE}")?;
         writeln!(f, "version = \"{}\"", self.version)?;
         writeln!(f, "commit = \"{}\"", self.commit)?;
+        match self.built {
+            Some(Builder::Here) => writeln!(f, "built = \"here\"")?,
+            None => {}
+        }
         for (platform, sum) in &self.sha256 {
             writeln!(f, "sha256.{platform} = \"{sum}\"")?;
         }

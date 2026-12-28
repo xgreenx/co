@@ -3,10 +3,12 @@
 
 use std::{
     cmp::Reverse,
+    collections::BTreeSet,
     fmt,
 };
 
 use co_core::{
+    Conclusion,
     Refuses,
     Repo,
     Sha,
@@ -90,6 +92,22 @@ enum Outcome {
 }
 
 impl Commit {
+    /// The file of the workflow whose run checks a commit, as GitHub's events name it.
+    pub const CHECKS: &'static str = "ci.yml";
+
+    /// Those of the newest commits of `repo`'s main that passed their checks. [`Commit::prove`] says it of one for sure.
+    pub fn passed_on_main(
+        repo: &Repo,
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<BTreeSet<Sha>, GitHubError> {
+        let runs = github.runs(repo, Commit::CHECKS, "push", Some(MAIN))?;
+        Ok(runs
+            .into_iter()
+            .filter(|run| run.conclusion == Some(Conclusion::Success))
+            .map(|run| run.head)
+            .collect())
+    }
+
     /// Its repository's address.
     pub fn url(&self) -> String {
         format!("https://github.com/{}", self.repo)

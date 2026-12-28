@@ -1298,6 +1298,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update duties co",
                 "update try co",
+                "update samples folder",
                 "commands",
                 "free-functions",
                 "settings",
