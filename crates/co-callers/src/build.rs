@@ -98,7 +98,7 @@ pub(crate) struct Code<'s> {
 }
 
 /// The file at the top of a repository that tells its entry points.
-const RULES: &str = "callers.toml";
+pub(crate) const RULES: &str = "callers.toml";
 
 /// Why a commit got no index.
 #[derive(Debug, thiserror::Error)]
