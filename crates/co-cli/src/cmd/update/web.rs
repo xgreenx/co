@@ -256,7 +256,8 @@ impl Update<'_> {
         {
             read(&folder)?;
         } else {
-            page.prove(self.github).map_err(|e| unfit(e.to_string()))?;
+            page.prove_early(self.github)
+                .map_err(|e| unfit(e.to_string()))?;
             let staged = bin.join(format!(".{}", name.display()));
             self.fetch_page(page, tree)?
                 .stage(&staged)

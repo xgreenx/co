@@ -128,6 +128,7 @@ pub use github::{
     commit::{
         Commit,
         CommitError,
+        Proof,
     },
     connection::{
         ConnectionError,

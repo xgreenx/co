@@ -33,6 +33,7 @@ use co_github::{
     CommitError,
     GitHub,
     Landed,
+    Proof,
     PullRequest,
     crowd::ALONE,
 };
@@ -434,8 +435,8 @@ impl Live<'_> {
         Ok(web.into())
     }
 
-    /// The newest commit after `named` whose checks passed; none where `named` is it. Each newer one whose checks have
-    /// not is said on `out`.
+    /// The newest commit after `named` that [`Commit::prove_early`] proves; none where `named` is it. Each newer one that
+    /// it does not prove is said on `out`.
     fn next(&self, named: &Commit, out: &mut dyn Write) -> Result<Option<Next>, Refusal> {
         let unread =
             |e| Refusal::new(format!("cannot read what {} merged: {e}", named.repo));
@@ -458,12 +459,13 @@ impl Live<'_> {
                 repo: named.repo.clone(),
                 rev: first.commit.clone(),
             };
-            match newest.prove(self.github) {
-                Ok(_) => {
+            match newest.prove_early(self.github) {
+                Ok(proof) => {
                     let named = named.clone();
                     return Ok(Some(Next {
                         named,
                         newest,
+                        proof,
                         brings,
                     }));
                 }
@@ -614,6 +616,8 @@ impl PageBranch for Sha {
 struct Next {
     named: Commit,
     newest: Commit,
+    /// On what the newest one is proven.
+    proof: Proof,
     /// What merged between the two, newest first.
     brings: Vec<Landed>,
 }
@@ -635,14 +639,22 @@ impl Next {
         let Next {
             named,
             newest,
+            proof,
             brings,
         } = self;
+        let left = match proof {
+            Proof::Main => "",
+            Proof::Request(_) => {
+                "- Its checks on `main`, which go on. Where they fail, a revert in the page's repository and `co page live` \
+                 after it bring the page before back.\n"
+            }
+        };
         let brings: String = brings.iter().map(|one| format!("  - {one}\n")).collect();
         let (url, rev, old) = (newest.url(), &newest.rev, &named.rev);
         format!(
             "The page gets its newest checked version.\n\n**Changes**\n- `{WEB}` names {url}/commit/{rev} in place of \
              `{old}`.\n- It brings, newest first:\n{brings}\n**Verified**\n- The commit comes after the old one on \
-             `main`, and its checks passed there: `co page live` asked GitHub.\n\n**Not verified**\n- The page in a \
+             `main`: `co page live` asked GitHub.\n- How it was tested: {proof}.\n\n**Not verified**\n{left}- The page in a \
              browser. `co update` asks the page's server for this commit and goes back to the old one without the \
              right answer.\n"
         )
