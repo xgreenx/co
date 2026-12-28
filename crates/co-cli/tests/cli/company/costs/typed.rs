@@ -264,6 +264,7 @@ pub(super) const TYPED: &[Typed] = &[
         "git tells what the change does and who uses its names",
     )]),
     typed("developer", "commands"),
+    typed("developer", "unreleased"),
     typed("developer", "free-functions").given(r#"{"lints":[],"files":[]}"#),
     typed("developer", "settings acts ."),
     // It ends with 3: the sample's settings ask nothing about the ways to a change.

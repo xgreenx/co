@@ -1319,6 +1319,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "queue",
                 "recall release",
                 "needs",
+                "unreleased",
                 "decision list T-0001",
                 "gripes",
                 "gripes --all",
