@@ -18,7 +18,6 @@ use co_disk::{
     KindName,
     Look,
     Users,
-    harbours_open,
 };
 use co_docker::{
     Docker,
@@ -57,7 +56,6 @@ impl DiskArgs {
 
     fn looked(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let rules = DiskRules::of(ctx.company.build())?;
-        harbours_open(&[]);
         let disk = Disk {
             rules: &rules,
             home: ctx.company.home()?.path(),
