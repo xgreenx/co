@@ -1673,6 +1673,47 @@ fn the_oldest_programs_go_until_the_disk_has_room() {
     assert!(!machine.runs.short_of(0).expect("the disk"));
 }
 
+/// One that died has no end, so it is over since its start. Breaks: ask for the end alone, and its programs stay on a full
+/// disk; ask for no state, and those of a run that still goes on are removed under it.
+#[test]
+fn the_programs_of_a_run_that_died_go_and_those_of_one_that_goes_on_stay() {
+    let machine = Machine::new();
+    let died = machine.add(machine.talking("died"));
+    machine.started("died");
+    machine.kill(died);
+    machine.go("died");
+    machine.ended(died);
+    let goes_on = machine.add(machine.talking("goes on"));
+    machine.started("goes on");
+    let now = SystemClock.now();
+    for run in [died, goes_on] {
+        let folder = machine.path(&format!("runs/{run}.programs"));
+        fs::create_dir(&folder).expect("a folder");
+        fs::write(folder.join("tool"), "built").expect("a program");
+        let mut entry = machine.runs.one(run).expect("the run").entry;
+        entry.started = Some((now - SignedDuration::from_hours(3)).into());
+        let file = machine.path(&format!("runs/{run}.json"));
+        fs::write(file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+    }
+    let stay = |run| machine.runs.programs(run).expect("a folder").len();
+
+    machine
+        .runs
+        .spare_programs(now.into(), || Ok(true))
+        .expect("the disk");
+    assert_eq!([died, goes_on].map(stay), [0, 1]);
+    let a_day_later = now + SignedDuration::from_hours(25);
+    let next = machine
+        .runs
+        .add(machine.what(&["true"]), a_day_later.into())
+        .expect("a place");
+    drop(next);
+    assert_eq!(stay(goes_on), 1);
+    machine.go("goes on");
+    machine.ended(goes_on);
+}
+
 /// A little less than what is free, in the GB of 10^9 bytes in which macOS and Docker count. Break: count 2^30 bytes for one,
 /// and the disk is short of what it has.
 #[test]
