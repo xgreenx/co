@@ -298,7 +298,8 @@ pub struct Settings {
     origin_main: String,
     /// The repositories that stand on this computer alone.
     pub places: Vec<Place>,
-    program_repository: String,
+    /// The repository of co's own code, as `owner/name`.
+    pub program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
     owner: String,
