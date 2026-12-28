@@ -294,7 +294,8 @@ impl Gh {
         }
     }
 
-    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there.
+    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there, and
+    /// passing by the checks that they require for it.
     pub fn testing_by(
         self,
         mains: impl Fn() -> Vec<MainRow> + Send + Sync + 'static,
@@ -328,11 +329,20 @@ impl Gh {
         }
     }
 
-    /// The jobs that test what goes into `branch` of `repo`.
-    fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
-        let rows = (self.mains)().into_iter();
-        let rows = rows.filter(|row| row.repo == *repo && row.branch == branch);
-        rows.flat_map(|row| row.workflows.into_values()).collect()
+    /// `ci` of a request in `repo` with what the settings name for the branch that it goes into: the jobs that test it, and
+    /// the checks that it must pass, where they name some.
+    fn as_set(&self, repo: &Repo, mut ci: Ci) -> Ci {
+        let mut required = Vec::new();
+        for row in (self.mains)() {
+            if row.repo == *repo && row.branch == ci.base {
+                ci.tests.extend(row.workflows.into_values());
+                required.extend(row.required);
+            }
+        }
+        if !required.is_empty() {
+            ci.required = required;
+        }
+        ci
     }
 
     /// How the PR stands now, in one read.
@@ -520,11 +530,8 @@ impl GitHub for Gh {
             }
         };
         let now = SystemClock.now().into();
-        Ok(Answers::new(read, unread).map(|pr, raw| {
-            let mut ci = Ci::of(raw, &refused, now)?;
-            ci.tests = self.tests(&pr.repo, &ci.base);
-            Some(ci)
-        }))
+        Ok(Answers::new(read, unread)
+            .map(|pr, raw| Some(self.as_set(&pr.repo, Ci::of(raw, &refused, now)?))))
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {

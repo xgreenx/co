@@ -1226,6 +1226,32 @@ fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
     assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
 }
 
+/// The checks that the settings require for a branch stand in place of those that its rules at GitHub name; a row that names
+/// none, and one of another branch or repository, leave GitHub's. Break: add them to GitHub's, or read each row for every base.
+#[test]
+fn the_settings_name_the_required_checks_over_github() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let required = |repo: &str, branch: &str, named: &str| {
+        let row = format!(
+            "[[main]]\nrepo = {repo:?}\nbranch = {branch:?}\nworkflows = {{}}\nrepair = \"30m\"\n{named}"
+        );
+        let mains = MainRow::read(&row).expect("the row");
+        let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
+        let checks = script
+            .gh()
+            .testing_by(move || mains.clone())
+            .checks(slice::from_ref(&pr))
+            .and_then(Answers::whole);
+        checks.expect("the checks")[&pr].required.clone()
+    };
+    let named = "required = [\"docs\"]\n";
+    let at_github = required("acme/site", "main", "");
+    assert!(!at_github.is_empty() && at_github != ["docs"]);
+    assert_eq!(required("acme/site", "main", named), ["docs"]);
+    assert_eq!(required("acme/site", "next", named), at_github);
+    assert_eq!(required("acme/tools", "main", named), at_github);
+}
+
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
 /// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`

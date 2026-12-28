@@ -30,6 +30,10 @@ pub struct MainRow {
     pub branch: String,
     /// The job that passes when the tests did, by its workflow file.
     pub workflows: BTreeMap<String, String>,
+    /// The checks that a request into the branch must pass, in place of those that its rules at GitHub require; those of
+    /// GitHub where none is named.
+    #[serde(default)]
+    pub required: Vec<String>,
     /// How long a red branch waits for its repair before the team lead hears again, such as `30m`.
     pub repair: SignedDuration,
     /// Whether `co pr merge` merges nothing onto the branch while it is red, but what mends it.

@@ -192,6 +192,7 @@ impl Branch {
         let row = MainRow {
             repo: REPO.parse().expect("a repo"),
             branch: "main".into(),
+            required: Vec::new(),
             workflows: BTreeMap::from([("ci.yml".to_owned(), "ci".to_owned())]),
             repair,
             stops_merges: false,
