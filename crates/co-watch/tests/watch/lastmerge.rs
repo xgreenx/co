@@ -23,6 +23,7 @@ use co_core::{
     LookTaken,
     LookWaits,
     PrLook,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -315,6 +316,36 @@ impl Case {
         self.takes_row("Menu", PEER, "dry-peer");
     }
 
+    /// The peer has `Menu`, the review of [`URL`], which someone outside opened; the owner's stop excepts another row.
+    fn reviews_outside() -> Case {
+        let case = Case::new();
+        let row = format!(
+            "| Menu. {URL} | dry-peer (took; was free (developer)) | none, a review | open |"
+        );
+        let plan =
+            format!("| task | owner | files | state |\n|---|---|---|---|\n{row}\n");
+        fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+        case.log(PrOutside {
+            url: pull(URL),
+            author: "grace".to_owned(),
+        });
+        case.takes();
+        case.links(OTHER);
+        case.stops();
+        case
+    }
+
+    /// The owner's stop of all work but that of the row `Door`.
+    fn stops(&self) {
+        let held = Change::Held {
+            at: AT.parse().unwrap(),
+            entry: "stop".to_owned(),
+            words: "stop".to_owned(),
+            except: Except::from([format!("{TASK}/Door")]),
+        };
+        self.desk.roster(held, "held");
+    }
+
     /// `name`, whose session is `member`, takes `row`.
     fn takes_row(&self, row: &str, member: &str, name: &str) {
         self.log(Taken {
@@ -580,13 +611,7 @@ fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
     case.plan("| Menu: the page | free (developer) | | open |");
     case.links(URL);
     case.log(designs(URL));
-    let held = Change::Held {
-        at: AT.parse().unwrap(),
-        entry: "stop".to_owned(),
-        words: "stop".to_owned(),
-        except: Except::from([format!("{TASK}/Door")]),
-    };
-    case.desk.roster(held, "held");
+    case.stops();
     case.settles(URL, PrState::Merged);
     assert_eq!(case.told(), []);
     let lifted = Change::Lifted {
@@ -597,6 +622,25 @@ fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
     };
     case.desk.roster(lifted, "lifted");
     assert_eq!(case.told().len(), 1);
+}
+
+/// Break: hold the review of a request from outside with the rest, though it goes on under a stop that excepts a row.
+#[test]
+fn the_review_of_a_request_from_outside_ends_under_a_stop_that_excepts_a_row() {
+    let mut merges = Case::reviews_outside();
+    merges.settles(OTHER, PrState::Merged);
+    merges.told();
+    assert!(merges.looked(), "its last merge opens the look");
+
+    let mut designed = Case::reviews_outside();
+    designed.log(designs(OTHER));
+    designed.settles(OTHER, PrState::Merged);
+    let told = designed.told();
+    assert!(
+        told.iter()
+            .any(|(_, text)| text.contains("bin/co plan split")),
+        "{told:?}"
+    );
 }
 
 /// Break: name the design whose link is the last one.
