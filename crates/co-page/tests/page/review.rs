@@ -212,6 +212,32 @@ impl Desk {
         self.reviews.serve(ask()).expect("an answer")
     }
 
+    /// One in which dev-1 took the row `row` of T-0004, which is hidden.
+    fn with_row(row: &str) -> Desk {
+        let desk = Desk::open();
+        desk.page.log("T-0004", 2, "local_dev", taken(row));
+        desk
+    }
+
+    /// The answer about dev-1, who has the seat in place of rev-1, while the plan of T-0004 has these `rows`.
+    fn answer_of_dev(mut self, rows: &str) -> Review {
+        let folder = self.page.home.path().join("tasks/T-0004");
+        let plan = format!("| subtask | owner | state |\n|---|---|---|\n{rows}");
+        fs::write(folder.join("plan.md"), plan).expect("a plan");
+        self.runs("local_dev");
+        let own = TakenSeat {
+            to: "local_dev".into(),
+            name: Some("dev-1".into()),
+            ..seat()
+        };
+        self.seats(vec![Some(vec![own])]);
+        let ask = Ask {
+            reader: "dev-1".parse().expect("a name"),
+            ..ask()
+        };
+        self.reviews.serve(ask).expect("an answer")
+    }
+
     fn chat(&self) -> Chat {
         match self.answer() {
             Review::Chat(chat) => chat,
@@ -424,11 +450,7 @@ fn an_ask_that_ended_before_the_seat_hides_nothing() {
 #[test]
 fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
     let answer = |end: Option<u32>| {
-        let mut desk = Desk::open();
-        desk.page.log("T-0004", 2, "local_dev", taken("Prices"));
-        let plan = "| subtask | owner | state |\n|---|---|---|\n| Prices of all | dev-1 | done |\n";
-        let folder = desk.page.home.path().join("tasks/T-0004");
-        fs::write(folder.join("plan.md"), plan).expect("a plan");
+        let desk = Desk::with_row("Prices");
         if let Some(second) = end {
             let ended = Finished {
                 row: "Prices".into(),
@@ -442,18 +464,7 @@ fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
             desk.page
                 .log("T-0004", second, "local_manager", ended.into());
         }
-        desk.runs("local_dev");
-        let own = TakenSeat {
-            to: "local_dev".into(),
-            name: Some("dev-1".into()),
-            ..seat()
-        };
-        desk.seats(vec![Some(vec![own])]);
-        let ask = Ask {
-            reader: "dev-1".parse().expect("a name"),
-            ..ask()
-        };
-        desk.reviews.serve(ask).expect("an answer")
+        desk.answer_of_dev("| Prices of all | dev-1 | done |\n")
     };
     assert_eq!(answer(None), Review::NotShown, "nothing tells its end");
     assert_eq!(answer(Some(TAKEN + 1)), Review::NotShown);
@@ -465,8 +476,7 @@ fn a_hidden_row_that_ends_with_the_seat_hides_the_chat() {
 fn a_hidden_row_whose_request_merged_counts_while_it_is_open() {
     let url = "https://github.com/acme/shop/pull/12";
     for (state, shown) in [("in work", false), ("done", true)] {
-        let mut desk = Desk::open();
-        desk.page.log("T-0004", 2, "local_dev", taken("Prices"));
+        let desk = Desk::with_row("Prices");
         let line = |second: u32, kind: &str, by: &str, rest: &str| {
             let at = at(second);
             let line = format!(
@@ -482,23 +492,8 @@ fn a_hidden_row_whose_request_merged_counts_while_it_is_open() {
             "local_manager",
             r#""state":"MERGED""#,
         );
-        let plan = format!(
-            "| subtask | owner | state |\n|---|---|---|\n| Prices of all | dev-1 | {state} |\n"
-        );
-        let folder = desk.page.home.path().join("tasks/T-0004");
-        fs::write(folder.join("plan.md"), plan).expect("a plan");
-        desk.runs("local_dev");
-        let own = TakenSeat {
-            to: "local_dev".into(),
-            name: Some("dev-1".into()),
-            ..seat()
-        };
-        desk.seats(vec![Some(vec![own])]);
-        let ask = Ask {
-            reader: "dev-1".parse().expect("a name"),
-            ..ask()
-        };
-        let answer = desk.reviews.serve(ask).expect("an answer");
+        let answer =
+            desk.answer_of_dev(&format!("| Prices of all | dev-1 | {state} |\n"));
         assert_eq!(matches!(answer, Review::Chat(_)), shown, "{state}");
     }
 }
@@ -530,23 +525,8 @@ fn hidden_work_in_the_tasks_hides_the_chat() {
     assert!(matches!(wrote(TAKEN - 1, REV), Review::Chat(_)));
 
     let has = |row: &str| {
-        let mut desk = Desk::open();
-        desk.page.log("T-0004", 2, "local_dev", taken(row));
-        let plan = "| subtask | owner |\n|---|---|\n| Prices of all | dev-1 |\n| Door | dev-1 |\n";
-        let folder = desk.page.home.path().join("tasks/T-0004");
-        fs::write(folder.join("plan.md"), plan).expect("a plan");
-        desk.runs("local_dev");
-        let own = TakenSeat {
-            to: "local_dev".into(),
-            name: Some("dev-1".into()),
-            ..seat()
-        };
-        desk.seats(vec![Some(vec![own])]);
-        let ask = Ask {
-            reader: "dev-1".parse().expect("a name"),
-            ..ask()
-        };
-        desk.reviews.serve(ask).expect("an answer")
+        Desk::with_row(row)
+            .answer_of_dev("| Prices of all | dev-1 | open |\n| Door | dev-1 | open |\n")
     };
     assert_eq!(has("Prices"), Review::NotShown);
     assert!(matches!(has("Door"), Review::Chat(_)));

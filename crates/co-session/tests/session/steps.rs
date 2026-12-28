@@ -54,25 +54,29 @@ fn said(minute: u8, text: &str) -> Step {
     }
 }
 
-/// A transcript of these lines, each ended.
-fn recorded(transcripts: &Transcripts, lines: &[String]) -> Transcript {
-    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    transcripts.recorded(&lines)
+/// What these tests do with a transcript.
+trait Told {
+    /// Writes `text` at its end.
+    fn grow(&self, text: &str);
+
+    /// Its steps from that minute on.
+    fn told(&self, since: u8) -> Steps;
 }
 
-fn append(transcript: &Transcript, text: &str) {
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(transcript.path())
-        .expect("the transcript");
-    file.write_all(text.as_bytes()).expect("it grows");
-}
+impl Told for Transcript {
+    fn grow(&self, text: &str) {
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(self.path())
+            .expect("the transcript");
+        file.write_all(text.as_bytes()).expect("it grows");
+    }
 
-fn read(transcript: &Transcript, since: u8) -> Steps {
-    transcript
-        .steps(at(since), 99)
-        .expect("it reads")
-        .expect("it is there")
+    fn told(&self, since: u8) -> Steps {
+        self.steps(at(since), 99)
+            .expect("it reads")
+            .expect("it is there")
+    }
 }
 
 /// Breaks: give a command, a path or a thought a field; count a subagent's line, one the app wrote or a line that only
@@ -114,7 +118,7 @@ fn a_step_tells_what_was_done_and_nothing_it_was_done_with() {
             at(9)
         ),
     ];
-    let steps = read(&recorded(&transcripts, &lines), 0);
+    let steps = transcripts.recorded(&lines).told(0);
     let told: Vec<Did> = steps.steps.into_iter().map(|step| step.did).collect();
     assert_eq!(
         told,
@@ -139,19 +143,19 @@ fn a_step_tells_what_was_done_and_nothing_it_was_done_with() {
 #[test]
 fn an_unfinished_line_waits_for_the_next_read() {
     let transcripts = Transcripts::new();
-    let transcript = recorded(&transcripts, &[text(1, "one")]);
+    let transcript = transcripts.recorded(&[text(1, "one")]);
     let two = text(2, "two");
     let (begun, rest) = two.split_at(two.len() - 1);
-    append(&transcript, begun);
+    transcript.grow(begun);
     let one = Steps {
         steps: vec![said(1, "one")],
         broken: 0,
     };
-    assert_eq!(read(&transcript, 0), one);
-    append(&transcript, rest);
-    assert_eq!(read(&transcript, 0), one);
-    append(&transcript, "\n");
-    assert_eq!(read(&transcript, 0).steps, [said(1, "one"), said(2, "two")]);
+    assert_eq!(transcript.told(0), one);
+    transcript.grow(rest);
+    assert_eq!(transcript.told(0), one);
+    transcript.grow("\n");
+    assert_eq!(transcript.told(0).steps, [said(1, "one"), said(2, "two")]);
 }
 
 /// Break: tell a step from before `since`.
@@ -159,7 +163,7 @@ fn an_unfinished_line_waits_for_the_next_read() {
 fn no_step_from_before_is_told() {
     let transcripts = Transcripts::new();
     let lines = [text(4, "before"), text(5, "one")];
-    let steps = read(&recorded(&transcripts, &lines), 5);
+    let steps = transcripts.recorded(&lines).told(5);
     assert_eq!(steps.steps, [said(5, "one")]);
 }
 
@@ -168,7 +172,7 @@ fn no_step_from_before_is_told() {
 fn a_line_written_late_does_not_hide_those_before_it() {
     let transcripts = Transcripts::new();
     let lines = [text(5, "one"), text(4, "late"), text(6, "two")];
-    let steps = read(&recorded(&transcripts, &lines), 5);
+    let steps = transcripts.recorded(&lines).told(5);
     assert_eq!(steps.steps, [said(5, "one"), said(6, "two")]);
 }
 
@@ -178,7 +182,7 @@ fn only_the_newest_steps_are_told() {
     let transcripts = Transcripts::new();
     let two = r#"{"type":"text","text":"two"},{"type":"text","text":"three"}"#;
     let lines = [text(1, "one"), block(2, two), text(3, "four")];
-    let transcript = recorded(&transcripts, &lines);
+    let transcript = transcripts.recorded(&lines);
     let newest = |most| {
         let read = transcript.steps(at(0), most).expect("it reads");
         read.expect("it is there").steps
@@ -196,7 +200,7 @@ fn only_the_newest_steps_are_told() {
         block(3, search),
         text(4, "four"),
     ];
-    let transcript = recorded(&transcripts, &lines);
+    let transcript = transcripts.recorded(&lines);
     let read = transcript.steps(at(0), 1).expect("it reads");
     let read = read.expect("it is there").steps;
     assert_eq!(read.first(), Some(&said(2, "two")));
@@ -215,7 +219,7 @@ fn a_broken_line_is_counted_and_not_told() {
     let cut = format!(r#"{{"type":"assistant","message":"{SECRET}"#);
     let lines = [text(1, "one"), untimed, shapeless, cut, text(4, "two")];
     assert_eq!(
-        read(&recorded(&transcripts, &lines), 0),
+        transcripts.recorded(&lines).told(0),
         Steps {
             steps: vec![said(1, "one"), said(4, "two")],
             broken: 3,
@@ -227,7 +231,7 @@ fn a_broken_line_is_counted_and_not_told() {
 fn a_transcript_that_is_gone_has_no_steps() {
     let transcripts = Transcripts::new();
     let transcript = transcripts.empty();
-    assert_eq!(read(&transcript, 0), Steps::default());
+    assert_eq!(transcript.told(0), Steps::default());
     fs::remove_file(transcript.path()).expect("it goes");
     assert_eq!(transcript.steps(at(0), 9).expect("it reads"), None);
 }
