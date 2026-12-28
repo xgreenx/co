@@ -73,12 +73,6 @@ impl Builds {
             base: base.flatten(),
         })
     }
-
-    /// Whether one of them failed and is tried again, which may go on for long.
-    pub(crate) fn are_tried_again(&self) -> bool {
-        let both = [&self.head, &self.base];
-        both.into_iter().flatten().any(Note::is_tried_again)
-    }
 }
 
 /// What the lints said, and what they had for it.
@@ -92,6 +86,8 @@ pub(crate) struct Said {
     pub(crate) at: Timestamp,
     /// Whether they had looked with the same builds before.
     pub(crate) again: bool,
+    /// Whether the request was a draft then or since.
+    pub(crate) draft: bool,
     /// What they said.
     pub(crate) linted: Linted,
 }
@@ -121,6 +117,8 @@ struct Look {
 #[derive(Clone, Debug, Default)]
 struct Looks {
     repos: BTreeSet<Repo>,
+    /// Those of them of which nobody read yet which requests are open.
+    unknown: BTreeSet<Repo>,
     of: BTreeMap<PullRequestRef, Look>,
 }
 
@@ -135,10 +133,10 @@ impl HeadLooks {
     }
 
     /// Keeps the looks at the requests that are `open` in `repos` alone, but for one at another commit, into another
-    /// branch or by other settings than `rules`.
+    /// branch or by other settings than `rules`. Which are open in the `unknown` of them nobody read yet.
     pub(crate) fn keep_only(
         &self,
-        repos: BTreeSet<Repo>,
+        (repos, unknown): (BTreeSet<Repo>, BTreeSet<Repo>),
         open: &[UnderReview],
         rules: &LintRules,
     ) {
@@ -154,19 +152,23 @@ impl HeadLooks {
                 .map_or((None, None), |look| (look.said, look.fault));
             let look = Look {
                 request: request.clone(),
-                said: said.filter(|said| said.rules == *rules),
+                said: said.filter(|said| said.rules == *rules).map(|said| Said {
+                    draft: said.draft || request.draft,
+                    ..said
+                }),
                 fault,
             };
             (request.pr.clone(), look)
         });
         *looks = Some(Looks {
             repos,
+            unknown,
             of: kept.collect(),
         });
     }
 
-    /// Whether they are to look at `request` at `now`, with the `builds` there are of it: they did not yet, or a second look
-    /// may say more.
+    /// Whether they are to look at `request` at `now`, with the `builds` there are of it: they did not yet, or did while it was a
+    /// draft, of which its author hears nothing, or a second look may say more.
     pub(crate) fn is_due(
         &self,
         request: &UnderReview,
@@ -176,7 +178,10 @@ impl HeadLooks {
         let looks = self.looks();
         let look = looks.as_ref().and_then(|looks| looks.of.get(&request.pr));
         let said = look.and_then(|look| look.said.as_ref());
-        said.is_none_or(|said| said.is_open(builds, now))
+        said.is_none_or(|said| {
+            let is_ready_now = said.draft && !request.draft;
+            is_ready_now || said.is_open(builds, now)
+        })
     }
 
     /// Keeps what they `said` of `request`; gives whether that lets it merge or keeps it, other than before.
@@ -259,6 +264,20 @@ impl HeadLooks {
             (!files.0.is_empty()).then(|| (pr.clone(), head.clone(), files))
         });
         Some(unread.collect())
+    }
+
+    /// Whether nothing is left to tell of `pr` by `rules`: it is not open, or the lints looked and the tool keeps no file from
+    /// them. Not so while it waits for its look, or while nobody read which requests are open in its repository.
+    pub(crate) fn is_settled(&self, pr: &PullRequestRef, rules: &LintRules) -> bool {
+        let looks = self.looks();
+        let Some(looks) = looks.as_ref() else {
+            return false;
+        };
+        let Some(look) = looks.of.get(pr) else {
+            return !looks.unknown.contains(&pr.repo);
+        };
+        let said = look.said.as_ref();
+        said.is_some_and(|said| said.linted.unread_by_tool(rules).0.is_empty())
     }
 }
 

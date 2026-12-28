@@ -220,7 +220,8 @@ fn only_what_asks_or_refuses_is_held_against_a_request() {
 }
 
 /// Breaks: let a lint that only tells keep a merge; tell of the wait before what the author mends; hold what a team lead let
-/// pass; or let that pass cover another file, another lint or a fault of the change.
+/// pass; let that pass cover another file, another lint or a fault of the change; or tell one of two faults of the tool alone,
+/// or some of their files; or take a file for unread that only such a lint missed.
 #[test]
 fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
     let modes =
@@ -240,6 +241,9 @@ fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
     let mut linted = Linted::default();
     linted.miss(name("free-function"), "a.rs", tool());
     let passed = linted.unread_by_tool(&rules);
+    let mut told = linted.clone();
+    told.miss(name("nested-deep"), "z.rs", tool());
+    assert_eq!(told.unread_by_tool(&rules), passed, "it only tells");
     assert!(matches!(linted.stops(&rules, &nothing), Some(Gap::Tool(_))));
     assert_eq!(linted.stops(&rules, &passed), None);
     for (lint, file) in [("free-function", "b.rs"), ("unused-code", "a.rs")] {
@@ -247,6 +251,20 @@ fn only_a_lint_that_refuses_keeps_a_merge_by_what_it_did_not_read() {
         other.miss(name(lint), file, tool());
         let stop = other.stops(&rules, &passed);
         assert!(matches!(stop, Some(Gap::Tool(_))), "{lint} at {file}");
+    }
+    let mut both = linted.clone();
+    for file in ["b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"] {
+        both.miss(
+            name("free-function"),
+            file,
+            Gap::Tool("no compiler".to_owned()),
+        );
+    }
+    let Some(Gap::Tool(why)) = both.stops(&rules, &nothing) else {
+        panic!("the tool keeps them")
+    };
+    for part in ["`a.rs`: no such crate", "`b.ts`", "`g.ts`: no compiler"] {
+        assert!(why.contains(part), "{part}: {why}");
     }
     linted.miss(
         name("free-function"),

@@ -76,8 +76,11 @@ impl Duty for LintGaps {
         let Some(open) = self.looks.unread_by_tool(&rules) else {
             return Ok(Vec::new());
         };
-        told.told
-            .retain(|link, _| open.iter().any(|(pr, ..)| pr.to_string() == *link));
+        // One that waits for its look, as after a start or a push, may have the same files.
+        told.told.retain(|link, _| {
+            link.parse()
+                .is_ok_and(|pr| !self.looks.is_settled(&pr, &rules))
+        });
         let before = std::mem::take(&mut told.seen);
         self.staff
             .read(|index, roster| {

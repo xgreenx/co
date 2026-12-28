@@ -11,12 +11,14 @@ use co_core::{
     ChangeName,
     CompanySession,
     Decision,
+    LintsPassed,
     NamesChange as _,
     PrLinked,
     PullRequestRef,
     Sha,
     Subject,
     TEAM_LEAD,
+    UnreadFiles,
     Verdict,
 };
 use co_fixtures::{
@@ -464,6 +466,33 @@ fn a_verdict_given_on_the_link_before_still_counts() -> Outcome {
     assert!(turns.own(&name, Some(&head))?.is_some());
     let reviewed = turns.reviews(&name, Some(&head))?;
     assert_eq!(reviewed.into_keys().collect::<Vec<_>>(), [TEAM_LEAD]);
+    Ok(())
+}
+
+/// Break: leave what a team lead let pass at the link once that shows a change, so that its merge waits for the lints again.
+#[test]
+fn a_file_let_pass_on_the_link_before_still_counts() -> Outcome {
+    let desk = Desk::open()?;
+    let pr = pull(&url(4));
+    let linked = PrLinked {
+        url: pr.clone().into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let lints = ["free-function".to_owned()].into();
+    let files = UnreadFiles([("a.rs".to_owned(), lints)].into());
+    let passed = LintsPassed {
+        url: pr.clone().into(),
+        files: files.clone(),
+        because: "no such crate".to_owned(),
+    };
+    desk.write_as("team-lead", passed)?;
+    let change = desk
+        .opens_change("developer", &branch("brakes", HEAD)?)?
+        .change;
+    let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
+    assert_eq!(linked.shows, Some(change));
+    assert_eq!(linked.task.lints_passed.get(&pr), Some(&files));
     Ok(())
 }
 

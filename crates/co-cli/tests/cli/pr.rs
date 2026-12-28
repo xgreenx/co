@@ -48,12 +48,14 @@ use co_core::{
     ChangeName,
     Created,
     Home,
+    LintsPassed,
     NamesChange as _,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
     PullRequestRef,
+    UnreadFiles,
     company::OWNER,
     daemon::{
         Request,
@@ -2777,7 +2779,8 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     let said = ready();
     assert!(
         said.contains("the lints did not read `a/c.rs`: a crate can't be fetched")
-            && said.contains("`co pr pass"),
+            && said.contains("`co pr pass")
+            && said.contains("Then run `gh pr ready"),
         "{said}"
     );
     let said = ready();
@@ -2791,6 +2794,45 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
+}
+
+/// Break: refuse a draft for a file that its team lead let pass.
+#[test]
+fn a_file_let_pass_keeps_no_draft() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    joining.links_for_a_row(URL);
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| {
+        match asked.route == LintRoute::NAME {
+            true => Answer::of(&missed(Gap::Tool("a crate can't be fetched".to_owned()))),
+            false => Answer::refused("no word"),
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let is_kept = || {
+        let call = ["gh-app", "gh", "pr", "ready", URL];
+        let said = case.co("developer", &call, &joining.checkout.path()).err;
+        said.contains("the lints did not read `a/c.rs`")
+    };
+    assert!(is_kept());
+    let lints = ["free-function".to_owned()].into();
+    let passed = LintsPassed {
+        url: pull(URL).into(),
+        files: UnreadFiles([("a/c.rs".to_owned(), lints)].into()),
+        because: "the crate comes tomorrow".to_owned(),
+    };
+    let lead = session("local_team-lead");
+    case.folder
+        .append(&case.task, &lead, passed.into(), None)
+        .expect("a pass");
+    assert!(!is_kept());
 }
 
 /// Break: tell the author at each approve, complete or not.

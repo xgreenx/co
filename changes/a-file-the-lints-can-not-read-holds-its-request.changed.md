@@ -1,2 +1,3 @@
-- **A request waits for each file that a refusing lint can't read,** at `gh pr ready` and before the merge. Where the cause lies in the tool, such as a crate that can't be fetched, it is tried again by itself, and the task's team lead hears of the file once.
+- **A request waits for each file that a refusing lint can't read,** at `gh pr ready` and before the merge. Where the cause lies in the tool, such as a crate that can't be fetched or a build that failed for want of a compiler, it is tried again by itself, and the task's team lead hears of the file once, of a draft's too.
 - **A later push that brings a refused place, or code that a lint can't read, turns the request back into a draft.** Its author hears why, with the compiler's words.
+- **The owner's button merges nothing that the lints refuse or have not read,** a draft included. A team lead's word lets an unread file pass.
