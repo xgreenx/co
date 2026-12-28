@@ -67,25 +67,38 @@ impl Look<'_, '_> {
             .within()
             .filter(|node| node.is("VariableDeclaration"));
         let own: Vec<&Node> = own.collect();
-        let numbers = own.iter().enumerate();
-        let numbers: HashMap<Id, usize> =
-            numbers.map(|(nth, node)| (node.id, nth)).collect();
+        // By their names, since a tree that was only parsed does not say what a name stands for.
+        let mut numbers: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+        for (nth, node) in own.iter().enumerate() {
+            let named = numbers.entry(&node.name).or_default();
+            named.push((node.src.start, nth));
+        }
+        let number = |node: &Node| {
+            let is_name = node.is("Identifier") || node.is("VariableDeclaration");
+            let named = numbers.get(node.name.as_str()).filter(|_| is_name)?;
+            let before = named.iter().filter(|(start, _)| *start <= node.src.start);
+            before.max().map(|(_, nth)| *nth)
+        };
         let takes = own
             .iter()
-            .map(|node| format!("{} {}", node.type_text, node.lies));
+            .map(|node| format!("{} {}", self.written_type(node), node.lies));
         let parts = body.within().filter(|node| !node.kind.is_empty());
         let parts = parts.map(|node| {
-            let own = node.names.or(Some(node.id)).and_then(|id| numbers.get(&id));
-            let name = own.map_or_else(|| node.name.clone(), |nth| format!("#{nth}"));
+            let name =
+                number(node).map_or_else(|| node.name.clone(), |nth| format!("#{nth}"));
             // Bytes that are no text stand in the code alone.
             let text = match &node.text {
                 None if node.is("Literal") => self.text(node),
                 text => text.clone().unwrap_or_default(),
             };
             let (kind, member) = (&node.kind, &node.member);
+            // Whether a call makes a type of its value is said by its name too, and only a compiled tree says it here.
+            let sort = match node.is("FunctionCall") {
+                true => "",
+                false => &node.sort,
+            };
             format!(
-                "{kind} {} {} {} {:?} {name} {member} {text}",
-                node.sort,
+                "{kind} {sort} {} {} {:?} {name} {member} {text}",
                 node.operator,
                 node.is_behind(),
                 self.gaps(node)

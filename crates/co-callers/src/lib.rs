@@ -146,6 +146,7 @@ pub use shelf::{
     ShelfError,
     Since,
     TraceShelf,
+    Unseen,
     Why,
 };
 pub use suites::{

@@ -27,6 +27,7 @@ use crate::{
         Store,
     },
     lints::Lock,
+    texts::MOST_TEXT,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -50,6 +51,7 @@ use co_facts::{
     ENDING,
     Facts,
     Kind,
+    Parsed,
 };
 use serde::Deserialize;
 use std::{
@@ -74,6 +76,8 @@ use std::{
         Instant,
     },
 };
+
+mod parses;
 
 /// How long the whole build may take.
 const BUILD: Duration = Duration::from_secs(60 * 60);
@@ -121,6 +125,12 @@ pub enum CompileError {
     /// Cargo told the workspace's members in another form.
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
+    /// The parser was asked, or answered, in another form.
+    #[error("what the parser says of the files that no crate names: {0}")]
+    Parsed(#[source] serde_json::Error),
+    /// The manifests, which tell the edition of what the parser reads, take more than this program reads.
+    #[error("its manifests take more than {} MB", MOST_TEXT >> 20)]
+    Manifests,
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
     #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
@@ -182,7 +192,8 @@ impl CompileError {
         match self {
             CompileError::Run(refused) => Some(refused.no_part(false)),
             CompileError::Theirs(refused) => Some(refused.no_part(true)),
-            CompileError::Fenced(FencedError::Linked) => {
+            CompileError::Parsed(_) => Some(NoPart::ForNow(self.to_string())),
+            CompileError::Manifests | CompileError::Fenced(FencedError::Linked) => {
                 Some(NoPart::InCommit(self.to_string()))
             }
             _ => None,
@@ -199,7 +210,9 @@ impl CompileError {
                 RunError::TooMuch { .. } | RunError::PastBound(_),
             )) => true,
             CompileError::Run(refused) => !refused.may_pass(),
-            CompileError::Theirs(_) | CompileError::TooMuch => true,
+            CompileError::Theirs(_) | CompileError::TooMuch | CompileError::Manifests => {
+                true
+            }
             CompileError::Lacking { why, .. } => why.lies_in_commit(),
             CompileError::Submodules(why) => matches!(why, NoPart::InCommit(_)),
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
@@ -661,6 +674,10 @@ pub struct Compiled {
     pub(crate) off: BTreeMap<String, String>,
     /// Which other compiler the project names, where a part was not read by this one.
     pub(crate) other_rust: Option<String>,
+    /// What stands in the files that no crate names; none where each is named.
+    pub(crate) parsed: Option<Parsed>,
+    /// Why these were not read.
+    pub(crate) unparsed: Option<NoPart>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -702,7 +719,7 @@ struct Read {
 }
 
 /// A build under way.
-struct SoFar {
+pub(crate) struct SoFar {
     /// When it began.
     began: Instant,
     /// The workspaces that are compiled, each by its folder.
@@ -858,13 +875,24 @@ impl Build<'_> {
             if so_far.done.is_empty() && first.is_none() && !why.lies_in_commit() {
                 return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
             }
+            first.get_or_insert_with(|| (folder.clone(), why));
             so_far.leaves(folder, unread);
-            first.get_or_insert(why);
         }
         if so_far.done.is_empty()
-            && let Some(why) = first
+            && let Some((folder, why)) = first
         {
-            return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
+            if !why.lies_in_commit() {
+                return Err(brought.lacking(why, self.whose, self.other_rust(&files)));
+            }
+            let why = brought.lacking(why, self.whose, None).sentence();
+            so_far.compiled.unread.insert(folder, NoPart::InCommit(why));
+        }
+        match self.parse(&files, &mut so_far, runner) {
+            Ok(parsed) => so_far.compiled.parsed = parsed,
+            Err(why) => match why.of_one_workspace() {
+                Some(unread) => so_far.compiled.unparsed = Some(unread),
+                None => return Err(why),
+            },
         }
         let mut compiled = so_far.compiled;
         // Of a workspace that may be read at another time it is not known which folders are its own.

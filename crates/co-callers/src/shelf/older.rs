@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fs,
+    iter,
     path::PathBuf,
     time::SystemTime,
 };
@@ -19,6 +20,7 @@ use super::{
     ENDING,
     Kept,
     MOST,
+    MainBranch,
     NoIndex,
     Packed as _,
     Reading,
@@ -124,6 +126,40 @@ impl Shelf {
     /// Whether it knows `head`, by whichever maker.
     pub(crate) fn knows(&self, head: &Sha) -> Result<bool, ShelfError> {
         Ok(self.note(head)?.is_some() || self.older_with(head)?.is_some())
+    }
+
+    /// Whether some maker has the index of `head` and that of the commit that it is compared with.
+    pub fn answers(&self, head: &Sha) -> Result<bool, ShelfError> {
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            let Some(note) = shelf.note(head)?.filter(|note| note.has_index()) else {
+                continue;
+            };
+            let bases = shelf.bases();
+            if note.base.map_or(Ok(true), |base| bases.holds(&base))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether nothing of the repository was ever read: its main branch was not followed, or no maker has an index of any
+    /// commit, and nobody said why the newest one has none.
+    pub fn is_new(&self) -> Result<bool, ShelfError> {
+        match self.main()? {
+            Some(MainBranch::Unread(_)) => return Ok(true),
+            Some(MainBranch::At(newest)) if self.note(&newest)?.is_some() => {
+                return Ok(false);
+            }
+            Some(MainBranch::At(_)) | None => {}
+        }
+        for shelf in iter::once(self.clone()).chain(self.older()?) {
+            for commit in shelf.kept(&shelf.ending())?.keys() {
+                if shelf.holds(commit)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// The one that answers for `head` and the `base` that it is compared with: this one, or as long as it has not read both,

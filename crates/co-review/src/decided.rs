@@ -107,6 +107,19 @@ pub(crate) struct PushYes {
     pub(crate) names: bool,
 }
 
+/// What the owner's decision that a merge goes by says of it at a commit.
+pub(crate) enum Word {
+    /// It carries the merge: it links the request, or an architect and a security auditor say that its words cover the
+    /// change.
+    Covers(Yes),
+    /// These have yet to say whether it covers the change.
+    Unsaid(Vec<Uncovered>),
+    /// One of these says that it does not cover the change.
+    Denied(Vec<Uncovered>),
+    /// It holds no longer, or for something else.
+    Void(Refusal),
+}
+
 /// What a decision of the owner is asked to let through.
 enum Act<'a> {
     /// The merge of a request, with the task that is about to link it.
@@ -527,9 +540,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         id: DecisionId,
     ) -> Result<bool, CompanyError> {
+        Ok(self.asks_word(pr, id)?.unwrap_or_default())
+    }
+
+    /// The same as [`Company::asks_covers`]; none where `id` does not let `pr` merge, whoever says what of it.
+    pub fn asks_word(
+        &self,
+        pr: &PullRequestRef,
+        id: DecisionId,
+    ) -> Result<Option<bool>, CompanyError> {
         match self.yes_to(id, pr, None) {
-            Ok(yes) => Ok(!yes.links),
-            Err(CompanyError::Refused(_)) => Ok(false),
+            Ok(yes) => Ok(Some(!yes.links)),
+            Err(CompanyError::Refused(_)) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -598,15 +620,59 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         own: impl Fn(&str) -> bool,
     ) -> Option<String> {
         let lacks = task.uncovered(on, (sha, id), &self.config.roles, own);
+        (!lacks.is_empty()).then(|| Self::lacking((sha, id), &lacks))
+    }
+
+    /// That `lacks` say of `sha` that the owner's decision `id` covers it, in words.
+    pub(crate) fn lacking((sha, id): (&Sha, DecisionId), lacks: &[Uncovered]) -> String {
         let lacks: Vec<String> = lacks.iter().map(Uncovered::to_string).collect();
-        (!lacks.is_empty()).then(|| {
-            format!(
-                "each of these approves {} with `--checks {}{id}`: {}",
-                sha.short_sha(),
-                Verdict::COVERS,
-                lacks.join("; ")
-            )
+        format!(
+            "each of these approves {} with `--checks {}{id}`: {}",
+            sha.short_sha(),
+            Verdict::COVERS,
+            lacks.join("; ")
+        )
+    }
+
+    /// What the owner's decision `id` says of the merge of `part` as `on` of `task` merges at `sha`: `on` itself or one it
+    /// joins, or a revert of `undone`. Where it does not link the request, an architect and a security auditor, neither its
+    /// author, each say at `sha` that its words cover what the change does.
+    pub(crate) fn word(
+        &self,
+        task: &Task,
+        (on, sha): (&PullRequestRef, &Sha),
+        (id, part): (DecisionId, &PullRequestRef),
+        undone: Option<&PullRequestRef>,
+    ) -> Result<Word, CompanyError> {
+        let yes = match self.yes_to(id, part, undone) {
+            Ok(yes) => yes,
+            Err(CompanyError::Refused(why)) => return Ok(Word::Void(why)),
+            Err(error) => return Err(error),
+        };
+        // A yes to a revert links the request or the one it takes back: `yes_to` refuses any other.
+        if yes.links || undone.is_some() {
+            return Ok(Word::Covers(yes));
+        }
+        let own = |member: &str| task.self_reviewer(on) == Some(member);
+        let lacks = task.uncovered(&on.into(), (sha, id), &self.config.roles, own);
+        Ok(match lacks.iter().any(Uncovered::is_denied) {
+            true => Word::Denied(lacks),
+            false if lacks.is_empty() => Word::Covers(yes),
+            false => Word::Unsaid(lacks),
         })
+    }
+
+    /// The decision that `pr` of `task` names and [`Company::word`] of it at `sha`; none where it names none.
+    pub(crate) fn named_word(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Option<(DecisionId, Word)>, CompanyError> {
+        let named = task.request(pr).and_then(LinkedRequest::decision);
+        named
+            .map(|id| Ok((id, self.word(task, (pr, sha), (id, pr), None)?)))
+            .transpose()
     }
 
     /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its

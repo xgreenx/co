@@ -127,9 +127,11 @@ pub(crate) struct Project {
     pub(crate) texts: Texts,
     /// The contracts that are left out, and what they import that is not there.
     pub(crate) lacking: Option<Lacking>,
-    /// The text of each of its own contracts that is not among those: another compiler reads it, or none.
-    pub(crate) beside: Vec<String>,
+    /// Each of its own contracts that is not among those: another compiler reads it, or none.
+    pub(crate) beside: Texts,
     pub(crate) evm_version: Option<String>,
+    /// Whether its contracts are only parsed.
+    pub(crate) is_parsed: bool,
     remapped: Remapped,
     /// The version of the compiler that the settings name.
     solc: Option<String>,
@@ -443,8 +445,9 @@ impl Project {
             src,
             has_settings,
             lacking: None,
-            beside: Vec::new(),
+            beside: Texts::new(),
             evm_version: profile.evm_version,
+            is_parsed: false,
             remapped: Remapped {
                 libs,
                 lines: lines.into_iter().map(cleaned).collect(),
@@ -535,7 +538,7 @@ impl Project {
             if let Some(text) = self.texts.remove(&path) {
                 files.extend(self.importers.remove(&path).into_iter().flatten());
                 if self.own.remove(&path) {
-                    self.beside.push(text);
+                    self.beside.insert(path.clone(), text);
                     own.push(path);
                 }
             }
@@ -648,7 +651,7 @@ impl Project {
         let is_read = |file: &&String| files.contains(file.as_str());
         let own = self.own.iter().filter(is_read);
         let beside = self.own.iter().filter(|file| !is_read(file));
-        let beside = beside.filter_map(|file| self.texts.get(file));
+        let beside = beside.filter_map(|file| self.texts.get_key_value(file));
         Project {
             folder: self.folder.clone(),
             own: own.cloned().collect(),
@@ -659,11 +662,46 @@ impl Project {
                 .map(|(path, text)| (path.clone(), text.clone()))
                 .collect(),
             lacking: None,
-            beside: self.beside.iter().chain(beside).cloned().collect(),
+            beside: self
+                .beside
+                .iter()
+                .chain(beside)
+                .map(|(path, text)| (path.clone(), text.clone()))
+                .collect(),
             evm_version: self.evm_version.clone(),
+            is_parsed: self.is_parsed,
             remapped: self.remapped.clone(),
             solc: self.solc.clone(),
             importers: self.importers.clone(),
+        }
+    }
+
+    /// All its own contracts, to be parsed alone: each stands for itself, without what it imports.
+    pub(crate) fn parsed(&self) -> Project {
+        let own = self.own.iter();
+        let own = own.filter_map(|file| self.texts.get_key_value(file));
+        let texts: Texts = own
+            .chain(&self.beside)
+            .map(|(path, text)| (path.clone(), text.clone()))
+            .collect();
+        Project {
+            folder: self.folder.clone(),
+            own: texts.keys().cloned().collect(),
+            outside: Vec::new(),
+            src: self.src.clone(),
+            has_settings: self.has_settings,
+            texts,
+            lacking: None,
+            beside: Texts::new(),
+            evm_version: None,
+            is_parsed: true,
+            remapped: Remapped {
+                libs: Vec::new(),
+                lines: Vec::new(),
+                learned: false,
+            },
+            solc: self.solc.clone(),
+            importers: BTreeMap::new(),
         }
     }
 

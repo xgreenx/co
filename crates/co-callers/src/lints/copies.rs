@@ -157,8 +157,12 @@ impl Copied {
     }
 
     /// The blocks that a change adds, where `before` stood without it and `after` with it: one between the same two files,
-    /// the longest.
-    pub(crate) fn added(before: &[Copied], after: &[Copied]) -> Vec<Find> {
+    /// the longest. The other file has to be one that `is_known`.
+    pub(crate) fn added(
+        before: &[Copied],
+        after: &[Copied],
+        is_known: &dyn Fn(&str) -> bool,
+    ) -> Vec<Find> {
         let times = |all: &[Copied]| {
             let mut times: HashMap<u64, u32> = HashMap::new();
             for one in all {
@@ -172,7 +176,7 @@ impl Copied {
             .map(|one| (one.file.as_str(), one.other.as_str()))
             .collect();
         let mut pairs: BTreeMap<(&str, &str), Vec<&Copied>> = BTreeMap::new();
-        for one in after {
+        for one in after.iter().filter(|one| is_known(&one.other)) {
             let pair = (one.file.as_str(), one.other.as_str());
             if has.get(&one.mark) > had.get(&one.mark) && !paired.contains(&pair) {
                 pairs.entry(pair).or_default().push(one);

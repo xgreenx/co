@@ -1123,6 +1123,18 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     );
 }
 
+/// Breaks: leave a reviewer whom no path of the change needs out of the calls, though their `changes` stand; or call them
+/// again at the commit that they judged.
+#[test]
+fn a_push_that_answers_a_reviewer_calls_them_back_though_no_path_needs_them() {
+    let mut seats = Seats::of(READY);
+    seats.found(ARCHITECT, "architect", Decision::Changes, vec![found()]);
+    seats.is(ARCHITECT, "architect", Presence::Idle);
+    assert!(!seats.called().contains(&ARCHITECT.to_owned()));
+    seats.github(Told { sha: NEXT, ..READY });
+    assert!(seats.called().contains(&ARCHITECT.to_owned()));
+}
+
 /// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
 #[test]
 fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {

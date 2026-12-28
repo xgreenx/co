@@ -327,11 +327,15 @@ impl Node {
         )
     }
 
+    /// What a function takes.
+    pub(crate) fn parameters(&self) -> impl Iterator<Item = &Node> {
+        let parameters = self.at(Role::Parameters).into_iter();
+        parameters.flat_map(|list| list.all(Role::Parameters))
+    }
+
     /// The types of what a function takes, as a person writes them and without where each lies.
     pub(crate) fn takes(&self) -> impl Iterator<Item = &str> {
-        let parameters = self.at(Role::Parameters).into_iter();
-        let parameters = parameters.flat_map(|list| list.all(Role::Parameters));
-        parameters.map(|one| {
+        self.parameters().map(|one| {
             let text = one.type_text.as_str();
             let text = ["struct ", "contract ", "enum "]
                 .iter()

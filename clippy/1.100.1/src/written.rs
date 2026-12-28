@@ -52,6 +52,7 @@ use rustc_lexer::{
 };
 use rustc_middle::ty::TyCtxt;
 use rustc_parse::lexer::StripTokens;
+use rustc_session::Session;
 use rustc_span::{
     Ident,
     SourceFile,
@@ -59,7 +60,7 @@ use rustc_span::{
     sym,
 };
 
-use crate::facts::Reads as _;
+use crate::facts::Lines as _;
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -97,20 +98,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             .definitions()
             .filter(|id| self.def_kind(*id) == DefKind::Mod);
         let map = self.sess.source_map();
-        let mut written = Written {
-            tcx: self,
-            within: String::new(),
-            function: None,
-            level: 0,
-            is_handed: false,
-            for_tests: false,
-            items: BTreeSet::new(),
-            handed: BTreeSet::new(),
-            named: BTreeSet::new(),
-            finds: Vec::new(),
-            runs: Vec::new(),
-            files: Vec::new(),
-        };
+        let mut written = Written::of(self.sess);
         let mut read = BTreeSet::new();
         for module in modules.chain([CRATE_DEF_ID]) {
             let (module, _) = self.hir_get_module(LocalModId::new_unchecked(module));
@@ -128,7 +116,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
 
 /// What the files read so far hold.
 pub(crate) struct Written<'tcx> {
-    tcx: TyCtxt<'tcx>,
+    sess: &'tcx Session,
     /// The type or trait around, with `::` behind it.
     within: String,
     /// The function around.
@@ -153,7 +141,25 @@ pub(crate) struct Written<'tcx> {
     pub(crate) files: Vec<String>,
 }
 
-impl Written<'_> {
+impl<'tcx> Written<'tcx> {
+    /// Nothing is read so far.
+    pub(crate) fn of(sess: &'tcx Session) -> Written<'tcx> {
+        Written {
+            sess,
+            within: String::new(),
+            function: None,
+            level: 0,
+            is_handed: false,
+            for_tests: false,
+            items: BTreeSet::new(),
+            handed: BTreeSet::new(),
+            named: BTreeSet::new(),
+            finds: Vec::new(),
+            runs: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
     /// The items whose names stand at none of the places `known`, a file and a line each.
     pub(crate) fn left_out(&self, known: &BTreeSet<(&str, u32)>) -> Vec<LeftOut> {
         let items = self.items.iter();
@@ -163,23 +169,33 @@ impl Written<'_> {
             .collect()
     }
 
-    /// Takes in what `file` holds. One that is no whole file of code, such as a piece that a build script wrote, holds
-    /// nothing to tell of.
-    fn read(&mut self, file: &SourceFile) {
+    /// Takes in what `file` holds, and says whether it is code. One that is no whole file of it, such as a piece that a build
+    /// script wrote, holds nothing to tell of.
+    pub(crate) fn read(&mut self, file: &SourceFile) -> bool {
         let Some(text) = &file.src else {
-            return;
+            return false;
         };
         let parser = rustc_parse::new_parser_from_source_str(
-            &self.tcx.sess.psess,
+            &self.sess.psess,
             file.name.clone(),
             text.to_string(),
             StripTokens::ShebangAndFrontmatter,
         );
+        // The parser goes on behind an error that it tells, and leaves out what stands there.
+        let before = self.sess.dcx().err_count();
         let mut parser = match parser {
             Ok(parser) => parser,
-            Err(errors) => return errors.into_iter().for_each(|error| error.cancel()),
+            Err(errors) => {
+                errors.into_iter().for_each(|error| error.cancel());
+                return false;
+            }
         };
         match parser.parse_crate_mod() {
+            Err(error) => {
+                error.cancel();
+                false
+            }
+            Ok(_) if self.sess.dcx().err_count() > before => false,
             Ok(code) => {
                 self.run(
                     code.items
@@ -188,17 +204,17 @@ impl Written<'_> {
                         .map(|item| item.span),
                 );
                 visit::walk_crate(self, &code);
+                true
             }
-            Err(error) => error.cancel(),
         }
     }
 
     fn add(&mut self, name: Ident, span: Span, attributes: &AttrVec) {
-        let (file, line, _) = self.tcx.lines(name.span);
-        let (_, first, last) = self.tcx.lines(span);
+        let (file, line, _) = self.sess.lines(name.span);
+        let (_, first, last) = self.sess.lines(span);
         let first = attributes
             .iter()
-            .map(|one| self.tcx.lines(one.span).1)
+            .map(|one| self.sess.lines(one.span).1)
             .fold(first, u32::min);
         if self.is_handed
             || !attributes.iter().all(|one| {
@@ -241,8 +257,8 @@ impl Written<'_> {
         let mut file = String::new();
         let pieces: Vec<Piece> = spans
             .filter_map(|span| {
-                let text = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
-                let (of, first, last) = self.tcx.lines(span);
+                let text = self.sess.source_map().span_to_snippet(span).ok()?;
+                let (of, first, last) = self.sess.lines(span);
                 file = of;
                 let mut hasher = DefaultHasher::new();
                 let mut words = 0;
@@ -305,7 +321,6 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             }
             ItemKind::Impl(of) => {
                 let name = self
-                    .tcx
                     .sess
                     .source_map()
                     .span_to_snippet(of.self_ty.span)
@@ -368,7 +383,7 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                 // Of blocks in one another past the bound the outermost is named.
                 if written.level == bound + 1 {
                     let of = written.function.as_deref().unwrap_or("a constant");
-                    let (file, line, _) = written.tcx.lines(block.span);
+                    let (file, line, _) = written.sess.lines(block.span);
                     written.finds.push(Find {
                         file,
                         line,

@@ -11,6 +11,7 @@ mod kept;
 mod lanes;
 mod machine;
 mod nextest;
+mod pinned;
 mod there;
 mod trials;
 
