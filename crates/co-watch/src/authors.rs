@@ -8,7 +8,7 @@ use co_messages::members::KeptStaff;
 use std::collections::BTreeMap;
 
 /// Knows the authors of requests.
-pub(crate) trait Authors {
+pub trait Authors {
     /// The session of the member who wrote each request that an open task links, read at once.
     fn authors(&self) -> Result<BTreeMap<PullRequestRef, String>, Refusal>;
 }

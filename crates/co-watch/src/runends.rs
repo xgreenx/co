@@ -22,6 +22,11 @@ use co_core::{
     Refusal,
     TEAM_LEAD,
 };
+use co_lints::{
+    Lint,
+    LintMode,
+    LintRules,
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -57,6 +62,7 @@ use crate::{
         STORE_REST,
         Tell,
     },
+    lints::TriedGuards,
     listed::FirstFew,
     runners::Runners,
     runwatch::JobLog,
@@ -75,6 +81,8 @@ const SLOW_FROM: SignedDuration = SignedDuration::from_mins(10);
 const SLOW_TIMES: i32 = 3;
 /// How many failures a message names.
 const NAMED: usize = 5;
+/// How many guards a message names.
+const GUARDS: usize = 20;
 
 /// The run ends duty over the machine's queue.
 pub struct RunEnds {
@@ -349,27 +357,64 @@ impl RunEnds {
     /// What a run that switched the guards of contracts off in turn found, as the message says it.
     fn tried(&self, seen: &Seen) -> String {
         let id = seen.entry.id;
-        let turn = seen.entry.what.in_turn.as_ref();
-        let Some(turn) = turn.filter(|_| seen.state == State::Ended(End::Passed)) else {
+        let what = &seen.entry.what;
+        if what.in_turn.is_none() || seen.state != State::Ended(End::Passed) {
             return String::new();
-        };
+        }
         let log = self.runs.output(id).unwrap_or_else(|error| {
             tracing::warn!(id, %error, "co_watch::runends::RunEnds::tried: a run's output does not read");
             String::new()
         });
-        let heard = turn.heard(&log).unwrap_or_default();
-        let count = |of: Heard| heard.iter().filter(|one| **one == of).count();
-        let (missed, all) = (count(Heard::Missed), turn.words.len());
-        match all.saturating_sub(count(Heard::Noticed)) {
-            0 => format!(
-                "a test misses each of the {all} guards that it switched off: run `co pr link` again, which records it; "
-            ),
-            left => format!(
-                "no test misses {missed} of the {all} guards that it switched off, and {} were not tried to the end: run `co \
-                 pr link` again, which asks about them; ",
-                left - missed
-            ),
+        let Some(tried) = TriedGuards::of(what, &log) else {
+            return "it told nothing of the guards that it switched off; ".to_owned();
+        };
+        let all = tried.heard.len();
+        let missed = tried
+            .heard
+            .iter()
+            .filter(|one| **one == Heard::Missed)
+            .count();
+        let untried = tried.untried();
+        let mut says = Vec::new();
+        if missed + untried == 0 {
+            says.push(format!(
+                "a test misses each of the {all} guards that it switched off"
+            ));
         }
+        if missed > 0 {
+            let names = tried.missed().map(|name| format!("`{name}`"));
+            let names = FirstFew::<GUARDS>::of(names);
+            let each = match missed {
+                1 => "this guard".to_owned(),
+                missed => format!("each of these {missed} guards"),
+            };
+            says.push(match tried.unheard.as_slice() {
+                [] => format!(
+                    "**with {each} off, every test still passes:** {names}. A test for it, or the \
+                     code as it is: that is yours to decide"
+                ),
+                unheard => format!(
+                    "no test misses {missed} of the {all} guards that it switched off, but {}: {names}",
+                    unheard.join(", and ")
+                ),
+            });
+        }
+        if untried > 0 {
+            says.push(format!(
+                "{untried} of the {all} guards were not tried to the end"
+            ));
+        }
+        if self.waits_for_answers() {
+            says.push("run `co pr link` again, which records it".to_owned());
+        }
+        format!("{}; ", says.join("; "))
+    }
+
+    /// Whether an approve or a draft waits until the author was asked about the guards.
+    fn waits_for_answers(&self) -> bool {
+        let mode =
+            LintRules::of(&self.build).map(|rules| rules.mode(Lint::UNTESTED_GUARD.name));
+        !matches!(mode, Ok(LintMode::Told | LintMode::Off))
     }
 
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.

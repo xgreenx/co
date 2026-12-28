@@ -2,6 +2,7 @@
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
 mod contracts;
+mod tried;
 
 use std::{
     collections::{
@@ -80,10 +81,14 @@ use crate::{
     },
 };
 
-pub use self::contracts::{
-    Contracts,
-    Given,
-    NoClone,
+pub use self::{
+    contracts::{
+        Contracts,
+        Given,
+        NoClone,
+        Trunk,
+    },
+    tried::TriedGuards,
 };
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.

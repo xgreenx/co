@@ -73,6 +73,7 @@ use co_run::{
     Follow,
     GRACE,
     Host,
+    InTurn,
     Lane,
     Lanes,
     Out,
@@ -1058,6 +1059,42 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(ada, 1), [front.id()]);
     assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
+/// Breaks: let a run that nobody waits for go before one added later; or count it for its member, whose own run then waits
+/// behind another member's.
+#[test]
+fn on_another_machine_a_run_in_turn_goes_behind_all_others() {
+    let machine = Machine::new();
+    let add = |owner: &str, in_turn: Option<InTurn>| {
+        let what = What {
+            owner: owner.to_owned(),
+            lane: Lane::Away,
+            in_turn,
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let turn = InTurn {
+        tree: "a".repeat(40).parse().expect("a tree"),
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: vec!["1".to_owned()],
+        names: Vec::new(),
+        sets: Vec::new(),
+    };
+    let hint = add("Ada", Some(turn));
+    let [ada, ben] = ["Ada", "Ben"].map(|owner| add(owner, None));
+    let standing = |place: &Place, places| {
+        let places = NonZeroUsize::new(places).expect("not zero");
+        let looks = &mut Over::default();
+        let standing = machine.runs.standing(place.entry(), places, looks);
+        standing.expect("a look")
+    };
+    assert!(matches!(standing(&ada, 1), Standing::First(_)));
+    let ahead = [ada.id(), ben.id()].map(|id| (id, Lane::Away));
+    assert_eq!(standing(&hint, 2), Standing::Behind(ahead.into()));
 }
 
 /// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.

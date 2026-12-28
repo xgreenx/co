@@ -79,7 +79,8 @@ impl Parts {
     }
 
     /// Those of `waiting` in the order of their turns on another machine, whose places are apart from each other: a free one
-    /// goes to a run with a reason to go in front, then to the member with the fewest runs `going` there, then by number.
+    /// goes to a run with a reason to go in front, then to the member with the fewest runs `going` there, then by number. One
+    /// that gets its words in turn goes behind all others: nobody waits for it.
     pub fn fair<'e>(
         &self,
         going: impl IntoIterator<Item = &'e Entry>,
@@ -91,16 +92,19 @@ impl Parts {
         }
         let mut turns: Vec<_> = waiting
             .into_iter()
-            .map(|entry| (self.place(entry), entry))
+            .map(|entry| {
+                let (behind, id) = self.place(entry);
+                ((behind, entry.what.in_turn.is_some(), id), entry)
+            })
             .collect();
         turns.sort_unstable_by_key(|(place, _)| *place);
         // Each of a member's runs counts for its next one, as if it went already.
         let mut turns: Vec<_> = turns
             .into_iter()
-            .map(|((behind, id), entry)| {
+            .map(|((behind, in_turn, id), entry)| {
                 let has = has.entry(&entry.what.owner).or_default();
                 *has += 1;
-                ((behind, *has, id), entry)
+                ((behind, in_turn, *has, id), entry)
             })
             .collect();
         turns.sort_unstable_by_key(|(turn, _)| *turn);

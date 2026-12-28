@@ -44,6 +44,7 @@ use co_watch::{
         LintAsk,
         LintRoute,
         Linter,
+        Trunk,
     },
     turns::{
         Head,
@@ -52,7 +53,7 @@ use co_watch::{
     },
 };
 
-mod guards;
+pub(crate) mod guards;
 
 use self::guards::Guards;
 use crate::{
@@ -78,6 +79,7 @@ impl Company<'_> {
         let shelf = Shelf::of(&self.state_dir()?, &change.repo);
         let contracts = Contracts {
             folder: &folder,
+            trunk: Trunk::Fetched,
             shelf: &shelf,
             runner: &System::default(),
         };
@@ -104,6 +106,7 @@ impl Company<'_> {
             linted: unread,
             switched,
             clone,
+            waits: _,
         } = given;
         if !unread.unread.is_empty() {
             return Ok(Some(linted.join(unread)));

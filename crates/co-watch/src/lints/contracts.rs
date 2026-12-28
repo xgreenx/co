@@ -54,6 +54,8 @@ pub struct Given {
     pub switched: Vec<Switched>,
     /// The top folder of the clone.
     pub clone: PathBuf,
+    /// Whether a side of the change has no index yet, and may get one.
+    pub waits: bool,
 }
 
 impl Given {
@@ -67,6 +69,7 @@ impl Given {
             linted,
             switched: Vec::new(),
             clone: clone.to_owned(),
+            waits: false,
         }
     }
 }
@@ -92,10 +95,21 @@ impl NoClone {
     }
 }
 
+/// What holds each commit of somebody outside the company that the owner let in.
+#[derive(Clone, Copy, Debug)]
+pub enum Trunk<'c> {
+    /// The default branch as the member's clone last fetched it. The clone's own address is ours.
+    Fetched,
+    /// This commit of it, in a copy of the daemon's, which has no files beside it and no address of its own.
+    At(&'c Sha),
+}
+
 /// A folder in which the tests of contracts can run.
 pub struct Contracts<'c> {
     /// It.
     pub folder: &'c Path,
+    /// What its changes are held against.
+    pub trunk: Trunk<'c>,
     /// The indexes of its repository.
     pub shelf: &'c Shelf,
     /// What starts git.
@@ -112,10 +126,13 @@ impl Contracts<'_> {
         if rules.mode(Lint::UNTESTED_GUARD.name) == LintMode::Off {
             return Ok(None);
         }
-        let top = self
-            .git(&["rev-parse", "--show-toplevel"])
-            .map_err(|_| NoClone)?;
-        let clone = PathBuf::from(top.trim_end());
+        let clone = match self.trunk {
+            Trunk::Fetched => {
+                let top = self.git(&["rev-parse", "--show-toplevel"]);
+                PathBuf::from(top.map_err(|_| NoClone)?.trim_end())
+            }
+            Trunk::At(_) => self.folder.to_owned(),
+        };
         let start = self.start(change).ok_or(NoClone)?;
         let given = self.read(&clone, &start, change);
         Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
@@ -159,12 +176,16 @@ impl Contracts<'_> {
                 linted: Linted::default(),
                 switched,
                 clone: clone.to_owned(),
+                waits: false,
             },
             Ok(None) => {
                 let is_on_its_way =
                     waits(&asked.head).and_then(|head| Ok(head || waits(&asked.base)?));
                 match is_on_its_way {
-                    Ok(true) => Given::unread(clone, ON_ITS_WAY),
+                    Ok(true) => Given {
+                        waits: true,
+                        ..Given::unread(clone, ON_ITS_WAY)
+                    },
                     Ok(false) => Given::unread(
                         clone,
                         "the compiler did not read the contracts on both sides of the change",
@@ -180,6 +201,9 @@ impl Contracts<'_> {
     /// default branch of its repository holds each commit that is not ours. Ours carry the address of this clone, or the one
     /// that GitHub gave the owner or the App.
     fn others(&self, change: &LintAsk) -> Result<Option<&'static str>, RunError> {
+        if let Trunk::At(trunk) = self.trunk {
+            return self.beyond(trunk.as_str(), None, &change.head);
+        }
         let origin = self.git(&["config", "remote.origin.url"]).ok();
         if origin.and_then(|url| Repo::of_remote(url.trim())).as_ref()
             != Some(&change.repo)
@@ -192,11 +216,21 @@ impl Contracts<'_> {
             ));
         }
         let own = self.git(&["config", "user.email"]).unwrap_or_default();
+        self.beyond(ORIGIN_HEAD, Some(own.trim()), &change.head)
+    }
+
+    /// The same of the commits that `head` holds and `trunk` lacks, where `own` is an address of ours too.
+    fn beyond(
+        &self,
+        trunk: &str,
+        own: Option<&str>,
+        head: &Sha,
+    ) -> Result<Option<&'static str>, RunError> {
         let is_ours = |mail: &str| {
-            mail == own.trim()
+            own == Some(mail)
                 || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
         };
-        let missing = format!("{ORIGIN_HEAD}..{}", change.head);
+        let missing = format!("{trunk}..{head}");
         let commits = self.git(&["log", "--format=%ae %ce", &missing])?;
         let has_others = commits.lines().any(|line| {
             let (author, committer) = line.split_once(' ').unwrap_or((line, ""));

@@ -28,6 +28,7 @@ use co_run::{
 use co_watch::lints::{
     ByIndex as _,
     LintAsk,
+    TriedGuards,
 };
 use jiff::SignedDuration;
 
@@ -39,9 +40,94 @@ use crate::{
 /// How many guards one run tries: the job's first line holds a word for each.
 const MOST: usize = 300;
 /// How far back a run for the same files is looked for: each run of the queue has a file.
-const BACK: SignedDuration = SignedDuration::from_hours(48);
+pub(crate) const BACK: SignedDuration = SignedDuration::from_hours(48);
 /// What runs a project's tests, each time with the same made-up values.
 const TESTS: [&str; 4] = ["forge", "test", "--fuzz-seed", "0x1"];
+
+/// The run that tries the guards of a project.
+pub(crate) trait TriesGuards {
+    /// The tree of the commit `head` of `clone`, and what the run gets in turn.
+    fn in_turn(
+        &self,
+        runner: &dyn CommandRunner,
+        clone: &Path,
+        head: &Sha,
+    ) -> Result<(Sha, InTurn), Refusal>;
+
+    /// Whether `run` tries the same guards of the same files, by `turn`.
+    fn is_tried_by(&self, run: &Entry, turn: &InTurn) -> bool;
+
+    /// The run of `owner` for `change` in `clone`, by what [`TriesGuards::in_turn`] told.
+    fn run(
+        &self,
+        owner: String,
+        change: &LintAsk,
+        clone: &Path,
+        in_turn: (Sha, InTurn),
+    ) -> What;
+}
+
+impl TriesGuards for Switched {
+    fn in_turn(
+        &self,
+        runner: &dyn CommandRunner,
+        clone: &Path,
+        head: &Sha,
+    ) -> Result<(Sha, InTurn), Refusal> {
+        let mut words = self.words();
+        words.truncate(MOST);
+        let places = self.finds(Lint::UNTESTED_GUARD.name, |index| index < MOST);
+        let names = places
+            .iter()
+            .map(|find| format!("{}:{} {}", find.file, find.line, find.key));
+        let (head, tree) = InTurn::trees(runner, clone, head, &self.files)?;
+        let turn = InTurn {
+            tree,
+            option: Switched::OPTION.to_owned(),
+            first: Switched::first(),
+            words,
+            names: names.collect(),
+            sets: self.sets_block.clone(),
+        };
+        Ok((head, turn))
+    }
+
+    fn is_tried_by(&self, run: &Entry, turn: &InTurn) -> bool {
+        run.what.in_turn.as_ref() == Some(turn)
+            && Path::new(&self.folder) == run.what.folder
+    }
+
+    fn run(
+        &self,
+        owner: String,
+        change: &LintAsk,
+        clone: &Path,
+        (tree, turn): (Sha, InTurn),
+    ) -> What {
+        What {
+            owner,
+            task: None,
+            row: None,
+            repo: Some(change.repo.clone()),
+            clone: clone.to_owned(),
+            folder: self.folder.trim_end_matches('/').into(),
+            commit: Some(change.head.clone()),
+            branch: None,
+            tree: Some(tree),
+            command: TESTS.map(str::to_owned).into(),
+            lane: Lane::Away,
+            front: None,
+            alone: false,
+            mac: None,
+            server: Some("it tries the tests of a change without its guards".to_owned()),
+            public: false,
+            part: None,
+            in_turn: Some(turn),
+            picked: None,
+            github: None,
+        }
+    }
+}
 
 /// The guards of a change, in the clone that holds it.
 pub(crate) struct Guards<'c, 'e> {
@@ -152,20 +238,8 @@ impl Guards<'_, '_> {
         change: &LintAsk,
         project: &Switched,
     ) -> Result<Tried, Refusal> {
-        let mut words = project.words();
-        words.truncate(MOST);
-        let (head, tree) =
-            InTurn::trees(self.runner, self.clone, &change.head, &project.files)?;
-        let turn = InTurn {
-            tree,
-            option: Switched::OPTION.to_owned(),
-            first: Switched::first(),
-            words,
-        };
-        let same = runs.iter().filter(|run| {
-            run.what.in_turn.as_ref() == Some(&turn)
-                && Path::new(&project.folder) == run.what.folder
-        });
+        let (tree, turn) = project.in_turn(self.runner, self.clone, &change.head)?;
+        let same = runs.iter().filter(|run| project.is_tried_by(run, &turn));
         let told = |state: &State| {
             matches!(
                 state,
@@ -176,21 +250,21 @@ impl Guards<'_, '_> {
             )
         };
         let mut known = None;
-        for &Entry { id, .. } in same {
-            let state = queue.runs.one(id)?.state;
+        for run in same {
+            let state = queue.runs.one(run.id)?.state;
             if told(&state) {
-                known = Some((id, state));
+                known = Some((run, state));
                 break;
             }
         }
-        let Some((id, state)) = known else {
-            return self.add(queue, change, project, (head, turn));
+        let Some((&Entry { id, ref what, .. }, state)) = known else {
+            return self.add(queue, change, project, (tree, turn));
         };
         Ok(match state {
             State::Ended(End::Passed) => {
                 let log = queue.runs.output(id)?;
-                match turn.heard(&log) {
-                    Some(heard) => Tried::Heard(heard, Guards::unheard(&log, project)),
+                match TriedGuards::of(what, &log) {
+                    Some(tried) => Tried::Heard(tried.heard, tried.unheard),
                     None => Tried::Not(format!("run {id} told nothing of them")),
                 }
             }
@@ -204,54 +278,17 @@ impl Guards<'_, '_> {
         })
     }
 
-    /// The tests that may hold a guard that none misses by the `log` of a run over `project`, a text for each reason.
-    fn unheard(log: &str, project: &Switched) -> Vec<String> {
-        let left_out = InTurn::left_out(log);
-        let blocks = project.sets_block.iter().filter(|path| {
-            let file = path.strip_prefix(&project.folder).unwrap_or(path);
-            InTurn::may_have_run(log, file)
-        });
-        let blocks: Vec<&str> = blocks.map(String::as_str).collect();
-        [
-            (left_out.join(", "), "fail with every guard on too"),
-            (blocks.join(", "), "set the block, where each guard stands"),
-        ]
-        .into_iter()
-        .filter(|(tests, _)| !tests.is_empty())
-        .map(|(tests, why)| format!("{tests} {why}"))
-        .collect()
-    }
-
-    /// Adds the run, whose files are those of the tree `head` but for what `turn` lays.
+    /// Adds the run, whose files are those of a tree but for what the turn lays.
     fn add(
         &self,
         queue: &Queue<'_, '_>,
         change: &LintAsk,
         project: &Switched,
-        (head, turn): (Sha, InTurn),
+        in_turn: (Sha, InTurn),
     ) -> Result<Tried, Refusal> {
-        let what = What {
-            owner: self.company.caller(self.company.reader()?)?,
-            task: None,
-            row: None,
-            repo: Some(change.repo.clone()),
-            clone: self.clone.to_owned(),
-            folder: project.folder.trim_end_matches('/').into(),
-            commit: Some(change.head.clone()),
-            branch: None,
-            tree: Some(head),
-            command: TESTS.map(str::to_owned).into(),
-            lane: Lane::Away,
-            front: None,
-            alone: false,
-            mac: None,
-            server: Some("it tries the tests of a change without its guards".to_owned()),
-            public: false,
-            part: None,
-            in_turn: Some(turn.clone()),
-            picked: None,
-            github: None,
-        };
+        let owner = self.company.caller(self.company.reader()?)?;
+        let turn = in_turn.1.clone();
+        let what = project.run(owner, change, self.clone, in_turn);
         if !Lanes::of(self.company.build())?.leaves(&what) {
             return Ok(Tried::Not(format!(
                 "no other machine takes the runs of {}, and none here tries them",

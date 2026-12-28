@@ -462,6 +462,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
     ),
     (
+        "guard-runs",
+        "it stands in `co-cli`, out of reach of the tests that count; git reads each request once",
+    ),
+    (
         "idle-lints",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),

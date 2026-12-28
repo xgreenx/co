@@ -375,6 +375,27 @@ impl Follow for Changes {
     }
 }
 
+/// Starts the processes of runs.
+pub(crate) trait StartsRuns {
+    /// Adds the run `what` and starts its process, by the program `co`, which waits for the turn.
+    fn start(&self, co: &Path, what: What) -> Result<u64, Refusal>;
+}
+
+impl StartsRuns for Runs {
+    fn start(&self, co: &Path, what: What) -> Result<u64, Refusal> {
+        let place = self.add(what, SystemClock.now().into())?;
+        let id = place.id();
+        let begin = |place: Place| {
+            let entry = serde_json::to_string(place.entry())?;
+            let mut command = Command::new(co);
+            place.hand_to(command.args(["run", TURN]).arg(entry))
+        };
+        begin(place)
+            .map_err(|error| Refusal::new(format!("run {id} did not start: {error}")))?;
+        Ok(id)
+    }
+}
+
 /// The company's queue, its settings beside it.
 pub(crate) struct Queue<'c, 'e> {
     company: &'c Company<'e>,
@@ -437,19 +458,9 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Adds a run and starts its process, which waits for the turn.
     pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
-        let place = self.runs.add(what, SystemClock.now().into())?;
-        let id = place.id();
-        self.process(place)
-            .map_err(|error| Refusal::new(format!("run {id} did not start: {error}")))?;
-        Ok(id)
-    }
-
-    fn process(&self, place: Place) -> io::Result<()> {
-        let entry = serde_json::to_string(place.entry())?;
-        let mut command = Command::new(std::env::current_exe()?);
-        place
-            .hand_to(command.args(["run", TURN]).arg(entry))
-            .map(drop)
+        let own = std::env::current_exe()
+            .map_err(|error| Refusal::new(format!("co's own program: {error}")))?;
+        self.runs.start(&own, what)
     }
 
     /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.

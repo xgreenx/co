@@ -32,6 +32,7 @@ use co_watch::lints::{
     Given,
     LintAsk,
     NoClone,
+    Trunk,
 };
 use tempfile::TempDir;
 
@@ -120,6 +121,7 @@ impl Case {
         fs::write(build.path().join("lints.toml"), rules).expect("the settings");
         let rules = LintRules::of(&Build::at(build.path())).expect("they read");
         let contracts = Contracts {
+            trunk: Trunk::Fetched,
             folder,
             shelf: &self.shelf,
             runner: &System::default(),

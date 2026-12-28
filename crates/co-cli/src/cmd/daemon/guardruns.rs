@@ -1,0 +1,293 @@
+//! The duty that has the new guards of a contract tried, once for each request of ours that is ready. The run waits
+//! behind every other one of the build server, and its end tells the author which guard no test holds.
+
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+    time::Duration,
+};
+
+use co_callers::{
+    Shelf,
+    ShelfError,
+    Switched,
+};
+use co_core::{
+    Clock as _,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    System,
+    SystemClock,
+};
+use co_github::{
+    Answers,
+    GitHub,
+    github::pull_request::Head,
+};
+use co_lints::LintRules;
+use co_messages::members::KeptStaff;
+use co_run::{
+    Lanes,
+    Runs,
+};
+use co_watch::{
+    authors::Authors as _,
+    callersindex::{
+        Reviewed,
+        UnderReview,
+    },
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+    lints::{
+        Contracts,
+        LintAsk,
+        Linter,
+        Trunk,
+    },
+};
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::cmd::{
+    lints::guards::{
+        BACK,
+        TriesGuards as _,
+    },
+    run::{
+        StartsRuns as _,
+        stopped::Stopped,
+    },
+};
+
+/// How often it looks for a request whose guards were not tried yet. Nobody waits for the run.
+const EVERY: Duration = Duration::from_secs(300);
+
+/// The duty over the guards that the requests add.
+pub struct GuardRuns<G> {
+    /// Tells of a request whose it is and where it stands.
+    pub github: Arc<G>,
+    /// The daemon's copies and indexes, and the settings.
+    pub linter: Linter,
+    /// Tells the requests under review.
+    pub reviewed: Arc<dyn Reviewed>,
+    /// The tasks, which name the authors, and the owner's stop.
+    pub staff: Arc<KeptStaff>,
+    /// The queue.
+    pub runs: Runs,
+    /// The program that a run's process is started by.
+    pub co: PathBuf,
+}
+
+/// The links of the open requests whose guards were looked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardRunsTold(pub BTreeSet<String>);
+
+/// A request as GitHub told of it in one answer, and its author.
+struct Ready {
+    change: LintAsk,
+    /// By the name on the staff.
+    author: String,
+}
+
+impl<G: GitHub> GuardRuns<G> {
+    /// The indexes of `repo`.
+    fn shelf(&self, repo: &Repo) -> Shelf {
+        Shelf::of(&self.linter.state, repo)
+    }
+
+    /// Whether the compiler read `commit` of `repo`, or never will.
+    fn is_read(&self, repo: &Repo, commit: &Sha) -> Result<bool, ShelfError> {
+        let shelf = self.shelf(repo);
+        Ok(shelf.holds(commit)? || shelf.why(commit)?.is_some())
+    }
+
+    /// Whether a request is open and ready, was opened by the company, and stands on a branch that only the repository's people
+    /// push to.
+    fn is_ours(head: &Head) -> bool {
+        head.state == PrState::Open
+            && !head.draft
+            && !head.fork
+            && head.author.opened_by_us()
+    }
+
+    /// Those of `due` that go into the default branch, by a member of the staff.
+    fn ready(&self, due: &[PullRequestRef]) -> Result<Vec<Ready>, PassError> {
+        let (heads, _) = Answers::past_limit(self.github.heads(due), due)?.apart();
+        let ours = due
+            .iter()
+            .filter(|pr| heads.get(pr).is_some_and(Self::is_ours));
+        let ours: Vec<PullRequestRef> = ours.cloned().collect();
+        if ours.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (tips, _) = Answers::past_limit(self.github.tips(&ours), &ours)?.apart();
+        let authors = self.staff.authors()?;
+        let names = self.staff.members()?.directory;
+        let mut trunks: BTreeMap<Repo, String> = BTreeMap::new();
+        let mut ready = Vec::new();
+        for pr in ours {
+            let (Some(head), Some(tips)) = (heads.get(&pr), tips.get(&pr)) else {
+                continue;
+            };
+            let author = authors.get(&pr).and_then(|author| names.names.get(author));
+            // Of a head pushed between the two answers nothing is known yet.
+            let (Some(author), true) = (author, tips.head == head.sha) else {
+                continue;
+            };
+            if !trunks.contains_key(&pr.repo) {
+                let trunk = self.github.repo_default_branch(&pr.repo)?;
+                trunks.insert(pr.repo.clone(), trunk);
+            }
+            if trunks.get(&pr.repo) != Some(&tips.base.branch) {
+                continue;
+            }
+            ready.push(Ready {
+                change: LintAsk {
+                    repo: pr.repo.clone(),
+                    base: tips.base.tip.clone(),
+                    head: head.sha.clone(),
+                    pr: Some(pr),
+                },
+                author: author.clone(),
+            });
+        }
+        Ok(ready)
+    }
+
+    /// Adds the runs over the guards of `request`; false where they are looked at again later, since the compiler did not
+    /// read both sides yet or the owner's stop holds the author's work.
+    fn tries(&self, request: &Ready, rules: &LintRules) -> Result<bool, Refusal> {
+        let change = &request.change;
+        let looked = self.linter.copies.reading(
+            &change.repo,
+            (&change.base, &change.head),
+            |clone, _, _| {
+                let contracts = Contracts {
+                    folder: clone,
+                    trunk: Trunk::At(&change.base),
+                    shelf: &self.shelf(&change.repo),
+                    runner: &System::default(),
+                };
+                let Some(given) = contracts.given(change, rules).map_err(Refusal::of)?
+                else {
+                    return Ok(true);
+                };
+                for why in &given.linted.unread {
+                    tracing::info!(pr = ?change.pr, why, "guard-runs: no guard is tried");
+                }
+                if given.waits {
+                    return Ok(false);
+                }
+                for project in &given.switched {
+                    if project.reads_word.is_empty()
+                        && !self.tries_in(clone, request, project)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            },
+        );
+        looked.map_err(Refusal::of)?
+    }
+
+    /// Adds the run over the guards of `project` in `clone`, unless one was added before, whatever became of it.
+    fn tries_in(
+        &self,
+        clone: &Path,
+        request: &Ready,
+        project: &Switched,
+    ) -> Result<bool, Refusal> {
+        let change = &request.change;
+        let in_turn = project.in_turn(&System::default(), clone, &change.head)?;
+        let since = SystemClock.now() - BACK;
+        let runs = self.runs.added_since(since.into())?;
+        if runs.iter().any(|run| project.is_tried_by(run, &in_turn.1)) {
+            return Ok(true);
+        }
+        let what = project.run(request.author.clone(), change, clone, in_turn);
+        if !Lanes::of(&self.linter.build)?.leaves(&what) {
+            return Ok(true);
+        }
+        if let Some(why) = Stopped::why_for(self.staff.store(), &what.owner, &what)? {
+            tracing::info!(pr = ?change.pr, why, "guard-runs: the run waits");
+            return Ok(false);
+        }
+        let id = self.runs.start(&self.co, what)?;
+        tracing::info!(pr = ?change.pr, id, "guard-runs: the new guards are tried");
+        Ok(true)
+    }
+}
+
+impl<G: GitHub + Send + Sync + 'static> Duty for GuardRuns<G> {
+    const NAME: &'static str = "guard-runs";
+    const EVERY: Duration = EVERY;
+    type Told = GuardRunsTold;
+    type Error = PassError;
+
+    /// A request that can't be read keeps none of the others back, and is looked at again at a later pass.
+    fn pass(
+        &mut self,
+        told: &mut GuardRunsTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        let repos = self.reviewed.repositories();
+        let known: Option<Vec<Vec<UnderReview>>> = repos
+            .iter()
+            .map(|repo| self.reviewed.under_review(repo))
+            .collect();
+        let Some(open) = known.filter(|_| !repos.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let open: Vec<UnderReview> = open.into_iter().flatten().collect();
+        let links: BTreeSet<String> =
+            open.iter().map(|request| request.pr.to_string()).collect();
+        told.0.retain(|link| links.contains(link));
+        let due = open
+            .into_iter()
+            .filter(|request| request.ours && !request.draft)
+            .filter(|request| !told.0.contains(&request.pr.to_string()));
+        let mut read = Vec::new();
+        for request in due {
+            if self
+                .is_read(&request.pr.repo, &request.head)
+                .map_err(Refusal::of)?
+            {
+                read.push(request.pr);
+            }
+        }
+        if read.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
+        for request in self.ready(&read)? {
+            match self.tries(&request, &rules) {
+                Ok(true) => {
+                    let pr = request.change.pr.iter();
+                    told.0.extend(pr.map(PullRequestRef::to_string));
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(pr = ?request.change.pr, %error, "guard-runs: its guards were not tried");
+                }
+            }
+        }
+        Ok(Vec::new())
+    }
+}

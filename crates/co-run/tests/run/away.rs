@@ -1276,6 +1276,8 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
         option: "--word".to_owned(),
         first: "0".to_owned(),
         words: ["1", "2", "3"].map(str::to_owned).into(),
+        names: Vec::new(),
+        sets: Vec::new(),
     };
     let command = |job: &Job| job.command.join(" ");
     let run = What {
@@ -1667,6 +1669,8 @@ fn a_branch_has_a_build_folder_for_each_clone_and_kind() -> Outcome {
                 option: "--word".to_owned(),
                 first: "0".to_owned(),
                 words: vec!["1".to_owned()],
+                names: Vec::new(),
+                sets: Vec::new(),
             }),
             ..run.clone()
         },

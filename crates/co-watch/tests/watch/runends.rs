@@ -812,9 +812,10 @@ fn a_build_s_owner_hears_where_its_program_is() {
     assert!(!text.contains("it built"), "{text}");
 }
 
-/// Break: say nothing of what the run found, or count the guards that a test noticed.
+/// Breaks: say nothing of what the run found, or name a guard that a test noticed; name one as untested though a test that
+/// told nothing may hold it; or send the author back for an answer that nobody waits for, or not where somebody does.
 #[test]
-fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
+fn a_run_that_switched_guards_off_names_those_that_no_test_missed() {
     let case = Case::new();
     let what = What {
         in_turn: Some(InTurn {
@@ -822,14 +823,26 @@ fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
             option: "--word".to_owned(),
             first: "0".to_owned(),
             words: ["1", "2", "3"].map(str::to_owned).into(),
+            names: ["A.sol:1 a", "A.sol:2 b", "A.sol:3 c"]
+                .map(str::to_owned)
+                .into(),
+            sets: vec!["test/Block.t.sol".to_owned()],
         }),
         ..Case::what(ADA, &["forge", "test"])
     };
-    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
-    let text = case.told_of(what.clone(), log, End::Passed);
-    let says =
-        "no test misses 1 of the 3 guards that it switched off, and 1 were not tried";
+    let own = "Ran 9 tests for test/A.t.sol:ATest\n[PASS] test_a()\n\
+               Ran 1 test for test/Block.t.sol:BlockTest\n[SKIP] test_b()\n";
+    let turn = "in turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what.clone(), &format!("{own}{turn}"), End::Passed);
+    let says = "with this guard off, every test still passes:** `A.sol:2 b`.";
     assert!(text.contains(says), "{text}");
+    assert!(text.contains("1 of the 3 guards were not tried"), "{text}");
+    assert!(!text.contains("co pr link"), "{text}");
+    let ran = own.replace("SKIP", "PASS");
+    let text = case.told_of(what.clone(), &format!("{ran}{turn}"), End::Passed);
+    let says = "no test misses 1 of the 3 guards that it switched off, but test/Block.t.sol set the block";
+    assert!(text.contains(says), "{text}");
+    assert!(!text.contains("every test still passes"), "{text}");
     let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 noticed\n3 noticed\n";
     let text = case.told_of(what, log, End::Passed);
     assert!(
