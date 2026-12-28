@@ -232,8 +232,8 @@ impl RunOrders {
         let texts = copy.texts(head, &paths).map_err(Refusal::of)?;
         let texts = texts.ok_or_else(|| Refusal::new("the copy lacks the commit"))?;
         let read = |(path, text): (String, Option<String>)| {
-            // GitHub gives none for a file with a zero byte.
-            let text = text.ok_or_else(|| Refusal::new(format!("{path} is no text")))?;
+            let text =
+                text.ok_or_else(|| Refusal::new(format!("{path} is not there")))?;
             let file = ActionFile::read(&text)
                 .map_err(|error| Refusal::new(format!("{path}: {error}")))?;
             Ok((path, file))

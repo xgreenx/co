@@ -442,7 +442,7 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
         ),
         (
             &[CI, (".github/workflows/gate.yml", "on: push\0\n")],
-            "gate.yml is no text",
+            "no text of .github/workflows/gate.yml",
         ),
     ];
     for (files, said) in cases {
