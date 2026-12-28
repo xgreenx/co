@@ -1,24 +1,56 @@
-//! Whose index is built next: a line of the open requests and one of the main branches, on disk, so that it outlives the
-//! daemon.
+//! Whose index is built next: a finished request first, since somebody waits for it. The builds that began and the last
+//! times stand on disk, so that they outlive the daemon.
 
-use std::path::Path;
+use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
+use co_callers::Shelf;
 use co_core::{
+    Build,
     PullRequestRef,
     Repo,
+    Route,
+    Serves,
+    Sha,
+    Whole as _,
+};
+use co_ledger::Projects;
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use crate::state::{
-    StateError,
-    StateFile,
+use crate::{
+    callersindex::{
+        CallersIndexError,
+        Reviewed,
+        UnderReview,
+    },
+    state::{
+        StateError,
+        StateFile,
+    },
 };
 
-/// The file below the daemon's folder.
+/// The file of [`Lines`] below the daemon's folder, which the duty alone writes.
 const FILE: &str = "index-turns.json";
+/// The file of [`Asks`] beside it, which [`TurnServed`] alone writes.
+const ASKS: &str = "index-asks.json";
 
 /// Who waits, the longest first. Whoever's build begins goes to the end, so that one which never ends keeps no other back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,13 +90,48 @@ impl<T: Clone + PartialEq> Line<T> {
     }
 }
 
-/// Both lines.
+/// The head of a request.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Head {
+    /// Which request.
+    pub pr: PullRequestRef,
+    /// The commit.
+    pub sha: Sha,
+}
+
+impl Head {
+    /// That of `request`.
+    pub fn of(request: &UnderReview) -> Head {
+        Head {
+            pr: request.pr.clone(),
+            sha: request.head.clone(),
+        }
+    }
+}
+
+/// The build that goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UnderWay {
+    /// Of which repository.
+    pub(crate) repo: Repo,
+    /// In the turn of which head; none for that of a main branch.
+    pub(crate) head: Option<Head>,
+}
+
+/// What the duty keeps of its builds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Lines {
-    /// The open requests of ours whose head has no index.
-    pub(crate) requests: Line<PullRequestRef>,
+    /// The heads of ours whose build began and gave nothing yet: one that a crash cut goes behind the others.
+    #[serde(default)]
+    pub(crate) begun: Line<Head>,
     /// The repositories whose main branch is followed.
     pub(crate) mains: Line<Repo>,
+    /// The build that goes on.
+    #[serde(default)]
+    pub(crate) under_way: Option<UnderWay>,
+    /// How long the last turn of a request that gave an index took in each repository.
+    #[serde(default)]
+    pub(crate) took: BTreeMap<Repo, SignedDuration>,
 }
 
 /// The lines, and the file that keeps them.
@@ -74,14 +141,18 @@ pub(crate) struct Turns {
 }
 
 impl Turns {
-    /// Those kept below `state`. A file that does not read costs the order alone, so new lines begin.
+    /// Those kept below `state`, with no build under way: a pass begins. A file that does not read costs the order alone, so
+    /// new lines begin.
     pub(crate) fn of(state: &Path) -> Result<Turns, StateError> {
         let file: StateFile<Lines> =
             StateFile::open_or_set_aside(state.join(FILE), |error| {
                 tracing::warn!(%error, "the order of the builds begins anew");
             })?;
         Ok(Turns {
-            lines: file.state().clone(),
+            lines: Lines {
+                under_way: None,
+                ..file.state().clone()
+            },
             file,
         })
     }
@@ -89,5 +160,281 @@ impl Turns {
     /// Keeps them as they are now.
     pub(crate) fn save(&mut self) -> Result<(), StateError> {
         self.file.save(&self.lines).map(drop)
+    }
+}
+
+/// The head that `gh pr ready` was refused for, since it had no index, and when that was first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Asked {
+    head: Sha,
+    at: Timestamp,
+}
+
+/// That of each request.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Asks(BTreeMap<PullRequestRef, Asked>);
+
+impl Asks {
+    fn file(state: &Path) -> Result<StateFile<Asks>, StateError> {
+        StateFile::open_or_set_aside(state.join(ASKS), |error| {
+            tracing::warn!(%error, "who was refused for want of a build is forgotten");
+        })
+    }
+
+    /// Since when somebody waits for `request` to be read; none for a draft that nobody asked for.
+    fn since(&self, request: &UnderReview) -> Option<Timestamp> {
+        let asked = self.0.get(&request.pr);
+        match asked.filter(|asked| asked.head == request.head) {
+            Some(asked) => Some(asked.at),
+            // One whose last push nobody knows of goes behind the others.
+            None => (!request.draft).then(|| request.pushed.unwrap_or(Timestamp::MAX)),
+        }
+    }
+}
+
+/// When a head is built: the least is next.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Turn {
+    /// Somebody waits for it since then.
+    Awaited(Timestamp),
+    /// Nobody does, and it was pushed then.
+    Rests(Reverse<Option<Timestamp>>),
+}
+
+/// The open requests whose head is to be read.
+pub(crate) struct Due {
+    /// Which, the next first.
+    pub(crate) requests: Vec<UnderReview>,
+    /// Whether these are all.
+    pub(crate) known: bool,
+    /// Why some are missing.
+    pub(crate) read: Result<(), CallersIndexError>,
+}
+
+/// Tells which requests wait for the index of their head.
+pub(crate) struct Waiting<'w> {
+    /// The daemon's folder.
+    pub(crate) state: &'w Path,
+    /// Tells the open requests.
+    pub(crate) reviewed: &'w dyn Reviewed,
+    /// The repositories whose code is compiled.
+    pub(crate) projects: &'w Projects,
+}
+
+impl Waiting<'_> {
+    /// Those of ours at `now`, by what `lines` keep.
+    pub(crate) fn ours(
+        &self,
+        lines: &Lines,
+        now: Timestamp,
+    ) -> Result<Due, CallersIndexError> {
+        let asks = Asks::file(self.state)?;
+        let repos = self.reviewed.repositories();
+        let mut due = Due {
+            requests: Vec::new(),
+            // Before the requests are known, none of them is let go.
+            known: !repos.is_empty(),
+            read: Ok(()),
+        };
+        for repo in &repos {
+            due.known &= self.reviewed.under_review(repo).is_some();
+            if self.projects.of_repo(repo).next().is_none() {
+                continue;
+            }
+            match self.heads(repo, true, now) {
+                Ok(heads) => due.requests.extend(heads),
+                Err(error) => {
+                    due.known = false;
+                    due.read = due.read.and(Err(error));
+                }
+            }
+        }
+        due.requests.sort_by_cached_key(|request| {
+            let head = Head::of(request);
+            let begun = lines.begun.waiting().iter().position(|one| *one == head);
+            let turn = match asks.state().since(request) {
+                Some(since) => Turn::Awaited(since),
+                None => Turn::Rests(Reverse(request.pushed)),
+            };
+            (begun, turn)
+        });
+        Ok(due)
+    }
+
+    /// The open requests of `repo`, `ours` or those of strangers, whose head is to be read. A stranger's draft is none.
+    pub(crate) fn heads(
+        &self,
+        repo: &Repo,
+        ours: bool,
+        now: Timestamp,
+    ) -> Result<Vec<UnderReview>, CallersIndexError> {
+        let shelf = Shelf::of(self.state, repo);
+        let requests = self.reviewed.under_review(repo);
+        let mut due = Vec::new();
+        for request in requests.unwrap_or_default() {
+            if request.ours != ours || (request.draft && !ours) {
+                continue;
+            }
+            let is_due = match request.shelf(self.state).note(&request.head)? {
+                None => true,
+                Some(note) if note.is_due(now) => true,
+                // What fails with its base is no reason to compile a stranger's again.
+                Some(_) if !ours => false,
+                Some(note) => match note.base {
+                    Some(base) => shelf.is_due(&base, now)?,
+                    None => false,
+                },
+            };
+            if is_due {
+                due.push(request);
+            }
+        }
+        Ok(due)
+    }
+}
+
+/// How long the author of a request waits for the index of its head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wait {
+    /// Whether its build goes on.
+    pub begun: bool,
+    /// How many builds end before it begins.
+    pub before: usize,
+    /// How long those take, by the last build of each repository; none where one of them is not known.
+    pub takes: Option<SignedDuration>,
+    /// How long its own takes, by the last one of its repository.
+    pub own: Option<SignedDuration>,
+}
+
+impl Wait {
+    /// That of `head`, by what `lines` keep and those that are `due`; none where it does not wait.
+    fn of(head: &Head, lines: &Lines, due: &[UnderReview]) -> Option<Wait> {
+        let heads: Vec<Head> = due.iter().map(Head::of).collect();
+        let place = heads.iter().position(|one| one == head)?;
+        let under_way = lines.under_way.as_ref();
+        let goes_on = under_way.and_then(|build| build.head.as_ref());
+        let begun = goes_on == Some(head);
+        let ahead = heads[..place]
+            .iter()
+            .filter(|one| !begun && Some(*one) != goes_on);
+        let repos: Vec<&Repo> = under_way
+            .filter(|_| !begun)
+            .map(|build| &build.repo)
+            .into_iter()
+            .chain(ahead.map(|one| &one.pr.repo))
+            .collect();
+        let took = |repo: &Repo| lines.took.get(repo).copied();
+        Some(Wait {
+            begun,
+            before: repos.len(),
+            takes: repos.iter().try_fold(SignedDuration::ZERO, |all, repo| {
+                Some(all.saturating_add(took(repo)?))
+            }),
+            own: took(&head.pr.repo),
+        })
+    }
+
+    /// `took` in whole minutes, the begun one too.
+    fn minutes(took: SignedDuration) -> String {
+        match took.as_secs().max(1).unsigned_abs().div_ceil(60) {
+            1 => "a minute".to_owned(),
+            minutes => format!("{minutes} minutes"),
+        }
+    }
+}
+
+/// `3 builds stand before its own and take about 14 minutes; its own takes about 5 minutes`.
+impl fmt::Display for Wait {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.begun, self.before) {
+            (true, _) => f.write_str("its build goes on now")?,
+            (false, 0) => f.write_str("its build is next")?,
+            (false, before) => {
+                let (stand, take) = match before {
+                    1 => ("build stands", "takes"),
+                    _ => ("builds stand", "take"),
+                };
+                write!(f, "{before} {stand} before its own")?;
+                match self.takes {
+                    Some(takes) => {
+                        write!(f, " and {take} about {}", Wait::minutes(takes))?;
+                    }
+                    None => f.write_str(", for a time that is not known yet")?,
+                }
+            }
+        }
+        match self.own {
+            Some(own) => write!(f, "; its own takes about {}", Wait::minutes(own)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `pr.turn`: the author of a request was refused since its head has no index. From then on it is built before what nobody
+/// waits for. The answer tells how long that takes; none where the head waits for no build.
+pub struct TurnRoute;
+
+impl Route for TurnRoute {
+    const NAME: &'static str = "pr.turn";
+    type Ask = Head;
+    type Answer = Option<Wait>;
+}
+
+/// Answers [`TurnRoute`].
+pub struct TurnServed {
+    /// The daemon's folder.
+    pub state: PathBuf,
+    /// Tells which repositories make a project.
+    pub build: Build,
+    /// Tells the open requests.
+    pub reviewed: Arc<dyn Reviewed>,
+    /// Held while the file of the asks is written.
+    pub writes: Mutex<()>,
+}
+
+impl TurnServed {
+    /// Keeps that `head` was asked for at `now`, and lets go the asks of requests that are open no more.
+    fn keep(&self, head: &Head, now: Timestamp) -> Result<(), StateError> {
+        let writes = self.writes.lock().whole();
+        let mut file = Asks::file(&self.state)?;
+        let mut asks = file.state().clone();
+        asks.0.retain(|pr, asked| {
+            let open = self.reviewed.under_review(&pr.repo);
+            open.is_none_or(|open| {
+                open.iter()
+                    .any(|one| one.pr == *pr && one.head == asked.head)
+            })
+        });
+        let asked = Asked {
+            head: head.sha.clone(),
+            at: now,
+        };
+        let known = asks.0.get(&head.pr);
+        if known.is_none_or(|known| known.head != head.sha) {
+            asks.0.insert(head.pr.clone(), asked);
+        }
+        let saved = file.save(&asks).map(drop);
+        drop(writes);
+        saved
+    }
+}
+
+impl Serves for TurnServed {
+    type Route = TurnRoute;
+    type Error = CallersIndexError;
+
+    fn serve(&self, head: Head) -> Result<Option<Wait>, CallersIndexError> {
+        let now = Timestamp::now();
+        self.keep(&head, now)?;
+        let kept: StateFile<Lines> = StateFile::open(self.state.join(FILE))?;
+        let waiting = Waiting {
+            state: &self.state,
+            reviewed: &*self.reviewed,
+            projects: &Projects::of(&self.build)?,
+        };
+        let due = waiting.ours(kept.state(), now)?;
+        due.read?;
+        Ok(Wait::of(&head, kept.state(), &due.requests))
     }
 }
