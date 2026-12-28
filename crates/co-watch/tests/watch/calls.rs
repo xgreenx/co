@@ -1004,9 +1004,9 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
     }
 }
 
-/// Break: ask the last reader again without a word of another's changes, which hold the merge on.
+/// Break: name to the last reader the changes of the one whose place it took, which hold nothing any more.
 #[test]
-fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
+fn a_reader_asked_again_hears_nothing_of_whom_it_replaced() {
     let mut seats = Seats::of(READY);
     seats.second("dry-second", Presence::Idle);
     for member in [FIRST, SECOND] {
@@ -1016,6 +1016,27 @@ fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
     seats.github(Told { sha: NEXT, ..READY });
     let told = seats.turn();
     let (_, ask) = told.iter().find(|(to, _)| to == SECOND).unwrap();
+    assert!(
+        ask.contains("your review again") && ask.contains("--since"),
+        "{ask}"
+    );
+    assert!(!ask.contains(&name(FIRST)), "{ask}");
+}
+
+/// Break: ask the last reader again without a word of the changes of the seat's other role, which hold the merge on.
+#[test]
+fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
+    let mut seats = Seats::of(READY);
+    let mut config = seats.duty.settings.now().config.clone();
+    config.routing.always = vec![vec!["developer".into(), "architect".into()]];
+    seats.duty.settings = configured(config, StaffLimits::default());
+    for (member, role) in [(FIRST, "developer"), (ARCHITECT, "architect")] {
+        seats.found(member, role, Decision::Changes, vec![found()]);
+    }
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.github(Told { sha: NEXT, ..READY });
+    let told = seats.turn();
+    let (_, ask) = told.iter().find(|(to, _)| to == ARCHITECT).unwrap();
     assert!(
         ask.contains("your review again") && !ask.contains("--since"),
         "{ask}"

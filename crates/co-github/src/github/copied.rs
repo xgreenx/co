@@ -1,10 +1,25 @@
 //! A compare of two commits as git prints it from a copy of their repository, in the words GitHub has for one.
 
-use co_core::Sha;
+use std::{
+    path::Path,
+    time::Duration,
+};
 
-use crate::github::pull_request::{
-    Compare,
-    FileDiff,
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Sha,
+};
+
+use crate::github::{
+    Result,
+    error::GitHubError,
+    pull_request::{
+        Compare,
+        FileDiff,
+    },
 };
 
 /// git's call for the files between two commits. What a setting could change is said here.
@@ -29,12 +44,35 @@ pub(crate) const DIFF: [&str; 15] = [
 /// What has [`DIFF`] print each file's patch too. The number of lines around a change would do that alone.
 pub(crate) const PATCHES: [&str; 2] = ["--patch", "--unified=3"];
 
+/// How long git may take to list the files of a change.
+const LIST: Duration = Duration::from_secs(60);
 /// The mode of a file on the side where there is none.
 const NO_FILE: &str = "000000";
 /// The mode of a plain file.
 const PLAIN: &str = "100644";
 
 impl Compare {
+    /// The files that differ from `start` to `head` in the repository at `clone`, without their lines.
+    pub fn listed(
+        clone: &Path,
+        (start, head): (&Sha, &Sha),
+        runner: &dyn CommandRunner,
+    ) -> Result<Compare> {
+        let words = DIFF.into_iter().chain([start.as_str(), head.as_str()]);
+        let command = Command::git(words, LIST)
+            .cwd(clone)
+            .env(Env::current().real().for_repo());
+        let done = runner.run(&command).and_then(Done::checked);
+        let done = done.map_err(|source| GitHubError::Run {
+            command: format!("git diff-tree {start} {head}"),
+            source,
+        })?;
+        Compare::printed(start, &done.stdout, false).ok_or_else(|| GitHubError::Shape {
+            what: format!("the files between {start} and {head}"),
+            answer: "git's list does not read".to_owned(),
+        })
+    }
+
     /// What [`DIFF`] `printed` between `merge_base` and a head, with [`PATCHES`] where it is `patched`; none where it reads
     /// otherwise.
     pub(crate) fn printed(

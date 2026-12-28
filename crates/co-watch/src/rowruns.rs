@@ -77,9 +77,11 @@ impl Ran {
     /// The run of `entry`, which is `open` or over.
     pub(crate) fn of(entry: &Entry, open: bool) -> Ran {
         let what = &entry.what;
+        // No row waits for one that is a hint.
+        let task = what.task.as_ref().filter(|_| what.is_awaited());
         Ran {
             owner: what.owner.clone(),
-            task: what.task.as_ref().map(ToString::to_string),
+            task: task.map(ToString::to_string),
             row: what.row.clone(),
             added: entry.added.into(),
             started: entry.started.map(Timestamp::from),

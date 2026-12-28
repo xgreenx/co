@@ -73,6 +73,7 @@ use co_run::{
     Adder,
     End,
     Entry,
+    InTurn,
     Lane,
     Runs,
     What,
@@ -110,6 +111,7 @@ use tempfile::TempDir;
 use crate::{
     duties::Desk,
     places::Leaves as _,
+    runends::hint,
 };
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
@@ -349,6 +351,11 @@ impl Case {
 
     /// A run of `owner` for the task.
     fn runs(&self, owner: &str, added: &str, ended: &str) {
+        self.adds(owner, added, ended, None);
+    }
+
+    /// The same, which gets the words of `in_turn`.
+    fn adds(&self, owner: &str, added: &str, ended: &str, in_turn: Option<InTurn>) {
         let what = What {
             owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
@@ -366,7 +373,7 @@ impl Case {
             server: None,
             public: false,
             part: None,
-            in_turn: None,
+            in_turn,
             picked: None,
             adder: Adder::default(),
             github: None,
@@ -705,6 +712,14 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
     }
+}
+
+/// Break: take a run that `co` added in the member's name for its work on the row.
+#[test]
+fn a_run_that_nobody_waits_for_is_no_sign_of_work() {
+    let case = Case::new();
+    case.adds("dry-peer", LATELY, LATELY, Some(hint()));
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
 }
 
 /// Break: take a design that names no row for work on the row.

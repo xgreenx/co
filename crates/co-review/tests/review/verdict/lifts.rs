@@ -6,15 +6,24 @@ use co_core::{
     At,
     Decision,
     PrRow,
+    RoleKey,
+    Verdict,
 };
-use co_fixtures::tasks::{
-    HEAD,
-    commit_id,
-    linked,
-    numbered,
+use co_fixtures::{
+    staff::fired,
+    tasks::{
+        HEAD,
+        commit_id,
+        linked,
+        numbered,
+        pull,
+        verdict_of,
+    },
 };
 use co_review::{
+    handed::Others,
     live::Live,
+    round::HasSeat,
     verdict::Judgment,
 };
 
@@ -22,8 +31,10 @@ use super::{
     Bench,
     CLAUDE,
     Clone,
+    FOLDER,
     FOUND,
     OLD,
+    StoreError,
     Typed,
     URL,
     live_at,
@@ -60,6 +71,14 @@ const SECOND_FIXED: Judged = Judged {
 };
 
 impl Bench {
+    /// The member `name` leaves the staff.
+    fn fire(&self, name: &str) -> Outcome {
+        let line = fired("2026-12-17T10:01:00+00:00", name);
+        let store = self.folder.store();
+        store.log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))?;
+        Ok(())
+    }
+
     /// The member `peer` asked for two changes of PR 9 at [`OLD`], and `dev-8` and `dev-9` are developers beside it.
     fn asked() -> Outcome<Bench> {
         let mut bench = Bench::seated(&["developer"])?;
@@ -109,6 +128,21 @@ impl Bench {
         Ok(self.verdict(who, asked).refused())
     }
 
+    /// What `who`'s approve is answered while `reads` has the developer's seat of PR 9.
+    fn approves_beside(&self, who: &str, reads: &str) -> Outcome<Option<String>> {
+        let typed = self.typed(&Doc::of("approve", &[]))?;
+        let reading = [HasSeat {
+            group: vec!["developer".to_owned()],
+            name: reads.to_owned(),
+        }];
+        let asked = Judgment {
+            typed: Some(&typed),
+            reading: &reading,
+            ..self.ask()
+        };
+        Ok(self.verdict(who, asked).err().map(|why| why.to_string()))
+    }
+
     /// What `who` says of PR 9 now: a `changes` stands until it ends, any other verdict at [`HEAD`] alone.
     fn stands(&self, who: &str) -> Outcome<Option<Decision>> {
         let who = format!("local_{who}");
@@ -140,13 +174,13 @@ fn a_changes_ends_with_another_s_review_that_judges_each_finding() -> Outcome {
             .thread()
             .contains("Lifts the changes of dry-peer:\n- 1: fixed\n- 2: fixed")
     );
-    // Its own next review has no findings left to judge.
-    bench.gives("peer", &Doc::of("changes", &[KEPT]))?;
+    // Its own next review, of another commit, has no findings left to judge.
+    bench.gave("peer", &Doc::of("changes", &[KEPT]))?;
     assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
     Ok(())
 }
 
-/// Breaks: drop the open finding with the verdict that raised it; or lift a changes at its own commit.
+/// Breaks: drop the open finding with the verdict that raised it; or let a second one end it at its own commit.
 #[test]
 fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() -> Outcome
 {
@@ -163,21 +197,9 @@ fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() 
         (bench.stands("peer")?, bench.stands("dev-8")?),
         (None, Some(Decision::Changes))
     );
-    let refused = bench.refused(
-        "dev-9",
-        &Doc::of("approve", &[]).lifting("dry-peer", &[FIXED]),
-    )?;
-    assert!(
-        refused.contains("dry-peer asks for no change")
-            && refused.contains("those who do: dev-8"),
-        "{refused}"
-    );
     let refused =
         bench.refused("dev-9", &Doc::of("approve", &[]).lifting("dev-8", &[FIXED]))?;
-    assert!(
-        refused.contains("at this very commit, where nothing is mended yet"),
-        "{refused}"
-    );
+    assert!(refused.contains("and dev-8 judged it at"), "{refused}");
     assert_eq!(bench.stands("dev-8")?, Some(Decision::Changes));
     Ok(())
 }
@@ -216,6 +238,171 @@ fn a_finding_that_the_review_does_not_judge_keeps_the_changes_standing() -> Outc
         let refused = bench.refused(who, &doc)?;
         assert!(refused.contains(why), "{who}: {refused}");
         assert_eq!(bench.stands("peer")?, Some(Decision::Changes), "{who}");
+    }
+    Ok(())
+}
+
+/// Breaks: record a second review of a role at one commit; take one of another role, or the first's own second one, for
+/// such; or keep a word of the refused one.
+#[test]
+fn one_of_a_role_judges_a_commit_and_a_second_is_told_who() -> Outcome {
+    let mut bench = Bench::seated(&["developer", "security-auditor"])?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    let approve = Doc::of("approve", &[]);
+    bench.gives("peer", &approve)?;
+    let before = bench.thread();
+    for doc in [&approve, &Doc::of("changes", &[KEPT])] {
+        let refused = bench.refused("dev-8", doc)?;
+        assert!(
+            refused.contains("no verdict is recorded: one developer reads")
+                && refused.contains("dry-peer judged it at"),
+            "{refused}"
+        );
+    }
+    assert_eq!(bench.thread(), before);
+    assert_eq!(bench.stands("dev-8")?, None);
+    bench.gives("security-auditor", &approve)?;
+    bench.gives("peer", &Doc::of("changes", &[KEPT]))?;
+    assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
+    Ok(())
+}
+
+/// Breaks: record the review of one whose seat another has by now; or refuse one of another role, the author's own, or that
+/// of who has the seat.
+#[test]
+fn who_lost_the_seat_is_told_who_reads_now() -> Outcome {
+    let mut bench = Bench::seated(&["developer", "security-auditor"])?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    let refused = bench.approves_beside("peer", "dev-8")?.unwrap_or_default();
+    assert!(refused.contains("and dev-8 reads it now"), "{refused}");
+    assert_eq!(bench.stands("peer")?, None);
+    for who in ["security-auditor", "developer"] {
+        assert_eq!(bench.approves_beside(who, "dev-8")?, None, "{who}");
+    }
+    bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    assert_eq!(bench.approves_beside("dev-8", "dev-8")?, None);
+    Ok(())
+}
+
+/// Breaks: let an approve, or a `changes`, take the place of an earlier one whose findings it does not judge; or ask it of an
+/// approve that follows an approve.
+#[test]
+fn whoever_takes_a_place_judges_what_was_asked_there() -> Outcome {
+    let bench = Bench::asked()?;
+    for doc in [Doc::of("approve", &[]), Doc::of("changes", &[KEPT])] {
+        let refused = bench.refused("dev-8", &doc)?;
+        assert!(
+            refused.contains("the changes that dry-peer asked for")
+                && refused.contains("under `lifts`"),
+            "{refused}"
+        );
+    }
+    assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
+    let whole = [FIXED, SECOND_FIXED];
+    bench.gave("peer", &Doc::of("approve", &[]).after(&whole))?;
+    bench.gives("dev-8", &Doc::of("approve", &[]))?;
+    assert_eq!(bench.stands("dev-8")?, Some(Decision::Approve));
+    Ok(())
+}
+
+/// Break: let a plain `changes` of an older commit take the place of who approved the newest one.
+#[test]
+fn a_review_of_an_older_commit_takes_nobody_s_place() -> Outcome {
+    let mut bench = Bench::seated(&["developer"])?;
+    bench.github.add(URL, HEAD, &["build/co/task.py"]);
+    bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
+    bench.hire("local_dev-8", "dev-8", "developer", "codex")?;
+    let older = commit_id(OLD);
+    let plain = || Judgment {
+        decision: Some(Decision::Changes),
+        sha: Some(&older),
+        note: "a race",
+        ..bench.ask()
+    };
+    bench.gives("peer", &Doc::of("approve", &[]))?;
+    let before = bench.thread();
+    let refused = bench.verdict("dev-8", plain()).refused();
+    assert!(
+        refused.contains("dry-peer judged") && refused.contains("its newest commit"),
+        "{refused}"
+    );
+    assert_eq!(bench.thread(), before);
+    assert_eq!(bench.stands("peer")?, Some(Decision::Approve));
+    Ok(())
+}
+
+/// Break: show the next one who gives a verdict what a replaced reader asked to change.
+#[test]
+fn what_a_replaced_reader_asked_is_shown_to_nobody() -> Outcome {
+    let bench = Bench::asked()?;
+    let auditor = RoleKey::from("security-auditor");
+    let shown = || -> Outcome<String> {
+        let task = bench.load()?;
+        let others = Others::on(&task, &pull(URL), "local_security-auditor", &auditor);
+        Ok(others.to_string())
+    };
+    assert!(shown()?.contains("keeps a stale row."));
+    let whole = [FIXED, SECOND_FIXED];
+    bench.gives(
+        "dev-8",
+        &Doc::of("approve", &[]).lifting("dry-peer", &whole),
+    )?;
+    assert_eq!(shown()?, "");
+    Ok(())
+}
+
+/// Breaks: let who left the staff keep their approve's round for ever; or judge at one commit what one who left asked to
+/// change there.
+#[test]
+fn an_approve_of_one_who_left_the_staff_holds_no_round() -> Outcome {
+    for (asked, holds) in [
+        (Doc::of("approve", &[]), false),
+        (Doc::of("changes", &[KEPT]), true),
+    ] {
+        let mut bench = Bench::seated(&["developer"])?;
+        bench.github.add(URL, HEAD, &["build/co/task.py"]);
+        for name in ["dev-8", "dev-9"] {
+            bench.hire(&format!("local_{name}"), name, "developer", CLAUDE)?;
+        }
+        bench.gives("dev-9", &asked)?;
+        bench.fire("dev-9")?;
+        let approve = Doc::of("approve", &[]);
+        if holds {
+            let refused = bench.refused("dev-8", &approve)?;
+            assert!(refused.contains("dev-9 judged it at"), "{refused}");
+        } else {
+            bench.gives("dev-8", &approve)?;
+        }
+        assert_eq!(bench.stands("dev-8")?.is_none(), holds);
+    }
+    Ok(())
+}
+
+/// Breaks: end a `changes` that holds nothing to judge without a word of its giver; or keep one that left from being
+/// replaced.
+#[test]
+fn a_changes_without_findings_is_ended_by_its_giver_while_they_are_here() -> Outcome {
+    for ends in [false, true] {
+        let mut bench = Bench::seated(&["developer"])?;
+        bench.github.add(URL, HEAD, &["build/co/task.py"]);
+        bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+        bench.hire("local_dev-9", "dev-9", "developer", CLAUDE)?;
+        let bare = Verdict {
+            sha: Some(commit_id(OLD)),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        let by = member("dev-9");
+        bench.folder.append(&bench.task, &by, bare.into(), None)?;
+        let approve = Doc::of("approve", &[]);
+        if ends {
+            bench.fire("dev-9")?;
+            bench.gives("dev-8", &approve)?;
+        } else {
+            let refused = bench.refused("dev-8", &approve)?;
+            assert!(refused.contains("alone ends it"), "{refused}");
+        }
+        assert_eq!(bench.stands("dev-9")?.is_none(), ends);
     }
     Ok(())
 }
@@ -316,6 +503,7 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     clone
         .bench
         .hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    clone.typed("dev-8", &clone.heads[3], Typed::whole())?;
     let asked = Typed {
         doc: Doc::of("changes", &[FOUND]),
         ..Typed::whole()
@@ -333,7 +521,6 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
             "{other}"
         );
     }
-    clone.typed("dev-8", &clone.heads[4], Typed::whole())?;
     let since = clone.diff("dev-8", true, None)?;
     assert!(
         since.contains("since: ") && !since.contains("asks for changes as"),

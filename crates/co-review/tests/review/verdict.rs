@@ -308,6 +308,7 @@ impl Bench {
             judged: &[],
             clone: None,
             taken: None,
+            reading: &[],
         }
     }
 

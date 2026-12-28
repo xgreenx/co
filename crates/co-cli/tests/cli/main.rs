@@ -32,6 +32,7 @@ mod docker;
 mod done;
 mod duties;
 mod git;
+mod guardruns;
 mod guards;
 #[cfg(target_os = "macos")]
 mod guests;

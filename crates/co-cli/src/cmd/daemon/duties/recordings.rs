@@ -33,7 +33,7 @@ use crate::cmd::{
 };
 
 /// The queue, to which the daemon adds.
-struct AddsHere(Runs);
+pub(crate) struct AddsHere(pub(crate) Runs);
 
 impl Adds for AddsHere {
     fn add(&self, what: What, now: Timestamp) -> Result<u64, AddError> {
@@ -42,10 +42,10 @@ impl Adds for AddsHere {
         let mut process = Queue::process(place)?;
         // The daemon lives on: one that is not collected would look alive.
         thread::Builder::new()
-            .name("co recording".to_owned())
+            .name("co added run".to_owned())
             .spawn(move || {
                 if let Err(error) = process.wait() {
-                    tracing::warn!(run, %error, "how the process of a recording ended is not known");
+                    tracing::warn!(run, %error, "how the process of an added run ended is not known");
                 }
             })?;
         Ok(run)

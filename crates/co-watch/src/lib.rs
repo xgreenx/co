@@ -16,7 +16,7 @@ pub mod alone;
 pub mod alsochanged;
 pub mod approved;
 pub mod authorless;
-mod authors;
+pub mod authors;
 mod awaited;
 pub mod callersindex;
 pub mod calls;
