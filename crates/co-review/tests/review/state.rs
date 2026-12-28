@@ -237,7 +237,7 @@ fn a_verdict_beside_the_seats_is_shown_next_to_the_one_that_counts() -> Outcome 
     Ok(())
 }
 
-/// The company merges `live/` of the second repo once a team lead's approve says `on-testnet`. Breaks: leave the checks
+/// The company merges `live/` of the second repo once a team lead's approve says `on-staging`. Breaks: leave the checks
 /// out of the verdict's line; print what holds a path the owner merges whatever a reviewer says, or one of a closed PR.
 #[test]
 fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outcome {
@@ -260,7 +260,7 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     };
     let (live, waits) = (
         "live/shop.yaml",
-        "a team-lead's approve at this head carries `--checks on-testnet`",
+        "a team-lead's approve at this head carries `--checks on-staging`",
     );
     desk.write_as(
         "team-lead",
@@ -286,12 +286,12 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
         assert!(!printed.contains("missing:"), "{path} {now:?}: {printed}");
     }
     let checked = Verdict {
-        checks: vec!["on-testnet".to_owned()],
+        checks: vec!["on-staging".to_owned()],
         ..approve(&url, "team-lead", &["team-lead", "developer"])
     };
     desk.write_as("team-lead", checked)?;
     let printed = state(live, PrState::Open)?;
-    let said = "\n- team-lead dry-team-lead: approve at this head, checks on-testnet\n";
+    let said = "\n- team-lead dry-team-lead: approve at this head, checks on-staging\n";
     assert!(
         printed.contains(said) && !printed.contains("missing:"),
         "{printed}"

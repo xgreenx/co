@@ -40,12 +40,20 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-use co_callers::LeftIn;
+use std::ffi::OsStr;
+
 use co_callers::{
     Bounds,
     MAKER,
     Started,
 };
+#[cfg(target_os = "macos")]
+use co_callers::{
+    Compiler,
+    LeftIn,
+};
+#[cfg(target_os = "macos")]
+use co_cli::cmd::toolchain::OwnToolchains;
 use co_cli::cmd::{
     compiles::{
         Given,
@@ -137,6 +145,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
         clippy: NO_CLIPPY,
+        toolchains: None,
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -387,9 +396,45 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
         "acme/yard",
     ];
     let compiler = compiler(world.path(), &left)?;
-    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false, false]);
+    Ok(())
+}
+
+/// Breaks: take a repository whose open requests are not known for out of work; or remove what a request of it left.
+#[test]
+fn what_builds_left_stays_while_the_requests_of_their_repository_are_not_known() -> Outcome
+{
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/7", "acme/yard/8"];
+    let compiler = compiler(world.path(), &left)?;
+    let open = [
+        ("acme/station".parse()?, None),
+        ("acme/yard".parse()?, Some([].into())),
+    ];
+    compiler.keep_only(&open.into());
+    let stands = left.map(|folder| compiler.folder.join(folder).exists());
+    assert_eq!(stands, [true, true, false]);
+    Ok(())
+}
+
+/// Breaks: remove what the build of an open request copies while it does; keep what one left that was cut, or the copy for a
+/// closed request.
+#[test]
+fn a_copy_under_way_stays() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/7.half", "acme/station/8.half"];
+    let compiler = compiler(world.path(), &left)?;
+    let stands = || left.map(|folder| compiler.folder.join(folder).exists());
+    let open = [("acme/station".parse()?, Some([7].into()))].into();
+    let turn = File::create(compiler.folder.join("acme/station.turn"))?;
+    turn.lock()?;
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [true, false]);
+    drop(turn);
+    compiler.keep_only(&open);
+    assert_eq!(stands(), [false, false]);
     Ok(())
 }
 
@@ -406,7 +451,7 @@ fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
         return Err("two folders".into());
     };
     fs::set_permissions(first, Permissions::from_mode(0o555))?;
-    compiler.keep_only(&[("acme/station".parse()?, [].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([].into()))].into());
     fs::set_permissions(first, Permissions::from_mode(0o755))?;
     assert!(first.exists(), "nothing in it may be removed");
     assert!(!next.exists());
@@ -454,7 +499,7 @@ fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
     assert_eq!(made(Place::Main)?, at("main"));
     assert_eq!(made(Place::Request(7))?, at("7"));
     begun()?;
-    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    compiler.keep_only(&[("acme/station".parse()?, Some([7].into()))].into());
     let stands = ["main", "7", "building"].map(|name| station.join(name).exists());
     assert_eq!(stands, [true, true, false]);
     // As one leaves it that ends before the folder stands there.
@@ -715,7 +760,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
         Ok(laid.iter().filter(|entry| entry.path().is_file()).count() / 2)
     };
     let station = next.folder.join("acme/station");
-    next.keep_only(&[("acme/yard".parse()?, [].into())].into());
+    next.keep_only(&[("acme/yard".parse()?, Some([].into()))].into());
     assert!(station.join("building").exists());
     // A build of another repository waits for nothing, but ends at once where it is told to.
     fs::create_dir_all(next.folder.join("acme/yard"))?;
@@ -732,7 +777,7 @@ fn what_a_build_needs_stays_until_its_end() -> Outcome {
     let made = last.index(&"acme/yard".parse()?, at, cut.world.path(), &commit);
     made.map(drop).expect_err("no commit");
     assert_eq!(clippies()?, 1);
-    last.keep_only(&[("acme/yard".parse()?, [].into())].into());
+    last.keep_only(&[("acme/yard".parse()?, Some([].into()))].into());
     assert!(!station.exists());
     Ok(())
 }
@@ -848,7 +893,7 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
             scope.spawn(|| {
                 fs::read(&begun).expect("it began");
                 // A pass meanwhile leaves the folder where it builds.
-                compiler.keep_only(&[(repo.clone(), [8].into())].into());
+                compiler.keep_only(&[(repo.clone(), Some([8].into()))].into());
                 compiler.stop(&repo, 8);
             });
             assert_eq!(made(digit)?, Unmade::Stopped);
@@ -1239,6 +1284,81 @@ fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
         station.join("7/moment").exists(),
         "it has its own name again"
     );
+    Ok(())
+}
+
+/// The compiler that reads the code lies in a folder of its own, also where another one stands first on `PATH`. Breaks: ask
+/// rustup where it lies, or look a program of it up by its name.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_index_is_compiled_by_the_compiler_of_its_own_folder() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
+    fs::create_dir_all(clone.join("src"))?;
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    fs::write(
+        clone.join("Cargo.toml"),
+        format!("[package]\n{package}edition = \"2024\"\n"),
+    )?;
+    fs::write(
+        clone.join("Cargo.lock"),
+        format!("version = 4\n\n[[package]]\n{package}"),
+    )?;
+    fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
+    let commit = clone.commit_all("a train").parse()?;
+    let version = Compiler::SERVES.version();
+    let sysroot = Command::new("rustc")
+        .args([&format!("+{version}"), "--print", "sysroot"])
+        .output()?;
+    let sysroot = String::from_utf8(sysroot.stdout)?;
+    let toolchains = OwnToolchains {
+        folder: world.path().join("toolchains"),
+        archives: &[],
+    };
+    fs::create_dir(&toolchains.folder)?;
+    symlink(sysroot.trim(), toolchains.folder.join(version))?;
+    let marks = world.path().join("marks");
+    let rustups = world.path().join("home/.cargo/bin");
+    fs::create_dir_all(&rustups)?;
+    for name in ["cargo", "rustc", "rustup"] {
+        let program = rustups.join(name);
+        let marking =
+            format!("#!/bin/sh\necho {name} >> '{}'\nexit 1\n", marks.display());
+        fs::write(&program, marking)?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    }
+    let mut env = Env::current();
+    let path = env.0.remove(OsStr::new("PATH")).unwrap_or_default();
+    let path = env::join_paths([rustups].into_iter().chain(env::split_paths(&path)))?;
+    env.0.insert("PATH".into(), path.clone());
+    env.0
+        .insert("HOME".into(), world.path().join("home").into());
+    env.0.insert("CO_CLIPPY".into(), TESTED.into());
+    let compiler = OwnCompiler {
+        env,
+        program: env!("CARGO_BIN_EXE_co").into(),
+        toolchains: Some(toolchains),
+        ..compiler(world.path(), &[])?
+    };
+    let at = (Place::Main, Pace::AtLeisure);
+    let index = compiler.index(&"acme/station".parse()?, at, &clone, &commit)?;
+    assert_eq!(index.commit(), &commit);
+    let made = world.path().canonicalize()?.join("made");
+    fs::create_dir(&made)?;
+    let make = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["callers", "make"])
+        .arg(&made)
+        .arg(commit.as_str())
+        .arg(made.with_extension("came"))
+        .args(["--toolchain", sysroot.trim()])
+        .env("PATH", path)
+        .env("CO_CLIPPY", TESTED)
+        .current_dir(&clone)
+        .status()?;
+    assert!(make.success());
+    assert!(made.with_extension("index").exists());
+    assert!(!marks.exists(), "{}", fs::read_to_string(&marks)?);
     Ok(())
 }
 

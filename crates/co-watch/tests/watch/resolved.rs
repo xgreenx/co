@@ -70,7 +70,7 @@ const NOW: &str = "2026-12-18T10:00:00Z";
 /// Offers each free row to these members; to nobody where there are none.
 struct To(&'static [&'static str]);
 /// Every member who can take a free row is at work.
-struct AtWork;
+pub(crate) struct AtWork;
 
 impl Offering for To {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
@@ -95,6 +95,10 @@ impl Offering for To {
     fn asks_steps(&self) -> bool {
         false
     }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(false)
+    }
 }
 
 impl Offering for AtWork {
@@ -104,6 +108,10 @@ impl Offering for AtWork {
 
     fn asks_steps(&self) -> bool {
         false
+    }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(false)
     }
 }
 
@@ -397,6 +405,27 @@ impl Offering for WithSteps {
     fn asks_steps(&self) -> bool {
         true
     }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(false)
+    }
+}
+
+/// Offers as [`To`] does, where a row that names no feature is offered to nobody.
+struct WithFeature;
+
+impl Offering for WithFeature {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
+        To(&[PEER]).offers(rows)
+    }
+
+    fn asks_steps(&self) -> bool {
+        false
+    }
+
+    fn asks_feature(&self) -> Result<bool, Refusal> {
+        Ok(true)
+    }
 }
 
 /// Breaks: offer a row that has no steps; ask for each row by itself or at each pass; forget the row once its steps are
@@ -442,6 +471,43 @@ fn free_rows_without_steps_are_asked_for_once_and_offered_once_they_have_them() 
     assert_eq!(
         heard(),
         [(PEER.to_owned(), "T-0001 Second is free".to_owned())]
+    );
+}
+
+/// Breaks: offer a row that names no feature; ask for each by itself or at each pass; or forget the row once it says that it
+/// serves none.
+#[test]
+fn free_rows_without_a_feature_are_asked_for_once_and_offered_once_they_name_one() {
+    let desk = Desk::waits(&["| Later | free (developer) | | held (until run 128) |"]);
+    let heard = || {
+        desk.at(NOW);
+        let Passed::Told(ids) = desk.duties.turn(&mut desk.duty(WithFeature)) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text))
+            .collect::<Vec<_>>()
+    };
+    let rows = |first: &str| {
+        let head = "| task | owner | feature | state | points |\n|---|---|---|---|---|\n";
+        let text = format!(
+            "{head}| First | free (developer) | {first} | open | 1 |\n| Second | free (developer) | – | open | 1 |\n"
+        );
+        fs::write(desk.store.root().join(TASK).join("plan.md"), text).unwrap();
+    };
+    assert_eq!(heard(), []);
+    rows("");
+    let [(to, text)] = &heard()[..] else {
+        panic!("one message")
+    };
+    assert_eq!(to, LEAD);
+    let named = "\n- T-0001 `First`\n- T-0001 `Second`";
+    assert!(text.ends_with(named), "{text}");
+    assert_eq!(heard(), []);
+    rows("none");
+    assert_eq!(
+        heard(),
+        [(PEER.to_owned(), "T-0001 First is free".to_owned())]
     );
 }
 

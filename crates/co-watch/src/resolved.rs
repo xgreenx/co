@@ -123,6 +123,9 @@ pub trait Offering: Send + 'static {
 
     /// Whether a row without steps is offered to nobody.
     fn asks_steps(&self) -> bool;
+
+    /// Whether a row that does not say which features it serves is offered to nobody.
+    fn asks_feature(&self) -> Result<bool, Refusal>;
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -190,6 +193,8 @@ enum Mark {
     Unpointed,
     /// It is free and has no steps where they are asked for, so nobody is offered it.
     Stepless,
+    /// It is free and does not say which features it serves where that is asked, so nobody is offered it.
+    Featureless,
 }
 
 impl ResolvedTold {
@@ -277,6 +282,8 @@ struct Look {
     parked: Vec<Needed>,
     /// The rows with steps; none where a row is offered without them too.
     listed: Option<Listed>,
+    /// Whether a row that does not say which features it serves is offered to nobody.
+    asks_feature: bool,
 }
 
 impl Look {
@@ -285,7 +292,7 @@ impl Look {
         staff: &KeptStaff,
         limits: &StaffLimits,
         room: &Room,
-        asks_steps: bool,
+        offers: &impl Offering,
     ) -> Result<Look, ResolvedError> {
         let tasks = staff.read(|index, _| index.shared())?;
         let open: Vec<TaskId> = tasks
@@ -302,7 +309,9 @@ impl Look {
             orders: Orders::of(store)?,
             gone: roster.gone(limits),
             roster,
-            listed: asks_steps
+            asks_feature: offers.asks_feature()?,
+            listed: offers
+                .asks_steps()
                 .then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
@@ -385,6 +394,13 @@ impl Look {
                 if row.free_for().is_some() && !self.has_steps(task, row) =>
             {
                 Mark::Stepless
+            }
+            RowState::Ready(Some(_))
+                if row.free_for().is_some()
+                    && self.asks_feature
+                    && row.names_no_feature =>
+            {
+                Mark::Featureless
             }
             RowState::Ready(Some(cell)) => Mark::Ready(cell.to_string()),
             RowState::Ready(None)
@@ -658,6 +674,7 @@ impl Look {
         let (mut tells, mut free) = (Vec::new(), Vec::new());
         let mut unpointed: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         let mut stepless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut featureless: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for task in self.open() {
             let goes_on = task.paused.is_none() && paused.contains(&task.id);
             for row in self.rows(task) {
@@ -687,6 +704,10 @@ impl Look {
                             "- `co plan steps {}/{id} --body-file -`",
                             task.id
                         ));
+                    }
+                    (was, Mark::Featureless) if was != Some(&Mark::Featureless) => {
+                        let rows = featureless.entry(self.lead(task)).or_default();
+                        rows.push(format!("- {} `{id}`", task.id));
                     }
                     (Some(Mark::Waits), Mark::Held | Mark::Taken(_) | Mark::Ready(_)) => {
                         tells.extend(self.opened(task, row));
@@ -731,6 +752,14 @@ impl Look {
             let text = format!(
                 "These free rows have no steps, and nobody is offered one before it has: write how each is built, a line \
                  a step, the last how one sees that it works.\n{}",
+                rows.join("\n")
+            );
+            tells.push(Tell::ask(lead, text, Wake::Now));
+        }
+        for (lead, rows) in featureless {
+            let text = format!(
+                "These free rows do not say which feature they serve, and nobody is offered one before it does: write it into \
+                 the cell `feature` with `co plan`, or `none` where the row builds nothing of the owner's.\n{}",
                 rows.join("\n")
             );
             tells.push(Tell::ask(lead, text, Wake::Now));
@@ -907,7 +936,7 @@ impl<O: Offering> Duty for Resolved<O> {
             &self.staff,
             &self.settings.now().limits,
             &self.room,
-            self.offers.asks_steps(),
+            &self.offers,
         )?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());

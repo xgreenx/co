@@ -82,12 +82,17 @@ pub enum FencedError {
 pub(crate) struct Toolchain(PathBuf);
 
 impl Toolchain {
-    /// That of `compiler`, as this machine has it. It is asked for in `folder`, which holds nothing of the project's.
+    /// That of `compiler`: the folder `laid`, else where rustup has it, which is asked for in `folder`, where nothing of the
+    /// project's lies.
     pub(crate) fn of(
         compiler: Compiler,
+        laid: Option<&Path>,
         folder: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Toolchain, RunError> {
+        if let Some(laid) = laid {
+            return Ok(Toolchain(laid.to_owned()));
+        }
         let mut env = Env::current();
         // Rustup would fetch a toolchain that is not there.
         env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
@@ -183,6 +188,8 @@ pub(crate) struct Fencing<'b> {
     pub(crate) built: PathBuf,
     /// The compiler that reads the code.
     pub(crate) compiler: Compiler,
+    /// Its folder, where the caller names it.
+    pub(crate) toolchain: Option<&'b Path>,
     /// The program that cargo starts in the compiler's place.
     pub(crate) program: &'b Path,
     /// The clippy that it hands over to.
@@ -241,7 +248,8 @@ impl Fencing<'_> {
                 variables.take(text, &above);
             }
         }
-        let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
+        let toolchain =
+            Toolchain::of(self.compiler, self.toolchain, self.folder, runner)?;
         let store = folder.join("store");
         for made in [&self.built, &store] {
             fs::create_dir_all(made).map_err(io_at(made))?;

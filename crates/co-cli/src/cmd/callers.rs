@@ -181,6 +181,9 @@ pub struct MakeArgs {
     /// A folder that it reads, by its path without links, after the variable that names it and a `=`.
     #[arg(long)]
     reads: Vec<Lent>,
+    /// The folder of the compiler that reads the code, by its path without links; without it rustup says where that lies.
+    #[arg(long)]
+    toolchain: Option<PathBuf>,
     /// How long it may take, in seconds.
     #[arg(long, default_value_t = 90 * 60)]
     longest: u64,
@@ -515,6 +518,7 @@ impl MakeArgs {
             program: &program,
             clippy: &clippy,
             compiler: Compiler::SERVES,
+            toolchain: self.toolchain.as_deref(),
             typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
