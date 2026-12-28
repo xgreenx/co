@@ -18,7 +18,6 @@ const { version } = JSON.parse(readFileSync(path.join(typescript, 'package.json'
 
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const DECLARES = /\.d\.[cm]?ts$/
-const TEST = /(^|\/)(tests?|e2e|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/
 /** How the name of a script may go on where a text names it. */
 const ENDS = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '/index.ts', '/index.tsx', '/index.js', '/index.mjs']
 /** How many branches make a chain. */
@@ -33,7 +32,8 @@ const ONCE = new Set(['catch', 'finally', 'then'])
 const ASKS = new Set(['EventSource', 'WebSocket', 'XMLHttpRequest', 'fetch', 'sendBeacon'])
 
 /** The paths of the commit; and the packages that are known, the project's own rows before ours. */
-const { paths: given, modules } = JSON.parse(readFileSync(0, 'utf8'))
+const { paths: given, tests, modules } = JSON.parse(readFileSync(0, 'utf8'))
+const TESTS = new Set(tests)
 const scripts = given.filter((file) => SCRIPT.test(file) && !DECLARES.test(file))
 const whole = (file) => path.join(root, file)
 
@@ -182,7 +182,7 @@ for (const file of scripts) {
     }
     if (symbol) symbols.set(name, symbol)
   }
-  trees.push({ file, tree, names, all, taken, test: TEST.test(file) })
+  trees.push({ file, tree, names, all, taken, test: TESTS.has(file) })
 }
 
 /** Whether most of a text stands in lines that nobody writes by hand. */

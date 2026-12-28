@@ -39,7 +39,7 @@ use crate::{
         Index,
         Item,
     },
-    testcode::TestCode,
+    rules::Rules,
 };
 use co_facts::{
     Find,
@@ -102,19 +102,22 @@ impl Index {
 
 impl Lints {
     /// Those of a repository's `compiled` crates, whose joined `items` tell who calls each and stand in the packages of a
-    /// program where `served` says so. What code that was not read names is `named`, and `packages` are the project's own rows
-    /// of what asks.
+    /// program where `served` says so. What code that was not read names is `named`, and `rules` are the project's
+    /// settings.
     pub(crate) fn of(
         compiled: &Compiled,
         known: &Crates<'_>,
         (items, served): (&[Item], &[bool]),
         named: &Elsewhere,
-        packages: &[Package],
+        rules: &Rules,
     ) -> Lints {
         let all = || compiled.facts.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
             .flat_map(|facts| &facts.items)
-            .filter(|item| item.handed)
+            .filter(|item| {
+                let needs = item.needs.as_ref();
+                item.handed || needs.is_some_and(|needs| rules.tests.hold(needs))
+            })
             .map(|item| (item.file.as_str(), item.line))
             .collect();
         let with_scripts = || all().chain(&compiled.scripts);
@@ -123,7 +126,7 @@ impl Lints {
             with_scripts().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
         let packages = Packages {
-            own: packages,
+            own: &rules.package,
             leads: &compiled.leads,
         };
         let asks = Asks::of(&compiled.facts, known, packages);
@@ -140,9 +143,11 @@ impl Lints {
                 find.key = format!("{} {times}", find.key);
             }
         }
-        let stored = with_scripts().flat_map(|facts| &facts.stored);
-        let stored: BTreeSet<&Stored> =
-            stored.filter(|of| !TestCode::is_beside(&of.file)).collect();
+        let stored: BTreeSet<&Stored> = compiled
+            .products()
+            .chain(&compiled.scripts)
+            .flat_map(|facts| &facts.stored)
+            .collect();
         let runs: BTreeSet<_> = with_scripts().flat_map(|facts| &facts.runs).collect();
         Lints {
             finds,

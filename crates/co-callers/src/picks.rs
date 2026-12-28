@@ -24,7 +24,7 @@ use crate::{
         Ran,
         Record,
     },
-    testcode::TestCode,
+    testcode::TestFiles,
     tests::{
         Affected,
         EXAMPLES,
@@ -344,7 +344,9 @@ impl Sides {
             }
             let own = home.and_then(|(folder, _)| Ids::led(folder, MANIFEST));
             let is_for_host = own.is_some_and(|own| self.host.contains(&own));
-            if file.ends_with(".rs") && is_for_host && !TestCode::is_beside(file) {
+            // What a project's settings name beside cargo's own folders counts as code here: more tests run by that.
+            let is_test = || TestFiles::default().hold(file);
+            if file.ends_with(".rs") && is_for_host && !is_test() {
                 return Some(format!(
                     "`{file}` differs, code that runs as other code is compiled"
                 ));
@@ -532,7 +534,7 @@ impl<'c> Change<'c> {
                 continue;
             }
             let why = format!(
-                "All tests of {package} and of the packages that use it: `{file}` differs, which its `{SCRIPT}` reads."
+                "All tests of {package} and of the packages that use it: `{file}` differs, for which its build script runs again."
             );
             self.found.whole.entry(package.clone()).or_insert(why);
             is_known = true;

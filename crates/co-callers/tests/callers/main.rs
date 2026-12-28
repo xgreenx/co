@@ -18,6 +18,7 @@ mod own_tests;
 mod packages;
 mod page;
 mod readers;
+mod reads;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod scriptlints;

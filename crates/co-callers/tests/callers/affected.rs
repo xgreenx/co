@@ -335,7 +335,7 @@ const FILES: [(&str, &str); 25] = [
     ("vendor/loud/.cargo-checksum.json", "{\"files\":{}}"),
     (
         "kit/build.rs",
-        "fn main() {\n    drop(std::fs::read(\"../made/three.txt\"));\n}\n",
+        "fn main() {\n    println!(\"cargo::rerun-if-changed=../made/three.txt\");\n}\n",
     ),
     ("made/three.txt", "three\n"),
     ("kit/tests/both.txt", "both\n"),
@@ -379,21 +379,26 @@ const FROM_GIT: [(&str, &str); 10] = [
 ];
 
 /// In a file, the text that becomes another one; a file that is not there begins with that.
-struct Change<'t>(&'t str, &'t str, &'t str);
+pub(crate) struct Change<'t>(pub(crate) &'t str, pub(crate) &'t str, pub(crate) &'t str);
 
 /// A workspace, and the shelf that holds the index of its commit.
-struct Base {
-    program: Program,
+pub(crate) struct Base {
+    pub(crate) program: Program,
     commit: Sha,
-    index: Index,
+    pub(crate) index: Index,
     shelf: Shelf,
     _state: TempDir,
 }
 
 impl Base {
-    fn of(files: &[(&str, &str)]) -> Outcome<Base> {
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Base> {
         let program = Program::of(files)?;
         let index = program.indexed()?;
+        Base::on(program, index)
+    }
+
+    /// The same with the `index` of the last commit of `program`.
+    pub(crate) fn on(program: Program, index: Index) -> Outcome<Base> {
         let state = tempfile::tempdir()?;
         let shelf = Shelf::of(state.path(), &"a/shop".parse()?);
         shelf.keep(&index, None)?;
@@ -439,7 +444,7 @@ impl Base {
     }
 
     /// What `change` picks before anything compiled it. The files stay as they were.
-    fn affected(&self, change: &Change<'_>) -> Outcome<Affected> {
+    pub(crate) fn affected(&self, change: &Change<'_>) -> Outcome<Affected> {
         self.affected_by(&self.head(change, false)?)
     }
 
@@ -515,7 +520,7 @@ impl Base {
     }
 
     /// The names of the tests that `change` picks before anything compiled it, none for a whole package.
-    fn picked(&self, change: &Change<'_>) -> Outcome<Vec<String>> {
+    pub(crate) fn picked(&self, change: &Change<'_>) -> Outcome<Vec<String>> {
         self.affected(change)?.picked.one_by_one()
     }
 

@@ -5,7 +5,7 @@ use crate::{
     Files,
     Place,
     index::Item,
-    testcode::TestCode,
+    testcode::TestFiles,
     texts::MOST_TEXT,
 };
 use co_core::RunError;
@@ -35,6 +35,7 @@ impl Elsewhere {
     pub(crate) fn of(
         compiled: &Compiled,
         files: &Files<'_>,
+        tests: &TestFiles,
     ) -> Result<Elsewhere, RunError> {
         if compiled.unread.is_empty() && compiled.apart.is_empty() {
             return Ok(Elsewhere::Words(HashSet::new()));
@@ -45,7 +46,7 @@ impl Elsewhere {
             .collect();
         let paths = files.paths()?;
         let unread = paths.iter().map(String::as_str).filter(|path| {
-            path.ends_with(".rs") && !read.contains(path) && !TestCode::is_beside(path)
+            path.ends_with(".rs") && !read.contains(path) && !tests.hold(path)
         });
         let Some(texts) = files.texts_within(unread, MOST_TEXT)? else {
             return Ok(Elsewhere::TooMuch);

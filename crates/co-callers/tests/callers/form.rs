@@ -29,6 +29,7 @@ const WRITTEN: &str = r#"
     "gaps":["no calls of pages"],
     "unread":{"the page":"no compiler"},
     "outside":{"tool/":"tool"},
+    "test_files":{"more":["checks/**"]},
     "lints":{
         "finds":[{"file":"src/lamp.rs","line":3,"lint":"loop","key":"on","says":"a loop"}],
         "stored":[

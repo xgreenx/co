@@ -7,6 +7,7 @@ use crate::{
     Source,
     lints::Lints,
     reader::Taken as _,
+    testcode::TestFiles,
     tests::Tests,
 };
 use co_core::Sha;
@@ -33,7 +34,7 @@ use std::{
 pub const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// The number of the form in which a file holds an [`Index`]. An older version's file is read as long as its number is this.
-pub(crate) const FORM: u32 = 3;
+pub(crate) const FORM: u32 = 4;
 
 /// Who calls whom at one commit. Whoever renames, removes or adds a field here or in a type that it holds, or gives one
 /// another sense, raises [`FORM`]: else an older file reads as if it held nothing there.
@@ -62,6 +63,9 @@ pub struct Index {
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// Which files are tests by their place.
+    #[serde(default)]
+    pub(crate) test_files: TestFiles,
     /// What the lints find in its code; none where no compiler read any.
     #[serde(default)]
     pub(crate) lints: Option<Lints>,
@@ -330,6 +334,8 @@ impl Index {
         }
         if let Some(outside) = part.outside {
             self.outside.get_or_insert_default().extend(outside);
+            // Whoever asked cargo read the settings too.
+            self.test_files = part.test_files;
         }
         self.gaps.extend(part.gaps);
         self.unread.extend(part.unread);
