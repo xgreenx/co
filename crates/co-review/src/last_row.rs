@@ -483,10 +483,7 @@ impl<'r> Board<'r> {
     /// Whether a request for `one` is open, whoever linked it, or one that its change went into.
     pub(crate) fn has_open_request(&self, one: &FreeRow) -> bool {
         let open = self.tasks.iter().find(|open| open.task.id == one.task);
-        open.is_some_and(|open| {
-            let mut rows = open.task.awaited().flat_map(|pr| open.task.rows_of(pr));
-            rows.any(|row| row == one.row.id())
-        })
+        open.is_some_and(|open| open.task.open_requests_of(one.row.id()).next().is_some())
     }
 
     /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a

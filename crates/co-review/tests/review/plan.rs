@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     Paused,
     TakeSaid,
+    TaskId,
 };
 use co_review::{
     plan::HandFile,
@@ -525,8 +526,39 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     Ok(())
 }
 
+/// A row that the plan means for a member keeps it from a free one of another feature alone. Breaks: let it keep the member
+/// from a free row of its own feature too; or from none.
+#[test]
+fn a_row_meant_for_a_member_leaves_it_the_free_ones_of_its_feature() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let plan = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n\
+                | Cart | Buy | dev-9 | 1 | open |\n\
+                | Till | Buy | free (developer) | 1 | open |\n\
+                | Coin | Pay | free (developer) | 1 | open |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    let take = |row: &str| {
+        let wanted = Wanted {
+            rows: vec![row.to_owned()],
+            said: TakeSaid {
+                alone: Some("the test's".to_owned()),
+                ..TakeSaid::default()
+            },
+            ..Wanted::default()
+        };
+        desk.co("dev-9").take(desk.id(), wanted)
+    };
+    let refused = take("Coin").refused();
+    assert!(refused.contains("Cart"), "{refused}");
+    assert_eq!(take("Till")?.row.id(), "Till");
+    Ok(())
+}
+
 /// A member holds each row of the feature it is at, one that waits for its own too, and no row of another. Breaks: let the
-/// feature count without a row begun there; or let a row go that waits for one of another member's.
+/// feature count without a row begun there; let a row go that waits for one of another member's, or for one of
+/// the same name in another task; or ask for the first row of a take alone.
 #[test]
 fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
     let desk = Desk::open()?;
@@ -535,6 +567,12 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
     }
     let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
     fs::write(desk.path("spec.md"), spec)?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    let theirs = "| row | owner | points | state |\n|---|---|---|---|\n| Cart | free (developer) | 1 | open |\n";
+    let mut other = desk.rewrite(HandFile::Plan, theirs, None);
+    other.task_id = &page;
+    desk.co("manager").plan(&other)?;
+    let abroad = format!("{page} Cart");
     let rows = [
         ("Cart", "Buy", ""),
         ("Till", "Buy", ""),
@@ -543,6 +581,7 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
         ("Theirs", "Buy", ""),
         ("Later", "Buy", "Cart, Theirs"),
         ("Change", "Pay", "Cart"),
+        ("Abroad", "Buy", abroad.as_str()),
     ];
     let rows = rows.map(|(id, feature, after)| {
         format!("| {id} | {feature} | free (developer) | {after} | 1 | open |\n")
@@ -550,9 +589,9 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
     let head =
         "| row | feature | owner | after | points | state |\n|---|---|---|---|---|---|\n";
     fs::write(desk.path("plan.md"), format!("{head}{}", rows.concat()))?;
-    let take = |name: &str, row: &str| {
+    let take = |name: &str, rows: &[&str]| {
         let wanted = Wanted {
-            rows: vec![row.to_owned()],
+            rows: rows.iter().map(|&row| row.to_owned()).collect(),
             said: TakeSaid {
                 alone: Some("the test's".to_owned()),
                 ..TakeSaid::default()
@@ -564,21 +603,21 @@ fn a_member_at_work_takes_every_row_of_its_feature() -> Outcome {
             .map(|took| took.row.id().to_owned())
     };
     let waits = format!("row Basket of {} waits for `Cart`.", desk.id());
-    assert!(take("dev-9", "Basket").refused().contains(&waits));
-    for (name, row) in [
-        ("dev-9", "Cart"),
-        ("dev-8", "Theirs"),
-        ("dev-9", "Till"),
-        ("dev-9", "Basket"),
-    ] {
-        assert_eq!(take(name, row)?, row);
+    assert!(take("dev-9", &["Basket"]).refused().contains(&waits));
+    assert_eq!(take("dev-9", &["Cart"])?, "Cart");
+    let both = take("dev-9", &["Till", "Coin"]).refused();
+    assert!(both.contains("Cart in work"), "Coin beside Till: {both}");
+    for (name, row) in [("dev-8", "Theirs"), ("dev-9", "Till"), ("dev-9", "Basket")] {
+        assert_eq!(take(name, &[row])?, row);
     }
+    let waits = format!("waits for `{abroad}`");
     for (row, says) in [
         ("Coin", "Till in work"),
         ("Later", "waits for `Cart`, `Theirs`"),
         ("Change", "waits for `Cart`"),
+        ("Abroad", waits.as_str()),
     ] {
-        let refused = take("dev-9", row).refused();
+        let refused = take("dev-9", &[row]).refused();
         assert!(refused.contains(says), "{row}: {refused}");
     }
     Ok(())
