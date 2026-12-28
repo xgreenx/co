@@ -881,10 +881,11 @@ impl<G: GitHub> Lints<G> {
                 let (tell, key) = match stop {
                     Some(Gap::Author(why)) => {
                         let beside = linted.asked(&rules).filter(|_| pr.is_none());
-                        let beside =
-                            beside.map(|asked| format!("They also ask:\n{asked}"));
-                        let text = Self::refused(&request.name, &request.head, &why)
-                            + &beside.unwrap_or_default();
+                        let mut text = Self::refused(&request.name, &request.head, &why);
+                        if let Some(asked) = beside {
+                            text =
+                                format!("{}\n\nThey also ask:\n{asked}", text.trim_end());
+                        }
                         (Some(Tell::ask(author.clone(), text, Wake::Now)), link)
                     }
                     _ if is_told(&found) => (None, found),

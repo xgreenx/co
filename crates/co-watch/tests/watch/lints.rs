@@ -1509,7 +1509,7 @@ fn a_change_that_no_request_shows_waits_for_its_look_and_is_told_to_its_author()
 
 /// Breaks: keep from the author of a change what a lint that refuses nothing found there; tell it before each lint has
 /// looked, twice of one commit, in place of what a later look refuses there, without its question, as an ask that nobody waits for, or to the author of a request; or
-/// leave out what is asked beside what is refused.
+/// leave out what is asked beside what is refused, or run the two together.
 #[test]
 fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once() {
     let mode = |case: &mut Case, text: &str| {
@@ -1561,6 +1561,17 @@ fn what_the_lints_ask_of_a_change_that_no_request_shows_reaches_its_author_once(
     let refused = tell.text.find(NEXT.says).expect("what is refused");
     let beside = tell.text.find("is '#123ABC', and so is").expect("the rest");
     assert!(refused < beside, "{}", tell.text);
+
+    let broken = case.opens("pub fn next(row: &Row, up: u8 {}\n");
+    let why = Why::Hindered("error: no `)`, at next.rs:1:31".to_owned());
+    case.shelf()
+        .keep_none(&broken, Some(&case.base), NoIndex::Never(why))
+        .expect("kept");
+    let (sent, _) = case.pass_here();
+    assert!(
+        matches!(sent.as_slice(), [tell] if tell.text.contains("next.rs:1:31\n\nThey also ask:\n- ")),
+        "{sent:?}"
+    );
 
     let refuses = |tell: &Tell| !tell.notice && tell.text.contains(NEXT.says);
     let later: [(&str, &[Found]); 2] = [("on", &[]), ("or", &[NEXT])];
