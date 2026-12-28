@@ -443,6 +443,26 @@ fn a_run_is_added_runs_by_itself_and_stays_listed_with_its_end() {
     );
 }
 
+/// Breaks: list a run that nobody named, or keep the order of the numbers; or pass one over that there is not.
+#[test]
+fn a_list_of_numbers_tells_of_these_runs_alone() {
+    let case = Case::new();
+    for (id, name) in (1..).zip(["one", "two", "three"]) {
+        case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", name]);
+        case.ended(id);
+    }
+    let listed = case.passes("ada", &["list", "3", "1"]);
+    let lines: Vec<&str> = listed.lines().collect();
+    assert!(
+        lines.len() == 2
+            && lines[0].starts_with("3 passed")
+            && lines[1].starts_with("1 passed"),
+        "{listed}"
+    );
+    let said = case.refused("ada", &["list", "1", "9"]);
+    assert!(said.contains("the queue has no run 9"), "{said}");
+}
+
 #[test]
 fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
     let case = Case::new();
