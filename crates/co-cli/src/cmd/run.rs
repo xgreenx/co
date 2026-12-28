@@ -53,6 +53,7 @@ use co_core::{
     TaskId,
     company::PUBLIC_REPOSITORIES,
 };
+use co_github::Part;
 use co_messages::{
     msg::order::OnRun,
     queue::QueueCheck,
@@ -752,8 +753,10 @@ impl HeadAsk {
             Some(commit) => {
                 let github = queue.company.github()?;
                 let (repo, commit) = (repo.clone(), commit.clone());
+                let part = Part::here();
                 Some(Begun::by(move || {
-                    HeadJobs::of(&github, &repo, &commit).map_err(Refusal::of)
+                    let jobs = part.goes_on(|| HeadJobs::of(&github, &repo, &commit));
+                    jobs.map_err(Refusal::of)
                 }))
             }
             None => None,

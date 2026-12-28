@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeMap,
     fmt,
-    panic,
     sync::Arc,
     thread,
 };
@@ -11,6 +10,7 @@ use std::{
 use co_core::{
     Repo,
     RunRef,
+    ScopedAnswer,
     Sha,
 };
 use co_github::{
@@ -98,12 +98,9 @@ impl AtOnce for dyn GitHub + '_ {
         thread::scope(|threads| {
             let asked: Vec<_> = of
                 .iter()
-                .map(|one| threads.spawn(move || part.clone().does(|| ask(self, one))))
+                .map(|one| threads.spawn(move || part.clone().goes_on(|| ask(self, one))))
                 .collect();
-            asked
-                .into_iter()
-                .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
-                .collect()
+            asked.into_iter().map(ScopedAnswer::joined).collect()
         })
     }
 }
