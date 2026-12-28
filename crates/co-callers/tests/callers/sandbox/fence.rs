@@ -214,12 +214,30 @@ impl Project {
     /// The same, where `runner` starts each command.
     fn refused_by(&self, bounds: Bounds, runner: &dyn CommandRunner) -> Outcome<String> {
         let commit = self.clone.path().commit_all("the project");
-        let Err(refused) = self.build_by(&commit, Whose::Others(bounds), runner)? else {
-            return Err("it compiled".into());
-        };
-        let told = refused.to_string();
-        assert!(refused.lies_in_commit(), "{told}");
+        let (told, is_final) = self.lacks(&commit, Whose::Others(bounds), runner)?;
+        assert!(is_final, "{told}");
         Ok(told)
+    }
+
+    /// Why no crate of `commit` was read, and whether no other try gives more: its index tells that, or there is none.
+    fn lacks(
+        &self,
+        commit: &str,
+        whose: Whose,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<(String, bool)> {
+        let compiled = match self.build_by(commit, whose, runner)? {
+            Ok(compiled) => compiled,
+            Err(refused) => return Ok((refused.to_string(), refused.lies_in_commit())),
+        };
+        let clone = self.clone.path();
+        let index =
+            Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
+        let index = String::from_utf8(index.written()?)?;
+        let told = index.split_once("The code of the top folder was not read: ");
+        let (_, told) = told.ok_or("it compiled")?;
+        let told = told.split('"').next().unwrap_or_default();
+        Ok((told.to_owned(), true))
     }
 
     /// That the process whose pid the project left in `name` is gone.
@@ -426,10 +444,9 @@ fn a_package_that_does_not_come_is_the_network_s_fault_where_that_fails() -> Out
     let commit = project.clone.path().commit_all("the project");
     let whose = Whose::Others(Bounds::default());
     for (reaches, says) in [(true, "is not to be had"), (false, "has no network now")] {
-        let built = project.build_by(&commit, whose, &Reaches(reaches))?;
-        let refused = built.map(drop).expect_err("nobody has it");
-        assert!(refused.to_string().contains(says), "{refused}");
-        assert_eq!(refused.lies_in_commit(), reaches, "{refused}");
+        let (told, is_final) = project.lacks(&commit, whose, &Reaches(reaches))?;
+        assert!(told.contains(says), "{told}");
+        assert_eq!(is_final, reaches, "{told}");
     }
     Ok(())
 }
@@ -523,8 +540,8 @@ fn a_submodule_of_others_that_is_missing_is_told_in_our_words() -> Outcome {
     let commit = "1".repeat(40);
     let named = ("lib/word".to_owned(), "https://their.words/word", &*commit);
     let commit = at.commit_with(&[named]);
-    let built = project.build_at(commit.as_str(), Whose::Others(Bounds::default()))?;
-    let why = built.map(drop).expect_err("it lacks a library").sentence();
+    let whose = Whose::Others(Bounds::default());
+    let (why, _) = project.lacks(commit.as_str(), whose, &System::default())?;
     assert!(why.contains("a submodule that is not to be had"), "{why}");
     assert!(!why.contains("word"), "{why}");
     Ok(())
@@ -664,12 +681,14 @@ fn a_package_that_needs_a_key_is_told_by_its_name() -> Outcome {
                 ),
             ),
         ])?;
-        let refused = project.build(Whose::Fenced(Bounds::default()))?.map(drop);
-        let refused = refused.expect_err("nobody here has a key");
-        assert_eq!(
-            refused.sentence(),
-            "error: the package `locked` needs a key, and builds here have none",
-            "{refused}"
+        let commit = project.clone.path().commit_all("the project");
+        let whose = Whose::Fenced(Bounds::default());
+        let (told, _) = project.lacks(&commit, whose, &System::default())?;
+        assert!(
+            told.starts_with(
+                "error: the package `locked` needs a key, and builds here have none"
+            ),
+            "{told}"
         );
     }
     Ok(())
@@ -769,8 +788,9 @@ fn of_our_own_code_the_compilers_error_is_told() -> Outcome {
             "fn main() {\n    let home = std::env::var(\"HOME\").unwrap();\n    std::fs::write(home + \"/home\", \"x\").unwrap();\n}\n",
         ),
     ])?;
-    let refused = project.build(Whose::Fenced(Bounds::default()))?;
-    let refused = refused.expect_err("it calls nothing").to_string();
+    let commit = project.clone.path().commit_all("the project");
+    let whose = Whose::Fenced(Bounds::default());
+    let (refused, _) = project.lacks(&commit, whose, &System::default())?;
     assert!(
         refused.contains("cannot find function `nowhere`"),
         "{refused}"
@@ -1126,7 +1146,8 @@ fn a_link_in_the_place_of_the_workspace_is_not_followed() -> Outcome {
     Ok(())
 }
 
-/// Breaks: throw away the workspace at the top since one below it does not compile; or tell nothing of that one.
+/// Breaks: throw away the workspace at the top since one below it does not compile; tell nothing of that one; or keep the parser
+/// from its files.
 #[test]
 fn a_workspace_of_others_that_does_not_compile_leaves_the_rest() -> Outcome {
     let project = Project::of(&[
@@ -1150,6 +1171,7 @@ fn a_workspace_of_others_that_does_not_compile_leaves_the_rest() -> Outcome {
         ),
         "{index}"
     );
+    assert!(index.contains(r#""parsed":["fuzz/src/main.rs""#), "{index}");
     Ok(())
 }
 
@@ -1272,14 +1294,14 @@ fn what_contracts_of_others_say_is_cut() -> Outcome {
     let settings = ("foundry.toml", "solc = \"0.8.33\"\n", "");
     let head = clone.commit(&[settings, ("src/Roots.sol", pragma, &long)]);
     let whose = Whose::Others(Bounds::default());
-    let refused = clone.read_as(whose, &System::default(), &head);
-    let Err(refused) = refused else {
-        return Err("an index".into());
+    let told = match clone.read_as(whose, &System::default(), &head) {
+        Ok(index) => String::from_utf8(index.written()?)?,
+        Err(refused) => refused.to_string(),
     };
-    let refused = refused.to_string();
-    assert!(refused.contains("^99.0.0"), "{refused}");
-    assert!(refused.len() < 300, "{refused}");
-    assert!(!refused.contains(['\n', '\u{1b}']), "{refused}");
+    let mut quotes = told.split('"').filter(|text| text.contains("^99.0.0"));
+    let is_cut = |text: &str| text.len() < 300 && !text.contains(['\\', '\n', '\u{1b}']);
+    assert!(quotes.clone().count() > 0, "{told}");
+    assert!(quotes.all(is_cut), "{told}");
     Ok(())
 }
 
