@@ -63,6 +63,7 @@ use co_core::{
     PullRequestRef,
     PushCounts,
     QuestionId,
+    Raised,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -174,7 +175,9 @@ pub use shape::ShapeTold;
 pub use turn::{
     Asking,
     Cast,
+    Earlier,
     Entry,
+    OpenFinding,
     Round,
     Seat,
     Seated,
@@ -509,6 +512,8 @@ pub struct Task {
     pub tag_notes: ByChange<IndexMap<String, TagNote>>,
     /// The files of each linked PR that its merge waits for no lint at, with these lints.
     pub lints_passed: ByChange<UnreadFiles>,
+    /// The findings of each merged change that a row of the plan holds.
+    pub left_over: ByChange<Vec<Raised>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -898,6 +903,12 @@ impl Task {
                 let link = verdict.subject.of(&*self).link().cloned();
                 self.links_repo(link.as_ref());
             }
+            Body::Leftover(left) => {
+                let change = left.url.of(&*self).first().into_owned();
+                let mut held = self.left_over.get(&change).cloned().unwrap_or_default();
+                held.extend(left.findings.iter().cloned());
+                self.left_over.insert(change, held);
+            }
             Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers
@@ -1069,6 +1080,7 @@ impl Task {
         self.tagged.shows(link, number);
         self.tag_notes.shows(link, number);
         self.lints_passed.shows(link, number);
+        self.left_over.shows(link, number);
         if let Some(request) = request {
             self.holds_request(&change, request);
         }

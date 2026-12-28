@@ -702,6 +702,7 @@ impl Company {
             unled: false,
             beside: None,
             lifts: BTreeMap::new(),
+            judged: Vec::new(),
             back: Vec::new(),
             taken: None,
         };

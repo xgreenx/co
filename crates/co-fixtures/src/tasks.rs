@@ -412,6 +412,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         unled: false,
         beside: None,
         lifts: BTreeMap::new(),
+        judged: Vec::new(),
         back: Vec::new(),
         taken: None,
     }

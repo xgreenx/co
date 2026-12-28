@@ -170,6 +170,22 @@ pub enum Fix {
 
 crate::named!(Fix);
 
+/// What a finding costs whoever uses the change.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// Little: it may be mended after the merge.
+    Low,
+    /// It costs the main function of the change, or somebody hits it in ordinary use.
+    Medium,
+    /// Funds, keys, access or data are lost, or what worked before stops.
+    High,
+}
+
+crate::named!(Severity);
+
 /// How much of a PR a typed review read: the whole change, or the change since its reviewer's own last verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -180,12 +196,15 @@ pub enum Scope {
     Since,
 }
 
-/// A finding of a typed verdict as its event keeps it: where it is, its two tags and its text.
+/// A finding of a typed verdict as its event keeps it: where it is, its tags and its text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tags {
     /// The `file:line` it is at, or the code it reaches through a cited caller.
     #[serde(rename = "where")]
     pub place: String,
+    /// What it costs; none in a line of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
     /// Who can reach it.
     pub trigger: Trigger,
     /// What its fix costs.
@@ -197,11 +216,50 @@ pub struct Tags {
     pub text: String,
 }
 
-impl Tags {
-    /// A finding is dropped only when only a crafted setup reaches it and its fix is costly.
-    pub fn kept(&self) -> bool {
-        !(self.trigger == Trigger::Crafted && self.fix == Fix::Costly)
-    }
+/// Which finding of a change is meant: the member whose verdict raised it, when that was given, and its number there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Raised {
+    /// The member's id.
+    pub by: String,
+    /// When it gave the verdict.
+    pub at: At,
+    /// The finding's number, from 1.
+    pub finding: usize,
+}
+
+/// What ended a finding, as a later verdict on its change says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Became {
+    /// It is mended.
+    Fixed,
+    /// Who raised it was mistaken, and says why.
+    Withdrawn(String),
+    /// The team lead says in the message of this id that it is no fault.
+    Wrong(String),
+    /// The owner's decision leaves it as it is.
+    Decided(DecisionId),
+}
+
+/// An earlier finding with what ended it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Judged {
+    /// The finding.
+    #[serde(flatten)]
+    pub raised: Raised,
+    /// What it became.
+    pub became: Became,
+}
+
+/// The findings that a merged change left open are written down as a row of the task's plan.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Leftover {
+    /// The change.
+    pub url: Stored<ChangeName>,
+    /// The row's id.
+    pub row: String,
+    /// The findings.
+    pub findings: Vec<Raised>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -1207,6 +1265,9 @@ pub struct Verdict {
     /// The members whose `changes` in its role it lifts, each finding of theirs judged, with when each was given.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lifts: BTreeMap<String, At>,
+    /// What became of each earlier finding that it ends; one that it leaves open is not named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub judged: Vec<Judged>,
     /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1710,6 +1771,7 @@ bodies! {
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
     LookOpened => "look-opened",
+    Leftover => "leftover",
     LookLater => "look-later",
     LookTaken => "look-taken",
     LookGiven => "look-given",
@@ -1771,6 +1833,7 @@ impl Body {
             }
             Body::LookOpened(body) => body.requests.by_number(&number_of),
             Body::LookLater(body) => body.requests.by_number(&number_of),
+            Body::Leftover(body) => body.url.by_number(&number_of),
             Body::Left(body) => body.handed_on.by_number(&number_of),
             _ => {}
         }
