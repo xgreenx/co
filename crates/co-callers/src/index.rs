@@ -255,6 +255,11 @@ impl Index {
         }
     }
 
+    /// Whether another try may give some of what is missing from it.
+    pub fn may_grow(&self) -> bool {
+        self.later
+    }
+
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit

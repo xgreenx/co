@@ -248,13 +248,19 @@ impl Index {
         let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
             let what = match folder.as_str() {
                 "" => "None of the tests was read".to_owned(),
+                file if file.ends_with(".rs") => {
+                    format!("The tests of `{file}` were not read")
+                }
                 folder => format!("None of the tests below `{folder}` was read"),
             };
             (what, unread)
         });
         let no_code = compiled.unread.iter().map(|(folder, unread)| {
             let what = match folder.as_str() {
-                "" => "The code of the workspace at the top was not read".to_owned(),
+                "" => "The code of the top folder was not read".to_owned(),
+                file if file.ends_with(".rs") => {
+                    format!("The code of `{file}` was not read")
+                }
                 folder => format!("The code below `{folder}` was not read"),
             };
             (what, unread)

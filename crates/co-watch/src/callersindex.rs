@@ -348,7 +348,10 @@ impl StrangerBuild {
         if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
             let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
             match self.builder.index(at, base) {
-                Ok(index) => self.bases.keep(&index, None)?,
+                Ok(index) => {
+                    let shelf = &self.bases;
+                    Built { shelf, now }.keep_index(&index, None)?;
+                }
                 Err(Unmade::Stopped) => return Ok(Ended::Stopped),
                 Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
             }
@@ -367,7 +370,17 @@ struct Built<'s> {
 }
 
 impl Built<'_> {
-    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing.
+    fn keep_index(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+    ) -> Result<(), CallersIndexError> {
+        let again = index.may_grow().then(|| self.now + AGAIN);
+        Ok(self.shelf.keep_until(index, base, again)?)
+    }
+
+    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing. An index that lacks a
+    /// part stays where the next try gives none.
     fn keep(
         self,
         made: Result<Index, Unmade>,
@@ -375,7 +388,7 @@ impl Built<'_> {
     ) -> Result<Ended, CallersIndexError> {
         let why = match made {
             Ok(index) => {
-                self.shelf.keep(&index, base)?;
+                self.keep_index(&index, base)?;
                 return Ok(Ended::Answered);
             }
             Err(Unmade::Stopped) => return Ok(Ended::Stopped),
@@ -385,7 +398,9 @@ impl Built<'_> {
                 again: self.now + AGAIN,
             },
         };
-        self.shelf.keep_none(commit, base, why)?;
+        if !self.shelf.put_off(commit, base, self.now + AGAIN)? {
+            self.shelf.keep_none(commit, base, why)?;
+        }
         Ok(Ended::Answered)
     }
 }
@@ -848,8 +863,14 @@ impl<G: GitHub> Watched<'_, G> {
         }
         let git = System::default();
         let last = shelf.last_indexed(copy.git_dir(), &newest, &git)?;
-        let is_told =
-            last.is_some_and(|last| !Watched::<G>::changes_code(&copy, (&last, &newest)));
+        let is_told = match last {
+            // One that lacks a part serves until its next try.
+            Some(last) => {
+                !shelf.is_due(&last, now)?
+                    && !Watched::<G>::changes_code(&copy, (&last, &newest))
+            }
+            None => false,
+        };
         Ok((!is_told).then_some(newest))
     }
 
@@ -1043,8 +1064,9 @@ impl<G: GitHub> Watched<'_, G> {
         let mut due = Vec::new();
         for request in &requests {
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if !traces.holds(&request.head)?
-                && request.shelf(&self.duty.state).holds(&request.head)?
+            let note = request.shelf(&self.duty.state).note(&request.head)?;
+            if let Some(note) = note
+                && traces.is_due(&request.head, &note)?
             {
                 due.push((request, traces));
             }

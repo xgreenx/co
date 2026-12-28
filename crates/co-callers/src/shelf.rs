@@ -175,6 +175,9 @@ pub enum Reading {
     Index {
         /// What the commit itself keeps the compiler from reading, a clause each, with why.
         unread: BTreeMap<String, String>,
+        /// When it is made again, where something that may pass kept a part out of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        again: Option<Timestamp>,
     },
     /// None.
     None(NoIndex),
@@ -192,7 +195,15 @@ pub struct Note {
 impl Note {
     /// Whether the commit is to be read again at `now`.
     pub fn is_due(&self, now: Timestamp) -> bool {
-        matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
+        match &self.reading {
+            Reading::None(NoIndex::NotNow { again, .. })
+            | Reading::Index {
+                again: Some(again), ..
+            } => *again <= now,
+            Reading::None(NoIndex::Never(_)) | Reading::Index { again: None, .. } => {
+                false
+            }
+        }
     }
 
     /// Whether it was not read for something that may pass, and another try comes.
@@ -436,8 +447,19 @@ impl Shelf {
 
     /// Keeps `index`, that of a request's head where it is compared with `base`.
     pub fn keep(&self, index: &Index, base: Option<&Sha>) -> Result<(), ShelfError> {
+        self.keep_until(index, base, None)
+    }
+
+    /// The same of one that is made again at `again`, where that is given.
+    pub fn keep_until(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+        again: Option<Timestamp>,
+    ) -> Result<(), ShelfError> {
         let reading = Reading::Index {
             unread: index.unread.clone(),
+            again,
         };
         let Some(tests) = &index.tests else {
             return self.write(index.commit(), base, reading, index.written());
@@ -450,6 +472,20 @@ impl Shelf {
             ..index.clone()
         };
         self.write(index.commit(), base, reading, index.written())
+    }
+
+    /// Leaves the kept index of `commit` as it is, to be made again at `again`; false where none is kept.
+    pub fn put_off(
+        &self,
+        commit: &Sha,
+        base: Option<&Sha>,
+        again: Timestamp,
+    ) -> Result<bool, ShelfError> {
+        let Some(index) = self.read(commit)? else {
+            return Ok(false);
+        };
+        self.keep_until(&index, base, Some(again))?;
+        Ok(true)
     }
 
     /// Keeps why `commit` has no index.
@@ -763,13 +799,13 @@ impl Shelf {
         };
         let base = head.base.as_ref().map(|base| self.bases().note(base));
         let base = base.transpose()?.flatten().map(|base| base.reading);
-        let Some(Reading::Index { unread: before }) = base else {
+        let Some(Reading::Index { unread: before, .. }) = base else {
             return Ok(None);
         };
         Ok(match head.reading {
             Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
             Reading::None(_) => None,
-            Reading::Index { unread } => {
+            Reading::Index { unread, .. } => {
                 let new: Vec<String> = unread
                     .into_iter()
                     .filter(|(part, _)| !before.contains_key(part))
@@ -1026,20 +1062,36 @@ impl TraceShelf {
     /// Keeps `traces` for good.
     pub fn keep(&self, traces: &Traces) -> Result<(), ShelfError> {
         self.0.make_own().map_err(failed(&self.0))?;
-        let path = self.path(&traces.head);
+        let path = match traces.later {
+            true => self.path_of_part(&traces.head),
+            false => self.path(&traces.head),
+        };
         let bytes = traces.written().map_err(garbled(&path))?;
         path.pack(&bytes)
     }
 
     /// Whether those of `head` are kept.
     pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
-        let path = self.path(head);
-        path.try_exists().map_err(failed(&path))
+        Ok(self.path(head).is_there()? || self.path_of_part(head).is_there()?)
+    }
+
+    /// Whether those of `head` are to be made from its index, of which `note` tells: none are kept, or only those by an index
+    /// that lacked a part, and this one is whole.
+    pub fn is_due(&self, head: &Sha, note: &Note) -> Result<bool, ShelfError> {
+        Ok(match &note.reading {
+            Reading::None(_) => false,
+            Reading::Index { again: None, .. } => !self.path(head).is_there()?,
+            Reading::Index { again: Some(_), .. } => !self.holds(head)?,
+        })
     }
 
     /// Those of `head`; none where they are not kept.
     pub fn read(&self, head: &Sha) -> Result<Option<Traces>, ShelfError> {
-        self.path(head).unpack(Traces::read)
+        let whole = self.path(head).unpack(Traces::read)?;
+        match whole {
+            None => self.path_of_part(head).unpack(Traces::read),
+            whole => Ok(whole),
+        }
     }
 
     /// Those kept last; none where none are.
@@ -1062,6 +1114,11 @@ impl TraceShelf {
 
     fn path(&self, head: &Sha) -> PathBuf {
         self.0.join(format!("{head}{TRACES}"))
+    }
+
+    /// Where those stand that were made from an index that lacks a part.
+    fn path_of_part(&self, head: &Sha) -> PathBuf {
+        self.0.join(format!("{head}.part{TRACES}"))
     }
 }
 
@@ -1203,6 +1260,9 @@ trait Packed {
     /// Writes `bytes`.
     fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError>;
 
+    /// Whether the file is there.
+    fn is_there(&self) -> Result<bool, ShelfError>;
+
     /// Opens it; none where there is no file.
     fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError>;
 
@@ -1231,6 +1291,10 @@ impl Packed for PathBuf {
         let packed = packed.write_all(bytes).and_then(|()| packed.finish());
         self.replace_synced(&packed.map_err(failed(self))?)
             .map_err(failed(self))
+    }
+
+    fn is_there(&self) -> Result<bool, ShelfError> {
+        self.try_exists().map_err(failed(self))
     }
 
     fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError> {

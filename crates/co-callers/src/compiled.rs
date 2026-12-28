@@ -82,6 +82,9 @@ const TARGETS: [&str; 2] = ["--bins", "--tests"];
 /// The same of a library. Cargo refuses it where no package has one.
 const LIBRARY: &str = "--lib";
 
+/// The variable by which a stable compiler takes what is meant for a nightly one, and cargo too.
+const UNSTABLE: &str = "RUSTC_BOOTSTRAP";
+
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
@@ -221,8 +224,24 @@ struct Message {
     package_id: Option<String>,
     manifest_path: Option<PathBuf>,
     target: Option<Built>,
+    profile: Option<Profile>,
     #[serde(default)]
     filenames: Vec<PathBuf>,
+}
+
+impl Message {
+    /// The crate that it tells the end of, by its first file, and whether that was compiled with its tests.
+    fn made(&self) -> Option<(&Path, bool)> {
+        let built = self.target.as_ref()?;
+        let made = self.reason == "compiler-artifact";
+        let tests = self.profile.as_ref().is_some_and(|profile| profile.test);
+        made.then_some((&*built.src_path, tests))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Profile {
+    test: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +249,12 @@ struct Built {
     kind: Vec<String>,
     name: String,
     src_path: PathBuf,
+    /// Whether cargo compiles it with its tests too.
+    #[serde(default)]
+    test: bool,
+    /// The features without which cargo passes over it.
+    #[serde(default, rename = "required-features")]
+    needs: Vec<String>,
 }
 
 impl Built {
@@ -237,6 +262,15 @@ impl Built {
         self.kind
             .iter()
             .any(|kind| kind.ends_with("lib") || kind == "proc-macro")
+    }
+
+    /// Whether cargo compiles it with its tests, or else without them, in each check of all.
+    fn comes(&self, tests: bool) -> bool {
+        self.needs.is_empty()
+            && match tests {
+                true => self.test && !self.kind.iter().any(|kind| kind == "custom-build"),
+                false => self.is_library() || self.kind.iter().any(|kind| kind == "bin"),
+            }
     }
 }
 
@@ -250,7 +284,26 @@ struct Metadata {
 
 #[derive(Debug, Deserialize)]
 struct Package {
+    manifest_path: PathBuf,
     targets: Vec<Built>,
+}
+
+impl Package {
+    /// Those of its crates that a check of all compiles with their `tests`, or else without them, and that are not among the
+    /// ones `made`: its folder where that is each of them, else the first file of each.
+    fn lacks(&self, made: &BTreeSet<(&Path, bool)>, tests: bool) -> Vec<&Path> {
+        let all = || self.targets.iter().filter(|built| built.comes(tests));
+        let missing: Vec<&Path> = all()
+            .map(|built| &*built.src_path)
+            .filter(|file| !made.contains(&(*file, tests)))
+            .collect();
+        match self.manifest_path.parent() {
+            Some(folder) if !missing.is_empty() && missing.len() == all().count() => {
+                vec![folder]
+            }
+            _ => missing,
+        }
+    }
 }
 
 /// A workspace of the checkout as cargo takes it.
@@ -261,8 +314,8 @@ struct Workspace {
     code: PathBuf,
     /// The packages whose crates cargo has the program compile, each by its id.
     members: Vec<String>,
-    /// Whether one of them has a library.
-    library: bool,
+    /// The same, with their crates.
+    packages: Vec<Package>,
 }
 
 impl Workspace {
@@ -289,24 +342,54 @@ impl Workspace {
         facts.runs.retain_mut(|run| ours(&mut run.file));
     }
 
-    /// What `cargo check` of the `targets` says of each crate.
+    /// Tells in `compiled` which crates are not among the ones `made`, since cargo `refused` one; false where none was made.
+    fn tell_missing(
+        &self,
+        made: &BTreeSet<(&Path, bool)>,
+        refused: &RunError,
+        compiled: &mut Compiled,
+    ) -> bool {
+        let each = || self.packages.iter().flat_map(|package| &package.targets);
+        if !each().any(|built| made.contains(&(&*built.src_path, false))) {
+            return false;
+        }
+        for package in &self.packages {
+            let code = package.lacks(made, false);
+            let is_whole = code.first().copied() == package.manifest_path.parent();
+            let tests = match is_whole {
+                // Its tests need it.
+                true => Vec::new(),
+                false => package.lacks(made, true),
+            };
+            for (parts, into) in [
+                (code, &mut compiled.unread),
+                (tests, &mut compiled.no_tests),
+            ] {
+                let parts = parts.into_iter().filter_map(|part| self.within(part));
+                into.extend(parts.map(|part| (part.to_owned(), refused.into())));
+            }
+        }
+        true
+    }
+
+    /// What `cargo check` of the `targets` says of each crate. One that does not compile leaves those that do without it.
     fn check(
         &self,
         targets: &[&str],
         env: &Env,
         runner: &dyn CommandRunner,
-    ) -> Result<String, RunError> {
+    ) -> Result<Done, RunError> {
         let words = [
             "cargo",
             "check",
             "--workspace",
             "--locked",
+            "--keep-going",
             "--message-format=json-render-diagnostics",
         ];
         let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
         let command = Command::new(argv, BUILD).cwd(&self.folder).env(env.clone());
-        let said = runner.run(&command)?.checked()?.stdout;
-        Ok(String::from_utf8_lossy(&said).into_owned())
+        runner.run(&command)
     }
 }
 
@@ -366,9 +449,10 @@ pub struct Compiled {
     pub(crate) outside: BTreeMap<String, String>,
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
-    /// Why no test was read, by the folder of each workspace whose tests do not compile.
+    /// Why no test was read, by the folder of each package or workspace whose tests do not compile, or by the first file of
+    /// one crate of them.
     pub(crate) no_tests: BTreeMap<String, Unread>,
-    /// Why nothing was read of a workspace, by its folder.
+    /// Why nothing was read of a workspace or a package, by its folder, or of one crate, by its first file.
     pub(crate) unread: BTreeMap<String, Unread>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
@@ -542,11 +626,30 @@ impl Build<'_> {
     }
 
     /// Compiles the workspace of `folder` too; nothing where it is one of those done. Where the commit holds no `Cargo.lock`
-    /// of it, it is not `locked`: cargo then writes one to our checkout alone.
+    /// of it, it is not `locked`: cargo then writes one to our checkout alone. One that asks for a nightly is compiled as by
+    /// one, with the same compiler.
     fn compile(
         &self,
         folder: &str,
         locked: bool,
+        so_far: &mut SoFar,
+        runner: &dyn CommandRunner,
+    ) -> Result<(), CompileError> {
+        match self.compile_as(false, (folder, locked), so_far, runner) {
+            Err(CompileError::Run(refused) | CompileError::Theirs(refused))
+                if refused.asks_for_nightly() =>
+            {
+                self.compile_as(true, (folder, locked), so_far, runner)
+            }
+            compiled => compiled,
+        }
+    }
+
+    /// The same as by a `nightly`, or by a stable compiler; that one fails at the first sign that the code asks for the other.
+    fn compile_as(
+        &self,
+        nightly: bool,
+        (folder, locked): (&str, bool),
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
@@ -559,7 +662,10 @@ impl Build<'_> {
         let runner = compiles
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
-        let env = self.env(fenced.as_ref(), outer)?;
+        let mut env = self.env(fenced.as_ref(), outer)?;
+        if nightly {
+            env.0.insert(UNSTABLE.into(), "1".into());
+        }
         let theirs = |error| match error {
             CompileError::Run(refused) if self.whose.is_others() => {
                 CompileError::Theirs(refused)
@@ -604,24 +710,35 @@ impl Build<'_> {
             return Ok(());
         }
         let mut targets = TARGETS.to_vec();
-        targets.extend(workspace.library.then_some(LIBRARY));
-        let said = match workspace.check(&targets, &env, runner) {
-            Ok(said) => said,
+        let mut built = workspace.packages.iter().flat_map(|one| &one.targets);
+        targets.extend(built.any(Built::is_library).then_some(LIBRARY));
+        let mut done = match workspace.check(&targets, &env, runner) {
+            Ok(done) => done,
+            // Without the tests the time may do.
             Err(refused) => {
-                let said = workspace
+                let done = workspace
                     .check(&[], &env, runner)
                     .map_err(|refused| theirs(refused.into()))?;
-                so_far
-                    .compiled
-                    .no_tests
-                    .insert(folder.to_owned(), (&refused).into());
-                said
+                let no_tests = &mut so_far.compiled.no_tests;
+                no_tests.insert(folder.to_owned(), (&refused).into());
+                done
             }
         };
-        for message in said
+        let said = mem::take(&mut done.stdout);
+        let messages: Vec<Message> = String::from_utf8_lossy(&said)
             .lines()
-            .filter_map(|line| serde_json::from_str::<Message>(line).ok())
-        {
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        if let Err(refused) = done.checked() {
+            if !nightly && refused.asks_for_nightly() {
+                return Err(theirs(refused.into()));
+            }
+            let made = messages.iter().filter_map(Message::made).collect();
+            if !workspace.tell_missing(&made, &refused, &mut so_far.compiled) {
+                return Err(theirs(refused.into()));
+            }
+        }
+        for message in messages {
             self.take(message, &workspace, so_far)?;
         }
         so_far.done.insert(workspace.folder);
@@ -825,11 +942,7 @@ impl Build<'_> {
             folder: told.workspace_root,
             code: self.code().canonicalize().map_err(io_at(&self.code()))?,
             members: told.workspace_members,
-            library: told
-                .packages
-                .iter()
-                .flat_map(|package| &package.targets)
-                .any(Built::is_library),
+            packages: told.packages,
         })
     }
 }
@@ -849,6 +962,9 @@ trait FirstError {
 
     /// Whether that error has a place in the code.
     fn names_a_place(&self) -> bool;
+
+    /// Whether one of its errors is that a stable compiler refuses what a nightly takes.
+    fn asks_for_nightly(&self) -> bool;
 }
 
 impl FirstError for RunError {
@@ -885,6 +1001,20 @@ impl FirstError for RunError {
 
     fn names_a_place(&self) -> bool {
         matches!(self, RunError::Failed { stderr, .. } if stderr.place().is_some())
+    }
+
+    fn asks_for_nightly(&self) -> bool {
+        const SIGNS: [&str; 4] = [
+            Step::REFUSES_UNSTABLE,
+            Step::UNSTABLE,
+            // Cargo's own words of a manifest, and of an option.
+            "requires a nightly version of Cargo",
+            "only accepted on the nightly channel",
+        ];
+        let RunError::Failed { stderr, .. } = self else {
+            return false;
+        };
+        SIGNS.iter().any(|sign| stderr.contains(sign))
     }
 }
 
