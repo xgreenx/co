@@ -255,7 +255,7 @@ impl<'l> Taken<'l> {
         for ended in look
             .ended_holds
             .iter()
-            .filter(|ended| ended.holds(&task.id, row.id()))
+            .filter(|ended| ended.stops(task, row))
         {
             still.add(ended.began.into(), ended.ended.into());
         }
@@ -285,9 +285,7 @@ impl<'l> Taken<'l> {
                 .unsettled_pr_links()
                 .any(|(pr, by)| task.names_no_row(pr) && Some(by) == *session);
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        look.hold
-            .as_ref()
-            .is_some_and(|hold| hold.holds(&task.id, row.id()))
+        look.hold.as_ref().is_some_and(|hold| hold.stops(task, row))
             || request
             || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()

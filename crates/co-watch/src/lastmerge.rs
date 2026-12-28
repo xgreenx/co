@@ -696,10 +696,8 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                     continue;
                 }
             };
-            let held = |row: &Row| {
-                hold.as_ref()
-                    .is_some_and(|hold| hold.holds(&task.id, row.id()))
-            };
+            let held =
+                |row: &Row| hold.as_ref().is_some_and(|hold| hold.stops(task, row));
             let lead = task.lead(&fired);
             for row in plan.unfinished().iter().filter(|row| !held(row)) {
                 round.design(task, row, lead, told);
@@ -861,7 +859,7 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         };
         let plan = self.store.plan(&task.id)?;
         let whose = plan.every().iter().filter(|row| {
-            let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+            let held = hold.is_some_and(|hold| hold.stops(task, row));
             !held && row.taker().is_some() && task.take_of(row).is_some()
         });
         Ok(whose

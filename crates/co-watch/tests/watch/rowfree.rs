@@ -27,6 +27,7 @@ use co_core::{
     Left,
     Paused,
     PrLinked,
+    PrOutside,
     PrRow,
     PrSettled,
     PrState,
@@ -927,6 +928,53 @@ fn a_hold_of_all_work_counts_for_no_row() {
         case.told_at("2026-12-17T16:00:00Z"),
         [(PEER.to_owned(), asks(AT))]
     );
+}
+
+/// Breaks: keep the review of a request from outside with a taker who does nothing while a stop that lets it go on stands,
+/// or take the time of one that ended off its days; or free the review of one of ours meanwhile.
+#[test]
+fn a_stop_that_excepts_a_row_leaves_no_review_of_a_request_from_outside_with_its_taker() {
+    let url = pull("https://github.com/acme/company/pull/12");
+    let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+    let review = |from_outside: bool, lifted: bool| {
+        let case = Case::new();
+        let plan = format!(
+            "| task | owner | files | after | state |\n|---|---|---|---|---|\n\
+             | Menu: {url} | dry-peer (took; was free (developer)) | none, a review | | open |\n"
+        );
+        fs::write(case.desk.store.root().join(TASK).join("plan.md"), plan).unwrap();
+        if from_outside {
+            case.log(PrOutside {
+                url: url.clone(),
+                author: "grace".to_owned(),
+            });
+        }
+        let held = Change::Held {
+            at: at("2026-12-17T11:00:00Z"),
+            entry: "entry-1".to_owned(),
+            words: "All but one stop.".to_owned(),
+            except: [format!("{TASK}/Docs")].into(),
+        };
+        case.desk.roster(held, "held");
+        if lifted {
+            let lifted = Change::Lifted {
+                at: at("2026-12-17T13:00:00Z"),
+                entry: "entry-2".to_owned(),
+                words: "Go on.".to_owned(),
+                stops: None,
+            };
+            case.desk.roster(lifted, "lifted");
+        }
+        case.told()
+    };
+    for lifted in [false, true] {
+        assert_eq!(review(false, lifted), [], "ours, lifted: {lifted}");
+        assert_eq!(
+            review(true, lifted),
+            [(PEER.to_owned(), asks(AT))],
+            "from outside, lifted: {lifted}"
+        );
+    }
 }
 
 /// Breaks: take off the last of two holds alone; or take one off for a row that it leaves out.

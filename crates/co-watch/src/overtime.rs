@@ -248,7 +248,7 @@ impl Look {
             return false;
         };
         let hold = self.roster.hold.as_ref();
-        let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+        let held = hold.is_some_and(|hold| hold.stops(task, row));
         let waits = self.waits.wait(&task.id, row).is_some();
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
         let asks = self

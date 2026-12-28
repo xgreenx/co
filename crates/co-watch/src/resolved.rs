@@ -342,16 +342,17 @@ impl Look {
         let Some(hold) = &self.roster.hold else {
             return;
         };
-        for (task, rows) in marks {
-            let before = before.and_then(|before| before.get(task));
-            rows.retain(|id, mark| {
-                let was = before.and_then(|rows| rows.get(id));
-                let held = hold.holds(task, id);
-                if let Some(was) = was.filter(|_| held) {
-                    mark.clone_from(was);
-                }
-                !held || was.is_some()
-            });
+        for task in self.open() {
+            let Some(marks) = marks.get_mut(&task.id) else {
+                continue;
+            };
+            let before = before.and_then(|before| before.get(&task.id));
+            for row in self.rows(task).filter(|row| hold.stops(task, row)) {
+                match before.and_then(|rows| rows.get(row.id())) {
+                    Some(was) => marks.insert(row.id().to_owned(), was.clone()),
+                    None => marks.remove(row.id()),
+                };
+            }
         }
     }
 
@@ -457,7 +458,7 @@ impl Look {
                 };
                 let hold = self.roster.hold.as_ref();
                 let stopped = task.paused.is_some()
-                    || hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
+                    || hold.is_some_and(|hold| hold.stops(task, row));
                 let one = Stuck {
                     task: task.id.clone(),
                     row: row.id().to_owned(),
