@@ -461,9 +461,10 @@ fn contracts_that_all_import_each_other_are_not_held_for_each() {
         .map(|name| (name.as_str(), "import \"./Hub.sol\";\n"))
         .collect();
     files.push(("contracts/Hub.sol", &hub));
-    let refused = clone.read(&clone.alone(&files)).expect_err("too many");
-    let said = "the contracts lead to each other in more than 2000000 ways";
-    assert_eq!(refused.to_string(), said);
+    let index = clone.index(&files);
+    let said =
+        "were not read: the contracts lead to each other in more than 2000000 ways.";
+    assert!(index.text().contains(said));
 }
 
 /// Breaks: blame a change for what was missing before it: for some of the contracts or crates of which more were, or for the

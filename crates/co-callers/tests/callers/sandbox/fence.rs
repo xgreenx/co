@@ -67,7 +67,10 @@ use tempfile::TempDir;
 
 use crate::{
     code,
-    compiled::Written as _,
+    compiled::{
+        Lacks as _,
+        Written as _,
+    },
     contracts::{
         self,
         Linked as _,
@@ -233,11 +236,7 @@ impl Project {
         let clone = self.clone.path();
         let index =
             Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
-        let index = String::from_utf8(index.written()?)?;
-        let told = index.split_once("The code of the top folder was not read: ");
-        let (_, told) = told.ok_or("it compiled")?;
-        let told = told.split('"').next().unwrap_or_default();
-        Ok((told.to_owned(), true))
+        Ok((index.lacks()?, true))
     }
 
     /// That the process whose pid the project left in `name` is gone.

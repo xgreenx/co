@@ -508,6 +508,21 @@ const FILES: [(&str, &str); 16] = [
     ("shop/tests/plain.rs", TEST),
 ];
 
+/// What an index tells of code that no compiler read.
+pub(crate) trait Lacks {
+    /// Why nothing of the top folder was read.
+    fn lacks(&self) -> Outcome<String>;
+}
+
+impl Lacks for Index {
+    fn lacks(&self) -> Outcome<String> {
+        let index = String::from_utf8(self.written()?)?;
+        let told = index.split_once(r#""The code of the top folder was not read":""#);
+        let (_, told) = told.ok_or("it compiled")?;
+        Ok(told.split('"').next().unwrap_or_default().to_owned())
+    }
+}
+
 /// A folder of code that a test writes.
 pub(crate) trait Written {
     /// Writes `text` to `file` in it.
@@ -614,6 +629,13 @@ impl Program {
             whose: Whose::Ours,
             opened: Opened::default(),
         }
+    }
+
+    /// Why no crate of `commit` was read, as its index tells it.
+    fn lacks(&self, commit: &Sha) -> Outcome<String> {
+        let machine = System::default();
+        let compiled = self.build().run(commit, &machine)?;
+        Index::of_compiled(self.path(), commit.clone(), &compiled, &machine)?.lacks()
     }
 
     /// Why the build of `commit` gives nothing.
@@ -1273,20 +1295,24 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
 fn a_build_tells_which_submodule_it_lacked() -> Outcome {
     let (cups, program) = (Cups::new()?, with_cups()?);
     program.write("src/lib.rs", FILLS)?;
-    let refused = |address: &str, machine: Machine| {
+    let commit = |address: &str| {
         let named = ("lib/cups".to_owned(), address, cups.commits[0].as_str());
-        let commit = program.path().commit_with(&[named]);
-        let made = program.build().run(&commit, &machine).map(drop);
-        made.expect_err("the library is not there")
+        program.path().commit_with(&[named])
     };
-    let closed = refused(Cups::ADDRESS, Machine::default());
-    let why = closed.sentence();
+    let lacks = |address: &str| -> Outcome<String> {
+        let (commit, machine) = (commit(address), Machine::default());
+        let compiled = program.build().run(&commit, &machine)?;
+        Index::of_compiled(program.path(), commit, &compiled, &machine)?.lacks()
+    };
+    let why = lacks(Cups::ADDRESS)?;
     assert!(
         why.contains("the submodule `lib/cups`: https://github.com/acme/cups does not give it to everybody"),
         "{why}"
     );
     let away = "fatal: unable to access: Could not resolve host: github.com";
-    let away = refused("https://github.com/acme/cups.git", Machine::saying(away));
+    let commit = commit("https://github.com/acme/cups.git");
+    let made = program.build().run(&commit, &Machine::saying(away));
+    let away = made.map(drop).expect_err("the library is not there");
     assert!(
         matches!(away, CompileError::Submodules(NoPart::NoNetwork(_))),
         "{away}"
@@ -1297,7 +1323,7 @@ fn a_build_tells_which_submodule_it_lacked() -> Outcome {
         "ext::sh -c whoami",
         "../cups",
     ] {
-        let why = refused(address, Machine::default()).sentence();
+        let why = lacks(address)?;
         assert!(why.contains("its address is none"), "{address}: {why}");
     }
     Ok(())
@@ -1899,10 +1925,8 @@ fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
     program.lock()?;
     fs::remove_dir_all(program.clone.path().join("aside"))?;
     let commit = program.clone.path().commit_all("a gap").parse()?;
-    let refused = program.refused(&commit);
-    assert!(refused.lies_in_commit(), "the commit does not hold it");
     assert_eq!(
-        refused.sentence(),
+        program.lacks(&commit)?,
         "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
     );
     Ok(())
@@ -1926,7 +1950,7 @@ fn a_build_script_that_fails_is_told_in_its_own_words() -> Outcome {
             format!("fn main() {{\n    eprintln!(\"looks for it\");\n    {ends}\n}}\n");
         program.write("build.rs", &script)?;
         let commit = program.clone.path().commit_all("a script").parse()?;
-        let told = program.refused(&commit).sentence();
+        let told = program.lacks(&commit)?;
         assert!(
             told.starts_with("error: failed to run custom build command for `top v0.1.0")
                 && told.ends_with("`: llvm-config is not installed"),
