@@ -573,19 +573,31 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
     Ok(())
 }
 
-/// GitHub calls one CLEAN whatever branch it goes into. Break: go by its status alone.
+/// GitHub calls one CLEAN whatever branch it goes into. Breaks: go by its status alone; or say of a draft what it stands on,
+/// before that its author has to mark it ready.
 #[test]
 fn a_pr_on_another_branch_than_the_default_one_does_not_merge_now() -> Outcome {
     let desk = Desk::open()?;
     let base = "https://github.com/acme/site/pull/8";
-    for (stacked_on, says) in [
-        (Some(base), format!("no, after {base} (CLEAN)")),
+    for (stacked_on, status, says) in [
+        (
+            Some(base),
+            MergeStatus::Clean,
+            format!("no, after {base} (CLEAN)"),
+        ),
+        (
+            Some(base),
+            MergeStatus::Draft,
+            "no, a draft: its author marks it ready (DRAFT)".to_owned(),
+        ),
         (
             None,
+            MergeStatus::Clean,
             "no, its base is not the repo's default branch (CLEAN)".to_owned(),
         ),
     ] {
         let mut answers = Answers::passing();
+        answers.merge.status = status;
         answers.merge.stacked_on = stacked_on.map(str::parse).transpose()?;
         answers.merge.into_default = false;
         let printed = answers.state(&desk, URL)?;

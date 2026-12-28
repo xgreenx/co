@@ -180,6 +180,15 @@ fn a_closed_task_names_its_open_rows_to_its_lead_once() {
     assert_eq!(late.told(NEXT), vec![]);
 }
 
+/// Break: tell of every row that is not closed, and the lead is asked to move one whose work is merged.
+#[test]
+fn a_row_that_is_done_with_a_note_behind_it_is_no_open_one() {
+    let desk = Desk::planned(&[("B. Ship it", "dry-developer", "done (merged)"), CHECK]);
+    assert_eq!(desk.told(EVE), vec![]);
+    desk.close();
+    assert_eq!(desk.told(NEXT), told(LEAD, LISTED));
+}
+
 /// Break: keep a lead that left, and the message goes to a session nobody reads.
 #[test]
 fn a_task_whose_lead_and_manager_left_is_the_managers_to_hear_of() {

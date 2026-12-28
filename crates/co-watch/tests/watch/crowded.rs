@@ -640,7 +640,8 @@ fn a_draft_that_shows_a_change_waits_in_line_once_its_author_approved_it() {
     waits_once_approved(|tasks| tasks.numbers(TASK, "local_developer"));
 }
 
-/// A draft, on whose task `begins` wrote first, waits in line from its author's approve on.
+/// A draft, on whose task `begins` wrote first, waits in line from its author's approve on, until its author takes that
+/// back.
 fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
     let draft = OpenPull {
         draft: true,
@@ -657,13 +658,19 @@ fn waits_once_approved(begins: impl Fn(&TaskFolder)) {
     assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
     assert_eq!(crowding.in_line(), Vec::<String>::new());
 
-    let own = verdict_of("developer", Decision::Approve);
-    let tasks = &crowding.desk.tasks;
-    tasks
-        .append(TASK, &session("local_developer"), own.into(), None)
-        .expect("a verdict");
+    let judges = |decision: Decision| {
+        let own = verdict_of("developer", decision);
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session("local_developer"), own.into(), None)
+            .expect("a verdict");
+    };
+    judges(Decision::Approve);
     assert!(asks().is_some_and(|why| why.contains("in line for a place, 0 before it")));
     assert_eq!(crowding.in_line(), ["change-9"]);
+
+    judges(Decision::Changes);
+    assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
 }
 
 /// Break: count the author's approve at its own commit alone, and a merge of main into the branch asks for it again.
