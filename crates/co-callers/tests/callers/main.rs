@@ -4,12 +4,16 @@
 mod affected;
 mod code;
 mod compiled;
+mod contracts;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
 mod lints;
+mod loaded;
 mod opens;
 mod page;
+mod readers;
+mod scriptlints;
 mod uses;
 
 use co_callers::{
@@ -54,6 +58,9 @@ use std::{
         SystemTime,
     },
 };
+
+/// No folder.
+pub(crate) const NOWHERE: &str = "/nowhere";
 
 /// The clippy that reads the code of these tests: the one that `TESTED_CLIPPY` names as they are built, else what `cargo build --release`
 /// makes in its folder.

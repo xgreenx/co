@@ -30,12 +30,14 @@ use co_callers::{
     Build as Compiling,
     Caller,
     Changed,
-    CompileError,
     Compiler,
     Found,
     Index,
+    NoPart,
     ORIGIN_HEAD,
     Reaches,
+    Readers,
+    ScriptPrograms,
     Shelf,
     Source,
     Step,
@@ -50,6 +52,7 @@ use co_core::{
     Env,
     GitDir,
     Globs,
+    Home,
     ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
@@ -108,7 +111,8 @@ pub enum CallersArgs {
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
-    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    /// Read the code of a commit of the repository in this folder, by its compiler where it has one, and write the index of
+    /// who calls whom: the daemon starts it.
     #[command(hide = true)]
     Make(MakeArgs),
 }
@@ -404,7 +408,7 @@ impl KeepArgs {
 
 impl MakeArgs {
     /// Ends with [`NO`] where the commit itself gives no index, and prints why. Other people's code gives none whatever ends
-    /// its build, but for a network that this machine has not either: with that it ends with [`NOT_NOW`].
+    /// its build. With [`NOT_NOW`] it ends where this machine lacks the network, or the program that would read the code.
     fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
@@ -424,23 +428,26 @@ impl MakeArgs {
             program: &program,
             clippy: &clippy,
             compiler: Compiler::SERVES,
+            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
             },
         };
-        let index = match build.index(&self.commit, &System::default()) {
+        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let readers = Readers::of(build, home.path());
+        let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
-            Err(error) if self.others || error.lies_in_commit() => {
-                writeln!(ctx.out, "{}", error.sentence())
+            Err(why @ NoPart::ForNow(_)) => return Err(why.into()),
+            Err(why) => {
+                writeln!(ctx.out, "{why}")
                     .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-                let code = match error {
-                    CompileError::NoNetwork => NOT_NOW,
-                    _ => NO,
+                let code = match why {
+                    NoPart::InCommit(_) => NO,
+                    _ => NOT_NOW,
                 };
                 return Ok(ExitCode::from(code));
             }
-            Err(error) => return Err(Refusal::new(error.sentence())),
         };
         let index = index
             .written()

@@ -16,6 +16,10 @@ use std::{
 /// How long git may take to read them.
 const GIT: Duration = Duration::from_secs(60);
 
+/// The most bytes of text that one reader holds of a commit. Git gives a file once for each path that names it, so a small
+/// commit may name a lot.
+pub(crate) const MOST_TEXT: u64 = 64 << 20;
+
 /// The text of each file of a commit, by its path.
 pub(crate) type Texts = BTreeMap<String, String>;
 
@@ -174,5 +178,19 @@ impl Files<'_> {
             rest = after.get(bytes.len() + 1..).unwrap_or_default();
         }
         Ok(texts)
+    }
+
+    /// The same where they take no more than `most` bytes; else none.
+    pub(crate) fn texts_within<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f str>,
+        most: u64,
+    ) -> Result<Option<Texts>, RunError> {
+        let files = Files::askable(files);
+        let sizes = self.sizes(files.iter().copied())?;
+        if sizes.values().sum::<u64>() > most {
+            return Ok(None);
+        }
+        self.texts(files).map(Some)
     }
 }

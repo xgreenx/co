@@ -13,6 +13,7 @@ use crate::{
     Traces,
     Uses,
     index::MAKER,
+    script::holds_code,
     tests::Tests,
 };
 use co_core::{
@@ -92,7 +93,7 @@ const MAIN: &str = "main.json";
 const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
 /// The folder of what the heads of strangers' requests gave, a folder for each request.
 const STRANGERS: &str = "strangers";
-/// Why the lints of Rust compare a head with nothing.
+/// Why the lints compare a head with nothing.
 const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
 /// Why a commit gives no index, whenever this program reads it.
@@ -108,7 +109,9 @@ pub enum Why {
 impl Display for Why {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Why::NoCode => f.write_str("this repository holds no Rust code"),
+            Why::NoCode => {
+                f.write_str("this repository holds no code that can be read here")
+            }
             Why::Hindered(why) => f.write_str(why),
         }
     }
@@ -199,7 +202,7 @@ enum WrittenMain {
     V1(MainBranch),
 }
 
-/// What a change brings by the lints of Rust, which read the index of its head.
+/// What a change brings by the lints that a compiler runs, which read the index of its head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Brought {
     /// The lints looked.
@@ -552,7 +555,7 @@ impl Shelf {
         Ok(Some(index.traces(asked, before.as_ref(), runner)?))
     }
 
-    /// What the change of `asked` to the files `touched` brings by the lints of Rust.
+    /// What the change of `asked` to the files `touched` brings by the lints that a compiler runs.
     pub fn brings(
         &self,
         asked: &Asked<'_>,
@@ -812,7 +815,7 @@ impl Before for Asked<'_> {
 
 /// What a change does to files that an index should tell of.
 trait Unread {
-    /// The Rust files of `touched` that stand in the commit of `index`, one of its two, and that the compiler did not read
+    /// The files of `touched` that stand in the commit of `index`, one of its two, and that their compiler did not read
     /// there.
     fn unread_by(
         &self,
@@ -835,10 +838,17 @@ impl Unread for Asked<'_> {
                 .as_ref()
                 .is_none_or(|files| files.contains(file))
         };
+        let is_linted = |file: &str| {
+            let lints = index.lints.as_ref();
+            lints.is_some_and(|lints| lints.has_read_script(file))
+        };
         let missed: Vec<&str> = touched
             .iter()
             .copied()
-            .filter(|file| file.ends_with(".rs") && !is_read(file))
+            .filter(|file| {
+                file.ends_with(".rs") && !is_read(file)
+                    || holds_code(file) && !is_linted(file)
+            })
             .collect();
         if missed.is_empty() {
             return Ok(BTreeSet::new());
