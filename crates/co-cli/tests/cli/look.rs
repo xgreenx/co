@@ -18,20 +18,13 @@ fn a_look_that_waits_says_when_it_can_be_seen() {
     assert!(refused.contains(&command), "{refused}");
 }
 
-/// Breaks: take a part without a number, or keep the command from whoever doubts a done row.
+/// Break: look once more at an open row, whose last merge opens its look.
 #[test]
-fn a_part_is_named_by_its_number_and_a_done_row_alone_is_looked_at_again() {
+fn an_open_row_is_not_looked_at_again() {
     let desk = Desk::new();
-    let task = desk.task();
-    let refused = |args: &[&str]| {
-        let ran = desk.runs("dev-1", args);
-        ran.expect_err("a refusal").to_string()
-    };
-    let works = [
-        "look", "works", task, "Menu", "it opens", "--seen", "0=a bell",
-    ];
-    let named = refused(&works);
-    assert!(named.contains("`1,3-5=<what it showed>`"), "{named}");
-    let again = refused(&["look", "again", task, "Menu"]);
-    assert!(again.contains("Menu"), "{again}");
+    let refused = desk
+        .runs("dev-1", &["look", "again", desk.task(), "A"])
+        .expect_err("a refusal")
+        .to_string();
+    assert!(refused.contains("is open"), "{refused}");
 }

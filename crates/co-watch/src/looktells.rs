@@ -99,7 +99,7 @@ impl LookTells {
                 Some(name) => format!("{name} has the row."),
                 None => format!(
                     "The row is open before all others, for: {}.",
-                    row.own_part().trim()
+                    row.owner.trim()
                 ),
             },
         })
@@ -126,7 +126,7 @@ impl LookTells {
                 };
                 let (Found::Works(saw) | Found::Fails(saw)) = &look.found;
                 found.push(format!(
-                    "\n- **{name}** does not work, as {} saw: {} {takes}",
+                    "\n- **{name}** does not work, as {} saw: {}\n  {takes}",
                     look.by.as_deref().unwrap_or("somebody"),
                     saw.one_line()
                 ));

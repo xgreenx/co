@@ -39,6 +39,7 @@ use co_review::{
         OpenLooks,
         Rest,
         Saw,
+        SeenPart,
         Settled,
     },
     leave::Leaving,
@@ -1002,4 +1003,17 @@ fn a_done_row_is_looked_at_once_more_on_a_word() -> Outcome {
     again()?;
     assert_eq!(desk.looked_at()?, named(&[ONE]));
     Ok(())
+}
+
+/// Breaks: take a part without its number, or a number without what was seen.
+#[test]
+fn what_was_seen_names_its_parts_by_number() {
+    for text in ["0=a bell", "2", "2=", "a bell", "3-1=a bell", "=a bell"] {
+        let error = text.parse::<SeenPart>().expect_err(text);
+        assert!(
+            error.to_string().contains("`1,3-5=<what it showed>`"),
+            "{error}"
+        );
+    }
+    assert!("1,3-5=both a=b show".parse::<SeenPart>().is_ok());
 }
