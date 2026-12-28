@@ -1695,7 +1695,8 @@ fn what_a_merge_alone_waits_for_is_built_before_all_others() {
     let later = queue.draft("a/b", 2, Some(2));
     let pushed = queue.draft("a/b", 3, Some(3));
     let refused = queue.draft("p/q", 4, Some(4));
-    let drafts = [&merges, &later, &pushed, &refused].map(Clone::clone);
+    let again = queue.draft("a/b", 5, Some(0));
+    let drafts = [&merges, &later, &pushed, &refused, &again].map(Clone::clone);
     let served = queue.served(&drafts);
     // Its author was refused at this head, before it was ready.
     served.serve(Head::of(&merges)).expect("an answer");
@@ -1706,15 +1707,17 @@ fn what_a_merge_alone_waits_for_is_built_before_all_others() {
         served.merge_waits(&Head::of(&later), at).expect("kept");
         served.merge_waits(&Head::of(&merges), at).expect("kept");
     }
-    served.merge_waits(&Head::of(&pushed), now).expect("kept");
+    for lost in [&pushed, &again] {
+        served.merge_waits(&Head::of(lost), now).expect("kept");
+    }
     let pushed = queue.draft("a/b", 3, Some(5));
     let ready = |draft: &UnderReview| UnderReview {
         draft: false,
         ..draft.clone()
     };
     let open = [&pushed, &later, &merges].map(ready);
-    let open: Vec<_> = [refused].into_iter().chain(open).collect();
-    assert_eq!(queue.pass(&open), [1, 2, 4, 3]);
+    let open: Vec<_> = [again, refused].into_iter().chain(open).collect();
+    assert_eq!(queue.pass(&open), [1, 2, 4, 3, 5]);
 }
 
 /// The daemon ends between the build of a request's base and that of its head. Breaks: have a restart cost the request its

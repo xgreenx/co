@@ -261,7 +261,8 @@ impl Asks {
         })
     }
 
-    /// When `request` is built. One that is ready passed the lints, so that its author was refused once counts no more.
+    /// When `request` is built. One that is ready passed the lints, so that its author was refused once counts no more. Nor
+    /// does a merge that asked for one count while that is a draft again.
     fn turn(&self, request: &UnderReview) -> Turn {
         let pushed = Reverse(request.pushed);
         let asked = self.0.get(&request.pr);
@@ -269,8 +270,8 @@ impl Asks {
         match (request.draft, asked) {
             (false, Some(asked)) if asked.by == Asker::Merge => Turn::Merges(asked.at),
             (false, _) => Turn::Ready(pushed),
-            (true, Some(asked)) => Turn::Refused(asked.at),
-            (true, None) => Turn::Rests(pushed),
+            (true, Some(asked)) if asked.by == Asker::Author => Turn::Refused(asked.at),
+            (true, _) => Turn::Rests(pushed),
         }
     }
 }
