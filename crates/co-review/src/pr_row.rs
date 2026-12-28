@@ -31,6 +31,7 @@ use co_store::{
 
 use crate::{
     company::{
+        AskFirst,
         Company,
         CompanyError,
         QuestionTasks as _,
@@ -86,11 +87,11 @@ enum Begun {
 }
 
 impl Begun {
-    fn of(take: Result<Took, CompanyError>) -> Result<Begun, CompanyError> {
+    fn of(take: Result<Took, AskFirst>) -> Result<Begun, AskFirst> {
         match take {
             Ok(taken) => Ok(Begun::Now(Box::new(taken))),
             // Its first line says why; the others list the rows to take in its place.
-            Err(CompanyError::Refused(why)) => {
+            Err(AskFirst::Error(CompanyError::Refused(why))) => {
                 let first = why.reason().lines().next().unwrap_or_default();
                 Ok(Begun::Refused(Refusal::new(first.to_owned())))
             }
@@ -585,6 +586,7 @@ impl Company<'_> {
                         wanted: &Wanted::from(row.as_str()),
                         waits: &waits,
                         board: None,
+                        asked,
                     };
                     Begun::of(co.take_in(write, task_id, &taking))?
                 }

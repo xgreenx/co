@@ -57,11 +57,47 @@ use crate::{
 const DRAFT_SAYS: &str = "It answers each on a line of its own, which does not count towards its length: `P-0001.1=as asked`, \
                           `P-0001.1=changed: <what>; why: <why>`, or `P-0001.1=in <row>: <why>` where another row builds it.";
 
+/// What the question to whoever takes rows of a task is read from.
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct Built {
+    /// The task's id.
+    task: String,
+    /// The features that the rows name, each with its task.
+    features: BTreeSet<String>,
+    /// The merged design that each of the rows came from, by the row's id.
+    designed: BTreeMap<String, RowsDesigned>,
+}
+
+impl Built {
+    /// That of `rows` of `task`.
+    pub(crate) fn of<'r>(task: &Task, rows: impl Iterator<Item = &'r Row>) -> Built {
+        let mut built = Built {
+            task: task.id.clone(),
+            ..Built::default()
+        };
+        for row in rows {
+            let features = row.features.iter();
+            built
+                .features
+                .extend(features.map(|feature| feature.qualified(&task.id)));
+            if let Some(design) = task.designed.get(row.id()) {
+                built.designed.insert(row.id().to_owned(), design.clone());
+            }
+        }
+        built
+    }
+
+    /// Whether the rows name no feature, so no point is asked about.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.features.is_empty()
+    }
+}
+
 /// The question to whoever takes a row, and the points it may be about.
 pub(crate) struct BeforeCode {
     /// The question.
     text: String,
-    /// The points that the open rows of the task name.
+    /// The points that the rows name.
     points: RowPoints,
     /// The points that the merged design of a row answered, by the row's id: nobody is asked twice.
     designed: BTreeMap<String, BTreeSet<PointId>>,
@@ -80,13 +116,20 @@ impl RowPoints {
         plan: &Plan,
         rows: &[String],
     ) -> Result<RowPoints, CompanyError> {
-        let features = plan.features_of(own, rows);
+        RowPoints::of_features(store, &plan.features_of(own, rows))
+    }
+
+    /// Those that `features`, each with its task, are asked for by.
+    fn of_features(
+        store: &ReadStore,
+        features: &BTreeSet<String>,
+    ) -> Result<RowPoints, CompanyError> {
         if features.is_empty() {
             return Ok(RowPoints::default());
         }
         let ledger = Ledger::of(store)?;
         let moment = Moment::at(store, store.now().utc_day());
-        let points = ledger.points_for(&features, &moment);
+        let points = ledger.points_for(features, &moment);
         Ok(RowPoints(points.into_iter().map(AskedOf::from).collect()))
     }
 
@@ -213,29 +256,24 @@ impl OpenPoint {
 }
 
 impl Company<'_> {
-    /// What a take of rows of `plan`, the plan of `task`, asks before their code; none where the settings ask
-    /// nothing or no open row names a point.
+    /// What a take of the rows of `built` asks before their code; none where the settings ask nothing or no row names a
+    /// point.
     pub(crate) fn before_code(
         &self,
-        task: &Task,
-        plan: &Plan,
+        built: &Built,
     ) -> Result<Option<BeforeCode>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
         let Some(text) = questions.as_ref().and_then(Questions::before_code) else {
             return Ok(None);
         };
-        let rows = plan.open_rows();
-        let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
-        let points = RowPoints::of(self.store.as_ref(), &task.id, plan, &rows)?;
+        let points = RowPoints::of_features(self.store.as_ref(), &built.features)?;
         if points.0.is_empty() {
             return Ok(None);
         }
         let mut designed = BTreeMap::new();
-        for row in rows {
-            if let Some(design) = task.designed.get(&row) {
-                let said = self.points_designed(&task.id, design)?;
-                designed.insert(row, said.into_keys().collect());
-            }
+        for (row, design) in &built.designed {
+            let said = self.points_designed(&built.task, design)?;
+            designed.insert(row.clone(), said.into_keys().collect());
         }
         Ok(Some(BeforeCode {
             text: text.to_owned(),
@@ -481,15 +519,14 @@ impl Company<'_> {
         }
         let roster = self.staff()?;
         let member = self.standing(&roster)?;
-        let store = self.store;
-        let (row, before) = store.write(|write| {
+        let (row, before) = self.write_with_questions(|co, write, asked| {
             let plan = write.plan(task.as_str())?;
             let named = plan.named(words);
             let [row] = &named[..] else {
                 return Err(task.not_one(words, &named).into());
             };
             let known = write.load(task.as_str())?;
-            let session = self.known(&known, &roster);
+            let session = co.known(&known, &roster);
             let id = known.member_of(&session).unwrap_or(&session.id);
             let name = known.names.get(id).unwrap_or(&member.name);
             if row.taker() != Some(name.as_str()) {
@@ -499,7 +536,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let taken = match self.before_code(&known, &plan)? {
+            let taken = match asked.before_code(Built::of(&known, [row].into_iter()))? {
                 Some(asked) => asked.of_take(&known, &plan, [row].into_iter(), given)?,
                 None => PointsTaken::unasked(given)?,
             };
@@ -511,9 +548,9 @@ impl Company<'_> {
                     last.filter(|last| last.asked != said.asked)
                         .and_then(|last| last.asked),
                 );
-                self.append(write, task.as_str(), said.into(), None)?;
+                co.append(write, task.as_str(), said.into(), None)?;
             }
-            Ok::<_, CompanyError>((row.id().to_owned(), before))
+            Ok((row.id().to_owned(), before))
         })?;
         let open = self.of_these(task, before, |answer| answer.is_none())?;
         Ok((row, open))

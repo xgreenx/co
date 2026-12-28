@@ -1,6 +1,17 @@
 //! What a take asks about the points of the owner that its rows build, and what of the answers is kept.
 
-use std::fs;
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+};
 
 use co_core::{
     PointAnswer,
@@ -22,6 +33,13 @@ use co_store::{
         Answer,
         Stands,
         TellsQuestions as _,
+    },
+    store::{
+        Hand,
+        Handed,
+        Store,
+        StoreError,
+        Way,
     },
     task::Tasks as _,
 };
@@ -137,6 +155,81 @@ impl Case {
             .replace(answer.map(|answer| (id, answer)).into_iter().collect());
         Ok(())
     }
+}
+
+/// Applies what is handed over, and writes a file beside the first of it.
+struct Beside {
+    store: Store,
+    file: PathBuf,
+    text: String,
+    hands: Arc<AtomicUsize>,
+}
+
+impl Way for Beside {
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
+        if self.hands.fetch_add(1, Ordering::Relaxed) == 0 {
+            fs::write(&self.file, &self.text).expect("the file beside it");
+        }
+        let hand = self.store.take(handed, |_| Ok::<_, Box<dyn Error>>(()));
+        Ok(hand.expect("a write that is applied"))
+    }
+}
+
+impl Case {
+    /// While the next write is handed over, `file` of the store changes as `change` makes it; how often one is handed over.
+    fn beside(
+        &mut self,
+        file: &str,
+        change: impl FnOnce(&str) -> String,
+    ) -> Outcome<Arc<AtomicUsize>> {
+        let root = self.desk.store().root().to_owned();
+        let file = root.join(file);
+        let before = fs::read_to_string(&file)?;
+        let text = change(&before);
+        assert_ne!(text, before);
+        let hands = Arc::default();
+        self.desk.handing(Beside {
+            store: Store::folder(&root),
+            file,
+            text,
+            hands: Arc::clone(&hands),
+        });
+        Ok(hands)
+    }
+}
+
+/// Break: read the decisions while the take is written, and one noted beside it has the whole take decided again.
+#[test]
+fn a_take_reads_the_decisions_before_its_write() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    let noted = |log: &str| {
+        let last = log.lines().last().unwrap_or_default();
+        format!("{log}{}\n", last.replace("P-0002", "P-0003"))
+    };
+    let hands = case.beside("decisions/events.jsonl", noted)?;
+    let given = ["P-0001.1=as asked", "P-0002.1=as asked"];
+    assert_eq!(case.takes("Oven", &given)?, "");
+    assert_eq!(hands.load(Ordering::Relaxed), 1);
+    assert_eq!(case.kept("Oven")?, given);
+    Ok(())
+}
+
+/// Break: go by what was read for the row as it stood before, and nobody answers the points of its new feature.
+#[test]
+fn a_row_that_changes_during_its_take_is_asked_about_as_it_stands() -> Outcome {
+    let mut case = Case::of_free_rows()?;
+    let plan = format!("{}/plan.md", case.desk.task);
+    let hands = case.beside(&plan, |plan| {
+        plan.replacen("a.rs | Marks |", "a.rs | Marks, Talk |", 1)
+    })?;
+    let why = case.takes("Oven", &["P-0001.1=as asked", "P-0002.1=as asked"])?;
+    assert_eq!(hands.load(Ordering::Relaxed), 1);
+    assert!(why.starts_with("nothing is taken yet."), "{why}");
+    for point in ["- P-0001.2 ", "- P-0002.2 "] {
+        assert!(why.contains(point), "{point}: {why}");
+    }
+    assert!(case.kept("Oven")?.is_empty());
+    Ok(())
 }
 
 /// Breaks: let the row go on before he is asked; ask the owner about a point built as asked, or twice about one, answered or not;
