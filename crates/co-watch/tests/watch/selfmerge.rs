@@ -1187,6 +1187,7 @@ fn a_line_is_judged_again_when_something_moved() {
         let lints = ["free-function".to_owned()].into();
         let passed = LintsPassed {
             url: pull(URL).into(),
+            sha: None,
             files: UnreadFiles([("a.rs".to_owned(), lints)].into()),
             because: "no such crate".to_owned(),
         };

@@ -11,6 +11,7 @@
     clippy::unwrap_used
 )]
 
+mod alone;
 mod arguments;
 mod build;
 mod cases;
@@ -60,6 +61,7 @@ mod uses;
 mod walk;
 mod workspaces;
 
+pub use alone::Alone;
 pub use build::BuildError;
 pub use co_facts::Find;
 pub use compiled::{
@@ -77,6 +79,7 @@ pub use fence::{
 };
 pub use fenced::FencedError;
 pub use index::{
+    Cut,
     Index,
     MAKER,
 };

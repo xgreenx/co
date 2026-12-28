@@ -154,6 +154,9 @@ pub struct Linted {
     /// What no lint can look at in such a change, a line each: somebody does it by hand.
     #[serde(default)]
     pub by_hand: Vec<String>,
+    /// Whether the change is not known to be ours, so that nothing of it may run.
+    #[serde(default)]
+    pub outside: bool,
 }
 
 impl Linted {

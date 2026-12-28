@@ -15,6 +15,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
+        Mutex,
         atomic::{
             AtomicBool,
             AtomicUsize,
@@ -64,6 +65,13 @@ use co_github::{
     PullRequest,
     Source,
 };
+use co_lints::{
+    Find,
+    Found,
+    Gap,
+    Lint,
+    Linted,
+};
 use co_review::{
     answers::Callers as _,
     change::{
@@ -71,11 +79,17 @@ use co_review::{
         Checkout,
     },
 };
-use co_watch::pointed::{
-    PointAsk,
-    PointRoute,
-    Pointed,
-    Pointing,
+use co_watch::{
+    lints::{
+        LintAsk,
+        LintRoute,
+    },
+    pointed::{
+        PointAsk,
+        PointRoute,
+        Pointed,
+        Pointing,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -371,8 +385,9 @@ fn a_clone_that_nobody_named_is_answered_by_a_build_of_its_own() -> Outcome {
     Ok(())
 }
 
-/// Breaks: want a pull request of the change; tell what stood there before it; pass over what the compiler's lints did not look
-/// at, or have it wait for a daemon that does not run, or ask in a clone where it is asked in one; call a change without code one without finds; or say that they found nothing where none is on.
+/// Breaks: want a pull request of the change; parse its texts, or say that the lints found nothing in them; pass over what the
+/// compiler's lints did not look at, or have it wait for a daemon that does not run; call a change without code one without
+/// finds; or say that they found nothing where none is on.
 #[test]
 fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let mut world = World::new()?;
@@ -394,8 +409,10 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let head = clone.commit_all("they grow");
     let found = world.co(&["lints", "--since", &base])?;
     assert_eq!(found.code, Some(0), "{found}");
-    assert!(found.stdout.contains("- small.ts:1: `f`"), "{found}");
-    assert!(!found.stdout.contains("- large.ts:1"), "{found}");
+    assert!(!found.stdout.contains("small.ts:1"), "{found}");
+    assert!(!found.stdout.contains("find nothing"), "{found}");
+    let unread = "`large.ts`, `small.ts`: a clone's texts are not parsed";
+    assert!(found.stdout.contains(unread), "{found}");
     assert!(found.stdout.contains("`co daemon` starts one"), "{found}");
     assert!(!found.stdout.contains("a minute or two"), "{found}");
     let other = "a".repeat(40).parse()?;
@@ -410,6 +427,62 @@ fn the_lints_of_a_change_in_a_clone_are_printed() -> Outcome {
     let nothing = world.co(&["lints", "--since", &head])?;
     let said = "No lint reads a file that it changes.\n";
     assert_eq!(nothing.stdout, said, "{nothing}");
+    Ok(())
+}
+
+/// Breaks: read the texts of a request here in place of the daemon, or leave out a part of its answer; ask it of another start
+/// than `--since` names; or take a short id there, which the daemon can't read.
+#[test]
+fn the_lints_of_a_request_are_the_daemon_s_answer() -> Outcome {
+    let mut world = World::new()?;
+    let company = Renamed::open()?;
+    company.at("").init("main");
+    world.program = company.at("bin/co");
+    world.program.copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+    fs::write(company.at("build/lints.toml"), "")?;
+    let [base, head, since] = ["a", "b", "c"].map(commit_id);
+    let asks = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&asks);
+    let mut linted = Linted {
+        finds: vec![Found {
+            lint: Lint::NO_CALLER.name(),
+            file: "small.ts".into(),
+            find: Find {
+                line: 1,
+                key: "f".into(),
+                says: "`f` has 203 lines".into(),
+            },
+        }],
+        by_hand: vec!["a look by hand".into()],
+        ..Linted::default()
+    };
+    let gap = Gap::Tool("it is long".into());
+    linted.miss(Lint::NO_CALLER.name(), "large.ts", gap);
+    StandIn {
+        home: world.folder.path(),
+        tasks: &world.folder.path().join("tasks"),
+    }
+    .serve(move |asked: Request<LintAsk>| {
+        assert_eq!(asked.route, LintRoute::NAME);
+        heard.lock().expect("the asks").push(asked.ask);
+        Answer::of(&linted)
+    });
+    let ends = (base.as_str(), head.as_str());
+    let told = world.co_elsewhere(ends, &["lints", REQUEST])?;
+    let says =
+        "- small.ts:1: `f` has 203 lines\n- `large.ts`: it is long\n- a look by hand\n";
+    assert_eq!(told.stdout, says, "{told}");
+    world.co_elsewhere(ends, &["lints", REQUEST, "--since", since.as_str()])?;
+    let refused = world.co_elsewhere(ends, &["lints", REQUEST, "--since", "ccccccc"])?;
+    assert!(refused.stderr.contains("takes the full id"), "{refused}");
+    let ask = |base| LintAsk {
+        repo: "acme/station".parse().expect("a repository"),
+        base,
+        head: head.clone(),
+        pr: Some(REQUEST.parse().expect("a link")),
+    };
+    let asks = asks.lock().expect("the asks");
+    assert_eq!(*asks, [ask(base.clone()), ask(since)]);
     Ok(())
 }
 

@@ -16,6 +16,7 @@ use co_core::{
     PullRequestRef,
     Refuses,
     Repo,
+    Sha,
     Subject,
     UnreadFiles,
     json_lines,
@@ -120,11 +121,11 @@ impl Listing {
         Some(holding.find(|task| task.open()).unwrap_or(first))
     }
 
-    /// The files of `pr` that its merge waits for no lint at, with these lints.
-    pub fn lints_passed(&self, pr: &PullRequestRef) -> UnreadFiles {
+    /// The files of `pr` that its merge at `head` waits for no lint at, with these lints.
+    pub fn lints_passed(&self, pr: &PullRequestRef, head: &Sha) -> UnreadFiles {
         let task = self.task_of(&pr.into());
         let passed = task.and_then(|task| task.lints_passed.get(pr));
-        passed.cloned().unwrap_or_default()
+        passed.map(|passed| passed.at(head)).unwrap_or_default()
     }
 
     /// The open change of the branch `branch` of `repo`, with the open task that holds it; none where there is none.

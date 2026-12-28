@@ -26,7 +26,6 @@ use co_core::{
     Refusal,
     Repo,
     Sha,
-    UnreadFiles,
     Whole as _,
 };
 use co_github::{
@@ -55,7 +54,10 @@ use co_messages::{
     },
     send::Sending,
 };
-use co_store::index::Index;
+use co_store::{
+    index::Index,
+    task::PassedFiles,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -204,7 +206,7 @@ pub(crate) struct Subject {
     /// Whether its task asks the owner about each merge.
     asks: bool,
     /// The files that a team lead let pass unread.
-    passed: UnreadFiles,
+    passed: PassedFiles,
 }
 
 impl Subject {
@@ -228,7 +230,7 @@ impl Subject {
                 .items_on(pr)
                 .any(|item| mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
-            passed: UnreadFiles::default(),
+            passed: PassedFiles::default(),
         }
     }
 

@@ -1075,7 +1075,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut stop = self.lints.stops(pr, sha, &UnreadFiles::default());
         // The task's log is read only where a team lead may have let something pass.
         if let Ok(Some(Gap::Tool(_))) = stop {
-            stop = self.lints.stops(pr, sha, &self.lints_passed(pr)?);
+            stop = self.lints.stops(pr, sha, &self.lints_passed(pr, sha)?);
         }
         let (kind, why) = match stop {
             Ok(None) => return Ok(None),

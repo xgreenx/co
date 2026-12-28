@@ -87,6 +87,26 @@ impl fmt::Display for Change {
 }
 
 impl Change {
+    /// The commit that `since` names beside the link `pr`.
+    pub(crate) fn since(
+        since: Option<&str>,
+        pr: &PullRequestRef,
+    ) -> Result<Option<Sha>, Refusal> {
+        since.map(str::parse::<Sha>).transpose().map_err(|_| {
+            Refusal::new(format!(
+                "co callers: beside a link `--since` takes the full id of a commit of {}, 40 characters",
+                pr.repo
+            ))
+        })
+    }
+
+    /// Why nothing is asked of `pr`, which GitHub gives no start.
+    pub(crate) fn no_start(pr: &PullRequestRef) -> Refusal {
+        Refusal::new(format!(
+            "co callers: GitHub does not say where {pr} starts: name that commit with `--since <commit>`"
+        ))
+    }
+
     /// It with both its ends, from `since` where that is named.
     pub(crate) fn followed(
         &self,
@@ -249,12 +269,7 @@ impl Followed {
                 pr.repo, pr.number
             )));
         }
-        let from = since.map(str::parse::<Sha>).transpose().map_err(|_| {
-            Refusal::new(format!(
-                "co callers: beside a link `--since` takes the full id of a commit of {}, 40 characters",
-                pr.repo
-            ))
-        })?;
+        let from = Change::since(since, pr)?;
         let cwd = env::current_dir()
             .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
         let github = place.github()?.with_reserve();
@@ -283,11 +298,7 @@ impl Followed {
         let base = match (from, &pull.base_sha) {
             (Some(from), _) => from,
             (None, Some(base)) => here.shared(base, &pull.head_sha)?,
-            (None, None) => {
-                return Err(Refusal::new(format!(
-                    "co callers: GitHub does not say where {pr} starts: name that commit with `--since <commit>`"
-                )));
-            }
+            (None, None) => return Err(Change::no_start(pr)),
         };
         let daemon = Shelf::of(&state, &pr.repo).telling(pr.number, &pull.head_sha)?;
         let ends = (base, pull.head_sha);
