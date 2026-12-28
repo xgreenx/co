@@ -1,12 +1,14 @@
 //! `co change merge`: a reviewed change goes into the main branch of a repository that stands on this computer.
 
 use std::{
+    cell::Cell,
     fs,
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
 };
 
 use co_core::{
+    At,
     ChangeId,
     ChangeName,
     Decision,
@@ -53,6 +55,8 @@ use co_store::{
     task::Tasks as _,
 };
 
+use jiff::Timestamp;
+
 use crate::fixture::{
     Desk,
     Outcome,
@@ -76,11 +80,19 @@ struct Shop {
 struct Machine {
     /// The last run of any command, by the tree it was over.
     run: Option<(String, EndedRun)>,
+    /// Since when the last one was asked for.
+    since: Cell<Option<At>>,
     settings: Files,
 }
 
 impl AsksBeforeMerge for Machine {
-    fn last_run(&self, tree: &str, _: &str) -> Result<Option<EndedRun>, Refusal> {
+    fn last_run(
+        &self,
+        tree: &str,
+        _: &str,
+        since: At,
+    ) -> Result<Option<EndedRun>, Refusal> {
+        self.since.set(Some(since));
         let run = self.run.as_ref().filter(|(of, _)| of == tree);
         Ok(run.map(|(_, run)| *run))
     }
@@ -109,6 +121,7 @@ impl Shop {
             },
             asks: Machine {
                 run: None,
+                since: Cell::default(),
                 settings: Files::Elsewhere,
             },
         };
@@ -433,6 +446,10 @@ fn a_test_that_the_table_asks_for_passes_on_the_very_files_first() -> Outcome {
     let why = shop.refuses(change)?;
     assert!(why.contains("run 7 of `make test` failed"), "{why}");
     shop.asks.run = Some((own, run(true)));
+    let base = shop
+        .git(&["log", "-1", "--format=%cI", "master"])
+        .parse::<Timestamp>()?;
+    assert_eq!(shop.asks.since.get(), Some(At::from(base)));
     assert_eq!(shop.merges("team-lead", change)?.runs, [7]);
     Ok(())
 }
