@@ -521,7 +521,7 @@ impl Company<'_, Store> {
             ))
             .into());
         }
-        if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
+        if reviewer.task.self_reviewer(pr) == Some(&reviewer.member) {
             return Ok(None);
         }
         self.ask(texts, questions, Sides::Unread)?;

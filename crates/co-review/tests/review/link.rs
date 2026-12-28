@@ -26,14 +26,12 @@ use co_core::{
     TaskId,
     Verdict,
     WATCHER,
-    company::{
-        OWNER,
-        OWNER_LOGIN,
-    },
+    company::OWNER,
 };
 use co_fixtures::{
     github::{
         FakeGitHub,
+        OWNER_LOGIN,
         opened,
     },
     pr,
@@ -601,7 +599,7 @@ fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Ou
 fn the_owners_and_an_outside_authors_stacked_prs_link_where_only_the_owners_account_moves_a_base()
 -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    for (number, author) in [(10, &*OWNER_LOGIN), (11, "someone")] {
+    for (number, author) in [(10, OWNER_LOGIN), (11, "someone")] {
         let url = format!("https://github.com/{SECOND_REPO}/pull/{number}");
         let task = desk
             .co("developer")
