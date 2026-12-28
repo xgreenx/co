@@ -5,7 +5,13 @@ use crate::compiled::{
     Outcome,
     Program,
 };
-use co_callers::Index;
+use co_callers::{
+    Asked,
+    Brought,
+    Index,
+    Shelf,
+};
+use co_core::System;
 use std::{
     collections::BTreeSet,
     sync::LazyLock,
@@ -921,6 +927,44 @@ fn what_nothing_outside_tests_calls_is_named() {
             "nothing outside tests calls the new `tested`",
         ]
     );
+}
+
+/// Breaks: name a build script as a file that no compiler read; read it and leave out what the lints find there; or take
+/// its `main` for an entry point of the program.
+#[test]
+fn a_build_script_is_read() -> Outcome {
+    const SCRIPT: &str = "struct Cup(u8);\n\nfn main() {\n    Cup(1);\n}\n";
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kiln\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", "pub fn first() {}\n"),
+        ("build.rs", SCRIPT),
+    ])?;
+    let base = program.indexed()?;
+    let emptied = "fn empties(cup: &Cup) -> bool {\n    cup.0 == 0\n}\n";
+    let head = SCRIPT.replace("Cup(1);", "empties(&Cup(1));");
+    program.write("build.rs", &format!("{head}\n{emptied}"))?;
+    let head = program.indexed()?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/kiln".parse()?);
+    shelf.keep(&base, None)?;
+    shelf.keep(&head, None)?;
+    let asked = Asked {
+        clone: program.path(),
+        base: base.commit().clone(),
+        head: head.commit().clone(),
+    };
+    let brought = shelf.brings(&asked, &["build.rs"].into(), &System::default())?;
+    let Brought::Looked { finds, unread } = brought else {
+        return Err(format!("{brought:?}").into());
+    };
+    assert_eq!(unread, Vec::<String>::new());
+    let finds: Vec<_> = finds.iter().map(|find| (&*find.lint, find.line)).collect();
+    assert_eq!(finds, [("free-function", 7)]);
+    Ok(())
 }
 
 /// Break: tell what stands in a file that the change leaves alone.

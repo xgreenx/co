@@ -256,6 +256,13 @@ impl Workspace {
         file.strip_prefix(&self.code).ok()?.to_str()
     }
 
+    /// Whether `file` stands in the repository, and then names it from there on: the compiler names files from the
+    /// workspace's folder on.
+    fn is_ours(&self, file: &mut String) -> bool {
+        let ours = self.within(&self.folder.join(&*file)).map(str::to_owned);
+        ours.map(|ours| *file = ours).is_some()
+    }
+
     /// What `cargo check` of the `targets` says of each crate.
     fn check(
         &self,
@@ -310,6 +317,8 @@ impl Unread {
 pub struct Compiled {
     /// Those of each crate, by what it was compiled from.
     pub(crate) facts: BTreeMap<Target, Vec<Facts>>,
+    /// Those of the build scripts, for the lints alone: each has a `main`, which is no entry point of its package.
+    pub(crate) scripts: Vec<Facts>,
     /// The package of each crate without facts, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
@@ -572,7 +581,6 @@ impl Build<'_> {
         workspace: &Workspace,
         so_far: &mut SoFar,
     ) -> Result<(), CompileError> {
-        let into = &mut so_far.compiled;
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
@@ -580,10 +588,21 @@ impl Build<'_> {
             return Ok(());
         }
         let package = package(&id).to_owned();
+        let name = built.name.replace('-', "_");
         if built.kind.iter().any(|kind| kind == "custom-build") {
+            if workspace.members.contains(&id) {
+                let (_, facts) = self.told(message.filenames.first(), &name, so_far)?;
+                so_far.compiled.scripts.extend(facts.map(|mut facts| {
+                    facts.files.retain_mut(|file| workspace.is_ours(file));
+                    facts
+                        .finds
+                        .retain_mut(|find| workspace.is_ours(&mut find.file));
+                    facts
+                }));
+            }
             return Ok(());
         }
-        let name = built.name.replace('-', "_");
+        let into = &mut so_far.compiled;
         let root = workspace.within(&built.src_path);
         let Some(root) = root.filter(|_| workspace.members.contains(&id)) else {
             // A registry's package may lie in the repository too, copied by `cargo vendor`.
@@ -595,17 +614,63 @@ impl Build<'_> {
             into.packages.insert(name, package);
             return Ok(());
         };
+        let (file, facts) = self.told(message.filenames.first(), &name, so_far)?;
+        let Some(mut facts) = facts else {
+            let built = self.target();
+            fs::remove_dir_all(&built).map_err(io_at(&built))?;
+            // The file is named by what the build says of itself.
+            return Err(CompileError::NoFacts(match self.whose.is_others() {
+                true => built,
+                false => file,
+            }));
+        };
+        let within = |file: &mut String| workspace.is_ours(file);
+        facts.files.retain_mut(within);
+        facts.left_out.retain_mut(|item| within(&mut item.file));
+        facts.finds.retain_mut(|find| within(&mut find.file));
+        facts.stored.retain_mut(|of| within(&mut of.file));
+        facts.shapes.retain_mut(|of| within(&mut of.file));
+        facts.runs.retain_mut(|run| within(&mut run.file));
+        // What a build script writes stands in no file of the repository.
+        let items = mem::take(&mut facts.items);
+        for mut item in items {
+            if within(&mut item.file) {
+                facts.items.push(item);
+            } else if item.kind == Kind::Function && !item.uses.is_empty() {
+                so_far
+                    .compiled
+                    .written
+                    .extend(facts.path(item.path).map(str::to_owned));
+            }
+        }
+        let target = Target {
+            package,
+            name,
+            root: root.to_owned(),
+            library: built.is_library(),
+        };
+        so_far.compiled.facts.entry(target).or_default().push(facts);
+        Ok(())
+    }
+
+    /// The file of the facts of the crate `name`, of which the build `made` a file, and what they are; none where the driver
+    /// of this version wrote none.
+    fn told(
+        &self,
+        made: Option<&PathBuf>,
+        name: &str,
+        so_far: &mut SoFar,
+    ) -> Result<(PathBuf, Option<Facts>), CompileError> {
         // Beside `lib<crate>-<cargo's mark>.rmeta`, by the same name without `lib`.
-        let made = message.filenames.first();
         let stem = made.and_then(|file| file.file_stem()?.to_str());
         let stem = stem.map(|stem| {
             stem.strip_prefix("lib")
-                .filter(|stem| stem.starts_with(&name))
+                .filter(|stem| stem.starts_with(name))
                 .unwrap_or(stem)
         });
         let file = made
             .map_or(Path::new(""), |file| file.as_path())
-            .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(&name)));
+            .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(name)));
         let mut text = Vec::new();
         if let Some(file) = file.open_below(self.folder) {
             file.take(so_far.room + 1)
@@ -619,46 +684,7 @@ impl Build<'_> {
         let facts = Facts::read(&text)
             .ok()
             .filter(|facts| facts.maker == co_facts::CODE);
-        let Some(mut facts) = facts else {
-            let built = self.target();
-            fs::remove_dir_all(&built).map_err(io_at(&built))?;
-            // The file is named by what the build says of itself.
-            return Err(CompileError::NoFacts(match self.whose.is_others() {
-                true => built,
-                false => file,
-            }));
-        };
-        // The compiler names files from the workspace's folder on.
-        let within = |file: &mut String| {
-            let ours = workspace
-                .within(&workspace.folder.join(&*file))
-                .map(str::to_owned);
-            ours.map(|ours| *file = ours).is_some()
-        };
-        facts.files.retain_mut(within);
-        facts.left_out.retain_mut(|item| within(&mut item.file));
-        facts.finds.retain_mut(|find| within(&mut find.file));
-        facts.stored.retain_mut(|of| within(&mut of.file));
-        facts.shapes.retain_mut(|of| within(&mut of.file));
-        facts.runs.retain_mut(|run| within(&mut run.file));
-        // What a build script writes stands in no file of the repository.
-        let items = mem::take(&mut facts.items);
-        for mut item in items {
-            if within(&mut item.file) {
-                facts.items.push(item);
-            } else if item.kind == Kind::Function && !item.uses.is_empty() {
-                into.written
-                    .extend(facts.path(item.path).map(str::to_owned));
-            }
-        }
-        let target = Target {
-            package,
-            name,
-            root: root.to_owned(),
-            library: built.is_library(),
-        };
-        into.facts.entry(target).or_default().push(facts);
-        Ok(())
+        Ok((file, facts))
     }
 
     /// The checkout.

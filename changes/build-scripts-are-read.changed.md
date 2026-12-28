@@ -1,0 +1,2 @@
+- **The lints read build scripts.** A changed `build.rs` was named as a file that no compiler read; now what the lints find there is told like any other find.
+- **A commit without a project of contracts has no guards to try,** also where a Solidity file stands among the texts of its tests. Before, `co lints` said that the compiler did not read its contracts.
