@@ -51,8 +51,7 @@ const OFF: &str = "off";
 /// The folder of the notes on what a version changes, and the file that a number's notes move into.
 const NOTES: &str = "changes/";
 const LOG: &str = "CHANGELOG.md";
-/// How the name of a note ends whose change a company turns on in its settings, and of one that asks something of it.
-const MAY: &str = ".may.md";
+/// How the name of a note ends whose change asks something of a company.
 const DO: &str = ".do.md";
 
 /// `build/unreleased.toml`: why each switch that is off is off, and who turns it on.
@@ -303,10 +302,9 @@ impl Merged {
                 untold.push(name.to_owned());
                 continue;
             };
-            let then = match name {
-                _ if name.ends_with(MAY) => "; then a line of our settings turns it on",
-                _ if name.ends_with(DO) => "; it asks something of us first",
-                _ => "",
+            let then = match name.ends_with(DO) {
+                true => "; it asks something of us first",
+                false => "",
             };
             let titles = Merged::titles(patch, '+').into_iter();
             added.extend(titles.map(|title| (title, then)));

@@ -219,7 +219,7 @@ fn what_waits_for_a_version_is_what_the_notes_of_main_add() {
             ),
         ),
         file(
-            "changes/b.may.md",
+            "changes/b.do.md",
             Some(
                 "@@ -0,0 +1 @@\n+- The page can put a member on a row. It tells them.\n",
             ),
@@ -246,7 +246,7 @@ fn what_waits_for_a_version_is_what_the_notes_of_main_add() {
         Merged {
             titles: [
                 "A build names the oldest macOS",
-                "The page can put a member on a row; then a line of our settings turns it on",
+                "The page can put a member on a row; it asks something of us first",
                 "A cut one",
             ]
             .map(str::to_owned)
