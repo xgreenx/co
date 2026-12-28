@@ -26,6 +26,7 @@ use std::{
     process::{
         Child,
         ChildStdin,
+        ChildStdout,
         Command,
         Output,
         Stdio,
@@ -36,10 +37,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use co_cli::{
@@ -2272,6 +2270,7 @@ fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
                 "while read -r line; do /bin/bash -c \"$line\" & done; wait",
             ])
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .process_group(0)
             .spawn()?;
         let pid = Pid(i32::try_from(claude.id())?);
@@ -2286,30 +2285,23 @@ fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
             serde_json::to_string(&record)?,
         )?;
         let lines = claude.stdin.take().ok_or("no input")?;
-        Ok(Seated { claude, lines })
+        let told = BufReader::new(claude.stdout.take().ok_or("no output")?);
+        Ok(Seated {
+            claude,
+            lines,
+            told,
+        })
     };
     let (mut cook, waiter) = (seat("cook")?, seat("waiter")?);
     let command = |own: &str| {
         format!(
-            "source /nowhere/shell-snapshots/a.sh 2>/dev/null; eval '{own}; sleep 60; :'"
+            "source /nowhere/shell-snapshots/a.sh 2>/dev/null; eval '{own}; echo runs; sleep 60; :'"
         )
     };
-    let runs = |line: &str| -> Outcome {
-        let until = Instant::now() + Duration::from_secs(20);
-        while !Proc::every()
-            .iter()
-            .any(|one| one.argv.iter().any(|word| word == line))
-        {
-            assert!(Instant::now() < until, "{line} did not start");
-            thread::yield_now();
-        }
-        Ok(())
-    };
-    let helper = "sleep 61; :";
+    let helper = "echo runs; sleep 61; :";
     let secret = command("KEY=made-up");
     for line in [helper, &secret] {
-        writeln!(cook.lines, "{line}")?;
-        runs(line)?;
+        cook.starts(line)?;
     }
     let lay = |who: Option<&str>| -> Result<String, Box<dyn Error>> {
         let mut co = installed.typed()?;
@@ -2346,8 +2338,7 @@ fn a_lay_names_the_members_whose_commands_began_before_it() -> Outcome {
         }
     }
     let later = command("later");
-    writeln!(cook.lines, "{later}")?;
-    runs(&later)?;
+    cook.starts(&later)?;
     let same = lay(None)?;
     assert!(
         same.contains("`KEY`") && !same.contains("`later`"),
@@ -2394,15 +2385,29 @@ fn the_command_that_lays_the_lock_is_not_older_than_it() {
 struct Seated {
     claude: Child,
     lines: ChildStdin,
+    /// Where each of them says that it runs.
+    told: BufReader<ChildStdout>,
+}
+
+impl Seated {
+    /// Starts `line`, which runs once this returns.
+    fn starts(&mut self, line: &str) -> Outcome {
+        writeln!(self.lines, "{line}")?;
+        let mut said = String::new();
+        self.told.read_line(&mut said)?;
+        assert_eq!(said, "runs\n", "{line}");
+        Ok(())
+    }
 }
 
 impl Drop for Seated {
     fn drop(&mut self) {
         // It leads a group of its own, which holds all it started.
-        drop(killpg(
+        killpg(
             unistd::Pid::from_raw(self.claude.id().cast_signed()),
             Signal::SIGKILL,
-        ));
+        )
+        .ok();
         drop(self.claude.wait());
     }
 }
