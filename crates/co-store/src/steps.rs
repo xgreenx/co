@@ -40,6 +40,7 @@ use crate::{
     store::StoreError,
     task::{
         LoadError,
+        Of,
         Task,
         TaskFile,
         Tasks,
@@ -126,7 +127,7 @@ impl Sight {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
-                let links = task.prs_of(row).iter().filter(stands);
+                let links = task.requests_of(row, Of::Work).filter(stands);
                 let mark = |pr: &'t ChangeName| {
                     let mark = match task.prs.get(pr) {
                         Some(author) => Mark {
@@ -145,7 +146,9 @@ impl Sight {
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
-                let merges = task.prs_of(row).iter().filter(|pr| task.merged(*pr));
+                let merges = task
+                    .requests_of(row, Of::Work)
+                    .filter(|pr| task.merged(*pr));
                 let mark = |pr: &'t ChangeName| {
                     let settled = task.settled.get(pr)?;
                     let mark = Mark {

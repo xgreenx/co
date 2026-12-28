@@ -107,7 +107,7 @@ fn required() -> Vec<Group> {
 /// `role`'s verdict on `url` at HEAD, with nothing else recorded.
 fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: subject(url),
+        subject: subject(url).into(),
         sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,

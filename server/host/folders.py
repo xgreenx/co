@@ -72,8 +72,10 @@ class Folders:
             os.utime(said)
             return State(**kept), disk
 
-    def take(self, key: str, state: State, disk: int) -> str:
-        """Makes `disk` the folder of `key` in place of the one before; says what became of it."""
+    def take(self, key: str, state: State, disk: int, found: int | None) -> str:
+        """Makes `disk` the folder of `key` in place of the one before; says what became of it. `found` is when the folder
+        that stood as the job began was taken over. Where another stands by now, a job beside this one handed it in, and the
+        one that holds more stays: a short job builds little."""
         takes = os.fstat(disk).st_blocks * 512
         if takes > LARGEST:
             return f"not kept: {takes / 1e9:.1f} GB is more than {LARGEST / 1e9:.0f}"
@@ -87,6 +89,9 @@ class Folders:
             raise
         with self.turn:
             before = self.disk(said) if said.exists() else None
+            if before and json.loads(said.read_text())["taken"] != found and before.stat().st_blocks * 512 > takes:
+                new.unlink()
+                return "not kept: a job beside it handed in more"
             part = said.with_suffix(".part")
             part.write_text(json.dumps({**asdict(state), "disk": new.name}))
             part.replace(said)
@@ -172,7 +177,7 @@ def answer(folders: Folders, call: socket.socket):
         elif held is None:
             raise ValueError("no disk came")
         else:
-            did = folders.take(name, State(**asked["state"]), held)
+            did = folders.take(name, State(**asked["state"]), held, asked["found"])
             print(did, flush=True)
             say(call, {"did": did})
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:

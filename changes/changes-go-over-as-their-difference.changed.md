@@ -1,0 +1,1 @@
+- **A run with unpushed changes starts seconds sooner on the build server:** only what differs from the server's `main` goes over, where all files went before. All files still go where a difference would hold a file that is no text.

@@ -241,7 +241,7 @@ impl Company<'_> {
                 self.append(write, id, opened.into(), None)?;
             }
             let said = Message {
-                subject: name.subject(),
+                subject: name.subject().into(),
                 sha: branch.head.clone(),
                 role,
                 required: groups.into(),

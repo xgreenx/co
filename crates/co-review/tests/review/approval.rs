@@ -541,7 +541,7 @@ fn every_reviewer_has_approved_this_very_commit() -> Outcome {
         let shop = Shop::open()?;
         let desk = shop.desk()?;
         let last = Verdict {
-            subject: subject(&shop.pr.to_string()),
+            subject: subject(&shop.pr.to_string()).into(),
             sha: Some(commit_id(sha)),
             ..verdict_of("team-lead", decision)
         };

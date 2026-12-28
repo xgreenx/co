@@ -19,7 +19,10 @@ use co_core::{
     Verdict,
     json_lines,
 };
-use co_fixtures::tasks::commit_id;
+use co_fixtures::{
+    assert_alike,
+    tasks::commit_id,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -157,7 +160,7 @@ fn a_verdict_in_a_role_no_settings_name_comes_back_as_written() {
 #[test]
 fn a_line_whose_link_or_commit_names_nothing_is_passed_over() {
     for line in json_lines(include_str!("../fixtures/event/misnamed.jsonl")) {
-        assert_eq!(Event::from_json(line).expect(line), None);
+        assert_alike!(Event::from_json(line).expect(line), None);
     }
 }
 
@@ -185,7 +188,7 @@ fn a_line_without_a_version_is_refused() {
 /// A kind this version does not know is skipped: writers at newer commits share the log.
 #[test]
 fn an_unknown_kind_reads_as_none() {
-    assert_eq!(
+    assert_alike!(
         Event::from_json(&edge().unknown_kind).expect("a line"),
         None
     );

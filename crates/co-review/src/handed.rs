@@ -30,6 +30,7 @@ use co_store::{
     goal::Goal,
     store::ReadStore,
     task::{
+        Of,
         Task,
         TaskFile,
         Tasks as _,
@@ -237,7 +238,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task.title,
             aim.unwrap_or_default()
         );
-        let named = task.rows_of(&change.name);
+        let named = task.rows_of(&change.name, Of::Any);
         let mut owned = Vec::new();
         for one in iter::once(task).chain(others) {
             let plan = store.plan(&one.id)?;
@@ -245,7 +246,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 true => String::new(),
                 false => format!(" of {} \"{}\"", one.id, one.title),
             };
-            for id in one.rows_of(&change.name) {
+            for id in one.rows_of(&change.name, Of::Any) {
                 let row = plan.one_row(id);
                 owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
                 let _ = match row {

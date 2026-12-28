@@ -36,6 +36,8 @@ use crate::lent::LentRepo;
 
 /// How long git has for each step.
 const DEADLINE: Duration = Duration::from_secs(120);
+/// The line before the bytes of a file that is no text.
+const PACKED: &[u8] = b"GIT binary patch";
 
 /// A line of `HEAD`'s log on which the clone left a branch.
 static LEFT: LazyLock<Regex> =
@@ -442,9 +444,14 @@ impl<'a> Objects<'a> {
         ])
     }
 
-    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it.
-    pub(crate) fn difference(&self, base: &Sha, commit: &Sha) -> Result<Vec<u8>, Stays> {
-        self.written(&[
+    /// What `commit` changes in the files of `base`, byte for byte, as `git apply` takes it; none where it holds a file's
+    /// bytes as git packs them, which no search for secrets reads.
+    pub(crate) fn difference(
+        &self,
+        base: &Sha,
+        commit: &Sha,
+    ) -> Result<Option<Vec<u8>>, Stays> {
+        let difference = self.written(&[
             "diff",
             "--binary",
             "--full-index",
@@ -457,7 +464,12 @@ impl<'a> Objects<'a> {
             "--end-of-options",
             base.as_str(),
             commit.as_str(),
-        ])
+        ])?;
+        // A line of a file's text stands behind a sign or a space.
+        let packed = difference
+            .split(|byte| *byte == b'\n')
+            .any(|line| line == PACKED);
+        Ok((!packed).then_some(difference))
     }
 
     /// The files in which `commit` differs from `base`, as [`Changed`](super::Changed) has them.

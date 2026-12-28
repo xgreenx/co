@@ -29,6 +29,7 @@ use crate::{
     plan::Row,
     task::{
         Named as _,
+        Of,
         Task,
         Tasks,
     },
@@ -177,7 +178,8 @@ impl Roster {
     ) -> Option<(&'t str, &'t str)> {
         open.into_iter().find_map(|task| {
             let member = task.self_reviewer(pr)?;
-            let stops = |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr));
+            let stops =
+                |hold: &Hold| hold.holds_request(&task.id, task.rows_of(pr, Of::Any));
             let rests = task.paused.is_some() || self.hold.as_ref().is_some_and(stops);
             let name = task.names.get(member).map_or(member, String::as_str);
             (!rests).then_some((member, name))

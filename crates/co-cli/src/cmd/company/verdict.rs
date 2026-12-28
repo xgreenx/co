@@ -732,7 +732,7 @@ impl VerdictArgs {
         if let Some(change) = &change {
             out.print(Others::on(&task, change, member, &recorded.body.role))?;
         }
-        out.print(Recorded(recorded.body))?;
+        out.print(Recorded(&task, recorded.body))?;
         out.print(&weighed.said)?;
         let Some(change) = &change else {
             return Ok(());

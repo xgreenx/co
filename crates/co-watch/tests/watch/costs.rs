@@ -229,8 +229,8 @@ impl Looks for NoLooks {
         _: &str,
         _: &Member,
         _: Option<&Looker>,
-    ) -> Result<(), Refusal> {
-        Ok(())
+    ) -> Result<Looker, Refusal> {
+        Err(Refusal::new("no look is written"))
     }
 
     fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
@@ -530,7 +530,7 @@ impl Company {
                 };
                 for (by, role) in members {
                     let verdict = Verdict {
-                        subject: Subject::PullRequest(pr.clone()),
+                        subject: Subject::PullRequest(pr.clone()).into(),
                         sha: Some(open.sha.clone()),
                         required: vec![
                             vec!["developer".to_owned()],

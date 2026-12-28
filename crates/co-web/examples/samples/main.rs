@@ -685,7 +685,7 @@ impl Company {
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: subject(url),
+            subject: subject(url).into(),
             sha: Some(commit_id(HEAD)),
             role: role.into(),
             decision: Decision::Approve,

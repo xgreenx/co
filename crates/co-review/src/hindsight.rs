@@ -212,14 +212,14 @@ impl Work<'_> {
         for event in &task.events {
             let at = Timestamp::from(event.at);
             if let Body::PrSettled(end) = &event.body
-                && let Some(pr) = task.shown_by(&end.url)
+                && let Some(pr) = end.url.of(task).link()
             {
                 settled.insert(pr, at);
             }
             let Body::Verdict(verdict) = &event.body else {
                 continue
             };
-            let Some(pr) = task.request_of(&verdict.subject) else {
+            let Some(pr) = verdict.subject.of(task).link() else {
                 continue;
             };
             let member = task.member_id(&event.session);
