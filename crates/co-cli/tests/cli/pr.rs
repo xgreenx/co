@@ -2833,6 +2833,7 @@ fn a_file_let_pass_keeps_no_draft() {
         home,
         ..joining.case
     };
+    let (case, _company) = case.refusing();
     let is_kept = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         let said = case.co("developer", &call, &joining.checkout.path()).err;

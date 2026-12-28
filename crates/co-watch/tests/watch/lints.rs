@@ -176,7 +176,7 @@ pub(crate) struct Case {
     merges: OfferNews,
     turned: Arc<Turned>,
     judged: Arc<Judged>,
-    build: Build,
+    pub(crate) build: Build,
     now: Timestamp,
 }
 
