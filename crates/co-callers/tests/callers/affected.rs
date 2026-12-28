@@ -659,6 +659,12 @@ fn a_list_that_lacks_something_picks_every_test() -> Outcome {
     Ok(())
 }
 
+/// The `Cargo.lock` by which a package `tool` below another workspace is one of its own.
+const TOOL_LOCK: (&str, &str) = (
+    "tool/Cargo.lock",
+    "version = 4\n\n[[package]]\nname = \"tool\"\nversion = \"0.1.0\"\n",
+);
+
 /// Break: pick the tests that were read, though a crate that does not compile may hold others.
 #[test]
 fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
@@ -666,10 +672,51 @@ fn a_crate_that_was_not_read_picks_every_test() -> Outcome {
         "yard/src/lib.rs" => (file, "fn broken() {\n    missing();\n}\n"),
         _ => (file, text),
     };
-    let base = Base::of(&FILES.map(broken))?;
+    let alone = |name| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n"
+        )
+    };
+    let (top, tool) = (alone("top"), alone("tool"));
+    let below = [
+        ("Cargo.toml", &*top),
+        ("src/lib.rs", "fn broken() {\n    missing();\n}\n"),
+        ("README.md", "A kit\n"),
+        ("tool/Cargo.toml", &*tool),
+        TOOL_LOCK,
+        ("tool/src/lib.rs", ""),
+    ];
+    for files in [&FILES.map(broken)[..], &below] {
+        let base = Base::of(files)?;
+        let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
+        assert!(
+            matches!(&found.picked, Picked::All(why) if why.contains("was not read")),
+            "{found:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: pick every test at each commit for a workspace that never compiles, beside the one whose tests are run.
+#[test]
+fn a_workspace_apart_that_is_not_read_leaves_the_picks() -> Outcome {
+    let apart = [
+        (
+            "tool/Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = { path = \"laid\" }\n[workspace]\n",
+        ),
+        TOOL_LOCK,
+        ("tool/src/lib.rs", ""),
+    ];
+    let base = Base::of(&[&FILES[..], &apart].concat())?;
+    let index = String::from_utf8(base.index.written()?)?;
+    assert!(
+        index.contains("The code below `tool/` was not read"),
+        "{index}"
+    );
     let found = base.affected(&Change("README.md", "A kit", "One kit"))?;
     assert!(
-        matches!(&found.picked, Picked::All(why) if why.contains("was not read")),
+        matches!(&found.picked, Picked::Some { tests, .. } if tests.is_empty()),
         "{found:?}"
     );
     Ok(())

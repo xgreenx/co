@@ -1847,6 +1847,32 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
+/// Breaks: compile a commit again each hour for a workspace that never compiles; or never again where a host gave no answer.
+#[test]
+fn only_what_may_pass_brings_another_try() -> Outcome {
+    let program = Program::new()?;
+    program.write("aside/src/lib.rs", "")?;
+    program.write("aside/.cargo/config.toml", "[net]\nretry = 0\n")?;
+    let lock = "version = 4\n\n[[package]]\nname = \"aside\"\nversion = \"0.1.0\"\n";
+    program.write("aside/Cargo.lock", lock)?;
+    for (from, later) in [
+        ("path = \"laid\"", false),
+        ("git = \"https://127.0.0.1:1/laid\"", true),
+    ] {
+        let manifest = format!(
+            "[package]\nname = \"aside\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlaid = {{ {from} }}\n[workspace]\n"
+        );
+        program.write("aside/Cargo.toml", &manifest)?;
+        let index = program.indexed()?;
+        let may_grow = index.may_grow();
+        let index = String::from_utf8(index.written()?)?;
+        let told = index.split("The code below `aside/` was not read: ").nth(1);
+        let told: String = told.ok_or("no word of it")?.chars().take(400).collect();
+        assert_eq!(may_grow, later, "{from}: {told}");
+    }
+    Ok(())
+}
+
 /// Break: tell the first line of cargo's error alone, which names the package and not what is wrong with it.
 #[test]
 fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
