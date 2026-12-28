@@ -301,11 +301,6 @@ impl Lint {
         finds.collect()
     }
 
-    /// Whether a compiler reads the file at `path` for a lint.
-    pub fn is_compiled(path: &str) -> bool {
-        Lint::ALL.iter().any(|lint| lint.reads_compiled(path))
-    }
-
     /// Its name.
     pub fn name(&self) -> LintName {
         LintName::fixed(self.name)

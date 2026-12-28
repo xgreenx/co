@@ -669,6 +669,12 @@ impl Cli {
         if let Area::Init(args) = &self.command {
             return args.run();
         }
+        // The fence around it keeps the settings closed.
+        if let Area::FreeFunctions(args) = &self.command {
+            let code = args.alone();
+            Cli::tell_used();
+            return code;
+        }
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
                 (SettingsError::Missing(file), Area::Update(_)) => {
@@ -699,6 +705,12 @@ impl Cli {
             writeln!(io::stderr(), "co: {refusal}").ok();
             ExitCode::FAILURE
         });
+        Cli::tell_used();
+        code
+    }
+
+    /// Logs what this process asked of the system.
+    fn tell_used() {
         let used = Used::by_the_process();
         tracing::debug!(
             programs = used.programs,
@@ -708,7 +720,6 @@ impl Cli {
             tallies = used.tallies,
             "what the command asked of the system"
         );
-        code
     }
 }
 
@@ -870,15 +881,14 @@ impl Command for Area {
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
             Area::Page(args) => args.queue(),
-            // It runs before any settings, store or queue are read.
-            Area::Init(_) => QueueCheck::Read,
+            // Both run before any settings, store or queue are read.
+            Area::Init(_) | Area::FreeFunctions(_) => QueueCheck::Read,
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Unreleased(args) => args.queue(),
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
-            Area::FreeFunctions(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
@@ -941,13 +951,14 @@ impl Command for Area {
             Area::Page(args) => checked.hand(ctx, args),
             // `Cli::run` makes the company before anything is read.
             Area::Init(args) => Ok(args.run()),
+            // `Cli::run` answers it before the settings are read.
+            Area::FreeFunctions(args) => Ok(args.alone()),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Unreleased(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
-            Area::FreeFunctions(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),

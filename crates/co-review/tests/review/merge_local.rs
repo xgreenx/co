@@ -847,6 +847,7 @@ fn a_file_that_the_team_lead_lets_pass_holds_no_change() -> Outcome {
     let unread = UnreadFiles([("a.rs".to_owned(), lints)].into());
     let pass = LintsPass {
         change: change.into(),
+        sha: None,
         files: vec!["a.rs".to_owned()],
         because: "the crate comes tomorrow".to_owned(),
     };

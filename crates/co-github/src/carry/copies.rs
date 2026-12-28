@@ -10,6 +10,7 @@ use std::{
         Arc,
         Mutex,
         RwLock,
+        RwLockWriteGuard,
     },
     time::{
         Duration,
@@ -354,27 +355,27 @@ impl Copies {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
         let copy = self.mirrors.of(repo).within(self.fetch);
         let reading = turn.read().whole();
-        let (held, seen) = (tell(&copy)?, *reading);
+        let (held, mut seen) = (tell(&copy)?, *reading);
         drop(reading);
         if let Some(told) = held {
             return Ok(told);
         }
-        let mut fetching = turn.write().whole();
-        // Whoever fetched meanwhile may have brought them.
-        let brought = if *fetching == seen {
-            None
-        } else {
-            tell(&copy)?
-        };
-        let brought = match brought {
-            Some(told) => Some(told),
-            None => {
+        let brought = loop {
+            let mut fetching = turn.write().whole();
+            let fetches = *fetching == seen;
+            if fetches {
                 *fetching += 1;
                 self.fetch_of(repo, &copy, of)?;
-                tell(&copy)?
             }
+            // Whoever fetched meanwhile may have brought them. To tell may take long, and keeps no other reader waiting.
+            let reading = RwLockWriteGuard::downgrade(fetching);
+            let brought = tell(&copy)?;
+            if fetches || brought.is_some() {
+                break brought;
+            }
+            seen = *reading;
+            drop(reading);
         };
-        drop(fetching);
         brought.ok_or_else(|| {
             let of: Vec<&str> = of.iter().map(|one| one.as_str()).collect();
             GitHubError::Shape {

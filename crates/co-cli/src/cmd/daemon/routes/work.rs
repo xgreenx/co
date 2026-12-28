@@ -206,7 +206,8 @@ impl Common<'_> {
             )),
             Arc::new(LintsServed {
                 linter: self.daemon.linter.clone(),
-                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+                reviewed: Arc::clone(&self.open_changes) as Arc<dyn Reviewed>,
+                looks: self.daemon.head_looks.clone(),
             }),
             Arc::new(self.daemon.head_looks.clone()),
             self.turns.clone(),

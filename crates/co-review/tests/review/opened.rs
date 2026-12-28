@@ -503,6 +503,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
         let lints = ["free-function".to_owned()].into();
         let passed = LintsPassed {
             url: pr.clone().into(),
+            sha: None,
             files: UnreadFiles([(file.to_owned(), lints)].into()),
             because: "no such crate".to_owned(),
         };
@@ -515,7 +516,7 @@ fn a_file_let_pass_counts_before_and_after_the_link_shows_a_change() -> Outcome 
     let linked = desk.co("developer").link(&desk.task, &link(4, "brakes"))?;
     assert_eq!(linked.shows, Some(change));
     lets_pass("b.rs")?;
-    let passed = desk.co("developer").lints_passed(&pr)?;
+    let passed = desk.co("developer").lints_passed(&pr, &HEAD.parse()?)?;
     assert_eq!(passed.0.into_keys().collect::<Vec<_>>(), ["a.rs", "b.rs"]);
     Ok(())
 }

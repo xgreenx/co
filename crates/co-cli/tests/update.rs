@@ -3367,7 +3367,10 @@ fn a_slip_in_a_switch_is_told() {
     .expect("the file");
     assert!(!sample.reads(Setting::Routing), "a question's slip");
 
-    assert_eq!(unsaid(Setting::Page), ["site.sign_in.providers"]);
+    assert_eq!(
+        unsaid(Setting::Page),
+        ["site.sign_in.providers", "speech", "stumbles"]
+    );
     let shell = "closed = false\nrefuse_crashed = false\n[lock]\non = false\nwho = { only = [\"one\"] }\nplaces = []\n";
     fs::write(sample.0.path().join(Setting::Shell.file()), shell).expect("the file");
     assert_eq!(unsaid(Setting::Shell), Vec::<String>::new());
