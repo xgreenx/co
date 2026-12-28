@@ -46,13 +46,14 @@ pub(crate) const KEPT: &str = ".svm/0.8.33";
 const KIT: &str = "https://github.com/ada/kit";
 const SETTINGS: &str = include_str!("contracts/foundry.toml");
 /// The project, below its folder.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("foundry.toml", SETTINGS),
     (
         "lib/kit/src/Kit.sol",
         include_str!("contracts/lib/kit/src/Kit.sol"),
     ),
     ("src/Diamond.sol", include_str!("contracts/src/Diamond.sol")),
+    ("src/Lines.sol", include_str!("contracts/src/Lines.sol")),
     ("src/Roots.sol", include_str!("contracts/src/Roots.sol")),
     ("src/Shop.sol", include_str!("contracts/src/Shop.sol")),
     (
@@ -97,6 +98,29 @@ impl CommandRunner for Machine {
             return System::default().run(&command.clone().with_argv(words));
         }
         System::default().run(command)
+    }
+}
+
+/// A repository that names others as its submodules.
+trait Linked {
+    /// Commits all with each of `modules`: its path here, its address and its commit.
+    fn commit_with(&self, modules: &[(String, &str, &str)]) -> Sha;
+}
+
+impl Linked for Path {
+    fn commit_with(&self, modules: &[(String, &str, &str)]) -> Sha {
+        let named = modules.iter().map(|(path, address, _)| {
+            format!("[submodule \"{path}\"]\n\tpath = {path}\n\turl = {address}\n")
+        });
+        write(self, ".gitmodules", &named.collect::<String>());
+        self.run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        self.run(&["add", "."]);
+        for (path, _, commit) in modules {
+            let link = format!("160000,{commit},{path}");
+            self.run(&["update-index", "--add", "--cacheinfo", &link]);
+        }
+        self.run(&["commit", "-q", "-m", "with submodules"]);
+        self.head().parse().expect("a commit")
     }
 }
 
@@ -208,15 +232,8 @@ impl Clone {
         write(kit.path(), "src/Kit.sol", text);
         let library = kit.path().commit_all("the library");
         self.lay(&[], |file| !file.starts_with("lib/"));
-        let named =
-            format!("[submodule \"kit\"]\n\tpath = chain/lib/kit\n\turl = {address}\n");
-        let at = self.folder.path();
-        write(at, ".gitmodules", &named);
-        at.run(&["add", "."]);
-        let link = format!("160000,{library},chain/lib/kit");
-        at.run(&["update-index", "--add", "--cacheinfo", &link]);
-        at.run(&["commit", "-q", "-m", "the contracts"]);
-        (at.head().parse().expect("a commit"), kit)
+        let module = ("chain/lib/kit".to_owned(), address, library.as_str());
+        (self.folder.path().commit_with(&[module]), kit)
     }
 
     /// What a change reaches that found each `old` where the project now has `new`: `(file, new, old)`.
@@ -333,6 +350,36 @@ fn super_goes_along_the_line_of_the_deployed_contract() {
         ways,
         ["Route Base::tick, untested: Right::count? < Both::count? < Base::tick?"]
     );
+}
+
+/// Breaks: look at one deployed contract alone for what a library calls back; or for `super`.
+#[test]
+fn each_deployed_contract_answers_in_its_own_way() {
+    for (new, old, name, door) in [
+        ("amount > 2", "amount > 4", "Day::_before", "Till::close?"),
+        ("amount > 3", "amount > 4", "Night::_before", "Till::close?"),
+        (
+            "steps += 5;",
+            "steps += 4;",
+            "Low::count",
+            "Right::count? < Other::count? < Base::tick?",
+        ),
+    ] {
+        let (changed, ways) = way("src/Lines.sol", new, old);
+        assert_eq!(changed, name);
+        assert!(
+            ways.iter().any(|way| way.ends_with(door)),
+            "{name}: {ways:?}"
+        );
+    }
+}
+
+/// Break: keep each call of a line by itself.
+#[test]
+fn two_calls_on_one_line_are_told_once() {
+    let (name, ways) = way("src/Lines.sol", "sum += one;", "sum = one;");
+    assert_eq!(name, "Pair::_add");
+    assert_eq!(ways, ["Route Pair::add, untested: Pair::add"]);
 }
 
 #[test]
@@ -506,7 +553,8 @@ fn a_compiler_is_a_file_that_forge_installed() {
     assert_eq!(clone.asked(), "");
 }
 
-/// Break: take the newest compiler, whatever the contracts allow.
+/// Breaks: take the newest compiler, whatever the contracts allow; or say of files that no compiler fits together that one is
+/// not installed.
 #[test]
 fn without_a_version_in_the_settings_the_contracts_name_it() {
     let clone = Clone::new();
@@ -520,11 +568,19 @@ fn without_a_version_in_the_settings_the_contracts_name_it() {
         .read(&clone.commit(&[unpinned, old]))
         .expect("0.8.33 is the newest that fits");
     let new = ("src/Roots.sol", pragma, "pragma solidity ^0.9.1;");
-    let refused = clone
-        .read(&clone.commit(&[unpinned, new]))
-        .expect_err("no index");
+    let newest = clone.commit(&[unpinned, new]);
+    let refused = clone.read(&newest).expect_err("no index");
     assert!(matches!(refused, NoPart::NotInstalled(_)), "{refused:?}");
-    assert!(refused.to_string().contains("^0.9.1"), "{refused}");
+    assert_eq!(
+        refused.to_string(),
+        "solc ^0.9.1 is not installed, by which the contracts are read"
+    );
+    write(&newer.with_file_name("0.9.1"), "solc-0.9.1", "no program");
+    let refused = clone.read(&newest).expect_err("no index");
+    assert!(
+        matches!(&refused, NoPart::InCommit(why) if why.contains("different versions of solc")),
+        "{refused:?}"
+    );
 }
 
 /// Breaks: fetch a library that is there; or fetch by another way than https.
@@ -577,6 +633,87 @@ fn a_library_that_is_not_to_be_had_is_named() {
         );
         let fetched = machine.fetched.lock().expect("them").len();
         assert_eq!(fetched, usize::from(address.ends_with("gone")), "{address}");
+    }
+}
+
+/// Breaks: mount a library in a library without an end; or however many there are.
+#[test]
+fn libraries_too_deep_or_too_many_are_named() {
+    const DEEP: [&str; 5] = [
+        "https://github.com/ada/one",
+        "https://github.com/ada/two",
+        "https://github.com/ada/three",
+        "https://github.com/ada/four",
+        "https://github.com/ada/five",
+    ];
+    let mut machine = Machine::default();
+    let mut folders = Vec::new();
+    let mut below: Option<(&str, Sha)> = None;
+    for address in DEEP.iter().rev() {
+        let kit = tempfile::tempdir().expect("a folder");
+        kit.path().init("main");
+        write(kit.path(), "Kit.sol", "library Kit {}\n");
+        let module = below
+            .as_ref()
+            .map(|(address, commit)| ("in".to_owned(), *address, commit.as_str()));
+        let commit = kit.path().commit_with(module.as_slice());
+        machine.serves.push((address, kit.path().to_owned()));
+        folders.push(kit);
+        below = Some((address, commit));
+    }
+    let (address, commit) = below.expect("the first");
+    let refused = |modules: &[(String, &str, &str)], imports: &str| {
+        let clone = Clone::new();
+        clone.lay(&[], |_| true);
+        write(clone.folder.path(), "chain/src/Many.sol", imports);
+        let head = clone.folder.path().commit_with(modules);
+        let text = clone.text(&machine, &head);
+        let why = "was not read: it stands too deep in others, or is one of too many.";
+        let gaps = text.split('"').filter(|gap| gap.ends_with(why));
+        gaps.map(str::to_owned).collect::<Vec<_>>()
+    };
+
+    let deep = "import \"../lib/one/in/in/in/in/Kit.sol\";\n";
+    let one = ("chain/lib/one".to_owned(), address, commit.as_str());
+    let gaps = refused(&[one], deep);
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(gaps[0].contains("`chain/lib/one/in/in/in/in`"), "{gaps:?}");
+
+    let many =
+        (0..49).map(|nth| (format!("chain/lib/of{nth}"), address, commit.as_str()));
+    let imports = (0..49).map(|nth| format!("import \"../lib/of{nth}/Kit.sol\";\n"));
+    let gaps = refused(&many.collect::<Vec<_>>(), &imports.collect::<String>());
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+}
+
+/// Break: read any amount of text.
+#[test]
+fn contracts_of_too_much_text_are_not_read() {
+    let clone = Clone::new();
+    let large = "/".repeat((64 << 20) + 1);
+    write(clone.folder.path(), "chain/src/Large.sol", &large);
+    let refused = clone.read(&clone.commit(&[])).expect_err("no index");
+    assert_eq!(refused.to_string(), "the contracts take more than 64 MB");
+}
+
+/// Breaks: take the first or the last line that is about an import; or hand solc a target as it is written, by which it
+/// finds no file.
+#[test]
+fn the_longest_remapping_counts() {
+    let (longest, other) = ("kit/Kit.sol=lib/kit/src/Kit.sol\n", "kit/=lib/none/\n");
+    for lines in [[longest, other], [other, longest]] {
+        let clone = Clone::new();
+        write(clone.folder.path(), "chain/remappings.txt", &lines.concat());
+        clone.read(&clone.commit(&[])).expect("an index");
+        assert!(clone.asked().contains("src/Shop.sol"), "{lines:?}");
+    }
+    for target in ["./lib/kit/src/", "lib//kit/./src/", "lib/kit/lib/../src/"] {
+        let clone = Clone::new();
+        let line = format!("kit/={target}\n");
+        write(clone.folder.path(), "chain/remappings.txt", &line);
+        clone.read(&clone.commit(&[])).expect("an index");
+        let asked = clone.asked();
+        assert!(asked.contains("[\"kit/=lib/kit/src/\"]"), "{asked}");
     }
 }
 
@@ -692,6 +829,18 @@ impl Part {
         }
     }
 
+    /// A call of the function `id` on what is of the type `on`.
+    fn call(id: i64, on: &'static str) -> Part {
+        Part {
+            referenced_declaration: Some(id),
+            expression: Some(Box::new(Part {
+                type_identifier: on,
+                ..Part::of("Identifier", 0)
+            })),
+            ..Part::of("MemberAccess", 0)
+        }
+    }
+
     /// A function that anybody may call by the same four bytes, with `nodes` in it.
     fn function(id: i64, nodes: Vec<Part>) -> Part {
         Part {
@@ -705,8 +854,8 @@ impl Part {
     }
 }
 
-/// Breaks: hold each function once more for each contract that inherits it; or each call for each function that may answer
-/// it, however many they are.
+/// Breaks: hold each function once more for each contract that inherits it; each call for each function that may answer it;
+/// or what each function of a library reaches in each contract, however many they are.
 #[test]
 fn contracts_that_all_lead_to_each_other_are_not_followed() {
     let many = 1_500;
@@ -716,28 +865,43 @@ fn contracts_that_all_lead_to_each_other_are_not_followed() {
         let base = Part::contract(0, &[], functions.collect());
         [base].into_iter().chain(below).collect::<Vec<Part>>()
     };
+    let any = "t_contract$_Any";
     let called = {
-        let function = |id| {
-            let call = Part {
-                referenced_declaration: Some(1),
-                expression: Some(Box::new(Part {
-                    type_identifier: "t_contract$_Any",
-                    ..Part::of("Identifier", 0)
-                })),
-                ..Part::of("MemberAccess", 0)
-            };
-            Part::function(id, vec![call])
-        };
+        let function = |id| Part::function(id, vec![Part::call(1, any)]);
         vec![Part::contract(0, &[], (1..=many).map(function).collect())]
     };
-    for nodes in [inherited, called] {
+    let (library, through) = {
+        let answers = (1..=200).map(|id| Part::function(id, Vec::new()));
+        let library = 1_001..=1_100;
+        let calls = library.clone().map(|id| Part::call(id, "t_type"));
+        let base =
+            Part::contract(2_000, &[], vec![Part::function(2_001, calls.collect())]);
+        let below = (3_001..=3_200).map(|id| Part::contract(id, &[2_000], Vec::new()));
+        let own = [Part::contract(0, &[], answers.collect()), base];
+        let library = library.map(|id| Part::function(id, vec![Part::call(1, any)]));
+        (
+            vec![Part::contract(1_000, &[], library.collect())],
+            own.into_iter().chain(below).collect::<Vec<Part>>(),
+        )
+    };
+    for (library, nodes) in [
+        (Vec::new(), inherited),
+        (Vec::new(), called),
+        (library, through),
+    ] {
         let clone = Clone::new();
-        let ast = Part {
-            nodes,
-            ..Part::of("SourceUnit", -1)
+        let tree = |nodes| Tree {
+            ast: Part {
+                nodes,
+                ..Part::of("SourceUnit", -1)
+            },
         };
         let answered = Answered {
-            sources: [("src/Shop.sol", Tree { ast })].into(),
+            sources: [
+                ("lib/kit/src/Kit.sol", tree(library)),
+                ("src/Shop.sol", tree(nodes)),
+            ]
+            .into(),
         };
         let trees = serde_json::to_vec(&answered).expect("text");
         let kept = clone.home.path().join(KEPT).join("trees.json");

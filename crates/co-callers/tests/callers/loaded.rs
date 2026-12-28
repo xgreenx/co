@@ -37,7 +37,7 @@ const MAIN_NAMES: &[Name] = &[
 
 const SHELL: &str = r#"import { useEffect, useLayoutEffect } from 'react'
 
-/* import('./never') and useEffect(() => never()) are words here. */
+/* import('./worker') and useEffect(() => never()) are words here. */
 const pages = { paid: () => import('./paid') }
 
 export function Shell() {
@@ -323,7 +323,7 @@ fn what_is_loaded_begins_at_its_top_and_at_its_default() {
     assert_eq!(read, [load]);
 }
 
-/// Breaks, each in turn: read no settings of the worker; leave the table of its routes to nobody; or take a class that they do
+/// Breaks, each in turn: take `import()` in a comment for code; read no settings of the worker; leave the table of its routes to nobody; or take a class that they do
 /// not name for a durable object.
 #[test]
 fn cloudflare_starts_a_worker_and_the_objects_that_its_settings_name() {

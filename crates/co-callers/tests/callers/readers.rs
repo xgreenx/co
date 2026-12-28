@@ -100,7 +100,12 @@ impl Station {
         ])
     }
 
-    fn commit(&self) -> Outcome<Sha> {
+    /// The folder of the code.
+    pub(crate) fn code(&self) -> &Path {
+        self.code.path()
+    }
+
+    pub(crate) fn commit(&self) -> Outcome<Sha> {
         Ok(self.code.path().commit_all("a train").parse()?)
     }
 
@@ -116,7 +121,11 @@ impl Station {
         self.scripts_at(&self.commit().expect("a commit"), typescript)
     }
 
-    fn scripts_at(&self, commit: &Sha, typescript: &Path) -> Result<Index, NoPart> {
+    pub(crate) fn scripts_at(
+        &self,
+        commit: &Sha,
+        typescript: &Path,
+    ) -> Result<Index, NoPart> {
         self.build(crate::NOWHERE.as_ref(), typescript, |readers| {
             readers.index(commit, &System::default())
         })

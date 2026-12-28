@@ -6,10 +6,14 @@ use crate::{
     readers::Station,
 };
 use co_callers::{
+    Asked,
+    Brought,
     Find,
     Index,
     NoPart,
+    Shelf,
 };
+use co_core::System;
 use std::{
     collections::BTreeSet,
     fs,
@@ -164,6 +168,43 @@ fn a_change_answers_for_other_files_where_it_takes_a_last_use() -> Outcome {
     assert_eq!(brings(&[], &[of("b.ts", "unused-code")])?, ["b.ts:1 lamp"]);
     let moved = brings(&[of("b.ts", "loop-in-loop")], &[of("a.ts", "loop-in-loop")])?;
     assert_eq!(moved, [""; 0]);
+    Ok(())
+}
+
+/// Breaks: say nothing of a script that the compiler did not read; or ask about what may have stood there before.
+#[test]
+fn a_script_that_was_not_read_is_named() -> Outcome {
+    let station =
+        Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
+    let index = |finds: &str, unread: &str| -> Outcome<Index> {
+        let facts = format!(
+            "{{\"symbols\":[],\"files\":[],\"finds\":[{finds}],\"unread\":[{unread}]}}"
+        );
+        let place = Place::that_writes(&facts)?;
+        Ok(station.scripts_at(&station.commit()?, place.path())?)
+    };
+    let before = index("", "\"a.ts\",\"b.ts\"")?;
+    fs::write(station.code().join("a.ts"), "3\n")?;
+    fs::write(station.code().join("b.ts"), "4\n")?;
+    let find = place("a.ts", 1, "loop-in-loop", &["lamp"], None);
+    let after = index(&find, "\"b.ts\"")?;
+
+    let state = tempfile::tempdir()?;
+    let shelf = Shelf::of(state.path(), &"a/post".parse()?);
+    shelf.keep(&before, None)?;
+    shelf.keep(&after, None)?;
+    let asked = Asked {
+        clone: station.code(),
+        base: before.commit().clone(),
+        head: after.commit().clone(),
+    };
+    let touched = BTreeSet::from(["a.ts", "b.ts"]);
+    let brought = shelf.brings(&asked, &touched, &System::default())?;
+    let Brought::Looked { finds, unread } = brought else {
+        return Err(format!("{brought:?}").into());
+    };
+    assert_eq!(finds, []);
+    assert_eq!(unread, ["a.ts", "b.ts"]);
     Ok(())
 }
 

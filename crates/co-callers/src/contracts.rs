@@ -121,6 +121,9 @@ pub(crate) enum NoContracts {
     /// No compiler here fits.
     #[error("solc {0} is not installed, by which the contracts are read")]
     NotInstalled(String),
+    /// Compilers that fit are here, and none fits all files.
+    #[error("the contracts ask for different versions of solc, {0}, and are read by one")]
+    Versions(String),
     /// Every contract needs what is not there.
     #[error("{0}")]
     Lacking(String),

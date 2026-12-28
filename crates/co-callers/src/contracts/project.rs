@@ -137,7 +137,7 @@ impl Remapped {
                 .split_once('=')
                 .is_some_and(|(prefix, _)| !self.knows(prefix))
         {
-            self.lines.push(line);
+            self.lines.push(cleaned(line));
         }
     }
 
@@ -211,6 +211,22 @@ impl Remapped {
     }
 }
 
+/// A line of remappings whose target is written as the paths of the commit are: solc puts what is imported right behind it,
+/// and finds no `./lib/kit/Kit.sol`. One that leads out of the project stays, since no file is found by it.
+fn cleaned(line: String) -> String {
+    let Some((prefix, target)) = line.split_once('=') else {
+        return line;
+    };
+    let Some(clean) = within(target) else {
+        return line;
+    };
+    let ends = match target.ends_with('/') && !clean.is_empty() {
+        true => "/",
+        false => "",
+    };
+    format!("{prefix}={clean}{ends}")
+}
+
 /// The lines of a `remappings.txt`.
 fn listed_in(text: &str) -> Vec<String> {
     let lines = text.lines().map(str::trim);
@@ -275,7 +291,7 @@ impl Project {
             evm_version: profile.evm_version,
             remapped: Remapped {
                 libs,
-                lines,
+                lines: lines.into_iter().map(cleaned).collect(),
                 learned: false,
             },
             solc: profile.solc,
@@ -396,9 +412,15 @@ impl Project {
         let mut newest = installed.iter().rev();
         let fits = newest
             .find(|(version, _)| bounds.iter().all(|bounds| version.is_within(bounds)));
-        fits.map(|(_, solc)| solc).ok_or_else(|| {
-            let bounds: Vec<&str> = bounds.into_iter().collect();
-            NoContracts::NotInstalled(bounds.join(" and "))
+        if let Some((_, solc)) = fits {
+            return Ok(solc);
+        }
+        let is_met = |bounds: &&str| installed.keys().any(|one| one.is_within(bounds));
+        let (met, unmet): (Vec<&str>, Vec<&str>) = bounds.into_iter().partition(is_met);
+        Err(match (unmet.is_empty(), met.is_empty()) {
+            (true, true) => NoContracts::NotInstalled("of any version".to_owned()),
+            (true, false) => NoContracts::Versions(met.join(" and ")),
+            (false, _) => NoContracts::NotInstalled(unmet.join(" and ")),
         })
     }
 }
