@@ -29,6 +29,7 @@ use std::{
         PathBuf,
     },
     process::ExitCode,
+    str::FromStr,
     time::Duration,
 };
 
@@ -80,6 +81,8 @@ const OWNER: [&str; 2] = [
 const ACCOUNTS: [&str; 2] = ["accounts = [\"your-login\"]\n", "accounts = []\n"];
 /// The sample's address of its owner.
 const ADDRESS: &str = "your-login@users.noreply.github.com";
+/// The oldest git that a company works with: it makes the tasks' branch and folder in one step.
+const OLDEST_GIT: GitVersion = GitVersion(2, 42);
 /// How long one git of `co init` may run.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the company's program may take to open the first task.
@@ -183,6 +186,11 @@ pub enum InitError {
         /// Why.
         source: RunError,
     },
+    /// git is older than [`OLDEST_GIT`].
+    #[error(
+        "git {0} is too old, co needs {OLDEST_GIT} or later: `brew install git` on a Mac, https://git-scm.com/downloads elsewhere"
+    )]
+    OldGit(GitVersion),
     /// git names no value for a setting the company needs.
     #[error(
         "git names no {key}: `git config --global {key} \"<{what}>\"`, then `co init` again"
@@ -215,6 +223,35 @@ pub enum InitError {
     /// The settings it would write do not read as a company's.
     #[error("the settings it would write do not read: {0}")]
     Unread(#[from] SettingsError),
+}
+
+/// A version of git, by the two numbers that tell what it can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GitVersion(u32, u32);
+
+/// A text is not what `git version` prints.
+#[derive(Debug, Error)]
+#[error("no version of git")]
+pub struct NoGitVersion;
+
+impl FromStr for GitVersion {
+    type Err = NoGitVersion;
+
+    /// Reads `git version 2.39.5 (Apple Git-154)`.
+    fn from_str(said: &str) -> Result<GitVersion, NoGitVersion> {
+        let version = said.strip_prefix("git version ").ok_or(NoGitVersion)?;
+        let mut numbers = version.split('.').map(str::parse);
+        match (numbers.next(), numbers.next()) {
+            (Some(Ok(major)), Some(Ok(minor))) => Ok(GitVersion(major, minor)),
+            _ => Err(NoGitVersion),
+        }
+    }
+}
+
+impl Display for GitVersion {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0, self.1)
+    }
 }
 
 /// Who and where the new company is, put in place of the sample's placeholders.
@@ -385,6 +422,14 @@ impl Folder {
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
+    /// Refuses a git older than [`OLDEST_GIT`]; one that names its version in another way passes.
+    fn new_enough(&self) -> Result<(), InitError> {
+        match self.git(&["version"])?.parse() {
+            Ok(found) if found < OLDEST_GIT => Err(InitError::OldGit(found)),
+            Ok(_) | Err(NoGitVersion) => Ok(()),
+        }
+    }
+
     /// The value of git's setting `key`, which the company needs.
     fn needed(&self, key: &'static str, what: &'static str) -> Result<String, InitError> {
         let none = InitError::NoGitSetting { key, what };
@@ -484,6 +529,8 @@ impl InitArgs {
             }
             _ => return Err(InitError::OutsideHome { folder, home }),
         };
+        let company = Folder(folder.clone());
+        company.new_enough()?;
         let projects = self.projects.iter().map(|named| Project::at(named, &home));
         let projects = projects.collect::<Result<Vec<_>, _>>()?;
         if let Some(project) = projects.iter().find(|project| {
@@ -512,7 +559,6 @@ impl InitArgs {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let company = Folder(folder);
         let owner = Owner {
             name: company.needed("user.name", "your name")?,
             email: company.address()?,
